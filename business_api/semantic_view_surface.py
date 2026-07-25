@@ -2211,6 +2211,12 @@ def _display_decimal_text(value: Any) -> str:
     return _decimal_text(normalized)
 
 
+def normalize_display_decimal_text(value: Any) -> str:
+    """Public actual-display boundary for strict Qt numeric normalization."""
+
+    return _display_decimal_text(value)
+
+
 def _canonical(value: Any) -> Any:
     if isinstance(value, Mapping):
         return {

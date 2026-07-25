@@ -51,6 +51,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from scripts.phase9_terminal_credentials import (  # noqa: E402
+    complete_red_evidence,
+    safe_evidence_value,
     sanitize_exception_message,
 )
 
@@ -148,8 +150,16 @@ class DriverContractError(RuntimeError):
 class RuntimeEvidenceError(RuntimeError):
     """The real Qt/runtime path did not produce the required receipt."""
 
-    def __init__(self, code: str) -> None:
+    def __init__(
+        self,
+        code: str,
+        *,
+        diagnostic: Mapping[str, Any] | None = None,
+        first_failure_code_location: str = "",
+    ) -> None:
         self.code = str(code)
+        self.diagnostic = dict(diagnostic or {})
+        self.first_failure_code_location = str(first_failure_code_location)
         super().__init__(self.code)
 
 
@@ -3227,7 +3237,71 @@ def _quiesce_live_desktop_for_phase3_action(
             timeout_seconds=desktop.contract.timeout_seconds,
             error_code=f"{error_code}:{suffix}",
         )
-    desktop.app.processEvents()
+    from PyQt6.QtCore import QEventLoop
+
+    desktop.app.processEvents(QEventLoop.ProcessEventsFlag.AllEvents, 100)
+
+
+def _wait_live_desktop_import_ready(desktop: Any) -> None:
+    """Wait for shipping permission/startup state before entering a modal import."""
+
+    window = desktop.window
+    permission_worker = window.__dict__.get("_v2_permission_snapshot_worker")
+    timeout_milliseconds = max(
+        1,
+        int(float(desktop.contract.timeout_seconds) * 1000),
+    )
+    if (
+        permission_worker is not None
+        and permission_worker.isRunning()
+        and not permission_worker.wait(timeout_milliseconds)
+    ):
+        raise RuntimeEvidenceError(
+            "import_startup_readiness_timeout",
+            diagnostic={
+                "item": "import:startup",
+                "field": "permission_snapshot_worker",
+                "expected": "finished",
+                "actual": "running",
+                "provenance": "_v2_permission_snapshot_worker.wait",
+                "blocked_by": [],
+            },
+            first_failure_code_location=(
+                "scripts/phase9_full_cloud_authority_ui_driver.py:"
+                "_wait_live_desktop_import_ready"
+            ),
+        )
+    from PyQt6.QtCore import QEventLoop
+
+    desktop.app.processEvents(QEventLoop.ProcessEventsFlag.AllEvents, 100)
+    permission_state = str(
+        window.__dict__.get("_v2_permission_snapshot_state") or ""
+    )
+    if permission_state != "ready":
+        raise RuntimeEvidenceError(
+            "import_permission_snapshot_unavailable",
+            diagnostic={
+                "item": "import:startup",
+                "field": "permission_snapshot_state",
+                "expected": "ready",
+                "actual": permission_state,
+                "provenance": {
+                    "state": "_v2_permission_snapshot_state",
+                    "error": safe_evidence_value(
+                        window.__dict__.get("_v2_permission_snapshot_error")
+                    ),
+                },
+                "blocked_by": [],
+            },
+            first_failure_code_location=(
+                "scripts/phase9_full_cloud_authority_ui_driver.py:"
+                "_wait_live_desktop_import_ready"
+            ),
+        )
+    _quiesce_live_desktop_for_phase3_action(
+        desktop,
+        error_code="import_startup_worker_timeout",
+    )
 
 
 def _quiesce_phase3_diagnostic_threads(*, timeout_seconds: float) -> None:
@@ -5951,17 +6025,96 @@ def _authority_runtime_counters(
     }
 
 
-def run_import(contract: DriverContract, import_type: str, work_dir: Path) -> dict[str, Any]:
+def _write_import_progress(
+    path: Path | None,
+    *,
+    import_type: str,
+    stage: str,
+    events: Sequence[Mapping[str, Any]] = (),
+    warnings: Sequence[str] = (),
+    critical_messages: Sequence[str] = (),
+) -> None:
+    if path is None:
+        return
+    diagnostic = {
+        "item": f"import:{import_type}",
+        "field": "ui_driver_stage",
+        "expected": "confirmed",
+        "actual": stage,
+        "provenance": safe_evidence_value(
+            {
+                "events": [
+                    str(event.get("event") or "")
+                    for event in events
+                    if isinstance(event, Mapping)
+                ],
+                "warnings": list(warnings),
+                "critical_messages": list(critical_messages),
+            }
+        ),
+        "blocked_by": [],
+    }
+    progress_error = RuntimeEvidenceError(
+        "ui_driver_in_progress",
+        diagnostic=diagnostic,
+        first_failure_code_location=(
+            "scripts/phase9_full_cloud_authority_ui_driver.py:_run_import"
+        ),
+    )
+    error_evidence = complete_red_evidence(
+        f"import:{import_type}",
+        progress_error,
+        field="ui_driver_stage",
+        expected="confirmed",
+        provenance=diagnostic["provenance"],
+        first_failure_code_location=(
+            "scripts/phase9_full_cloud_authority_ui_driver.py:_run_import"
+        ),
+    )
+    _atomic_write(
+        path,
+        {
+            "schema": RECEIPT_SCHEMA,
+            "ready": False,
+            "classification": "EVIDENCE_METHOD_RED",
+            "action": "import",
+            "identity": import_type,
+            "error_code": "ui_driver_in_progress",
+            "error_type": "RuntimeEvidenceProgress",
+            "error_detail": f"ui_driver_in_progress:{stage}",
+            "diagnostic": error_evidence["diagnostic"],
+            "first_failure_code_location": (
+                "scripts/phase9_full_cloud_authority_ui_driver.py:_run_import"
+            ),
+            "child_outcome": error_evidence["child_outcome"],
+            "diagnostic_completeness": error_evidence["diagnostic_completeness"],
+        },
+    )
+
+
+def run_import(
+    contract: DriverContract,
+    import_type: str,
+    work_dir: Path,
+    *,
+    diagnostic_output_path: Path | None = None,
+) -> dict[str, Any]:
     fixture = contract.imports.get(import_type)
     if fixture is None:
         raise DriverContractError(f"import_fixture_missing:{import_type}")
     validate_import_fixture(fixture)
+    _write_import_progress(
+        diagnostic_output_path,
+        import_type=import_type,
+        stage="starting",
+    )
     with AuthorityInstrumentation() as instrumentation:
         return _run_import(
             contract,
             import_type,
             work_dir,
             instrumentation=instrumentation,
+            diagnostic_output_path=diagnostic_output_path,
         )
 
 
@@ -6553,6 +6706,7 @@ def _run_import(
     instrumentation: AuthorityInstrumentation,
     focused_staging_contract: Mapping[str, Any] | None = None,
     focused_import_continuation: Mapping[str, Any] | None = None,
+    diagnostic_output_path: Path | None = None,
 ) -> dict[str, Any]:
     fixture = contract.imports.get(import_type)
     if fixture is None:
@@ -6614,13 +6768,32 @@ def _run_import(
                     raise
         profile = work_dir / "import-profile"
         profile.mkdir(parents=True, exist_ok=True)
+        _write_import_progress(
+            diagnostic_output_path,
+            import_type=import_type,
+            stage="desktop_build_starting",
+            events=events,
+        )
         desktop = factory.build(
             account=contract.accounts[0],
             contract=contract,
             profile_root=profile,
             cache_path=work_dir / "import-cache.sqlite",
         )
+        _write_import_progress(
+            diagnostic_output_path,
+            import_type=import_type,
+            stage="desktop_built",
+            events=events,
+        )
         window = desktop.window
+        _wait_live_desktop_import_ready(desktop)
+        _write_import_progress(
+            diagnostic_output_path,
+            import_type=import_type,
+            stage="desktop_ready",
+            events=events,
+        )
         if focused_staging_contract is not None:
             _quiesce_live_desktop_for_phase3_action(
                 desktop,
@@ -6647,10 +6820,17 @@ def _run_import(
                 )
             events.extend(dict(event) for event in recovered_events)
         else:
-            _record_import_callbacks(window, events)
+            source_state_evidence = import_type in {
+                "source_payment_lark",
+                "source_speed_lark",
+            }
+            if not source_state_evidence:
+                _record_import_callbacks(window, events)
             from PyQt6.QtWidgets import QFileDialog, QMessageBox
 
             def confirm(*_args, **_kwargs):
+                if source_state_evidence:
+                    return QMessageBox.StandardButton.Yes
                 if (
                     not events
                     or events[-1].get("event") != "preview_ready"
@@ -6671,6 +6851,12 @@ def _run_import(
                 )
                 return QMessageBox.StandardButton.Yes
 
+            _write_import_progress(
+                diagnostic_output_path,
+                import_type=import_type,
+                stage="ui_entry_invoking",
+                events=events,
+            )
             with (
                 patch.object(
                     QFileDialog,
@@ -6726,6 +6912,49 @@ def _run_import(
                 else:
                     invoke_import_ui_entry(window, fixture)
                     entry_accepted = True
+            if source_state_evidence:
+                preview = getattr(
+                    window,
+                    "_manual_source_import_preview_response",
+                    {},
+                )
+                confirmed = getattr(
+                    window,
+                    "_manual_source_import_confirmed_response",
+                    {},
+                )
+                if not isinstance(preview, dict) or not preview:
+                    raise RuntimeEvidenceError(
+                        f"import_preview_state_missing:{import_type}"
+                    )
+                if not isinstance(confirmed, dict) or not confirmed:
+                    raise RuntimeEvidenceError(
+                        f"import_confirmed_state_missing:{import_type}"
+                    )
+                events.extend(
+                    [
+                        {
+                            "event": "preview_ready",
+                            "payload": dict(preview),
+                        },
+                        {
+                            "event": "confirm_submitted",
+                            "run_id": str(preview.get("run_id") or ""),
+                        },
+                        {
+                            "event": "confirmed",
+                            "payload": dict(confirmed),
+                        },
+                    ]
+                )
+            _write_import_progress(
+                diagnostic_output_path,
+                import_type=import_type,
+                stage="ui_entry_returned",
+                events=events,
+                warnings=warnings,
+                critical_messages=critical_messages,
+            )
         if not entry_accepted:
             detail = (
                 critical_messages[-1]
@@ -6740,9 +6969,35 @@ def _run_import(
                 f"import_ui_entry_rejected:{import_type}:{detail}"
             )
         if critical_messages:
-            raise RuntimeEvidenceError(f"import_ui_critical:{import_type}")
+            raise RuntimeEvidenceError(
+                f"import_ui_critical:{import_type}",
+                diagnostic={
+                    "item": f"import:{import_type}",
+                    "field": "QMessageBox.critical",
+                    "expected": [],
+                    "actual": list(critical_messages),
+                    "provenance": "QMessageBox.critical",
+                    "blocked_by": [],
+                },
+                first_failure_code_location=(
+                    "scripts/phase9_full_cloud_authority_ui_driver.py:6743"
+                ),
+            )
         if warnings:
-            raise RuntimeEvidenceError(f"import_ui_warning:{import_type}")
+            raise RuntimeEvidenceError(
+                f"import_ui_warning:{import_type}",
+                diagnostic={
+                    "item": f"import:{import_type}",
+                    "field": "QMessageBox.warning",
+                    "expected": [],
+                    "actual": list(warnings),
+                    "provenance": "QMessageBox.warning",
+                    "blocked_by": [],
+                },
+                first_failure_code_location=(
+                    "scripts/phase9_full_cloud_authority_ui_driver.py:6745"
+                ),
+            )
         receipt = build_import_receipt(import_type, events)
         if focused_staging_contract is not None:
             if (
@@ -6793,6 +7048,10 @@ def _run_import(
             )
         second_profile = work_dir / "import-profile-second-client"
         second_profile.mkdir(parents=True, exist_ok=True)
+        _quiesce_live_desktop_for_phase3_action(
+            desktop,
+            error_code="import_confirmed_worker_timeout",
+        )
         second_desktop = factory.build(
             account=contract.accounts[1],
             contract=contract,
@@ -7103,11 +7362,11 @@ def _structured_red(*, action: str, identity: str, error: BaseException) -> dict
                 RAMP_CONTROLLED_CASE_OBSERVATION_SCHEMA
             ),
         }.get(action, RAMP_FOCUSED_OBSERVATION_SCHEMA)
-        return {
+        payload = {
             "schema": schema,
             "formal_terminal": False,
             "technical_completion": False,
-            "classification": "UNRESOLVED",
+            "classification": "EVIDENCE_METHOD_RED",
             "action": action,
             "identity": identity,
             "error_code": code,
@@ -7115,16 +7374,46 @@ def _structured_red(*, action: str, identity: str, error: BaseException) -> dict
             "error_detail": detail,
             "driver": _driver_descriptor(),
         }
-    return {
-        "schema": RECEIPT_SCHEMA,
-        "ready": False,
-        "classification": "UNRESOLVED",
-        "action": action,
-        "identity": identity,
-        "error_code": code,
-        "error_type": type(error).__name__,
-        "error_detail": detail,
-    }
+    else:
+        payload = {
+            "schema": RECEIPT_SCHEMA,
+            "ready": False,
+            "classification": "EVIDENCE_METHOD_RED",
+            "action": action,
+            "identity": identity,
+            "error_code": code,
+            "error_type": type(error).__name__,
+            "error_detail": detail,
+        }
+    error_evidence = complete_red_evidence(
+        f"{action}:{identity}",
+        error,
+        field="ui_driver_execution",
+        expected={"ready": True},
+        actual={
+            "ready": False,
+            "error_code": code,
+            "error_type": type(error).__name__,
+            "sanitized_error_message": detail,
+        },
+        provenance={
+            "producer": "_structured_red",
+            "action": action,
+            "identity": identity,
+        },
+        first_failure_code_location=(
+            "scripts/phase9_full_cloud_authority_ui_driver.py:_structured_red"
+        ),
+    )
+    payload["diagnostic"] = error_evidence["diagnostic"]
+    payload["first_failure_code_location"] = error_evidence[
+        "first_failure_code_location"
+    ]
+    payload["child_outcome"] = error_evidence["child_outcome"]
+    payload["diagnostic_completeness"] = error_evidence[
+        "diagnostic_completeness"
+    ]
+    return payload
 
 
 def _atomic_write(path: Path, payload: dict[str, Any]) -> None:
@@ -7378,6 +7667,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                                 contract,
                                 str(args.identity).strip(),
                                 work_dir,
+                                diagnostic_output_path=args.output,
                             )
                         else:
                             payload = run_authority_trace(contract, work_dir)

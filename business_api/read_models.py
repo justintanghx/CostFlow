@@ -153,6 +153,7 @@ def build_read_model_envelope(
     payload: Any,
     scope: dict[str, Any] | None = None,
     generated_at: str = "",
+    snapshot_version: str = "",
 ) -> ReadModelEnvelope:
     normalized_payload = _normalize(payload)
     normalized_scope = _normalize(scope or {})
@@ -165,7 +166,8 @@ def build_read_model_envelope(
     digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
     return ReadModelEnvelope(
         read_model=read_model,
-        snapshot_version=f"{read_model}:{digest}",
+        snapshot_version=str(snapshot_version or "").strip()
+        or f"{read_model}:{digest}",
         generated_at=str(generated_at or "").strip() or datetime.now(UTC).isoformat(),
         scope=normalized_scope,
         payload=normalized_payload,

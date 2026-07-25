@@ -13,6 +13,7 @@ import ctypes
 import hashlib
 import os
 import re
+import traceback
 import urllib.parse
 from collections.abc import Callable, Mapping, Sequence
 from ctypes import wintypes
@@ -308,7 +309,7 @@ def safe_exception_evidence(
     code = candidate if _SAFE_ERROR_CODE.fullmatch(candidate) else "terminal_execution_failed"
     message_source = getattr(error, "original_error_message", "") or error
     message, redacted = sanitize_exception_message(message_source, environment=environment)
-    return {
+    evidence: dict[str, object] = {
         "id": str(item_id),
         "stable_error_code": code,
         "error_type": str(
@@ -317,6 +318,18 @@ def safe_exception_evidence(
         "sanitized_error_message": message,
         "message_redacted": redacted,
     }
+    diagnostic = getattr(error, "diagnostic", None)
+    if isinstance(diagnostic, Mapping) and diagnostic:
+        evidence["diagnostic"] = safe_evidence_value(
+            diagnostic,
+            environment=environment,
+        )
+    first_location = str(
+        getattr(error, "first_failure_code_location", "") or ""
+    ).strip()
+    if first_location:
+        evidence["first_failure_code_location"] = first_location
+    return evidence
 
 
 def safe_stream_evidence(
@@ -409,6 +422,129 @@ def safe_subprocess_evidence(
             environment=environment,
         )
     return payload
+
+
+def complete_red_evidence(
+    item_id: str,
+    error: BaseException,
+    *,
+    field: str,
+    expected: Any,
+    actual: Any | None = None,
+    provenance: Any,
+    blocked_by: Sequence[str] = (),
+    child_outcome: Mapping[str, Any] | None = None,
+    first_failure_code_location: str = "",
+    classification: str = "EVIDENCE_METHOD_RED",
+    stable_error_code: str | None = None,
+    environment: Mapping[str, str] | None = None,
+) -> dict[str, object]:
+    """Build one mechanically complete, secret-safe RED evidence record."""
+
+    evidence = safe_exception_evidence(
+        item_id,
+        error,
+        stable_error_code=stable_error_code,
+        environment=environment,
+    )
+    if not str(evidence.get("sanitized_error_message") or ""):
+        evidence["sanitized_error_message"] = "[empty exception message]"
+    diagnostic = evidence.get("diagnostic")
+    if not isinstance(diagnostic, Mapping):
+        diagnostic = {
+            "item": str(item_id),
+            "field": str(field),
+            "expected": expected,
+            "actual": actual,
+            "provenance": provenance,
+            "blocked_by": [str(item) for item in blocked_by],
+        }
+    evidence["diagnostic"] = safe_evidence_value(
+        diagnostic,
+        environment=environment,
+    )
+    location = str(
+        evidence.get("first_failure_code_location")
+        or ""
+    ).strip()
+    if not location and error.__traceback__ is not None:
+        frame = traceback.extract_tb(error.__traceback__)[-1]
+        location = f"{frame.filename}:{frame.lineno}:{frame.name}"
+    if not location:
+        location = str(first_failure_code_location or "").strip()
+    evidence["first_failure_code_location"] = location
+    resolved_child = child_outcome
+    if resolved_child is None:
+        candidate = getattr(error, "child_outcome", None)
+        if isinstance(candidate, Mapping):
+            resolved_child = candidate
+    evidence["child_outcome"] = safe_evidence_value(
+        resolved_child
+        if resolved_child is not None
+        else {
+            "applicable": False,
+            "returncode": None,
+            "stdout": safe_stream_evidence(None, environment=environment),
+            "stderr": safe_stream_evidence(None, environment=environment),
+        },
+        environment=environment,
+    )
+    evidence["classification"] = str(classification)
+    return enforce_red_evidence_completeness(evidence)
+
+
+def enforce_red_evidence_completeness(
+    evidence: Mapping[str, Any],
+) -> dict[str, object]:
+    """Mark incomplete RED evidence fail-closed as EVIDENCE_METHOD_RED."""
+
+    normalized = dict(evidence)
+    missing: list[str] = []
+    diagnostic = normalized.get("diagnostic")
+    if not isinstance(diagnostic, Mapping):
+        missing.append("diagnostic")
+    else:
+        for key in ("item", "field", "expected", "actual", "provenance", "blocked_by"):
+            if key not in diagnostic:
+                missing.append(f"diagnostic.{key}")
+        for key in ("item", "field", "expected", "actual", "provenance"):
+            if key in diagnostic and diagnostic.get(key) in (None, ""):
+                missing.append(f"diagnostic.{key}")
+    for key in (
+        "stable_error_code",
+        "error_type",
+        "sanitized_error_message",
+        "first_failure_code_location",
+    ):
+        value = normalized.get(key)
+        if (
+            key not in normalized
+            or value in (None, "")
+            or (
+                key == "first_failure_code_location"
+                and str(value).strip().casefold() == "unknown"
+            )
+            or (
+                key == "sanitized_error_message"
+                and str(value).strip() == "[empty exception message]"
+            )
+        ):
+            missing.append(key)
+    child = normalized.get("child_outcome")
+    if not isinstance(child, Mapping):
+        missing.append("child_outcome")
+    else:
+        for key in ("returncode", "stdout", "stderr"):
+            if key not in child:
+                missing.append(f"child_outcome.{key}")
+    complete = not missing
+    normalized["diagnostic_completeness"] = {
+        "complete": complete,
+        "missing": missing,
+    }
+    if not complete:
+        normalized["classification"] = "EVIDENCE_METHOD_RED"
+    return normalized
 
 
 def assert_secret_free_command(command: Sequence[str]) -> None:

@@ -32,7 +32,10 @@ from scripts.phase9_full_cloud_authority_terminal import (  # noqa: E402
 from scripts.phase9_terminal_credentials import (  # noqa: E402
     TerminalCredentialError,
     assert_secret_free_command,
+    complete_red_evidence,
     safe_error_payload,
+    safe_evidence_value,
+    safe_subprocess_evidence,
 )
 
 SCHEMA = "costflow.authority_mutation_terminal.v1"
@@ -117,13 +120,79 @@ class RealFixturePreparer:
             )
         except TerminalCredentialError as exc:
             raise TerminalExecutionError(exc.code) from None
-        except (OSError, subprocess.SubprocessError):
+        except (OSError, subprocess.SubprocessError) as exc:
+            child_outcome = safe_subprocess_evidence(
+                f"mutation:{operation}:{entity_type}:setup",
+                stage="fixture_setup",
+                returncode=None,
+                stdout=getattr(exc, "stdout", None),
+                stderr=getattr(exc, "stderr", None),
+                error=exc,
+            )
             raise TerminalExecutionError(
-                f"mutation_setup_driver_failed:{operation}:{entity_type}"
+                f"mutation_setup_driver_failed:{operation}:{entity_type}",
+                item_id=f"mutation:{operation}:{entity_type}",
+                original_error_type=type(exc).__name__,
+                original_error_message=str(exc),
+                child_outcome=child_outcome,
+                diagnostic={
+                    "item": f"mutation:{operation}:{entity_type}",
+                    "field": "fixture_setup_receipt",
+                    "expected": {
+                        "schema": PREPARE_RECEIPT_SCHEMA,
+                        "operation": operation,
+                        "entity_type": entity_type,
+                        "prepared": True,
+                        "setup_dependencies": fixture["setup_dependencies"],
+                    },
+                    "actual": "setup subprocess did not complete",
+                    "provenance": "RealFixturePreparer.prepare",
+                    "blocked_by": [],
+                },
+                first_failure_code_location=(
+                    "scripts/phase9_authority_mutation_scenarios.py:"
+                    "RealFixturePreparer.prepare"
+                ),
             ) from None
         if completed.returncode != 0 or not output.is_file():
+            child_outcome = safe_subprocess_evidence(
+                f"mutation:{operation}:{entity_type}:setup",
+                stage="fixture_setup",
+                returncode=completed.returncode,
+                stdout=completed.stdout,
+                stderr=completed.stderr,
+            )
+            try:
+                child_payload = json.loads(completed.stdout)
+            except (TypeError, json.JSONDecodeError):
+                child_payload = None
+            if isinstance(child_payload, dict):
+                child_outcome["child_output"] = safe_evidence_value(child_payload)
             raise TerminalExecutionError(
-                f"mutation_setup_driver_failed:{operation}:{entity_type}"
+                f"mutation_setup_driver_failed:{operation}:{entity_type}",
+                item_id=f"mutation:{operation}:{entity_type}",
+                child_outcome=child_outcome,
+                diagnostic={
+                    "item": f"mutation:{operation}:{entity_type}",
+                    "field": "fixture_setup_receipt",
+                    "expected": {
+                        "schema": PREPARE_RECEIPT_SCHEMA,
+                        "operation": operation,
+                        "entity_type": entity_type,
+                        "prepared": True,
+                        "setup_dependencies": fixture["setup_dependencies"],
+                    },
+                    "actual": {
+                        "returncode": completed.returncode,
+                        "output_exists": output.is_file(),
+                    },
+                    "provenance": "RealFixturePreparer.prepare",
+                    "blocked_by": [],
+                },
+                first_failure_code_location=(
+                    "scripts/phase9_authority_mutation_scenarios.py:"
+                    "RealFixturePreparer.prepare"
+                ),
             )
         try:
             receipt = json.loads(output.read_text(encoding="utf-8"))
@@ -347,23 +416,58 @@ def run_mutation_terminal(
             preparer.prepare(fixture)
             rows.append(_execute_one(http, postgres, scenario, fixture, run_id=run_id))
         except TerminalExecutionError as exc:
+            evidence = complete_red_evidence(
+                f"mutation:{operation}:{entity_type}",
+                exc,
+                field="mutation_terminal_execution",
+                expected={"status": "passed"},
+                actual={"status": "failed", "error_type": type(exc).__name__},
+                provenance={
+                    "producer": "run_mutation_terminal",
+                    "operation": operation,
+                    "entity_type": entity_type,
+                },
+                first_failure_code_location=(
+                    "scripts/phase9_authority_mutation_scenarios.py:"
+                    "run_mutation_terminal"
+                ),
+            )
             rows.append(
                 {
                     "operation": operation,
                     "entity_type": entity_type,
                     "status": "failed",
-                    "classification": "AUTHORITY_VIOLATION",
-                    "error": str(exc),
+                    "classification": "EVIDENCE_METHOD_RED",
+                    "error": evidence["stable_error_code"],
+                    "error_evidence": evidence,
                 }
             )
-        except Exception:
+        except Exception as exc:
+            evidence = complete_red_evidence(
+                f"mutation:{operation}:{entity_type}",
+                exc,
+                field="mutation_terminal_execution",
+                expected={"status": "passed"},
+                actual={"status": "failed", "error_type": type(exc).__name__},
+                provenance={
+                    "producer": "run_mutation_terminal",
+                    "operation": operation,
+                    "entity_type": entity_type,
+                },
+                first_failure_code_location=(
+                    "scripts/phase9_authority_mutation_scenarios.py:"
+                    "run_mutation_terminal"
+                ),
+                stable_error_code="mutation_terminal_execution_failed",
+            )
             rows.append(
                 {
                     "operation": operation,
                     "entity_type": entity_type,
                     "status": "failed",
-                    "classification": "AUTHORITY_VIOLATION",
-                    "error": "mutation_terminal_execution_failed",
+                    "classification": "EVIDENCE_METHOD_RED",
+                    "error": evidence["stable_error_code"],
+                    "error_evidence": evidence,
                 }
             )
     identities = {(row["operation"], row["entity_type"]) for row in rows}

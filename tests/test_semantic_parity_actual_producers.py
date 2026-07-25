@@ -45,6 +45,7 @@ from business_api.semantic_parity_producers import (
     reject_caller_control,
     resolve_runtime_snapshot_paths,
     resolve_view_paths,
+    semantic_record_from_input,
     tracked_execution_contract,
     validate_operation_inputs,
 )
@@ -65,6 +66,44 @@ def _load_script(name: str):
 
 legacy = _load_script("phase9_semantic_parity_legacy_adapter.py")
 cloud = _load_script("phase9_semantic_parity_cloud_adapter.py")
+
+
+def test_numeric_input_error_preserves_item_field_value_and_provenance() -> None:
+    with pytest.raises(ProducerInputError) as caught:
+        semantic_record_from_input(
+            {
+                "record_identity": "supplier-VEN-0273:split_amount",
+                "amount": "97,928.00",
+            },
+            revision=1,
+        )
+
+    assert caught.value.code == "semantic_numeric_input_invalid"
+    assert caught.value.diagnostic == {
+        "item": "supplier-VEN-0273:split_amount",
+        "field": "amount",
+        "expected": "finite canonical decimal string",
+        "actual": "97,928.00",
+        "actual_type": "str",
+        "provenance": "semantic_record_from_input.amount",
+        "blocked_by": [],
+    }
+
+
+def test_cloud_view_cells_normalize_only_valid_qt_grouped_numeric_text() -> None:
+    rows = cloud._semantic_view_records(
+        [
+            {
+                "row_id": "supplier-VEN-0273",
+                "metric": "split_amount",
+                "value": "97,928.00",
+            }
+        ],
+        revision=1,
+    )
+
+    assert rows[0]["record_identity"] == "supplier-VEN-0273:split_amount"
+    assert rows[0]["amount"] == "97928"
 
 
 def _ramp_oracle_flow_fields(**overrides):

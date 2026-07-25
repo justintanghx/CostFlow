@@ -180,6 +180,18 @@ _FORBIDDEN_CONTROL_KEYS = frozenset(
 class ProducerInputError(ValueError):
     """Fail-closed producer input error."""
 
+    def __init__(
+        self,
+        code: str,
+        *,
+        diagnostic: Mapping[str, Any] | None = None,
+        first_failure_code_location: str = "",
+    ) -> None:
+        self.code = str(code)
+        self.diagnostic = dict(diagnostic or {})
+        self.first_failure_code_location = str(first_failure_code_location)
+        super().__init__(self.code)
+
 
 def is_effective_in_dynamic_cost(value: Any) -> bool:
     """Normalize the existing bilingual include-in-dynamic false values."""
@@ -663,7 +675,11 @@ def semantic_record_from_input(
         raise ProducerInputError("semantic_input_identity_missing")
     project = source.get("project") or source.get("project_id") or ""
     cost_code = source.get("cost_code") or source.get("recognized_cost_code") or ""
-    amount = _decimal_text(source.get("amount", 0))
+    amount = _decimal_text(
+        source.get("amount", 0),
+        item=identity,
+        field="amount",
+    )
     split_result = source.get("split_result")
     if split_result is None:
         split_result = source.get("leaf_rows") or []
@@ -676,12 +692,36 @@ def semantic_record_from_input(
         or source.get("contract_ids")
         or [],
         "split_result": deepcopy(split_result),
-        "incurred_cost": _decimal_text(source.get("incurred_cost", 0)),
-        "paid_amount": _decimal_text(source.get("paid_amount", 0)),
-        "pending_cost": _decimal_text(source.get("pending_cost", 0)),
-        "dynamic_cost": _decimal_text(source.get("dynamic_cost", 0)),
-        "remaining_unpaid": _decimal_text(source.get("remaining_unpaid", 0)),
-        "budget_overrun": _decimal_text(source.get("budget_overrun", 0)),
+        "incurred_cost": _decimal_text(
+            source.get("incurred_cost", 0),
+            item=identity,
+            field="incurred_cost",
+        ),
+        "paid_amount": _decimal_text(
+            source.get("paid_amount", 0),
+            item=identity,
+            field="paid_amount",
+        ),
+        "pending_cost": _decimal_text(
+            source.get("pending_cost", 0),
+            item=identity,
+            field="pending_cost",
+        ),
+        "dynamic_cost": _decimal_text(
+            source.get("dynamic_cost", 0),
+            item=identity,
+            field="dynamic_cost",
+        ),
+        "remaining_unpaid": _decimal_text(
+            source.get("remaining_unpaid", 0),
+            item=identity,
+            field="remaining_unpaid",
+        ),
+        "budget_overrun": _decimal_text(
+            source.get("budget_overrun", 0),
+            item=identity,
+            field="budget_overrun",
+        ),
         "deleted": bool(source.get("deleted", False) if deleted is None else deleted),
         "revision": int(revision),
     }
@@ -813,11 +853,30 @@ def build_reference_views(
     }
 
 
-def _decimal_text(value: Any) -> str:
+def _decimal_text(
+    value: Any,
+    *,
+    item: str = "",
+    field: str = "numeric_value",
+) -> str:
     try:
         return format(Decimal(str(value or 0)), "f")
     except (ArithmeticError, ValueError) as exc:
-        raise ProducerInputError("semantic_numeric_input_invalid") from exc
+        raise ProducerInputError(
+            "semantic_numeric_input_invalid",
+            diagnostic={
+                "item": item,
+                "field": field,
+                "expected": "finite canonical decimal string",
+                "actual": value,
+                "actual_type": type(value).__name__,
+                "provenance": f"semantic_record_from_input.{field}",
+                "blocked_by": [],
+            },
+            first_failure_code_location=(
+                "business_api/semantic_parity_producers.py:_decimal_text"
+            ),
+        ) from exc
 
 
 def _nonnegative_int(value: Any, *, error_code: str) -> int:

@@ -4576,9 +4576,15 @@ def test_cli_writes_structured_red_when_runtime_capability_is_missing(tmp_path) 
     payload = json.loads(output.read_text(encoding="utf-8"))
     assert payload["schema"] == "costflow.authority_ui_driver_receipt.v1"
     assert payload["ready"] is False
-    assert payload["classification"] == "UNRESOLVED"
+    assert payload["classification"] == "EVIDENCE_METHOD_RED"
     assert payload["error_code"] == "scenario_unreadable"
     assert payload["error_detail"] == "scenario_unreadable"
+    assert payload["diagnostic_completeness"] == {
+        "complete": True,
+        "missing": [],
+    }
+    assert payload["child_outcome"]["stdout"]["bytes"] == 0
+    assert payload["child_outcome"]["stderr"]["bytes"] == 0
     assert "traceback" not in payload
 
 
@@ -4617,6 +4623,107 @@ def test_structured_red_preserves_safe_type_message_and_id() -> None:
     assert payload["identity"] == "contract_ledger"
     assert payload["error_type"] == "RuntimeError"
     assert payload["error_detail"] == "safe real-path sentinel message"
+
+
+def test_structured_red_preserves_complete_warning_diagnostic() -> None:
+    mod = _load_module()
+    error = mod.RuntimeEvidenceError(
+        "import_ui_warning:cost_code_dict",
+        diagnostic={
+            "item": "import:cost_code_dict",
+            "field": "QMessageBox.warning",
+            "expected": [],
+            "actual": ["safe warning text"],
+            "provenance": "QMessageBox.warning",
+            "blocked_by": [],
+        },
+        first_failure_code_location=(
+            "scripts/phase9_full_cloud_authority_ui_driver.py:6745"
+        ),
+    )
+
+    payload = mod._structured_red(
+        action="import",
+        identity="cost_code_dict",
+        error=error,
+    )
+
+    assert payload["diagnostic"]["item"] == "import:cost_code_dict"
+    assert payload["diagnostic"]["actual"] == ["safe warning text"]
+    assert payload["first_failure_code_location"].endswith(":6745")
+    assert payload["diagnostic_completeness"]["complete"] is True
+
+
+def test_import_readiness_waits_for_permission_and_refresh_before_quiescing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mod = _load_module()
+    states = iter(
+        (
+            ("loading", True, True),
+            ("ready", False, False),
+        )
+    )
+    current = {"state": "loading", "worker": True, "refresh": True}
+    quiesced: list[str] = []
+
+    class Worker:
+        def isRunning(self) -> bool:
+            return bool(current["worker"])
+
+    class App:
+        @staticmethod
+        def processEvents(*_args: object) -> None:
+            for state, worker, refresh in states:
+                current.update(state=state, worker=worker, refresh=refresh)
+                window._v2_permission_snapshot_state = state
+
+    class Window:
+        _v2_permission_snapshot_state = "loading"
+        _v2_permission_snapshot_worker = Worker()
+
+        @staticmethod
+        def refresh_active() -> bool:
+            return bool(current["refresh"])
+
+    window = Window()
+    desktop = SimpleNamespace(
+        window=window,
+        app=App(),
+        contract=SimpleNamespace(timeout_seconds=1),
+    )
+    monkeypatch.setattr(
+        mod,
+        "_quiesce_live_desktop_for_phase3_action",
+        lambda _desktop, *, error_code: quiesced.append(error_code),
+    )
+
+    mod._wait_live_desktop_import_ready(desktop)
+
+    assert quiesced == ["import_startup_worker_timeout"]
+
+
+def test_import_progress_redacts_ui_messages_before_atomic_receipt(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mod = _load_module()
+    monkeypatch.setenv("COSTFLOW_UI_TOKEN", "ui-progress-secret")
+    output = tmp_path / "progress.json"
+
+    mod._write_import_progress(
+        output,
+        import_type="cost_code_dict",
+        stage="ui_entry_returned",
+        warnings=["Bearer ui-progress-secret"],
+        critical_messages=["password=ui-progress-secret"],
+    )
+
+    payload = json.loads(output.read_text(encoding="utf-8"))
+    rendered = json.dumps(payload, sort_keys=True)
+    assert "ui-progress-secret" not in rendered
+    assert payload["diagnostic_completeness"]["complete"] is True
+    assert payload["child_outcome"]["returncode"] is None
 
 
 def test_ramp_focused_bind_cli_never_runs_import(

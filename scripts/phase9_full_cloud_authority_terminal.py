@@ -76,10 +76,11 @@ from scripts.phase9_semantic_parity_evidence import (  # noqa: E402
 from scripts.phase9_terminal_credentials import (  # noqa: E402
     TerminalCredentialError,
     assert_secret_free_command,
+    complete_red_evidence,
+    enforce_red_evidence_completeness,
     load_terminal_dsn,
     safe_error_payload,
     safe_evidence_value,
-    safe_exception_evidence,
     safe_subprocess_evidence,
     sanitize_exception_message,
 )
@@ -205,22 +206,32 @@ class TerminalExecutionError(RuntimeError):
         original_error_type: str = "",
         original_error_message: str = "",
         child_outcome: Mapping[str, Any] | None = None,
+        diagnostic: Mapping[str, Any] | None = None,
+        first_failure_code_location: str = "",
     ) -> None:
         super().__init__(message)
         self.item_id = item_id
         self.original_error_type = original_error_type
         self.original_error_message = original_error_message
         self.child_outcome = dict(child_outcome or {})
+        self.diagnostic = dict(diagnostic or {})
+        self.first_failure_code_location = str(first_failure_code_location)
 
 
 def _error_evidence(item_id: str, error: BaseException) -> dict[str, object]:
-    evidence = safe_exception_evidence(
+    evidence = complete_red_evidence(
         str(getattr(error, "item_id", "") or item_id),
         error,
+        field="terminal_execution",
+        expected={"status": "passed"},
+        provenance={"producer": "full_cloud_authority_terminal", "item": item_id},
+        first_failure_code_location=(
+            "scripts/phase9_full_cloud_authority_terminal.py:_error_evidence"
+        ),
+        classification=str(
+            getattr(error, "classification", "") or "EVIDENCE_METHOD_RED"
+        ),
     )
-    child_outcome = getattr(error, "child_outcome", None)
-    if isinstance(child_outcome, Mapping) and child_outcome:
-        evidence["child_outcome"] = safe_evidence_value(child_outcome)
     return evidence
 
 
@@ -1751,9 +1762,12 @@ class RealPostgres:
             join source_transactions source
               on source.source_key='ramp'
               and source.record_key=expected.record_key
-            left join split_counts using(record_key)
-            left join cell_counts using(record_key)
-            left join history_counts using(record_key)
+            left join split_counts
+              on split_counts.record_key=expected.record_key
+            left join cell_counts
+              on cell_counts.record_key=expected.record_key
+            left join history_counts
+              on history_counts.record_key=expected.record_key
             """,
             (record_keys, record_ids),
         )
@@ -2064,7 +2078,29 @@ class RealPostgres:
                 generated_at=str(api_envelope.get("generated_at") or ""),
             ).snapshot_version
         if direct_revision != api_envelope.get("snapshot_version"):
-            raise TerminalExecutionError(f"view_postgres_revision_mismatch:{view_key}")
+            raise TerminalExecutionError(
+                f"view_postgres_revision_mismatch:{view_key}",
+                item_id=f"view:{view_key}",
+                diagnostic={
+                    "item": f"view:{view_key}",
+                    "field": "snapshot_version",
+                    "expected": api_envelope.get("snapshot_version"),
+                    "actual": direct_revision,
+                    "provenance": {
+                        "expected": "api_envelope.snapshot_version",
+                        "actual": (
+                            "postgres_direct_payload.projection_revision"
+                            if projection_revision
+                            else "generated_direct_envelope.snapshot_version"
+                        ),
+                    },
+                    "blocked_by": [],
+                },
+                first_failure_code_location=(
+                    "scripts/phase9_full_cloud_authority_terminal.py:"
+                    "RealPostgres.verify_view"
+                ),
+            )
         return {
             "snapshot_version": direct_revision,
             "content_hash": _canonical_sha(direct_payload),
@@ -2117,18 +2153,64 @@ class RealUiDriver:
                 check=False,
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
+            child_outcome = safe_subprocess_evidence(
+                f"ui:{action}:{identity}",
+                stage="ui_driver",
+                returncode=None,
+                stdout=getattr(exc, "stdout", None),
+                stderr=getattr(exc, "stderr", None),
+                error=exc,
+            )
+            child_receipt: dict[str, Any] | None = None
+            if output.is_file():
+                try:
+                    candidate = json.loads(output.read_text(encoding="utf-8"))
+                except (OSError, UnicodeError, json.JSONDecodeError):
+                    candidate = None
+                if isinstance(candidate, dict):
+                    child_receipt = candidate
+                    child_outcome["child_output"] = safe_evidence_value(candidate)
             raise TerminalExecutionError(
                 f"ui_driver_failed:{action}:{identity}",
                 item_id=identity,
                 original_error_type=type(exc).__name__,
                 original_error_message=str(exc),
-                child_outcome=safe_subprocess_evidence(
-                    f"ui:{action}:{identity}",
-                    stage="ui_driver",
-                    returncode=None,
-                    stdout=getattr(exc, "stdout", None),
-                    stderr=getattr(exc, "stderr", None),
-                    error=exc,
+                child_outcome=child_outcome,
+                diagnostic=(
+                    child_receipt.get("diagnostic")
+                    if isinstance(child_receipt, dict)
+                    and isinstance(child_receipt.get("diagnostic"), Mapping)
+                    else {
+                        "item": f"{action}:{identity}",
+                        "field": "ui_driver_terminal_receipt",
+                        "expected": {
+                            "returncode": 0,
+                            "ready": True,
+                            "output_receipt": True,
+                        },
+                        "actual": {
+                            "error_type": type(exc).__name__,
+                            "returncode": None,
+                            "output_receipt": output.is_file(),
+                        },
+                        "provenance": {
+                            "module": REAL_UI_DRIVER_MODULE,
+                            "action": action,
+                            "identity": identity,
+                        },
+                        "blocked_by": [],
+                    }
+                ),
+                first_failure_code_location=str(
+                    (
+                        child_receipt.get("first_failure_code_location")
+                        if isinstance(child_receipt, dict)
+                        else ""
+                    )
+                    or (
+                        "scripts/phase9_full_cloud_authority_terminal.py:"
+                        "RealUiDriver._run[subprocess]"
+                    )
                 ),
             ) from None
         child_outcome = safe_subprocess_evidence(
@@ -2143,6 +2225,29 @@ class RealUiDriver:
                 f"ui_driver_failed:{action}:{identity}",
                 item_id=identity,
                 child_outcome=child_outcome,
+                diagnostic={
+                    "item": f"{action}:{identity}",
+                    "field": "ui_driver_terminal_receipt",
+                    "expected": {
+                        "returncode": 0,
+                        "ready": True,
+                        "output_receipt": True,
+                    },
+                    "actual": {
+                        "returncode": completed.returncode,
+                        "output_receipt": False,
+                    },
+                    "provenance": {
+                        "module": REAL_UI_DRIVER_MODULE,
+                        "action": action,
+                        "identity": identity,
+                    },
+                    "blocked_by": [],
+                },
+                first_failure_code_location=(
+                    "scripts/phase9_full_cloud_authority_terminal.py:"
+                    "RealUiDriver._run[missing_output]"
+                ),
             )
         try:
             receipt = json.loads(output.read_text(encoding="utf-8"))
@@ -2162,6 +2267,36 @@ class RealUiDriver:
                     **child_outcome,
                     "child_output": safe_evidence_value(receipt),
                 },
+                diagnostic=(
+                    receipt.get("diagnostic")
+                    if isinstance(receipt.get("diagnostic"), Mapping)
+                    else {
+                        "item": f"{action}:{identity}",
+                        "field": "ui_driver_terminal_receipt",
+                        "expected": {
+                            "returncode": 0,
+                            "ready": True,
+                        },
+                        "actual": {
+                            "returncode": completed.returncode,
+                            "ready": receipt.get("ready"),
+                            "error_code": receipt.get("error_code"),
+                        },
+                        "provenance": {
+                            "module": REAL_UI_DRIVER_MODULE,
+                            "action": action,
+                            "identity": identity,
+                        },
+                        "blocked_by": [],
+                    }
+                ),
+                first_failure_code_location=str(
+                    receipt.get("first_failure_code_location")
+                    or (
+                        "scripts/phase9_full_cloud_authority_terminal.py:"
+                        "RealUiDriver._run[child_red]"
+                    )
+                ),
             )
         if receipt.get("driver") != self.driver:
             raise TerminalExecutionError("ui_driver_identity_mismatch")
@@ -2254,7 +2389,10 @@ async def _collect_real_job_receipts_async(
         from psycopg import AsyncConnection
         from psycopg.rows import dict_row
 
-        from scripts.phase9_authority_job_receipts import collect_job_matrix
+        from scripts.phase9_authority_job_receipts import (
+            _cleanup_dsn,
+            collect_job_matrix,
+        )
     except ImportError as exc:  # pragma: no cover - terminal environment gate
         raise TerminalExecutionError("job_receipt_runtime_unavailable") from exc
     try:
@@ -2262,10 +2400,21 @@ async def _collect_real_job_receipts_async(
     except Exception:
         raise TerminalExecutionError("job_receipt_postgres_connection_failed") from None
     try:
+        fixture_connection = await AsyncConnection.connect(
+            _cleanup_dsn(scenario.dsn),
+            row_factory=dict_row,
+        )
+    except Exception:
+        await connection.close()
+        raise TerminalExecutionError(
+            "job_receipt_cleanup_connection_failed"
+        ) from None
+    try:
         return await collect_job_matrix(
             scenario,
             http=http,
             connection=connection,
+            fixture_connection=fixture_connection,
             run_id=f"{run_id}:jobs",
         )
     except TerminalExecutionError:
@@ -2273,6 +2422,7 @@ async def _collect_real_job_receipts_async(
     except Exception:
         raise TerminalExecutionError("job_receipt_collection_failed") from None
     finally:
+        await fixture_connection.close()
         await connection.close()
 
 
@@ -2781,6 +2931,41 @@ def run_terminal(
                 normalized["passed"] = normalized.get("status") == "passed"
                 mutation_rows.append(normalized)
                 if not normalized["passed"]:
+                    error_evidence = normalized.get("error_evidence")
+                    if isinstance(error_evidence, Mapping):
+                        failure_details.append(
+                            enforce_red_evidence_completeness(error_evidence)
+                        )
+                    else:
+                        failure_details.append(
+                            _error_evidence(
+                                (
+                                    f"mutation:{normalized.get('operation', '')}:"
+                                    f"{normalized.get('entity_type', '')}"
+                                ),
+                                TerminalExecutionError(
+                                    "mutation_terminal_red_missing_evidence",
+                                    diagnostic={
+                                        "item": (
+                                            f"mutation:{normalized.get('operation', '')}:"
+                                            f"{normalized.get('entity_type', '')}"
+                                        ),
+                                        "field": "error_evidence",
+                                        "expected": {"diagnostic_complete": True},
+                                        "actual": {"error_evidence": False},
+                                        "provenance": {
+                                            "producer": "run_mutation_terminal",
+                                            "row": safe_evidence_value(normalized),
+                                        },
+                                        "blocked_by": [],
+                                    },
+                                    first_failure_code_location=(
+                                        "scripts/phase9_full_cloud_authority_terminal.py:"
+                                        "run_terminal[mutation_fan_in]"
+                                    ),
+                                ),
+                            )
+                        )
                     failures.append(
                         "mutation:{}:{}:{}".format(
                             normalized.get("operation", ""),
@@ -2793,6 +2978,26 @@ def run_terminal(
             failure_details.append(detail)
             failures.append(f"mutation_batch:{detail['stable_error_code']}")
     else:
+        failure_details.append(
+            _error_evidence(
+                "mutation_batch",
+                TerminalExecutionError(
+                    "authority_trace_unavailable",
+                    diagnostic={
+                        "item": "mutation_batch",
+                        "field": "authority_trace",
+                        "expected": {"available": True},
+                        "actual": {"available": False},
+                        "provenance": {"producer": "ui.authority_trace"},
+                        "blocked_by": ["authority_trace"],
+                    },
+                    first_failure_code_location=(
+                        "scripts/phase9_full_cloud_authority_terminal.py:"
+                        "run_terminal[mutation_dependency]"
+                    ),
+                ),
+            )
+        )
         failures.append("mutation_batch:authority_trace_unavailable")
 
     try:
@@ -2803,6 +3008,44 @@ def run_terminal(
         )
         for row in job_rows:
             if not row.get("passed") or row.get("matrix_ready") is not True:
+                receipt = row.get("receipt")
+                errors = (
+                    receipt.get("errors")
+                    if isinstance(receipt, Mapping)
+                    else None
+                )
+                if isinstance(errors, list):
+                    failure_details.extend(
+                        enforce_red_evidence_completeness(error)
+                        for error in errors
+                        if isinstance(error, Mapping)
+                    )
+                if not isinstance(errors, list) or not any(
+                    isinstance(error, Mapping) for error in errors
+                ):
+                    failure_details.append(
+                        _error_evidence(
+                            f"job:{row.get('job_type', '')}",
+                            TerminalExecutionError(
+                                "job_terminal_red_missing_evidence",
+                                diagnostic={
+                                    "item": f"job:{row.get('job_type', '')}",
+                                    "field": "receipt.errors",
+                                    "expected": {"diagnostic_complete": True},
+                                    "actual": {"errors": safe_evidence_value(errors)},
+                                    "provenance": {
+                                        "producer": "_job_rows_from_actual_receipts",
+                                        "row": safe_evidence_value(row),
+                                    },
+                                    "blocked_by": [],
+                                },
+                                first_failure_code_location=(
+                                    "scripts/phase9_full_cloud_authority_terminal.py:"
+                                    "run_terminal[job_fan_in]"
+                                ),
+                            ),
+                        )
+                    )
                 failures.append(f"job:{row.get('job_type', '')}:job_terminal_red")
     except Exception as exc:
         detail = _error_evidence("job_batch", exc)
@@ -2816,7 +3059,33 @@ def run_terminal(
                 failures.append(f"view:{row.get('view_key', '')}:view_terminal_red")
                 error = row.get("error")
                 if isinstance(error, dict):
-                    failure_details.append(dict(error))
+                    failure_details.append(
+                        enforce_red_evidence_completeness(error)
+                    )
+                else:
+                    failure_details.append(
+                        _error_evidence(
+                            f"view:{row.get('view_key', '')}",
+                            TerminalExecutionError(
+                                "view_terminal_red_missing_evidence",
+                                diagnostic={
+                                    "item": f"view:{row.get('view_key', '')}",
+                                    "field": "error",
+                                    "expected": {"diagnostic_complete": True},
+                                    "actual": {"error": safe_evidence_value(error)},
+                                    "provenance": {
+                                        "producer": "_view_receipts",
+                                        "row": safe_evidence_value(row),
+                                    },
+                                    "blocked_by": [],
+                                },
+                                first_failure_code_location=(
+                                    "scripts/phase9_full_cloud_authority_terminal.py:"
+                                    "run_terminal[view_fan_in]"
+                                ),
+                            ),
+                        )
+                    )
     except Exception as exc:
         detail = _error_evidence("view_batch", exc)
         failure_details.append(detail)
@@ -2897,6 +3166,46 @@ def run_terminal(
     )
 
     if not ready and not failures:
+        failure_details.append(
+            _error_evidence(
+                "authority_matrix",
+                TerminalExecutionError(
+                    "authority_matrix_contains_red",
+                    diagnostic={
+                        "item": "authority_matrix",
+                        "field": "section_readiness",
+                        "expected": {
+                            "imports": True,
+                            "mutations": True,
+                            "jobs": True,
+                            "views": True,
+                            "dual_windows": True,
+                            "local_authority": True,
+                            "runtime_counters": True,
+                            "shipping": True,
+                            "ramp_receipts": True,
+                        },
+                        "actual": {
+                            "imports": imports_ready,
+                            "mutations": mutations_ready,
+                            "jobs": jobs_ready,
+                            "views": views_ready,
+                            "dual_windows": dual_ready,
+                            "local_authority": local_ready,
+                            "runtime_counters": runtime_counters_ready,
+                            "shipping": shipping_ready,
+                            "ramp_receipts": ramp_receipts_ready,
+                        },
+                        "provenance": {"producer": "run_terminal"},
+                        "blocked_by": [],
+                    },
+                    first_failure_code_location=(
+                        "scripts/phase9_full_cloud_authority_terminal.py:"
+                        "run_terminal[readiness]"
+                    ),
+                ),
+            )
+        )
         failures.append("authority_matrix_contains_red")
     expected_ids = [
         *[f"import:{item}" for item in contract["imports"]],
@@ -2992,6 +3301,63 @@ def run_terminal(
         for item in dict.fromkeys(failed_ids)
         if item and item not in blocked_ids
     ]
+    blocking_failure_evidence = [
+        _error_evidence(
+            failure,
+            TerminalExecutionError(
+                "terminal_blocking_failure",
+                diagnostic={
+                    "item": failure,
+                    "field": "blocking_failure",
+                    "expected": {"present": False},
+                    "actual": {"present": True, "failure": failure},
+                    "provenance": {
+                        "producer": "run_terminal.blocking_failures",
+                    },
+                    "blocked_by": [],
+                },
+                first_failure_code_location=(
+                    "scripts/phase9_full_cloud_authority_terminal.py:"
+                    "run_terminal[blocking_failure_fan_in]"
+                ),
+            ),
+        )
+        for failure in failures
+    ]
+    failure_details = [
+        enforce_red_evidence_completeness(detail)
+        for detail in [*failure_details, *blocking_failure_evidence]
+    ]
+    incomplete_failure_details = [
+        {
+            "id": str(detail.get("id") or ""),
+            "missing": list(
+                (
+                    detail.get("diagnostic_completeness")
+                    if isinstance(detail.get("diagnostic_completeness"), Mapping)
+                    else {}
+                ).get("missing")
+                or []
+            ),
+        }
+        for detail in failure_details
+        if not bool(
+            (
+                detail.get("diagnostic_completeness")
+                if isinstance(detail.get("diagnostic_completeness"), Mapping)
+                else {}
+            ).get("complete")
+        )
+    ]
+    diagnostic_gate = {
+        "ready": not incomplete_failure_details
+        and (not failures or bool(blocking_failure_evidence)),
+        "blocking_failure_count": len(failures),
+        "blocking_failure_evidence_count": len(blocking_failure_evidence),
+        "failure_detail_count": len(failure_details),
+        "incomplete": incomplete_failure_details,
+    }
+    ready = ready and bool(diagnostic_gate["ready"])
     coverage = {
         "expected_ids": expected_ids,
         "visited_ids": visited_ids,
@@ -3058,6 +3424,7 @@ def run_terminal(
         "artifacts": artifacts,
         "blocking_failures": failures,
         "failure_details": failure_details,
+        "diagnostic_completeness_gate": diagnostic_gate,
         "coverage": coverage,
     }
     manifest_path = output_dir / "full-cloud-authority-terminal.json"

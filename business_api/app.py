@@ -1959,6 +1959,9 @@ def create_app(
                 "cost_summary",
                 scope=scope,
                 payload=payload,
+                snapshot_version=str(
+                    payload.get("projection_revision") or ""
+                ).strip(),
             )
         except ReadModelUnavailable as exc:
             raise HTTPException(

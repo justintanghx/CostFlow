@@ -66,6 +66,7 @@ from business_api.semantic_parity_producers import (  # noqa: E402
 from business_api.semantic_view_surface import (  # noqa: E402
     SemanticViewSurfaceError,
     build_actual_view_evidence,
+    normalize_display_decimal_text,
     rebuild_actual_view_surface,
 )
 from costflow import __version__  # noqa: E402
@@ -1058,7 +1059,7 @@ def _semantic_view_records(
         if str(cell.get("row_id") or "") == "__totals__":
             continue
         metric = str(cell.get("metric") or "")
-        value = cell.get("value")
+        value = normalize_display_decimal_text(cell.get("value"))
         semantic: dict[str, Any] = {
             "record_identity": f"{cell.get('row_id')}:{metric}",
             "amount": value,
@@ -4150,6 +4151,7 @@ def main(argv: list[str] | None = None) -> int:
         payload = {
             "schema_version": SCHEMA_VERSION,
             "ready": False,
+            "classification": "EVIDENCE_METHOD_RED",
             "error_code": error["stable_error_code"],
             "execution_failure": {
                 "stage": failure_stage,

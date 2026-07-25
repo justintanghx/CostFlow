@@ -4,6 +4,8 @@ import asyncio
 import json
 from types import SimpleNamespace
 
+import pytest
+
 from business_api.jobs import KNOWN_JOB_TYPES
 from scripts import phase9_authority_job_receipts as receipts
 
@@ -100,8 +102,14 @@ def test_collect_matrix_keeps_running_after_one_job_failure(monkeypatch) -> None
         "ready": False,
     }
     failure = payload["receipts"][2]
-    assert failure["classification"] == "AUTHORITY_VIOLATION"
+    assert failure["classification"] == "EVIDENCE_METHOD_RED"
     assert failure["error"] == "job_terminal_execution_failed"
+    assert failure["errors"][0]["diagnostic_completeness"] == {
+        "complete": True,
+        "missing": [],
+    }
+    assert failure["errors"][0]["diagnostic"]["field"] == "job_terminal_completion"
+    assert failure["errors"][0]["child_outcome"]["returncode"] is None
 
 
 def test_collect_matrix_emits_progress_and_bounds_each_job(monkeypatch, capsys) -> None:
@@ -136,6 +144,8 @@ def test_collect_matrix_emits_progress_and_bounds_each_job(monkeypatch, capsys) 
     assert '"phase": "failed"' in lines[1]
     assert '"phase": "passed"' in lines[-1]
     assert payload["receipts"][0]["error"] == "job_terminal_timeout"
+    assert payload["receipts"][0]["classification"] == "EVIDENCE_METHOD_RED"
+    assert payload["receipts"][0]["errors"][0]["diagnostic_completeness"]["complete"]
     assert payload["summary"]["passed"] == 9
 
 
@@ -222,7 +232,13 @@ def test_ai_fixture_reopens_existing_row_with_monotonic_revision() -> None:
         "request": {"job_type": "apply_ai_cost_analysis", "payload": {}},
     }
 
-    prepared = asyncio.run(receipts._prepare_job_fixture(connection, fixture))
+    prepared = asyncio.run(
+        receipts._prepare_job_fixture(
+            connection,
+            fixture,
+            authority_project_id="S0014",
+        )
+    )
 
     insert_sql = next(
         sql for sql, _params in connection.cursor_value.calls if "insert into ai_cost_analysis" in sql
@@ -233,10 +249,10 @@ def test_ai_fixture_reopens_existing_row_with_monotonic_revision() -> None:
         "analysis_id": receipts._AI_ANALYSIS_ID,
         "expected_analysis_revision": 7,
     }
-    assert prepared["request"]["scope"] == {"project_id": "B001"}
-    assert prepared["request"]["project_ids"] == ["B001"]
+    assert prepared["request"]["scope"] == {"project_id": "S0014"}
+    assert prepared["request"]["project_ids"] == ["S0014"]
     rows_payload = next(
-        params[3]
+        params[4]
         for sql, params in connection.cursor_value.calls
         if "insert into ai_cost_analysis" in sql
     )
@@ -245,36 +261,27 @@ def test_ai_fixture_reopens_existing_row_with_monotonic_revision() -> None:
 
 
 def test_snapshot_fixture_supplies_project_and_authorization_scope() -> None:
-    class Cursor:
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *_args) -> None:
-            return None
-
-        async def execute(self, _statement, _params=None) -> None:
-            return None
-
-        @staticmethod
-        async def fetchone():
-            return {"project_id": "B001"}
-
     class Connection:
-        def cursor(self):
-            return Cursor()
+        pass
 
     fixture = {
         "job_type": "capture_cost_report_snapshot",
         "request": {"job_type": "capture_cost_report_snapshot"},
     }
 
-    prepared = asyncio.run(receipts._prepare_job_fixture(Connection(), fixture))
+    prepared = asyncio.run(
+        receipts._prepare_job_fixture(
+            Connection(),
+            fixture,
+            authority_project_id="S0014",
+        )
+    )
 
     assert prepared["request"] == {
         "job_type": "capture_cost_report_snapshot",
-        "scope": {"project_id": "B001"},
-        "project_ids": ["B001"],
-        "payload": {"project_id": "B001"},
+        "scope": {"project_id": "S0014"},
+        "project_ids": ["S0014"],
+        "payload": {"project_id": "S0014"},
     }
 
 
@@ -330,7 +337,7 @@ def test_vendor_fixture_is_self_contained_before_count_validation() -> None:
 
 
 def test_prepare_failure_preserves_stable_tool_adapter_code(monkeypatch) -> None:
-    async def fail_prepare(_connection, _fixture):
+    async def fail_prepare(_connection, _fixture, **_kwargs):
         raise receipts.JobTerminalError("job_vendor_source_fixture_invalid")
 
     monkeypatch.setattr(receipts, "_prepare_job_fixture", fail_prepare)
@@ -352,21 +359,114 @@ def test_prepare_failure_preserves_stable_tool_adapter_code(monkeypatch) -> None
         )
     )
 
-    assert row == {
-        "job_type": "rebuild_vendor_resolution",
-        "passed": False,
-        "classification": "TOOL_ADAPTER",
-        "error": "job_vendor_source_fixture_invalid",
-        "errors": [
-            {
-                "id": "job:rebuild_vendor_resolution:prepare",
-                "stable_error_code": "job_vendor_source_fixture_invalid",
-                "error_type": "JobTerminalError",
-                "sanitized_error_message": "job_vendor_source_fixture_invalid",
-                "message_redacted": False,
-            }
-        ],
+    assert row["job_type"] == "rebuild_vendor_resolution"
+    assert row["passed"] is False
+    assert row["classification"] == "EVIDENCE_METHOD_RED"
+    assert row["error"] == "job_vendor_source_fixture_invalid"
+    assert row["errors"][0]["diagnostic_completeness"] == {
+        "complete": True,
+        "missing": [],
     }
+
+
+def test_execute_job_uses_separate_fixture_owner_connection(monkeypatch) -> None:
+    runtime_connection = SimpleNamespace(rollback=lambda: None)
+    fixture_connection = SimpleNamespace(rollback=lambda: None)
+    seen: list[object] = []
+
+    async def fail_prepare(connection, _fixture, **_kwargs):
+        seen.append(connection)
+        raise receipts.JobTerminalError("fixture_sentinel")
+
+    async def rollback_runtime() -> None:
+        return None
+
+    async def rollback_fixture() -> None:
+        return None
+
+    runtime_connection.rollback = rollback_runtime
+    fixture_connection.rollback = rollback_fixture
+    monkeypatch.setattr(receipts, "_prepare_job_fixture", fail_prepare)
+
+    row = asyncio.run(
+        receipts._execute_job(
+            SimpleNamespace(),
+            object(),
+            runtime_connection,
+            {
+                "job_type": "rebuild_vendor_resolution",
+                "request": {"job_type": "rebuild_vendor_resolution"},
+            },
+            run_id="authority-test",
+            fixture_connection=fixture_connection,
+        )
+    )
+
+    assert seen == [fixture_connection]
+    assert row["classification"] == "EVIDENCE_METHOD_RED"
+    assert row["errors"][0]["diagnostic_completeness"]["complete"] is True
+
+
+def test_job_fixture_owner_dsn_must_match_runtime_database(monkeypatch) -> None:
+    database = "costflow_semantic_fixture"
+    monkeypatch.setenv(
+        "COSTFLOW_SEMANTIC_CLEANUP_DSN",
+        f"postgresql://supabase_admin:owner@127.0.0.1:5432/{database}",
+    )
+
+    cleanup = receipts._cleanup_dsn(
+        f"postgresql://costflow_business:runtime@127.0.0.1:5432/{database}"
+    )
+
+    assert cleanup.startswith("postgresql://supabase_admin:")
+
+
+def test_success_failure_records_each_expected_and_actual_predicate(monkeypatch) -> None:
+    async def no_op(*_args, **_kwargs) -> None:
+        return None
+
+    async def run_worker(*_args, **_kwargs):
+        return SimpleNamespace(status="succeeded")
+
+    async def job_row(*_args, **_kwargs):
+        return {
+            "status": "succeeded",
+            "attempts": 1,
+            "output_revision": 0,
+            "started_at": "started",
+            "heartbeat_at": "heartbeat",
+            "finished_at": "finished",
+            "audit_id": "audit-1",
+            "mutation_audit_id": "audit-1",
+            "mutation_operation": "start",
+            "mutation_entity_type": "compute_job",
+            "mutation_entity_id": "job-1",
+        }
+
+    monkeypatch.setattr(receipts, "_queue_job", lambda *_args, **_kwargs: "job-1")
+    monkeypatch.setattr(receipts, "_prepare_queued_job", no_op)
+    monkeypatch.setattr(receipts, "_make_ready", no_op)
+    monkeypatch.setattr(receipts, "_run_target_worker", run_worker)
+    monkeypatch.setattr(receipts, "_job_row", job_row)
+    monkeypatch.setattr(receipts, "_defer_unfinished", no_op)
+
+    with pytest.raises(receipts.JobTerminalError) as caught:
+        asyncio.run(
+            receipts._success_receipt(
+                SimpleNamespace(),
+                object(),
+                object(),
+                {"job_type": "apply_ai_cost_analysis"},
+                run_id="authority-test",
+            )
+        )
+
+    diagnostic = caught.value.diagnostic
+    assert diagnostic["item"] == "job:apply_ai_cost_analysis:success"
+    assert diagnostic["field"] == "success_receipt_predicates"
+    assert diagnostic["expected"]["output_revision_at_least"] == 1
+    assert diagnostic["actual"]["output_revision"] == 0
+    assert diagnostic["failed_predicates"] == ["output_revision_at_least"]
 
 
 def test_job_matrix_preserves_early_middle_late_failures(monkeypatch) -> None:

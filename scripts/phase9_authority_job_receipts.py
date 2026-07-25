@@ -16,6 +16,8 @@ import json
 import os
 import sys
 import time
+import urllib.parse
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -40,8 +42,10 @@ from scripts.phase9_full_cloud_authority_terminal import (  # noqa: E402
     load_scenario,
 )
 from scripts.phase9_terminal_credentials import (  # noqa: E402
+    TerminalCredentialError,
+    complete_red_evidence,
+    load_terminal_dsn,
     safe_error_payload,
-    safe_exception_evidence,
 )
 
 SCHEMA = "costflow.authority_job_receipts.v1"
@@ -49,10 +53,48 @@ _FAULT_MARKER = "authority_terminal_deterministic_fault"
 _AI_ANALYSIS_ID = "authority-terminal-ai-analysis"
 _AUTHORITY_SOURCE_KEY = "authority-source"
 _DEFAULT_JOB_TIMEOUT_SECONDS = 120.0
+_CLEANUP_DSN_ENV = "COSTFLOW_SEMANTIC_CLEANUP_DSN"
 
 
 class JobTerminalError(RuntimeError):
     """A stable fail-closed error that is safe to include in terminal evidence."""
+
+    def __init__(
+        self,
+        code: str,
+        *,
+        diagnostic: Mapping[str, Any] | None = None,
+        first_failure_code_location: str = "",
+    ) -> None:
+        self.code = str(code)
+        self.diagnostic = dict(diagnostic or {})
+        self.first_failure_code_location = str(first_failure_code_location)
+        super().__init__(self.code)
+
+
+def _job_red_evidence(
+    item_id: str,
+    error: BaseException,
+    *,
+    field: str,
+    expected: Any,
+    actual: Any,
+    provenance: Mapping[str, Any],
+    stable_error_code: str | None = None,
+) -> dict[str, object]:
+    return complete_red_evidence(
+        item_id,
+        error,
+        field=field,
+        expected=expected,
+        actual=actual,
+        provenance=provenance,
+        first_failure_code_location=(
+            "scripts/phase9_authority_job_receipts.py:"
+            f"{provenance.get('producer', 'job_terminal')}"
+        ),
+        stable_error_code=stable_error_code,
+    )
 
 
 def _receipt_passed(row: dict[str, Any]) -> bool:
@@ -121,7 +163,12 @@ def _queue_job(http: Any, scenario: Scenario, fixture: dict[str, Any], *, key: s
     return job_id
 
 
-async def _prepare_job_fixture(connection: Any, fixture: dict[str, Any]) -> dict[str, Any]:
+async def _prepare_job_fixture(
+    connection: Any,
+    fixture: dict[str, Any],
+    *,
+    authority_project_id: str = "",
+) -> dict[str, Any]:
     """Seed only the exact server reference required by the AI job contract."""
     job_type = str(fixture.get("job_type") or "")
     if job_type == "fingerprint_source_rows":
@@ -174,14 +221,7 @@ async def _prepare_job_fixture(connection: Any, fixture: dict[str, Any]) -> dict
         }
         return prepared
     if job_type == "capture_cost_report_snapshot":
-        async with connection.cursor() as cur:
-            await cur.execute(
-                """select project_id from cloud_project_master
-                where org_id='local' and coalesce(is_deleted,0)=0
-                  and coalesce(project_id,'')<>'' order by project_id limit 1"""
-            )
-            project = await cur.fetchone()
-        project_id = str((project or {}).get("project_id") or "").strip()
+        project_id = str(authority_project_id or "").strip()
         if not project_id:
             raise JobTerminalError("job_snapshot_project_fixture_missing")
         prepared = dict(fixture)
@@ -194,6 +234,9 @@ async def _prepare_job_fixture(connection: Any, fixture: dict[str, Any]) -> dict
         return prepared
     if job_type != "apply_ai_cost_analysis":
         return fixture
+    project_id = str(authority_project_id or "").strip()
+    if not project_id:
+        raise JobTerminalError("job_ai_project_fixture_missing")
     async with connection.cursor() as cur:
         await cur.execute(
             """select source_key,record_key,amount from source_transactions
@@ -216,7 +259,7 @@ async def _prepare_job_fixture(connection: Any, fixture: dict[str, Any]) -> dict
             """insert into ai_cost_analysis(
               id,org_id,record_id,project_id,status,reported_total,rows_json,
               created_by,created_at,updated_at,revision,is_deleted,deleted_at
-            ) values(%s,'local',%s,'B001','pending',%s,%s,'authority-terminal',
+            ) values(%s,'local',%s,%s,'pending',%s,%s,'authority-terminal',
                      extract(epoch from now())::text,extract(epoch from now())::text,1,0,null)
             on conflict(id) do update set record_id=excluded.record_id,
               project_id=excluded.project_id,status='pending',
@@ -227,6 +270,7 @@ async def _prepare_job_fixture(connection: Any, fixture: dict[str, Any]) -> dict
             (
                 _AI_ANALYSIS_ID,
                 record_id,
+                project_id,
                 amount,
                 json.dumps(
                     [{"project": "", "code": "", "amount": amount}],
@@ -242,8 +286,8 @@ async def _prepare_job_fixture(connection: Any, fixture: dict[str, Any]) -> dict
     prepared = dict(fixture)
     prepared["request"] = {
         **dict(fixture.get("request") or {}),
-        "scope": {"project_id": "B001"},
-        "project_ids": ["B001"],
+        "scope": {"project_id": project_id},
+        "project_ids": [project_id],
         "payload": {
             "analysis_id": _AI_ANALYSIS_ID,
             "expected_analysis_revision": prepared_revision,
@@ -480,18 +524,57 @@ async def _success_receipt(
             and row.get("mutation_entity_id") == job_id
         )
         output_revision = int(row.get("output_revision") or 0)
-        succeeded = bool(
-            item.status == "succeeded"
-            and row.get("status") == "succeeded"
-            and int(row.get("attempts") or 0) >= 1
-            and output_revision >= 1
-            and row.get("started_at")
-            and row.get("heartbeat_at")
-            and row.get("finished_at")
-            and audit_verified
-        )
+        actual = {
+            "worker_status": item.status,
+            "postgres_status": row.get("status"),
+            "attempts": int(row.get("attempts") or 0),
+            "output_revision": output_revision,
+            "started_at_present": bool(row.get("started_at")),
+            "heartbeat_at_present": bool(row.get("heartbeat_at")),
+            "finished_at_present": bool(row.get("finished_at")),
+            "audit_verified": audit_verified,
+        }
+        predicates = {
+            "worker_status_succeeded": actual["worker_status"] == "succeeded",
+            "postgres_status_succeeded": actual["postgres_status"] == "succeeded",
+            "attempts_at_least": actual["attempts"] >= 1,
+            "output_revision_at_least": actual["output_revision"] >= 1,
+            "started_at_present": actual["started_at_present"],
+            "heartbeat_at_present": actual["heartbeat_at_present"],
+            "finished_at_present": actual["finished_at_present"],
+            "audit_verified": actual["audit_verified"],
+        }
+        succeeded = all(predicates.values())
         if not succeeded:
-            raise JobTerminalError("job_success_receipt_incomplete")
+            raise JobTerminalError(
+                "job_success_receipt_incomplete",
+                diagnostic={
+                    "item": f"job:{job_type}:success",
+                    "field": "success_receipt_predicates",
+                    "expected": {
+                        "worker_status": "succeeded",
+                        "postgres_status": "succeeded",
+                        "attempts_at_least": 1,
+                        "output_revision_at_least": 1,
+                        "started_at_present": True,
+                        "heartbeat_at_present": True,
+                        "finished_at_present": True,
+                        "audit_verified": True,
+                    },
+                    "actual": actual,
+                    "failed_predicates": [
+                        name for name, passed in predicates.items() if not passed
+                    ],
+                    "provenance": {
+                        "worker": "_run_target_worker.item",
+                        "postgres": "_job_row",
+                    },
+                    "blocked_by": [],
+                },
+                first_failure_code_location=(
+                    "scripts/phase9_authority_job_receipts.py:_success_receipt"
+                ),
+            )
         return {
             "job_id": job_id,
             "status": "succeeded",
@@ -521,7 +604,20 @@ async def _fault_receipt(
     max_attempts = int(queued.get("max_attempts") or 0)
     if not 2 <= max_attempts <= 10:
         await _defer_unfinished(connection, job_id)
-        raise JobTerminalError("job_retry_budget_invalid")
+        raise JobTerminalError(
+            "job_retry_budget_invalid",
+            diagnostic={
+                "item": f"job:{job_type}:fault",
+                "field": "max_attempts",
+                "expected": {"minimum": 2, "maximum": 10},
+                "actual": max_attempts,
+                "provenance": {"producer": "_fault_receipt", "source": "_job_row"},
+                "blocked_by": [],
+            },
+            first_failure_code_location=(
+                "scripts/phase9_authority_job_receipts.py:_fault_receipt"
+            ),
+        )
     lease_receipts: list[dict[str, Any]] = []
     durable_states: list[dict[str, Any]] = []
 
@@ -569,7 +665,35 @@ async def _fault_receipt(
             or _FAULT_MARKER not in str(row.get("last_error") or "")
         ):
             await _defer_unfinished(connection, job_id)
-            raise JobTerminalError("job_fault_receipt_incomplete")
+            raise JobTerminalError(
+                "job_fault_receipt_incomplete",
+                diagnostic={
+                    "item": f"job:{job_type}:fault:attempt:{expected_attempt}",
+                    "field": "fault_attempt_receipt",
+                    "expected": {
+                        "worker_status": expected_status,
+                        "postgres_status": expected_status,
+                        "attempts": expected_attempt,
+                        "last_error_marker": _FAULT_MARKER,
+                    },
+                    "actual": {
+                        "worker_status": item.status,
+                        "postgres_status": row.get("status"),
+                        "attempts": int(row.get("attempts") or 0),
+                        "last_error_marker_present": (
+                            _FAULT_MARKER in str(row.get("last_error") or "")
+                        ),
+                    },
+                    "provenance": {
+                        "worker": "_run_target_worker.item",
+                        "postgres": "_job_row",
+                    },
+                    "blocked_by": [],
+                },
+                first_failure_code_location=(
+                    "scripts/phase9_authority_job_receipts.py:_fault_receipt"
+                ),
+            )
         durable_states.append(
             {
                 "attempt": expected_attempt,
@@ -592,7 +716,31 @@ async def _fault_receipt(
         and all(row["lease_verified"] is True for row in lease_receipts)
     )
     if not (retry_verified and dead_letter_verified and lease_verified):
-        raise JobTerminalError("job_fault_receipt_incomplete")
+        raise JobTerminalError(
+            "job_fault_receipt_incomplete",
+            diagnostic={
+                "item": f"job:{job_type}:fault",
+                "field": "fault_receipt_predicates",
+                "expected": {
+                    "retry_verified": True,
+                    "dead_letter_verified": True,
+                    "lease_verified": True,
+                },
+                "actual": {
+                    "retry_verified": retry_verified,
+                    "dead_letter_verified": dead_letter_verified,
+                    "lease_verified": lease_verified,
+                },
+                "provenance": {
+                    "durable_states": "_fault_receipt.durable_states",
+                    "lease_receipts": "_fault_receipt.lease_receipts",
+                },
+                "blocked_by": [],
+            },
+            first_failure_code_location=(
+                "scripts/phase9_authority_job_receipts.py:_fault_receipt"
+            ),
+        )
     return {
         "job_id": job_id,
         "attempts": max_attempts,
@@ -611,28 +759,50 @@ async def _execute_job(
     fixture: dict[str, Any],
     *,
     run_id: str,
+    fixture_connection: Any | None = None,
 ) -> dict[str, Any]:
     job_type = str(fixture.get("job_type") or "").strip()
+    setup_connection = fixture_connection or connection
     try:
-        fixture = await _prepare_job_fixture(connection, fixture)
+        fixture = await _prepare_job_fixture(
+            setup_connection,
+            fixture,
+            authority_project_id=str(getattr(scenario, "project_id", "") or ""),
+        )
     except JobTerminalError as exc:
-        await connection.rollback()
-        evidence = safe_exception_evidence(f"job:{job_type}:prepare", exc)
+        await setup_connection.rollback()
+        evidence = _job_red_evidence(
+            f"job:{job_type}:prepare",
+            exc,
+            field="fixture_prepare",
+            expected={"prepared": True},
+            actual={"prepared": False, "error_code": exc.code},
+            provenance={"producer": "_prepare_job_fixture", "job_type": job_type},
+        )
         return {
             "job_type": job_type,
             "passed": False,
-            "classification": "TOOL_ADAPTER",
+            "classification": "EVIDENCE_METHOD_RED",
             "error": evidence["stable_error_code"],
             "errors": [evidence],
         }
     except Exception as exc:
-        await connection.rollback()
+        await setup_connection.rollback()
+        evidence = _job_red_evidence(
+            f"job:{job_type}:prepare",
+            exc,
+            field="fixture_prepare",
+            expected={"prepared": True},
+            actual={"prepared": False, "error_type": type(exc).__name__},
+            provenance={"producer": "_prepare_job_fixture", "job_type": job_type},
+            stable_error_code="job_fixture_prepare_unexpected_error",
+        )
         return {
             "job_type": job_type,
             "passed": False,
-            "classification": "TOOL_ADAPTER",
-            "error": "job_fixture_prepare_unexpected_error",
-            "errors": [safe_exception_evidence(f"job:{job_type}:prepare", exc)],
+            "classification": "EVIDENCE_METHOD_RED",
+            "error": evidence["stable_error_code"],
+            "errors": [evidence],
         }
     row: dict[str, Any] = {"job_type": job_type}
     errors: list[dict[str, str]] = []
@@ -641,20 +811,56 @@ async def _execute_job(
             scenario, http, connection, fixture, run_id=run_id
         )
     except JobTerminalError as exc:
-        errors.append(safe_exception_evidence(f"job:{job_type}:success", exc))
+        errors.append(
+            _job_red_evidence(
+                f"job:{job_type}:success",
+                exc,
+                field="success_receipt",
+                expected={"status": "succeeded"},
+                actual={"status": "failed", "error_code": exc.code},
+                provenance={"producer": "_success_receipt", "job_type": job_type},
+            )
+        )
     except Exception as exc:
-        errors.append(safe_exception_evidence(f"job:{job_type}:success", exc))
+        errors.append(
+            _job_red_evidence(
+                f"job:{job_type}:success",
+                exc,
+                field="success_receipt",
+                expected={"status": "succeeded"},
+                actual={"status": "failed", "error_type": type(exc).__name__},
+                provenance={"producer": "_success_receipt", "job_type": job_type},
+            )
+        )
     try:
         row["fault_probe"] = await _fault_receipt(
             scenario, http, connection, fixture, run_id=run_id
         )
     except JobTerminalError as exc:
-        errors.append(safe_exception_evidence(f"job:{job_type}:fault", exc))
+        errors.append(
+            _job_red_evidence(
+                f"job:{job_type}:fault",
+                exc,
+                field="fault_receipt",
+                expected={"retry_verified": True, "dead_letter_verified": True},
+                actual={"status": "failed", "error_code": exc.code},
+                provenance={"producer": "_fault_receipt", "job_type": job_type},
+            )
+        )
     except Exception as exc:
-        errors.append(safe_exception_evidence(f"job:{job_type}:fault", exc))
+        errors.append(
+            _job_red_evidence(
+                f"job:{job_type}:fault",
+                exc,
+                field="fault_receipt",
+                expected={"retry_verified": True, "dead_letter_verified": True},
+                actual={"status": "failed", "error_type": type(exc).__name__},
+                provenance={"producer": "_fault_receipt", "job_type": job_type},
+            )
+        )
     row["passed"] = not errors
     if errors:
-        row.update(classification="AUTHORITY_VIOLATION", errors=errors)
+        row.update(classification="EVIDENCE_METHOD_RED", errors=errors)
     return row
 
 
@@ -663,6 +869,7 @@ async def collect_job_matrix(
     *,
     http: Any,
     connection: Any,
+    fixture_connection: Any | None = None,
     run_id: str,
     job_timeout_seconds: float = _DEFAULT_JOB_TIMEOUT_SECONDS,
 ) -> dict[str, Any]:
@@ -680,31 +887,55 @@ async def collect_job_matrix(
                 total=total,
             )
             try:
+                execute_kwargs: dict[str, Any] = {"run_id": run_id}
+                if fixture_connection is not None:
+                    execute_kwargs["fixture_connection"] = fixture_connection
                 row = await asyncio.wait_for(
                     _execute_job(
                         scenario,
                         http,
                         connection,
                         fixture,
-                        run_id=run_id,
+                        **execute_kwargs,
                     ),
                     timeout=max(0.001, float(job_timeout_seconds)),
                 )
-            except TimeoutError as exc:
+            except TimeoutError:
+                evidence = _job_red_evidence(
+                    f"job:{job_type}",
+                    JobTerminalError("job_terminal_timeout"),
+                    field="job_terminal_completion",
+                    expected={"completed_within_seconds": job_timeout_seconds},
+                    actual={
+                        "status": "timed_out",
+                        "configured_timeout_seconds": job_timeout_seconds,
+                    },
+                    provenance={"producer": "collect_job_matrix", "job_type": job_type},
+                    stable_error_code="job_terminal_timeout",
+                )
                 row = {
                     "job_type": job_type,
                     "passed": False,
-                    "classification": "AUTHORITY_VIOLATION",
-                    "error": "job_terminal_timeout",
-                    "errors": [safe_exception_evidence(f"job:{job_type}", exc)],
+                    "classification": "EVIDENCE_METHOD_RED",
+                    "error": evidence["stable_error_code"],
+                    "errors": [evidence],
                 }
             except Exception as exc:
+                evidence = _job_red_evidence(
+                    f"job:{job_type}",
+                    exc,
+                    field="job_terminal_completion",
+                    expected={"status": "completed"},
+                    actual={"status": "failed", "error_type": type(exc).__name__},
+                    provenance={"producer": "collect_job_matrix", "job_type": job_type},
+                    stable_error_code="job_terminal_execution_failed",
+                )
                 row = {
                     "job_type": job_type,
                     "passed": False,
-                    "classification": "AUTHORITY_VIOLATION",
-                    "error": "job_terminal_execution_failed",
-                    "errors": [safe_exception_evidence(f"job:{job_type}", exc)],
+                    "classification": "EVIDENCE_METHOD_RED",
+                    "error": evidence["stable_error_code"],
+                    "errors": [evidence],
                 }
             receipts.append(row)
             _emit_progress(
@@ -753,6 +984,48 @@ def _emit_progress(*, job_type: str, phase: str, current: int, total: int) -> No
     )
 
 
+def _database_name(dsn: str) -> str:
+    return urllib.parse.unquote(urllib.parse.urlsplit(dsn).path.lstrip("/"))
+
+
+def _cleanup_dsn(runtime_dsn: str) -> str:
+    last: TerminalCredentialError | None = None
+    for prefix in ("costflow_staging", "costflow_semantic_"):
+        try:
+            cleanup = load_terminal_dsn(
+                dsn_env=_CLEANUP_DSN_ENV,
+                database_prefix=prefix,
+            ).value()
+            break
+        except TerminalCredentialError as exc:
+            last = exc
+    else:
+        raise JobTerminalError(
+            str((last or TerminalCredentialError("cleanup_dsn_missing")).code)
+        ) from None
+    runtime_database = _database_name(runtime_dsn)
+    cleanup_database = _database_name(cleanup)
+    if not runtime_database or cleanup_database != runtime_database:
+        raise JobTerminalError(
+            "cleanup_database_mismatch",
+            diagnostic={
+                "item": "job_fixture_owner_connection",
+                "field": "database",
+                "expected": runtime_database,
+                "actual": cleanup_database,
+                "provenance": {
+                    "expected": "scenario.runtime.dsn_env",
+                    "actual": _CLEANUP_DSN_ENV,
+                },
+                "blocked_by": [],
+            },
+            first_failure_code_location=(
+                "scripts/phase9_authority_job_receipts.py:_cleanup_dsn"
+            ),
+        )
+    return cleanup
+
+
 async def _run(
     scenario_path: Path,
     output: Path,
@@ -772,15 +1045,26 @@ async def _run(
         connection = await AsyncConnection.connect(scenario.dsn, row_factory=dict_row)
     except Exception:
         raise JobTerminalError("staging_postgres_connection_failed") from None
+    cleanup_dsn = _cleanup_dsn(scenario.dsn)
+    try:
+        fixture_connection = await AsyncConnection.connect(
+            cleanup_dsn,
+            row_factory=dict_row,
+        )
+    except Exception:
+        await connection.close()
+        raise JobTerminalError("cleanup_postgres_connection_failed") from None
     try:
         payload = await collect_job_matrix(
             scenario,
             http=RealHttp(scenario.api_url),
             connection=connection,
+            fixture_connection=fixture_connection,
             run_id=f"authority-jobs-{scenario.binding['commit'][:8]}-{int(time.time())}",
             job_timeout_seconds=job_timeout_seconds,
         )
     finally:
+        await fixture_connection.close()
         await connection.close()
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(

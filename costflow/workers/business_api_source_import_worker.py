@@ -36,11 +36,26 @@ class BusinessApiSourceImportWorker(QThread):
         self._decision_submitted = False
         self._ramp_resolutions: list[dict] = []
         self._failure: Exception | None = None
+        self._preview_result: dict = {}
+        self._confirmed_result: dict = {}
+        self._cancelled_result: dict = {}
         self._close_cancel_requested = threading.Event()
 
     @property
     def failure(self) -> Exception | None:
         return self._failure
+
+    @property
+    def preview_result(self) -> dict:
+        return dict(self._preview_result)
+
+    @property
+    def confirmed_result(self) -> dict:
+        return dict(self._confirmed_result)
+
+    @property
+    def cancelled_result(self) -> dict:
+        return dict(self._cancelled_result)
 
     @property
     def close_cancel_requested(self) -> bool:
@@ -75,6 +90,7 @@ class BusinessApiSourceImportWorker(QThread):
                 if self.close_cancel_requested:
                     self._cancel_preview_after_close()
                     return
+                self._preview_result = dict(preview)
                 self.preview_ready.emit(preview)
                 decision = self._decisions.get()
                 if decision == "confirm":
@@ -97,10 +113,12 @@ class BusinessApiSourceImportWorker(QThread):
                         preview = dict(result)
                         self._prepare_next_decision()
                         continue
+                    self._confirmed_result = dict(result)
                     self.confirmed.emit(result)
                 else:
                     result = self._lifecycle.cancel_preview()
                     if not self.close_cancel_requested:
+                        self._cancelled_result = dict(result)
                         self.cancelled.emit(result)
                 return
         except Exception as exc:  # noqa: BLE001 - surface lifecycle diagnostics to UI

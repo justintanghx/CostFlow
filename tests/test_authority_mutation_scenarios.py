@@ -14,6 +14,7 @@ from business_api.authority_mutation_scenarios import (
 )
 from business_api.models import MutationDryRunRequest
 from business_api.postgres_mutations import MUTATION_HANDLERS
+from scripts import phase9_authority_mutation_scenarios as mutation_terminal
 from scripts import phase9_authority_mutation_setup as mutation_setup
 from scripts.phase9_authority_mutation_scenarios import (
     PREPARE_RECEIPT_SCHEMA,
@@ -356,6 +357,37 @@ def test_driver_fails_closed_before_mutations_when_local_authority_trace_is_nonz
         )
 
 
+def test_generic_mutation_red_preserves_complete_method_evidence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fixture = mutation_scenarios()[0]
+    monkeypatch.setattr(mutation_terminal, "mutation_scenarios", lambda: (fixture,))
+
+    class FailingPreparer:
+        def prepare(self, _fixture):
+            raise ValueError("safe deterministic setup failure")
+
+    result = run_mutation_terminal(
+        _scenario(),
+        http=object(),  # type: ignore[arg-type]
+        postgres=object(),  # type: ignore[arg-type]
+        preparer=FailingPreparer(),
+        authority_trace=_authority_trace(),
+        run_id="test-run",
+    )
+
+    row = result["mutations"][0]
+    evidence = row["error_evidence"]
+    assert row["classification"] == "EVIDENCE_METHOD_RED"
+    assert evidence["diagnostic_completeness"] == {
+        "complete": True,
+        "missing": [],
+    }
+    assert evidence["diagnostic"]["item"].startswith("mutation:")
+    assert evidence["sanitized_error_message"] == "safe deterministic setup failure"
+    assert evidence["child_outcome"]["returncode"] is None
+
+
 def test_real_preparer_requires_exact_machine_receipt(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -387,3 +419,72 @@ def test_real_preparer_requires_exact_machine_receipt(
     )
 
     preparer.prepare(fixture)
+
+
+def test_real_preparer_preserves_failed_child_diagnostics(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture = mutation_scenarios()[0]
+    scenario = tmp_path / "scenario.json"
+    scenario.write_text("{}", encoding="utf-8")
+
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            returncode=2,
+            stdout=json.dumps(
+                {
+                    "code": "terminal_execution_failed",
+                    "error_type": "InsufficientPrivilege",
+                    "sanitized_error_message": (
+                        'permission denied to set parameter "session_replication_role"'
+                    ),
+                }
+            ),
+            stderr="safe child stderr",
+        ),
+    )
+    preparer = RealFixturePreparer(
+        ("python", "prepare.py"),
+        scenario_path=scenario,
+        work_dir=tmp_path,
+    )
+
+    with pytest.raises(TerminalExecutionError) as caught:
+        preparer.prepare(fixture)
+
+    assert caught.value.child_outcome["returncode"] == 2
+    assert caught.value.child_outcome["stdout"]["bytes"] > 0
+    assert caught.value.child_outcome["stderr"]["sanitized_text"] == "safe child stderr"
+    assert caught.value.child_outcome["child_output"]["error_type"] == (
+        "InsufficientPrivilege"
+    )
+    assert caught.value.diagnostic["item"] == (
+        f"mutation:{fixture['operation']}:{fixture['entity_type']}"
+    )
+    assert caught.value.diagnostic["field"] == "fixture_setup_receipt"
+
+
+def test_mutation_setup_uses_matching_owner_dsn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database = "costflow_semantic_fixture"
+    monkeypatch.setenv(
+        "RUNTIME_DSN",
+        f"postgresql://costflow_business:runtime@127.0.0.1:5432/{database}",
+    )
+    monkeypatch.setenv(
+        "COSTFLOW_SEMANTIC_CLEANUP_DSN",
+        f"postgresql://supabase_admin:owner@127.0.0.1:5432/{database}",
+    )
+
+    dsn = mutation_setup._dsn(
+        {
+            "runtime": {
+                "dsn_env": "RUNTIME_DSN",
+            }
+        }
+    )
+
+    assert dsn.startswith("postgresql://supabase_admin:")

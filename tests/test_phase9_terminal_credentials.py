@@ -17,6 +17,8 @@ from scripts import phase9_semantic_parity_evidence as business
 from scripts.phase9_terminal_credentials import (
     TerminalCredentialError,
     assert_secret_free_command,
+    complete_red_evidence,
+    enforce_red_evidence_completeness,
     load_dpapi_password,
     load_terminal_dsn,
     safe_error_payload,
@@ -308,6 +310,105 @@ def test_exception_evidence_redacts_runtime_early_middle_late_values(
     assert evidence["error_type"] == "RuntimeError"
     assert evidence["message_redacted"] is True
     assert secret not in rendered
+
+
+def test_exception_evidence_preserves_structured_diagnostic_without_secret() -> None:
+    secret = secrets.token_urlsafe(24)
+    error = RuntimeError("diagnostic sentinel")
+    error.code = "diagnostic_failure"
+    error.diagnostic = {
+        "item": "view:cost_summary",
+        "field": "snapshot_version",
+        "expected": "revision-expected",
+        "actual": f"Bearer {secret}",
+        "provenance": "direct_postgres_vs_api_envelope",
+        "blocked_by": [],
+    }
+
+    evidence = safe_exception_evidence("view:cost_summary", error)
+    rendered = json.dumps(evidence, ensure_ascii=False, sort_keys=True)
+
+    assert evidence["diagnostic"]["item"] == "view:cost_summary"
+    assert evidence["diagnostic"]["field"] == "snapshot_version"
+    assert evidence["diagnostic"]["actual"] == "[REDACTED]"
+    assert secret not in rendered
+
+
+def test_complete_red_evidence_mechanically_enforces_required_fields() -> None:
+    error = RuntimeError("safe original failure")
+
+    evidence = complete_red_evidence(
+        "job:example",
+        error,
+        field="receipt",
+        expected={"status": "succeeded"},
+        actual={"status": "failed"},
+        provenance={"producer": "unit-test"},
+        first_failure_code_location="tests:test_complete_red_evidence",
+    )
+
+    assert evidence["classification"] == "EVIDENCE_METHOD_RED"
+    assert evidence["diagnostic_completeness"] == {
+        "complete": True,
+        "missing": [],
+    }
+    assert evidence["diagnostic"]["item"] == "job:example"
+    assert evidence["child_outcome"]["returncode"] is None
+    assert evidence["child_outcome"]["stdout"]["bytes"] == 0
+    assert evidence["child_outcome"]["stderr"]["bytes"] == 0
+
+    incomplete = enforce_red_evidence_completeness(
+        {"classification": "BLOCKING_BUSINESS"}
+    )
+    assert incomplete["classification"] == "EVIDENCE_METHOD_RED"
+    assert incomplete["diagnostic_completeness"]["complete"] is False
+    assert "diagnostic" in incomplete["diagnostic_completeness"]["missing"]
+
+    generic = complete_red_evidence(
+        "job:generic",
+        RuntimeError("generic failure"),
+        field="receipt",
+        expected={"status": "succeeded"},
+        provenance={"producer": "unit-test"},
+    )
+    assert generic["diagnostic"]["actual"] is None
+    assert generic["first_failure_code_location"] == ""
+    assert generic["diagnostic_completeness"]["complete"] is False
+    assert "diagnostic.actual" in generic["diagnostic_completeness"]["missing"]
+    assert (
+        "first_failure_code_location"
+        in generic["diagnostic_completeness"]["missing"]
+    )
+
+    unknown_location = {
+        **evidence,
+        "first_failure_code_location": "unknown",
+    }
+    rejected_unknown = enforce_red_evidence_completeness(unknown_location)
+    assert rejected_unknown["diagnostic_completeness"]["complete"] is False
+    assert (
+        "first_failure_code_location"
+        in rejected_unknown["diagnostic_completeness"]["missing"]
+    )
+
+    try:
+        raise RuntimeError("traceback location sentinel")
+    except RuntimeError as raised:
+        traceback_evidence = complete_red_evidence(
+            "job:traceback",
+            raised,
+            field="receipt",
+            expected={"status": "succeeded"},
+            actual={"status": "failed"},
+            provenance={"producer": "unit-test"},
+            first_failure_code_location="tests:incorrect_fallback",
+        )
+    assert traceback_evidence["first_failure_code_location"] != (
+        "tests:incorrect_fallback"
+    )
+    assert traceback_evidence["first_failure_code_location"].endswith(
+        ":test_complete_red_evidence_mechanically_enforces_required_fields"
+    )
 
 
 def test_subprocess_evidence_preserves_child_shape_and_redacts_all_streams() -> None:

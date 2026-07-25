@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import subprocess
@@ -16,6 +17,7 @@ from costflow.services.business_api_source_imports import (
     BUSINESS_FILE_IMPORT_TYPES,
     SOURCE_FILE_IMPORT_TYPES,
 )
+from scripts import phase9_authority_job_receipts as job_receipts
 from scripts import phase9_full_cloud_authority_terminal as authority
 from scripts.phase9_full_cloud_authority_terminal import (
     JOB_RECEIPT_SCHEMA,
@@ -1023,6 +1025,87 @@ def test_real_ui_driver_preserves_child_exception_type_message_and_id(
     assert captured.value.original_error_message == "exact child sentinel message"
 
 
+def test_real_ui_driver_missing_output_preserves_exit_streams_and_context(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scenario = tmp_path / "scenario.json"
+    scenario.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            returncode=3221226505,
+            stdout="",
+            stderr="native failure sentinel",
+        ),
+    )
+    driver = RealUiDriver(
+        scenario_path=scenario,
+        work_dir=tmp_path,
+        binding={"commit": "a" * 40, "tree": "b" * 40},
+    )
+
+    with pytest.raises(TerminalExecutionError) as caught:
+        driver.import_file({"import_type": "source_payment_lark"})
+
+    assert caught.value.child_outcome["returncode"] == 3221226505
+    assert caught.value.child_outcome["stderr"]["sanitized_text"] == (
+        "native failure sentinel"
+    )
+    assert caught.value.diagnostic["item"] == "import:source_payment_lark"
+    assert caught.value.diagnostic["actual"]["output_receipt"] is False
+    assert caught.value.first_failure_code_location.endswith("[missing_output]")
+
+
+def test_real_ui_driver_timeout_uses_last_child_progress_receipt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scenario = tmp_path / "scenario.json"
+    scenario.write_text("{}", encoding="utf-8")
+
+    def fake_run(command: list[str], **_kwargs: object) -> SimpleNamespace:
+        output = Path(command[command.index("--output") + 1])
+        output.write_text(
+            json.dumps(
+                {
+                    "schema": RECEIPT_SCHEMA,
+                    "ready": False,
+                    "classification": "EVIDENCE_METHOD_RED",
+                    "identity": "contract_ledger",
+                    "diagnostic": {
+                        "item": "import:contract_ledger",
+                        "field": "ui_driver_stage",
+                        "expected": "confirmed",
+                        "actual": "ui_entry_invoking",
+                        "provenance": {"events": []},
+                        "blocked_by": [],
+                    },
+                    "first_failure_code_location": (
+                        "scripts/phase9_full_cloud_authority_ui_driver.py:_run_import"
+                    ),
+                }
+            ),
+            encoding="utf-8",
+        )
+        raise subprocess.TimeoutExpired(command, 300)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    driver = RealUiDriver(
+        scenario_path=scenario,
+        work_dir=tmp_path,
+        binding={"commit": "a" * 40, "tree": "b" * 40},
+    )
+
+    with pytest.raises(TerminalExecutionError) as caught:
+        driver.import_file({"import_type": "contract_ledger"})
+
+    assert caught.value.diagnostic["actual"] == "ui_entry_invoking"
+    assert caught.value.child_outcome["child_output"]["diagnostic"]["item"] == (
+        "import:contract_ledger"
+    )
+    assert caught.value.first_failure_code_location.endswith(":_run_import")
+
+
 def test_real_postgres_uses_authoritative_projection_revision(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1056,6 +1139,52 @@ def test_real_postgres_uses_authoritative_projection_revision(
     )
 
     assert receipt["snapshot_version"] == "cost_code:42"
+
+
+def test_real_postgres_revision_mismatch_preserves_expected_and_actual(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    payload = {"projection_revision": "direct:41", "rows": []}
+
+    class Provider:
+        def __init__(self, _dsn: str) -> None:
+            return None
+
+        @staticmethod
+        def cost_summary(**_kwargs: object) -> dict:
+            return payload
+
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(authority, "PostgresReadModelProvider", Provider)
+    postgres = object.__new__(RealPostgres)
+    postgres.dsn = "postgresql://redacted/costflow_semantic_real_path"
+
+    with pytest.raises(TerminalExecutionError) as caught:
+        postgres.verify_view(
+            view_key="cost_summary",
+            api_envelope={
+                "read_model": "cost_summary",
+                "snapshot_version": "api:42",
+                "generated_at": "2026-07-23T00:00:00Z",
+                "scope": {},
+                "payload": payload,
+            },
+            project_id="B001",
+        )
+
+    assert caught.value.diagnostic == {
+        "item": "view:cost_summary",
+        "field": "snapshot_version",
+        "expected": "api:42",
+        "actual": "direct:41",
+        "provenance": {
+            "expected": "api_envelope.snapshot_version",
+            "actual": "postgres_direct_payload.projection_revision",
+        },
+        "blocked_by": [],
+    }
 
 
 def test_views_collect_early_middle_late_failures_without_first_exit(
@@ -1279,6 +1408,41 @@ def test_real_postgres_revalidates_phase3_batches_rows_and_final_collection(
     assert evidence["passed"] is True
     assert len(evidence["batches"]) == 2
     assert evidence["collection"]["source_revision"] == 2
+
+
+def test_phase3_affected_rows_uses_explicit_join_aliases(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    postgres = object.__new__(RealPostgres)
+    captured: dict[str, str] = {}
+
+    def one(query, _params):
+        captured["query"] = query
+        return {
+            "rows": [
+                {
+                    "record_key": "ramp:test",
+                    "source_form_key": "other_ramp",
+                    "identity_version": "ramp.identity.v2",
+                    "occurrence_ordinal": 1,
+                    "canonical_content_hash": "a" * 64,
+                    "raw_row_hash": "b" * 64,
+                    "is_deleted": False,
+                    "retirement_reason": "",
+                    "manual_overlay_count": 0,
+                }
+            ]
+        }
+
+    monkeypatch.setattr(postgres, "_one", one)
+
+    rows = postgres._phase3_affected_rows([{"record_key": "ramp:test"}])
+
+    assert len(rows) == 1
+    assert "using(record_key)" not in captured["query"].lower()
+    assert "split_counts.record_key=expected.record_key" in captured["query"]
+    assert "cell_counts.record_key=expected.record_key" in captured["query"]
+    assert "history_counts.record_key=expected.record_key" in captured["query"]
 
 
 def test_real_postgres_recomputes_ramp_collection_hash_from_rows(
@@ -1641,6 +1805,61 @@ def test_terminal_consumes_all_ten_real_job_receipts_without_synthetic_unresolve
         for row in rows
     )
     assert "UNRESOLVED" not in json.dumps(rows, sort_keys=True)
+
+
+def test_real_job_entry_uses_matching_owner_fixture_connection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import psycopg
+
+    runtime = SimpleNamespace(close_calls=0)
+    owner = SimpleNamespace(close_calls=0)
+
+    async def close_runtime() -> None:
+        runtime.close_calls += 1
+
+    async def close_owner() -> None:
+        owner.close_calls += 1
+
+    runtime.close = close_runtime
+    owner.close = close_owner
+    connections = iter((runtime, owner))
+
+    async def connect(_dsn, **_kwargs):
+        return next(connections)
+
+    async def collect(_scenario, *, http, connection, fixture_connection, run_id):
+        assert http is http_port
+        assert connection is runtime
+        assert fixture_connection is owner
+        assert run_id == "terminal-run:jobs"
+        return {"ready": True}
+
+    monkeypatch.setattr(
+        psycopg.AsyncConnection,
+        "connect",
+        staticmethod(connect),
+    )
+    monkeypatch.setattr(
+        job_receipts,
+        "_cleanup_dsn",
+        lambda runtime_dsn: runtime_dsn.replace("runtime", "owner"),
+    )
+    monkeypatch.setattr(job_receipts, "collect_job_matrix", collect)
+    scenario = SimpleNamespace(dsn="postgresql://runtime@127.0.0.1/db")
+    http_port = object()
+
+    payload = asyncio.run(
+        authority._collect_real_job_receipts_async(
+            scenario,
+            http_port,
+            run_id="terminal-run",
+        )
+    )
+
+    assert payload == {"ready": True}
+    assert runtime.close_calls == 1
+    assert owner.close_calls == 1
 
 
 def test_full_terminal_uses_real_job_collector_without_changing_import_or_mutation_paths(

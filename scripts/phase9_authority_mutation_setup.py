@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import urllib.parse
 from pathlib import Path
 from typing import Any
 
@@ -316,14 +317,37 @@ def _dsn(raw: dict[str, Any]) -> str:
     last: TerminalCredentialError | None = None
     for prefix in ("costflow_staging", "costflow_semantic_"):
         try:
-            return load_terminal_dsn(
+            runtime_dsn = load_terminal_dsn(
                 dsn_env=str(runtime.get("dsn_env") or ""),
                 password_file_env=str(runtime.get("dsn_password_file_env") or ""),
                 database_prefix=prefix,
             ).value()
+            break
         except TerminalCredentialError as exc:
             last = exc
-    raise last or TerminalCredentialError("staging_target_not_disposable_loopback")
+    else:
+        raise last or TerminalCredentialError("staging_target_not_disposable_loopback")
+    last = None
+    for prefix in ("costflow_staging", "costflow_semantic_"):
+        try:
+            cleanup_dsn = load_terminal_dsn(
+                dsn_env="COSTFLOW_SEMANTIC_CLEANUP_DSN",
+                database_prefix=prefix,
+            ).value()
+            break
+        except TerminalCredentialError as exc:
+            last = exc
+    else:
+        raise last or TerminalCredentialError("cleanup_dsn_missing")
+    runtime_database = urllib.parse.unquote(
+        urllib.parse.urlsplit(runtime_dsn).path.lstrip("/")
+    )
+    cleanup_database = urllib.parse.unquote(
+        urllib.parse.urlsplit(cleanup_dsn).path.lstrip("/")
+    )
+    if not runtime_database or cleanup_database != runtime_database:
+        raise TerminalCredentialError("cleanup_database_mismatch")
+    return cleanup_dsn
 
 
 def main(argv: list[str] | None = None) -> int:

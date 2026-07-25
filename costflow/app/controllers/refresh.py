@@ -383,7 +383,7 @@ class RefreshMixin:
 
     def _import_source_artifact_manual(self, source_key: str) -> bool:
         """Run the explicit server preview/confirm/cancel lifecycle for a source file."""
-        from PyQt6.QtCore import QEventLoop
+        from PyQt6.QtCore import QEventLoop, Qt
         from PyQt6.QtWidgets import QFileDialog, QMessageBox
 
         if getattr(self, "_costflow_db", None) is None:
@@ -450,37 +450,38 @@ class RefreshMixin:
         self._manual_source_import_worker = worker
         self._manual_source_import_label = label
         self._manual_source_import_result = False
+        self._manual_source_import_preview_response = {}
+        self._manual_source_import_confirmed_response = {}
         self._manual_source_import_terminal = False
+        queued = Qt.ConnectionType.QueuedConnection
         worker.preview_ready.connect(
-            lambda preview, source_worker=worker: self._on_manual_source_import_preview(
-                source_worker, preview
-            )
+            self._on_manual_source_import_preview_signal,
+            queued,
         )
         worker.confirmed.connect(
-            lambda response, source_worker=worker: self._on_manual_source_import_confirmed(
-                source_worker, response
-            )
+            self._on_manual_source_import_confirmed_signal,
+            queued,
         )
         worker.cancelled.connect(
-            lambda response, source_worker=worker: self._on_manual_source_import_cancelled(
-                source_worker, response
-            )
+            self._on_manual_source_import_cancelled_signal,
+            queued,
         )
         worker.failed.connect(
-            lambda error, source_worker=worker: self._on_manual_source_import_failed(
-                source_worker, error
-            )
+            self._on_manual_source_import_failed_signal,
+            queued,
         )
         worker.finished.connect(
-            lambda source_worker=worker: self._on_manual_source_import_worker_finished(
-                source_worker
-            )
+            self._on_manual_source_import_worker_finished_signal,
+            queued,
         )
         try:
             worker.start()
             loop.exec()
             worker.wait()
-            return bool(self._manual_source_import_result)
+            accepted = bool(self._manual_source_import_result)
+            if accepted:
+                self._refresh_after_manual_source_import()
+            return accepted
         finally:
             self._manual_source_import_active = False
             self._manual_source_import_loop = None
@@ -666,6 +667,9 @@ class RefreshMixin:
             return
         if bool(getattr(worker, "close_cancel_requested", False)):
             return
+        self._manual_source_import_preview_response = (
+            dict(preview) if isinstance(preview, dict) else {}
+        )
         label = str(getattr(self, "_manual_source_import_label", "Data source"))
         report = preview.get("report") if isinstance(preview, dict) else None
         report = report if isinstance(report, dict) else {}
@@ -702,9 +706,12 @@ class RefreshMixin:
         else:
             worker.cancel_preview()
 
-    def _on_manual_source_import_confirmed(self, worker, response: dict) -> None:
-        from PyQt6.QtWidgets import QMessageBox
+    def _on_manual_source_import_preview_signal(self, preview: dict) -> None:
+        worker = getattr(self, "_manual_source_import_worker", None)
+        if worker is not None:
+            self._on_manual_source_import_preview(worker, preview)
 
+    def _on_manual_source_import_confirmed(self, worker, response: dict) -> None:
         if worker is not getattr(self, "_manual_source_import_worker", None):
             return
         if bool(getattr(worker, "close_cancel_requested", False)):
@@ -713,25 +720,15 @@ class RefreshMixin:
         self._manual_source_import_result = True
         self._manual_import_done = True
         self._manual_import_refreshed = False
-        try:
-            self.load_default_excel(startup=True)
-        except Exception as exc:  # noqa: BLE001 - confirm succeeded; refresh is separately visible
-            QMessageBox.warning(
-                self,
-                "Import Confirmed; Refresh Failed",
-                format_source_import_failure(exc),
-            )
-        else:
-            self._manual_import_refreshed = True
-            revision = str(response.get("revision") or "") if isinstance(response, dict) else ""
-            suffix = f" Server revision: {revision}." if revision else ""
-            QMessageBox.information(
-                self,
-                "Import Confirmed",
-                "The server import was confirmed and CostFlow is refreshing authoritative data."
-                + suffix,
-            )
+        self._manual_source_import_confirmed_response = (
+            dict(response) if isinstance(response, dict) else {}
+        )
         self._quit_manual_source_import_loop()
+
+    def _on_manual_source_import_confirmed_signal(self, response: dict) -> None:
+        worker = getattr(self, "_manual_source_import_worker", None)
+        if worker is not None:
+            self._on_manual_source_import_confirmed(worker, response)
 
     def _on_manual_source_import_cancelled(self, worker, _response: dict) -> None:
         from PyQt6.QtWidgets import QMessageBox
@@ -749,6 +746,11 @@ class RefreshMixin:
         )
         self._quit_manual_source_import_loop()
 
+    def _on_manual_source_import_cancelled_signal(self, response: dict) -> None:
+        worker = getattr(self, "_manual_source_import_worker", None)
+        if worker is not None:
+            self._on_manual_source_import_cancelled(worker, response)
+
     def _on_manual_source_import_failed(self, worker, error: Exception) -> None:
         from PyQt6.QtWidgets import QMessageBox
 
@@ -765,12 +767,53 @@ class RefreshMixin:
         )
         self._quit_manual_source_import_loop()
 
+    def _on_manual_source_import_failed_signal(self, error: Exception) -> None:
+        worker = getattr(self, "_manual_source_import_worker", None)
+        if worker is not None:
+            self._on_manual_source_import_failed(worker, error)
+
     def _on_manual_source_import_worker_finished(self, worker) -> None:
         if worker is not getattr(self, "_manual_source_import_worker", None):
             return
         if not getattr(self, "_manual_source_import_terminal", False):
             self._manual_source_import_result = False
             self._quit_manual_source_import_loop()
+
+    def _on_manual_source_import_worker_finished_signal(self) -> None:
+        worker = getattr(self, "_manual_source_import_worker", None)
+        if worker is not None:
+            self._on_manual_source_import_worker_finished(worker)
+
+    def _refresh_after_manual_source_import(self) -> None:
+        from PyQt6.QtWidgets import QMessageBox
+
+        response = getattr(
+            self,
+            "_manual_source_import_confirmed_response",
+            {},
+        )
+        try:
+            self.load_default_excel(startup=True)
+        except Exception as exc:  # noqa: BLE001 - confirmation already succeeded
+            QMessageBox.warning(
+                self,
+                "Import Confirmed; Refresh Failed",
+                format_source_import_failure(exc),
+            )
+            return
+        self._manual_import_refreshed = True
+        revision = (
+            str(response.get("revision") or "")
+            if isinstance(response, dict)
+            else ""
+        )
+        suffix = f" Server revision: {revision}." if revision else ""
+        QMessageBox.information(
+            self,
+            "Import Confirmed",
+            "The server import was confirmed and CostFlow is refreshing "
+            f"authoritative data.{suffix}",
+        )
 
     def _quit_manual_source_import_loop(self) -> None:
         loop = getattr(self, "_manual_source_import_loop", None)

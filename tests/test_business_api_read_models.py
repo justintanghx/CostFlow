@@ -96,6 +96,7 @@ class FakeReadModelProvider:
             "project_types": list(project_types),
             "cost_owners": list(cost_owners),
             "user_id": user.user_id,
+            "projection_revision": "cost_summary:fixture-1",
         }
 
     def off_process_costs(self) -> dict:
@@ -433,6 +434,7 @@ def test_read_model_permissions_and_cost_summary_include_scope() -> None:
     assert body["scope"]["include_unconfirmed"] is False
     assert body["scope"]["cached_only"] is True
     assert body["payload"]["user_id"] == "user-1"
+    assert body["snapshot_version"] == body["payload"]["projection_revision"]
 
 
 def test_read_model_project_info_returns_presented_view_payload() -> None:
