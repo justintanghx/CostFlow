@@ -1292,6 +1292,14 @@ def test_cost_code_provider_runtime_qt_footer_contract_is_end_to_end() -> None:
         "source.raw_json::jsonb->'canonical_fields'->>'attachment_count'"
         in cost_scope_sql
     )
+    compact_cost_scope_sql = "".join(cost_scope_sql.split())
+    expected_attachment_count_sql = (
+        "nullif("
+        "substring(source.attachment_countfrom'[0-9]+')::integer,"
+        "0"
+        ")"
+    )
+    assert expected_attachment_count_sql in compact_cost_scope_sql
     assert display.footer_raw_cells["bg_amount"] == 50.0
     assert display.footer_raw_cells["subject_incurred_dynamic_cost"] == 55.0
     assert display.footer_raw_cells["flow_amount"] == 55.0

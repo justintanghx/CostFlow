@@ -812,7 +812,10 @@ def _load_cost_scope(
                    source.desc_project as flow_project,
                    source.payer,source.payee,source.has_attachment,
                    coalesce(
-                     nullif(source.attachment_count,0),
+                     nullif(
+                       substring(source.attachment_count from '[0-9]+')::integer,
+                       0
+                     ),
                      nullif(
                        source.raw_json::jsonb->'canonical_fields'->>'attachment_count',
                        ''

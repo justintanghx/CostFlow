@@ -1984,7 +1984,9 @@ Phase 2 focused additions:
   `test_postgres_ramp_reconciliation.py`, `test_postgres_import_lifecycle.py`
   and `test_import_help_dialog.py`.
 - Strict runtime rows, native Payment/Metrics evidence, revision/scope derived
-  caching, stale-publication clearing and zero local authority are covered by
+  caching, stale-publication clearing, zero local authority and type-safe
+  human-readable attachment-count handling in Cost Code/Fee Category reads are
+  covered by
   `test_analysis_projection_read_model.py`,
   `test_analysis_projection_desktop_authority.py`,
   `test_analysis_projection_ui_entry.py`,
