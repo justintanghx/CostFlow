@@ -1120,7 +1120,9 @@ def _semantic_details(
             values = dict(row["values"])
             identity = _correctness_identity(view_key, row, values)
             for field in SEMANTIC_CORRECTNESS_FIELDS[view_key]:
-                if view_key == "flow" and _display_decimal_text(values[field]) == "0":
+                if view_key in {"flow", "cost_code"} and _display_decimal_text(
+                    values[field]
+                ) == "0":
                     continue
                 records.append(_metric_record(f"{identity}:{field}", field, values[field]))
             optional_overrun = {

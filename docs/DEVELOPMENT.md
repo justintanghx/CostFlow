@@ -1965,6 +1965,14 @@ of the superseded harness and is not an acceptable 2.2.2 release contract.
 | Retired local save | — | **Not a 2.2.2 product operation** - shared-business writes use typed API mutations and PostgreSQL authority. |
 | Crash guard | — | **None** |
 
+The final approved 2.2.2 money boundary sums PostgreSQL numeric values as
+Python `Decimal`, rounds once after aggregation to two places with
+`ROUND_HALF_UP`, and rejects binary-float aggregation. Gate propagation is
+limited to the exact approved vendor totals `VEN-0167=117211.78` and
+`VEN-0347=201408.97`; Payment adjudication `D221-023` binds the rejected legacy
+total `5378693.74` to the approved detail-consistent total `5448687.17`.
+Unrelated semantic differences remain strict RED.
+
 The formal semantic runtime keeps the generic HTTP timeout for normal local operations, but gives the runtime manifest and snapshot reads a bounded 120-second window. Those two views can legitimately serialize the complete 30,685-record Flow payload; a transport timeout remains technical RED and still preserves the sanitized child outcome.
 
 Phase 2 focused additions:

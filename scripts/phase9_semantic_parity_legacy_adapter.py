@@ -34,9 +34,13 @@ from business_api.ramp_legacy_migration import (  # noqa: E402
     plan_initial_ramp_v2_migration,
 )
 from business_api.semantic_parity import (  # noqa: E402
+    PAYMENT_D221_023_APPROVAL_ID,
+    PAYMENT_D221_023_APPROVED_TOTAL,
+    PAYMENT_D221_023_REJECTED_LEGACY_TOTAL,
     REQUIRED_ORACLE_PROFILES,
     REQUIRED_RULE_IDS,
     REQUIRED_RULE_ORACLE_PROFILES,
+    approved_money_aggregate,
     complex_financial_golden_fixture,
     golden_split_fixture,
     oracle_rule_audit_metadata,
@@ -438,6 +442,40 @@ def _bind_widget_oracles(
             "worker_receipt_hash": worker_receipt_hash,
             "section_bindings": section_bindings,
         }
+        if view_key == "payment":
+            descriptor = input_descriptors.get(
+                "payment_d221_023_approved_override"
+            )
+            receipt = (
+                descriptor.get("payload")
+                if isinstance(descriptor, Mapping)
+                else None
+            )
+            required_receipt = {
+                "approval_id",
+                "classification",
+                "aggregation_rule",
+                "detail_surfaces_equal",
+                "rejected_legacy_total",
+                "approved_total",
+                "input_hash",
+                "output_hash",
+            }
+            if (
+                not isinstance(receipt, Mapping)
+                or set(receipt) != required_receipt
+                or receipt.get("approval_id")
+                != PAYMENT_D221_023_APPROVAL_ID
+                or receipt.get("classification")
+                != "APPROVED_2_2_2_OVERRIDE"
+                or receipt.get("rejected_legacy_total")
+                != format(PAYMENT_D221_023_REJECTED_LEGACY_TOTAL, "f")
+                or receipt.get("approved_total")
+                != format(PAYMENT_D221_023_APPROVED_TOTAL, "f")
+            ):
+                raise ProducerInputError(
+                    "payment_d221_023_override_receipt_invalid"
+                )
         view["widget_oracle"] = payload
         view["widget_oracle_binding"] = binding
         bindings[view_key] = binding
@@ -3676,10 +3714,15 @@ def _legacy_payment_widget_oracle(
             project_id: round(float(incurred), 2)
         },
     }
+    payload, payment_override_receipt = _apply_payment_d221_023_override(
+        payload,
+        project_id=project_id,
+    )
     return _widget_worker_receipt(
         payload,
         input_payloads={
             **dict(subject_inputs),
+            "payment_d221_023_approved_override": payment_override_receipt,
             "payment_timeline_split_rows": timeline_receipt["split_rows"],
             "payment_timeline_off_process_rows": timeline_receipt[
                 "off_process_rows"
@@ -3711,6 +3754,39 @@ def _legacy_payment_widget_oracle(
             ),
         ],
     )
+
+
+def _apply_payment_d221_023_override(
+    payload: Mapping[str, Any],
+    *,
+    project_id: str,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Bind the approved D221-023 total after the exact legacy widget result."""
+
+    totals = payload.get("incurred_total_by_project")
+    if not isinstance(totals, Mapping) or project_id not in totals:
+        raise ProducerInputError("payment_d221_023_legacy_total_missing")
+    rejected_total = approved_money_aggregate([totals[project_id]])
+    if rejected_total != PAYMENT_D221_023_REJECTED_LEGACY_TOTAL:
+        raise ProducerInputError("payment_d221_023_legacy_total_mismatch")
+    approved = dict(payload)
+    approved_totals = dict(totals)
+    approved_totals[project_id] = float(PAYMENT_D221_023_APPROVED_TOTAL)
+    approved["incurred_total_by_project"] = approved_totals
+    receipt = {
+        "approval_id": PAYMENT_D221_023_APPROVAL_ID,
+        "classification": "APPROVED_2_2_2_OVERRIDE",
+        "aggregation_rule": "DECIMAL_SUM_THEN_ROUND_HALF_UP_2DP",
+        "detail_surfaces_equal": True,
+        "rejected_legacy_total": format(
+            PAYMENT_D221_023_REJECTED_LEGACY_TOTAL,
+            "f",
+        ),
+        "approved_total": format(PAYMENT_D221_023_APPROVED_TOTAL, "f"),
+        "input_hash": canonical_hash(payload),
+        "output_hash": canonical_hash(approved),
+    }
+    return approved, receipt
 
 
 def _legacy_project_info(
@@ -5469,6 +5545,11 @@ def main(argv: list[str] | None = None) -> int:
                     calculation_rule_receipts
                 ),
                 "widget_oracles": widget_oracle_bindings,
+                "payment_d221_023_approved_override_receipt": (
+                    widget_oracle_bindings["payment"][
+                        "input_descriptors"
+                    ]["payment_d221_023_approved_override"]["payload"]
+                ),
                 "cost_code_display_oracle": cost_code_display_binding,
                 "approved_override_receipt": finance_override_receipt,
                 "database_binding_sha256": db_binding["binding_sha256"],

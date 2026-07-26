@@ -1361,6 +1361,33 @@ def _evidence(scenario: dict[str, object], *, side: str) -> dict[str, object]:
             )
             for view_key in COMPOSITE_WIDGET_FIELDS
         }
+        payment_override_receipt = {
+            "approval_id": "D221-023",
+            "classification": "APPROVED_2_2_2_OVERRIDE",
+            "aggregation_rule": "DECIMAL_SUM_THEN_ROUND_HALF_UP_2DP",
+            "detail_surfaces_equal": True,
+            "rejected_legacy_total": "5378693.74",
+            "approved_total": "5448687.17",
+            "input_hash": legacy_adapter.canonical_hash(
+                {"incurred_total": "5378693.74"}
+            ),
+            "output_hash": legacy_adapter.canonical_hash(
+                {"incurred_total": "5448687.17"}
+            ),
+        }
+        payment_override_hash = legacy_adapter.canonical_hash(
+            payment_override_receipt
+        )
+        widget_receipts["payment"]["input_hashes"][
+            "payment_d221_023_approved_override"
+        ] = payment_override_hash
+        widget_receipts["payment"]["input_descriptors"][
+            "payment_d221_023_approved_override"
+        ] = {
+            "schema_version": "costflow.canonical_oracle_input.v1",
+            "payload": payment_override_receipt,
+            "sha256": payment_override_hash,
+        }
         widget_bindings = legacy_adapter._bind_widget_oracles(
             payload["views"],
             widget_receipts,

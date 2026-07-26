@@ -7,7 +7,7 @@ import importlib
 import json
 from collections.abc import Iterable, Mapping, Sequence
 from copy import deepcopy
-from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
+from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -80,6 +80,17 @@ _APPROVED_SPLIT_AUTHORITY_REPAIR_LEAVES = frozenset(
         "speed_lark:speed_lark:request:202605190052:2373932786319191366-L3-3",
     }
 )
+DECIMAL_VENDOR_AGGREGATION_APPROVAL_ID = (
+    "PHASE4_FINAL_DECIMAL_ROUND_HALF_UP_20260726"
+)
+APPROVED_DECIMAL_VENDOR_AMOUNTS = {
+    "VEN-0167": Decimal("117211.78"),
+    "VEN-0347": Decimal("201408.97"),
+}
+PAYMENT_D221_023_APPROVAL_ID = "D221-023"
+PAYMENT_D221_023_APPROVED_TOTAL = Decimal("5448687.17")
+PAYMENT_D221_023_REJECTED_LEGACY_TOTAL = Decimal("5378693.74")
+_MONEY_QUANTUM = Decimal("0.01")
 REQUIRED_OPERATION_SEQUENCE = (
     "create",
     "edit",
@@ -176,6 +187,8 @@ REQUIRED_ORACLE_PROFILES = {
             "ramp_complete_form_identity_v2",
             "remaining_unpaid_nonnegative",
             "dynamic_cost_exclusion",
+            "money_aggregation_decimal_sum_round_half_up_2dp",
+            "payment_d221_023_consistent_detail_total",
         ],
     },
     "current_cloud_architecture": {
@@ -907,10 +920,7 @@ def _classify_approved_amount_matrix_changes(
 ) -> None:
     """Carry explicit approved leaves into their exact downstream aggregates."""
 
-    if not leaf_result.get("ready") or not any(
-        isinstance(change, Mapping)
-        for change in leaf_result.get("approved_changes") or ()
-    ):
+    if not leaf_result.get("ready"):
         return
     for result in matrix_evaluation["results"]:
         rule_id = str(result.get("rule_id") or "")
@@ -939,6 +949,16 @@ def _classify_approved_amount_matrix_changes(
                     cloud_leaf_rows=cloud_leaf_rows,
                 )
             )
+            decimal_differences, decimal_bindings = (
+                _approved_decimal_vendor_aggregate_differences(
+                    bindings=vendor_bindings,
+                    active_project_ids=active_project_ids,
+                    legacy_leaf_rows=legacy_leaf_rows,
+                    cloud_leaf_rows=cloud_leaf_rows,
+                )
+            )
+            expected_differences.extend(decimal_differences)
+            approval_bindings.extend(decimal_bindings)
             approved = bool(expected_differences) and _canonical_nested(
                 differences
             ) == _canonical_nested(expected_differences)
@@ -1025,6 +1045,7 @@ def _validated_vendor_matrix_bindings(
     allowed_approvals = {
         "PHASE4_AMOUNT_CONSERVATION_HARD_GATE",
         "POSTGRES_SHARED_AUTHORITY_AND_RECOGNITION_2_1_27",
+        DECIMAL_VENDOR_AGGREGATION_APPROVAL_ID,
     }
     seen: set[tuple[str, str, str, str, str]] = set()
     validated: list[dict[str, str]] = []
@@ -1156,12 +1177,124 @@ def _approved_vendor_aggregate_differences(
     )
 
 
+def _approved_decimal_vendor_aggregate_differences(
+    *,
+    bindings: Sequence[Mapping[str, str]],
+    active_project_ids: frozenset[str],
+    legacy_leaf_rows: Sequence[Mapping[str, Any]],
+    cloud_leaf_rows: Sequence[Mapping[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+    """Prove only the two user-adjudicated Decimal aggregate differences."""
+
+    approved_bindings = [
+        dict(binding)
+        for binding in bindings
+        if binding["approval_id"] == DECIMAL_VENDOR_AGGREGATION_APPROVAL_ID
+    ]
+    if not approved_bindings or not active_project_ids:
+        return [], []
+    if {
+        binding["record_identity"] for binding in approved_bindings
+    } != set(APPROVED_DECIMAL_VENDOR_AMOUNTS):
+        return [], []
+
+    members_by_target: dict[str, set[str]] = {}
+    bindings_by_target_field: dict[
+        tuple[str, str], list[dict[str, str]]
+    ] = {}
+    for binding in approved_bindings:
+        members_by_target.setdefault(binding["record_identity"], set()).add(
+            binding["leaf_identity"]
+        )
+        bindings_by_target_field.setdefault(
+            (binding["record_identity"], binding["semantic_field"]),
+            [],
+        ).append(binding)
+
+    legacy_by_leaf = {
+        str(row.get("leaf_identity") or ""): row for row in legacy_leaf_rows
+    }
+    cloud_by_leaf = {
+        str(row.get("leaf_identity") or ""): row for row in cloud_leaf_rows
+    }
+    differences: list[dict[str, Any]] = []
+    used_bindings: list[dict[str, str]] = []
+    for vendor_id, approved_amount in sorted(
+        APPROVED_DECIMAL_VENDOR_AMOUNTS.items()
+    ):
+        member_ids = members_by_target.get(vendor_id, set())
+        if not member_ids:
+            return [], []
+        for leaf_identity in member_ids:
+            legacy_member = legacy_by_leaf.get(leaf_identity)
+            cloud_member = cloud_by_leaf.get(leaf_identity)
+            if (
+                legacy_member is None
+                or cloud_member is None
+                or _canonical_nested(
+                    legacy_member.get("vendor_attribution")
+                )
+                != _canonical_nested(
+                    cloud_member.get("vendor_attribution")
+                )
+            ):
+                return [], []
+        reference = _vendor_aggregate_record(
+            vendor_id,
+            member_ids=member_ids,
+            rows_by_leaf=legacy_by_leaf,
+            active_project_ids=active_project_ids,
+        )
+        candidate = _vendor_aggregate_record(
+            vendor_id,
+            member_ids=member_ids,
+            rows_by_leaf=cloud_by_leaf,
+            active_project_ids=active_project_ids,
+            decimal_sum=True,
+        )
+        if (
+            candidate is None
+            or _decimal(candidate["amount"], field="amount") != approved_amount
+        ):
+            return [], []
+        scoped_differences = compare_semantic_records(
+            [reference] if reference is not None else [],
+            [candidate],
+            cross_system=True,
+        )
+        if {
+            str(difference.get("field") or "")
+            for difference in scoped_differences
+        } != {"amount", "split_result"}:
+            return [], []
+        for difference in scoped_differences:
+            semantic_field = str(difference.get("field") or "")
+            field_bindings = bindings_by_target_field.get(
+                (vendor_id, semantic_field),
+                [],
+            )
+            if not field_bindings:
+                return [], []
+            used_bindings.extend(field_bindings)
+        differences.extend(scoped_differences)
+    return differences, sorted(
+        used_bindings,
+        key=lambda item: (
+            item["approval_id"],
+            item["leaf_identity"],
+            item["record_identity"],
+            item["semantic_field"],
+        ),
+    )
+
+
 def _vendor_aggregate_record(
     vendor_id: str,
     *,
     member_ids: set[str],
     rows_by_leaf: Mapping[str, Mapping[str, Any]],
     active_project_ids: frozenset[str],
+    decimal_sum: bool = False,
 ) -> dict[str, Any] | None:
     allowed_project_states = {
         "confirmed",
@@ -1192,18 +1325,25 @@ def _vendor_aggregate_record(
     if not members:
         return None
     attribution = members[0]["vendor_attribution"]
-    split_amount = round(
-        sum(
-            float(_decimal(row.get("amount"), field="amount"))
-            for row in members
-        ),
-        2,
+    exact_amount = approved_money_aggregate(
+        row.get("amount") for row in members
+    )
+    split_amount = (
+        float(exact_amount)
+        if decimal_sum
+        else round(
+            sum(
+                float(_decimal(row.get("amount"), field="amount"))
+                for row in members
+            ),
+            2,
+        )
     )
     return {
         "record_identity": vendor_id,
         "project": "",
         "cost_code": "",
-        "amount": str(split_amount),
+        "amount": format(exact_amount, "f") if decimal_sum else str(split_amount),
         "contract_attribution": [],
         "split_result": {
             "vendor_id": vendor_id,
@@ -2361,6 +2501,16 @@ def _decimal(value: Any, *, field: str) -> Decimal:
         raise SemanticParityError(
             f"semantic numeric field {field} is invalid", evidence={"value": value}
         ) from exc
+
+
+def approved_money_aggregate(values: Iterable[Any]) -> Decimal:
+    """Sum monetary values exactly and round once using approved 2.2.2 rules."""
+
+    total = sum(
+        (_decimal(value, field="amount") for value in values),
+        Decimal("0"),
+    )
+    return total.quantize(_MONEY_QUANTUM, rounding=ROUND_HALF_UP)
 
 
 def _currency_decimal(value: Any, *, field: str) -> Decimal:

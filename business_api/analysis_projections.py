@@ -231,7 +231,7 @@ def _metrics_contract_inputs(
             contract.project_id=any(%s::text[])
             or line.project_id=any(%s::text[])
           )
-        order by contract.id,line.id""",
+        order by contract.created_at,contract.id,line.created_at,line.id""",
         (org_id, list(project_ids), list(project_ids)),
     )
     by_id: dict[str, dict[str, Any]] = {}
@@ -869,7 +869,7 @@ def _load_cost_scope(
              and project.project_id=contract.project_id
              and coalesce(project.is_deleted,0)=0
             where contract.org_id=%s and coalesce(contract.is_deleted,0)=0
-            order by contract.id,line.id
+            order by contract.created_at,contract.id,line.created_at,line.id
             limit %s
             """,
             (
@@ -1277,7 +1277,6 @@ def _p1_ledger_contracts(
         if _text(row.get("project_id"))
     ]
     resolver = ProjectResolver(ProjectIndex(projects))
-
     def canonical_project(value: Any) -> str:
         raw = _text(value)
         if not raw:

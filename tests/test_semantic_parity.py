@@ -8,14 +8,18 @@ from pathlib import Path
 
 import pytest
 
+import business_api.semantic_parity as semantic_parity
 from business_api.financial_consistency import build_financial_contract
 from business_api.semantic_parity import (
+    APPROVED_DECIMAL_VENDOR_AMOUNTS,
+    DECIMAL_VENDOR_AGGREGATION_APPROVAL_ID,
     LEAF_COMPARISON_FIELDS,
     LEAF_DIFFERENCE_CATEGORIES,
     REQUIRED_OPERATION_SEQUENCE,
     REQUIRED_VIEW_KEYS,
     SEMANTIC_COMPARISON_FIELDS,
     SemanticParityError,
+    approved_money_aggregate,
     canonical_evidence_hash,
     compare_leaf_multiset,
     compare_semantic_records,
@@ -79,6 +83,75 @@ EXPECTED_RULE_ORACLE_PROFILES = {
     "recognition.vendor": "recognition_2_1_27",
     "split.rebuild": "calculation_2_2_0_p1",
 }
+
+
+def test_approved_money_aggregate_sums_decimal_and_rounds_half_up_once() -> None:
+    assert approved_money_aggregate(["0.004", "0.001"]) == Decimal("0.01")
+    assert approved_money_aggregate(["117211.770", "0.005"]) == Decimal(
+        "117211.78"
+    )
+
+
+def test_decimal_vendor_adjudication_accepts_only_exact_bound_totals() -> None:
+    def leaf(vendor_id: str, amount: str) -> dict[str, object]:
+        return {
+            "leaf_identity": f"leaf-{vendor_id}",
+            "project_id": "project-1",
+            "recognition_rule": {"project": "confirmed"},
+            "vendor_attribution": {
+                "vendor_id": vendor_id,
+                "vendor_name": vendor_id,
+            },
+            "amount": amount,
+        }
+
+    rows = [
+        leaf("VEN-0167", "117211.775"),
+        leaf("VEN-0347", "201408.965"),
+    ]
+    bindings = [
+        {
+            "approval_id": DECIMAL_VENDOR_AGGREGATION_APPROVAL_ID,
+            "leaf_identity": f"leaf-{vendor_id}",
+            "view": "recognition.vendor",
+            "record_identity": vendor_id,
+            "semantic_field": semantic_field,
+        }
+        for vendor_id in APPROVED_DECIMAL_VENDOR_AMOUNTS
+        for semantic_field in ("amount", "split_result")
+    ]
+
+    differences, used_bindings = (
+        semantic_parity._approved_decimal_vendor_aggregate_differences(
+            bindings=bindings,
+            active_project_ids=frozenset({"project-1"}),
+            legacy_leaf_rows=rows,
+            cloud_leaf_rows=rows,
+        )
+    )
+
+    assert len(differences) == 4
+    assert {difference["field"] for difference in differences} == {
+        "amount",
+        "split_result",
+    }
+    assert used_bindings == sorted(
+        bindings,
+        key=lambda item: (
+            item["approval_id"],
+            item["leaf_identity"],
+            item["record_identity"],
+            item["semantic_field"],
+        ),
+    )
+    drifted = deepcopy(rows)
+    drifted[0]["amount"] = "117211.785"
+    assert semantic_parity._approved_decimal_vendor_aggregate_differences(
+        bindings=bindings,
+        active_project_ids=frozenset({"project-1"}),
+        legacy_leaf_rows=rows,
+        cloud_leaf_rows=drifted,
+    ) == ([], [])
 
 
 def test_bundled_matrix_covers_critical_business_rules_and_all_imports() -> None:
@@ -312,7 +385,7 @@ def test_matrix_evaluation_requires_zero_diff_for_every_reimplemented_fixture() 
     fixture_ids = {
         rule["differential_fixture"]
         for rule in matrix["rules"]
-        if rule["classification"] == "REIMPLEMENTED" and rule.get("differential_fixture")
+        if rule.get("differential_fixture")
     }
     fixtures = {
         fixture_id: {"reference": [record], "candidate": [deepcopy(record)]}
@@ -342,7 +415,7 @@ def test_matrix_evaluation_accepts_only_the_tracked_empty_off_process_baseline()
     fixture_ids = {
         rule["differential_fixture"]
         for rule in matrix["rules"]
-        if rule["classification"] == "REIMPLEMENTED" and rule.get("differential_fixture")
+        if rule.get("differential_fixture")
     }
     fixtures = {
         fixture_id: {"reference": [record], "candidate": [deepcopy(record)]}
@@ -2344,7 +2417,7 @@ def _gate_evidence(matrix: dict[str, object], *, execution_path: str) -> dict[st
     fixture_ids = {
         rule["differential_fixture"]
         for rule in matrix["rules"]
-        if rule["classification"] == "REIMPLEMENTED" and rule.get("differential_fixture")
+        if rule.get("differential_fixture")
     }
     actual_views = {view_key: _actual_view_fixture(view_key) for view_key in REQUIRED_VIEW_KEYS}
     views = {view_key: _independent_oracle_view(view_key) for view_key in REQUIRED_VIEW_KEYS}

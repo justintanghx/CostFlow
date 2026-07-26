@@ -33,6 +33,8 @@ if str(ROOT) not in sys.path:
 from business_api.currency import BASE_CURRENCY  # noqa: E402
 from business_api.financial_consistency import validate_financial_contract  # noqa: E402
 from business_api.semantic_parity import (  # noqa: E402
+    APPROVED_DECIMAL_VENDOR_AMOUNTS,
+    DECIMAL_VENDOR_AGGREGATION_APPROVAL_ID,
     REQUIRED_OPERATION_SEQUENCE,
     REQUIRED_RULE_IDS,
     SEMANTIC_COMPARISON_FIELDS,
@@ -3551,10 +3553,13 @@ def _vendor_matrix_bindings(
             leaf_identity = str(row.get("leaf_identity") or "").strip()
             if not leaf_identity:
                 raise ProducerInputError("cloud_vendor_binding_leaf_identity_invalid")
-            for approval_id in (
+            approval_ids = [
                 "PHASE4_AMOUNT_CONSERVATION_HARD_GATE",
                 "POSTGRES_SHARED_AUTHORITY_AND_RECOGNITION_2_1_27",
-            ):
+            ]
+            if vendor_id in APPROVED_DECIMAL_VENDOR_AMOUNTS:
+                approval_ids.append(DECIMAL_VENDOR_AGGREGATION_APPROVAL_ID)
+            for approval_id in approval_ids:
                 for semantic_field in ("amount", "split_result"):
                     bindings.append(
                         {

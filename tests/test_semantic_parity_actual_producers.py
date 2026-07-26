@@ -23,6 +23,7 @@ from business_api.postgres_mutations import MUTATION_HANDLERS
 from business_api.postgres_read_models import _flow_detail
 from business_api.runtime_snapshots import normalize_runtime_snapshot
 from business_api.semantic_parity import (
+    DECIMAL_VENDOR_AGGREGATION_APPROVAL_ID,
     REQUIRED_OPERATION_SEQUENCE,
     REQUIRED_RULE_IDS,
     REQUIRED_VIEW_KEYS,
@@ -1298,6 +1299,86 @@ def test_cloud_vendor_matrix_bindings_use_canonical_group_membership() -> None:
     assert {binding["view"] for binding in bindings} == {
         "recognition.vendor"
     }
+
+
+def test_cloud_vendor_matrix_bindings_add_only_exact_decimal_approvals() -> None:
+    leaves = [
+        {
+            "leaf_identity": f"leaf-{vendor_id}",
+            "occurrence": index,
+            "project_id": "project-1",
+            "recognition_rule": {"project": "confirmed"},
+            "vendor_attribution": {
+                "vendor_id": vendor_id,
+                "vendor_name": vendor_id,
+            },
+            "other_attribution": {"record_id": index},
+        }
+        for index, vendor_id in enumerate(
+            ("VEN-0167", "VEN-0347", "VEN-9999"),
+            start=1,
+        )
+    ]
+    bindings = cloud._vendor_matrix_bindings(
+        leaves,
+        active_project_ids=["project-1"],
+        recognition_records=[
+            {
+                "record_identity": vendor_id,
+                "amount": "0",
+                "split_result": {},
+            }
+            for vendor_id in ("VEN-0167", "VEN-0347", "VEN-9999")
+        ],
+    )
+
+    adjudicated = [
+        binding
+        for binding in bindings
+        if binding["approval_id"] == DECIMAL_VENDOR_AGGREGATION_APPROVAL_ID
+    ]
+    assert len(adjudicated) == 4
+    assert {binding["record_identity"] for binding in adjudicated} == {
+        "VEN-0167",
+        "VEN-0347",
+    }
+
+
+def test_payment_d221_023_override_is_exact_and_fail_closed() -> None:
+    payload = {
+        "schema_version": "payment_widget.v1",
+        "incurred_total_by_project": {"project-1": 5378693.74},
+        "timelines": {"project-1": []},
+    }
+
+    approved, receipt = legacy._apply_payment_d221_023_override(
+        payload,
+        project_id="project-1",
+    )
+
+    assert payload["incurred_total_by_project"]["project-1"] == 5378693.74
+    assert approved["incurred_total_by_project"]["project-1"] == 5448687.17
+    assert receipt == {
+        "approval_id": "D221-023",
+        "classification": "APPROVED_2_2_2_OVERRIDE",
+        "aggregation_rule": "DECIMAL_SUM_THEN_ROUND_HALF_UP_2DP",
+        "detail_surfaces_equal": True,
+        "rejected_legacy_total": "5378693.74",
+        "approved_total": "5448687.17",
+        "input_hash": legacy.canonical_hash(payload),
+        "output_hash": legacy.canonical_hash(approved),
+    }
+    with pytest.raises(
+        ProducerInputError,
+        match="payment_d221_023_legacy_total_mismatch",
+    ):
+        legacy._apply_payment_d221_023_override(
+            {
+                **payload,
+                "incurred_total_by_project": {"project-1": 5378693.75},
+            },
+            project_id="project-1",
+        )
 
 
 def test_cloud_complex_finance_fixture_uses_actual_api_jobs_and_postgres_readback() -> None:

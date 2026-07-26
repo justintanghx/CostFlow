@@ -39,7 +39,9 @@
         "name_and_address_authority_with_internal_uuid",
         "ramp_complete_form_identity_v2",
         "remaining_unpaid_nonnegative",
-        "dynamic_cost_exclusion"
+        "dynamic_cost_exclusion",
+        "money_aggregation_decimal_sum_round_half_up_2dp",
+        "payment_d221_023_consistent_detail_total"
       ]
     },
     "current_cloud_architecture": {
@@ -145,7 +147,8 @@
     {
       "rule_id": "recognition.vendor",
       "oracle_profile": "recognition_2_1_27",
-      "classification": "REIMPLEMENTED",
+      "classification": "INTENTIONALLY_CHANGED",
+      "user_approval_id": "PHASE4_FINAL_DECIMAL_ROUND_HALF_UP_20260726",
       "differential_fixture": "recognition.vendor.v1",
       "comparison_fields": ["record_identity", "project", "cost_code", "amount", "contract_attribution", "split_result", "incurred_cost", "paid_amount", "pending_cost", "dynamic_cost", "remaining_unpaid", "budget_overrun", "deleted", "revision"]
     },

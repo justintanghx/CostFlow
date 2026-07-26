@@ -427,7 +427,7 @@ def test_supplier_rollup_includes_zero_master_and_leaf_unmatched_totals() -> Non
 
     assert result == SupplierRollupResult(
         output_revision=3,
-        row_count=4,
+        row_count=5,
         vendor_resolution_revision=5,
         leaf_output_revision=11,
     )
@@ -474,6 +474,19 @@ def test_supplier_rollup_includes_zero_master_and_leaf_unmatched_totals() -> Non
         },
         {
             "project_id": "project-1",
+            "group_key": "unmatched:Bulkbuild Material",
+            "section": "unconfirmed",
+            "vendor_id": "",
+            "vendor_number": "",
+            "vendor_name": "Bulkbuild Material",
+            "scope": "",
+            "is_master": False,
+            "is_unmatched": True,
+            "flow_count": 1,
+            "split_amount": 5000.0,
+        },
+        {
+            "project_id": "project-1",
             "group_key": "unmatched:Mystery Payee",
             "section": "unconfirmed",
             "vendor_id": "",
@@ -495,10 +508,10 @@ def test_supplier_rollup_includes_zero_master_and_leaf_unmatched_totals() -> Non
     assert "coalesce(project.is_deleted,0)=0" in leaf_query
     assert "leaf.recognized_project_state in" in leaf_query
     assert "'confirmed','suggested','manual_override','user'" in leaf_query
-    assert "join lateral" in leaf_query
-    assert "scoped.recognized_project_id=any" in leaf_query
-    assert "join source_transactions source" in leaf_query
-    assert "dynamic.\"column\"='include_in_dynamic'" in leaf_query
+    assert "join lateral" not in leaf_query
+    assert "leaf.recognized_project_id=any" in leaf_query
+    assert "join source_transactions source" not in leaf_query
+    assert "dynamic.\"column\"='include_in_dynamic'" not in leaf_query
 
 
 def test_vendor_and_supplier_jobs_replay_their_typed_manifests_without_writes() -> None:
