@@ -580,13 +580,17 @@ def test_manual_rows_replace_the_entire_automatic_record_tree() -> None:
         for sql, _params in cursor.calls
         if "from split_rows" in sql.lower()
     ]
-    assert any("coalesce(is_user_modified,0)=1" in sql for sql in manual_sql)
+    assert all("coalesce(is_user_modified,0)=1" not in sql for sql in manual_sql)
     assert any("coalesce(selected.is_deleted,0)=0" in sql for sql in manual_sql)
 
 
-@pytest.mark.parametrize("source_key", ["speed_lark", "payment_lark", "ramp"])
-def test_persisted_automatic_tree_is_recomputed_before_recognition_overlay(
+@pytest.mark.parametrize(
+    ("source_key", "reuse_persisted"),
+    [("speed_lark", True), ("payment_lark", True), ("ramp", False)],
+)
+def test_only_mature_speed_payment_trees_are_reused_before_recognition_overlay(
     source_key: str,
+    reuse_persisted: bool,
 ) -> None:
     source = _source_row()
     source["source_key"] = source_key
@@ -624,7 +628,7 @@ def test_persisted_automatic_tree_is_recomputed_before_recognition_overlay(
             "sort_order": 1,
             "project_name": "Project One",
             "cost_code": "01-00-0010",
-            "split_amount": "45.25",
+            "split_amount": "90.50",
             "recognized_project_id": "",
             "recognized_project_state": "",
             "recognized_project_name": "",
@@ -656,18 +660,30 @@ def test_persisted_automatic_tree_is_recomputed_before_recognition_overlay(
     )
 
     rows = _inserted_rows(cursor, "business_flow_projection_leaf_rows")
-    oracle = _oracle_rows(source)
-    assert result.leaf_rows == len(oracle)
-    assert [row["row_id"] for row in rows] == [
-        row.row_id for row in oracle
-    ]
-    assert [row["split_amount"] for row in rows] == [
-        row.split_amount for row in oracle
-    ]
-    assert round(
-        sum(row["split_amount"] for row in rows if row["is_leaf"]),
-        2,
-    ) == 90.51
+    if reuse_persisted:
+        assert result.leaf_rows == 2
+        assert [row["row_id"] for row in rows] == [
+            "persisted-parent",
+            "persisted-leaf",
+        ]
+        assert [row["split_amount"] for row in rows] == [90.50, 90.50]
+        assert round(
+            sum(row["split_amount"] for row in rows if row["is_leaf"]),
+            2,
+        ) == 90.50
+    else:
+        oracle = _oracle_rows(source)
+        assert result.leaf_rows == len(oracle)
+        assert [row["row_id"] for row in rows] == [
+            row.row_id for row in oracle
+        ]
+        assert [row["split_amount"] for row in rows] == [
+            row.split_amount for row in oracle
+        ]
+        assert round(
+            sum(row["split_amount"] for row in rows if row["is_leaf"]),
+            2,
+        ) == 90.51
     assert all(row["is_user_modified"] is False for row in rows)
 
 
@@ -859,7 +875,7 @@ def test_manual_tree_keeps_blank_record_key_siblings_of_named_modified_row() -> 
     _sql, params = cursor.calls[1]
     assert params[2] == [record_id]
     manual_lookup_sql = cursor.calls[0][0].lower()
-    assert "coalesce(is_user_modified,0)=1" in manual_lookup_sql
+    assert "coalesce(is_user_modified,0)=1" not in manual_lookup_sql
 
 
 def test_manual_tree_groups_row_specific_keys_under_the_canonical_source() -> None:

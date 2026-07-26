@@ -7,6 +7,7 @@ import atexit
 import json
 import multiprocessing
 import os
+from collections.abc import Mapping
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, replace
 from typing import Any
@@ -17,6 +18,8 @@ from costflow.constants import (
     FLOW_PROJECTION_PARALLEL_THRESHOLD,
     FLOW_PROJECTION_SHARDS_PER_WORKER,
     FLOW_PROJECTION_WORKER_LIMIT,
+    SOURCE_PAYMENT_LARK,
+    SOURCE_SPEED_LARK,
 )
 from costflow.cost_code import CostCodeEntry, CostCodeIndex, classify_level
 from costflow.paths import (
@@ -144,12 +147,12 @@ async def rebuild_flow_leaf_projection(
     automatic_sources: list[tuple[int, dict[str, Any]]] = []
     for index, source in enumerate(sources):
         record = _record_from_source(source)
-        manual = manual_by_key.get(record.record_key) or manual_by_record_id.get(
+        persisted = manual_by_key.get(record.record_key) or manual_by_record_id.get(
             record.record_id
         )
-        if manual:
+        if persisted and _reuse_persisted_tree(source, persisted):
             manual_sources.append((index, source))
-            manual_rows_by_index[index] = manual
+            manual_rows_by_index[index] = persisted
         else:
             automatic_sources.append((index, source))
 
@@ -248,6 +251,7 @@ async def stage_cost_code_projection_candidates(
     manual_by_key, manual_by_record_id = await _manual_rows(
         cur,
         sources=sources,
+        manual_only=True,
     )
     automatic_sources: list[tuple[int, dict[str, Any]]] = []
     for index, source in enumerate(sources):
@@ -709,14 +713,20 @@ async def _manual_rows(
     cur: Any,
     *,
     sources: list[dict[str, Any]],
+    manual_only: bool = False,
 ) -> tuple[dict[str, list[dict[str, Any]]], dict[int, list[dict[str, Any]]]]:
     record_keys = [_text(row.get("record_key")) for row in sources if _text(row.get("record_key"))]
     record_ids = [record_id_for_key(key) for key in record_keys]
+    manual_predicate = (
+        "and coalesce(is_user_modified,0)=1"
+        if manual_only
+        else ""
+    )
     await cur.execute(
-        """select distinct record_key,record_id
+        f"""select distinct record_key,record_id
         from split_rows
         where org_id=%s and coalesce(is_deleted,0)=0
-          and coalesce(is_user_modified,0)=1
+          {manual_predicate}
           and (record_key=any(%s) or record_id=any(%s))""",
         (ORG_ID, record_keys, record_ids),
     )
@@ -756,6 +766,22 @@ async def _manual_rows(
         elif record_key := _text(row.get("record_key")):
             by_key.setdefault(record_key, []).append(row)
     return by_key, by_record_id
+
+
+def _reuse_persisted_tree(
+    source: Mapping[str, Any],
+    rows: list[dict[str, Any]],
+) -> bool:
+    """Keep mature P1 trees, except automatic Ramp rows repaired from source."""
+
+    if _text(source.get("source_key")) in {
+        SOURCE_SPEED_LARK,
+        SOURCE_PAYMENT_LARK,
+    }:
+        return True
+    return any(bool(_int(row.get("is_user_modified"))) for row in rows)
+
+
 async def _project_authority(
     cur: Any,
 ) -> tuple[ProjectIndex, dict[str, dict[str, Any]]]:
