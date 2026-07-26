@@ -7,7 +7,6 @@ import atexit
 import json
 import multiprocessing
 import os
-from collections.abc import Mapping
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, replace
 from typing import Any
@@ -16,9 +15,8 @@ from costflow.constants import (
     FLOW_PROJECTION_COPY_BUFFER_BYTES,
     FLOW_PROJECTION_LEAF_INSERT_BATCH_SIZE,
     FLOW_PROJECTION_PARALLEL_THRESHOLD,
+    FLOW_PROJECTION_SHARDS_PER_WORKER,
     FLOW_PROJECTION_WORKER_LIMIT,
-    SOURCE_PAYMENT_LARK,
-    SOURCE_SPEED_LARK,
 )
 from costflow.cost_code import CostCodeEntry, CostCodeIndex, classify_level
 from costflow.paths import (
@@ -45,6 +43,7 @@ LEAF_INSERT_BATCH_SIZE = FLOW_PROJECTION_LEAF_INSERT_BATCH_SIZE
 COPY_BUFFER_BYTES = FLOW_PROJECTION_COPY_BUFFER_BYTES
 PROJECTION_PARALLEL_THRESHOLD = FLOW_PROJECTION_PARALLEL_THRESHOLD
 PROJECTION_WORKER_LIMIT = FLOW_PROJECTION_WORKER_LIMIT
+PROJECTION_SHARDS_PER_WORKER = FLOW_PROJECTION_SHARDS_PER_WORKER
 _PROJECTION_POOL: ProcessPoolExecutor | None = None
 _PROJECTION_POOL_WORKERS = 0
 
@@ -145,12 +144,12 @@ async def rebuild_flow_leaf_projection(
     automatic_sources: list[tuple[int, dict[str, Any]]] = []
     for index, source in enumerate(sources):
         record = _record_from_source(source)
-        persisted = manual_by_key.get(record.record_key) or manual_by_record_id.get(
+        manual = manual_by_key.get(record.record_key) or manual_by_record_id.get(
             record.record_id
         )
-        if persisted and _reuse_persisted_tree(source, persisted):
+        if manual:
             manual_sources.append((index, source))
-            manual_rows_by_index[index] = persisted
+            manual_rows_by_index[index] = manual
         else:
             automatic_sources.append((index, source))
 
@@ -249,7 +248,6 @@ async def stage_cost_code_projection_candidates(
     manual_by_key, manual_by_record_id = await _manual_rows(
         cur,
         sources=sources,
-        manual_only=True,
     )
     automatic_sources: list[tuple[int, dict[str, Any]]] = []
     for index, source in enumerate(sources):
@@ -326,36 +324,39 @@ async def _automatic_projection_batches(
             ),
             (),
         )
-    chunks = _balanced_chunks(sources, worker_count)
+    shards = _projection_shards(sources, worker_count)
     loop = asyncio.get_running_loop()
     pool = _get_projection_pool(worker_count)
     futures: list[asyncio.Future[Any]] = []
+    shard_keys: list[tuple[int, int]] = []
     try:
-        futures = [
-            loop.run_in_executor(
-                pool,
-                _project_automatic_copy_chunk,
-                (
-                    chunk,
-                    project_rows,
-                    cost_code_rows,
-                    vendor_rows,
-                    contract_rows,
-                    project_identities,
-                    output_revision,
-                    None,
-                    None,
-                ),
+        for shard_key, chunk in shards:
+            shard_keys.append(shard_key)
+            futures.append(
+                loop.run_in_executor(
+                    pool,
+                    _project_automatic_copy_chunk,
+                    (
+                        chunk,
+                        project_rows,
+                        cost_code_rows,
+                        vendor_rows,
+                        contract_rows,
+                        project_identities,
+                        output_revision,
+                        None,
+                        None,
+                    ),
+                )
             )
-            for chunk in chunks
-        ]
-        batches = await asyncio.gather(*futures)
+        completed = await asyncio.gather(*futures)
     except BaseException:
         for future in futures:
             future.cancel()
         _discard_projection_pool(pool)
         raise
-    return {}, tuple(batches)
+    batches_by_key = dict(zip(shard_keys, completed, strict=True))
+    return {}, tuple(batches_by_key[key] for key in sorted(batches_by_key))
 
 
 def _get_projection_pool(worker_count: int) -> ProcessPoolExecutor:
@@ -558,6 +559,34 @@ def _balanced_chunks(
     return [rows[offset::count] for offset in range(count) if rows[offset::count]]
 
 
+def _projection_shards(
+    rows: list[tuple[int, dict[str, Any]]],
+    worker_count: int,
+) -> list[tuple[tuple[int, int], list[tuple[int, dict[str, Any]]]]]:
+    """Split stable logical lanes into bounded tasks without changing COPY order."""
+
+    lanes = _balanced_chunks(rows, worker_count)
+    parts_by_lane: list[list[list[tuple[int, dict[str, Any]]]]] = []
+    for lane in lanes:
+        part_size = max(
+            1,
+            (len(lane) + PROJECTION_SHARDS_PER_WORKER - 1)
+            // PROJECTION_SHARDS_PER_WORKER,
+        )
+        parts_by_lane.append(
+            [
+                lane[offset : offset + part_size]
+                for offset in range(0, len(lane), part_size)
+            ]
+        )
+    return [
+        ((lane_index, part_index), parts[part_index])
+        for part_index in range(PROJECTION_SHARDS_PER_WORKER)
+        for lane_index, parts in enumerate(parts_by_lane)
+        if part_index < len(parts)
+    ]
+
+
 async def _persist_leaf_rows(
     cur: Any,
     rows: list[FlowLeafProjectionRow],
@@ -680,20 +709,14 @@ async def _manual_rows(
     cur: Any,
     *,
     sources: list[dict[str, Any]],
-    manual_only: bool = False,
 ) -> tuple[dict[str, list[dict[str, Any]]], dict[int, list[dict[str, Any]]]]:
     record_keys = [_text(row.get("record_key")) for row in sources if _text(row.get("record_key"))]
     record_ids = [record_id_for_key(key) for key in record_keys]
-    manual_predicate = (
-        "and coalesce(is_user_modified,0)=1"
-        if manual_only
-        else ""
-    )
     await cur.execute(
-        f"""select distinct record_key,record_id
+        """select distinct record_key,record_id
         from split_rows
         where org_id=%s and coalesce(is_deleted,0)=0
-          {manual_predicate}
+          and coalesce(is_user_modified,0)=1
           and (record_key=any(%s) or record_id=any(%s))""",
         (ORG_ID, record_keys, record_ids),
     )
@@ -733,22 +756,6 @@ async def _manual_rows(
         elif record_key := _text(row.get("record_key")):
             by_key.setdefault(record_key, []).append(row)
     return by_key, by_record_id
-
-
-def _reuse_persisted_tree(
-    source: Mapping[str, Any],
-    rows: list[dict[str, Any]],
-) -> bool:
-    """Keep mature P1 trees, except automatic Ramp rows repaired from source."""
-
-    if _text(source.get("source_key")) in {
-        SOURCE_SPEED_LARK,
-        SOURCE_PAYMENT_LARK,
-    }:
-        return True
-    return any(bool(_int(row.get("is_user_modified"))) for row in rows)
-
-
 async def _project_authority(
     cur: Any,
 ) -> tuple[ProjectIndex, dict[str, dict[str, Any]]]:

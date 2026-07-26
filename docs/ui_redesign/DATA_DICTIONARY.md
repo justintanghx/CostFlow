@@ -80,6 +80,12 @@ Missing/duplicate/conflicting identities, invalid levels, child-before-parent
 ordering, orphaned hierarchy or invalid merge/footer ownership fail closed.
 Cost Code rows additionally carry the complete 38-field display contract; the
 desktop must not infer omitted structure or fill missing business amounts.
+Level-3 detail rows extend their parent's financial merge group with the
+source-owned `attachment`, `download_info`, `flow_detail`, `flow_status`,
+`flow_type`, `payee`, `payer` and `request_no` columns; headers remain
+financial-only. Detail aliases use the canonical recognized cost-code
+description, bind `sw_cost_code` to that same recognized code and display
+missing download state as `0 / —`.
 
 ## Source Transaction Fields
 

@@ -343,7 +343,11 @@ The server supplies the complete 38-field Cost Code display row plus
 `runtime_presentation.v1` identity, hierarchy, merge/span and `footer_own`
 facts. Parents must precede children. Missing/duplicate/conflicting structure
 clears the view; the client does not synthesize parents, fill missing amounts
-with zero or infer footer ownership.
+with zero or infer footer ownership. A level-3 detail row alone adds the eight
+source-owned display columns to its inherited financial merge group; group
+headers do not absorb those source fields. The server also supplies the
+canonical recognized code/description aliases and the `0 / —` empty-download
+display, so the desktop does not derive either value.
 
 ### Contract Planning View
 

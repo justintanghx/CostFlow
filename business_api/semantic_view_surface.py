@@ -1180,6 +1180,8 @@ def _semantic_details(
                     isinstance(values[field], str) and not values[field].strip()
                 ):
                     continue
+                if view_key == "flow" and _display_decimal_text(values[field]) == "0":
+                    continue
                 records.append(_metric_record(f"{identity}:{field}", field, values[field]))
             optional_overrun = {
                 "cost_code": "subject_budget_overrun",

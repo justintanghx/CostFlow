@@ -134,7 +134,7 @@ See [§7.6](#76-redesign-phase-map) for the code/test mapping per phase.
 | Read-only source inspection | `business_api/source_data_read.py`, `costflow/services/source_data_read.py`, `costflow/app/controllers/source_data.py`, `costflow/views/source_data_dialog.py` | A source-row action reads the authoritative raw headers/values, canonical fields, provenance, link, recognition result, revision and content hash from PostgreSQL. A project action uses exact `recognized_project_id`, authenticated project scope and revision-bound keyset pages with explicit Speed Lark/Payment Lark/Ramp filters. Both paths run through cancellable workers, never read or write a local business table, and fail visibly when authority or permission is unavailable. |
 | Cloud desktop authority lifecycle | `costflow/app/controllers/cloud_authority.py`, `costflow/app/main_window.py`, `costflow/app/controllers/workbook.py`, `costflow/db.py` | `CloudAuthorityMixin` owns startup admission, presence/session-loss handling and cloud-runtime generations; `main_window.py` only wires the queued Qt signal and delegates startup. The hidden startup path opens SQLite for local-private state, admits only an active heartbeat-confirmed login that attaches `CloudRuntime`, permanently enables the shared-business SQLite write guard, and starts the first authoritative snapshot before `main()` may show the window. Cloud-mode `ensure_costflow()` never starts legacy business caches or `SyncEngine`. Session loss and window close cancel snapshot, mutation, job and SSE generations, clear all published business UI, and keep local business fallback disabled. |
 | Project / vendor / Cost Code recognition | `business_api/project_rollup_jobs.py`, `business_api/flow_leaf_projection.py`, `business_api/vendor_supplier_jobs.py`, `costflow/project_map.py` | Server jobs apply the exact 2.1.27 project-name/address, vendor-name and Cost Code normalization, fuzzy-match, threshold, method/state and user-confirmation priority. The leaf projection uses opaque compatibility identities for the name/address decision, maps the result back to the stable cloud UUID, then applies the existing signed-contract Cost Code alignment with the same vendor resolver. A protected user/manual row and custom manual structure remain byte-stable, while an unprotected sibling in the same partial-manual tree receives the current automatic recognition result instead of inheriting stale recognition. Supplier rollups accept only active master projects whose recognition state is `confirmed`, `suggested`, `manual_override` or `user`. Names/addresses are business authority, numbers are display-only, and stable UUIDs remain internal keys. Local resolver code is reference/migration support, not shipping runtime authority. |
-| Amount split & classification | `business_api/flow_leaf_projection.py`, `business_api/project_rollup_jobs.py`, `business_api/authority_jobs.py` | Server jobs apply the mature 2.2.0 P1 parsing, split-tree, amount-allocation, Decimal rounding and residual-distribution semantics after the frozen 2.1.27 recognition outputs. SplitEngine always receives the canonical source amount (or the higher-priority explicit source-cell override); the mature active-leaf sum is retained as a separate conservation authority and never replaces that input. Persisted mature Speed/Payment trees and genuinely user-modified trees remain authority; automatic Ramp trees are deterministically recomputed so current source amounts and cent-residual allocation cannot remain stale. Contract identity attribution is independent of financial inclusion status and falls back from an empty recognized vendor to the raw payee. Formal cross-system money comparisons use the same half-even cent boundary. The desktop never precomputes authoritative splits. |
+| Amount split & classification | `business_api/flow_leaf_projection.py`, `business_api/project_rollup_jobs.py`, `business_api/authority_jobs.py` | Server jobs apply the mature 2.2.0 P1 parsing, split-tree, amount-allocation, Decimal rounding and residual-distribution semantics after the frozen 2.1.27 recognition outputs. SplitEngine always receives the canonical source amount (or the higher-priority explicit source-cell override); the mature active-leaf sum is retained as a separate conservation authority and never replaces that input. A persisted tree remains authority only when it contains a genuinely user-modified row; automatic Speed, Payment and Ramp trees are deterministically recomputed so current source amounts, hierarchy and cent-residual allocation cannot remain stale. Contract identity attribution is independent of financial inclusion status and falls back from an empty recognized vendor to the raw payee. Formal cross-system money comparisons preserve canonical flow precision until the mature presentation boundary. The desktop never precomputes authoritative splits. |
 | Cost rollups & summaries | `business_api/project_rollup_jobs.py`, `business_api/postgres_read_models.py`, `costflow/services/cloud_financial_display.py`, `costflow/app/controllers/cloud_authority.py`, `costflow/views/grid_columns.py` | PostgreSQL jobs persist complete immutable project-rollup revisions with a canonical hash. Scoped source/project/split/cost changes recompute only affected projects and copy unchanged projects forward; opening, filtering or sorting a view never triggers a rebuild. Contract-rollup jobs reuse the 2.2.0 P1 matcher and persist leaf attribution; explicit row overrides remain higher priority. Calculated splits retain the mature 2.2.0 P1 amount, rounding and residual semantics, while the three recognition families remain exact 2.1.27. The formal composite Oracle rebuilds project recognition, leaf rows, vendor resolution, supplier/contract/project rollups and cost-report snapshots in dependency order. After session readiness, the desktop atomically publishes one verified revision to the grid, footer, summary, widgets and export. Missing or inconsistent evidence clears the view and never invokes the legacy local presenter. The shared `financial_contract.v1` supplies same-name project metrics at one revision across views and the desktop validates its USD currency and content hash. |
 | Interactive grid | `costflow/views/grid.py`, `costflow/views/grid_columns.py`, `costflow/services/grid_clipboard.py`, `costflow/app/controllers/grid_controller.py`, `costflow/app/controllers/navigation.py` | Render rows/matrices, grouped headers, column visibility, copy/paste, sorting. Copying a visually merged selection emits matching HTML and plain-text clipboard tables in which each shared value appears only at its merge origin and continuation rows remain blank. Scoped master views such as contract ledger force a grid refresh when the scope changes but the view mode is already active, and contract-ledger async results carry a scope signature so stale rows are discarded instead of repainting the wrong project. |
 | Cell editing + undo | `costflow/app/controllers/cloud_authority.py`, `costflow/app/controllers/editing.py`, `costflow/workers/cloud_runtime_worker.py` | In the 2.2.2 cloud runtime, an edit immediately shows pending state, then enqueues an idempotent typed mutation off the UI thread with the verified field/row revision. Accepted mutations run serially and are never cancelled by a later edit; failures remain visible and authority reloads after the queue drains. Conflicts require an explicit adopt-cloud or retry-from-current-revision choice. No normal cloud edit writes `cell_state`, a sync queue or another shared-business SQLite table. Legacy undo/local persistence remains outside the configured cloud runtime. |
@@ -389,10 +389,12 @@ pool-wait metrics. Full flow-leaf rebuilds partition the stable source order
 across at most four spawn-isolated compute processes, retain the established
 recognition oracle, join the shards only after every process succeeds, and then
 publish the complete leaf set through one PostgreSQL `COPY`. A bounded persistent
-pool is reused only for the same worker count, while every task receives the full
-current source/master/rule inputs; workers return compact preformatted COPY
-chunks and a failed shard is discarded before any database write. Small scoped
-jobs remain inline so ordinary edits do not pay process-startup cost. The staging
+pool is reused only for the same worker count. Each stable logical lane is split
+into at most two bounded tasks, scheduled across the same process cap, and then
+reassembled in the original lane order; every task receives the full current
+source/master/rule inputs. Workers return compact preformatted COPY chunks and a
+failed shard is discarded before any database write. Small scoped jobs remain
+inline so ordinary edits do not pay process-startup cost. The staging
 performance collector runs the real rebuild in an exact 4-core/8-GiB cgroup,
 uses one warm-up plus three measured runs for both 30,685 active sources
 (`speed_lark=24,295`, `payment_lark=2,770`, `ramp=3,620`) and a
@@ -2073,16 +2075,16 @@ eligibility, cross-system revision independence, strict same-system revision
 binding and cent-level conservation. Formal recovery keeps the raw canonical
 source amount independently bound while both leaf sets conserve against the
 exact mature P1 effective-parent amount. A persisted tree is reused only when
-it contains a genuinely user-modified row or belongs to the mature
-Speed/Payment authority. Automatic Ramp trees are recomputed from current
-source authority before recognition and remain eligible for candidate
-recomputation rather than being deleted as an empty candidate.
+it contains a genuinely user-modified row. Automatic Speed, Payment and Ramp
+trees are recomputed from current source authority before recognition and
+remain eligible for candidate recomputation rather than being deleted as an
+empty candidate.
 The regressions also bind Ramp leaf/parent row prefixes to the canonical
 `record_id`, require canonical semantic-record lists for Cloud footers, preserve
 total-only financial totals through Cost Code enrichment, retain unmatched
-non-empty fee-category Cost Code identities and descriptions, omit blank
-semantic amount cells while preserving explicit zero, apply the currency cent
-boundary at PostgreSQL flow readback, and select the newest immutable Cost
+non-empty fee-category Cost Code identities and descriptions, omit blank and
+explicit-zero Flow semantic amount cells, preserve canonical source precision
+at PostgreSQL flow readback, and select the newest immutable Cost
 Report capture per project. Cost Code runtime rows reuse the mature detail,
 attachment, dynamic-flag, split-level and recognized-code display contracts.
 The Cloud calculation worker now emits the supplier
@@ -2098,11 +2100,15 @@ the approved leaf change matches that tuple, and the target record/field is
 present in the canonical Cloud projection. Field-only, wildcard,
 leaf-identity-as-record-identity and implicit aggregate/widget propagation are
 forbidden; missing, malformed, duplicate or unverifiable tuples fail closed.
-The current projection exposes no auditable leaf-to-view-record lineage, so its
-producer explicitly emits the allowed zero-tuple set rather than inferring a
-binding. Footer and summary differences still require the exact validated
-section receipt, while actual-view and Cloud-to-account comparisons remain
-strict and do not consume leaf approvals. Cost Code detail
+The Cloud evidence adapter enumerates canonical leaf-to-vendor matrix tuples
+before the Gate observes any RED. The Gate activates only tuples whose exact
+leaf and approval ID are already approved, then independently rebuilds the
+active-project, vendor-name-grouped aggregate and requires the complete
+difference set to match. Worker roster ordering instead uses deterministic
+binary text collation and remains a strict, unapproved comparison. Footer and
+summary differences still require the exact
+validated section receipt, while actual-view and Cloud-to-account comparisons
+remain strict and do not consume leaf approvals. Cost Code detail
 identity includes its parent scope, and only nested cross-system revision values
 are normalized; same-system revision, content hashes and non-approved business
 fields remain strict. Approved 2.2.2 view sections are skipped only when the

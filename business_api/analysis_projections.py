@@ -18,6 +18,7 @@ from costflow.cost_rollup import code_ancestors, code_level, compute_three_cols
 from costflow.services.runtime_presentation import (
     COST_CODE_BUDGET_SPAN_FIELDS,
     COST_CODE_SHARED_COLUMNS,
+    COST_CODE_SOURCE_SHARED_COLUMNS,
 )
 
 from .financial_authority import (
@@ -810,7 +811,15 @@ def _load_cost_scope(
                    source.desc_details as flow_details,
                    source.desc_project as flow_project,
                    source.payer,source.payee,source.has_attachment,
-                   source.attachment_count,source.url as attachment,
+                   coalesce(
+                     nullif(source.attachment_count,0),
+                     nullif(
+                       source.raw_json::jsonb->'canonical_fields'->>'attachment_count',
+                       ''
+                     )::integer,
+                     0
+                   ) as attachment_count,
+                   source.url as attachment,
                    source.split_row_type,source.split_basis,source.remark,
                    coalesce(cell.value,'') as include_in_dynamic,
                    coalesce(nullif(vendor.recognized_vendor_name,''),
@@ -1177,11 +1186,19 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
                 "level": _int(flow.get("level")),
                 "cost_code_level": 4,
                 "is_group": False,
+                "shared_columns": sorted(
+                    COST_CODE_SHARED_COLUMNS
+                    | (
+                        COST_CODE_SOURCE_SHARED_COLUMNS
+                        if _int(flow.get("level")) == 3
+                        else frozenset()
+                    )
+                ),
                 "subject_contract_commitment": 0.0,
                 "footer_own": {},
                 "bg_amount": "",
                 "flow_count": 1,
-                "flow_amount": _fmt_amount(flow.get("flow_amount")),
+                "flow_amount": _text(flow.get("flow_amount")),
                 "split_amount": _fmt_amount(flow.get("split_amount")),
                 "source_key": _text(flow.get("source_key")),
                 "record_key": _text(flow.get("record_key")),

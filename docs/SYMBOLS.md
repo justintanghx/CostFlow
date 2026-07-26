@@ -4940,21 +4940,21 @@ _Strict, transport-neutral presentation rows for cloud business snapshots.._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| class | `RuntimePresentationError` | 123 | A runtime row cannot be published without changing its meaning. |
-| function | `normalize_runtime_presentation_row` | 127 | Return top-level presentation fields and complete display values. |
-| function | `validate_runtime_presentation_rows` | 210 | Validate identities and hierarchy for one complete ordered snapshot. |
-| function | `cost_code_display_aliases` | 312 | Return the complete 38-field Cost Code desktop display contract. |
-| function | `fee_category_display_aliases` | 412 |  |
-| function | `_validate_cost_code_row `(private)`` | 436 |  |
-| function | `_validate_fee_category_row `(private)`` | 486 |  |
-| function | `_lookup `(private)`` | 520 |  |
-| function | `_canonical_structure_value `(private)`` | 531 |  |
-| function | `_integer `(private)`` | 545 |  |
-| function | `_string_list `(private)`` | 558 |  |
-| function | `_string_mapping `(private)`` | 567 |  |
-| function | `_number_mapping `(private)`` | 576 |  |
-| function | `_joined `(private)`` | 595 |  |
-| function | `_text `(private)`` | 601 |  |
+| class | `RuntimePresentationError` | 135 | A runtime row cannot be published without changing its meaning. |
+| function | `normalize_runtime_presentation_row` | 139 | Return top-level presentation fields and complete display values. |
+| function | `validate_runtime_presentation_rows` | 222 | Validate identities and hierarchy for one complete ordered snapshot. |
+| function | `cost_code_display_aliases` | 324 | Return the complete 38-field Cost Code desktop display contract. |
+| function | `fee_category_display_aliases` | 426 |  |
+| function | `_validate_cost_code_row `(private)`` | 450 |  |
+| function | `_validate_fee_category_row `(private)`` | 505 |  |
+| function | `_lookup `(private)`` | 539 |  |
+| function | `_canonical_structure_value `(private)`` | 550 |  |
+| function | `_integer `(private)`` | 564 |  |
+| function | `_string_list `(private)`` | 577 |  |
+| function | `_string_mapping `(private)`` | 586 |  |
+| function | `_number_mapping `(private)`` | 595 |  |
+| function | `_joined `(private)`` | 614 |  |
+| function | `_text `(private)`` | 620 |  |
 
 ### `costflow/services/scoped_views.py`
 

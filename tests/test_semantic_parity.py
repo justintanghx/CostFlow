@@ -692,6 +692,69 @@ def test_recognition_drift_is_approved_only_when_recognition_oracles_pass() -> N
 def test_approved_source_amount_change_propagates_only_to_bound_matrix_fields() -> None:
     import business_api.semantic_parity as semantic_parity
 
+    legacy_leaf_rows = [
+        {
+            "leaf_identity": "leaf-1",
+            "project_id": "project-1",
+            "recognition_rule": {"project": "confirmed"},
+            "vendor_attribution": {
+                "vendor_id": "vendor-1",
+                "vendor_name": "Vendor One",
+            },
+            "amount": "1.00",
+        }
+    ]
+    cloud_leaf_rows = deepcopy(legacy_leaf_rows)
+    cloud_leaf_rows[0]["amount"] = "1.01"
+    vendor_differences = semantic_parity.compare_semantic_records(
+        [
+            {
+                "record_identity": "vendor-1",
+                "project": "",
+                "cost_code": "",
+                    "amount": "1.0",
+                "contract_attribution": [],
+                "split_result": {
+                    "vendor_id": "vendor-1",
+                    "vendor_name": "Vendor One",
+                    "flow_count": 1,
+                    "split_amount": 1.0,
+                },
+                "incurred_cost": "0",
+                "paid_amount": "0",
+                "pending_cost": "0",
+                "dynamic_cost": "0",
+                "remaining_unpaid": "0",
+                "budget_overrun": "0",
+                "deleted": False,
+                "revision": 0,
+            }
+        ],
+        [
+            {
+                "record_identity": "vendor-1",
+                "project": "",
+                "cost_code": "",
+                "amount": "1.01",
+                "contract_attribution": [],
+                "split_result": {
+                    "vendor_id": "vendor-1",
+                    "vendor_name": "Vendor One",
+                    "flow_count": 1,
+                    "split_amount": 1.01,
+                },
+                "incurred_cost": "0",
+                "paid_amount": "0",
+                "pending_cost": "0",
+                "dynamic_cost": "0",
+                "remaining_unpaid": "0",
+                "budget_overrun": "0",
+                "deleted": False,
+                "revision": 0,
+            }
+        ],
+        cross_system=True,
+    )
     matrix = {
         "unapproved_intentionally_changed": 0,
         "results": [
@@ -712,29 +775,209 @@ def test_approved_source_amount_change_propagates_only_to_bound_matrix_fields() 
                 "rule_id": "recognition.vendor",
                 "status": "RED",
                 "reason": "semantic_differences",
-                "differences": [
-                    {
-                        "kind": "field_mismatch",
-                        "field": "split_result",
-                        "reference": {"vendor": "v1", "split_amount": "1.00"},
-                        "candidate": {"vendor": "v1", "split_amount": "1.01"},
-                    }
-                ],
+                "differences": vendor_differences,
             },
         ],
     }
-    leaf_result = {"approved_changes": [{"approval_id": "PHASE4_AMOUNT_CONSERVATION_HARD_GATE"}]}
+    leaf_result = {
+        "ready": True,
+        "approved_changes": [
+            {
+                "approval_id": "PHASE4_AMOUNT_CONSERVATION_HARD_GATE",
+                "leaf_identity": "leaf-1",
+                "field": "amount",
+            }
+        ]
+    }
+    cloud_evidence = {
+        "leaf_rows": cloud_leaf_rows,
+        "approved_leaf_matrix_project_ids": ["project-1"],
+        "approved_leaf_matrix_bindings": [
+            {
+                "approval_id": approval_id,
+                "leaf_identity": "leaf-1",
+                "view": "recognition.vendor",
+                "record_identity": "vendor-1",
+                "semantic_field": semantic_field,
+            }
+            for approval_id in (
+                "PHASE4_AMOUNT_CONSERVATION_HARD_GATE",
+                "POSTGRES_SHARED_AUTHORITY_AND_RECOGNITION_2_1_27",
+            )
+            for semantic_field in ("amount", "split_result")
+        ],
+        "differential_fixtures": {
+            "recognition.vendor.v1": [
+                {
+                    "record_identity": "vendor-1",
+                    "project": "",
+                    "cost_code": "",
+                    "amount": "1.01",
+                    "contract_attribution": [],
+                    "split_result": {
+                        "vendor_id": "vendor-1",
+                        "vendor_name": "Vendor One",
+                        "flow_count": 1,
+                        "split_amount": 1.01,
+                    },
+                    "incurred_cost": "0",
+                    "paid_amount": "0",
+                    "pending_cost": "0",
+                    "dynamic_cost": "0",
+                    "remaining_unpaid": "0",
+                    "budget_overrun": "0",
+                    "deleted": False,
+                    "revision": 0,
+                }
+            ]
+        },
+    }
+    uncovered: list[str] = []
 
     semantic_parity._classify_approved_amount_matrix_changes(
         matrix,
         leaf_result=leaf_result,
+        cloud=cloud_evidence,
+        legacy_leaf_rows=legacy_leaf_rows,
+        cloud_leaf_rows=cloud_leaf_rows,
+        uncovered=uncovered,
     )
 
-    assert matrix["ready"] is True
-    assert {result["status"] for result in matrix["results"]} == {"PASS"}
-    assert {result["approval_id"] for result in matrix["results"]} == {
+    assert uncovered == []
+    assert matrix["ready"] is False
+    assert matrix["results"][0]["status"] == "RED"
+    assert matrix["results"][1]["status"] == "PASS"
+    assert matrix["results"][1]["approval_id"] == (
         "PHASE4_AMOUNT_CONSERVATION_HARD_GATE"
+    )
+    assert {
+        (
+            binding["approval_id"],
+            binding["leaf_identity"],
+            binding["view"],
+            binding["record_identity"],
+            binding["semantic_field"],
+        )
+        for binding in matrix["results"][1]["approval_bindings"]
+    } == {
+        (
+            "PHASE4_AMOUNT_CONSERVATION_HARD_GATE",
+            "leaf-1",
+            "recognition.vendor",
+            "vendor-1",
+            "amount",
+        ),
+        (
+            "PHASE4_AMOUNT_CONSERVATION_HARD_GATE",
+            "leaf-1",
+            "recognition.vendor",
+            "vendor-1",
+            "split_result",
+        ),
     }
+
+    fail_closed_matrix = {
+        "unapproved_intentionally_changed": 0,
+        "results": [
+            {
+                "rule_id": "recognition.vendor",
+                "status": "RED",
+                "reason": "semantic_differences",
+                "differences": deepcopy(vendor_differences),
+            }
+        ],
+    }
+    semantic_parity._classify_approved_amount_matrix_changes(
+        fail_closed_matrix,
+        leaf_result={
+            "ready": True,
+            "approved_changes": [
+                {
+                    "approval_id": "PHASE4_AMOUNT_CONSERVATION_HARD_GATE",
+                    "leaf_identity": "missing-leaf",
+                    "field": "amount",
+                }
+            ]
+        },
+        cloud=cloud_evidence,
+        legacy_leaf_rows=legacy_leaf_rows,
+        cloud_leaf_rows=cloud_leaf_rows,
+        uncovered=[],
+    )
+    assert fail_closed_matrix["ready"] is False
+    assert fail_closed_matrix["results"][0]["status"] == "RED"
+
+    reassigned_legacy_rows = deepcopy(legacy_leaf_rows)
+    reassigned_legacy_rows[0]["vendor_attribution"]["vendor_id"] = "vendor-2"
+    reassigned_matrix = {
+        "unapproved_intentionally_changed": 0,
+        "results": [
+            {
+                "rule_id": "recognition.vendor",
+                "status": "RED",
+                "reason": "semantic_differences",
+                "differences": deepcopy(vendor_differences),
+            }
+        ],
+    }
+    semantic_parity._classify_approved_amount_matrix_changes(
+        reassigned_matrix,
+        leaf_result=leaf_result,
+        cloud=cloud_evidence,
+        legacy_leaf_rows=reassigned_legacy_rows,
+        cloud_leaf_rows=cloud_leaf_rows,
+        uncovered=[],
+    )
+    assert reassigned_matrix["ready"] is False
+    assert reassigned_matrix["results"][0]["status"] == "RED"
+
+    cost_code_only_matrix = {
+        "unapproved_intentionally_changed": 0,
+        "results": [
+            {
+                "rule_id": "recognition.vendor",
+                "status": "RED",
+                "reason": "semantic_differences",
+                "differences": deepcopy(vendor_differences),
+            }
+        ],
+    }
+    semantic_parity._classify_approved_amount_matrix_changes(
+        cost_code_only_matrix,
+        leaf_result={
+            "ready": True,
+            "approved_changes": [
+                {
+                    "approval_id": (
+                        "POSTGRES_SHARED_AUTHORITY_AND_RECOGNITION_2_1_27"
+                    ),
+                    "leaf_identity": "leaf-1",
+                    "field": "cost_code",
+                }
+            ],
+        },
+        cloud=cloud_evidence,
+        legacy_leaf_rows=legacy_leaf_rows,
+        cloud_leaf_rows=cloud_leaf_rows,
+        uncovered=[],
+    )
+    assert cost_code_only_matrix["ready"] is False
+    assert cost_code_only_matrix["results"][0]["status"] == "RED"
+
+    p1_record = semantic_parity._vendor_aggregate_record(
+        "vendor-1",
+        member_ids={"leaf-1"},
+        rows_by_leaf={
+            "leaf-1": {
+                **legacy_leaf_rows[0],
+                "amount": "117211.775",
+            }
+        },
+        active_project_ids=frozenset({"project-1"}),
+    )
+    assert p1_record is not None
+    assert p1_record["amount"] == "117211.77"
+    assert p1_record["split_result"]["split_amount"] == 117211.77
 
 
 def test_phase9_local_authority_manual_split_repair_is_not_blocking() -> None:

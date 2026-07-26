@@ -28,7 +28,11 @@ from costflow.services.cloud_view_authority import (
     SnapshotValidationError,
     validate_view_snapshot,
 )
-from costflow.services.runtime_presentation import cost_code_display_aliases
+from costflow.services.runtime_presentation import (
+    COST_CODE_SHARED_COLUMNS,
+    COST_CODE_SOURCE_SHARED_COLUMNS,
+    cost_code_display_aliases,
+)
 from costflow.views.grid_columns import ViewMode, visible_columns
 
 
@@ -54,10 +58,13 @@ def test_cost_code_display_keeps_description_that_is_a_code_substring() -> None:
             "row_kind": "detail",
             "recognized_cost_code": "12-30-0010",
             "recognized_cost_code_desc": "30",
+            "cost_code_description": "Framing Labor",
         }
     )
 
-    assert aliases["recognized_cost_code"] == "12-30-0010 30"
+    assert aliases["recognized_cost_code"] == "12-30-0010 Framing Labor"
+    assert aliases["sw_cost_code"] == aliases["recognized_cost_code"]
+    assert aliases["download_info"] == "0 / —"
 
 
 class _Auth:
@@ -696,6 +703,7 @@ def test_cost_code_analysis_projection_is_bounded_revisioned_and_keyset_paginate
     assert detail["source_key"] == "speed"
     assert detail["record_key"] == "record-labor"
     assert detail["row_id"] == "leaf-labor-1"
+    assert detail["flow_amount"] == "30"
     assert detail["bg_amount"] == ""
     assert detail["footer_own"] == {}
     data_sql = [sql for sql, _params in runner.calls if "business_flow_projection_leaf_rows" in sql]
@@ -1174,7 +1182,7 @@ def test_cost_code_provider_runtime_qt_footer_contract_is_end_to_end() -> None:
                 "attachment_count": 2,
                 "include_in_dynamic": "",
                 "payee": "Worker Payee",
-                "level": 0,
+                "level": 3 if sort_order == 2 else 0,
                 "split_row_type": "",
             }
         )
@@ -1258,13 +1266,32 @@ def test_cost_code_provider_runtime_qt_footer_contract_is_end_to_end() -> None:
     )
     assert first_detail.raw_cells["attachment"] == "有/2"
     assert first_detail.raw_cells["include_in_dynamic"] == "是"
-    assert first_detail.raw_cells["split_row_type"] == "无需拆分行"
+    assert first_detail.raw_cells["split_row_type"] == "拆分科目行"
     assert (
         first_detail.raw_cells["recognized_cost_code"]
         == "01-00-0010 Framing Labor"
     )
     assert first_detail.raw_cells["payee"] == "Worker Payee"
+    assert first_detail.raw_cells["download_info"] == "0 / —"
+    assert (
+        first_detail.raw_cells["sw_cost_code"]
+        == first_detail.raw_cells["recognized_cost_code"]
+    )
+    assert COST_CODE_SOURCE_SHARED_COLUMNS.issubset(
+        first_detail.shared_columns
+    )
+    assert labor_header.shared_columns == COST_CODE_SHARED_COLUMNS
+    assert labor_details[1].shared_columns == COST_CODE_SHARED_COLUMNS
     assert "cc_desc" not in labor_header.shared_columns
+    cost_scope_sql = next(
+        sql
+        for sql, _params in runner.calls
+        if "business_flow_projection_leaf_rows leaf" in sql
+    )
+    assert (
+        "source.raw_json::jsonb->'canonical_fields'->>'attachment_count'"
+        in cost_scope_sql
+    )
     assert display.footer_raw_cells["bg_amount"] == 50.0
     assert display.footer_raw_cells["subject_incurred_dynamic_cost"] == 55.0
     assert display.footer_raw_cells["flow_amount"] == 55.0

@@ -900,15 +900,17 @@ def _classify_approved_amount_matrix_changes(
     matrix_evaluation: dict[str, Any],
     *,
     leaf_result: Mapping[str, Any],
+    cloud: Mapping[str, Any],
+    legacy_leaf_rows: Sequence[Mapping[str, Any]],
+    cloud_leaf_rows: Sequence[Mapping[str, Any]],
+    uncovered: list[str],
 ) -> None:
-    """Carry the approved source-amount correction into exact downstream aggregates."""
+    """Carry explicit approved leaves into their exact downstream aggregates."""
 
-    amount_change_is_bound = any(
+    if not leaf_result.get("ready") or not any(
         isinstance(change, Mapping)
-        and change.get("approval_id") == "PHASE4_AMOUNT_CONSERVATION_HARD_GATE"
         for change in leaf_result.get("approved_changes") or ()
-    )
-    if not amount_change_is_bound:
+    ):
         return
     for result in matrix_evaluation["results"]:
         rule_id = str(result.get("rule_id") or "")
@@ -919,24 +921,39 @@ def _classify_approved_amount_matrix_changes(
             or not differences
         ):
             continue
-        if rule_id == "import.worker_roster":
-            approved = all(
-                isinstance(difference, Mapping)
-                and difference.get("kind") == "field_mismatch"
-                and difference.get("field") == "paid_amount"
-                for difference in differences
+        approval_bindings: list[dict[str, str]] = []
+        if rule_id == "recognition.vendor":
+            vendor_bindings, active_bindings, active_project_ids = (
+                _validated_vendor_matrix_bindings(
+                    cloud=cloud,
+                    leaf_result=leaf_result,
+                    uncovered=uncovered,
+                )
             )
-        elif rule_id == "recognition.vendor":
-            approved = all(
-                _approved_vendor_amount_difference(difference)
-                for difference in differences
+            expected_differences, approval_bindings = (
+                _approved_vendor_aggregate_differences(
+                    bindings=vendor_bindings,
+                    active_bindings=active_bindings,
+                    active_project_ids=active_project_ids,
+                    legacy_leaf_rows=legacy_leaf_rows,
+                    cloud_leaf_rows=cloud_leaf_rows,
+                )
             )
+            approved = bool(expected_differences) and _canonical_nested(
+                differences
+            ) == _canonical_nested(expected_differences)
         else:
             approved = False
         if not approved:
             continue
         result["status"] = "PASS"
-        result["approval_id"] = "PHASE4_AMOUNT_CONSERVATION_HARD_GATE"
+        approval_ids = sorted(
+            {binding["approval_id"] for binding in approval_bindings}
+        )
+        result["approval_id"] = (
+            approval_ids[0] if len(approval_ids) == 1 else approval_ids
+        )
+        result["approval_bindings"] = approval_bindings
         result["approved_changes"] = differences
         result.pop("differences", None)
         result.pop("reason", None)
@@ -946,24 +963,263 @@ def _classify_approved_amount_matrix_changes(
     )
 
 
-def _approved_vendor_amount_difference(difference: Any) -> bool:
-    if not isinstance(difference, Mapping) or difference.get("kind") != "field_mismatch":
-        return False
-    if difference.get("field") == "amount":
-        return True
-    if difference.get("field") != "split_result":
-        return False
-    reference = difference.get("reference")
-    candidate = difference.get("candidate")
-    if not isinstance(reference, Mapping) or not isinstance(candidate, Mapping):
-        return False
-    reference_without_amount = dict(reference)
-    candidate_without_amount = dict(candidate)
-    reference_without_amount.pop("split_amount", None)
-    candidate_without_amount.pop("split_amount", None)
-    return _canonical_nested(reference_without_amount) == _canonical_nested(
-        candidate_without_amount
+def _validated_vendor_matrix_bindings(
+    *,
+    cloud: Mapping[str, Any],
+    leaf_result: Mapping[str, Any],
+    uncovered: list[str],
+) -> tuple[list[dict[str, str]], list[dict[str, str]], frozenset[str]]:
+    raw_bindings = cloud.get("approved_leaf_matrix_bindings")
+    raw_project_ids = cloud.get("approved_leaf_matrix_project_ids")
+    if not isinstance(raw_bindings, list):
+        uncovered.append("approved_leaf_matrix_bindings")
+        return [], [], frozenset()
+    if (
+        not isinstance(raw_project_ids, list)
+        or not raw_project_ids
+        or not all(isinstance(value, str) and value for value in raw_project_ids)
+    ):
+        uncovered.append("approved_leaf_matrix_project_ids")
+        return [], [], frozenset()
+
+    approved_targets: dict[tuple[str, str], set[str]] = {}
+    for raw_change in leaf_result.get("approved_changes") or ():
+        if not isinstance(raw_change, Mapping):
+            continue
+        approval_id = str(raw_change.get("approval_id") or "").strip()
+        leaf_identity = str(raw_change.get("leaf_identity") or "").strip()
+        source_field = str(raw_change.get("field") or "").strip()
+        if (
+            approval_id == "PHASE4_AMOUNT_CONSERVATION_HARD_GATE"
+            and source_field in {"amount", "rounding_delta"}
+        ) or (
+            approval_id
+            == "POSTGRES_SHARED_AUTHORITY_AND_RECOGNITION_2_1_27"
+            and source_field in {"project_id", "project_name", "recognition_rule"}
+        ):
+            approved_targets.setdefault(
+                (approval_id, leaf_identity),
+                set(),
+            ).update({"amount", "split_result"})
+
+    leaf_ids = {
+        str(row.get("leaf_identity") or "")
+        for row in _list_of_mappings(cloud.get("leaf_rows"))
+    }
+    fixtures = _mapping_or_empty(cloud.get("differential_fixtures"))
+    try:
+        target_records = _index_records(
+            _list_of_mappings(fixtures.get("recognition.vendor.v1")),
+            side="cloud recognition.vendor fixture",
+        )
+    except SemanticParityError:
+        uncovered.append("approved_leaf_matrix_bindings.targets")
+        return [], [], frozenset()
+    required_keys = {
+        "approval_id",
+        "leaf_identity",
+        "view",
+        "record_identity",
+        "semantic_field",
+    }
+    allowed_approvals = {
+        "PHASE4_AMOUNT_CONSERVATION_HARD_GATE",
+        "POSTGRES_SHARED_AUTHORITY_AND_RECOGNITION_2_1_27",
+    }
+    seen: set[tuple[str, str, str, str, str]] = set()
+    validated: list[dict[str, str]] = []
+    active: list[dict[str, str]] = []
+    for index, raw_binding in enumerate(raw_bindings):
+        if not isinstance(raw_binding, Mapping) or set(raw_binding) != required_keys:
+            uncovered.append(f"approved_leaf_matrix_bindings.{index}.shape")
+            continue
+        binding = {
+            key: str(raw_binding.get(key) or "").strip()
+            for key in required_keys
+        }
+        full_tuple = tuple(binding[key] for key in (
+            "approval_id",
+            "leaf_identity",
+            "view",
+            "record_identity",
+            "semantic_field",
+        ))
+        target = target_records.get(binding["record_identity"])
+        if (
+            not all(binding.values())
+            or full_tuple in seen
+            or binding["approval_id"] not in allowed_approvals
+            or binding["view"] != "recognition.vendor"
+            or binding["leaf_identity"] not in leaf_ids
+            or binding["semantic_field"] not in {"amount", "split_result"}
+            or target is None
+            or binding["semantic_field"] not in target
+        ):
+            uncovered.append(f"approved_leaf_matrix_bindings.{index}.provenance")
+            continue
+        seen.add(full_tuple)
+        validated.append(binding)
+        if binding["semantic_field"] in approved_targets.get(
+            (binding["approval_id"], binding["leaf_identity"]),
+            set(),
+        ):
+            active.append(binding)
+    return validated, active, frozenset(raw_project_ids)
+
+
+def _approved_vendor_aggregate_differences(
+    *,
+    bindings: Sequence[Mapping[str, str]],
+    active_bindings: Sequence[Mapping[str, str]],
+    active_project_ids: frozenset[str],
+    legacy_leaf_rows: Sequence[Mapping[str, Any]],
+    cloud_leaf_rows: Sequence[Mapping[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+    """Verify producer-declared tuples against an independent canonical projection."""
+
+    if not bindings or not active_bindings or not active_project_ids:
+        return [], []
+    members_by_target: dict[str, set[str]] = {}
+    for binding in bindings:
+        members_by_target.setdefault(binding["record_identity"], set()).add(
+            binding["leaf_identity"]
+        )
+    active_by_target_field: dict[tuple[str, str], list[dict[str, str]]] = {}
+    for raw_binding in active_bindings:
+        binding = dict(raw_binding)
+        active_by_target_field.setdefault(
+            (binding["record_identity"], binding["semantic_field"]),
+            [],
+        ).append(binding)
+
+    legacy_by_leaf = {
+        str(row.get("leaf_identity") or ""): row for row in legacy_leaf_rows
+    }
+    cloud_by_leaf = {
+        str(row.get("leaf_identity") or ""): row for row in cloud_leaf_rows
+    }
+    differences: list[dict[str, Any]] = []
+    used_bindings: list[dict[str, str]] = []
+    for vendor_id in sorted({key[0] for key in active_by_target_field}):
+        member_ids = members_by_target.get(vendor_id, set())
+        if not member_ids:
+            return [], []
+        for leaf_identity in member_ids:
+            legacy_member = legacy_by_leaf.get(leaf_identity)
+            cloud_member = cloud_by_leaf.get(leaf_identity)
+            if (
+                legacy_member is None
+                or cloud_member is None
+                or _canonical_nested(
+                    legacy_member.get("vendor_attribution")
+                )
+                != _canonical_nested(
+                    cloud_member.get("vendor_attribution")
+                )
+            ):
+                return [], []
+        reference = _vendor_aggregate_record(
+            vendor_id,
+            member_ids=member_ids,
+            rows_by_leaf=legacy_by_leaf,
+            active_project_ids=active_project_ids,
+        )
+        candidate = _vendor_aggregate_record(
+            vendor_id,
+            member_ids=member_ids,
+            rows_by_leaf=cloud_by_leaf,
+            active_project_ids=active_project_ids,
+        )
+        scoped_differences = compare_semantic_records(
+            [reference] if reference is not None else [],
+            [candidate] if candidate is not None else [],
+            cross_system=True,
+        )
+        differences.extend(scoped_differences)
+        for difference in scoped_differences:
+            semantic_field = str(difference.get("field") or "").strip()
+            field_bindings = active_by_target_field.get(
+                (vendor_id, semantic_field),
+                [],
+            )
+            if semantic_field not in {"amount", "split_result"} or not field_bindings:
+                return [], []
+            used_bindings.extend(field_bindings)
+    return differences, sorted(
+        used_bindings,
+        key=lambda item: (
+            item["approval_id"],
+            item["leaf_identity"],
+            item["record_identity"],
+            item["semantic_field"],
+        ),
     )
+
+
+def _vendor_aggregate_record(
+    vendor_id: str,
+    *,
+    member_ids: set[str],
+    rows_by_leaf: Mapping[str, Mapping[str, Any]],
+    active_project_ids: frozenset[str],
+) -> dict[str, Any] | None:
+    allowed_project_states = {
+        "confirmed",
+        "suggested",
+        "manual_override",
+        "user",
+    }
+    members: list[Mapping[str, Any]] = []
+    for leaf_identity in sorted(member_ids):
+        row = rows_by_leaf.get(leaf_identity)
+        if row is None:
+            return None
+        project_id = str(row.get("project_id") or "").strip()
+        recognition_rule = row.get("recognition_rule")
+        project_state = (
+            str(recognition_rule.get("project") or "").strip()
+            if isinstance(recognition_rule, Mapping)
+            else ""
+        )
+        attribution = row.get("vendor_attribution")
+        if (
+            project_id not in active_project_ids
+            or project_state not in allowed_project_states
+            or not isinstance(attribution, Mapping)
+        ):
+            continue
+        members.append(row)
+    if not members:
+        return None
+    attribution = members[0]["vendor_attribution"]
+    split_amount = round(
+        sum(
+            float(_decimal(row.get("amount"), field="amount"))
+            for row in members
+        ),
+        2,
+    )
+    return {
+        "record_identity": vendor_id,
+        "project": "",
+        "cost_code": "",
+        "amount": str(split_amount),
+        "contract_attribution": [],
+        "split_result": {
+            "vendor_id": vendor_id,
+            "vendor_name": str(attribution.get("vendor_name") or "").strip(),
+            "flow_count": len(members),
+            "split_amount": split_amount,
+        },
+        "incurred_cost": "0",
+        "paid_amount": "0",
+        "pending_cost": "0",
+        "dynamic_cost": "0",
+        "remaining_unpaid": "0",
+        "budget_overrun": "0",
+        "deleted": False,
+        "revision": 0,
+    }
 
 
 def complex_financial_golden_fixture() -> dict[str, Any]:
@@ -1105,6 +1361,10 @@ def run_business_semantic_parity_gate(
         _classify_approved_amount_matrix_changes(
             matrix_evaluation,
             leaf_result=leaf_result,
+            cloud=cloud,
+            legacy_leaf_rows=_list_of_mappings(legacy.get("leaf_rows")),
+            cloud_leaf_rows=_list_of_mappings(cloud.get("leaf_rows")),
+            uncovered=uncovered,
         )
         operation_differences = _operation_differences(
             legacy=legacy, cloud=cloud, uncovered=uncovered

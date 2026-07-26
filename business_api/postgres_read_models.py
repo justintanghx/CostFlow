@@ -758,7 +758,10 @@ class PostgresReadModelProvider:
         where = ""
         params: tuple[Any, ...] = (self._org_id,)
         if after:
-            where = " and (worker_name,labor_trade,id)>(%s,%s,%s)"
+            where = (
+                ' and (worker_name collate "C",labor_trade collate "C",id)'
+                '>(%s collate "C",%s collate "C",%s)'
+            )
             params += after
         rows = self._fetchall(
             f"""
@@ -789,7 +792,7 @@ class PostgresReadModelProvider:
                   )
                 )
               ) {where}
-            order by worker_name,labor_trade,id
+            order by worker_name collate "C",labor_trade collate "C",id
             limit %s
             """,
             params + (clean_limit + 1,),
@@ -2259,7 +2262,7 @@ def _flow_detail(row: Mapping[str, Any]) -> dict[str, Any]:
         "recognized_cost_code": _text(row.get("recognized_cost_code")),
         "recognized_cost_code_state": _text(row.get("recognized_cost_code_state")),
         "recognized_cost_code_desc": _text(row.get("recognized_cost_code_desc")),
-        "flow_amount": _money_float(row.get("flow_amount")),
+        "flow_amount": _to_float(row.get("flow_amount")),
         "split_amount": _money_float(row.get("split_amount")),
         "split_basis": _text(row.get("split_basis")),
         "warning_flags": _json_value(row.get("warning_flags")),

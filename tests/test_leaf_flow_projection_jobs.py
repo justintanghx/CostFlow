@@ -580,92 +580,16 @@ def test_manual_rows_replace_the_entire_automatic_record_tree() -> None:
         for sql, _params in cursor.calls
         if "from split_rows" in sql.lower()
     ]
-    assert all("coalesce(is_user_modified,0)=1" not in sql for sql in manual_sql)
+    assert any("coalesce(is_user_modified,0)=1" in sql for sql in manual_sql)
     assert any("coalesce(selected.is_deleted,0)=0" in sql for sql in manual_sql)
 
 
-@pytest.mark.parametrize("source_key", ["speed_lark", "payment_lark"])
-def test_persisted_speed_payment_tree_is_reused_before_recognition_overlay(
+@pytest.mark.parametrize("source_key", ["speed_lark", "payment_lark", "ramp"])
+def test_persisted_automatic_tree_is_recomputed_before_recognition_overlay(
     source_key: str,
 ) -> None:
     source = _source_row()
     source["source_key"] = source_key
-    record_id = record_id_for_key(source["record_key"])
-    persisted = [
-        {
-            "row_id": "persisted-parent",
-            "record_id": record_id,
-            "record_key": source["record_key"],
-            "parent_row_id": None,
-            "level": 1,
-            "sort_order": 0,
-            "project_name": "Project One",
-            "cost_code": "01-00-0010",
-            "split_amount": "100.005",
-            "recognized_project_id": "",
-            "recognized_project_state": "",
-            "recognized_project_name": "",
-            "recognized_cost_code": "",
-            "recognized_cost_code_state": "",
-            "recognized_cost_code_desc": "",
-            "split_basis": "按金额",
-            "warning_flags": "[]",
-            "is_user_modified": 0,
-        },
-        {
-            "row_id": "persisted-leaf",
-            "record_id": record_id,
-            "record_key": source["record_key"],
-            "parent_row_id": "persisted-parent",
-            "level": 3,
-            "sort_order": 1,
-            "project_name": "Project One",
-            "cost_code": "01-00-0010",
-            "split_amount": "100.005",
-            "recognized_project_id": "",
-            "recognized_project_state": "",
-            "recognized_project_name": "",
-            "recognized_cost_code": "",
-            "recognized_cost_code_state": "",
-            "recognized_cost_code_desc": "",
-            "split_basis": "按金额",
-            "warning_flags": "[]",
-            "is_user_modified": 0,
-        },
-    ]
-    cursor = _Cursor(
-        sources=[source],
-        projects=_project_rows(),
-        cost_codes=_cost_code_rows(),
-        manual_rows=persisted,
-    )
-
-    result = asyncio.run(
-        rebuild_flow_projection(
-            cursor,
-            {
-                "job_id": "job-persisted-p1-tree",
-                "job_type": "rebuild_split_rows",
-                "source_key": source_key,
-                "source_batch_id": "batch-7",
-            },
-        )
-    )
-
-    rows = _inserted_rows(cursor, "business_flow_projection_leaf_rows")
-    assert result.leaf_rows == 2
-    assert [row["row_id"] for row in rows] == [
-        "persisted-parent",
-        "persisted-leaf",
-    ]
-    assert [row["split_amount"] for row in rows] == [100.005, 100.005]
-    assert all(row["is_user_modified"] is False for row in rows)
-
-
-def test_nonconserving_persisted_ramp_tree_is_recomputed_before_overlay() -> None:
-    source = _source_row()
-    source["source_key"] = "ramp"
-    source["record_key"] = "ramp:txn:canonical"
     source["amount"] = "90.51"
     source["flow_split_amount"] = ""
     source["sw_cost_code"] = "01-00-0010"
@@ -725,7 +649,7 @@ def test_nonconserving_persisted_ramp_tree_is_recomputed_before_overlay() -> Non
             {
                 "job_id": "job-persisted-p1-tree",
                 "job_type": "rebuild_split_rows",
-                "source_key": "speed_lark",
+                "source_key": source["source_key"],
                 "source_batch_id": "batch-7",
             },
         )
@@ -1349,26 +1273,112 @@ def test_preformatted_worker_batches_share_the_one_transactional_copy() -> None:
     assert cursor.executemany_calls == 0
 
 
-def test_parallel_chunk_rebuild_preserves_source_and_leaf_order() -> None:
-    sources = [(index, {**_source_row(), "record_key": f"speed::{index}"}) for index in (2, 3, 4)]
-
-    projected = _project_automatic_chunk(
-        (
-            sources,
-            _project_rows(),
-            _cost_code_rows(),
-            [],
-            [],
-            {},
-            9,
-            None,
-            None,
+def test_parallel_chunk_rebuild_preserves_source_and_leaf_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sources = [
+        (index, {**_source_row(), "record_key": f"speed::{index}"})
+        for index in range(8)
+    ]
+    project_rows = _project_rows()
+    cost_code_rows = _cost_code_rows()
+    worker_count = 2
+    baseline = [
+        _project_automatic_copy_chunk(
+            (
+                lane,
+                project_rows,
+                cost_code_rows,
+                [],
+                [],
+                {},
+                9,
+                None,
+                None,
+            )
         )
+        for lane in leaf_projection._balanced_chunks(sources, worker_count)
+    ]
+    baseline_bytes = b"".join(
+        chunk for batch in baseline for chunk in batch.chunks
+    )
+    real_get_running_loop = asyncio.get_running_loop
+    submitted: list[
+        tuple[tuple[int, ...], asyncio.Future[ProjectionCopyBatch], ProjectionCopyBatch]
+    ] = []
+    pool = object()
+    discarded: list[Any] = []
+
+    class FakeLoop:
+        @staticmethod
+        def run_in_executor(_pool: Any, _worker: Any, payload: Any):
+            indices = tuple(index for index, _source in payload[0])
+            future = real_get_running_loop().create_future()
+            submitted.append((indices, future, _worker(payload)))
+            return future
+
+    async def invoke() -> tuple[dict[int, list[Any]], tuple[ProjectionCopyBatch, ...]]:
+        return await leaf_projection._automatic_projection_batches(
+            sources,
+            project_rows=project_rows,
+            cost_code_rows=cost_code_rows,
+            vendor_rows=[],
+            contract_rows=[],
+            project_identities={},
+            output_revision=9,
+            sequential_engine=SplitEngine(ProjectIndex([]), CostCodeIndex([])),
+            sequential_vendor_resolver=leaf_projection.VendorResolver([]),
+        )
+
+    async def complete_in_reverse():
+        task = asyncio.create_task(invoke())
+        await asyncio.sleep(0)
+        for _indices, future, result in reversed(submitted):
+            future.set_result(result)
+        return await task
+
+    monkeypatch.setattr(
+        leaf_projection, "_projection_worker_count", lambda _count: worker_count
+    )
+    monkeypatch.setattr(leaf_projection, "_get_projection_pool", lambda _count: pool)
+    monkeypatch.setattr(leaf_projection.asyncio, "get_running_loop", lambda: FakeLoop())
+    monkeypatch.setattr(
+        leaf_projection,
+        "_discard_projection_pool",
+        lambda discarded_pool: discarded.append(discarded_pool),
     )
 
-    assert [index for index, _rows in projected] == [2, 3, 4]
-    assert all(rows for _index, rows in projected)
-    assert all({row.output_revision for row in rows} == {9} for _index, rows in projected)
+    projected, batches = asyncio.run(complete_in_reverse())
+
+    assert projected == {}
+    assert [indices for indices, _future, _result in submitted] == [
+        (0, 2),
+        (1, 3),
+        (4, 6),
+        (5, 7),
+    ]
+    assert b"".join(chunk for batch in batches for chunk in batch.chunks) == baseline_bytes
+    assert sum(batch.row_count for batch in batches) == sum(
+        batch.row_count for batch in baseline
+    )
+    assert sum(batch.row_count for batch in baseline) > len(sources)
+    assert discarded == []
+
+    submitted.clear()
+
+    async def fail_one_shard() -> list[asyncio.Future[ProjectionCopyBatch]]:
+        task = asyncio.create_task(invoke())
+        await asyncio.sleep(0)
+        futures = [future for _indices, future, _result in submitted]
+        futures[0].set_exception(RuntimeError("projection shard failed"))
+        with pytest.raises(RuntimeError, match="projection shard failed"):
+            await task
+        return futures
+
+    failed_futures = asyncio.run(fail_one_shard())
+
+    assert all(future.cancelled() for future in failed_futures[1:])
+    assert discarded == [pool]
 
 
 def test_projection_workers_are_bounded_and_small_scopes_stay_inline(

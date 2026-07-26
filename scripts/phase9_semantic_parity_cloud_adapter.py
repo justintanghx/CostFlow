@@ -3185,6 +3185,16 @@ def _pg_readback(
         )
         source_count = int(cur.fetchone()["count"])
         cur.execute(
+            """select project_id from cloud_project_master
+            where org_id='local' and coalesce(is_deleted,0)=0
+            order by project_id"""
+        )
+        active_project_ids = [
+            str(row["project_id"])
+            for row in cur.fetchall()
+            if str(row.get("project_id") or "")
+        ]
+        cur.execute(
             """select leaf.source_key,leaf.record_key,leaf.record_id,leaf.row_id,leaf.parent_row_id,
             leaf.level,leaf.sort_order,leaf.is_leaf,leaf.project_name,leaf.cost_code,
             leaf.recognized_project_id,leaf.recognized_project_state,
@@ -3285,6 +3295,7 @@ def _pg_readback(
         "mutations": mutations,
         "jobs": jobs,
         "leaf_rows": leaves,
+        "active_project_ids": active_project_ids,
         "projection_rows": raw_projection_rows,
         "source_rows": source_rows,
         "source": source,
@@ -3478,6 +3489,83 @@ def _leaf_evidence(
             "f",
         ),
     }
+
+
+def _vendor_matrix_bindings(
+    leaf_rows: list[Mapping[str, Any]],
+    *,
+    active_project_ids: list[str],
+    recognition_records: list[Mapping[str, Any]],
+) -> list[dict[str, str]]:
+    """Enumerate canonical leaf-to-vendor tuples before the Gate observes REDs."""
+
+    active_projects = {str(value) for value in active_project_ids if str(value)}
+    targets = {
+        str(row.get("record_identity") or ""): row
+        for row in recognition_records
+        if str(row.get("record_identity") or "")
+    }
+    allowed_project_states = {
+        "confirmed",
+        "suggested",
+        "manual_override",
+        "user",
+    }
+    grouped: dict[str, list[Mapping[str, Any]]] = {}
+    for row in sorted(
+        leaf_rows,
+        key=lambda item: (
+            int(
+                (item.get("other_attribution") or {}).get("record_id") or 0
+            ),
+            int(item.get("occurrence") or 0),
+            str(item.get("leaf_identity") or ""),
+        ),
+    ):
+        recognition_rule = row.get("recognition_rule")
+        project_state = (
+            str(recognition_rule.get("project") or "")
+            if isinstance(recognition_rule, Mapping)
+            else ""
+        )
+        if (
+            str(row.get("project_id") or "") not in active_projects
+            or project_state not in allowed_project_states
+        ):
+            continue
+        attribution = row.get("vendor_attribution")
+        if not isinstance(attribution, Mapping):
+            raise ProducerInputError("cloud_vendor_binding_attribution_invalid")
+        group_key = str(attribution.get("vendor_name") or "").strip() or "(空收款单位)"
+        grouped.setdefault(group_key, []).append(row)
+
+    bindings: list[dict[str, str]] = []
+    for children in grouped.values():
+        first_attribution = children[0].get("vendor_attribution")
+        if not isinstance(first_attribution, Mapping):
+            raise ProducerInputError("cloud_vendor_binding_attribution_invalid")
+        vendor_id = str(first_attribution.get("vendor_id") or "").strip()
+        if not vendor_id or vendor_id not in targets:
+            continue
+        for row in children:
+            leaf_identity = str(row.get("leaf_identity") or "").strip()
+            if not leaf_identity:
+                raise ProducerInputError("cloud_vendor_binding_leaf_identity_invalid")
+            for approval_id in (
+                "PHASE4_AMOUNT_CONSERVATION_HARD_GATE",
+                "POSTGRES_SHARED_AUTHORITY_AND_RECOGNITION_2_1_27",
+            ):
+                for semantic_field in ("amount", "split_result"):
+                    bindings.append(
+                        {
+                            "approval_id": approval_id,
+                            "leaf_identity": leaf_identity,
+                            "view": "recognition.vendor",
+                            "record_identity": vendor_id,
+                            "semantic_field": semantic_field,
+                        }
+                    )
+    return bindings
 
 
 def _contract_operation_records(
@@ -4114,6 +4202,14 @@ def main(argv: list[str] | None = None) -> int:
             "rule_invocations": rule_invocations,
             "differential_fixtures": fixtures,
             "leaf_rows": pg["leaf_rows"],
+            "approved_leaf_matrix_project_ids": pg["active_project_ids"],
+            "approved_leaf_matrix_bindings": _vendor_matrix_bindings(
+                list(pg["leaf_rows"]),
+                active_project_ids=list(pg["active_project_ids"]),
+                recognition_records=list(
+                    fixtures["recognition.vendor.v1"]
+                ),
+            ),
             # No current canonical projection surface exposes auditable
             # leaf-to-view-record lineage. The explicit empty set preserves the
             # approved 0..N tuple contract without inferring aggregate targets.

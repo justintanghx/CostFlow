@@ -70,7 +70,7 @@ legacy = _load_script("phase9_semantic_parity_legacy_adapter.py")
 cloud = _load_script("phase9_semantic_parity_cloud_adapter.py")
 
 
-def test_actual_semantic_cells_skip_blank_metrics_but_keep_explicit_zero() -> None:
+def test_actual_flow_semantic_cells_skip_blank_and_explicit_zero_metrics() -> None:
     details = semantic_view_surface._semantic_details(
         view_key="flow",
         rows=[
@@ -87,13 +87,10 @@ def test_actual_semantic_cells_skip_blank_metrics_but_keep_explicit_zero() -> No
         scope_key="project-1",
     )
 
-    assert [row["record_identity"] for row in details] == [
-        "row-1:split_amount",
-    ]
-    assert details[0]["amount"] == "0"
+    assert details == []
 
 
-def test_flow_actual_amounts_use_the_currency_cent_boundary() -> None:
+def test_flow_actual_amounts_preserve_canonical_source_precision() -> None:
     detail = _flow_detail(
         {
             "flow_amount": "788.878",
@@ -101,7 +98,7 @@ def test_flow_actual_amounts_use_the_currency_cent_boundary() -> None:
         }
     )
 
-    assert detail["flow_amount"] == 788.88
+    assert detail["flow_amount"] == 788.878
     assert detail["split_amount"] == 788.88
 
 
@@ -1237,7 +1234,70 @@ def test_cloud_terminal_waits_for_projection_jobs_before_view_reads() -> None:
     assert finance_setup < drain_positions[1] < finance_readback < view_reads
     assert cloud._RUNTIME_VIEW_HTTP_TIMEOUT_SECONDS == 120.0
     assert source.count("timeout_seconds=_RUNTIME_VIEW_HTTP_TIMEOUT_SECONDS") == 2
+    assert '"approved_leaf_matrix_bindings": _vendor_matrix_bindings(' in source
     assert '"approved_leaf_view_bindings": []' in source
+
+
+def test_cloud_vendor_matrix_bindings_use_canonical_group_membership() -> None:
+    leaves = [
+        {
+            "leaf_identity": "leaf-2",
+            "occurrence": 2,
+            "project_id": "project-1",
+            "recognition_rule": {"project": "confirmed"},
+            "vendor_attribution": {
+                "vendor_id": "vendor-2",
+                "vendor_name": "Vendor One",
+            },
+            "other_attribution": {"record_id": 2},
+        },
+        {
+            "leaf_identity": "leaf-1",
+            "occurrence": 1,
+            "project_id": "project-1",
+            "recognition_rule": {"project": "confirmed"},
+            "vendor_attribution": {
+                "vendor_id": "vendor-1",
+                "vendor_name": "Vendor One",
+            },
+            "other_attribution": {"record_id": 1},
+        },
+        {
+            "leaf_identity": "inactive-leaf",
+            "occurrence": 1,
+            "project_id": "inactive-project",
+            "recognition_rule": {"project": "confirmed"},
+            "vendor_attribution": {
+                "vendor_id": "vendor-1",
+                "vendor_name": "Vendor One",
+            },
+            "other_attribution": {"record_id": 3},
+        },
+    ]
+
+    bindings = cloud._vendor_matrix_bindings(
+        leaves,
+        active_project_ids=["project-1"],
+        recognition_records=[
+            {
+                "record_identity": "vendor-1",
+                "amount": "3.00",
+                "split_result": {},
+            }
+        ],
+    )
+
+    assert len(bindings) == 8
+    assert {binding["leaf_identity"] for binding in bindings} == {
+        "leaf-1",
+        "leaf-2",
+    }
+    assert {binding["record_identity"] for binding in bindings} == {
+        "vendor-1"
+    }
+    assert {binding["view"] for binding in bindings} == {
+        "recognition.vendor"
+    }
 
 
 def test_cloud_complex_finance_fixture_uses_actual_api_jobs_and_postgres_readback() -> None:

@@ -85,6 +85,18 @@ COST_CODE_SHARED_COLUMNS = frozenset(
         "subject_contract_amount",
     }
 )
+COST_CODE_SOURCE_SHARED_COLUMNS = frozenset(
+    {
+        "attachment",
+        "download_info",
+        "flow_detail",
+        "flow_status",
+        "flow_type",
+        "payee",
+        "payer",
+        "request_no",
+    }
+)
 COST_CODE_BUDGET_SPAN_FIELDS = frozenset(
     {"bg_item", "bg_desc", "bg_qty", "bg_unit", "bg_price", "bg_amount", "bg_remark"}
 )
@@ -322,7 +334,9 @@ def cost_code_display_aliases(values: Mapping[str, Any]) -> dict[str, Any]:
         or values.get("flow_cost_code")
         or values.get("scope_cost_code")
     )
-    recognized_description = _text(values.get("recognized_cost_code_desc"))
+    recognized_description = description or _text(
+        values.get("recognized_cost_code_desc")
+    )
     if recognized_code and recognized_description:
         recognized_code = f"{recognized_code} {recognized_description}"
     detail_parts = [
@@ -363,11 +377,7 @@ def cost_code_display_aliases(values: Mapping[str, Any]) -> dict[str, Any]:
         "subject_contract_amount": values.get("subject_contract_amount", ""),
         "attributed_contract": values.get("attributed_contract")
         or _joined(values.get("contract_ids")),
-        "sw_cost_code": _text(
-            values.get("sw_cost_code")
-            or values.get("flow_cost_code")
-            or values.get("scope_cost_code")
-        ),
+        "sw_cost_code": recognized_code,
         "recognized_cost_code": recognized_code,
         "flow_detail": _text(values.get("flow_detail"))
         or "\n".join(item for item in detail_parts if item),
@@ -404,7 +414,11 @@ def cost_code_display_aliases(values: Mapping[str, Any]) -> dict[str, Any]:
         "split_basis": values.get("split_basis", ""),
         "remark": values.get("remark", ""),
         "adjustment_log": values.get("adjustment_log", ""),
-        "download_info": values.get("download_info", ""),
+        "download_info": (
+            values.get("download_info") or "0 / —"
+            if is_detail
+            else values.get("download_info", "")
+        ),
     }
     return {field: aliases.get(field, "") for field in COST_CODE_DISPLAY_FIELDS}
 
@@ -477,7 +491,12 @@ def _validate_cost_code_row(
         raise RuntimePresentationError("cost-code detail parent is not a header")
     if merge_group != _text(parent["merge_group"]):
         raise RuntimePresentationError("cost-code detail merge group mismatches its parent")
-    if shared != frozenset(parent["shared_columns"]) or spans != parent["span_overrides"]:
+    expected_shared = frozenset(parent["shared_columns"]) | (
+        COST_CODE_SOURCE_SHARED_COLUMNS
+        if level == 3
+        else frozenset()
+    )
+    if shared != expected_shared or spans != parent["span_overrides"]:
         raise RuntimePresentationError("cost-code detail merge geometry mismatches its parent")
     if not _text(row["source_key"]) or not _text(row["record_key"]) or int(row["record_id"]) < 0:
         raise RuntimePresentationError("cost-code detail source identity is invalid")
@@ -607,6 +626,7 @@ __all__ = [
     "COST_CODE_DISPLAY_FIELDS",
     "COST_CODE_FOOTER_FIELDS",
     "COST_CODE_SHARED_COLUMNS",
+    "COST_CODE_SOURCE_SHARED_COLUMNS",
     "FEE_CATEGORY_DISPLAY_FIELDS",
     "PRESENTATION_STRUCTURE_FIELDS",
     "RUNTIME_PRESENTATION_SCHEMA",
