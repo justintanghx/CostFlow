@@ -1366,24 +1366,16 @@ def _evidence(scenario: dict[str, object], *, side: str) -> dict[str, object]:
             "classification": "APPROVED_2_2_2_OVERRIDE",
             "aggregation_rule": "DECIMAL_SUM_THEN_ROUND_HALF_UP_2DP",
             "detail_surfaces_equal": True,
-            "rejected_legacy_total": "5378693.74",
+            "rejected_legacy_total": "5432120.54",
             "approved_total": "5448687.17",
-            "input_hash": legacy_adapter.canonical_hash(
-                {"incurred_total": "5378693.74"}
-            ),
-            "output_hash": legacy_adapter.canonical_hash(
-                {"incurred_total": "5448687.17"}
-            ),
+            "input_hash": legacy_adapter.canonical_hash({"incurred_total": "5432120.54"}),
+            "output_hash": legacy_adapter.canonical_hash({"incurred_total": "5448687.17"}),
         }
-        payment_override_hash = legacy_adapter.canonical_hash(
-            payment_override_receipt
+        payment_override_hash = legacy_adapter.canonical_hash(payment_override_receipt)
+        widget_receipts["payment"]["input_hashes"]["payment_d221_023_approved_override"] = (
+            payment_override_hash
         )
-        widget_receipts["payment"]["input_hashes"][
-            "payment_d221_023_approved_override"
-        ] = payment_override_hash
-        widget_receipts["payment"]["input_descriptors"][
-            "payment_d221_023_approved_override"
-        ] = {
+        widget_receipts["payment"]["input_descriptors"]["payment_d221_023_approved_override"] = {
             "schema_version": "costflow.canonical_oracle_input.v1",
             "payload": payment_override_receipt,
             "sha256": payment_override_hash,
@@ -1676,7 +1668,7 @@ def test_actual_view_surface_normalizes_qt_display_amounts() -> None:
     cost_details = {
         row["record_identity"]: row for row in cost_code["canonical_surface"]["details"]
     }
-    assert cost_details["scope:01-00-0000:flow_amount"]["amount"] == "0"
+    assert cost_details["display:scope:01-00-0000"]["amount"] == "0"
 
     assert fee_category["surface_error"] == ""
     fee_details = {

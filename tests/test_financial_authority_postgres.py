@@ -4,16 +4,17 @@ import uuid
 from decimal import Decimal
 
 import pytest
+from fastapi import HTTPException
 from test_business_api_postgres_roundtrip import _run_async
 from test_business_api_postgres_roundtrip import (
     postgres_dsn as shared_postgres_dsn,  # noqa: F401
 )
 
+from business_api.app import _require_project_access
 from business_api.financial_authority import FinancialInputs, calculate_financial_facts
 from business_api.impact import ImpactGraph
 from business_api.models import MutationDryRunRequest, UserContext
 from business_api.postgres_repository import PostgresBusinessRepository
-from business_api.repository import MutationRejected
 from costflow.services.off_process_cost import payment_id_for
 
 
@@ -142,20 +143,24 @@ async def _assert_real_postgres_off_process_financial_authority(dsn: str) -> Non
 
     denied_body = _body(
         "upsert",
-        "off_process_payment",
-        payment_id_for(simple_parent_id, f"denied-{token}"),
+        "off_process_cost",
+        f"pg-off-process-denied-{token}",
         base_revision=0,
         payload={
-            "off_process_cost_id": simple_parent_id,
-            "idempotency_key": f"denied-{token}",
+            "row_id": f"pg-off-process-denied-{token}",
+            "project_id": "project-1",
             "amount": "1",
+            "include_in_dynamic": "yes",
         },
         request_key=f"denied-{token}",
     )
-    with pytest.raises(MutationRejected) as denied_exc:
-        await _commit(repository, denied_body, denied)
+    with pytest.raises(HTTPException) as denied_exc:
+        _require_project_access(
+            [str(denied_body.payload["project_id"])],
+            denied,
+        )
     assert denied_exc.value.status_code == 403
-    assert denied_exc.value.code == "project_access_denied"
+    assert denied_exc.value.detail["code"] == "project_access_denied"
 
     complex_parent_body, complex_parent = await create_parent("complex", "3000")
     complex_parent_id = str(complex_parent.authoritative["off_process_cost_id"])
@@ -164,6 +169,14 @@ async def _assert_real_postgres_off_process_financial_authority(dsn: str) -> Non
 
     async with await AsyncConnection.connect(dsn, row_factory=dict_row) as conn:
         async with conn.cursor() as cur:
+            await cur.execute(
+                """select count(*) as row_count
+                   from cloud_off_process_cost
+                   where id=%s""",
+                (denied_body.entity_id,),
+            )
+            assert int((await cur.fetchone())["row_count"]) == 0
+
             await cur.execute(
                 """select parent.amount,
                           array_agg(payment.amount order by payment.paid_at) as payments

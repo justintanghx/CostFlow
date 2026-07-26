@@ -184,9 +184,7 @@ def test_ramp_contract_is_validated_before_body_and_reaches_parser(monkeypatch) 
             "X-CostFlow-Import-Mode": "snapshot",
         }
     )
-    status, payload, reads = asyncio.run(
-        _request(app, headers=base_headers, body=b"ramp")
-    )
+    status, payload, reads = asyncio.run(_request(app, headers=base_headers, body=b"ramp"))
     assert status == 400
     assert payload["detail"]["code"] == "invalid_import_file"
     assert reads == 0

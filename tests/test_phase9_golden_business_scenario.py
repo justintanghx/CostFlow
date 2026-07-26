@@ -288,9 +288,7 @@ def test_golden_ramp_artifact_parses_rows_into_fixed_fixture_namespace(
     assert parsed.source_key == config.ramp_source_key
     assert len(parsed.rows) == 1
     assert parsed.rows[0]["source_key"] == config.ramp_source_key
-    assert str(parsed.rows[0]["record_key"]).startswith(
-        config.ramp_source_key + ":provisional:"
-    )
+    assert str(parsed.rows[0]["record_key"]).startswith(config.ramp_source_key + ":provisional:")
     assert parsed.rows[0]["record_key_provisional"] is True
 
 

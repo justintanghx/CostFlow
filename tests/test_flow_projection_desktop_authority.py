@@ -222,9 +222,7 @@ def test_flow_projection_304_with_changed_etag_hides_unverified_cache(
     assert "ETag" in result.diagnostic
 
 
-def test_flow_projection_transport_failure_hides_persisted_cache(
-    tmp_path, monkeypatch
-) -> None:
+def test_flow_projection_transport_failure_hides_persisted_cache(tmp_path, monkeypatch) -> None:
     db = _db(tmp_path)
     cache = _cache(tmp_path, ttl_seconds=0)
     key = read_models.flow_projection_cache_key_for_desktop(None, project_ids=("P-1",), page_size=2)

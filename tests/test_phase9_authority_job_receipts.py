@@ -114,8 +114,7 @@ def test_collect_matrix_keeps_running_after_one_job_failure(monkeypatch) -> None
 
 def test_collect_matrix_emits_progress_and_bounds_each_job(monkeypatch, capsys) -> None:
     fixtures = [
-        {"job_type": item, "request": {"job_type": item}}
-        for item in sorted(KNOWN_JOB_TYPES)
+        {"job_type": item, "request": {"job_type": item}} for item in sorted(KNOWN_JOB_TYPES)
     ]
     scenario = SimpleNamespace(binding={"commit": "a" * 40}, jobs=fixtures)
 
@@ -241,7 +240,9 @@ def test_ai_fixture_reopens_existing_row_with_monotonic_revision() -> None:
     )
 
     insert_sql = next(
-        sql for sql, _params in connection.cursor_value.calls if "insert into ai_cost_analysis" in sql
+        sql
+        for sql, _params in connection.cursor_value.calls
+        if "insert into ai_cost_analysis" in sql
     )
     assert "revision=ai_cost_analysis.revision+1" in insert_sql
     assert "returning revision" in insert_sql
@@ -326,9 +327,7 @@ def test_vendor_fixture_is_self_contained_before_count_validation() -> None:
     prepared = asyncio.run(receipts._prepare_job_fixture(connection, fixture))
 
     sql = "\n".join(statement.lower() for statement, _ in connection.cursor_value.calls)
-    assert connection.cursor_value.calls[0][0] == (
-        "set local session_replication_role='replica'"
-    )
+    assert connection.cursor_value.calls[0][0] == ("set local session_replication_role='replica'")
     assert "insert into cloud_project_master" in sql
     assert "insert into source_transactions" in sql
     assert "insert into business_flow_projection_leaf_rows" in sql
@@ -523,6 +522,5 @@ def test_job_matrix_preserves_early_middle_late_failures(monkeypatch) -> None:
         "ValueError",
     ]
     assert all(
-        row["errors"][0]["sanitized_error_message"].endswith("sentinel message")
-        for row in captured
+        row["errors"][0]["sanitized_error_message"].endswith("sentinel message") for row in captured
     )

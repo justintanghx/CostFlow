@@ -114,10 +114,13 @@ def test_data_menu_help_action_opens_real_bilingual_dialog(
     dialog = opened[0]
     assert dialog.windowTitle() == title
     assert IMPORT_HELP_TYPES == EXPECTED_IMPORT_TYPES
-    assert tuple(
-        dialog.list.item(row).data(Qt.ItemDataRole.UserRole)
-        for row in range(dialog.list.count())
-    ) == EXPECTED_IMPORT_TYPES
+    assert (
+        tuple(
+            dialog.list.item(row).data(Qt.ItemDataRole.UserRole)
+            for row in range(dialog.list.count())
+        )
+        == EXPECTED_IMPORT_TYPES
+    )
     content = _dialog_text_by_type(dialog)
     assert set(content) == set(EXPECTED_IMPORT_TYPES)
     all_text = "\n".join(content.values())
@@ -146,10 +149,9 @@ def test_data_menu_help_failure_is_visible(main_window, monkeypatch) -> None:
         QMessageBox,
         "warning",
         staticmethod(
-            lambda _parent, title, message, *args, **kwargs: messages.append(
-                (str(title), str(message))
+            lambda _parent, title, message, *args, **kwargs: (
+                messages.append((str(title), str(message))) or QMessageBox.StandardButton.Ok
             )
-            or QMessageBox.StandardButton.Ok
         ),
     )
 

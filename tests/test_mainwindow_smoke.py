@@ -84,10 +84,7 @@ def _permission_snapshot_result(
         decisions=MappingProxyType(decisions),
         source="api_live",
         snapshot_versions=MappingProxyType(
-            {
-                project_uid: "permission_self:test"
-                for project_uid in ("", *project_uids)
-            }
+            {project_uid: "permission_self:test" for project_uid in ("", *project_uids)}
         ),
     )
 
@@ -132,10 +129,9 @@ def test_scoped_workbench_without_authority_fails_visibly(main_window, monkeypat
         QMessageBox,
         "warning",
         staticmethod(
-            lambda _parent, title, message, *args, **kwargs: warnings.append(
-                (str(title), str(message))
+            lambda _parent, title, message, *args, **kwargs: (
+                warnings.append((str(title), str(message))) or QMessageBox.StandardButton.Ok
             )
-            or QMessageBox.StandardButton.Ok
         ),
     )
     monkeypatch.setattr(
@@ -755,8 +751,7 @@ def test_cost_summary_permission_denies_edit_visibility_and_save(
     monkeypatch.setattr(
         read_models,
         "load_business_permission_snapshot_for_desktop",
-        lambda _db, _cloud, *, user_id, project_uids:
-        _permission_snapshot_result(
+        lambda _db, _cloud, *, user_id, project_uids: _permission_snapshot_result(
             read_models,
             user_id=user_id,
             project_uids=project_uids,

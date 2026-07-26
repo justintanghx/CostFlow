@@ -356,9 +356,7 @@ async def _ramp_contract_is_persisted_in_durable_preview_metadata(monkeypatch) -
     ("tamper", "error"),
     [
         (
-            lambda claimed: claimed.update(
-                {"upload_payload": b"payloae"}
-            ),
+            lambda claimed: claimed.update({"upload_payload": b"payloae"}),
             "durable_import_payload_hash_mismatch",
         ),
         (
@@ -366,9 +364,7 @@ async def _ramp_contract_is_persisted_in_durable_preview_metadata(monkeypatch) -
             "durable_import_payload_size_mismatch",
         ),
         (
-            lambda claimed: claimed["parsed_state"]["rows"][0].update(
-                {"amount": "999.00"}
-            ),
+            lambda claimed: claimed["parsed_state"]["rows"][0].update({"amount": "999.00"}),
             "durable_import_parsed_fingerprint_mismatch",
         ),
     ],
@@ -482,11 +478,7 @@ def test_durable_ramp_confirm_revalidates_payload_and_parsed_binding(
 def test_ramp_confirm_returns_bound_plan_and_authoritative_readback(
     monkeypatch,
 ) -> None:
-    asyncio.run(
-        _ramp_confirm_returns_bound_plan_and_authoritative_readback(
-            monkeypatch
-        )
-    )
+    asyncio.run(_ramp_confirm_returns_bound_plan_and_authoritative_readback(monkeypatch))
 
 
 async def _ramp_confirm_returns_bound_plan_and_authoritative_readback(
@@ -538,45 +530,29 @@ async def _ramp_confirm_returns_bound_plan_and_authoritative_readback(
         stream=_chunks(b"ramp"),
         apply=_source_apply(repository, user),
     )
-    plan_hash = preview["report"]["identity_reconciliation"][
-        "reconciliation_plan_hash"
-    ]
+    plan_hash = preview["report"]["identity_reconciliation"]["reconciliation_plan_hash"]
     result = await service.confirm(
         run_id=preview["run_id"],
         token=preview["preview_token"],
         base_revision=0,
     )
 
-    assert result["ramp_reconciliation"][
-        "preview_reconciliation_plan_hash"
-    ] == plan_hash
-    assert result["ramp_reconciliation"]["receipt_version"] == (
-        "ramp.import-receipt.v2"
-    )
-    assert result["ramp_reconciliation"]["source_batch_id"] == (
-        result["source_batch_id"]
-    )
+    assert result["ramp_reconciliation"]["preview_reconciliation_plan_hash"] == plan_hash
+    assert result["ramp_reconciliation"]["receipt_version"] == ("ramp.import-receipt.v2")
+    assert result["ramp_reconciliation"]["source_batch_id"] == (result["source_batch_id"])
     assert result["ramp_reconciliation"]["base_revision"] == 0
     assert result["ramp_reconciliation"]["result_revision"] == 1
     assert len(result["ramp_reconciliation"]["file_sha256"]) == 64
     assert result["ramp_reconciliation"]["reconciliation_plan_hash"]
     assert result["authoritative_readback"]["collection_active_count"] == 1
-    assert result["authoritative_readback"]["form_active_counts"] == {
-        "other_ramp": 1
-    }
-    assert len(
-        result["authoritative_readback"]["collection_snapshot_hash"]
-    ) == 64
+    assert result["authoritative_readback"]["form_active_counts"] == {"other_ramp": 1}
+    assert len(result["authoritative_readback"]["collection_snapshot_hash"]) == 64
 
 
 def test_ambiguous_ramp_resolution_returns_a_second_bound_preview_before_apply(
     monkeypatch,
 ) -> None:
-    asyncio.run(
-        _ambiguous_ramp_resolution_returns_a_second_bound_preview_before_apply(
-            monkeypatch
-        )
-    )
+    asyncio.run(_ambiguous_ramp_resolution_returns_a_second_bound_preview_before_apply(monkeypatch))
 
 
 async def _ambiguous_ramp_resolution_returns_a_second_bound_preview_before_apply(
@@ -592,9 +568,7 @@ async def _ambiguous_ramp_resolution_returns_a_second_bound_preview_before_apply
         amount: str,
         manual: bool = False,
     ) -> dict[str, object]:
-        record_key = (
-            f"ramp:txn:{parent}:line:{fingerprint}:occ:{ordinal}"
-        )
+        record_key = f"ramp:txn:{parent}:line:{fingerprint}:occ:{ordinal}"
         return {
             "record_key": record_key,
             "source_form_key": "other_ramp",
@@ -788,12 +762,8 @@ async def _ambiguous_ramp_resolution_returns_a_second_bound_preview_before_apply
     assert repository.revisions["source_rows:ramp"] == 7
     resolved = resolved_preview["report"]["identity_reconciliation"]
     assert resolved["confirm_allowed"] is True
-    assert resolved["reconciliation_plan_hash"] != (
-        reconciliation["reconciliation_plan_hash"]
-    )
-    rebase = resolved["manual_overlay_impacts"][0][
-        "manual_rebase_plan"
-    ]
+    assert resolved["reconciliation_plan_hash"] != (reconciliation["reconciliation_plan_hash"])
+    rebase = resolved["manual_overlay_impacts"][0]["manual_rebase_plan"]
     assert rebase["old_amount"] == "10.00"
     assert rebase["new_amount"] == "20.00"
     assert rebase["ratio"] == "2"
@@ -820,9 +790,10 @@ async def _ambiguous_ramp_resolution_returns_a_second_bound_preview_before_apply
 
     assert result["revision"] == 8
     assert apply_calls == [resolved["reconciliation_plan_hash"]]
-    assert result["ramp_reconciliation"][
-        "preview_reconciliation_plan_hash"
-    ] == resolved["reconciliation_plan_hash"]
+    assert (
+        result["ramp_reconciliation"]["preview_reconciliation_plan_hash"]
+        == resolved["reconciliation_plan_hash"]
+    )
 
 
 def test_secure_import_golden_parse_apply_and_idempotency() -> None:

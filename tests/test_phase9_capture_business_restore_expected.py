@@ -164,9 +164,7 @@ class _Connection:
     ) -> None:
         self.spec = spec
         actual_table_count = (
-            len(spec.business_tables)
-            if inventory_table_count is None
-            else inventory_table_count
+            len(spec.business_tables) if inventory_table_count is None else inventory_table_count
         )
         self.business_tables = spec.business_tables[:actual_table_count]
         self.public_tables = tuple(sorted({*self.business_tables, *extra_public_tables}))
@@ -326,10 +324,7 @@ def test_capture_allows_loopback_tunnel_but_binds_independent_production_identit
     }
     assert manifest["evidence_type"] == "costflow.business_restore_expected.v1"
     assert len(manifest["business_tables"]) == EXPECTED_BUSINESS_TABLE_COUNT
-    assert (
-        manifest["business_table_manifest"]
-        == mod.EXPECTED_BUSINESS_TABLE_MANIFEST
-    )
+    assert manifest["business_table_manifest"] == mod.EXPECTED_BUSINESS_TABLE_MANIFEST
     assert manifest["roles"] == [
         {
             "name": "costflow_business",
@@ -362,10 +357,7 @@ def test_capture_allows_loopback_tunnel_but_binds_independent_production_identit
         "read_only": True,
         "rolled_back": True,
     }
-    assert (
-        evidence["capture_spec"]["business_table_count"]
-        == EXPECTED_BUSINESS_TABLE_COUNT
-    )
+    assert evidence["capture_spec"]["business_table_count"] == EXPECTED_BUSINESS_TABLE_COUNT
     assert (
         evidence["capture_spec"]["business_table_manifest_sha256"]
         == mod.EXPECTED_BUSINESS_TABLE_MANIFEST["sha256"]
@@ -426,8 +418,7 @@ def test_capture_allows_loopback_tunnel_but_binds_independent_production_identit
     ):
         assert sensitive not in rendered
     assert len(manifest["permission_probes"]) == (
-        EXPECTED_BUSINESS_TABLE_COUNT
-        * len(mod.CAPTURE_SPEC.table_privileges)
+        EXPECTED_BUSINESS_TABLE_COUNT * len(mod.CAPTURE_SPEC.table_privileges)
         + len(mod.CAPTURE_SPEC.schema_privileges)
     )
     assert {
@@ -559,9 +550,7 @@ def test_inventory_query_uses_migration_manifest_names_and_excludes_unrelated_pu
 
     assert result == 0
     manifest = json.loads((tmp_path / "expected.json").read_text(encoding="utf-8"))
-    assert tuple(item["name"] for item in manifest["business_tables"]) == (
-        EXPECTED_BUSINESS_TABLES
-    )
+    assert tuple(item["name"] for item in manifest["business_tables"]) == (EXPECTED_BUSINESS_TABLES)
     inventory_call = next(
         (sql, params)
         for sql, params in connection.calls
@@ -820,10 +809,7 @@ def test_invalid_source_identity_fails_before_connecting(
 
 def test_default_capture_spec_is_derived_from_migrations_through_042() -> None:
     assert mod.CAPTURE_SPEC.business_tables == EXPECTED_BUSINESS_TABLES
-    assert (
-        mod.CAPTURE_SPEC.business_table_manifest
-        == mod.EXPECTED_BUSINESS_TABLE_MANIFEST
-    )
+    assert mod.CAPTURE_SPEC.business_table_manifest == mod.EXPECTED_BUSINESS_TABLE_MANIFEST
     assert mod.EXPECTED_BUSINESS_TABLE_MANIFEST["migration_last"] == "042"
     assert (
         mod.EXPECTED_BUSINESS_TABLE_MANIFEST["business_table_count"]
@@ -886,9 +872,7 @@ def test_ssh_admin_capture_uses_one_read_only_session_for_tables_roles_and_auth(
         if marker in sql
     ]
     assert markers[0] == "costflow:capture_begin"
-    assert markers.count("costflow:capture_table_rows") == (
-        EXPECTED_BUSINESS_TABLE_COUNT
-    )
+    assert markers.count("costflow:capture_table_rows") == (EXPECTED_BUSINESS_TABLE_COUNT)
     assert "costflow:capture_roles" in markers
     assert "costflow:capture_account_uuids" in markers
     assert "costflow:capture_mfa_identities" in markers
@@ -1009,34 +993,39 @@ def test_ssh_admin_csv_frame_accepts_large_authority_row_and_restores_limit(
     dump_path, dump_sha256 = _dump(tmp_path)
     config = mod._load_ssh_admin_config(_ssh_environ(tmp_path, dump_path, dump_sha256))
     original_limit = csv.field_size_limit()
-    large_row = "x" * (original_limit + 1)
-    process = _ScriptedProcess(
-        "\n".join(
-            (
-                "__COSTFLOW_CAPTURE_BEGIN_large__",
-                f'"{large_row}"',
-                "__COSTFLOW_CAPTURE_END_large__",
-                "",
+    fixture_limit = min(original_limit, 1024 * 1024)
+    csv.field_size_limit(fixture_limit)
+    try:
+        large_row = "x" * (fixture_limit + 1)
+        process = _ScriptedProcess(
+            "\n".join(
+                (
+                    "__COSTFLOW_CAPTURE_BEGIN_large__",
+                    f'"{large_row}"',
+                    "__COSTFLOW_CAPTURE_END_large__",
+                    "",
+                )
             )
         )
-    )
-    connection = mod.SshAdminPsqlConnection(
-        config,
-        process_factory=lambda _argv, **_kwargs: process,
-        nonce_factory=lambda: "large",
-    )
-
-    rows = list(
-        connection.execute(
-            "select to_jsonb(t)::text from public.large_table as t "
-            "/* costflow:capture_table_rows */"
+        connection = mod.SshAdminPsqlConnection(
+            config,
+            process_factory=lambda _argv, **_kwargs: process,
+            nonce_factory=lambda: "large",
         )
-    )
-    connection.close()
 
-    assert len(rows) == 1
-    assert len(rows[0][0]) == len(large_row)
-    assert csv.field_size_limit() == original_limit
+        rows = list(
+            connection.execute(
+                "select to_jsonb(t)::text from public.large_table as t "
+                "/* costflow:capture_table_rows */"
+            )
+        )
+        connection.close()
+
+        assert len(rows) == 1
+        assert len(rows[0][0]) == len(large_row)
+        assert csv.field_size_limit() == fixture_limit
+    finally:
+        csv.field_size_limit(original_limit)
 
 
 @pytest.mark.parametrize(

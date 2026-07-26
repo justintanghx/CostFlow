@@ -572,9 +572,7 @@ def test_worker_uses_replacement_token_for_second_ramp_confirmation(
     }
 
     worker.preview()
-    assert worker.confirm(ramp_resolutions=[resolution])[
-        "preview_token"
-    ] == "token-2"
+    assert worker.confirm(ramp_resolutions=[resolution])["preview_token"] == "token-2"
     assert worker.confirm() == {"status": "succeeded", "revision": 8}
     assert confirmation_bodies == [
         {
@@ -854,9 +852,7 @@ def test_cloud_raw_import_builder_injects_active_session_reregistration(tmp_path
         ("Bearer token-before", b"xlsx"),
         ("Bearer token-after", b"xlsx"),
     ]
-    assert cloud.boundaries == [
-        {"active": True, "session_id": "session-1", "user_id": "user-1"}
-    ]
+    assert cloud.boundaries == [{"active": True, "session_id": "session-1", "user_id": "user-1"}]
     assert cloud.auth_failures == []
 
 

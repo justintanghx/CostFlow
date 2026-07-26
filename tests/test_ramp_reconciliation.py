@@ -38,9 +38,7 @@ def _existing(
         else []
     )
     return {
-        "record_key": (
-            f"ramp:txn:{PARENT}:line:{FINGERPRINT}:occ:{ordinal}"
-        ),
+        "record_key": (f"ramp:txn:{PARENT}:line:{FINGERPRINT}:occ:{ordinal}"),
         "source_form_key": form_key,
         "transaction_parent_hash": PARENT,
         "canonical_fingerprint": FINGERPRINT,
@@ -117,23 +115,15 @@ def test_duplicate_reduction_preserves_manual_occurrence_then_lowest_ordinal() -
     )
 
     exact_keys = {
-        action["record_key"]
-        for action in plan["actions"]
-        if action["kind"] == "exact_existing"
+        action["record_key"] for action in plan["actions"] if action["kind"] == "exact_existing"
     }
-    retired = [
-        action["record_key"]
-        for action in plan["actions"]
-        if action["kind"] == "retire"
-    ]
+    retired = [action["record_key"] for action in plan["actions"] if action["kind"] == "retire"]
     assert exact_keys == {
         _existing(1)["record_key"],
         _existing(2)["record_key"],
     }
     assert retired == [_existing(3)["record_key"]]
-    assert plan["duplicate_multiset"] == [
-        {"canonical_content_hash": CONTENT, "count": 2}
-    ]
+    assert plan["duplicate_multiset"] == [{"canonical_content_hash": CONTENT, "count": 2}]
     assert plan["manual_overlay_impacts"][0]["record_key"] == _existing(2)["record_key"]
 
 
@@ -332,9 +322,7 @@ def test_invalid_manual_amount_rebase_blocks_preview(
 ) -> None:
     existing = _existing(1, amount=old_amount, manual=True)
     existing["canonical_fields"] = {"amount": old_amount, "memo": "same"}
-    existing["manual_leaves"] = [
-        {"row_id": "leaf-only", "sort_order": 1, "amount": leaf_amount}
-    ]
+    existing["manual_leaves"] = [{"row_id": "leaf-only", "sort_order": 1, "amount": leaf_amount}]
     incoming = _incoming(content_hash="8" * 64, amount="20.00")
     incoming["canonical_fields"] = {"amount": "20.00", "memo": "same"}
 
@@ -351,12 +339,8 @@ def test_invalid_manual_amount_rebase_blocks_preview(
     assert ambiguity["reason"] == reason
     assert ambiguity["pair_allowed"] is False
     assert ambiguity["forbidden_pairs"][0]["reason"] == reason
-    assert ambiguity["existing_summaries"][0]["amount"] == (
-        old_amount
-    )
-    assert ambiguity["incoming_summaries"][0]["amount"] == (
-        "20.00"
-    )
+    assert ambiguity["existing_summaries"][0]["amount"] == (old_amount)
+    assert ambiguity["incoming_summaries"][0]["amount"] == ("20.00")
 
 
 def test_manual_amount_tree_non_amount_change_cannot_be_paired() -> None:
@@ -441,9 +425,7 @@ def test_reconciliation_plan_hash_binds_revision_actions_and_manual_state() -> N
     assert first["manual_overlay_hashes"] == ["e" * 64]
     assert len(first["reconciliation_plan_hash"]) == 64
     assert (
-        bind_ramp_reconciliation_plan(plan=plan, source_revision=8)[
-            "reconciliation_plan_hash"
-        ]
+        bind_ramp_reconciliation_plan(plan=plan, source_revision=8)["reconciliation_plan_hash"]
         != first["reconciliation_plan_hash"]
     )
     changed = plan_ramp_reconciliation(
@@ -457,9 +439,7 @@ def test_reconciliation_plan_hash_binds_revision_actions_and_manual_state() -> N
         form_key="other_ramp",
     )
     assert (
-        bind_ramp_reconciliation_plan(plan=changed, source_revision=7)[
-            "reconciliation_plan_hash"
-        ]
+        bind_ramp_reconciliation_plan(plan=changed, source_revision=7)["reconciliation_plan_hash"]
         != first["reconciliation_plan_hash"]
     )
     with pytest.raises(
@@ -508,9 +488,7 @@ def test_retired_manual_overlay_readback_is_inactive_but_preserved() -> None:
             "is_deleted": True,
             "retirement_reason": "complete_form_omission",
             "manual_overlay_hash": "e" * 64,
-            "manual_overlay_state": (
-                "inactive_due_to_source_retirement"
-            ),
+            "manual_overlay_state": ("inactive_due_to_source_retirement"),
             "manual_leaf_count": 3,
             "overlay_preserved": True,
         }

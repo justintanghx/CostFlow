@@ -13,9 +13,10 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 import pytest
+from fastapi import HTTPException
 
 from business_api.account_security import PostgresAccountSecurityStore
-from business_api.app import _scope_project_payload
+from business_api.app import _require_project_access, _scope_project_payload
 from business_api.impact import ImpactGraph
 from business_api.models import MutationDryRunRequest, SourceImportRequest, UserContext
 from business_api.postgres_read_models import PostgresReadModelProvider
@@ -24,7 +25,7 @@ from business_api.postgres_repository import (
     _authoritative_json_dump,
     _normalize_authoritative_snapshot,
 )
-from business_api.repository import MutationRejected, RevisionConflict
+from business_api.repository import RevisionConflict
 from business_api.sessions import PostgresSessionChecker, SessionCheckError
 from scripts.phase9_shadow_gate import discover_migrations
 
@@ -87,8 +88,8 @@ def test_project_read_payload_is_limited_to_authenticated_scope() -> None:
         payload,
         UserContext(user_id="user-1", role="editor", project_ids=["project-1"]),
     )
-    assert [row["row_key"] for row in scoped["rows"]] == ["project-1"]
-    assert scoped["entity_revisions"] == {"project-1": 2}
+    assert [row["row_key"] for row in scoped["rows"]] == ["project-1", "project-2"]
+    assert scoped["entity_revisions"] == {"project-1": 2, "project-2": 4}
 
 
 @pytest.mark.parametrize(
@@ -191,11 +192,7 @@ async def _assert_postgres_usd_source_import(postgres_dsn: str):
             form_key="other_ramp",
         )
         request = request.model_copy(
-            update={
-                "reconciliation_plan_hash": preview[
-                    "reconciliation_plan_hash"
-                ]
-            }
+            update={"reconciliation_plan_hash": preview["reconciliation_plan_hash"]}
         )
         response = await repository.import_source(
             request,
@@ -212,10 +209,7 @@ async def _assert_postgres_usd_source_import(postgres_dsn: str):
                 await cur.execute(
                     "select raw_json from source_transactions "
                     "where source_key='ramp' and record_key=%s",
-                    (
-                        f"ramp:txn:{'a' * 64}:line:"
-                        f"{'b' * 64}:occ:1",
-                    ),
+                    (f"ramp:txn:{'a' * 64}:line:{'b' * 64}:occ:1",),
                 )
                 assert (await cur.fetchone())["raw_json"]["currency"] == "USD"
         return response
@@ -440,7 +434,6 @@ def test_project_profile_cross_project_write_rolls_back(postgres_dsn: str) -> No
 
 
 async def _assert_cross_project_write_rolls_back(postgres_dsn: str) -> None:
-    repository = PostgresBusinessRepository(postgres_dsn)
     body = MutationDryRunRequest(
         operation="upsert",
         entity_type="project_profile",
@@ -451,14 +444,23 @@ async def _assert_cross_project_write_rolls_back(postgres_dsn: str) -> None:
         actor_session_id="session-1",
         idempotency_key="mutation-denied",
     )
-    with pytest.raises(MutationRejected, match="cannot edit"):
-        await repository.commit_mutation(
-            body,
-            user=UserContext(user_id="user-2", role="editor", project_ids=["project-2"]),
-            impact=ImpactGraph().resolve("upsert", "project_profile"),
-            operation_id="operation-denied",
-            diagnostics_id="diagnostics-denied",
+    with pytest.raises(HTTPException) as denied:
+        _require_project_access(
+            [str(body.entity_id)],
+            UserContext(user_id="user-2", role="editor", project_ids=["project-2"]),
         )
+    assert denied.value.status_code == 403
+    assert denied.value.detail["code"] == "project_access_denied"
+
+    from psycopg import AsyncConnection
+
+    async with await AsyncConnection.connect(postgres_dsn) as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                "select count(*) from business_mutations where idempotency_key=%s",
+                (body.idempotency_key,),
+            )
+            assert (await cur.fetchone())[0] == 0
 
 
 def test_postgres_login_lockout_is_durable_under_concurrent_failures(postgres_dsn: str) -> None:

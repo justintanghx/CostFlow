@@ -234,8 +234,7 @@ def test_cloud_analysis_ui_states_are_explicit_and_never_fall_back_locally(
 
     assert _wait_until(
         qapp,
-        lambda: getattr(window, "_business_api_analysis_projection_state", "")
-        == expected_state,
+        lambda: getattr(window, "_business_api_analysis_projection_state", "") == expected_state,
     )
     rows = window._v2_dyn_grid.grid_model().rows()
     assert bool(rows) is expect_rows

@@ -48,12 +48,8 @@ class ProjectFamilyCollapseTest(unittest.TestCase):
         self.assertEqual([project.project_id for project in hits], ["S0205", "S0143"])
 
     def test_equal_name_fuzzy_scores_keep_2_1_27_first_candidate_and_state(self):
-        first = Project(
-            "uuid-a", "Alpha Court East", is_parent=True, project_number="S1000"
-        )
-        second = Project(
-            "uuid-b", "Alpha Court West", is_parent=True, project_number="S2000"
-        )
+        first = Project("uuid-a", "Alpha Court East", is_parent=True, project_number="S1000")
+        second = Project("uuid-b", "Alpha Court West", is_parent=True, project_number="S2000")
         index = ProjectIndex([first, second])
 
         match = index.resolve_one("Alpha Court")

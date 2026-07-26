@@ -126,9 +126,7 @@ def test_business_api_client_reads_project_mapping_batch_once() -> None:
     assert response["read_model"] == "project_mappings"
     assert seen["method"] == "POST"
     assert seen["url"].endswith("/read-models/project-mappings/batch")
-    assert json.loads(seen["body"]) == {
-        "source_project_tokens": ["Project One", "Project Two"]
-    }
+    assert json.loads(seen["body"]) == {"source_project_tokens": ["Project One", "Project Two"]}
 
 
 def test_business_api_client_auth_facade_uses_public_login_and_token_logout() -> None:

@@ -44,9 +44,7 @@ def test_main_persists_sanitized_failure_with_stage_trace(
     monkeypatch.setattr(
         mod,
         "_live_measure",
-        lambda _args: (_ for _ in ()).throw(
-            mod.SamplingError(f"Bearer {secret}")
-        ),
+        lambda _args: (_ for _ in ()).throw(mod.SamplingError(f"Bearer {secret}")),
     )
 
     assert mod.main([]) == 2
@@ -716,10 +714,7 @@ def test_raw_qt_client_validator_rechecks_metrics_networks_and_zero_recompute():
         "gate": {"path": "gate.json", "bytes": 1, "sha256": "b" * 64},
         "producer_inputs": {},
     }
-    metrics = {
-        name: mod._summarize([1.0, 2.0, 3.0])
-        for name in mod.REQUIRED_METRIC_NAMES
-    }
+    metrics = {name: mod._summarize([1.0, 2.0, 3.0]) for name in mod.REQUIRED_METRIC_NAMES}
     network_base = {
         "artifact_sha256": "c" * 64,
         "tool": {

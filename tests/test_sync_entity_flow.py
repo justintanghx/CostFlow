@@ -148,6 +148,8 @@ class _EntityCloud(CloudClient):
         super().__init__(db)
         self._configured = True
         self._user_id = user_id
+        self._session_ready = True
+        self._business_access_token = "test-token"
         self._client = _Client(server)
         self.any_changes_calls = 0
         self.mirror_pull_calls: list[str] = []

@@ -172,9 +172,7 @@ def _formal_business_evidence(
         "source_archive_path": str(input_files["source_archive"].resolve()),
         "source_archive_sha256": str(descriptors["source_archive"]["sha256"]),
         "migration_ledger_hash": str(descriptors["migration_ledger"]["sha256"]),
-        "canonical_snapshot_sha256": str(
-            descriptors["canonical_snapshot"]["sha256"]
-        ),
+        "canonical_snapshot_sha256": str(descriptors["canonical_snapshot"]["sha256"]),
         "fixture_manifest_sha256": str(descriptors["fixture_manifest"]["sha256"]),
         "runtime_manifest_sha256": str(descriptors["runtime_manifest"]["sha256"]),
         "oracle_profile_hash": "e" * 64,
@@ -211,11 +209,7 @@ def _nested_keys(value: object) -> set[str]:
     if isinstance(value, dict):
         return {
             *(str(key) for key in value),
-            *(
-                nested
-                for child in value.values()
-                for nested in _nested_keys(child)
-            ),
+            *(nested for child in value.values() for nested in _nested_keys(child)),
         }
     if isinstance(value, list):
         return {nested for child in value for nested in _nested_keys(child)}
@@ -241,9 +235,7 @@ def _harness(
         measurements.pop()
     performance_field = f", 'measurements': {measurements!r}" if include_performance else ""
     driver_sha = (
-        "'0' * 64"
-        if corrupt_driver_sha
-        else "hashlib.sha256(driver_path.read_bytes()).hexdigest()"
+        "'0' * 64" if corrupt_driver_sha else "hashlib.sha256(driver_path.read_bytes()).hexdigest()"
     )
     code = f"""
 import hashlib, json, os
@@ -420,10 +412,7 @@ def test_collector_fails_closed_when_harness_omits_required_structured_state(
     assert failure["ready"] is False
     assert failure["execution_failure"]["stage"] == "real_ui_driver"
     assert failure["execution_failure"]["returncode"] == 0
-    assert (
-        failure["execution_failure"]["child_output"]["schema"]
-        == runner.OBSERVATIONS_SCHEMA
-    )
+    assert failure["execution_failure"]["child_output"]["schema"] == runner.OBSERVATIONS_SCHEMA
 
 
 def test_collector_binds_final_signed_current_executable(tmp_path: Path, monkeypatch) -> None:
@@ -538,12 +527,14 @@ def test_collector_emits_independent_candidate_behavior_without_signed_or_perfor
     assert payload["evidence_type"] == "candidate_behavior"
     assert payload["source_asset"]["usage"] == "SOURCE_CANDIDATE_REAL_UI"
     assert payload["release_binding"] == identity
-    assert payload["business_evidence"]["scenario"]["sha256"] == hashlib.sha256(
-        scenario.read_bytes()
-    ).hexdigest()
-    assert payload["business_evidence"]["gate"]["sha256"] == hashlib.sha256(
-        gate.read_bytes()
-    ).hexdigest()
+    assert (
+        payload["business_evidence"]["scenario"]["sha256"]
+        == hashlib.sha256(scenario.read_bytes()).hexdigest()
+    )
+    assert (
+        payload["business_evidence"]["gate"]["sha256"]
+        == hashlib.sha256(gate.read_bytes()).hexdigest()
+    )
     assert payload["entry_operation_summary"] == {
         "expected_count": 1,
         "observed_count": 1,
@@ -665,27 +656,29 @@ def test_collector_emits_release_bound_source_operation_performance(
     assert payload["evidence_type"] == "product_operation_performance"
     assert payload["source_asset"]["usage"] == "SOURCE_OPERATION_PERFORMANCE"
     assert payload["release_binding"] == identity
-    assert payload["business_evidence"]["scenario"]["sha256"] == hashlib.sha256(
-        scenario.read_bytes()
-    ).hexdigest()
-    assert payload["business_evidence"]["gate"]["sha256"] == hashlib.sha256(
-        gate.read_bytes()
-    ).hexdigest()
-    assert payload["performance_contract_sha256"] == hashlib.sha256(
-        json.dumps(
-            payload["performance_contract"],
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-        ).encode()
-    ).hexdigest()
+    assert (
+        payload["business_evidence"]["scenario"]["sha256"]
+        == hashlib.sha256(scenario.read_bytes()).hexdigest()
+    )
+    assert (
+        payload["business_evidence"]["gate"]["sha256"]
+        == hashlib.sha256(gate.read_bytes()).hexdigest()
+    )
+    assert (
+        payload["performance_contract_sha256"]
+        == hashlib.sha256(
+            json.dumps(
+                payload["performance_contract"],
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode()
+        ).hexdigest()
+    )
     assert len(payload["entry_operations"]) == 1
     measurements = payload["entry_operations"][0]["measurements"]
     assert len(measurements) == 4
-    assert {
-        (row["dataset"], row["network"])
-        for row in measurements
-    } == {
+    assert {(row["dataset"], row["network"]) for row in measurements} == {
         ("production", "normal"),
         ("production", "3mbps"),
         ("synthetic_2x", "normal"),

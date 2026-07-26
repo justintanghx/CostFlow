@@ -142,10 +142,7 @@ class SourceIngestionTest(unittest.TestCase):
 
     def test_ramp_cost_code_alias_and_column_order_produce_same_canonical_row(self):
         transaction_id = "ramp.11111111-2222-4333-8444-555555555555"
-        receipt_url = (
-            "https://app.ramp.com/transactions/list/"
-            "11111111-2222-4333-8444-555555555555"
-        )
+        receipt_url = "https://app.ramp.com/transactions/list/11111111-2222-4333-8444-555555555555"
         first_headers = [
             "Merchant Name",
             "Transaction Date",

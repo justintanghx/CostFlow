@@ -4,11 +4,14 @@ import asyncio
 import hashlib
 import importlib.util
 import inspect
+import io
 import json
+import subprocess
 import sys
 import types
 import urllib.error
 import urllib.parse
+from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -791,6 +794,95 @@ def test_legacy_isolated_worker_does_not_require_parent_scenario(monkeypatch, tm
         "parent_amounts_path": None,
     }
 
+    def failing_worker(**kwargs):
+        if kwargs["recognition_overlay_path"] is None:
+            kwargs["output"].write_text(
+                json.dumps(
+                    {
+                        "leaf_rows": [],
+                        "contract_project_identities": {"project-1": "project-1"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            return 0
+        raise ProducerInputError("calculation_root_execution_boom")
+
+    def in_process_runner(argv, **_kwargs):
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            returncode = legacy.main(argv[2:])
+        return subprocess.CompletedProcess(
+            argv,
+            returncode=returncode,
+            stdout=stdout.getvalue(),
+            stderr=stderr.getvalue(),
+        )
+
+    monkeypatch.setattr(legacy, "_worker", failing_worker)
+    monkeypatch.setattr(legacy, "copy_bound_sqlite_triplet", lambda _binding, _target: database)
+    monkeypatch.setattr(legacy, "_freeze_recognition_output", lambda _rows: {})
+    monkeypatch.setattr(legacy.subprocess, "run", in_process_runner)
+
+    with pytest.raises(ProducerInputError) as caught:
+        legacy._run_composite_oracle_workers(
+            artifact_path=artifact,
+            db_binding={},
+            recognition_root=oracle_root,
+            calculation_root=oracle_root,
+            project_id="project-1",
+            parent_amounts={"record-1": "1.00"},
+        )
+
+    assert str(caught.value) == "calculation_oracle_execution_failed"
+    assert caught.value.child_outcome == {
+        "failing_step": "calculation",
+        "returncode": 2,
+        "stdout": {
+            "bytes": len(b'{"ready": false, "error_code": "calculation_root_execution_boom"}\n'),
+            "sha256": hashlib.sha256(
+                b'{"ready": false, "error_code": "calculation_root_execution_boom"}\n'
+            ).hexdigest(),
+            "sanitized_text": ('{"ready": false, "error_code": "calculation_root_execution_boom"}'),
+            "text_redacted": False,
+        },
+        "stderr": {
+            "bytes": 0,
+            "sha256": hashlib.sha256(b"").hexdigest(),
+            "sanitized_text": "",
+            "text_redacted": False,
+        },
+    }
+
+    timeout = subprocess.TimeoutExpired(
+        ["python", "legacy-worker"],
+        timeout=7200,
+        output=b'{"ready": false, "error_code": "recognition_partial"}\n',
+        stderr=b"recognition timed out\n",
+    )
+    monkeypatch.setattr(
+        legacy.subprocess,
+        "run",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(timeout),
+    )
+
+    with pytest.raises(ProducerInputError) as timeout_caught:
+        legacy._run_composite_oracle_workers(
+            artifact_path=artifact,
+            db_binding={},
+            recognition_root=oracle_root,
+            calculation_root=oracle_root,
+            project_id="project-1",
+            parent_amounts={"record-1": "1.00"},
+        )
+
+    assert str(timeout_caught.value) == "recognition_oracle_execution_timeout"
+    assert timeout_caught.value.child_outcome["failing_step"] == "recognition"
+    assert timeout_caught.value.child_outcome["returncode"] is None
+    assert timeout_caught.value.child_outcome["stdout"]["bytes"] == len(timeout.output)
+    assert timeout_caught.value.child_outcome["stderr"]["bytes"] == len(timeout.stderr)
+
 
 def test_legacy_oracle_loader_evicts_current_costflow_modules(tmp_path) -> None:
     legacy_root = tmp_path / "legacy"
@@ -1293,12 +1385,8 @@ def test_cloud_vendor_matrix_bindings_use_canonical_group_membership() -> None:
         "leaf-1",
         "leaf-2",
     }
-    assert {binding["record_identity"] for binding in bindings} == {
-        "vendor-1"
-    }
-    assert {binding["view"] for binding in bindings} == {
-        "recognition.vendor"
-    }
+    assert {binding["record_identity"] for binding in bindings} == {"vendor-1"}
+    assert {binding["view"] for binding in bindings} == {"recognition.vendor"}
 
 
 def test_cloud_vendor_matrix_bindings_add_only_exact_decimal_approvals() -> None:
@@ -1347,7 +1435,7 @@ def test_cloud_vendor_matrix_bindings_add_only_exact_decimal_approvals() -> None
 def test_payment_d221_023_override_is_exact_and_fail_closed() -> None:
     payload = {
         "schema_version": "payment_widget.v1",
-        "incurred_total_by_project": {"project-1": 5378693.74},
+        "incurred_total_by_project": {"project-1": 5432120.54},
         "timelines": {"project-1": []},
     }
 
@@ -1356,14 +1444,14 @@ def test_payment_d221_023_override_is_exact_and_fail_closed() -> None:
         project_id="project-1",
     )
 
-    assert payload["incurred_total_by_project"]["project-1"] == 5378693.74
+    assert payload["incurred_total_by_project"]["project-1"] == 5432120.54
     assert approved["incurred_total_by_project"]["project-1"] == 5448687.17
     assert receipt == {
         "approval_id": "D221-023",
         "classification": "APPROVED_2_2_2_OVERRIDE",
         "aggregation_rule": "DECIMAL_SUM_THEN_ROUND_HALF_UP_2DP",
         "detail_surfaces_equal": True,
-        "rejected_legacy_total": "5378693.74",
+        "rejected_legacy_total": "5432120.54",
         "approved_total": "5448687.17",
         "input_hash": legacy.canonical_hash(payload),
         "output_hash": legacy.canonical_hash(approved),
@@ -1375,7 +1463,7 @@ def test_payment_d221_023_override_is_exact_and_fail_closed() -> None:
         legacy._apply_payment_d221_023_override(
             {
                 **payload,
-                "incurred_total_by_project": {"project-1": 5378693.75},
+                "incurred_total_by_project": {"project-1": 5432120.55},
             },
             project_id="project-1",
         )

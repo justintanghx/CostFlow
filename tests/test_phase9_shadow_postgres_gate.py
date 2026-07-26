@@ -258,9 +258,7 @@ def test_historical_031_fingerprint_identity_converges_through_038(
     from scripts.phase9_shadow_gate import discover_migrations
 
     schema = f"phase9_031_038_{uuid.uuid4().hex}"
-    migration_038 = {
-        migration.version: migration for migration in discover_migrations()
-    }["038"]
+    migration_038 = {migration.version: migration for migration in discover_migrations()}["038"]
     with _connect(shadow_admin_dsn, autocommit=True) as connection:
         try:
             connection.execute(f'create schema "{schema}"')
@@ -275,9 +273,7 @@ def test_historical_031_fingerprint_identity_converges_through_038(
                 )
                 """
             )
-            connection.execute(
-                migration_038.sql.replace("public.", f'"{schema}".')
-            )
+            connection.execute(migration_038.sql.replace("public.", f'"{schema}".'))
             constraints = connection.execute(
                 """
                 select contype, pg_get_constraintdef(oid)
@@ -301,10 +297,7 @@ def test_historical_031_fingerprint_identity_converges_through_038(
             connection.execute(f'drop schema if exists "{schema}" cascade')
 
     assert ("p", "PRIMARY KEY (job_id)") in constraints
-    assert all(
-        definition != "PRIMARY KEY (output_revision)"
-        for _kind, definition in constraints
-    )
+    assert all(definition != "PRIMARY KEY (output_revision)" for _kind, definition in constraints)
     assert scope_index is not None
     assert "(source_key, output_revision)" in scope_index[0]
 

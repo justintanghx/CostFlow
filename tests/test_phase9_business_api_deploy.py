@@ -684,11 +684,7 @@ def test_deploy_build_restart_and_readback_are_all_required(
         if "config --services" in command:
             stdout = "business_api\ndiagnostics_retention\nkong\n"
         elif "select migration_version" in command:
-            stdout = (
-                "042|"
-                f"{migration_contract['filename']}|"
-                f"{migration_contract['ledger_sha256']}\n"
-            )
+            stdout = f"042|{migration_contract['filename']}|{migration_contract['ledger_sha256']}\n"
         elif "information_schema.columns" in command:
             stdout = schema_tokens + "\n"
         elif (
@@ -795,9 +791,7 @@ def test_deploy_failure_reports_stage_and_hashes_without_remote_output(
                 ["ssh"],
                 0,
                 stdout=(
-                    "042|"
-                    f"{migration_contract['filename']}|"
-                    f"{migration_contract['ledger_sha256']}\n"
+                    f"042|{migration_contract['filename']}|{migration_contract['ledger_sha256']}\n"
                 ),
                 stderr="",
             )

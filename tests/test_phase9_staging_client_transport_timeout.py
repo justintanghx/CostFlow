@@ -302,6 +302,25 @@ def test_httpx_operation_timeout_covers_a_stalled_tls_handshake():
 def test_connect_tls_complete_response_and_close_finish_promptly(tmp_path, monkeypatch):
     mod = _module()
     real_client = httpx.Client
+    real_run_with_deadline = mod.run_with_deadline
+    requested_deadlines = []
+
+    def contention_tolerant_deadline(
+        operation,
+        *,
+        timeout_seconds,
+        label,
+        cancel=None,
+    ):
+        requested_deadlines.append(timeout_seconds)
+        return real_run_with_deadline(
+            operation,
+            timeout_seconds=0.6,
+            label=label,
+            cancel=cancel,
+        )
+
+    monkeypatch.setattr(mod, "run_with_deadline", contention_tolerant_deadline)
 
     with _connect_tls_drip_server(tmp_path, delay_seconds=0.0) as (
         cert_path,
@@ -335,6 +354,8 @@ def test_connect_tls_complete_response_and_close_finish_promptly(tmp_path, monke
             assert elapsed < 0.7
         finally:
             live.close()
+    assert requested_deadlines
+    assert all(deadline == 0.2 for deadline in requested_deadlines)
 
 
 def test_jobs_request_has_total_deadline_across_connect_tls_and_drip_response(

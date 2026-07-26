@@ -665,9 +665,7 @@ def test_cutover_evidence_rehashes_provider_sequence_raw_outputs(
         final_closed=final_closed,
         rollback=rollback,
     )
-    provider = json.loads(
-        sequence_inputs["provider_sequence_path"].read_text(encoding="utf-8")
-    )
+    provider = json.loads(sequence_inputs["provider_sequence_path"].read_text(encoding="utf-8"))
     Path(provider["command_receipts"][0]["stdout_artifact"]["path"]).write_text(
         "tampered",
         encoding="utf-8",
@@ -687,8 +685,7 @@ def test_cutover_evidence_rehashes_provider_sequence_raw_outputs(
 
     assert payload["ready"] is False
     assert any(
-        "provider sequence command receipt[0] stdout_artifact SHA-256 mismatch"
-        in item
+        "provider sequence command receipt[0] stdout_artifact SHA-256 mismatch" in item
         for item in payload["blocking_failures"]
     )
 

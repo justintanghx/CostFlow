@@ -21,6 +21,7 @@ import os
 import re
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -35,6 +36,7 @@ ENTRY_INVENTORY_SCHEMA = "costflow.product_behavior_entry_inventory.v1"
 RUNTIME_MANIFEST_SCHEMA = "costflow.product_behavior_runtime_required.v1"
 ACTION_MANIFEST_SCHEMA = "costflow.signed_gui_action_manifest.v1"
 RELEASE_VERSION = "2.2.2"
+_IMPORT_MODAL_TIMEOUT_SECONDS = 120.0
 
 RELEASE_BINDING_FIELDS = (
     "release_version",
@@ -152,9 +154,7 @@ _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _HEX40 = re.compile(r"^[0-9a-fA-F]{40}$")
 _HEX64 = re.compile(r"^[0-9a-fA-F]{64}$")
 _ENV_SLOT = re.compile(r"^COSTFLOW_SIGNED_GUI_[A-Z0-9_]+$")
-_ACCEPTED_OPERATION_STATUSES = frozenset(
-    {"UNCHANGED", "APPROVED_CHANGE", "KNOWN_BUG_FIXED"}
-)
+_ACCEPTED_OPERATION_STATUSES = frozenset({"UNCHANGED", "APPROVED_CHANGE", "KNOWN_BUG_FIXED"})
 _FORBIDDEN_PLAN_KEYS = frozenset(
     {
         "password",
@@ -227,9 +227,7 @@ def _json_object(path: Path, *, label: str) -> dict[str, Any]:
 def _normalized_binding(value: Any, *, label: str) -> dict[str, str]:
     if not isinstance(value, Mapping):
         raise SignedGuiAcceptanceError(f"{label}_missing")
-    binding = {
-        field: str(value.get(field) or "").strip() for field in RELEASE_BINDING_FIELDS
-    }
+    binding = {field: str(value.get(field) or "").strip() for field in RELEASE_BINDING_FIELDS}
     binding["commit"] = binding["commit"].lower()
     binding["tree"] = binding["tree"].lower()
     for field in RELEASE_BINDING_FIELDS[4:]:
@@ -372,13 +370,8 @@ def build_action_manifest(
 
     def require_operation(operation_id: str) -> Mapping[str, Any]:
         operation = operations.get(operation_id)
-        if (
-            operation is None
-            or statuses.get(operation_id) not in _ACCEPTED_OPERATION_STATUSES
-        ):
-            raise SignedGuiAcceptanceError(
-                f"signed_action_operation_not_green:{operation_id}"
-            )
+        if operation is None or statuses.get(operation_id) not in _ACCEPTED_OPERATION_STATUSES:
+            raise SignedGuiAcceptanceError(f"signed_action_operation_not_green:{operation_id}")
         return operation
 
     def stable_static(
@@ -666,9 +659,10 @@ def _validate_action_manifest(
         interaction = raw.get("interaction")
         if not isinstance(target, Mapping) or not isinstance(interaction, Mapping):
             raise SignedGuiAcceptanceError(f"action_qt_contract_missing:{operation_id}")
-        if not str(target.get("kind") or "").strip() or not str(
-            interaction.get("kind") or ""
-        ).strip():
+        if (
+            not str(target.get("kind") or "").strip()
+            or not str(interaction.get("kind") or "").strip()
+        ):
             raise SignedGuiAcceptanceError(f"action_qt_contract_missing:{operation_id}")
         receipt_ids.add(receipt_id)
         clean = {
@@ -713,9 +707,7 @@ def _validate_action_manifest(
     if import_ids != REQUIRED_IMPORTS or not has_export:
         raise SignedGuiAcceptanceError("action_manifest_imports_11_export_incomplete")
     ramp_actions = categories["ramp_forms_2_preview"]
-    ramp_forms = {
-        str(action.get("variant") or "") for action in ramp_actions
-    }
+    ramp_forms = {str(action.get("variant") or "") for action in ramp_actions}
     if (
         ramp_forms != RAMP_FORMS
         or len(ramp_actions) != len(RAMP_FORMS)
@@ -749,9 +741,7 @@ def _validate_import_fixtures(
     declared: dict[tuple[str, str], dict[str, Any]] = {}
     for index, raw in enumerate(declarations):
         if not isinstance(raw, Mapping):
-            raise SignedGuiAcceptanceError(
-                f"signed_gui_fixture_declaration_invalid:{index}"
-            )
+            raise SignedGuiAcceptanceError(f"signed_gui_fixture_declaration_invalid:{index}")
         key = identity(raw, label="signed_gui_fixture_declaration")
         allowed = {"import_type", "file", "size", "sha256"} | (
             {"form_key"} if key[0] == "source_ramp" else set()
@@ -791,9 +781,7 @@ def _validate_import_fixtures(
             {"form_key"} if key[0] == "source_ramp" else set()
         )
         if set(raw) != allowed or key in staged:
-            raise SignedGuiAcceptanceError(
-                f"signed_gui_plan_fixture_identity_invalid:{index}"
-            )
+            raise SignedGuiAcceptanceError(f"signed_gui_plan_fixture_identity_invalid:{index}")
         fixture_path = Path(str(raw.get("path") or "")).resolve()
         size = raw.get("size")
         sha256 = str(raw.get("sha256") or "").strip().lower()
@@ -806,9 +794,7 @@ def _validate_import_fixtures(
             or fixture_path.stat().st_size != size
             or _sha256_file(fixture_path) != sha256
         ):
-            raise SignedGuiAcceptanceError(
-                f"signed_gui_import_fixture_{index}_descriptor_invalid"
-            )
+            raise SignedGuiAcceptanceError(f"signed_gui_import_fixture_{index}_descriptor_invalid")
         descriptor = {
             "path": str(fixture_path),
             "size": size,
@@ -854,9 +840,10 @@ def load_plan(
         raise SignedGuiAcceptanceError("plan_schema_invalid")
     if payload.get("release_version") != RELEASE_VERSION:
         raise SignedGuiAcceptanceError("plan_release_version_invalid")
-    if str(payload.get("challenge_sha256") or "").strip().lower() != hashlib.sha256(
-        clean_challenge.encode("ascii")
-    ).hexdigest():
+    if (
+        str(payload.get("challenge_sha256") or "").strip().lower()
+        != hashlib.sha256(clean_challenge.encode("ascii")).hexdigest()
+    ):
         raise SignedGuiAcceptanceError("challenge_binding_mismatch")
     binding = _normalized_binding(payload.get("binding"), label="plan_binding")
 
@@ -883,14 +870,11 @@ def load_plan(
             endpoint_raw.get("admin_api_url"),
             label="admin_api_url",
         ),
-        "database_fingerprint": str(
-            endpoint_raw.get("database_fingerprint") or ""
-        ).strip().lower(),
+        "database_fingerprint": str(endpoint_raw.get("database_fingerprint") or "").strip().lower(),
         "environment": str(endpoint_raw.get("environment") or "").strip().casefold(),
     }
-    if (
-        endpoint["database_fingerprint"] != binding["database_fingerprint"]
-        or not _HEX64.fullmatch(endpoint["database_fingerprint"])
+    if endpoint["database_fingerprint"] != binding["database_fingerprint"] or not _HEX64.fullmatch(
+        endpoint["database_fingerprint"]
     ):
         raise SignedGuiAcceptanceError("candidate_database_fingerprint_mismatch")
 
@@ -920,10 +904,13 @@ def load_plan(
         or candidate.get("candidate_behavior_ready") is not True
     ):
         raise SignedGuiAcceptanceError("candidate_behavior_not_green")
-    if _normalized_binding(
-        candidate.get("release_binding"),
-        label="candidate_behavior_binding",
-    ) != binding:
+    if (
+        _normalized_binding(
+            candidate.get("release_binding"),
+            label="candidate_behavior_binding",
+        )
+        != binding
+    ):
         raise SignedGuiAcceptanceError("candidate_behavior_binding_mismatch")
 
     operation_manifest = payloads["operation_manifest"]
@@ -1072,9 +1059,7 @@ def _window_state(window) -> dict[str, Any]:
         or ""
     )
     content_hash = str(
-        getattr(snapshot, "content_hash", None)
-        or getattr(manifest, "content_hash", None)
-        or ""
+        getattr(snapshot, "content_hash", None) or getattr(manifest, "content_hash", None) or ""
     )
     mode = str(getattr(getattr(window, "_v2_view_mode", None), "value", "") or "")
     grid = getattr(window, "_v2_dyn_grid", None)
@@ -1207,15 +1192,11 @@ def _activate_prerequisite_view(window, action: Mapping[str, Any]) -> str:
     deadline = time.monotonic() + 2.0
     while time.monotonic() < deadline:
         QApplication.processEvents()
-        current = str(
-            getattr(getattr(window, "_v2_view_mode", None), "value", "") or ""
-        )
+        current = str(getattr(getattr(window, "_v2_view_mode", None), "value", "") or "")
         if current == view:
             return view
         time.sleep(0.002)
-    raise SignedGuiAcceptanceError(
-        f"qt_prerequisite_view_not_active:{action['receipt_id']}:{view}"
-    )
+    raise SignedGuiAcceptanceError(f"qt_prerequisite_view_not_active:{action['receipt_id']}:{view}")
 
 
 def _perform_grid_context_action(
@@ -1234,9 +1215,7 @@ def _perform_grid_context_action(
     action_id = str(action["target"].get("action_id") or "").strip()
     model = grid.model()
     if model is None or model.rowCount() < 1 or model.columnCount() < 1:
-        raise SignedGuiAcceptanceError(
-            f"qt_context_grid_empty:{action['receipt_id']}"
-        )
+        raise SignedGuiAcceptanceError(f"qt_context_grid_empty:{action['receipt_id']}")
     row_index = 0
     if action_id == "source_row.open_link" and hasattr(grid, "grid_model"):
         rows = list(grid.grid_model().rows())
@@ -1244,29 +1223,22 @@ def _perform_grid_context_action(
             (
                 index
                 for index, row in enumerate(rows)
-                if str(getattr(row, "record_id", "") or "").strip()
-                not in {"", "-1"}
+                if str(getattr(row, "record_id", "") or "").strip() not in {"", "-1"}
             ),
             -1,
         )
         if row_index < 0:
-            raise SignedGuiAcceptanceError(
-                f"qt_context_source_row_missing:{action['receipt_id']}"
-            )
+            raise SignedGuiAcceptanceError(f"qt_context_source_row_missing:{action['receipt_id']}")
     index = model.index(row_index, 0)
     if not index.isValid():
-        raise SignedGuiAcceptanceError(
-            f"qt_context_index_invalid:{action['receipt_id']}"
-        )
+        raise SignedGuiAcceptanceError(f"qt_context_index_invalid:{action['receipt_id']}")
     rect = grid.visualRect(index)
     if rect.isEmpty():
         grid.scrollTo(index)
         QApplication.processEvents()
         rect = grid.visualRect(index)
     if rect.isEmpty():
-        raise SignedGuiAcceptanceError(
-            f"qt_context_index_not_visible:{action['receipt_id']}"
-        )
+        raise SignedGuiAcceptanceError(f"qt_context_index_not_visible:{action['receipt_id']}")
 
     state: dict[str, Any] = {
         "menu_observed": False,
@@ -1336,9 +1308,8 @@ def _perform_grid_context_action(
                 "class_name": type(modal).__name__,
                 "object_name": str(modal.objectName() or ""),
             }
-            button = (
-                modal.button(QMessageBox.StandardButton.Cancel)
-                or modal.button(QMessageBox.StandardButton.Ok)
+            button = modal.button(QMessageBox.StandardButton.Cancel) or modal.button(
+                QMessageBox.StandardButton.Ok
             )
             if button is not None:
                 QTest.mouseClick(button, Qt.MouseButton.LeftButton)
@@ -1397,13 +1368,14 @@ def _perform_import_preview_action(
     before_target: Mapping[str, Any],
     prerequisite_view: str,
 ) -> dict[str, Any]:
-    from PyQt6.QtCore import Qt, QTimer
+    from PyQt6.QtCore import QEvent, QMetaObject, QObject, Qt, QTimer
     from PyQt6.QtGui import QAction
     from PyQt6.QtTest import QTest
     from PyQt6.QtWidgets import (
         QAbstractButton,
         QApplication,
         QComboBox,
+        QDialog,
         QDialogButtonBox,
         QFileDialog,
         QInputDialog,
@@ -1413,10 +1385,7 @@ def _perform_import_preview_action(
     target_spec = action["target"]
     import_type = str(target_spec.get("import_type") or "").strip()
     form_key = str(target_spec.get("form_key") or "").strip().casefold()
-    if (
-        import_type != fixture.get("import_type")
-        or form_key != str(fixture.get("form_key") or "")
-    ):
+    if import_type != fixture.get("import_type") or form_key != str(fixture.get("form_key") or ""):
         raise SignedGuiAcceptanceError(
             f"qt_import_fixture_identity_mismatch:{action['receipt_id']}"
         )
@@ -1426,9 +1395,7 @@ def _perform_import_preview_action(
         or fixture_path.stat().st_size != int(fixture.get("size") or -1)
         or _sha256_file(fixture_path) != fixture.get("sha256")
     ):
-        raise SignedGuiAcceptanceError(
-            f"qt_import_fixture_changed:{action['receipt_id']}"
-        )
+        raise SignedGuiAcceptanceError(f"qt_import_fixture_changed:{action['receipt_id']}")
     state: dict[str, Any] = {
         "entry_signal_count": 0,
         "startup_clicked": False,
@@ -1443,6 +1410,12 @@ def _perform_import_preview_action(
         "error": "",
     }
     modal_attempts = 0
+    unwind_attempts = 0
+    trigger_returned = False
+    operation_deadline = time.monotonic() + _IMPORT_MODAL_TIMEOUT_SECONDS
+    tracked_modals: dict[int, tuple[Any, dict[str, Any]]] = {}
+    tracked_modals_lock = threading.Lock()
+    watchdog_stop = threading.Event()
 
     def modal_row(modal, operation: str) -> None:
         state["modal_sequence"].append(
@@ -1467,9 +1440,7 @@ def _perform_import_preview_action(
     ) -> bool:
         boxes = dialog.findChildren(QDialogButtonBox)
         matches = [
-            box.button(standard_button)
-            for box in boxes
-            if box.button(standard_button) is not None
+            box.button(standard_button) for box in boxes if box.button(standard_button) is not None
         ]
         if len(matches) != 1:
             return False
@@ -1491,12 +1462,111 @@ def _perform_import_preview_action(
         QTest.mouseClick(matches[0], Qt.MouseButton.LeftButton)
         return True
 
+    def is_task_owned_modal(modal) -> bool:
+        current = modal
+        while current is not None:
+            if current is window:
+                return True
+            parent_widget = getattr(current, "parentWidget", None)
+            current = parent_widget() if callable(parent_widget) else None
+        return False
+
+    class TaskOwnedModalTracker(QObject):
+        def eventFilter(self, watched, event):  # noqa: N802
+            if (
+                isinstance(watched, QDialog)
+                and event.type() == QEvent.Type.Show
+                and is_task_owned_modal(watched)
+            ):
+                try:
+                    native_window_id = int(watched.winId())
+                except (RuntimeError, TypeError, ValueError):
+                    native_window_id = 0
+                row = {
+                    "class_name": type(watched).__name__,
+                    "object_name": str(watched.objectName() or ""),
+                    "window_title": str(watched.windowTitle() or ""),
+                    "native_window_id": native_window_id,
+                    "visible": bool(watched.isVisible()),
+                }
+                with tracked_modals_lock:
+                    tracked_modals[id(watched)] = (watched, row)
+            return False
+
+    modal_tracker = TaskOwnedModalTracker(window)
+    QApplication.instance().installEventFilter(modal_tracker)
+
+    def watchdog_unwind() -> None:
+        remaining = max(0.0, operation_deadline - time.monotonic())
+        if watchdog_stop.wait(remaining):
+            return
+        if not state["error"]:
+            state["error"] = "modal_driver_deadline_exceeded"
+        reported: set[int] = set()
+        while not watchdog_stop.is_set():
+            with tracked_modals_lock:
+                tracked = list(tracked_modals.items())
+            for identity, (modal, snapshot) in tracked:
+                if identity not in reported:
+                    state["modal_sequence"].append({**snapshot, "operation": "watchdog_expired"})
+                    reported.add(identity)
+                native_window_id = int(snapshot["native_window_id"])
+                if sys.platform == "win32" and native_window_id:
+                    try:
+                        import ctypes
+
+                        ctypes.windll.user32.PostMessageW(
+                            native_window_id,
+                            0x0010,
+                            0,
+                            0,
+                        )
+                    except (AttributeError, OSError, ValueError):
+                        pass
+                try:
+                    QMetaObject.invokeMethod(
+                        modal,
+                        "reject",
+                        Qt.ConnectionType.QueuedConnection,
+                    )
+                except RuntimeError:
+                    pass
+            watchdog_stop.wait(0.05)
+
+    def unwind_task_modal_path() -> None:
+        nonlocal unwind_attempts
+        if trigger_returned:
+            return
+        unwind_attempts += 1
+        modals = [
+            widget
+            for widget in QApplication.topLevelWidgets()
+            if isinstance(widget, QDialog) and widget.isVisible() and is_task_owned_modal(widget)
+        ]
+        for modal in modals:
+            modal_row(modal, f"unwind_after:{state['error']}")
+            modal.reject()
+        if not trigger_returned and unwind_attempts < 500:
+            QTimer.singleShot(10, unwind_task_modal_path)
+
+    def fail_and_unwind(error: str) -> None:
+        if not state["error"]:
+            state["error"] = error
+            QTimer.singleShot(0, unwind_task_modal_path)
+
     def drive_modal() -> None:
         nonlocal modal_attempts
+        if state["terminal_observed"] or state["error"]:
+            return
+        if time.monotonic() >= operation_deadline:
+            fail_and_unwind("modal_driver_deadline_exceeded")
+            return
         modal_attempts += 1
         modal = QApplication.activeModalWidget()
         if modal is None:
-            if modal_attempts < 12_000 and not state["terminal_observed"]:
+            if modal_attempts >= 12_000:
+                fail_and_unwind("modal_driver_exhausted")
+            else:
                 QTimer.singleShot(10, drive_modal)
             return
         class_name = type(modal).__name__
@@ -1533,11 +1603,7 @@ def _perform_import_preview_action(
                 modal.reject()
                 return
             combo = modal.findChild(QComboBox)
-            desired = (
-                "Construction Ramp"
-                if form_key == "construction_ramp"
-                else "Other Ramp"
-            )
+            desired = "Construction Ramp" if form_key == "construction_ramp" else "Other Ramp"
             if combo is None:
                 state["error"] = "ramp_form_combo_missing"
                 modal.reject()
@@ -1578,10 +1644,7 @@ def _perform_import_preview_action(
             return
         if isinstance(modal, QMessageBox):
             choice_action_id = str(target_spec.get("choice_action_id") or "")
-            if (
-                modal.objectName() == "project_info_import_choice_dialog"
-                and choice_action_id
-            ):
+            if modal.objectName() == "project_info_import_choice_dialog" and choice_action_id:
                 matches = semantic_buttons(modal, choice_action_id)
                 if len(matches) != 1:
                     state["error"] = "project_import_choice_not_unique"
@@ -1649,15 +1712,9 @@ def _perform_import_preview_action(
         signal = entry_target.triggered
     elif entry_kind == "master_toolbar":
         toolbar = getattr(window, "_v2_top_toolbar", None)
-        entry_target = (
-            getattr(toolbar, "btn_master_import", None)
-            if toolbar is not None
-            else None
-        )
+        entry_target = getattr(toolbar, "btn_master_import", None) if toolbar is not None else None
         if entry_target is None or not entry_target.isVisible():
-            raise SignedGuiAcceptanceError(
-                f"qt_import_entry_missing:{action['receipt_id']}"
-            )
+            raise SignedGuiAcceptanceError(f"qt_import_entry_missing:{action['receipt_id']}")
         signal = entry_target.clicked
     elif entry_kind == "budget_widget":
         action_id = str(target_spec.get("action_id") or "")
@@ -1669,30 +1726,53 @@ def _perform_import_preview_action(
         entry_target = matches[0]
         signal = entry_target.clicked
     else:
-        raise SignedGuiAcceptanceError(
-            f"qt_import_entry_kind_invalid:{action['receipt_id']}"
-        )
+        raise SignedGuiAcceptanceError(f"qt_import_entry_kind_invalid:{action['receipt_id']}")
 
     def entry_observed(*_args) -> None:
         state["entry_signal_count"] = int(state["entry_signal_count"]) + 1
 
     signal.connect(entry_observed)
     started = time.perf_counter()
+    watchdog_thread = threading.Thread(
+        target=watchdog_unwind,
+        name="costflow-signed-gui-modal-watchdog",
+        daemon=True,
+    )
+    watchdog_thread.start()
+    deadline_timer = QTimer(window)
+    deadline_timer.setSingleShot(True)
+    deadline_timer.timeout.connect(lambda: fail_and_unwind("modal_driver_deadline_exceeded"))
+    deadline_timer.start(max(1, round(_IMPORT_MODAL_TIMEOUT_SECONDS * 1000)))
     QTimer.singleShot(0, drive_modal)
     try:
         if isinstance(entry_target, QAction):
             entry_target.trigger()
         else:
             QTest.mouseClick(entry_target, Qt.MouseButton.LeftButton)
-        deadline = time.monotonic() + 120.0
+        trigger_returned = True
         while (
-            time.monotonic() < deadline
+            time.monotonic() < operation_deadline
             and not state["terminal_observed"]
             and not state["error"]
         ):
             QApplication.processEvents()
             time.sleep(0.002)
+        if (
+            time.monotonic() >= operation_deadline
+            and not state["terminal_observed"]
+            and not state["error"]
+        ):
+            state["error"] = "modal_driver_deadline_exceeded"
     finally:
+        trigger_returned = True
+        watchdog_stop.set()
+        deadline_timer.stop()
+        QApplication.instance().removeEventFilter(modal_tracker)
+        watchdog_thread.join(timeout=1.0)
+        if watchdog_thread.is_alive() and not state["error"]:
+            state["error"] = "modal_watchdog_cleanup_failed"
+        with tracked_modals_lock:
+            tracked_modals.clear()
         try:
             signal.disconnect(entry_observed)
         except (TypeError, RuntimeError):
@@ -1700,9 +1780,7 @@ def _perform_import_preview_action(
     required = {
         "entry_signal_count": state["entry_signal_count"] == 1,
         "startup_clicked": (
-            state["startup_clicked"] is True
-            if entry_kind == "source_dialog"
-            else True
+            state["startup_clicked"] is True if entry_kind == "source_dialog" else True
         ),
         "form_selected": state["form_selected"] is True,
         "file_dialog_observed": state["file_dialog_observed"] is True,
@@ -1788,9 +1866,7 @@ def _perform_qt_action(
         )
     if kind == "import_preview_cancel":
         if import_fixture is None:
-            raise SignedGuiAcceptanceError(
-                f"qt_import_fixture_missing:{action['receipt_id']}"
-            )
+            raise SignedGuiAcceptanceError(f"qt_import_fixture_missing:{action['receipt_id']}")
         return _perform_import_preview_action(
             window,
             action,
@@ -1827,9 +1903,7 @@ def _perform_qt_action(
         signal = target.sectionClicked
     else:
         window.removeEventFilter(paint_counter)
-        raise SignedGuiAcceptanceError(
-            f"qt_interaction_target_mismatch:{action['receipt_id']}"
-        )
+        raise SignedGuiAcceptanceError(f"qt_interaction_target_mismatch:{action['receipt_id']}")
     signal.connect(observed)
     modal_receipt: dict[str, Any] = {}
     timer = None
@@ -1842,10 +1916,7 @@ def _perform_qt_action(
             def reject_modal() -> None:
                 nonlocal attempts
                 attempts += 1
-                candidate = (
-                    QApplication.activeModalWidget()
-                    or QApplication.activePopupWidget()
-                )
+                candidate = QApplication.activeModalWidget() or QApplication.activePopupWidget()
                 if candidate is not None and candidate is not window:
                     modal_receipt.update(
                         {
@@ -1878,9 +1949,7 @@ def _perform_qt_action(
             column = int(interaction.get("column", 0))
             index = target.model().index(row, column)
             if not index.isValid():
-                raise SignedGuiAcceptanceError(
-                    f"qt_model_index_invalid:{action['receipt_id']}"
-                )
+                raise SignedGuiAcceptanceError(f"qt_model_index_invalid:{action['receipt_id']}")
             QTest.mouseDClick(
                 target.viewport(),
                 Qt.MouseButton.LeftButton,
@@ -1889,14 +1958,9 @@ def _perform_qt_action(
         elif kind == "header_sort":
             section = int(interaction.get("section", 0))
             if section < 0 or section >= target.count():
-                raise SignedGuiAcceptanceError(
-                    f"qt_header_section_invalid:{action['receipt_id']}"
-                )
+                raise SignedGuiAcceptanceError(f"qt_header_section_invalid:{action['receipt_id']}")
             point = target.rect().center()
-            point.setX(
-                target.sectionViewportPosition(section)
-                + target.sectionSize(section) // 2
-            )
+            point.setX(target.sectionViewportPosition(section) + target.sectionSize(section) // 2)
             QTest.mouseClick(
                 target.viewport(),
                 Qt.MouseButton.LeftButton,
@@ -1989,7 +2053,9 @@ def _drive_real_signed_window(
         window._costflow_db = database
         window._costflow_cloud = cloud
         login_receipts = [
-            action for action in plan.actions if action["category"] in {"login", "error_dialogs_diagnostics"}
+            action
+            for action in plan.actions
+            if action["category"] in {"login", "error_dialogs_diagnostics"}
         ]
         login_operation_ids = {action["operation_id"] for action in login_receipts}
         if len(login_operation_ids) != 1:
@@ -2076,9 +2142,7 @@ def _drive_real_signed_window(
                     form_key = str(target.get("form_key") or "")
                     if import_type == "source_ramp" and not form_key:
                         form_key = "other_ramp"
-                    import_fixture = plan.import_fixtures.get(
-                        (import_type, form_key)
-                    )
+                    import_fixture = plan.import_fixtures.get((import_type, form_key))
                 receipts.append(
                     _perform_qt_action(
                         window,
@@ -2122,9 +2186,7 @@ def _process_receipt(
     matrix: dict[str, dict[str, Any]] = {}
     for category in INNER_REQUIRED_CATEGORIES:
         expected = sorted(
-            str(action["receipt_id"])
-            for action in plan.actions
-            if action["category"] == category
+            str(action["receipt_id"]) for action in plan.actions if action["category"] == category
         )
         passed = sorted(
             str(action["receipt_id"])
@@ -2153,9 +2215,7 @@ def _process_receipt(
         "ready": True,
         "binding": dict(plan.binding),
         "challenge": plan.challenge,
-        "challenge_sha256": hashlib.sha256(
-            plan.challenge.encode("ascii")
-        ).hexdigest(),
+        "challenge_sha256": hashlib.sha256(plan.challenge.encode("ascii")).hexdigest(),
         "challenge_response": challenge_response,
         "challenge_response_payload": response_payload,
         "plan": {
@@ -2179,8 +2239,7 @@ def _process_receipt(
         },
         "inputs": {label: dict(value) for label, value in plan.inputs.items()},
         "import_fixtures": [
-            dict(plan.import_fixtures[key])
-            for key in sorted(plan.import_fixtures)
+            dict(plan.import_fixtures[key]) for key in sorted(plan.import_fixtures)
         ],
         "credential_refs": {
             label: _credential_receipt(reference)

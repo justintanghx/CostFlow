@@ -608,6 +608,11 @@ def _build_recognition_mapping_surface(
     QDialog.exec = capture_exec
     try:
         window._v2_open_mapping_editor(summary_row.row_id)
+        reset_debug_tracking()
+        request.getfixturevalue("qtbot").waitUntil(
+            lambda: bool(captured_dialogs),
+            timeout=5000,
+        )
     finally:
         QDialog.exec = original_exec
     assert captured_dialogs

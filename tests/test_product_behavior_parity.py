@@ -608,9 +608,7 @@ def test_shipped_product_oracle_identity_uses_approved_v2_2_0_feature_baseline()
         "tag": "v2.2.0-phase9",
     }
     superseded = json.loads(
-        (repo / "scripts" / "product_behavior_oracle_2_1_27.json").read_text(
-            encoding="utf-8"
-        )
+        (repo / "scripts" / "product_behavior_oracle_2_1_27.json").read_text(encoding="utf-8")
     )
     assert superseded == {
         "schema": "costflow.product_behavior_oracle_alias.v1",

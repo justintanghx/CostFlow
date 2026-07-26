@@ -27,9 +27,7 @@ def test_main_persists_sanitized_failure_and_database_readback(
     monkeypatch.setattr(
         mod,
         "_validate_binding",
-        lambda _args: (_ for _ in ()).throw(
-            RuntimeError(f"password={secret}")
-        ),
+        lambda _args: (_ for _ in ()).throw(RuntimeError(f"password={secret}")),
     )
 
     async def readback(_args):

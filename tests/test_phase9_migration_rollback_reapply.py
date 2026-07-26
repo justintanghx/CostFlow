@@ -107,7 +107,7 @@ def _migrations() -> tuple[Migration, ...]:
             sha256=f"{version:064x}",
             sql=f"select {version}",
         )
-        for version in range(13, 42)
+        for version in range(13, 43)
     )
 
 
@@ -235,14 +235,14 @@ def test_real_rollback_then_reapply_emits_only_bound_sanitized_hashes(
         "database": DATABASE,
         "database_exact_match": True,
     }
-    assert evidence["migration_catalog"]["versions"] == {"first": "013", "last": "041"}
-    assert evidence["migration_catalog"]["count"] == 29
+    assert evidence["migration_catalog"]["versions"] == {"first": "013", "last": "042"}
+    assert evidence["migration_catalog"]["count"] == 30
     assert evidence["rollback_succeeded"] is True
     assert evidence["reapply_succeeded"] is True
     assert evidence["ledger_verified"] is True
     assert connection.apply_calls == 2
     assert connection.schema_state == "migrated"
-    assert len(connection.ledger) == 29
+    assert len(connection.ledger) == 30
     assert connection.closed is True
     hashes = evidence["contract_sha256"]
     assert set(hashes) == {

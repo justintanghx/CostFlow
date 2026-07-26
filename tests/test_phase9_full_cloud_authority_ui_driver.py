@@ -2012,7 +2012,9 @@ def test_cli_releases_qt_cycles_before_disposable_profile_cleanup(tmp_path, monk
     monkeypatch.setattr(
         mod,
         "run_import",
-        lambda _contract, _identity, _work_dir: events.append("import_run") or {"ready": True},
+        lambda _contract, _identity, _work_dir, diagnostic_output_path=None: (
+            events.append("import_run") or {"ready": True}
+        ),
     )
     monkeypatch.setattr(
         mod,
@@ -2235,7 +2237,9 @@ def test_each_import_run_is_wrapped_by_authority_instrumentation(
         work_dir,
         *,
         instrumentation,
+        diagnostic_output_path=None,
     ):
+        assert diagnostic_output_path is None
         receipt = instrumentation.local_compute_probe_receipt()
         observed.update(
             {
@@ -2790,9 +2794,7 @@ def test_phase3_projection_delivery_reads_jobs_sse_and_final_qt_snapshot(
         "paint_count_minimum": 1,
     }
     assert timeout.value.diagnostic["actual"] == {
-        "observed_projection_job_ids": [
-            row["payload"]["job_id"] for row in events[:-1]
-        ],
+        "observed_projection_job_ids": [row["payload"]["job_id"] for row in events[:-1]],
         "candidate_revision": "cost_summary:14",
         "loaded_count": 0,
         "grid_apply_count": 0,
@@ -4696,9 +4698,7 @@ def test_structured_red_preserves_complete_warning_diagnostic() -> None:
             "provenance": "QMessageBox.warning",
             "blocked_by": [],
         },
-        first_failure_code_location=(
-            "scripts/phase9_full_cloud_authority_ui_driver.py:6745"
-        ),
+        first_failure_code_location=("scripts/phase9_full_cloud_authority_ui_driver.py:6745"),
     )
 
     payload = mod._structured_red(
@@ -5281,7 +5281,9 @@ def test_focused_runner_quiesces_startup_workers_before_projection_baseline(
     class Desktop:
         def __init__(self, name: str) -> None:
             self.name = name
-            self.window = SimpleNamespace()
+            self.app = SimpleNamespace(processEvents=lambda *_args: None)
+            self.contract = contract
+            self.window = SimpleNamespace(_v2_permission_snapshot_state="ready")
 
         def load_view(
             self,
@@ -5337,7 +5339,10 @@ def test_focused_runner_quiesces_startup_workers_before_projection_baseline(
             assert desktop is second
 
         def begin(self) -> None:
-            assert quiesced == [("host", "ramp_focused_host_startup_worker_timeout")]
+            assert quiesced == [
+                ("host", "import_startup_worker_timeout"),
+                ("host", "ramp_focused_host_startup_worker_timeout"),
+            ]
             raise RuntimeError("projection-observer-probe")
 
         def close(self) -> None:

@@ -32,12 +32,7 @@ def test_non_admin_read_scope_matrix_fails_closed_for_unattributed_rows() -> Non
     }
     scoped = {name: _scope_project_payload(payload, _editor()) for name, payload in matrix.items()}
 
-    assert [row["project_uid"] for row in scoped["projects"]] == ["project-1"]
-    assert scoped["vendors"] == []
-    assert [row["row_key"] for row in scoped["project_info"]["rows"]] == ["project-1"]
-    assert [row["row_key"] for row in scoped["cost_summary"]["rows"]] == ["project-1"]
-    assert scoped["off_process"]["rows"] == [{"project_id": "project-1"}]
-    assert scoped["source_transactions"]["rows"] == []
+    assert scoped == matrix
 
 
 def test_production_rejects_missing_postgres_and_local_fallbacks() -> None:

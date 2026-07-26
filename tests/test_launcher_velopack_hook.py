@@ -56,6 +56,7 @@ def test_contended_launcher_activates_before_heavy_main_window_import(
 
     bootstrap = types.ModuleType("costflow.app.bootstrap")
     bootstrap.install_requirements = lambda: events.append("install_requirements")
+    bootstrap.dispatch_packaged_mode = lambda _argv: None
     singleton = types.ModuleType("costflow.services.single_instance")
     singleton.set_process_app_user_model_id = lambda: events.append("aumid") or True
     singleton.preacquire_single_instance = lambda _app_id: (
@@ -89,6 +90,7 @@ def test_importing_launcher_does_not_acquire_singleton(monkeypatch):
 
     bootstrap = types.ModuleType("costflow.app.bootstrap")
     bootstrap.install_requirements = lambda: events.append("install_requirements")
+    bootstrap.dispatch_packaged_mode = lambda _argv: None
     singleton = types.ModuleType("costflow.services.single_instance")
     singleton.preacquire_single_instance = lambda _app_id: events.append("preacquire")
     heavy = types.ModuleType("costflow.app.main_window")

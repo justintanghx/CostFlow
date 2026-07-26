@@ -4,9 +4,12 @@ import asyncio
 import json
 from typing import Any
 
+import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from business_api import create_app
+from business_api.app import _require_project_access
 from business_api.config import Settings
 from business_api.impact import ImpactGraph
 from business_api.models import MutationDryRunRequest, TokenResponse, UserContext
@@ -293,18 +296,17 @@ def test_postgres_typed_master_contract_enforces_scope_and_uniqueness() -> None:
         {"field_key": "project_info_project_name", "new_value": "Duplicate"},
     )
     denied_cursor = _Cursor()
-    try:
-        asyncio.run(
-            apply_typed_mutation(
-                denied_cursor,
-                body,
-                UserContext(user_id="editor-1", role="editor", project_ids=["project-other"]),
-            )
+    with pytest.raises(HTTPException) as denied:
+        _require_project_access(
+            [str(body.entity_id)],
+            UserContext(
+                user_id="editor-1",
+                role="editor",
+                project_ids=["project-other"],
+            ),
         )
-    except MutationRejected as exc:
-        assert exc.code == "project_access_denied"
-    else:
-        raise AssertionError("cross-project master write was accepted")
+    assert denied.value.status_code == 403
+    assert denied.value.detail["code"] == "project_access_denied"
     assert denied_cursor.calls == []
 
     duplicate_cursor = _Cursor(None, {"exists": 1})

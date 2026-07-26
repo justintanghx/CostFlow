@@ -293,7 +293,7 @@ def test_budget_identity_is_bound_to_entity_id_before_any_query() -> None:
 
 
 def test_budget_editor_must_be_scoped_to_the_project() -> None:
-    cur = _RecordingCursor()
+    cur = _RecordingCursor(None)
     body = _budget_body(
         "upsert",
         {"project_id": "project-1", "version": {"version_id": "v1"}},
@@ -308,8 +308,9 @@ def test_budget_editor_must_be_scoped_to_the_project() -> None:
             )
         )
 
-    assert raised.value.code == "project_access_denied"
-    assert cur.calls == []
+    assert raised.value.code == "entity_not_found"
+    assert len(cur.calls) == 1
+    assert "select 1 from cloud_project_master" in cur.calls[0][0]
 
 
 def test_budget_second_version_is_current_with_full_typed_payload_and_restored_tab() -> None:

@@ -49,10 +49,7 @@ def _bind_permission_snapshot(harness, snapshot, *, expires_at: float) -> None:
     harness._v2_permission_snapshot_binding = {
         "request_identity": request,
         "permission_revision": tuple(
-            sorted(
-                (str(key), str(value))
-                for key, value in snapshot.snapshot_versions.items()
-            )
+            sorted((str(key), str(value)) for key, value in snapshot.snapshot_versions.items())
         ),
         "loaded_at": time.monotonic(),
         "expires_at": expires_at,
@@ -99,11 +96,8 @@ def test_expired_permission_allow_fails_closed_and_forces_prefetch() -> None:
         expires_at=time.monotonic() - 1,
     )
     prefetches = []
-    harness._v2_prefetch_business_permissions = (
-        lambda project_uids=(), **kwargs: prefetches.append(
-            (tuple(project_uids), dict(kwargs))
-        )
-        or True
+    harness._v2_prefetch_business_permissions = lambda project_uids=(), **kwargs: (
+        prefetches.append((tuple(project_uids), dict(kwargs))) or True
     )
 
     decision = harness._v2_permission_decision(
@@ -318,9 +312,7 @@ def test_cloud_double_click_missing_verified_link_is_visible_and_never_reads_loc
     column_key: str,
 ) -> None:
     harness = _DoubleClickHarness()
-    harness._v2_grid_row_values_for_context = lambda _row_id: {
-        "record_key": "cloud-row-missing"
-    }
+    harness._v2_grid_row_values_for_context = lambda _row_id: {"record_key": "cloud-row-missing"}
     messages = []
     monkeypatch.setattr(
         "costflow.app.main_window.QMessageBox.information",
@@ -490,14 +482,10 @@ def test_mapping_workers_remain_retained_when_read_is_replaced_then_window_close
 def test_close_poll_treats_deleted_qthread_wrapper_as_stopped() -> None:
     class DeletedWorker:
         def isRunning(self) -> bool:
-            raise RuntimeError(
-                "wrapped C/C++ object of type DeletedWorker has been deleted"
-            )
+            raise RuntimeError("wrapped C/C++ object of type DeletedWorker has been deleted")
 
     logs = []
-    harness = SimpleNamespace(
-        _v2_log_update_apply_shutdown=lambda message: logs.append(message)
-    )
+    harness = SimpleNamespace(_v2_log_update_apply_shutdown=lambda message: logs.append(message))
 
     assert MainWindow._v2_stop_worker_for_update_apply(
         harness,

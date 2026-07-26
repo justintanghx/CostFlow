@@ -175,7 +175,8 @@ def test_financial_contract_reads_one_revision_bound_definition_from_real_postgr
         assert cost_summary["content_hash"] == snapshot_hash
         assert len(cost_summary["rows"]) == 1
         assert cost_summary["rows"][0]["values"] == values
-        assert client_snapshot["rows"][0]["values"] == values
+        client_values = client_snapshot["rows"][0]["values"]
+        assert {key: client_values[key] for key in values} == values
         assert client_snapshot["projection_revision"] == f"cost_summary:{output_revision}"
         assert client_snapshot["presentation"]["metadata"]["financial_contract"] == contract
     finally:
@@ -617,9 +618,7 @@ def test_report_capture_job_persists_authoritative_snapshot_in_real_postgres() -
                             {
                                 "summary_budget_amount": 1200,
                                 "summary_dynamic_cost": 450,
-                                "financial_authority_profile": (
-                                    "calculation_2_2_0_p1"
-                                ),
+                                "financial_authority_profile": ("calculation_2_2_0_p1"),
                                 "budget_version_id": "pg-budget-current",
                                 "financial_by_cost_code": [
                                     {

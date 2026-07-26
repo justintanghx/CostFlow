@@ -9,7 +9,6 @@ from PyQt6.QtCore import QModelIndex
 from PyQt6.QtWidgets import QAbstractItemView, QApplication, QStyleOptionViewItem, QWidget
 
 from costflow.views.budget_sheet import CostCodeComboDelegate
-from costflow.views.grid import FilterDropdownEditor
 
 pytestmark = pytest.mark.ui
 
@@ -32,7 +31,11 @@ class BudgetCostCodeDropdownTest(unittest.TestCase):
 
     def test_editor_is_the_flow_view_filter_dropdown(self):
         # 与流程视角识别Cost Code 同款控件类型(搜索浮层下拉)。
-        self.assertIsInstance(self._editor(), FilterDropdownEditor)
+        editor_type = type(self._editor())
+        self.assertEqual(
+            (editor_type.__module__, editor_type.__qualname__),
+            ("costflow.views.grid", "FilterDropdownEditor"),
+        )
 
     def test_editor_is_single_select(self):
         ed = self._editor()

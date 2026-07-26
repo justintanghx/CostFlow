@@ -130,16 +130,10 @@ async def _bind_request(
         import_mode="snapshot",
         incoming_rows=tuple(dict(row) for row in request.rows),
         form_key=request.form_key,
-        ramp_resolutions=tuple(
-            dict(item) for item in request.ramp_resolutions
-        ),
+        ramp_resolutions=tuple(dict(item) for item in request.ramp_resolutions),
     )
     return request.model_copy(
-        update={
-            "reconciliation_plan_hash": preview[
-                "reconciliation_plan_hash"
-            ]
-        }
+        update={"reconciliation_plan_hash": preview["reconciliation_plan_hash"]}
     )
 
 
@@ -163,15 +157,9 @@ def _legacy_repository_row(
         },
         "has_manual_overlay": manual,
         "manual_overlay_hash": "manual-history" if manual else "",
-        "audit_history": (
-            [{"audit_id": "audit-before"}] if manual else []
-        ),
-        "adjustment_history": (
-            [{"adjustment_id": "adjustment-before"}] if manual else []
-        ),
-        "conflict_history": (
-            [{"conflict_id": "conflict-before"}] if manual else []
-        ),
+        "audit_history": ([{"audit_id": "audit-before"}] if manual else []),
+        "adjustment_history": ([{"adjustment_id": "adjustment-before"}] if manual else []),
+        "conflict_history": ([{"conflict_id": "conflict-before"}] if manual else []),
         "manual_rows": (
             [
                 {
@@ -209,9 +197,7 @@ def _seed_inmemory_legacy_ramp(
         source_kind="source_rows",
         source_key="ramp",
         source_batch_id="legacy-batch",
-        rows_by_record_key={
-            str(row["record_key"]): row for row in rows
-        },
+        rows_by_record_key={str(row["record_key"]): row for row in rows},
         source_meta=SourceMetaRecord(source_key="ramp"),
     )
 
@@ -258,13 +244,9 @@ def test_inmemory_ramp_replay_is_audit_only_and_ignores_provisional_key() -> Non
     assert replay.rows_imported == 0
     assert replay.queued_jobs == []
     stored = repository.source_imports["ramp"].rows_by_record_key
-    assert list(stored) == [
-        f"ramp:txn:{'a' * 64}:line:{'b' * 64}:occ:1"
-    ]
+    assert list(stored) == [f"ramp:txn:{'a' * 64}:line:{'b' * 64}:occ:1"]
     assert stored[next(iter(stored))]["raw_row_hash"] == "e" * 64
-    assert stored[next(iter(stored))]["raw_json"] == {
-        "unknown_column": "after"
-    }
+    assert stored[next(iter(stored))]["raw_json"] == {"unknown_column": "after"}
 
 
 def test_inmemory_ramp_global_ordinal_and_form_scoped_retirement() -> None:
@@ -299,20 +281,15 @@ def test_inmemory_ramp_global_ordinal_and_form_scoped_retirement() -> None:
     )
 
     rows = repository.source_imports["ramp"].rows_by_record_key
-    shared = [
-        row
-        for row in rows.values()
-        if row.get("transaction_parent_hash") == "a" * 64
-    ]
+    shared = [row for row in rows.values() if row.get("transaction_parent_hash") == "a" * 64]
     assert sorted(int(row["occurrence_ordinal"]) for row in shared) == [1, 2]
-    assert next(
-        row for row in shared if row["source_form_key"] == "other_ramp"
-    )["is_deleted"] is True
-    assert next(
-        row
-        for row in shared
-        if row["source_form_key"] == "construction_ramp"
-    )["is_deleted"] is False
+    assert (
+        next(row for row in shared if row["source_form_key"] == "other_ramp")["is_deleted"] is True
+    )
+    assert (
+        next(row for row in shared if row["source_form_key"] == "construction_ramp")["is_deleted"]
+        is False
+    )
 
 
 def test_inmemory_ramp_unresolved_ambiguity_fails_without_revision_or_jobs() -> None:
@@ -327,15 +304,11 @@ def test_inmemory_ramp_unresolved_ambiguity_fails_without_revision_or_jobs() -> 
     )
     before_rows = {
         key: dict(value)
-        for key, value in repository.source_imports[
-            "ramp"
-        ].rows_by_record_key.items()
+        for key, value in repository.source_imports["ramp"].rows_by_record_key.items()
     }
     before_jobs = len(repository.jobs)
 
-    with pytest.raises(
-        RampReconciliationError, match="ramp_reconciliation_ambiguous"
-    ):
+    with pytest.raises(RampReconciliationError, match="ramp_reconciliation_ambiguous"):
         _import(
             repository,
             _request(
@@ -350,10 +323,7 @@ def test_inmemory_ramp_unresolved_ambiguity_fails_without_revision_or_jobs() -> 
 
     assert repository.revisions["source_rows:ramp"] == 1
     assert len(repository.jobs) == before_jobs
-    assert (
-        repository.source_imports["ramp"].rows_by_record_key
-        == before_rows
-    )
+    assert repository.source_imports["ramp"].rows_by_record_key == before_rows
 
 
 def test_inmemory_ramp_stale_manual_overlay_plan_fails_without_writes() -> None:
@@ -453,24 +423,14 @@ def test_inmemory_retirement_receipt_preserves_manual_overlay_history() -> None:
         ),
     )
 
-    retired = repository.source_imports["ramp"].rows_by_record_key[
-        record_key
-    ]
+    retired = repository.source_imports["ramp"].rows_by_record_key[record_key]
     assert retired["is_deleted"] is True
     assert retired["manual_overlay_hash"] == "manual-history"
     readback = response.authoritative_readback
-    old_row = next(
-        row
-        for row in readback["affected_rows"]
-        if row["record_key"] == record_key
-    )
-    assert old_row["manual_overlay_state"] == (
-        "inactive_due_to_source_retirement"
-    )
+    old_row = next(row for row in readback["affected_rows"] if row["record_key"] == record_key)
+    assert old_row["manual_overlay_state"] == ("inactive_due_to_source_retirement")
     assert old_row["overlay_preserved"] is True
-    assert response.ramp_reconciliation["authoritative_readback"] == (
-        readback
-    )
+    assert response.ramp_reconciliation["authoritative_readback"] == (readback)
 
 
 def test_inmemory_legacy_resolution_migrates_manual_history_to_paired_key() -> None:
@@ -533,15 +493,9 @@ def test_inmemory_legacy_resolution_migrates_manual_history_to_paired_key() -> N
     assert "legacy-other" not in stored
     assert stored[manual_key]["manual_overlay_hash"] == "manual-history"
     assert stored[manual_key]["manual_rows"][0]["row_id"] == "manual-leaf"
-    assert stored[manual_key]["audit_history"] == [
-        {"audit_id": "audit-before"}
-    ]
-    assert stored[manual_key]["adjustment_history"] == [
-        {"adjustment_id": "adjustment-before"}
-    ]
-    assert stored[manual_key]["conflict_history"] == [
-        {"conflict_id": "conflict-before"}
-    ]
+    assert stored[manual_key]["audit_history"] == [{"audit_id": "audit-before"}]
+    assert stored[manual_key]["adjustment_history"] == [{"adjustment_id": "adjustment-before"}]
+    assert stored[manual_key]["conflict_history"] == [{"conflict_id": "conflict-before"}]
 
 
 def test_inmemory_legacy_cancelled_or_incomplete_resolution_changes_nothing() -> None:
@@ -554,10 +508,7 @@ def test_inmemory_legacy_cancelled_or_incomplete_resolution_changes_nothing() ->
         _row(parent=parent, content_hash="2" * 64),
     ]
     before = {
-        key: dict(row)
-        for key, row in repository.source_imports[
-            "ramp"
-        ].rows_by_record_key.items()
+        key: dict(row) for key, row in repository.source_imports["ramp"].rows_by_record_key.items()
     }
     before_jobs = len(repository.jobs)
 
@@ -576,10 +527,7 @@ def test_inmemory_legacy_cancelled_or_incomplete_resolution_changes_nothing() ->
 
     assert repository.revisions.get("source_rows:ramp", 0) == 0
     assert len(repository.jobs) == before_jobs
-    assert (
-        repository.source_imports["ramp"].rows_by_record_key
-        == before
-    )
+    assert repository.source_imports["ramp"].rows_by_record_key == before
 
 
 def test_inmemory_ramp_amount_change_preserves_and_scales_manual_leaves() -> None:
@@ -649,18 +597,16 @@ def test_inmemory_ramp_amount_change_preserves_and_scales_manual_leaves() -> Non
     )
 
     updated = repository.source_imports["ramp"].rows_by_record_key[record_key]
-    manual_rows = {
-        str(row["row_id"]): row
-        for row in list(updated["manual_rows"])
-    }
+    manual_rows = {str(row["row_id"]): row for row in list(updated["manual_rows"])}
     assert response.business_changed is True
     assert updated["has_manual_overlay"] is True
     assert updated["manual_overlay_hash"] == "manual-before"
     assert manual_rows["root"]["split_amount"] == "3.00"
-    assert [
-        manual_rows[row_id]["split_amount"]
-        for row_id in ("leaf-a", "leaf-b", "leaf-c")
-    ] == ["3.33", "3.33", "3.34"]
+    assert [manual_rows[row_id]["split_amount"] for row_id in ("leaf-a", "leaf-b", "leaf-c")] == [
+        "3.33",
+        "3.33",
+        "3.34",
+    ]
 
 
 def test_repository_plan_uses_fail_closed_initial_legacy_migration() -> None:
@@ -697,12 +643,8 @@ def test_repository_plan_uses_fail_closed_initial_legacy_migration() -> None:
 
     assert plan["legacy_migration"] is True
     assert plan["confirm_allowed"] is False
-    assert plan["ambiguous_matches"][0]["reason"] == (
-        "legacy_manual_duplicate_ambiguous"
-    )
-    with pytest.raises(
-        ValueError, match="initial_ramp_v2_migration_requires_other_ramp"
-    ):
+    assert plan["ambiguous_matches"][0]["reason"] == ("legacy_manual_duplicate_ambiguous")
+    with pytest.raises(ValueError, match="initial_ramp_v2_migration_requires_other_ramp"):
         _ramp_repository_plan(
             existing_rows=existing,
             incoming_rows=incoming,
@@ -732,9 +674,7 @@ def _phase3_legacy_and_other_rows(
     for index in range(3_075):
         link = f"https://ramp.example/phase3/matched/{index}"
         parent = hashlib.sha256(link.encode("utf-8")).hexdigest()
-        fingerprint = hashlib.sha256(
-            f"fingerprint:{index}".encode()
-        ).hexdigest()
+        fingerprint = hashlib.sha256(f"fingerprint:{index}".encode()).hexdigest()
         legacy_rows.append(
             {
                 "record_key": f"legacy-{index}",
@@ -752,12 +692,8 @@ def _phase3_legacy_and_other_rows(
             _row(
                 parent=parent,
                 fingerprint=fingerprint,
-                content_hash=hashlib.sha256(
-                    f"content:{index}".encode()
-                ).hexdigest(),
-                raw_hash=hashlib.sha256(
-                    f"raw:{index}".encode()
-                ).hexdigest(),
+                content_hash=hashlib.sha256(f"content:{index}".encode()).hexdigest(),
+                raw_hash=hashlib.sha256(f"raw:{index}".encode()).hexdigest(),
             )
         )
     legacy_rows.append(
@@ -778,15 +714,9 @@ def _phase3_legacy_and_other_rows(
         incoming_rows.append(
             _row(
                 parent=hashlib.sha256(link.encode("utf-8")).hexdigest(),
-                fingerprint=hashlib.sha256(
-                    f"fingerprint:{index}".encode()
-                ).hexdigest(),
-                content_hash=hashlib.sha256(
-                    f"content:{index}".encode()
-                ).hexdigest(),
-                raw_hash=hashlib.sha256(
-                    f"raw:{index}".encode()
-                ).hexdigest(),
+                fingerprint=hashlib.sha256(f"fingerprint:{index}".encode()).hexdigest(),
+                content_hash=hashlib.sha256(f"content:{index}".encode()).hexdigest(),
+                raw_hash=hashlib.sha256(f"raw:{index}".encode()).hexdigest(),
             )
         )
     return legacy_rows, incoming_rows
@@ -823,10 +753,13 @@ def test_phase3_staging_contract_binds_fixed_legacy_and_other_snapshot() -> None
         "contract_id": PHASE3_RAMP_STAGING_CONTRACT_ID,
         "legacy_snapshot_sha256": expected_legacy_hash,
     }
-    assert validate_phase3_ramp_staging_binding(
-        contract=contract,
-        binding=binding,
-    ) == binding
+    assert (
+        validate_phase3_ramp_staging_binding(
+            contract=contract,
+            binding=binding,
+        )
+        == binding
+    )
     tampered = dict(binding)
     tampered["new_count"] = 26
     with pytest.raises(
@@ -840,9 +773,7 @@ def test_phase3_staging_contract_binds_fixed_legacy_and_other_snapshot() -> None
 
 
 def test_phase3_staging_contract_rejects_manual_unmatched_legacy_row() -> None:
-    legacy_rows, incoming_rows = _phase3_legacy_and_other_rows(
-        unmatched_manual=True
-    )
+    legacy_rows, incoming_rows = _phase3_legacy_and_other_rows(unmatched_manual=True)
 
     with pytest.raises(
         ValueError,
@@ -855,9 +786,7 @@ def test_phase3_staging_contract_rejects_manual_unmatched_legacy_row() -> None:
             file_sha256=PHASE3_RAMP_OTHER_SHA256,
             staging_contract={
                 "contract_id": PHASE3_RAMP_STAGING_CONTRACT_ID,
-                "legacy_snapshot_sha256": phase3_legacy_snapshot_sha256(
-                    legacy_rows
-                ),
+                "legacy_snapshot_sha256": phase3_legacy_snapshot_sha256(legacy_rows),
             },
         )
 
@@ -865,24 +794,16 @@ def test_phase3_staging_contract_rejects_manual_unmatched_legacy_row() -> None:
 def test_phase3_construction_binding_requires_zero_cross_form_overlap() -> None:
     other_rows = []
     for index in range(3_100):
-        parent = hashlib.sha256(
-            f"other-parent:{index}".encode()
-        ).hexdigest()
-        fingerprint = hashlib.sha256(
-            f"other-fingerprint:{index}".encode()
-        ).hexdigest()
+        parent = hashlib.sha256(f"other-parent:{index}".encode()).hexdigest()
+        fingerprint = hashlib.sha256(f"other-fingerprint:{index}".encode()).hexdigest()
         row = _row(
             parent=parent,
             fingerprint=fingerprint,
-            content_hash=hashlib.sha256(
-                f"other-content:{index}".encode()
-            ).hexdigest(),
+            content_hash=hashlib.sha256(f"other-content:{index}".encode()).hexdigest(),
         )
         row.update(
             {
-                "record_key": (
-                    f"ramp:txn:{parent}:line:{fingerprint}:occ:1"
-                ),
+                "record_key": (f"ramp:txn:{parent}:line:{fingerprint}:occ:1"),
                 "source_form_key": "other_ramp",
                 "identity_version": "ramp.identity.v2",
                 "occurrence_ordinal": 1,
@@ -892,15 +813,9 @@ def test_phase3_construction_binding_requires_zero_cross_form_overlap() -> None:
         other_rows.append(row)
     construction_rows = [
         _row(
-            parent=hashlib.sha256(
-                f"construction-parent:{index}".encode()
-            ).hexdigest(),
-            fingerprint=hashlib.sha256(
-                f"construction-fingerprint:{index}".encode()
-            ).hexdigest(),
-            content_hash=hashlib.sha256(
-                f"construction-content:{index}".encode()
-            ).hexdigest(),
+            parent=hashlib.sha256(f"construction-parent:{index}".encode()).hexdigest(),
+            fingerprint=hashlib.sha256(f"construction-fingerprint:{index}".encode()).hexdigest(),
+            content_hash=hashlib.sha256(f"construction-content:{index}".encode()).hexdigest(),
         )
         for index in range(520)
     ]
@@ -935,9 +850,7 @@ def test_phase3_construction_binding_requires_zero_cross_form_overlap() -> None:
     assert binding["cross_identity_count"] == 0
     assert binding["cross_content_count"] == 0
 
-    construction_rows[0]["transaction_parent_hash"] = other_rows[0][
-        "transaction_parent_hash"
-    ]
+    construction_rows[0]["transaction_parent_hash"] = other_rows[0]["transaction_parent_hash"]
     with pytest.raises(
         ValueError,
         match="phase3_ramp_construction_overlap",
@@ -1042,9 +955,7 @@ def _phase3_projection_delivery(source_batch_id: str) -> dict[str, object]:
             "view_key": "cost_summary",
             "scope_key": "__org__",
             "revision": "cost_summary:99",
-            "content_hash": hashlib.sha256(
-                f"{source_batch_id}:baseline".encode()
-            ).hexdigest(),
+            "content_hash": hashlib.sha256(f"{source_batch_id}:baseline".encode()).hexdigest(),
             "event_sequence": 10,
             "row_count": 1,
         },
@@ -1090,9 +1001,7 @@ def _phase3_projection_delivery(source_batch_id: str) -> dict[str, object]:
             "view_key": "cost_summary",
             "scope_key": "__org__",
             "revision": "cost_summary:105",
-            "content_hash": hashlib.sha256(
-                f"{source_batch_id}:final".encode()
-            ).hexdigest(),
+            "content_hash": hashlib.sha256(f"{source_batch_id}:final".encode()).hexdigest(),
             "event_sequence": 15,
             "row_count": 1,
         },
@@ -1110,9 +1019,7 @@ def test_phase3_projection_delivery_accepts_persisted_recovery_without_rerun() -
         "completed": 0,
         "failed": 0,
         "items": [],
-        "skipped_succeeded_job_ids": sorted(
-            str(row["job_id"]) for row in queued_jobs
-        ),
+        "skipped_succeeded_job_ids": sorted(str(row["job_id"]) for row in queued_jobs),
         "continuation_payload_sha256": "a" * 64,
         "no_second_upload": True,
         "replay_after_event_id": 0,
@@ -1160,12 +1067,8 @@ def _phase3_focused_receipt_inputs():
                 "confirm_allowed": True,
                 "counts": dict(plan["counts"]),
                 "raw_multiset_hash": str(plan["raw_multiset_hash"]),
-                "canonical_multiset_hash": str(
-                    plan["canonical_multiset_hash"]
-                ),
-                "manual_overlay_impacts": list(
-                    plan["manual_overlay_impacts"]
-                ),
+                "canonical_multiset_hash": str(plan["canonical_multiset_hash"]),
+                "manual_overlay_impacts": list(plan["manual_overlay_impacts"]),
                 "reconciliation_plan_hash": reconciliation_plan_hash,
                 "phase3_staging_binding": staging_binding,
             },
@@ -1195,9 +1098,7 @@ def _phase3_focused_receipt_inputs():
         "result_revision": 1,
         "counts": dict(plan["counts"]),
         "raw_multiset_hash": str(plan["raw_multiset_hash"]),
-        "canonical_multiset_hash": str(
-            plan["canonical_multiset_hash"]
-        ),
+        "canonical_multiset_hash": str(plan["canonical_multiset_hash"]),
         "reconciliation_plan_hash": reconciliation_plan_hash,
         "preview_reconciliation_plan_hash": reconciliation_plan_hash,
         "authoritative_readback": authoritative_readback,
@@ -1214,8 +1115,7 @@ def _phase3_focused_receipt_inputs():
     }
     qt_entry_receipt = {
         "entrypoint": (
-            "costflow.workers.business_api_source_import_worker."
-            "BusinessApiSourceImportWorker"
+            "costflow.workers.business_api_source_import_worker.BusinessApiSourceImportWorker"
         ),
         "form_key": "other_ramp",
         "run_id": run_id,
@@ -1268,24 +1168,16 @@ def _phase3_focused_receipt_inputs():
 def _phase3_construction_focused_receipt_inputs():
     other_rows = []
     for index in range(3_100):
-        parent = hashlib.sha256(
-            f"focused-other-parent:{index}".encode()
-        ).hexdigest()
-        fingerprint = hashlib.sha256(
-            f"focused-other-fingerprint:{index}".encode()
-        ).hexdigest()
+        parent = hashlib.sha256(f"focused-other-parent:{index}".encode()).hexdigest()
+        fingerprint = hashlib.sha256(f"focused-other-fingerprint:{index}".encode()).hexdigest()
         row = _row(
             parent=parent,
             fingerprint=fingerprint,
-            content_hash=hashlib.sha256(
-                f"focused-other-content:{index}".encode()
-            ).hexdigest(),
+            content_hash=hashlib.sha256(f"focused-other-content:{index}".encode()).hexdigest(),
         )
         row.update(
             {
-                "record_key": (
-                    f"ramp:txn:{parent}:line:{fingerprint}:occ:1"
-                ),
+                "record_key": (f"ramp:txn:{parent}:line:{fingerprint}:occ:1"),
                 "source_form_key": "other_ramp",
                 "identity_version": "ramp.identity.v2",
                 "occurrence_ordinal": 1,
@@ -1295,9 +1187,7 @@ def _phase3_construction_focused_receipt_inputs():
         other_rows.append(row)
     construction_rows = [
         _row(
-            parent=hashlib.sha256(
-                f"focused-construction-parent:{index}".encode()
-            ).hexdigest(),
+            parent=hashlib.sha256(f"focused-construction-parent:{index}".encode()).hexdigest(),
             fingerprint=hashlib.sha256(
                 f"focused-construction-fingerprint:{index}".encode()
             ).hexdigest(),
@@ -1398,8 +1288,7 @@ def _phase3_construction_focused_receipt_inputs():
     }
     qt_entry_receipt = {
         "entrypoint": (
-            "costflow.workers.business_api_source_import_worker."
-            "BusinessApiSourceImportWorker"
+            "costflow.workers.business_api_source_import_worker.BusinessApiSourceImportWorker"
         ),
         "form_key": "construction_ramp",
         "run_id": run_id,
@@ -1447,9 +1336,7 @@ def _phase3_construction_focused_receipt_inputs():
                 "other_ramp": 3_100,
             },
         },
-        "projection_delivery": _phase3_projection_delivery(
-            "batch-construction"
-        ),
+        "projection_delivery": _phase3_projection_delivery("batch-construction"),
     }
 
 
@@ -1468,15 +1355,16 @@ def test_phase3_focused_receipt_is_derived_from_real_seam_evidence() -> None:
     assert receipt["projection_delivery"] == inputs["projection_delivery"]
     assert (
         receipt["second_client_readback"]["collection_snapshot_hash"]
-        == receipt["confirm"]["authoritative_readback"][
-            "collection_snapshot_hash"
-        ]
+        == receipt["confirm"]["authoritative_readback"]["collection_snapshot_hash"]
     )
-    assert validate_phase3_ramp_focused_staging_receipt(
-        contract=inputs["contract"],
-        receipt=receipt,
-        expected_binding=inputs["release_binding"],
-    ) == receipt
+    assert (
+        validate_phase3_ramp_focused_staging_receipt(
+            contract=inputs["contract"],
+            receipt=receipt,
+            expected_binding=inputs["release_binding"],
+        )
+        == receipt
+    )
 
 
 def test_phase3_focused_receipt_accepts_real_preview_count_shape() -> None:
@@ -1507,17 +1395,15 @@ def test_phase3_construction_focused_receipt_binds_unified_scope() -> None:
 
     assert receipt["form_key"] == "construction_ramp"
     assert receipt["input_row_count"] == 520
+    assert receipt["confirm"]["authoritative_readback"]["collection_active_count"] == 3_620
     assert (
-        receipt["confirm"]["authoritative_readback"][
-            "collection_active_count"
-        ]
-        == 3_620
+        validate_phase3_ramp_focused_staging_receipt(
+            contract=inputs["contract"],
+            receipt=receipt,
+            expected_binding=inputs["release_binding"],
+        )
+        == receipt
     )
-    assert validate_phase3_ramp_focused_staging_receipt(
-        contract=inputs["contract"],
-        receipt=receipt,
-        expected_binding=inputs["release_binding"],
-    ) == receipt
 
 
 @pytest.mark.parametrize(
@@ -1528,15 +1414,13 @@ def test_phase3_construction_focused_receipt_binds_unified_scope() -> None:
             "phase3_ramp_qt_event_sequence_mismatch",
         ),
         (
-            lambda values: values["second_client_readback"].update(
-                revision=2
-            ),
+            lambda values: values["second_client_readback"].update(revision=2),
             "phase3_ramp_second_client_revision_mismatch",
         ),
         (
-            lambda values: values["confirm_result"][
-                "ramp_reconciliation"
-            ].update(preview_reconciliation_plan_hash="0" * 64),
+            lambda values: values["confirm_result"]["ramp_reconciliation"].update(
+                preview_reconciliation_plan_hash="0" * 64
+            ),
             "phase3_ramp_reconciliation_plan_mismatch",
         ),
         (
@@ -1574,9 +1458,7 @@ def test_phase3_focused_receipt_validator_rejects_tampering() -> None:
     inputs = _phase3_focused_receipt_inputs()
     receipt = build_phase3_ramp_focused_staging_receipt(**inputs)
     tampered = copy.deepcopy(receipt)
-    tampered["confirm"]["authoritative_readback"][
-        "collection_snapshot_hash"
-    ] = "0" * 64
+    tampered["confirm"]["authoritative_readback"]["collection_snapshot_hash"] = "0" * 64
 
     with pytest.raises(
         ValueError,
@@ -1597,33 +1479,23 @@ def test_phase3_focused_receipt_validator_rejects_tampering() -> None:
             "phase3_ramp_projection_job_set_mismatch",
         ),
         (
-            lambda delivery: delivery["sse"]["events"][0]["payload"].update(
-                job_id="unknown-job"
-            ),
+            lambda delivery: delivery["sse"]["events"][0]["payload"].update(job_id="unknown-job"),
             "phase3_ramp_projection_sse_event_invalid",
         ),
         (
-            lambda delivery: delivery["sse"]["events"][0].update(
-                scope_key="caller-project"
-            ),
+            lambda delivery: delivery["sse"]["events"][0].update(scope_key="caller-project"),
             "phase3_ramp_projection_sse_event_invalid",
         ),
         (
-            lambda delivery: delivery["sse"]["events"][0].update(
-                event_id="projection-" + "0" * 64
-            ),
+            lambda delivery: delivery["sse"]["events"][0].update(event_id="projection-" + "0" * 64),
             "phase3_ramp_projection_sse_event_invalid",
         ),
         (
-            lambda delivery: delivery["sse"]["events"][0].update(
-                content_hash="0" * 64
-            ),
+            lambda delivery: delivery["sse"]["events"][0].update(content_hash="0" * 64),
             "phase3_ramp_projection_sse_event_invalid",
         ),
         (
-            lambda delivery: delivery["sse"]["events"][0].update(
-                operation_id="caller-supplied"
-            ),
+            lambda delivery: delivery["sse"]["events"][0].update(operation_id="caller-supplied"),
             "phase3_ramp_projection_sse_event_invalid",
         ),
         (
@@ -1637,15 +1509,11 @@ def test_phase3_focused_receipt_validator_rejects_tampering() -> None:
             "phase3_ramp_projection_final_invalid",
         ),
         (
-            lambda delivery: delivery["baseline"].update(
-                scope_key="caller-project"
-            ),
+            lambda delivery: delivery["baseline"].update(scope_key="caller-project"),
             "phase3_ramp_projection_baseline_invalid",
         ),
         (
-            lambda delivery: delivery["publication"].update(
-                loaded_revisions=[]
-            ),
+            lambda delivery: delivery["publication"].update(loaded_revisions=[]),
             "phase3_ramp_projection_publication_invalid",
         ),
     ],
@@ -1669,21 +1537,15 @@ def test_phase3_focused_receipt_builder_rejects_projection_delivery_tampering(
             "phase3_ramp_projection_job_set_mismatch",
         ),
         (
-            lambda delivery: delivery["sse"]["events"][0]["payload"].update(
-                job_id="unknown-job"
-            ),
+            lambda delivery: delivery["sse"]["events"][0]["payload"].update(job_id="unknown-job"),
             "phase3_ramp_projection_sse_event_invalid",
         ),
         (
-            lambda delivery: delivery["sse"]["events"][0].update(
-                scope_key="caller-project"
-            ),
+            lambda delivery: delivery["sse"]["events"][0].update(scope_key="caller-project"),
             "phase3_ramp_projection_sse_event_invalid",
         ),
         (
-            lambda delivery: delivery["sse"]["events"][0].update(
-                event_id="projection-" + "0" * 64
-            ),
+            lambda delivery: delivery["sse"]["events"][0].update(event_id="projection-" + "0" * 64),
             "phase3_ramp_projection_sse_event_invalid",
         ),
         (
@@ -1703,27 +1565,19 @@ def test_phase3_focused_receipt_builder_rejects_projection_delivery_tampering(
             "phase3_ramp_projection_final_invalid",
         ),
         (
-            lambda delivery: delivery["derived_target"].update(
-                observer_scope_key="caller-project"
-            ),
+            lambda delivery: delivery["derived_target"].update(observer_scope_key="caller-project"),
             "phase3_ramp_projection_target_invalid",
         ),
         (
-            lambda delivery: delivery["baseline"].update(
-                revision="arbitrary"
-            ),
+            lambda delivery: delivery["baseline"].update(revision="arbitrary"),
             "phase3_ramp_projection_baseline_invalid",
         ),
         (
-            lambda delivery: delivery["publication"][
-                "publication_trace"
-            ].reverse(),
+            lambda delivery: delivery["publication"]["publication_trace"].reverse(),
             "phase3_ramp_projection_publication_invalid",
         ),
         (
-            lambda delivery: delivery["publication"].update(
-                paint_revisions=["cost_summary:104"]
-            ),
+            lambda delivery: delivery["publication"].update(paint_revisions=["cost_summary:104"]),
             "phase3_ramp_projection_publication_invalid",
         ),
     ],
@@ -1756,14 +1610,10 @@ class _ManualRebaseCursor:
         self._affected_rows = list(affected_rows or [])
         self.rowcount = 0
 
-    async def execute(
-        self, sql: str, params: tuple[Any, ...] = ()
-    ) -> None:
+    async def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
         assert sql.count("%s") == len(params)
         self.calls.append((" ".join(sql.split()).casefold(), params))
-        self.rowcount = (
-            self._affected_rows.pop(0) if self._affected_rows else 1
-        )
+        self.rowcount = self._affected_rows.pop(0) if self._affected_rows else 1
 
 
 def test_postgres_manual_amount_rebase_updates_only_stable_leaf_rows() -> None:
@@ -1827,15 +1677,9 @@ def test_postgres_manual_amount_rebase_updates_only_stable_leaf_rows() -> None:
         "leaf-c",
     ]
     assert all("update split_rows" in call[0] for call in cursor.calls)
-    assert all(
-        "(record_key=%s or record_id=%s)" in call[0]
-        for call in cursor.calls
-    )
+    assert all("(record_key=%s or record_id=%s)" in call[0] for call in cursor.calls)
     assert all(call[1][2] == "ramp:stable" for call in cursor.calls)
-    assert all(
-        call[1][3] == record_id_for_key("ramp:stable")
-        for call in cursor.calls
-    )
+    assert all(call[1][3] == record_id_for_key("ramp:stable") for call in cursor.calls)
 
 
 def test_postgres_manual_amount_rebase_rejects_plan_drift_before_writes() -> None:
@@ -1906,9 +1750,7 @@ class _PreviewCursor:
     async def __aexit__(self, _exc_type, _exc, _traceback) -> None:
         return None
 
-    async def execute(
-        self, sql: str, _params: tuple[Any, ...] = ()
-    ) -> None:
+    async def execute(self, sql: str, _params: tuple[Any, ...] = ()) -> None:
         self.sql = " ".join(sql.split()).casefold()
         self.queries.append(self.sql)
 
@@ -1922,9 +1764,7 @@ class _PreviewCursor:
             return [
                 {
                     "source_key": "ramp",
-                    "record_key": (
-                        f"ramp:txn:{'a' * 64}:line:{'b' * 64}:occ:4"
-                    ),
+                    "record_key": (f"ramp:txn:{'a' * 64}:line:{'b' * 64}:occ:4"),
                     "source_form_key": "other_ramp",
                     "identity_version": "ramp.identity.v2",
                     "transaction_parent_hash": "a" * 64,
@@ -1933,9 +1773,7 @@ class _PreviewCursor:
                     "raw_row_hash": "d" * 64,
                     "canonical_content_hash": "c" * 64,
                     "amount": "10.00",
-                    "raw_json": {
-                        "canonical": _row()["canonical_fields"]
-                    },
+                    "raw_json": {"canonical": _row()["canonical_fields"]},
                     "is_deleted": 0,
                 }
             ]
@@ -1977,9 +1815,7 @@ class _ConfirmCursor(_PreviewCursor):
         self.authoritative_ordinal = 0
         self.authoritative_form = ""
 
-    async def execute(
-        self, sql: str, params: tuple[Any, ...] = ()
-    ) -> None:
+    async def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
         assert sql.count("%s") == len(params), "SQL placeholder mismatch"
         await super().execute(sql, params)
         if "insert into source_transactions" in self.sql:
@@ -1991,18 +1827,13 @@ class _ConfirmCursor(_PreviewCursor):
             self.authoritative_parent = str(params[36])
             self.authoritative_fingerprint = str(params[37])
             self.authoritative_ordinal = int(params[38])
-        if (
-            "update business_revisions set revision=" in self.sql
-            and params
-        ):
+        if "update business_revisions set revision=" in self.sql and params:
             self.current_revision = int(params[0])
 
     async def fetchone(self):
         if "select * from business_mutations" in self.sql:
             return None
-        if (
-            "select revision from business_revisions" in self.sql
-        ):
+        if "select revision from business_revisions" in self.sql:
             return {"revision": self.current_revision}
         if "returning event_sequence" in self.sql:
             return {"event_sequence": 1}
@@ -2022,18 +1853,12 @@ class _ConfirmCursor(_PreviewCursor):
                     "source_form_key": self.authoritative_form,
                     "identity_version": "ramp.identity.v2",
                     "transaction_parent_hash": self.authoritative_parent,
-                    "canonical_fingerprint": (
-                        self.authoritative_fingerprint
-                    ),
+                    "canonical_fingerprint": (self.authoritative_fingerprint),
                     "occurrence_ordinal": self.authoritative_ordinal,
                     "raw_row_hash": self.authoritative_raw_hash,
-                    "canonical_content_hash": (
-                        self.authoritative_content_hash
-                    ),
+                    "canonical_content_hash": (self.authoritative_content_hash),
                     "amount": self.authoritative_amount,
-                    "raw_json": {
-                        "canonical": _row()["canonical_fields"]
-                    },
+                    "raw_json": {"canonical": _row()["canonical_fields"]},
                     "is_deleted": 0,
                 }
             ]
@@ -2044,9 +1869,7 @@ class _ConfirmCursor(_PreviewCursor):
             return [
                 {
                     "record_key": self.authoritative_record_key,
-                    "canonical_content_hash": (
-                        self.authoritative_content_hash
-                    ),
+                    "canonical_content_hash": (self.authoritative_content_hash),
                 }
             ]
         return []
@@ -2164,9 +1987,7 @@ class _LegacyConfirmCursor(_ConfirmCursor):
         params: tuple[Any, ...] = (),
     ) -> None:
         await super().execute(sql, params)
-        if self.sql.startswith(
-            "update source_transactions set record_key="
-        ):
+        if self.sql.startswith("update source_transactions set record_key="):
             self.migrations.append((str(params[2]), str(params[0])))
 
     async def fetchall(self):
@@ -2229,9 +2050,7 @@ class _IdentityMigrationCursor:
 
 def test_postgres_ramp_preview_reads_full_rows_and_collection_revision() -> None:
     pool = _PreviewPool()
-    repository = PostgresBusinessRepository(
-        "postgresql://unused", connection_pool=pool
-    )
+    repository = PostgresBusinessRepository("postgresql://unused", connection_pool=pool)
     preview = asyncio.run(
         repository.preview_source_import(
             source_key="ramp",
@@ -2247,14 +2066,10 @@ def test_postgres_ramp_preview_reads_full_rows_and_collection_revision() -> None
     assert preview["current_collection_revision"] == 7
     assert preview["source_revision"] == 7
     assert len(preview["reconciliation_plan_hash"]) == 64
-    assert any(
-        "from source_transactions" in sql
-        for sql in pool.connection.cursor_value.queries
-    )
+    assert any("from source_transactions" in sql for sql in pool.connection.cursor_value.queries)
     assert all(
-        "ramp:must-not-be-trusted" not in sql
-        for sql in pool.connection.cursor_value.queries
-        )
+        "ramp:must-not-be-trusted" not in sql for sql in pool.connection.cursor_value.queries
+    )
 
 
 def test_postgres_manual_amount_rebase_rejects_missing_leaf_update() -> None:
@@ -2303,16 +2118,10 @@ def test_postgres_manual_amount_rebase_rejects_missing_leaf_update() -> None:
 
 
 def test_postgres_ramp_confirm_replans_after_collection_for_update() -> None:
-    source = inspect.getsource(
-        PostgresBusinessRepository._import_ramp_source
-    )
+    source = inspect.getsource(PostgresBusinessRepository._import_ramp_source)
 
-    assert source.index("for update") < source.index(
-        "_load_ramp_repository_rows"
-    )
-    assert source.index("_load_ramp_repository_rows") < source.index(
-        "_ramp_repository_plan"
-    )
+    assert source.index("for update") < source.index("_load_ramp_repository_rows")
+    assert source.index("_load_ramp_repository_rows") < source.index("_ramp_repository_plan")
     assert "verify_ramp_reconciliation_plan" in source
     assert "lock_manual_rows=True" in source
     assert "ramp_reconciliation_ambiguous" in source
@@ -2326,9 +2135,7 @@ def test_postgres_ramp_confirm_replans_after_collection_for_update() -> None:
 
 def test_postgres_ramp_confirm_assigns_authoritative_key_and_writes_jobs() -> None:
     pool = _ConfirmPool()
-    repository = PostgresBusinessRepository(
-        "postgresql://unused", connection_pool=pool
-    )
+    repository = PostgresBusinessRepository("postgresql://unused", connection_pool=pool)
     request = asyncio.run(
         _bind_request(
             repository,
@@ -2351,21 +2158,16 @@ def test_postgres_ramp_confirm_assigns_authoritative_key_and_writes_jobs() -> No
     assert response.rows_imported == 1
     assert response.queued_jobs
     assert response.ramp_reconciliation["reconciliation_plan_hash"]
-    assert response.ramp_reconciliation[
-        "preview_reconciliation_plan_hash"
-    ] == request.reconciliation_plan_hash
-    assert response.ramp_reconciliation["receipt_version"] == (
-        "ramp.import-receipt.v2"
+    assert (
+        response.ramp_reconciliation["preview_reconciliation_plan_hash"]
+        == request.reconciliation_plan_hash
     )
-    assert response.ramp_reconciliation["source_batch_id"] == (
-        response.source_batch_id
-    )
+    assert response.ramp_reconciliation["receipt_version"] == ("ramp.import-receipt.v2")
+    assert response.ramp_reconciliation["source_batch_id"] == (response.source_batch_id)
     assert response.ramp_reconciliation["base_revision"] == 0
     assert response.ramp_reconciliation["result_revision"] == 1
     assert response.authoritative_readback["collection_active_count"] == 1
-    expected_key = (
-        f"ramp:txn:{'a' * 64}:line:{'b' * 64}:occ:1"
-    )
+    expected_key = f"ramp:txn:{'a' * 64}:line:{'b' * 64}:occ:1"
     assert pool.connection.cursor_value.authoritative_record_key == expected_key
     sql = "\n".join(pool.connection.cursor_value.queries)
     assert "source_form_key" in sql
@@ -2375,9 +2177,7 @@ def test_postgres_ramp_confirm_assigns_authoritative_key_and_writes_jobs() -> No
 
 def test_postgres_ramp_replay_writes_receipt_without_business_state() -> None:
     pool = _ConfirmPool()
-    repository = PostgresBusinessRepository(
-        "postgresql://unused", connection_pool=pool
-    )
+    repository = PostgresBusinessRepository("postgresql://unused", connection_pool=pool)
     first_request = asyncio.run(
         _bind_request(
             repository,
@@ -2424,9 +2224,7 @@ def test_postgres_ramp_replay_writes_receipt_without_business_state() -> None:
     assert replay.revision == 1
     assert replay.rows_imported == 0
     assert replay.queued_jobs == []
-    replay_sql = "\n".join(
-        pool.connection.cursor_value.queries[first_query_count:]
-    )
+    replay_sql = "\n".join(pool.connection.cursor_value.queries[first_query_count:])
     assert "insert into source_import_batches" in replay_sql
     assert "insert into cloud_source_import_versions" in replay_sql
     assert "insert into source_transactions" not in replay_sql
@@ -2489,9 +2287,7 @@ def test_postgres_legacy_confirm_uses_resolved_second_preview() -> None:
         )
     )
     assert resolved_preview["confirm_allowed"] is True
-    assert resolved_preview["reconciliation_plan_hash"] != (
-        preview["reconciliation_plan_hash"]
-    )
+    assert resolved_preview["reconciliation_plan_hash"] != (preview["reconciliation_plan_hash"])
 
     confirm_pool = _LegacyConfirmPool(link=link)
     confirm_repository = PostgresBusinessRepository(
@@ -2503,13 +2299,7 @@ def test_postgres_legacy_confirm_uses_resolved_second_preview() -> None:
         base_revision=7,
         key="pg-legacy-resolved",
         resolutions=[resolution],
-    ).model_copy(
-        update={
-            "reconciliation_plan_hash": resolved_preview[
-                "reconciliation_plan_hash"
-            ]
-        }
-    )
+    ).model_copy(update={"reconciliation_plan_hash": resolved_preview["reconciliation_plan_hash"]})
     response = asyncio.run(
         confirm_repository.import_source(
             request,
@@ -2523,9 +2313,10 @@ def test_postgres_legacy_confirm_uses_resolved_second_preview() -> None:
     manual_key = f"ramp:txn:{parent}:line:{'b' * 64}:occ:2"
     assert response.revision == 8
     assert response.rows_imported == 2
-    assert response.ramp_reconciliation[
-        "preview_reconciliation_plan_hash"
-    ] == resolved_preview["reconciliation_plan_hash"]
+    assert (
+        response.ramp_reconciliation["preview_reconciliation_plan_hash"]
+        == resolved_preview["reconciliation_plan_hash"]
+    )
     assert (
         "legacy-manual",
         manual_key,

@@ -234,6 +234,7 @@ def test_paid_cell_double_click_and_context_action_open_details_only(qapp) -> No
         _v2_row_id_to_record_id=lambda _row_id: -1,
         _v2_record_id_for_grid_row=lambda _grid, _row_id: -1,
         _v2_source_data_context_actions=lambda _grid, _row_id: [],
+        _v2_cloud_authority_active=lambda: False,
     )
 
     MainWindow._v2_on_row_double_clicked(harness, "offproc-legacy-1", "op_amount")

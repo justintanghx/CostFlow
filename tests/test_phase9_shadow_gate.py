@@ -320,13 +320,8 @@ def test_catalog_normalizes_sql_line_endings_but_rejects_content_change(tmp_path
 
 
 def test_deployed_compatibility_allowlist_is_exact_and_does_not_rewrite_ledger():
-    migrations = {
-        migration.filename: migration for migration in mod.discover_migrations()
-    }
-    selected = tuple(
-        migrations[filename]
-        for filename in sorted(mod.DEPLOYED_COMPATIBLE_SHA256)
-    )
+    migrations = {migration.filename: migration for migration in mod.discover_migrations()}
+    selected = tuple(migrations[filename] for filename in sorted(mod.DEPLOYED_COMPATIBLE_SHA256))
     ledger = {
         migration.version: (
             migration.filename,
@@ -374,11 +369,7 @@ def test_lf_source_catalog_accepts_exact_mixed_041_deployed_checksum(tmp_path):
     migrations = {migration.version: migration for migration in mod.discover_migrations(tmp_path)}
     migration_041 = migrations["041"]
     deployed_041 = next(
-        iter(
-            mod.DEPLOYED_COMPATIBLE_SHA256[
-                "041_contract_project_identity_normalization.sql"
-            ]
-        )
+        iter(mod.DEPLOYED_COMPATIBLE_SHA256["041_contract_project_identity_normalization.sql"])
     )
 
     assert hashlib.sha256(migration_041.sql.encode("utf-8")).hexdigest() != deployed_041
@@ -387,9 +378,7 @@ def test_lf_source_catalog_accepts_exact_mixed_041_deployed_checksum(tmp_path):
 
 def test_042_remains_canonical_only():
     migration = {item.version: item for item in mod.discover_migrations()}["042"]
-    crlf_sha256 = hashlib.sha256(
-        migration.sql.replace("\n", "\r\n").encode("utf-8")
-    ).hexdigest()
+    crlf_sha256 = hashlib.sha256(migration.sql.replace("\n", "\r\n").encode("utf-8")).hexdigest()
 
     assert migration.compatible_sha256 == ()
     assert crlf_sha256 != migration.sha256
@@ -400,23 +389,15 @@ def test_historical_031_shape_has_code_owned_038_forward_convergence():
     migration_038 = {item.version: item for item in mod.discover_migrations()}["038"]
     normalized = " ".join(migration_038.sql.casefold().split())
 
+    assert "drop constraint if exists business_source_fingerprint_outputs_pkey" in normalized
+    assert "drop constraint if exists business_source_fingerprint_outputs_job_id_key" in normalized
     assert (
-        "drop constraint if exists business_source_fingerprint_outputs_pkey"
-        in normalized
-    )
-    assert (
-        "drop constraint if exists business_source_fingerprint_outputs_job_id_key"
-        in normalized
-    )
-    assert (
-        "add constraint business_source_fingerprint_outputs_pkey primary key (job_id)"
-        in normalized
+        "add constraint business_source_fingerprint_outputs_pkey primary key (job_id)" in normalized
     )
     assert (
         "create unique index if not exists "
         "idx_business_source_fingerprint_scope_revision on "
-        "public.business_source_fingerprint_outputs(source_key, output_revision)"
-        in normalized
+        "public.business_source_fingerprint_outputs(source_key, output_revision)" in normalized
     )
 
 

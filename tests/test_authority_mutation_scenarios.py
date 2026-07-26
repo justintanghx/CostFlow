@@ -32,10 +32,7 @@ from scripts.phase9_full_cloud_authority_terminal import (
 
 
 def _keys(rows: tuple[dict[str, object], ...]) -> set[tuple[str, str]]:
-    return {
-        (str(row["operation"]), str(row["entity_type"]))
-        for row in rows
-    }
+    return {(str(row["operation"]), str(row["entity_type"])) for row in rows}
 
 
 def _assert_no_result_claims(value: object) -> None:
@@ -82,12 +79,8 @@ def _authority_trace() -> list[dict]:
         "instrumented_ids": list(probe_contract["expected_ids"]),
         "uncovered_ids": [],
         "covered_categories": sorted(probe_contract["required_categories"]),
-        "call_counts": {
-            probe_id: 0 for probe_id in probe_contract["expected_ids"]
-        },
-        "category_call_counts": {
-            category: 0 for category in probe_contract["required_categories"]
-        },
+        "call_counts": {probe_id: 0 for probe_id in probe_contract["expected_ids"]},
+        "category_call_counts": {category: 0 for category in probe_contract["required_categories"]},
     }
     content_hash = "d" * 64
     return [
@@ -173,16 +166,11 @@ def test_manifest_owns_exact_63_resolved_shipping_requests_without_results() -> 
 
 
 def test_identity_sensitive_requests_are_stable_and_source_owned() -> None:
-    rows = {
-        (row["operation"], row["entity_type"]): row["request"]
-        for row in mutation_scenarios()
-    }
+    rows = {(row["operation"], row["entity_type"]): row["request"] for row in mutation_scenarios()}
 
     payment = rows[("upsert", "off_process_payment")]
     assert payment["entity_id"] == "new"
-    assert payment["payload"]["off_process_cost_id"] == (
-        "22222222-2222-5222-8222-222222222222"
-    )
+    assert payment["payload"]["off_process_cost_id"] == ("22222222-2222-5222-8222-222222222222")
     assert payment["payload"]["idempotency_key"] == payment["idempotency_key"]
 
     split = rows[("insert", "split_row")]
@@ -191,16 +179,12 @@ def test_identity_sensitive_requests_are_stable_and_source_owned() -> None:
 
     rename = rows[("rename", "project_budget_version")]
     assert rename["payload"]["new_project_id"] == "authority-project-renamed"
-    assert rename["guard_revisions"] == {
-        "project_budget_version:authority-project-renamed": 0
-    }
+    assert rename["guard_revisions"] == {"project_budget_version:authority-project-renamed": 0}
 
 
 def test_setup_driver_rejects_caller_command_and_uses_tracked_driver() -> None:
     with pytest.raises(TerminalInputError, match="caller_mutation_setup_driver_forbidden"):
-        _setup_driver(
-            {"mutation_setup_driver": ["python", "Z:/missing/setup-driver.py"]}
-        )
+        _setup_driver({"mutation_setup_driver": ["python", "Z:/missing/setup-driver.py"]})
 
     command = _setup_driver({})
     assert Path(command[1]).name == "phase9_authority_mutation_setup.py"
@@ -209,11 +193,14 @@ def test_setup_driver_rejects_caller_command_and_uses_tracked_driver() -> None:
 
 def test_setup_manifest_fails_closed_on_dependency_drift() -> None:
     fixture = mutation_scenarios()[0]
-    assert fixture_for(
-        str(fixture["operation"]),
-        str(fixture["entity_type"]),
-        list(fixture["setup_dependencies"]),
-    ) == fixture
+    assert (
+        fixture_for(
+            str(fixture["operation"]),
+            str(fixture["entity_type"]),
+            list(fixture["setup_dependencies"]),
+        )
+        == fixture
+    )
     with pytest.raises(RuntimeError, match="mutation_setup_manifest_mismatch"):
         fixture_for(
             str(fixture["operation"]),
@@ -255,9 +242,7 @@ def test_driver_executes_every_request_and_captures_api_postgres_and_zero_local_
             self.identities: list[tuple[str, str]] = []
 
         def prepare(self, fixture: dict[str, object]) -> None:
-            self.identities.append(
-                (str(fixture["operation"]), str(fixture["entity_type"]))
-            )
+            self.identities.append((str(fixture["operation"]), str(fixture["entity_type"])))
 
     class Http:
         def __init__(self) -> None:
@@ -457,9 +442,7 @@ def test_real_preparer_preserves_failed_child_diagnostics(
     assert caught.value.child_outcome["returncode"] == 2
     assert caught.value.child_outcome["stdout"]["bytes"] > 0
     assert caught.value.child_outcome["stderr"]["sanitized_text"] == "safe child stderr"
-    assert caught.value.child_outcome["child_output"]["error_type"] == (
-        "InsufficientPrivilege"
-    )
+    assert caught.value.child_outcome["child_output"]["error_type"] == ("InsufficientPrivilege")
     assert caught.value.diagnostic["item"] == (
         f"mutation:{fixture['operation']}:{fixture['entity_type']}"
     )

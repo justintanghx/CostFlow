@@ -4,7 +4,9 @@ import asyncio
 from typing import Any
 
 import pytest
+from fastapi import HTTPException
 
+from business_api.app import _require_project_access
 from business_api.flow_leaf_projection import _matching_mapping
 from business_api.impact import ImpactGraph
 from business_api.models import MutationDryRunRequest, UserContext
@@ -62,15 +64,14 @@ def test_mapping_registry_impact_and_bind_scope_contract() -> None:
     )
     assert any("insert into cloud_project_mapping" in sql.lower() for sql, _ in cursor.calls)
 
-    with pytest.raises(MutationRejected, match="requested project") as denied:
-        asyncio.run(
-            apply_typed_mutation(
-                _Cursor(None),
-                _body("bind", project_id="P2"),
-                UserContext(user_id="editor", role="editor", project_ids=["P1"]),
-            )
+    with pytest.raises(HTTPException) as denied:
+        denied_body = _body("bind", project_id="P2")
+        _require_project_access(
+            [str(denied_body.payload["project_id"])],
+            UserContext(user_id="editor", role="editor", project_ids=["P1"]),
         )
-    assert denied.value.code == "project_access_denied"
+    assert denied.value.status_code == 403
+    assert denied.value.detail["code"] == "project_access_denied"
 
 
 def test_mapping_unbind_restore_and_authoritative_affected_sources() -> None:

@@ -210,9 +210,7 @@ def test_cloud_permission_save_failure_is_visible_and_retryable(
     monkeypatch.setattr(
         QMessageBox,
         "warning",
-        staticmethod(
-            lambda _parent, title, text: warnings.append((str(title), str(text)))
-        ),
+        staticmethod(lambda _parent, title, text: warnings.append((str(title), str(text)))),
     )
     dlg = PermissionCustomizeDialog(
         "u9",
@@ -335,9 +333,7 @@ def test_detached_permission_load_worker_is_drained_on_application_shutdown(
         daemon=True,
     ).start()
 
-    assert user_management_dialog.drain_detached_permission_workers(
-        wait_ms=1000
-    )
+    assert user_management_dialog.drain_detached_permission_workers(wait_ms=1000)
     assert not user_management_dialog._DETACHED_PERMISSION_WORKERS
 
 
@@ -370,7 +366,5 @@ def test_detached_permission_save_worker_is_drained_on_application_shutdown(
         daemon=True,
     ).start()
 
-    assert user_management_dialog.drain_detached_permission_workers(
-        wait_ms=1000
-    )
+    assert user_management_dialog.drain_detached_permission_workers(wait_ms=1000)
     assert not user_management_dialog._DETACHED_PERMISSION_WORKERS

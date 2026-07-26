@@ -29,9 +29,7 @@ def _write_json(path: Path, payload: dict, *, newline: bool = False) -> dict[str
 
 
 def _business_restore_verify_payload(expected_manifest_sha256: str) -> dict:
-    expected_table_count = mod.EXPECTED_BUSINESS_TABLE_MANIFEST[
-        "business_table_count"
-    ]
+    expected_table_count = mod.EXPECTED_BUSINESS_TABLE_MANIFEST["business_table_count"]
     expected_table_manifest_sha256 = mod.EXPECTED_BUSINESS_TABLE_MANIFEST["sha256"]
     table_hash = "1" * 64
     role_hash = "2" * 64
@@ -121,9 +119,7 @@ def _restore_artifact(
     binding: dict[str, str],
     terminal_status: str,
 ) -> dict[str, str]:
-    expected_table_count = mod.EXPECTED_BUSINESS_TABLE_MANIFEST[
-        "business_table_count"
-    ]
+    expected_table_count = mod.EXPECTED_BUSINESS_TABLE_MANIFEST["business_table_count"]
     expected_table_manifest_sha256 = mod.EXPECTED_BUSINESS_TABLE_MANIFEST["sha256"]
     dump_sha256 = "b" * 64
     expected_manifest_ref = _write_json(
@@ -539,12 +535,8 @@ def _staging_manifest(tmp_path: Path) -> tuple[Path, dict[str, str]]:
             "application_restore_verified": True,
             "production_untouched": True,
             "production_rollback_bound": True,
-            "business_table_count": mod.EXPECTED_BUSINESS_TABLE_MANIFEST[
-                "business_table_count"
-            ],
-            "business_table_manifest_sha256": mod.EXPECTED_BUSINESS_TABLE_MANIFEST[
-                "sha256"
-            ],
+            "business_table_count": mod.EXPECTED_BUSINESS_TABLE_MANIFEST["business_table_count"],
+            "business_table_manifest_sha256": mod.EXPECTED_BUSINESS_TABLE_MANIFEST["sha256"],
             "migration_last": "042",
             "restore_zero_errors": True,
             "table_parity": True,
@@ -1146,10 +1138,7 @@ def test_staging_performance_rejects_speed_only_production_scale(tmp_path: Path)
     failures = payload["section_status"]["performance"]["blocking_failures"]
     assert payload["ready"] is False
     assert "production active_source_rows must equal 30685" in failures
-    assert (
-        "production existing split inventory must bind a derived count and SHA-256"
-        in failures
-    )
+    assert "production existing split inventory must bind a derived count and SHA-256" in failures
     assert (
         "production source counts do not match the authoritative three-source baseline" in failures
     )
@@ -2812,9 +2801,7 @@ def _source_performance_product_receipt(
             "observed_count": 1,
             "green_count": 1,
             "red_count": 0,
-            "slowest_top_n": [
-                {"operation_id": "view:flow:enter", "stable_ms": 100.0}
-            ],
+            "slowest_top_n": [{"operation_id": "view:flow:enter", "stable_ms": 100.0}],
             "performance_target": "2.2.2_exact_h",
             "oracle_performance_usage": "REFERENCE_ONLY_NOT_MEASURED",
         },
@@ -2928,9 +2915,7 @@ def test_current_source_performance_fans_in_sha_bound_raw_receipts(
     assert result["binding"] == binding
     assert result["ready"] is True
     assert result["blocking_failures"] == []
-    assert result["receipts"]["projection_server"]["sha256"] == _sha256(
-        paths["projection_server"]
-    )
+    assert result["receipts"]["projection_server"]["sha256"] == _sha256(paths["projection_server"])
     assert all(
         receipt["ready"] is True
         for receipt in (

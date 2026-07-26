@@ -380,11 +380,7 @@ def test_shipping_exact_target_set_preflight_is_read_only() -> None:
 
 
 def test_shipping_exact_target_set_preflight_rejects_partial_result() -> None:
-    cursor = _Cursor(
-        fetchalls=[
-            [{"job_id": "target-a", "job_exists": True, "claimable": True}]
-        ]
-    )
+    cursor = _Cursor(fetchalls=[[{"job_id": "target-a", "job_exists": True, "claimable": True}]])
 
     assert (
         asyncio.run(
@@ -432,9 +428,7 @@ def test_exact_target_runner_never_falls_back_to_global_claim_after_race() -> No
 
     assert [item.job_id for item in result.items] == ["target-b"]
     claim_calls = [
-        (sql, params)
-        for sql, params in cursor.calls
-        if "with candidate as" in sql.lower()
+        (sql, params) for sql, params in cursor.calls if "with candidate as" in sql.lower()
     ]
     assert [params[0] for _sql, params in claim_calls] == [
         "target-a",
@@ -709,8 +703,7 @@ def test_report_capture_persists_cloud_snapshot_and_output_manifest() -> None:
     assert snapshot["dynamic_by_cost_code"][0]["cost_code"] == "01-100"
     assert snapshot["dynamic_by_cost_code"][0]["dynamic_amount"] == 1000
     assert not any(
-        "from business_flow_projection_leaf_rows" in sql.lower()
-        for sql, _params in cursor.calls
+        "from business_flow_projection_leaf_rows" in sql.lower() for sql, _params in cursor.calls
     )
     assert any(
         "insert into business_report_capture_outputs" in sql.lower()
@@ -765,8 +758,7 @@ def test_report_capture_rejects_non_authoritative_rollup_facts(
         )
 
     assert not any(
-        "insert into cloud_cost_snapshots" in sql.lower()
-        for sql, _params in cursor.calls
+        "insert into cloud_cost_snapshots" in sql.lower() for sql, _params in cursor.calls
     )
 
 
@@ -1002,9 +994,7 @@ def test_project_rollup_uses_one_p1_fact_set_for_contract_flow_and_off_process()
     assert values["summary_remaining_payment"] == 80.0
     assert values["summary_budget_overrun"] == 20.0
     by_code = {
-        row["cost_code"]: row
-        for row in values["financial_by_cost_code"]
-        if row["level"] == 3
+        row["cost_code"]: row for row in values["financial_by_cost_code"] if row["level"] == 3
     }
     assert by_code["01-10-0010"]["incurred_amount"] == 120.0
     assert by_code["01-10-0010"]["paid_amount"] == 120.0
@@ -1106,9 +1096,7 @@ def test_project_rollup_applies_cost_code_overrides_with_exact_l1_precedence() -
     assert values["summary_dynamic_cost"] == 380.0
     assert values["summary_remaining_payment"] == 330.0
     assert values["summary_budget_overrun"] == 150.0
-    by_code = {
-        row["cost_code"]: row for row in values["financial_by_cost_code"]
-    }
+    by_code = {row["cost_code"]: row for row in values["financial_by_cost_code"]}
     leaf = by_code["01-10-0010"]
     assert leaf["incurred_amount"] == 70.0
     assert leaf["own_incurred_amount"] == 70.0
@@ -1130,12 +1118,9 @@ def test_project_rollup_applies_cost_code_overrides_with_exact_l1_precedence() -
     override_query = next(
         sql.lower()
         for sql, params in cursor.calls
-        if "from cloud_cost_code_overrides" in sql.lower()
-        and params == ("local", ["project-1"])
+        if "from cloud_cost_code_overrides" in sql.lower() and params == ("local", ["project-1"])
     )
-    assert "field_key in ('incurred','unincurred','unincurred_remark')" in (
-        override_query
-    )
+    assert "field_key in ('incurred','unincurred','unincurred_remark')" in (override_query)
     assert "coalesce(is_deleted,0)=0" in override_query
 
 
@@ -1208,9 +1193,7 @@ def test_project_rollup_preserves_blank_pending_override_without_l1_claim() -> N
         and "values(%s" in call[0].lower()
     )
     values = json.loads(row_insert[1][3])
-    by_code = {
-        row["cost_code"]: row for row in values["financial_by_cost_code"]
-    }
+    by_code = {row["cost_code"]: row for row in values["financial_by_cost_code"]}
     assert by_code["01-10-0000"]["pending_override_value"] == ""
     assert by_code["01-10-0000"]["pending_amount"] is None
     assert by_code["01-10-0000"]["footer_pending_amount"] == 0.0
@@ -1273,9 +1256,7 @@ def test_project_rollup_restores_blank_incurred_and_uses_l2_pending_owner() -> N
         and "values(%s" in call[0].lower()
     )
     values = json.loads(row_insert[1][3])
-    by_code = {
-        row["cost_code"]: row for row in values["financial_by_cost_code"]
-    }
+    by_code = {row["cost_code"]: row for row in values["financial_by_cost_code"]}
     leaf = by_code["01-10-0010"]
     assert leaf["incurred_override_value"] == ""
     assert leaf["incurred_override_revision"] == 7
@@ -1492,8 +1473,7 @@ def test_projection_completion_publishes_one_atomic_scope_event(
         separators=(",", ":"),
     )
     assert event_params[1] == (
-        "projection-"
-        + hashlib.sha256(event_identity.encode("utf-8")).hexdigest()
+        "projection-" + hashlib.sha256(event_identity.encode("utf-8")).hexdigest()
     )
     assert event_params[2] == expected_scope
     assert event_params[3] == f"job:{job['job_id']}:{expected_scope}"
@@ -1542,8 +1522,7 @@ def _persisted_projection_event(
         separators=(",", ":"),
     )
     return {
-        "event_id": "projection-"
-        + hashlib.sha256(identity.encode("utf-8")).hexdigest(),
+        "event_id": "projection-" + hashlib.sha256(identity.encode("utf-8")).hexdigest(),
         "org_id": "local",
         "scope_key": scope_key,
         "audit_id": f"job:{job['job_id']}:{scope_key}",
@@ -1592,9 +1571,7 @@ def test_projection_completion_reuses_identical_immutable_event_without_notify()
     )
 
     event_calls = [
-        sql.lower()
-        for sql, _params in cursor.calls
-        if "business_change_events" in sql.lower()
+        sql.lower() for sql, _params in cursor.calls if "business_change_events" in sql.lower()
     ]
     assert len(event_calls) == 2
     assert "on conflict(event_id) do nothing" in event_calls[0]
@@ -1675,8 +1652,7 @@ def test_ai_projection_completion_does_not_duplicate_handler_change_events() -> 
     )
 
     assert not any(
-        "insert into business_change_events" in sql.lower()
-        for sql, _params in cursor.calls
+        "insert into business_change_events" in sql.lower() for sql, _params in cursor.calls
     )
 
 
@@ -1719,8 +1695,7 @@ def test_cost_code_no_change_scan_does_not_publish_positive_old_revision() -> No
     )
 
     assert not any(
-        "insert into business_change_events" in sql.lower()
-        for sql, _params in cursor.calls
+        "insert into business_change_events" in sql.lower() for sql, _params in cursor.calls
     )
 
 
@@ -1914,8 +1889,7 @@ def test_registered_handler_failure_rolls_back_before_retry_state(job_type: str)
     assert "typed projection failed" in result.items[0].detail
     assert any("status='failed'" in sql.lower() for sql, _params in cursor.calls)
     assert not any(
-        "insert into business_change_events" in sql.lower()
-        for sql, _params in cursor.calls
+        "insert into business_change_events" in sql.lower() for sql, _params in cursor.calls
     )
 
 

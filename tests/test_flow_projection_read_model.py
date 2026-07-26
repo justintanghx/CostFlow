@@ -219,10 +219,9 @@ def test_flow_projection_empty_filter_reads_all_non_hidden_projects() -> None:
         "project-2",
     }
     assert cross_project.status_code == 200
-    assert {
-        row["recognized_project_id"]
-        for row in cross_project.json()["payload"]["details"]
-    } == {"project-1"}
+    assert {row["recognized_project_id"] for row in cross_project.json()["payload"]["details"]} == {
+        "project-1"
+    }
 
 
 def test_flow_projection_uses_keyset_cursor_and_stable_revision_hash() -> None:
@@ -299,8 +298,7 @@ def test_flow_projection_uses_keyset_cursor_and_stable_revision_hash() -> None:
     ]
     assert all(" offset " not in f" {sql} " for sql in detail_sql)
     assert any(
-        "(scope.project_id, leaf.source_key, leaf.record_key, leaf.row_id) >"
-        in sql
+        "(scope.project_id, leaf.source_key, leaf.record_key, leaf.row_id) >" in sql
         for sql in detail_sql
     )
 
@@ -317,10 +315,7 @@ def test_flow_projection_user_without_edit_scope_still_reads_non_hidden_rows() -
     assert response.status_code == 200
     assert len(response.json()["payload"]["details"]) == 4
     assert len(response.json()["payload"]["rollups"]) == 2
-    assert any(
-        "from business_flow_projection_leaf_rows" in sql
-        for sql, _params in runner.calls
-    )
+    assert any("from business_flow_projection_leaf_rows" in sql for sql, _params in runner.calls)
 
 
 def test_flow_projection_fails_closed_without_migration_or_output() -> None:

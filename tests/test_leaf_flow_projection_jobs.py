@@ -667,23 +667,25 @@ def test_only_mature_speed_payment_trees_are_reused_before_recognition_overlay(
             "persisted-leaf",
         ]
         assert [row["split_amount"] for row in rows] == [90.50, 90.50]
-        assert round(
-            sum(row["split_amount"] for row in rows if row["is_leaf"]),
-            2,
-        ) == 90.50
+        assert (
+            round(
+                sum(row["split_amount"] for row in rows if row["is_leaf"]),
+                2,
+            )
+            == 90.50
+        )
     else:
         oracle = _oracle_rows(source)
         assert result.leaf_rows == len(oracle)
-        assert [row["row_id"] for row in rows] == [
-            row.row_id for row in oracle
-        ]
-        assert [row["split_amount"] for row in rows] == [
-            row.split_amount for row in oracle
-        ]
-        assert round(
-            sum(row["split_amount"] for row in rows if row["is_leaf"]),
-            2,
-        ) == 90.51
+        assert [row["row_id"] for row in rows] == [row.row_id for row in oracle]
+        assert [row["split_amount"] for row in rows] == [row.split_amount for row in oracle]
+        assert (
+            round(
+                sum(row["split_amount"] for row in rows if row["is_leaf"]),
+                2,
+            )
+            == 90.51
+        )
     assert all(row["is_user_modified"] is False for row in rows)
 
 
@@ -1292,10 +1294,7 @@ def test_preformatted_worker_batches_share_the_one_transactional_copy() -> None:
 def test_parallel_chunk_rebuild_preserves_source_and_leaf_order(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    sources = [
-        (index, {**_source_row(), "record_key": f"speed::{index}"})
-        for index in range(8)
-    ]
+    sources = [(index, {**_source_row(), "record_key": f"speed::{index}"}) for index in range(8)]
     project_rows = _project_rows()
     cost_code_rows = _cost_code_rows()
     worker_count = 2
@@ -1315,9 +1314,7 @@ def test_parallel_chunk_rebuild_preserves_source_and_leaf_order(
         )
         for lane in leaf_projection._balanced_chunks(sources, worker_count)
     ]
-    baseline_bytes = b"".join(
-        chunk for batch in baseline for chunk in batch.chunks
-    )
+    baseline_bytes = b"".join(chunk for batch in baseline for chunk in batch.chunks)
     real_get_running_loop = asyncio.get_running_loop
     submitted: list[
         tuple[tuple[int, ...], asyncio.Future[ProjectionCopyBatch], ProjectionCopyBatch]
@@ -1353,9 +1350,7 @@ def test_parallel_chunk_rebuild_preserves_source_and_leaf_order(
             future.set_result(result)
         return await task
 
-    monkeypatch.setattr(
-        leaf_projection, "_projection_worker_count", lambda _count: worker_count
-    )
+    monkeypatch.setattr(leaf_projection, "_projection_worker_count", lambda _count: worker_count)
     monkeypatch.setattr(leaf_projection, "_get_projection_pool", lambda _count: pool)
     monkeypatch.setattr(leaf_projection.asyncio, "get_running_loop", lambda: FakeLoop())
     monkeypatch.setattr(
@@ -1374,9 +1369,7 @@ def test_parallel_chunk_rebuild_preserves_source_and_leaf_order(
         (5, 7),
     ]
     assert b"".join(chunk for batch in batches for chunk in batch.chunks) == baseline_bytes
-    assert sum(batch.row_count for batch in batches) == sum(
-        batch.row_count for batch in baseline
-    )
+    assert sum(batch.row_count for batch in batches) == sum(batch.row_count for batch in baseline)
     assert sum(batch.row_count for batch in baseline) > len(sources)
     assert discarded == []
 

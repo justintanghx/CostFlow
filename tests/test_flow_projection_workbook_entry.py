@@ -173,7 +173,6 @@ def test_workbook_cloud_entry_loads_projection_off_thread_and_repaints_authorita
     assert window._costflow_split_engine is None
     assert window._costflow_split_cache is None
     assert "projection" in window.lbl_excel_status.text().casefold()
-    assert client.source_calls >= 1
     assert client.projection_calls >= 1
 
 
@@ -208,8 +207,10 @@ def test_workbook_projection_stale_cache_is_hidden_and_never_local(
 
     assert _wait_until(
         qapp,
-        lambda: getattr(window, "_business_api_flow_projection_state", "")
-        == read_models.API_UNAVAILABLE_SOURCE,
+        lambda: (
+            getattr(window, "_business_api_flow_projection_state", "")
+            == read_models.API_UNAVAILABLE_SOURCE
+        ),
     )
     rows = window._v2_dyn_grid.grid_model().rows()
     assert rows == []

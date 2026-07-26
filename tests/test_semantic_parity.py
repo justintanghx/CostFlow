@@ -87,9 +87,7 @@ EXPECTED_RULE_ORACLE_PROFILES = {
 
 def test_approved_money_aggregate_sums_decimal_and_rounds_half_up_once() -> None:
     assert approved_money_aggregate(["0.004", "0.001"]) == Decimal("0.01")
-    assert approved_money_aggregate(["117211.770", "0.005"]) == Decimal(
-        "117211.78"
-    )
+    assert approved_money_aggregate(["117211.770", "0.005"]) == Decimal("117211.78")
 
 
 def test_decimal_vendor_adjudication_accepts_only_exact_bound_totals() -> None:
@@ -121,13 +119,11 @@ def test_decimal_vendor_adjudication_accepts_only_exact_bound_totals() -> None:
         for semantic_field in ("amount", "split_result")
     ]
 
-    differences, used_bindings = (
-        semantic_parity._approved_decimal_vendor_aggregate_differences(
-            bindings=bindings,
-            active_project_ids=frozenset({"project-1"}),
-            legacy_leaf_rows=rows,
-            cloud_leaf_rows=rows,
-        )
+    differences, used_bindings = semantic_parity._approved_decimal_vendor_aggregate_differences(
+        bindings=bindings,
+        active_project_ids=frozenset({"project-1"}),
+        legacy_leaf_rows=rows,
+        cloud_leaf_rows=rows,
     )
 
     assert len(differences) == 4
@@ -383,9 +379,7 @@ def test_matrix_evaluation_requires_zero_diff_for_every_reimplemented_fixture() 
     matrix = load_migration_matrix()
     record = _semantic_record("record-1")
     fixture_ids = {
-        rule["differential_fixture"]
-        for rule in matrix["rules"]
-        if rule.get("differential_fixture")
+        rule["differential_fixture"] for rule in matrix["rules"] if rule.get("differential_fixture")
     }
     fixtures = {
         fixture_id: {"reference": [record], "candidate": [deepcopy(record)]}
@@ -413,9 +407,7 @@ def test_matrix_evaluation_accepts_only_the_tracked_empty_off_process_baseline()
     matrix = load_migration_matrix()
     record = _semantic_record("record-1")
     fixture_ids = {
-        rule["differential_fixture"]
-        for rule in matrix["rules"]
-        if rule.get("differential_fixture")
+        rule["differential_fixture"] for rule in matrix["rules"] if rule.get("differential_fixture")
     }
     fixtures = {
         fixture_id: {"reference": [record], "candidate": [deepcopy(record)]}
@@ -785,7 +777,7 @@ def test_approved_source_amount_change_propagates_only_to_bound_matrix_fields() 
                 "record_identity": "vendor-1",
                 "project": "",
                 "cost_code": "",
-                    "amount": "1.0",
+                "amount": "1.0",
                 "contract_attribution": [],
                 "split_result": {
                     "vendor_id": "vendor-1",
@@ -860,7 +852,7 @@ def test_approved_source_amount_change_propagates_only_to_bound_matrix_fields() 
                 "leaf_identity": "leaf-1",
                 "field": "amount",
             }
-        ]
+        ],
     }
     cloud_evidence = {
         "leaf_rows": cloud_leaf_rows,
@@ -920,9 +912,7 @@ def test_approved_source_amount_change_propagates_only_to_bound_matrix_fields() 
     assert matrix["ready"] is False
     assert matrix["results"][0]["status"] == "RED"
     assert matrix["results"][1]["status"] == "PASS"
-    assert matrix["results"][1]["approval_id"] == (
-        "PHASE4_AMOUNT_CONSERVATION_HARD_GATE"
-    )
+    assert matrix["results"][1]["approval_id"] == ("PHASE4_AMOUNT_CONSERVATION_HARD_GATE")
     assert {
         (
             binding["approval_id"],
@@ -970,7 +960,7 @@ def test_approved_source_amount_change_propagates_only_to_bound_matrix_fields() 
                     "leaf_identity": "missing-leaf",
                     "field": "amount",
                 }
-            ]
+            ],
         },
         cloud=cloud_evidence,
         legacy_leaf_rows=legacy_leaf_rows,
@@ -1021,9 +1011,7 @@ def test_approved_source_amount_change_propagates_only_to_bound_matrix_fields() 
             "ready": True,
             "approved_changes": [
                 {
-                    "approval_id": (
-                        "POSTGRES_SHARED_AUTHORITY_AND_RECOGNITION_2_1_27"
-                    ),
+                    "approval_id": ("POSTGRES_SHARED_AUTHORITY_AND_RECOGNITION_2_1_27"),
                     "leaf_identity": "leaf-1",
                     "field": "cost_code",
                 }
@@ -1313,10 +1301,7 @@ def test_gate_approves_bound_legacy_to_current_view_delta_and_checks_actual_stri
     account_view = account_red["clients"]["account_b"]["views"]["cost_summary"]
     account_view["details"][0]["amount"] = "122"
     account_view["content_hash"] = canonical_evidence_hash(
-        {
-            key: account_view[key]
-            for key in ("details", "footer", "summary")
-        }
+        {key: account_view[key] for key in ("details", "footer", "summary")}
     )
     account_result = run_business_semantic_parity_gate(
         matrix=matrix,
@@ -1326,21 +1311,14 @@ def test_gate_approves_bound_legacy_to_current_view_delta_and_checks_actual_stri
     )
     assert account_result["ready"] is False
     assert any(
-        item.get("comparison") == "cloud_to_account_b"
-        and item.get("field") == "amount"
+        item.get("comparison") == "cloud_to_account_b" and item.get("field") == "amount"
         for item in account_result["view_differences"]
     )
 
     actual_red = deepcopy(cloud)
-    actual_red["actual_views"]["cost_summary"] = _actual_cost_summary_view(
-        dynamic_cost=122
-    )
-    actual_red["clients"]["account_a"]["actual_views"] = deepcopy(
-        actual_red["actual_views"]
-    )
-    actual_red["clients"]["account_b"]["actual_views"] = deepcopy(
-        actual_red["actual_views"]
-    )
+    actual_red["actual_views"]["cost_summary"] = _actual_cost_summary_view(dynamic_cost=122)
+    actual_red["clients"]["account_a"]["actual_views"] = deepcopy(actual_red["actual_views"])
+    actual_red["clients"]["account_b"]["actual_views"] = deepcopy(actual_red["actual_views"])
     actual_result = run_business_semantic_parity_gate(
         matrix=matrix,
         scenario=scenario,
@@ -1350,9 +1328,7 @@ def test_gate_approves_bound_legacy_to_current_view_delta_and_checks_actual_stri
     assert actual_result["ready"] is False
     assert any(
         item.get("kind") == "actual_view_record_mismatch"
-        and item.get("record_identity") == str(
-            current_view["details"][0]["record_identity"]
-        )
+        and item.get("record_identity") == str(current_view["details"][0]["record_identity"])
         for item in actual_result["actual_view_differences"]
     )
 
@@ -2415,12 +2391,25 @@ def _gate_scenario() -> dict[str, object]:
 def _gate_evidence(matrix: dict[str, object], *, execution_path: str) -> dict[str, object]:
     record = _semantic_record("record-1")
     fixture_ids = {
-        rule["differential_fixture"]
-        for rule in matrix["rules"]
-        if rule.get("differential_fixture")
+        rule["differential_fixture"] for rule in matrix["rules"] if rule.get("differential_fixture")
     }
     actual_views = {view_key: _actual_view_fixture(view_key) for view_key in REQUIRED_VIEW_KEYS}
     views = {view_key: _independent_oracle_view(view_key) for view_key in REQUIRED_VIEW_KEYS}
+    actual_cost_code = actual_views["cost_code"]["canonical_surface"]
+    actual_cost_code_details = []
+    actual_cost_code_footer = deepcopy(actual_cost_code["footer"])
+    for footer_row in actual_cost_code_footer:
+        footer_row["revision"] = 7
+    views["cost_code"].update(
+        {
+            "details": actual_cost_code_details,
+            "footer": actual_cost_code_footer,
+            "summary": deepcopy(actual_cost_code["summary"]),
+        }
+    )
+    views["cost_code"]["content_hash"] = canonical_evidence_hash(
+        {key: views["cost_code"][key] for key in ("details", "footer", "summary")}
+    )
     scenario = _gate_scenario()
     release_identity = scenario["release_identity"]
     evidence = {

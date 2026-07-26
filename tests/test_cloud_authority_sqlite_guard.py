@@ -28,9 +28,7 @@ def test_device_settings_only_database_skips_every_business_migration(
     try:
         tables = {
             str(row["name"])
-            for row in database.fetchall(
-                "select name from sqlite_master where type='table'"
-            )
+            for row in database.fetchall("select name from sqlite_master where type='table'")
         }
         assert tables == {"settings"}
         SettingsDAO(database).set("ui_language", "en")
@@ -226,9 +224,7 @@ def test_cloud_authority_translation_remains_transient_without_sqlite_cache(
 
 
 def test_shipping_spec_excludes_legacy_local_authority_modules() -> None:
-    spec = Path(__file__).resolve().parents[1].joinpath("CostFlow.spec").read_text(
-        encoding="utf-8"
-    )
+    spec = Path(__file__).resolve().parents[1].joinpath("CostFlow.spec").read_text(encoding="utf-8")
 
     for module in (
         "costflow.recovery",

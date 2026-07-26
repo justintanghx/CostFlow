@@ -13,11 +13,13 @@ from __future__ import annotations
 
 
 def _seed_vendor(window, vendor_id="V1", name="Acme Co"):
-    from costflow.db import MasterDataMirrorDAO
+    from costflow.db import MasterDataMirrorDAO, SettingsDAO
     from costflow.master_data_sync import LOCAL_ORG_ID
     from costflow.project_map import Vendor, VendorIndex
+    from costflow.services.business_api_read_models import SETTING_BUSINESS_API_READ_MODELS
     from costflow.views.grid_columns import ViewMode
 
+    SettingsDAO(window._costflow_db).set(SETTING_BUSINESS_API_READ_MODELS, "0")
     dao = MasterDataMirrorDAO(window._costflow_db)
     dao.upsert_vendor(LOCAL_ORG_ID, vendor_id, name)
     window._costflow_vendors = VendorIndex([Vendor(vendor_id=vendor_id, name=name)])

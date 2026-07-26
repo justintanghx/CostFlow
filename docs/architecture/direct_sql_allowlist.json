@@ -1,8 +1,71 @@
 [
   {
+    "file": "costflow/app/controllers/authority_access.py",
+    "pattern": "self._costflow_db",
+    "line_hint": 567,
+    "line_hints": [
+      567,
+      611,
+      627,
+      660,
+      680,
+      726,
+      732,
+      742,
+      746,
+      751,
+      770,
+      785,
+      788,
+      1183
+    ],
+    "expected_hit_count": 14,
+    "feature_id": "permissions_accounts",
+    "reason": "Authority routing still reads the shared desktop database while cloud read-model seams are being completed.",
+    "target_repository": "Authority-aware read-model adapters",
+    "risk_level": "high",
+    "planned_phase": "phase5_controller_slimming"
+  },
+  {
+    "file": "costflow/app/controllers/project_mapping.py",
+    "pattern": "fetchall(",
+    "line_hint": 482,
+    "line_hints": [
+      482
+    ],
+    "expected_hit_count": 1,
+    "feature_id": "recognition",
+    "reason": "Project mapping still reads current mapping rows directly for the editor projection.",
+    "target_repository": "Project mapping read adapter",
+    "risk_level": "medium",
+    "planned_phase": "phase5_controller_slimming"
+  },
+  {
+    "file": "costflow/app/controllers/project_mapping.py",
+    "pattern": "self._costflow_db",
+    "line_hint": 59,
+    "line_hints": [
+      59,
+      266,
+      290,
+      393,
+      471,
+      480,
+      482,
+      999,
+      1006
+    ],
+    "expected_hit_count": 9,
+    "feature_id": "recognition",
+    "reason": "Project mapping controller still depends on the shared desktop database across legacy and read-model paths.",
+    "target_repository": "Project mapping repositories and read adapters",
+    "risk_level": "high",
+    "planned_phase": "phase5_controller_slimming"
+  },
+  {
     "file": "costflow/app/controllers/analysis.py",
     "pattern": "fetchall(",
-    "line_hint": 593,
+    "line_hint": 643,
     "line_hints": [
       593,
       1426,
@@ -150,7 +213,7 @@
   {
     "file": "costflow/app/controllers/download_controller.py",
     "pattern": "self._costflow_db",
-    "line_hint": 171,
+    "line_hint": 336,
     "line_hints": [
       171,
       447
@@ -165,7 +228,7 @@
   {
     "file": "costflow/app/controllers/editing.py",
     "pattern": "fetchall(",
-    "line_hint": 2053,
+    "line_hint": 2125,
     "line_hints": [
       2053,
       2081,
@@ -182,7 +245,7 @@
   {
     "file": "costflow/app/controllers/editing.py",
     "pattern": "fetchone(",
-    "line_hint": 1936,
+    "line_hint": 1991,
     "line_hints": [
       1936,
       1992,
@@ -199,7 +262,7 @@
   {
     "file": "costflow/app/controllers/editing.py",
     "pattern": "execute(",
-    "line_hint": 1056,
+    "line_hint": 1079,
     "line_hints": [
       1056,
       1512,
@@ -218,7 +281,7 @@
   {
     "file": "costflow/app/controllers/editing.py",
     "pattern": "self._costflow_db",
-    "line_hint": 897,
+    "line_hint": 921,
     "line_hints": [
       897,
       958,
@@ -300,7 +363,7 @@
       3844,
       3875
     ],
-    "expected_hit_count": 79,
+    "expected_hit_count": 72,
     "feature_id": "project_master",
     "reason": "Editing mixin remains the hottest write hotspot; this baseline blocks new DB reach-through until ports are in place.",
     "target_repository": "Use-case services and mutation adapters",
@@ -310,7 +373,7 @@
   {
     "file": "costflow/app/controllers/grid_controller.py",
     "pattern": "fetchall(",
-    "line_hint": 747,
+    "line_hint": 766,
     "line_hints": [
       747,
       1278,
@@ -327,7 +390,7 @@
   {
     "file": "costflow/app/controllers/grid_controller.py",
     "pattern": "fetchone(",
-    "line_hint": 2305,
+    "line_hint": 2623,
     "line_hints": [
       2305,
       2328
@@ -342,7 +405,7 @@
   {
     "file": "costflow/app/controllers/grid_controller.py",
     "pattern": "self._costflow_db",
-    "line_hint": 352,
+    "line_hint": 371,
     "line_hints": [
       352,
       1351,
@@ -388,7 +451,7 @@
       4661,
       4662
     ],
-    "expected_hit_count": 43,
+    "expected_hit_count": 39,
     "feature_id": "cost_summary",
     "reason": "Grid controller still coordinates view-specific reads, permissions and column state directly on the window DB handle.",
     "target_repository": "Read-model services and permission adapters",
@@ -398,14 +461,14 @@
   {
     "file": "costflow/app/controllers/grid_interaction.py",
     "pattern": "self._costflow_db",
-    "line_hint": 84,
+    "line_hint": 120,
     "line_hints": [
       84,
       103,
       346,
       356
     ],
-    "expected_hit_count": 4,
+    "expected_hit_count": 7,
     "feature_id": "download_export",
     "reason": "Right-click interaction layer still reaches SQLite for detail and action context.",
     "target_repository": "RightClickActionService and read adapters",
@@ -519,7 +582,7 @@
   {
     "file": "costflow/app/controllers/refresh.py",
     "pattern": "self._costflow_db",
-    "line_hint": 143,
+    "line_hint": 265,
     "line_hints": [
       143
     ],
@@ -555,7 +618,7 @@
       644,
       963
     ],
-    "expected_hit_count": 19,
+    "expected_hit_count": 20,
     "feature_id": "source_import",
     "reason": "Workbook lifecycle still owns DB bootstrap and sync worker setup directly.",
     "target_repository": "Bootstrap adapters and load services",
@@ -565,14 +628,14 @@
   {
     "file": "costflow/app/main_window.py",
     "pattern": "fetchall(",
-    "line_hint": 450,
+    "line_hint": 362,
     "line_hints": [
       450,
       472,
       3447,
       6035
     ],
-    "expected_hit_count": 4,
+    "expected_hit_count": 3,
     "feature_id": "sync_conflict_audit",
     "reason": "MainWindow still performs direct SQLite reads for sync status, exports and scoped helpers.",
     "target_repository": "Sync status use case and scoped read services",
@@ -582,7 +645,7 @@
   {
     "file": "costflow/app/main_window.py",
     "pattern": "self._costflow_db",
-    "line_hint": 182,
+    "line_hint": 199,
     "line_hints": [
       182,
       351,
@@ -653,7 +716,7 @@
       4595,
       4956
     ],
-    "expected_hit_count": 68,
+    "expected_hit_count": 38,
     "feature_id": "sync_conflict_audit",
     "reason": "MainWindow remains a shared runtime shell with too much direct DB orchestration; the new sync-status path starts reducing this count.",
     "target_repository": "Use-case services, scoped read services and repository adapters",
@@ -663,7 +726,7 @@
   {
     "file": "costflow/views/budget_workbook.py",
     "pattern": "fetchone(",
-    "line_hint": 134,
+    "line_hint": 152,
     "line_hints": [
       134
     ],
@@ -671,20 +734,6 @@
     "feature_id": "project_budget",
     "reason": "Budget workbook widget still reads a single profile row directly for display metadata.",
     "target_repository": "Budget read adapter",
-    "risk_level": "low",
-    "planned_phase": "phase5_controller_slimming"
-  },
-  {
-    "file": "costflow/views/cloud_login_dialog.py",
-    "pattern": "execute(",
-    "line_hint": 516,
-    "line_hints": [
-      516
-    ],
-    "expected_hit_count": 1,
-    "feature_id": "permissions_accounts",
-    "reason": "Login dialog still performs a local settings write inline.",
-    "target_repository": "Account settings adapter",
     "risk_level": "low",
     "planned_phase": "phase5_controller_slimming"
   },
@@ -705,7 +754,7 @@
   {
     "file": "costflow/views/presenter.py",
     "pattern": "fetchall(",
-    "line_hint": 154,
+    "line_hint": 160,
     "line_hints": [
       154,
       651

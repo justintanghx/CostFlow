@@ -520,18 +520,38 @@ def _widget_worker_receipt(view_key: str) -> dict[str, object]:
         )
     input_payload = {"view_key": view_key, "input": "exact-2.2.0"}
     input_hash = producers.canonical_hash(input_payload)
+    input_hashes = {"calculation_input": input_hash}
+    input_descriptors = {
+        "calculation_input": {
+            "schema_version": "costflow.canonical_oracle_input.v1",
+            "payload": input_payload,
+            "sha256": input_hash,
+        }
+    }
+    if view_key == "payment":
+        payment_override_receipt = {
+            "approval_id": "D221-023",
+            "classification": "APPROVED_2_2_2_OVERRIDE",
+            "aggregation_rule": "DECIMAL_SUM_THEN_ROUND_HALF_UP_2DP",
+            "detail_surfaces_equal": True,
+            "rejected_legacy_total": "5432120.54",
+            "approved_total": "5448687.17",
+            "input_hash": producers.canonical_hash({"incurred_total": "5432120.54"}),
+            "output_hash": producers.canonical_hash({"incurred_total": "5448687.17"}),
+        }
+        payment_override_hash = producers.canonical_hash(payment_override_receipt)
+        input_hashes["payment_d221_023_approved_override"] = payment_override_hash
+        input_descriptors["payment_d221_023_approved_override"] = {
+            "schema_version": "costflow.canonical_oracle_input.v1",
+            "payload": payment_override_receipt,
+            "sha256": payment_override_hash,
+        }
     module_path = legacy.ROOT / "costflow" / "views" / "presenter.py"
     return {
         "schema_version": "costflow.composite_widget_oracle_worker.v1",
         "payload": payload,
-        "input_hashes": {"calculation_input": input_hash},
-        "input_descriptors": {
-            "calculation_input": {
-                "schema_version": "costflow.canonical_oracle_input.v1",
-                "payload": input_payload,
-                "sha256": input_hash,
-            }
-        },
+        "input_hashes": input_hashes,
+        "input_descriptors": input_descriptors,
         "module_receipts": [
             {
                 "module": "costflow.views.presenter",
@@ -700,7 +720,7 @@ def test_payment_widget_payload_indexes_month_timeline_by_project(tmp_path, monk
     monkeypatch.setattr(
         legacy,
         "_legacy_cost_summary_values",
-        lambda *_args, **_kwargs: {"summary_incurred_cost": 60},
+        lambda *_args, **_kwargs: {"summary_incurred_cost": 5432120.54},
     )
     monkeypatch.setattr(
         legacy,

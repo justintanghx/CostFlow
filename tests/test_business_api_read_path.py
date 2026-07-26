@@ -48,10 +48,7 @@ def _denied_permission_snapshot(*_args, user_id, project_uids, **_kwargs):
         decisions=MappingProxyType(decisions),
         source="api_live",
         snapshot_versions=MappingProxyType(
-            {
-                project_uid: "permission_self:test"
-                for project_uid in ("", *project_uids)
-            }
+            {project_uid: "permission_self:test" for project_uid in ("", *project_uids)}
         ),
     )
 

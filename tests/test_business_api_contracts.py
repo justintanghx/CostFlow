@@ -597,10 +597,7 @@ def test_business_api_compute_job_run_once_fences_exact_target_ids() -> None:
         job_ids.append(created.json()["queued_jobs"][0]["job_id"])
 
     run = client.post(
-        (
-            "/jobs/run-once?max_jobs=1"
-            f"&job_ids={job_ids[0]}"
-        ),
+        (f"/jobs/run-once?max_jobs=1&job_ids={job_ids[0]}"),
         headers=_admin_headers(),
     )
     listed = client.get("/jobs?limit=10", headers=_admin_headers())
@@ -608,24 +605,16 @@ def test_business_api_compute_job_run_once_fences_exact_target_ids() -> None:
     assert run.status_code == 200
     assert run.json()["attempted"] == 1
     assert {row["job_id"] for row in run.json()["items"]} == {job_ids[0]}
-    statuses = {
-        row["job_id"]: row["status"] for row in listed.json()["items"]
-    }
+    statuses = {row["job_id"]: row["status"] for row in listed.json()["items"]}
     assert statuses[job_ids[0]] == "failed"
     assert statuses[job_ids[1]] == "queued"
 
     duplicate = client.post(
-        (
-            "/jobs/run-once?max_jobs=2"
-            f"&job_ids={job_ids[1]}&job_ids={job_ids[1]}"
-        ),
+        (f"/jobs/run-once?max_jobs=2&job_ids={job_ids[1]}&job_ids={job_ids[1]}"),
         headers=_admin_headers(),
     )
     assert duplicate.status_code == 400
-    assert (
-        duplicate.json()["code"]
-        == "compute_job_target_set_invalid"
-    )
+    assert duplicate.json()["code"] == "compute_job_target_set_invalid"
 
 
 def test_business_api_commit_mutation_requires_actor_session_id() -> None:

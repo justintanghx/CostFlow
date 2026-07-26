@@ -53,22 +53,14 @@ def _business_payload(*, status: str = "passed") -> dict:
         "expected_manifest": {
             "evidence_type": "costflow.business_restore_expected.v1",
             "sha256": MANIFEST_SHA256,
-            "business_table_count": EXPECTED_BUSINESS_TABLE_MANIFEST[
-                "business_table_count"
-            ],
-            "business_table_manifest_sha256": EXPECTED_BUSINESS_TABLE_MANIFEST[
-                "sha256"
-            ],
+            "business_table_count": EXPECTED_BUSINESS_TABLE_MANIFEST["business_table_count"],
+            "business_table_manifest_sha256": EXPECTED_BUSINESS_TABLE_MANIFEST["sha256"],
             "migration_last": "042",
         },
         "failure_codes": [] if passed else ["business_table_content_mismatch"],
         "summary": {
-            "business_table_count": EXPECTED_BUSINESS_TABLE_MANIFEST[
-                "business_table_count"
-            ],
-            "business_table_manifest_sha256": EXPECTED_BUSINESS_TABLE_MANIFEST[
-                "sha256"
-            ],
+            "business_table_count": EXPECTED_BUSINESS_TABLE_MANIFEST["business_table_count"],
+            "business_table_manifest_sha256": EXPECTED_BUSINESS_TABLE_MANIFEST["sha256"],
             "migration_last": "042",
             "all_table_data_match": passed,
             "costflow_roles_verified": passed,

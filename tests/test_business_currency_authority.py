@@ -126,9 +126,12 @@ def test_usd_authority_adds_no_schema_or_split_leaf_currency_column() -> None:
     )
     assert "base_currency" not in schema_sql
     assert "add column currency" not in schema_sql
-    assert "currency" not in Path("business_api/sql/027_flow_projection_leaf_rows.sql").read_text(
-        encoding="utf-8"
-    ).lower()
+    assert (
+        "currency"
+        not in Path("business_api/sql/027_flow_projection_leaf_rows.sql")
+        .read_text(encoding="utf-8")
+        .lower()
+    )
 
 
 def test_currency_mapping_normalizes_nested_raw_json_without_hiding_foreign_currency() -> None:

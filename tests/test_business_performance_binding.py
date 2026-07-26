@@ -72,9 +72,7 @@ def _business_inputs(tmp_path: Path) -> tuple[Path, Path, dict[str, str]]:
         "oracle_profile_hash": "c" * 64,
         "database_fingerprint": "d" * 64,
     }
-    producer_inputs = {
-        key: _descriptor(path) for key, path in files.items()
-    }
+    producer_inputs = {key: _descriptor(path) for key, path in files.items()}
     producer_inputs.update(
         {
             "recognition_root": {
@@ -157,9 +155,7 @@ def test_business_binding_rehashes_scenario_gate_and_every_producer_file(
         "legacy_oracle_db.shm",
     }
     assert all(Path(item["path"]).is_file() for item in producer_files.values())
-    assert result["business_evidence"]["producer_inputs"] == dict(
-        sorted(producer_files.items())
-    )
+    assert result["business_evidence"]["producer_inputs"] == dict(sorted(producer_files.items()))
 
 
 @pytest.mark.parametrize(

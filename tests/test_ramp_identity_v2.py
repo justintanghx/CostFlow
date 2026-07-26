@@ -264,9 +264,7 @@ def test_form_profiles_allow_extra_columns_but_fail_closed_on_wrong_form(tmp_pat
 def test_construction_form_accepts_matching_optional_transaction_link(tmp_path) -> None:
     link = "https://example.test/transactions/tx-1"
     headers = [
-        header
-        for header in OTHER_HEADERS
-        if header not in {"Cost Code ID", "Cost Code"}
+        header for header in OTHER_HEADERS if header not in {"Cost Code ID", "Cost Code"}
     ] + [
         "Sage Intacct Cost Code ID",
         "Sage Intacct Cost Code",
@@ -299,9 +297,7 @@ def test_construction_form_accepts_matching_optional_transaction_link(tmp_path) 
 def test_optional_transaction_link_is_validation_and_raw_audit_only(tmp_path) -> None:
     link = "https://example.test/transactions/tx-1"
     base_headers = [
-        header
-        for header in OTHER_HEADERS
-        if header not in {"Cost Code ID", "Cost Code"}
+        header for header in OTHER_HEADERS if header not in {"Cost Code ID", "Cost Code"}
     ] + [
         "Sage Intacct Cost Code ID",
         "Sage Intacct Cost Code",
@@ -442,10 +438,7 @@ def test_provisional_record_key_is_scoped_by_receipts_link_parent(tmp_path) -> N
     assert rows[0]["transaction_parent_hash"] != rows[1]["transaction_parent_hash"]
     assert [row["provisional_occurrence_ordinal"] for row in rows] == [1, 1]
     assert len({row["record_key"] for row in rows}) == 2
-    assert all(
-        str(row["transaction_parent_hash"]) in str(row["record_key"])
-        for row in rows
-    )
+    assert all(str(row["transaction_parent_hash"]) in str(row["record_key"]) for row in rows)
 
 
 def test_server_file_parser_binds_ramp_contract_to_parsed_state(tmp_path) -> None:

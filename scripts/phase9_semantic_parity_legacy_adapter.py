@@ -68,6 +68,7 @@ from costflow.constants import (  # noqa: E402
 from costflow.integrations.source_ingestion import (  # noqa: E402
     FLOW_TRANSACTION_COLUMNS,
 )
+from scripts.phase9_terminal_credentials import safe_subprocess_evidence  # noqa: E402
 
 SCHEMA_VERSION = "costflow.semantic_parity_legacy_actual.v2"
 SOURCE_COUNTS = dict(FLOW_PROJECTION_EXPECTED_PRODUCTION_SOURCE_COUNTS)
@@ -128,6 +129,34 @@ _INPUT_DESCRIPTOR_SCHEMA_VERSION = "costflow.canonical_oracle_input.v1"
 _CURRENT_CLOUD_APPROVAL_REFERENCE = (
     "user_plan:costflow_2_2_2_final_cloud_phase_0_9:2026-07-19"
 )
+
+
+class OracleWorkerExecutionError(ProducerInputError):
+    """Carry one bounded recognition/calculation child-process outcome."""
+
+    def __init__(
+        self,
+        code: str,
+        *,
+        failing_step: str,
+        returncode: int | None,
+        stdout: str | bytes | None,
+        stderr: str | bytes | None,
+    ) -> None:
+        super().__init__(code)
+        evidence = safe_subprocess_evidence(
+            f"legacy_{failing_step}_oracle_worker",
+            stage=f"{failing_step}_oracle_worker",
+            returncode=returncode,
+            stdout=stdout,
+            stderr=stderr,
+        )
+        self.child_outcome = {
+            "failing_step": failing_step,
+            "returncode": evidence["returncode"],
+            "stdout": evidence["stdout"],
+            "stderr": evidence["stderr"],
+        }
 _COST_REPORT_CURRENT_CLOUD_ACTIONS = {
     "capture_action": {
         "kind": "server_job",
@@ -5121,6 +5150,44 @@ def _validate_oracle_profile_hash(
     return expected
 
 
+def _run_oracle_worker(
+    argv: list[str],
+    *,
+    cwd: Path,
+    failing_step: str,
+) -> subprocess.CompletedProcess[str]:
+    """Run one oracle worker while preserving a bounded child outcome on failure."""
+
+    try:
+        completed = subprocess.run(
+            argv,
+            cwd=cwd,
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=7200,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise OracleWorkerExecutionError(
+            f"{failing_step}_oracle_execution_timeout",
+            failing_step=failing_step,
+            returncode=None,
+            stdout=exc.stdout,
+            stderr=exc.stderr,
+        ) from exc
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise OracleWorkerExecutionError(
+            f"{failing_step}_oracle_execution_failed",
+            failing_step=failing_step,
+            returncode=getattr(exc, "returncode", None),
+            stdout=getattr(exc, "stdout", None),
+            stderr=getattr(exc, "stderr", str(exc)),
+        ) from exc
+    return completed
+
+
 def _run_composite_oracle_workers(
     *,
     artifact_path: Path,
@@ -5142,7 +5209,7 @@ def _run_composite_oracle_workers(
             temp / "bound-calculation-oracle",
         )
         recognition_out = temp / "recognition.json"
-        recognition_completed = subprocess.run(
+        recognition_completed = _run_oracle_worker(
             [
                 sys.executable,
                 str(Path(__file__).resolve()),
@@ -5159,12 +5226,16 @@ def _run_composite_oracle_workers(
                 str(recognition_out),
             ],
             cwd=recognition_root,
-            check=False,
-            capture_output=True,
-            timeout=7200,
+            failing_step="recognition",
         )
         if recognition_completed.returncode != 0 or not recognition_out.is_file():
-            raise ProducerInputError("recognition_oracle_execution_failed")
+            raise OracleWorkerExecutionError(
+                "recognition_oracle_execution_failed",
+                failing_step="recognition",
+                returncode=recognition_completed.returncode,
+                stdout=recognition_completed.stdout,
+                stderr=recognition_completed.stderr,
+            )
         recognition_worker = _load_json(recognition_out)
         overlay = _freeze_recognition_output(recognition_worker["leaf_rows"])
         overlay_path = temp / "recognition-overlay.json"
@@ -5186,7 +5257,7 @@ def _run_composite_oracle_workers(
             encoding="utf-8",
         )
         calculation_out = temp / "calculation.json"
-        calculation_completed = subprocess.run(
+        calculation_completed = _run_oracle_worker(
             [
                 sys.executable,
                 str(Path(__file__).resolve()),
@@ -5209,12 +5280,16 @@ def _run_composite_oracle_workers(
                 str(calculation_out),
             ],
             cwd=calculation_root,
-            check=False,
-            capture_output=True,
-            timeout=7200,
+            failing_step="calculation",
         )
         if calculation_completed.returncode != 0 or not calculation_out.is_file():
-            raise ProducerInputError("calculation_oracle_execution_failed")
+            raise OracleWorkerExecutionError(
+                "calculation_oracle_execution_failed",
+                failing_step="calculation",
+                returncode=calculation_completed.returncode,
+                stdout=calculation_completed.stdout,
+                stderr=calculation_completed.stderr,
+            )
         calculation_worker = _load_json(calculation_out)
     return recognition_worker, calculation_worker
 
@@ -5589,6 +5664,19 @@ def main(argv: list[str] | None = None) -> int:
             json.dump(evidence, stream, ensure_ascii=False, separators=(",", ":"))
             stream.write("\n")
         return 0
+    except OracleWorkerExecutionError as exc:
+        print(
+            json.dumps(
+                {
+                    "ready": False,
+                    "error_code": str(exc),
+                    "child_outcome": exc.child_outcome,
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+            )
+        )
+        return 2
     except (OSError, ValueError, json.JSONDecodeError, subprocess.SubprocessError) as exc:
         print(json.dumps({"ready": False, "error_code": str(exc).split(":", 1)[0]}))
         return 2

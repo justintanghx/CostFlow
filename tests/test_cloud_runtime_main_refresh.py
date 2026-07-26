@@ -123,9 +123,7 @@ def test_scoped_workbench_entry_hides_stale_projection_without_local_authority(
     assert "fallback is disabled" in window.lbl_table_hint.text().casefold()
 
 
-def test_affected_preview_hides_stale_source_snapshot(
-    loaded_window, monkeypatch
-) -> None:
+def test_affected_preview_hides_stale_source_snapshot(loaded_window, monkeypatch) -> None:
     window = loaded_window
     _enable_cloud(window)
     attempts = _forbid_local_flow_authority(window, monkeypatch)

@@ -1465,9 +1465,7 @@ def _wait_until(qapp, predicate, timeout: float = 3.0) -> bool:
     return bool(predicate())
 
 
-def test_snapshot_refresh_hides_previous_revision_until_atomic_publish(
-    loaded_window, qapp
-) -> None:
+def test_snapshot_refresh_hides_previous_revision_until_atomic_publish(loaded_window, qapp) -> None:
     window = loaded_window
     scope = _Scope("acct", "org", "project", "flow")
     runtime = _BlockingSnapshotRuntime({"flow": _envelope(scope)})
@@ -1657,7 +1655,7 @@ def test_grid_cell_edit_entry_submits_cloud_mutation_and_never_writes_local_busi
     )
     assert _wait_until(
         qapp,
-        lambda: window._v2_ui_responsiveness_stats().sample_count >= 3,
+        lambda: window._v2_ui_responsiveness_stats().sample_count >= 20,
     )
     assert window._v2_ui_responsiveness_stats().within_budget is True
 
@@ -2154,14 +2152,16 @@ def test_cloud_cost_report_and_scoped_entries_never_reach_local_daos(
     assert _wait_until(qapp, lambda: len(runtime.mutations) == 1)
     assert _wait_until(
         qapp,
-        lambda: window._v2_cloud_snapshot is not None
-        and window.__dict__.get("_v2_cloud_loading_scope") is None,
+        lambda: (
+            window._v2_cloud_snapshot is not None
+            and window.__dict__.get("_v2_cloud_loading_scope") is None
+        ),
     )
     from costflow.services.scoped_views import Scope
 
-    assert window._v2_scoped_project_ids_from_verified_catalog(
-        Scope("project_id", "project")
-    ) == ("project",), {
+    assert window._v2_scoped_project_ids_from_verified_catalog(Scope("project_id", "project")) == (
+        "project",
+    ), {
         "account": window.__dict__.get("_v2_cloud_account_id"),
         "org": window.__dict__.get("_v2_cloud_org_id"),
         "project": window.__dict__.get("_v2_cloud_project_id"),
@@ -2212,9 +2212,7 @@ def test_failed_cloud_view_entry_clears_prior_rows_and_disables_editing(
     assert window._v2_dyn_grid.grid_model().rows() == []
     assert window._v2_cloud_snapshot is None
     assert window._v2_cloud_publication_error
-    window._v2_submit_authoritative_cell_edit(
-        "flow-1", "project_name", "Old", "New"
-    )
+    window._v2_submit_authoritative_cell_edit("flow-1", "project_name", "Old", "New")
     qapp.processEvents()
     assert runtime.mutations == []
     assert "edit rejected" in window.lbl_table_hint.text()
@@ -2224,9 +2222,7 @@ def test_failed_cloud_view_entry_clears_prior_rows_and_disables_editing(
     )
 
 
-def test_failed_cross_view_load_clears_old_rows_and_rejects_create(
-    loaded_window, qapp
-) -> None:
+def test_failed_cross_view_load_clears_old_rows_and_rejects_create(loaded_window, qapp) -> None:
     window = loaded_window
     flow_scope = _Scope("acct", "org", "project", "flow")
     runtime = _Runtime({"flow": _editable_flow_envelope(flow_scope)})
@@ -2873,9 +2869,7 @@ def test_invalid_composite_revision_clears_every_prior_widget_and_action_member(
         assert not widget._all_snapshots
         assert widget.current_report_html() == ""
         assert not window._v2_cloud_cost_report_actions
-    assert "unexpected_client_guess" not in repr(
-        getattr(window, "_v2_cloud_snapshot", None)
-    )
+    assert "unexpected_client_guess" not in repr(getattr(window, "_v2_cloud_snapshot", None))
 
 
 def test_authoritative_user_entry_repaints_published_rows_after_event_loop_turn(
@@ -3175,9 +3169,7 @@ def test_scoped_bundle_worker_publishes_only_one_complete_verified_set(qapp) -> 
         ViewMode.FEE_CATEGORY,
     )
     scopes = tuple(_Scope("acct", "org", "project", mode.value) for mode in modes)
-    runtime = _Runtime(
-        {scope.view_key: _envelope(scope) for scope in scopes}
-    )
+    runtime = _Runtime({scope.view_key: _envelope(scope) for scope in scopes})
     runtime.ensure_session_ready = lambda: SimpleNamespace(
         active=True,
         user_id="acct",
@@ -3206,14 +3198,10 @@ def test_scoped_bundle_worker_publishes_only_one_complete_verified_set(qapp) -> 
     assert tuple(snapshot.scope.view_key for snapshot in result["snapshots"]) == tuple(
         mode.value for mode in modes
     )
-    assert tuple(scope.view_key for scope in runtime.scopes) == tuple(
-        mode.value for mode in modes
-    )
+    assert tuple(scope.view_key for scope in runtime.scopes) == tuple(mode.value for mode in modes)
 
 
-def test_listener_gap_revalidates_once_without_infinite_resubscribe(
-    loaded_window, qapp
-) -> None:
+def test_listener_gap_revalidates_once_without_infinite_resubscribe(loaded_window, qapp) -> None:
     window = loaded_window
     scope = _Scope("acct", "org", "project", "flow")
     runtime = _FailingOnceStreamingRuntime({"flow": _envelope(scope)})

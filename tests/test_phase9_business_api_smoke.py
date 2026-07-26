@@ -354,9 +354,7 @@ def test_write_release_report_binds_complete_business_identity(tmp_path: Path) -
     assert payload["evidence_type"] == "production_smoke"
     assert payload["ready"] is True
     assert payload["artifacts"][0]["label"] == "production_smoke_machine_result"
-    machine = json.loads(
-        Path(payload["artifacts"][0]["path"]).read_text(encoding="utf-8")
-    )
+    machine = json.loads(Path(payload["artifacts"][0]["path"]).read_text(encoding="utf-8"))
     assert machine["formal_validation"]["passed"] is True
 
 
@@ -380,9 +378,7 @@ def test_write_release_report_marks_skipped_formal_check_red(tmp_path: Path) -> 
     scenario.write_text(json.dumps({"release_identity": binding}), encoding="utf-8")
     report = _formal_report()
     checks = list(report.checks)
-    index = next(
-        index for index, check in enumerate(checks) if check.name == "write:diagnostics"
-    )
+    index = next(index for index, check in enumerate(checks) if check.name == "write:diagnostics")
     checks[index] = mod.SmokeCheck(
         name="write:diagnostics",
         status="skip",

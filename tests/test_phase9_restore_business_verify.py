@@ -290,9 +290,7 @@ def test_exact_application_restore_contract_passes_without_rendering_sensitive_f
     assert evidence["permissions"]["verified"] is True
     assert evidence["summary"] == {
         "business_table_count": TABLE_COUNT,
-        "business_table_manifest_sha256": mod.EXPECTED_BUSINESS_TABLE_MANIFEST[
-            "sha256"
-        ],
+        "business_table_manifest_sha256": mod.EXPECTED_BUSINESS_TABLE_MANIFEST["sha256"],
         "migration_last": "042",
         "all_table_data_match": True,
         "costflow_roles_verified": True,
@@ -562,9 +560,7 @@ def test_manifest_with_drifted_migration_table_hash_fails_before_connecting(
 
     result = mod.main(
         environ=_environ(manifest),
-        connector=lambda _dsn: (_ for _ in ()).throw(
-            AssertionError("must not connect")
-        ),
+        connector=lambda _dsn: (_ for _ in ()).throw(AssertionError("must not connect")),
         stdout=output,
     )
 

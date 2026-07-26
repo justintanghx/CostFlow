@@ -106,7 +106,9 @@ def test_external_cost_import_bridge_stays_retired():
     ]
     allowed = {
         pathlib.Path("costflow/db.py"),
+        pathlib.Path("scripts/phase9_capture_business_restore_expected.py"),
         pathlib.Path("scripts/phase9_release_sanity_gate.py"),
+        pathlib.Path("scripts/phase9_restore_business_verify.py"),
     }
     forbidden = ("external_costs", "scope.dynamic_cost", "external_cost_snapshots")
     offenders: list[str] = []

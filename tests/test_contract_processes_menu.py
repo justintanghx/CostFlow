@@ -59,7 +59,9 @@ def test_ledger_menu_passes_contract_label():
     fake = SimpleNamespace(
         _costflow_cost_codes=None,  # 跳过「显示科目详细解释」分支
         _v2_dyn_grid=None,
+        _v2_cloud_authority_active=lambda: False,
         _v2_record_id_for_grid_row=lambda grid, row_id: -1,  # 台账行无 record
+        _v2_source_data_context_actions=lambda grid, row_id: [],
         _v2_show_contract_processes=lambda cid, label="": calls.append((cid, label)),
     )
     cid = "CT99"

@@ -426,8 +426,7 @@ def test_drains_custom_cell_value_multi_key(tmp_path):
 
 
 def test_enqueue_helper_guards_on_configured(tmp_path):
-    """_v2_enqueue_sync only queues when the cloud is configured (single-machine/tests
-    never accumulate a queue, per risk R12)."""
+    """The retired local enqueue helper is a no-op in every cloud configuration."""
     from costflow.app.main_window import MainWindow
 
     db = open_db(str(tmp_path / "t.db"))
@@ -445,11 +444,10 @@ def test_enqueue_helper_guards_on_configured(tmp_path):
     w._v2_enqueue_sync("project_master", "S1", {"org_id": "local", "project_id": "S1"})
     assert q.pending() == []
 
-    # Configured → queued.
+    # Configured is also a no-op: Business API mutations own cloud writes.
     w._costflow_cloud = type("C", (), {"is_configured": True})()
     w._v2_enqueue_sync("project_master", "S1", {"org_id": "local", "project_id": "S1"})
-    pend = q.pending()
-    assert len(pend) == 1 and pend[0]["entity_type"] == "project_master"
+    assert q.pending() == []
     db.close()
 
 
@@ -473,24 +471,20 @@ def _bind_contract_helper(db, configured=True):
 
 
 def test_enqueue_contract_sync_fans_out_to_lines(tmp_path):
-    """一条合同改动 → 入队合同头 + 它名下全部明细行(含已软删的, 为推 tombstone)。"""
+    """The retired contract fan-out helper leaves the legacy queue empty."""
     from costflow.db import ContractLedgerDAO
 
     db = open_db(str(tmp_path / "t.db"))
     dao = ContractLedgerDAO(db)
     cid = dao.upsert_contract("local", contract_name="基础工程")
-    l1 = dao.upsert_line("local", cid, scope_cost_code="03-00", split_amount=100.0, project_id="P1")
+    dao.upsert_line("local", cid, scope_cost_code="03-00", split_amount=100.0, project_id="P1")
     l2 = dao.upsert_line("local", cid, scope_cost_code="04-00", split_amount=200.0, project_id="P1")
     dao.soft_delete_line("local", l2)  # 软删的明细也要进队列(别机才知道删)
 
     w = _bind_contract_helper(db)
     w._v2_enqueue_contract_sync(cid)
 
-    pend = SyncQueueDAO(db).pending()
-    keys = {(p["entity_type"], p["entity_key"]) for p in pend}
-    assert ("contract_ledger", cid) in keys
-    assert ("contract_ledger_line", l1) in keys
-    assert ("contract_ledger_line", l2) in keys  # 软删行也入队
+    assert SyncQueueDAO(db).pending() == []
     db.close()
 
 
@@ -524,7 +518,7 @@ def _bind_full_helper(db, configured=True):
 
 
 def test_enqueue_master_table_full_includes_deleted(tmp_path):
-    """批量导入收尾: 整表入队应含已软删行(覆盖导入的 tombstone 也要同步给别机)。"""
+    """The retired full-table enqueue helper leaves the legacy queue empty."""
     db = open_db(str(tmp_path / "t.db"))
     db.execute(
         "INSERT INTO cloud_project_master(org_id, project_id, project_name, created_at, "
@@ -536,9 +530,7 @@ def test_enqueue_master_table_full_includes_deleted(tmp_path):
     )
     w = _bind_full_helper(db)
     w._v2_enqueue_master_table_full("project_master", "cloud_project_master", "project_id")
-    keys = {(p["entity_type"], p["entity_key"]) for p in SyncQueueDAO(db).pending()}
-    assert ("project_master", "S1") in keys
-    assert ("project_master", "S2") in keys  # 已软删行也入队
+    assert SyncQueueDAO(db).pending() == []
     db.close()
 
 
@@ -954,6 +946,8 @@ def test_lane_a_cell_state_watermark_is_max_remote_ts_not_wallclock(tmp_path):
     client = CloudClient(db)
     client._user_id = "u1"  # is_logged_in
     client._configured = True
+    client._session_ready = True
+    client._business_access_token = "test-token"
 
     class _Resp:
         def __init__(self, data):

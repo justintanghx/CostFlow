@@ -66,9 +66,7 @@ def test_source_import_worker_requires_second_confirmation_for_resolved_ramp(
 
     resolution = {
         "ambiguity_id": "a" * 64,
-        "pairs": [
-            {"existing_record_key": "old", "incoming_index": 0}
-        ],
+        "pairs": [{"existing_record_key": "old", "incoming_index": 0}],
         "as_new_incoming_indexes": [],
         "retire_existing_record_keys": [],
     }
@@ -86,9 +84,7 @@ def test_source_import_worker_requires_second_confirmation_for_resolved_ramp(
                 "report": {
                     "identity_reconciliation": {
                         "confirm_allowed": False,
-                        "ambiguous_matches": [
-                            {"ambiguity_id": "a" * 64}
-                        ],
+                        "ambiguous_matches": [{"ambiguity_id": "a" * 64}],
                     }
                 },
             }
@@ -153,13 +149,9 @@ def test_source_import_worker_requires_second_confirmation_for_resolved_ramp(
                 ]
             )
         else:
-            reconciliation = preview["report"][
-                "identity_reconciliation"
-            ]
+            reconciliation = preview["report"]["identity_reconciliation"]
             assert reconciliation["confirm_allowed"] is True
-            assert reconciliation["manual_overlay_impacts"][0][
-                "manual_rebase_plan"
-            ]["ratio"] == "2"
+            assert reconciliation["manual_overlay_impacts"][0]["manual_rebase_plan"]["ratio"] == "2"
             worker.confirm_preview()
 
     worker.preview_ready.connect(on_preview)
@@ -266,9 +258,7 @@ def test_source_import_worker_close_cancel_unblocks_inflight_preview(
     assert failures == []
     assert ("request_cancel", main_thread) in lifecycle.calls
     cancel_thread = next(
-        thread_id
-        for name, thread_id in lifecycle.calls
-        if name == "cancel_preview"
+        thread_id for name, thread_id in lifecycle.calls if name == "cancel_preview"
     )
     assert cancel_thread != main_thread
 
@@ -496,9 +486,7 @@ def _install_adapter(window, monkeypatch, adapter: _Adapter) -> None:
     )
 
 
-def test_ramp_form_uses_one_dropdown_and_returns_fixed_form_key(
-    loaded_window, monkeypatch
-) -> None:
+def test_ramp_form_uses_one_dropdown_and_returns_fixed_form_key(loaded_window, monkeypatch) -> None:
     from PyQt6.QtWidgets import QInputDialog
 
     captured = {}
@@ -546,9 +534,7 @@ def test_ambiguous_ramp_preview_is_cancelled_without_confirm_prompt(
         QMessageBox,
         "warning",
         staticmethod(
-            lambda _parent, title, text, *_args, **_kwargs: warnings.append(
-                (title, text)
-            )
+            lambda _parent, title, text, *_args, **_kwargs: warnings.append((title, text))
         ),
     )
     monkeypatch.setattr(
@@ -584,9 +570,7 @@ def test_ambiguous_ramp_preview_is_cancelled_without_confirm_prompt(
     assert "Manual-overlay impacts: 1" in warnings[0][1]
 
 
-def test_ramp_ambiguity_dialog_supports_pair_and_treat_as_new(
-    loaded_window, monkeypatch
-) -> None:
+def test_ramp_ambiguity_dialog_supports_pair_and_treat_as_new(loaded_window, monkeypatch) -> None:
     from PyQt6.QtWidgets import QInputDialog, QMessageBox
 
     choices = iter(
@@ -603,9 +587,7 @@ def test_ramp_ambiguity_dialog_supports_pair_and_treat_as_new(
     monkeypatch.setattr(
         QMessageBox,
         "question",
-        staticmethod(
-            lambda *_args, **_kwargs: QMessageBox.StandardButton.Yes
-        ),
+        staticmethod(lambda *_args, **_kwargs: QMessageBox.StandardButton.Yes),
     )
 
     resolutions = loaded_window._choose_ramp_ambiguity_resolutions(
@@ -653,9 +635,7 @@ def test_ramp_ambiguity_dialog_hides_forbidden_pair_and_shows_summaries(
     monkeypatch.setattr(
         QMessageBox,
         "question",
-        staticmethod(
-            lambda *_args, **_kwargs: QMessageBox.StandardButton.Yes
-        ),
+        staticmethod(lambda *_args, **_kwargs: QMessageBox.StandardButton.Yes),
     )
 
     resolutions = loaded_window._choose_ramp_ambiguity_resolutions(
@@ -670,9 +650,7 @@ def test_ramp_ambiguity_dialog_hides_forbidden_pair_and_shows_summaries(
                         {
                             "existing_record_key": "old-manual",
                             "incoming_index": 4,
-                            "reason": (
-                                "manual_amount_tree_non_amount_change"
-                            ),
+                            "reason": ("manual_amount_tree_non_amount_change"),
                         }
                     ],
                     "existing_summaries": [
@@ -1009,9 +987,7 @@ def test_manual_source_button_runs_preview_confirm_off_ui_thread_then_refreshes(
 
     assert window._import_source_artifact_manual(SOURCE_RAMP) is False
 
-    assert ramp_adapter.calls == [
-        (SOURCE_RAMP, str(path), "snapshot", "other_ramp")
-    ]
+    assert ramp_adapter.calls == [(SOURCE_RAMP, str(path), "snapshot", "other_ramp")]
     assert [name for name, _thread in lifecycle.calls] == ["preview", "cancel"]
     assert all(thread_id != ui_thread for _name, thread_id in lifecycle.calls)
     assert window._manual_import_done is False
@@ -1161,19 +1137,13 @@ def test_flow_source_lifecycle_does_not_invalidate_for_resolution_preview() -> N
 
     class Worker:
         def confirm(self, *, ramp_resolutions=None):
-            events.append(
-                "resolve" if ramp_resolutions else "confirm"
-            )
+            events.append("resolve" if ramp_resolutions else "confirm")
             if ramp_resolutions:
                 return {
                     "run_id": "run-1",
                     "preview_token": "token-2",
                     "status": "awaiting_confirmation",
-                    "report": {
-                        "identity_reconciliation": {
-                            "confirm_allowed": True
-                        }
-                    },
+                    "report": {"identity_reconciliation": {"confirm_allowed": True}},
                 }
             return {"status": "succeeded", "revision": 8}
 
@@ -1188,9 +1158,7 @@ def test_flow_source_lifecycle_does_not_invalidate_for_resolution_preview() -> N
         "retire_existing_record_keys": [],
     }
 
-    assert lifecycle.confirm(ramp_resolutions=[resolution])["status"] == (
-        "awaiting_confirmation"
-    )
+    assert lifecycle.confirm(ramp_resolutions=[resolution])["status"] == ("awaiting_confirmation")
     assert events == ["resolve"]
     assert lifecycle.confirm() == {"status": "succeeded", "revision": 8}
     assert events == ["resolve", "confirm", "invalidate"]

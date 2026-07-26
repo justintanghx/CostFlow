@@ -58,9 +58,7 @@ def test_server_source_identity_matches_existing_desktop_contract() -> None:
         "speed_lark:request:REQ-123",
         "付款：测试",
     ):
-        assert record_id_for_key(record_key) == desktop_record_id_for_key(
-            record_key
-        )
+        assert record_id_for_key(record_key) == desktop_record_id_for_key(record_key)
 
 
 def test_ramp_server_modules_use_business_api_source_identity_seam() -> None:
@@ -80,9 +78,7 @@ def test_ramp_server_modules_use_business_api_source_identity_seam() -> None:
     for path in paths:
         tree = ast.parse(Path(path).read_text(encoding="utf-8"))
         imported = {
-            str(node.module or "")
-            for node in ast.walk(tree)
-            if isinstance(node, ast.ImportFrom)
+            str(node.module or "") for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
         }
         assert imported.isdisjoint(forbidden), path
 

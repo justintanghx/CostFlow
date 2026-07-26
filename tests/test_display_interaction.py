@@ -113,8 +113,7 @@ def test_closeevent_waits_for_blocked_cloud_worker_before_destroying_window(
     retry_callbacks = [
         callback
         for callback in callbacks
-        if getattr(callback, "__name__", "")
-        == "_v2_retry_close_after_workers_stop"
+        if getattr(callback, "__name__", "") == "_v2_retry_close_after_workers_stop"
     ]
     assert len(retry_callbacks) == 1
     assert close_calls == []

@@ -455,9 +455,10 @@ def test_scenario_binds_managed_loopback_runtime_contract(
 
     scenario = load_scenario(path)
 
-    assert scenario.runtime_contract_path == Path(
-        raw["runtime"]["managed_runtime_contract"]["path"]
-    ).resolve()
+    assert (
+        scenario.runtime_contract_path
+        == Path(raw["runtime"]["managed_runtime_contract"]["path"]).resolve()
+    )
     contract_path = scenario.runtime_contract_path
     payload = json.loads(contract_path.read_text(encoding="utf-8"))
     payload["release_identity"]["commit"] = "f" * 40
@@ -1049,9 +1050,7 @@ def test_real_ui_driver_missing_output_preserves_exit_streams_and_context(
         driver.import_file({"import_type": "source_payment_lark"})
 
     assert caught.value.child_outcome["returncode"] == 3221226505
-    assert caught.value.child_outcome["stderr"]["sanitized_text"] == (
-        "native failure sentinel"
-    )
+    assert caught.value.child_outcome["stderr"]["sanitized_text"] == ("native failure sentinel")
     assert caught.value.diagnostic["item"] == "import:source_payment_lark"
     assert caught.value.diagnostic["actual"]["output_receipt"] is False
     assert caught.value.first_failure_code_location.endswith("[missing_output]")
@@ -1226,10 +1225,7 @@ def test_views_collect_early_middle_late_failures_without_first_exit(
         "LookupError",
         "ValueError",
     ]
-    assert all(
-        row["sanitized_error_message"].endswith("sentinel message")
-        for row in failures
-    )
+    assert all(row["sanitized_error_message"].endswith("sentinel message") for row in failures)
 
 
 def test_real_postgres_verifies_business_import_by_audit_identity(monkeypatch) -> None:
@@ -1729,9 +1725,7 @@ def test_view_matrix_rejects_api_revision_not_bound_to_postgres(
     assert len(rows) == len(CLOUD_VIEW_PATHS)
     assert all(row["passed"] is False for row in rows)
     assert all(
-        row["error"]["sanitized_error_message"].startswith(
-            "view_revision_hash_missing"
-        )
+        row["error"]["sanitized_error_message"].startswith("view_revision_hash_missing")
         for row in rows
     )
 
@@ -2035,8 +2029,7 @@ def test_import_loop_visits_all_eleven_and_collects_early_middle_late_failures(
         authority,
         "_view_receipts",
         lambda *_args: [
-            {"view_key": view_key, "passed": True}
-            for view_key in sorted(CLOUD_VIEW_PATHS)
+            {"view_key": view_key, "passed": True} for view_key in sorted(CLOUD_VIEW_PATHS)
         ],
     )
 
@@ -2051,9 +2044,7 @@ def test_import_loop_visits_all_eleven_and_collects_early_middle_late_failures(
     matrix = result["sections"]["imports"]["matrix"]
     failed = [row for row in matrix if row["passed"] is False]
     import_errors = [
-        row
-        for row in result["failure_details"]
-        if str(row.get("id") or "").startswith("import:")
+        row for row in result["failure_details"] if str(row.get("id") or "").startswith("import:")
     ]
     assert len(expected) == 11
     assert visited == expected
@@ -2066,6 +2057,9 @@ def test_import_loop_visits_all_eleven_and_collects_early_middle_late_failures(
         "RuntimeError",
         "LookupError",
         "ValueError",
+        "TerminalExecutionError",
+        "TerminalExecutionError",
+        "TerminalExecutionError",
     ]
     assert result["coverage"]["collect_all"] is True
     assert result["coverage"]["missing_ids"] == []
@@ -2074,8 +2068,11 @@ def test_import_loop_visits_all_eleven_and_collects_early_middle_late_failures(
         f"import:{identity}" for identity in failure_types
     ]
     assert all(
-        row["sanitized_error_message"].endswith("runtime sentinel")
-        for row in import_errors
+        row["sanitized_error_message"].endswith("runtime sentinel") for row in import_errors[:3]
+    )
+    assert all(
+        row["sanitized_error_message"] and "secret" not in row["sanitized_error_message"].casefold()
+        for row in import_errors[3:]
     )
     assert result["ready"] is False
 

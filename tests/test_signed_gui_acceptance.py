@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 from pathlib import Path
 
 import pytest
@@ -62,10 +63,7 @@ def _operation(
 
 def _action_manifest_inputs() -> tuple[dict, list[dict[str, str]]]:
     operations: list[dict[str, object]] = [
-        *(
-            _operation(f"view:{view}:enter")
-            for view in sorted(signed_gui.REQUIRED_VIEWS)
-        ),
+        *(_operation(f"view:{view}:enter") for view in sorted(signed_gui.REQUIRED_VIEWS)),
         *(
             _operation(f"view:flow:{operation}")
             for operation in ("search", "filter", "sort", "refresh", "export")
@@ -140,24 +138,16 @@ def test_action_manifest_is_derived_from_green_semantic_operation_ids() -> None:
     assert {row["category"] for row in result["actions"]} == set(
         signed_gui.INNER_REQUIRED_CATEGORIES
     )
-    assert {
-        row["operation_id"]
-        for row in result["actions"]
-        if row["category"] == "views_14"
-    } == {f"view:{view}:enter" for view in signed_gui.REQUIRED_VIEWS}
-    assert {
-        row["operation_id"]
-        for row in result["actions"]
-        if row["category"] == "imports_11_export"
-        and row["operation_id"].startswith("import:")
-    } == {
-        f"import:{import_type}:roundtrip"
-        for import_type in signed_gui.REQUIRED_IMPORTS
+    assert {row["operation_id"] for row in result["actions"] if row["category"] == "views_14"} == {
+        f"view:{view}:enter" for view in signed_gui.REQUIRED_VIEWS
     }
     assert {
-        row["variant"]
+        row["operation_id"]
         for row in result["actions"]
-        if row["category"] == "ramp_forms_2_preview"
+        if row["category"] == "imports_11_export" and row["operation_id"].startswith("import:")
+    } == {f"import:{import_type}:roundtrip" for import_type in signed_gui.REQUIRED_IMPORTS}
+    assert {
+        row["variant"] for row in result["actions"] if row["category"] == "ramp_forms_2_preview"
     } == set(signed_gui.RAMP_FORMS)
 
 
@@ -166,8 +156,7 @@ def test_action_manifest_fails_closed_when_semantic_action_id_is_missing() -> No
     operation_manifest["operations"] = [
         row
         for row in operation_manifest["operations"]
-        if row.get("static_attributes", {}).get("action_id")
-        != "source_row.open_link"
+        if row.get("static_attributes", {}).get("action_id") != "source_row.open_link"
     ]
 
     with pytest.raises(
@@ -184,7 +173,10 @@ def _build_plan(tmp_path: Path) -> tuple[Path, str, str, dict]:
     import_fixture_rows: list[dict[str, object]] = []
     staged_import_rows: list[dict[str, object]] = []
     identities = [
-        *((import_type, "") for import_type in sorted(signed_gui.REQUIRED_IMPORTS - {"source_ramp"})),
+        *(
+            (import_type, "")
+            for import_type in sorted(signed_gui.REQUIRED_IMPORTS - {"source_ramp"})
+        ),
         *(("source_ramp", form_key) for form_key in sorted(signed_gui.RAMP_FORMS)),
     ]
     for import_type, form_key in identities:
@@ -212,10 +204,7 @@ def _build_plan(tmp_path: Path) -> tuple[Path, str, str, dict]:
         },
     )
     operations: list[dict[str, object]] = [
-        *(
-            _operation(f"view:{view}:enter")
-            for view in sorted(signed_gui.REQUIRED_VIEWS)
-        ),
+        *(_operation(f"view:{view}:enter") for view in sorted(signed_gui.REQUIRED_VIEWS)),
         _operation("view:flow:search"),
         _operation("view:project_info:edit"),
         _operation("view:flow:refresh"),
@@ -476,9 +465,7 @@ def test_load_plan_reopens_every_input_and_accepts_exact_matrix(tmp_path: Path) 
 
 def test_load_plan_rejects_production_or_non_loopback_endpoint(tmp_path: Path) -> None:
     path, _sha256_value, challenge, payload = _build_plan(tmp_path)
-    payload["candidate_endpoint"]["business_api_url"] = (
-        "https://api.costflowx.com/business-api"
-    )
+    payload["candidate_endpoint"]["business_api_url"] = "https://api.costflowx.com/business-api"
     _write_json(path, payload)
 
     with pytest.raises(
@@ -707,9 +694,7 @@ def test_perform_qt_action_drives_ramp_form_file_and_preview_cancel(
     assert receipt["result"] == "PASS"
     assert receipt["preview_cancelled"] is True
     assert receipt["fixture"]["form_key"] == "other_ramp"
-    assert {
-        row["operation"] for row in receipt["modal_sequence"]
-    } >= {
+    assert {row["operation"] for row in receipt["modal_sequence"]} >= {
         "click_source_import:ramp",
         "select_form:other_ramp",
         "select_bound_fixture",
@@ -717,6 +702,116 @@ def test_perform_qt_action_drives_ramp_form_file_and_preview_cancel(
         "acknowledge_cancelled",
         "close_after_cancel",
     }
+    assert not any(
+        thread.name == "costflow-signed-gui-modal-watchdog" and thread.is_alive()
+        for thread in threading.enumerate()
+    )
+    window.close()
+
+
+def test_perform_qt_action_bounds_stalled_import_modal_driver(
+    qapp,
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    monkeypatch.undo()
+    from PyQt6 import QtCore
+    from PyQt6.QtGui import QAction
+    from PyQt6.QtWidgets import QDialog, QMainWindow, QPushButton, QVBoxLayout
+
+    class _DisconnectedSignal:
+        def connect(self, _callback) -> None:
+            return None
+
+    class _StarvedTimer:
+        def __init__(self, _parent=None) -> None:
+            self.timeout = _DisconnectedSignal()
+
+        @staticmethod
+        def singleShot(_milliseconds: int, _callback) -> None:  # noqa: N802
+            return None
+
+        def setSingleShot(self, _single_shot: bool) -> None:  # noqa: N802
+            return None
+
+        def start(self, _milliseconds: int) -> None:
+            return None
+
+        def stop(self) -> None:
+            return None
+
+    monkeypatch.setattr(QtCore, "QTimer", _StarvedTimer)
+    monkeypatch.setattr(
+        signed_gui,
+        "_IMPORT_MODAL_TIMEOUT_SECONDS",
+        0.05,
+        raising=False,
+    )
+    fixture = tmp_path / "ramp.csv"
+    fixture.write_text("Receipts Link,Amount\nhttps://example.test/r,1\n", encoding="utf-8")
+    window = QMainWindow()
+    opened_dialogs: list[QDialog] = []
+
+    class StartupDialog(QDialog):
+        def __init__(self) -> None:
+            super().__init__(window)
+            layout = QVBoxLayout(self)
+            source_button = QPushButton("Ramp", self)
+            source_button.setProperty("costflow_action_id", "source_import.ramp")
+            layout.addWidget(source_button)
+
+    entry = QAction("Import source", window)
+    entry.setProperty("costflow_action_id", "manual_import.source_file")
+
+    def open_stalled_dialog() -> None:
+        dialog = StartupDialog()
+        opened_dialogs.append(dialog)
+        dialog.exec()
+
+    entry.triggered.connect(open_stalled_dialog)
+    window.addAction(entry)
+    window.show()
+    qapp.processEvents()
+    action = {
+        "receipt_id": "ramp-stalled",
+        "category": "ramp_forms_2_preview",
+        "operation_id": "import:source_ramp:roundtrip",
+        "semantic_control_id": "import:source_ramp:roundtrip",
+        "variant": "other_ramp",
+        "target": {
+            "kind": "import_operation",
+            "import_type": "source_ramp",
+            "form_key": "other_ramp",
+            "entry_kind": "source_dialog",
+            "action_id": "manual_import.source_file",
+            "source_key": "ramp",
+        },
+        "interaction": {"kind": "import_preview_cancel"},
+    }
+
+    with pytest.raises(
+        signed_gui.SignedGuiAcceptanceError,
+        match="modal_driver_deadline_exceeded",
+    ) as exc_info:
+        signed_gui._perform_qt_action(
+            window,
+            action,
+            import_fixture={
+                "import_type": "source_ramp",
+                "form_key": "other_ramp",
+                "path": str(fixture),
+                "size": fixture.stat().st_size,
+                "sha256": _sha256(fixture),
+            },
+        )
+
+    assert "watchdog_expired" in str(exc_info.value)
+    assert opened_dialogs
+    assert not opened_dialogs[0].isVisible()
+    assert not any(
+        thread.name == "costflow-signed-gui-modal-watchdog" and thread.is_alive()
+        for thread in threading.enumerate()
+    )
     window.close()
 
 
@@ -750,9 +845,7 @@ def test_credential_receipt_contains_reference_not_value(monkeypatch) -> None:
         "kind": "env",
         "name": "COSTFLOW_SIGNED_GUI_PASSWORD",
     }
-    assert "highly-sensitive" not in json.dumps(
-        signed_gui._credential_receipt(reference)
-    )
+    assert "highly-sensitive" not in json.dumps(signed_gui._credential_receipt(reference))
 
 
 def test_bootstrap_dispatches_only_explicit_signed_gui_mode(monkeypatch) -> None:

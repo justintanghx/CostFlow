@@ -357,9 +357,7 @@ def test_v1_verified_cache_is_never_displayed_and_forces_online_v2_revalidation(
     )
     cache.put(key, _legacy_v1_aggregate(), etag='"v1-etag"')
     page = _envelope(rows=[_row("scope:v2")], has_more=False)
-    client = _PagedClient(
-        [ConditionalReadResult(page, 200, _etag(page), False)]
-    )
+    client = _PagedClient([ConditionalReadResult(page, 200, _etag(page), False)])
     monkeypatch.setattr(
         read_models,
         "build_business_api_client_from_cloud",
@@ -504,9 +502,7 @@ def test_verified_v2_rows_sort_locally_without_another_api_read() -> None:
     assert [row.cells["cc_code"] for row in sorted_rows] == ["01", "02"]
 
 
-def test_analysis_projection_transport_failure_hides_persisted_cache(
-    tmp_path, monkeypatch
-) -> None:
+def test_analysis_projection_transport_failure_hides_persisted_cache(tmp_path, monkeypatch) -> None:
     db = _db(tmp_path)
     cache = _cache(tmp_path, ttl_seconds=0)
     key = read_models.analysis_projection_cache_key_for_desktop(

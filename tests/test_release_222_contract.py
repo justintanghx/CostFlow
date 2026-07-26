@@ -110,9 +110,7 @@ def test_terminal_families_share_collect_all_two_failure_contract(
             return {
                 "status": "red",
                 "classification": "environment_red",
-                "root_cause_batches": [
-                    {"id": "environment", "classification": "environment_red"}
-                ],
+                "root_cause_batches": [{"id": "environment", "classification": "environment_red"}],
             }
         if item_id == "semantic-red":
             return {
@@ -131,9 +129,7 @@ def test_terminal_families_share_collect_all_two_failure_contract(
                 "status": "blocked",
                 "classification": "blocked",
                 "blocked_by": ["database:clean-baseline"],
-                "root_cause_batches": [
-                    {"id": "dependency", "classification": "blocked"}
-                ],
+                "root_cause_batches": [{"id": "dependency", "classification": "blocked"}],
             }
         return {"status": "green"}
 
@@ -146,10 +142,7 @@ def test_terminal_families_share_collect_all_two_failure_contract(
     assert receipt["visited_count"] == 6
     assert receipt["failure_count"] == 5
     assert receipt["uncovered_count"] == 0
-    assert [
-        (item["id"], item["error_type"])
-        for item in receipt["technical_errors"]
-    ] == [
+    assert [(item["id"], item["error_type"]) for item in receipt["technical_errors"]] == [
         ("technical-red", "RuntimeError"),
         ("invalid-return", "ValueError"),
     ]
@@ -205,12 +198,8 @@ def test_collect_all_requires_exact_dependency_for_blocked_item() -> None:
 def test_release_2_2_1_foundation_binding_keeps_binary_and_source_separate() -> None:
     assets = RELEASE_2_2_1_BINARY_ASSET_REFERENCE["assets"]
     binding = {
-        "release_2_2_1_binary_asset_reference": (
-            RELEASE_2_2_1_BINARY_ASSET_REFERENCE
-        ),
-        "release_2_2_1_feed_sha256": (
-            RELEASE_2_2_1_BINARY_ASSET_REFERENCE["feed"]["sha256"]
-        ),
+        "release_2_2_1_binary_asset_reference": (RELEASE_2_2_1_BINARY_ASSET_REFERENCE),
+        "release_2_2_1_feed_sha256": (RELEASE_2_2_1_BINARY_ASSET_REFERENCE["feed"]["sha256"]),
         "release_2_2_1_asset_hashes": {
             name: descriptor["sha256"] for name, descriptor in assets.items()
         },
@@ -220,12 +209,8 @@ def test_release_2_2_1_foundation_binding_keeps_binary_and_source_separate() -> 
         "release_2_2_1_source_identity_status": (
             RELEASE_2_2_1_PROVISIONAL_SOURCE_CEILING["source_identity_status"]
         ),
-        "provisional_source_ceiling_commit": (
-            RELEASE_2_2_1_PROVISIONAL_SOURCE_CEILING["commit"]
-        ),
-        "provisional_source_ceiling_tree": (
-            RELEASE_2_2_1_PROVISIONAL_SOURCE_CEILING["tree"]
-        ),
+        "provisional_source_ceiling_commit": (RELEASE_2_2_1_PROVISIONAL_SOURCE_CEILING["commit"]),
+        "provisional_source_ceiling_tree": (RELEASE_2_2_1_PROVISIONAL_SOURCE_CEILING["tree"]),
         "canonical_plan_sha256": CANONICAL_PLAN_SHA256,
     }
 
@@ -234,6 +219,8 @@ def test_release_2_2_1_foundation_binding_keeps_binary_and_source_separate() -> 
     tampered["release_2_2_1_source_identity_status"] = "BOUND"
     with pytest.raises(ValueError, match="release_2_2_1_binding_invalid"):
         validate_release_2_2_1_foundation_binding(tampered)
+
+
 PRODUCTION_SMOKE_REQUIRED_STATIC_CHECKS = frozenset(
     {
         *(f"entry:{name}" for name in DOMAIN_HEALTH_URLS),
@@ -280,9 +267,7 @@ COMPLETION_DEFINITION_CHECKS = (
 def _signed_gui_checks() -> dict[str, object]:
     return {
         "startup_elapsed_ms": 250.0,
-        "high_risk_matrix": {
-            field: True for field in SIGNED_GUI_REQUIRED_MATRIX
-        },
+        "high_risk_matrix": {field: True for field in SIGNED_GUI_REQUIRED_MATRIX},
     }
 
 
@@ -354,9 +339,7 @@ def _write_signed_gui_process_receipt(
                 "ready": True,
                 "binding": binding,
                 "challenge": challenge,
-                "challenge_sha256": hashlib.sha256(
-                    challenge.encode("ascii")
-                ).hexdigest(),
+                "challenge_sha256": hashlib.sha256(challenge.encode("ascii")).hexdigest(),
                 "challenge_response_payload": response_payload,
                 "challenge_response": _canonical_sha256(response_payload),
                 "plan": {
@@ -386,6 +369,8 @@ def _write_signed_gui_process_receipt(
         encoding="utf-8",
     )
     return receipt
+
+
 FUTURE_GATE_SCHEDULE = (
     "formal_performance",
     "release_final_full_gate",
@@ -420,9 +405,7 @@ def _write_signed_build_assets(release_dir: Path) -> bytes:
     portable_exe = b"signed portable executable"
     (release_dir / "CostFlow-win-Setup.exe").write_bytes(b"signed setup")
     (release_dir / "CostFlow-2.2.2-full.nupkg").write_bytes(b"full package")
-    (release_dir / "CostFlow-Full-Setup-2.2.2.exe").write_bytes(
-        b"signed full setup"
-    )
+    (release_dir / "CostFlow-Full-Setup-2.2.2.exe").write_bytes(b"signed full setup")
     (release_dir / "releases.win.json").write_text(
         json.dumps(
             {
@@ -552,9 +535,7 @@ def _write_business_release_evidence(
                     "current_entry_inventory": {
                         "path": str(operation_manifest.resolve()),
                         "size": operation_manifest.stat().st_size,
-                        "sha256": hashlib.sha256(
-                            operation_manifest.read_bytes()
-                        ).hexdigest(),
+                        "sha256": hashlib.sha256(operation_manifest.read_bytes()).hexdigest(),
                     }
                 },
             }
@@ -725,9 +706,7 @@ def _write_local_dump_restore_receipt(
                     "commit": binding["commit"],
                     "tree": binding["tree"],
                     "source_archive_sha256": binding["source_archive_sha256"],
-                    "canonical_snapshot_sha256": binding[
-                        "canonical_snapshot_sha256"
-                    ],
+                    "canonical_snapshot_sha256": binding["canonical_snapshot_sha256"],
                     "active_source_count": 30_685,
                 },
                 "dump": {
@@ -896,21 +875,13 @@ def _write_pre_sign_evidence(
                 "binding": binding,
                 "business_evidence": formal["business_evidence"],
                 "receipts": {
-                    "projection_server": raw_performance_receipt(
-                        "projection-server"
-                    ),
+                    "projection_server": raw_performance_receipt("projection-server"),
                     "qt_client": raw_performance_receipt("qt-client"),
                     "query_plans": {
-                        "production": raw_performance_receipt(
-                            "query-plan-production"
-                        ),
-                        "synthetic_2x": raw_performance_receipt(
-                            "query-plan-synthetic-2x"
-                        ),
+                        "production": raw_performance_receipt("query-plan-production"),
+                        "synthetic_2x": raw_performance_receipt("query-plan-synthetic-2x"),
                     },
-                    "product_operations": raw_performance_receipt(
-                        "product-operations"
-                    ),
+                    "product_operations": raw_performance_receipt("product-operations"),
                 },
             }
         ),
@@ -1039,10 +1010,7 @@ def _write_bound_evidence(
         migration_path = ROOT / "business_api" / "sql" / "042_ramp_identity_v2.sql"
         migration_raw = migration_path.read_bytes()
         migration_canonical = (
-            migration_raw.decode("utf-8")
-            .replace("\r\n", "\n")
-            .replace("\r", "\n")
-            .encode("utf-8")
+            migration_raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n").encode("utf-8")
         )
         backup_receipt = tmp_path / "production-prewrite-backup.json"
         backup_payload = {
@@ -1096,9 +1064,7 @@ def _write_bound_evidence(
                 "version": "042",
                 "filename": migration_path.name,
                 "migration_raw_sha256": hashlib.sha256(migration_raw).hexdigest(),
-                "migration_ledger_sha256": hashlib.sha256(
-                    migration_canonical
-                ).hexdigest(),
+                "migration_ledger_sha256": hashlib.sha256(migration_canonical).hexdigest(),
                 "ledger_readback_sha256": "b" * 64,
                 "schema_identity_sha256": "c" * 64,
                 "schema_identity_count": 17,
@@ -1257,17 +1223,13 @@ def _write_bound_evidence(
             "full_entry_smoke": payload["full_entry_smoke"],
             "formal_validation": {
                 "schema": "costflow.production_smoke_machine.v1",
-                "required_static_checks": sorted(
-                    PRODUCTION_SMOKE_REQUIRED_STATIC_CHECKS
-                ),
+                "required_static_checks": sorted(PRODUCTION_SMOKE_REQUIRED_STATIC_CHECKS),
                 "passed": True,
                 "failures": [],
             },
         }
         artifact.write_text(json.dumps(machine), encoding="utf-8")
-        payload["artifacts"][0]["sha256"] = hashlib.sha256(
-            artifact.read_bytes()
-        ).hexdigest()
+        payload["artifacts"][0]["sha256"] = hashlib.sha256(artifact.read_bytes()).hexdigest()
     if evidence_type == "public_ingress_cutover":
         production_smoke = tmp_path / "production_smoke.json"
         assert production_smoke.is_file()
@@ -2165,9 +2127,7 @@ def test_prepared_manifest_accepts_each_explicit_raw_terminal_only_when_same_bin
     release_dir = tmp_path / "release"
     _write_release_assets(release_dir)
     evidence = _prepared_evidence(tmp_path)
-    signed_build_payload = json.loads(
-        evidence["signed_build_manifest"].read_text(encoding="utf-8")
-    )
+    signed_build_payload = json.loads(evidence["signed_build_manifest"].read_text(encoding="utf-8"))
     binding = signed_build_payload["binding"]
     business_gate = evidence["business_terminal"]
     scenario = Path(signed_build_payload["business_evidence"]["scenario"]["path"])
@@ -2234,17 +2194,13 @@ def test_prepared_manifest_reopens_all_raw_performance_receipts(
     release_dir = tmp_path / "release"
     _write_release_assets(release_dir)
     evidence = _prepared_evidence(tmp_path)
-    performance = json.loads(
-        evidence["current_source_performance"].read_text(encoding="utf-8")
-    )
+    performance = json.loads(evidence["current_source_performance"].read_text(encoding="utf-8"))
     raw_path = Path(performance["receipts"]["query_plans"]["synthetic_2x"]["path"])
     if mutation == "tamper":
         raw_path.write_text('{"ready":false}', encoding="utf-8")
     else:
         raw_path.unlink()
-    signed_build = json.loads(
-        evidence["signed_build_manifest"].read_text(encoding="utf-8")
-    )
+    signed_build = json.loads(evidence["signed_build_manifest"].read_text(encoding="utf-8"))
 
     with pytest.raises(ValueError, match="raw receipts are missing, tampered, or RED"):
         module.build_promotion_manifest(
@@ -2252,9 +2208,7 @@ def test_prepared_manifest_reopens_all_raw_performance_receipts(
             version="2.2.2",
             source_commit=signed_build["binding"]["commit"],
             source_tree=signed_build["binding"]["tree"],
-            source_archive_sha256=signed_build["binding"][
-                "source_archive_sha256"
-            ],
+            source_archive_sha256=signed_build["binding"]["source_archive_sha256"],
             signer_thumbprint="B" * 40,
             evidence_paths=evidence,
         )
@@ -2996,9 +2950,7 @@ def test_prepared_manifest_reopens_reachable_probe_machine_artifact(
     evidence = _prepared_evidence(tmp_path)
     ingress_path = evidence["public_ingress_cutover"]
     ingress = json.loads(ingress_path.read_text(encoding="utf-8"))
-    descriptor = next(
-        item for item in ingress["artifacts"] if item["label"] == "reopened_probe"
-    )
+    descriptor = next(item for item in ingress["artifacts"] if item["label"] == "reopened_probe")
     probe_path = Path(descriptor["path"])
     probe = json.loads(probe_path.read_text(encoding="utf-8"))
     probe["legacy_tcp"]["reachable"] = False
@@ -3082,14 +3034,10 @@ def test_prepared_manifest_reopens_formal_smoke_machine_and_rejects_skip(
     outer = json.loads(outer_path.read_text(encoding="utf-8"))
     machine_path = Path(outer["artifacts"][0]["path"])
     machine = json.loads(machine_path.read_text(encoding="utf-8"))
-    diagnostics = next(
-        item for item in machine["checks"] if item["name"] == "write:diagnostics"
-    )
+    diagnostics = next(item for item in machine["checks"] if item["name"] == "write:diagnostics")
     diagnostics["status"] = "skip"
     machine_path.write_text(json.dumps(machine), encoding="utf-8")
-    outer["artifacts"][0]["sha256"] = hashlib.sha256(
-        machine_path.read_bytes()
-    ).hexdigest()
+    outer["artifacts"][0]["sha256"] = hashlib.sha256(machine_path.read_bytes()).hexdigest()
     outer_path.write_text(json.dumps(outer), encoding="utf-8")
 
     with pytest.raises(ValueError, match="machine check is not pass: write:diagnostics"):
@@ -3457,10 +3405,7 @@ def test_release_finalizer_resumes_only_after_exact_main_tag_and_release_readbac
         ]:
             return completed(
                 args,
-                stdout=(
-                    f"{'c' * 40}\trefs/tags/v2.2.2\n"
-                    f"{'f' * 40}\trefs/tags/v2.2.2^{{}}\n"
-                ),
+                stdout=(f"{'c' * 40}\trefs/tags/v2.2.2\n{'f' * 40}\trefs/tags/v2.2.2^{{}}\n"),
             )
         if args == ["cat-file", "-t", "refs/tags/v2.2.2"]:
             return completed(args, stdout="tag\n")
@@ -3473,9 +3418,7 @@ def test_release_finalizer_resumes_only_after_exact_main_tag_and_release_readbac
         ]:
             return completed(
                 args,
-                stdout=(artifact_dir / "v2.2.2-tag-message.txt").read_text(
-                    encoding="utf-8"
-                ),
+                stdout=(artifact_dir / "v2.2.2-tag-message.txt").read_text(encoding="utf-8"),
             )
         raise AssertionError(args)
 
@@ -3524,7 +3467,9 @@ def test_release_finalizer_resumes_only_after_exact_main_tag_and_release_readbac
     }
     mutating_git = {"push", "update-ref", "tag"}
     assert not any(tool == "git" and args and args[0] in mutating_git for tool, args in events)
-    assert not any(tool == "gh" and args[:3] == ["release", "create", "v2.2.2"] for tool, args in events)
+    assert not any(
+        tool == "gh" and args[:3] == ["release", "create", "v2.2.2"] for tool, args in events
+    )
 
 
 def test_release_finalizer_rejects_non_fast_forward_before_any_mutation(

@@ -36,15 +36,17 @@ def test_log_sync_warning_never_raises(main_window, monkeypatch):
 
 
 def test_enqueue_failure_routes_to_log_helper_not_silent(main_window, monkeypatch):
-    """_v2_enqueue_sync 入队真失败 → 走 _v2_log_sync_warning(可查), 不再静默 print。"""
+    """The retired enqueue helper never calls the legacy queue or warning path."""
     win = main_window
     monkeypatch.setattr(win, "_costflow_cloud", type("C", (), {"is_configured": True})())
     import costflow.db as db
 
-    def _raise(self, **k):
-        raise RuntimeError("enqueue boom")
+    calls = []
 
-    monkeypatch.setattr(db.SyncQueueDAO, "enqueue", _raise)
+    def _record(self, **kwargs):
+        calls.append(kwargs)
+
+    monkeypatch.setattr(db.SyncQueueDAO, "enqueue", _record)
     spy: list = []
     monkeypatch.setattr(
         type(win),
@@ -53,7 +55,8 @@ def test_enqueue_failure_routes_to_log_helper_not_silent(main_window, monkeypatc
         raising=False,
     )
     win._v2_enqueue_sync("project_master", "P1", {"org_id": "local", "project_id": "P1"})
-    assert spy == [("_v2_enqueue_sync", "enqueue boom")]
+    assert calls == []
+    assert spy == []
 
 
 def test_enqueue_offline_no_log(main_window, monkeypatch):

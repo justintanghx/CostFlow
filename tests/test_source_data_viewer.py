@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from PyQt6.QtCore import QEventLoop, QTimer
+import time
+
+from PyQt6.QtCore import QEventLoop, QThread, QTimer
 from PyQt6.QtWidgets import QWidget
 
 from costflow.app.controllers.grid_interaction import GridInteractionMixin
@@ -86,9 +88,7 @@ def test_controller_disables_project_action_when_row_has_no_exact_project() -> N
 def test_controller_never_recovers_missing_cloud_identity_from_local_runtime() -> None:
     row = GridRow(row_id="row-1", record_id=7, level=0, cells={}, raw_cells={})
     window = _Window()
-    window.all_records = [
-        type("Legacy", (), {"record_id": 7, "record_key": "ramp:legacy-local"})()
-    ]
+    window.all_records = [type("Legacy", (), {"record_id": 7, "record_key": "ramp:legacy-local"})()]
     window._costflow_split_engine = type(
         "LegacySplit",
         (),
@@ -117,11 +117,11 @@ def test_grid_context_menu_entries_open_the_exact_authoritative_row_and_project(
 
     actions = window._v2_source_data_context_actions(_Grid([row]), row.row_id)
 
-    assert [label for label, _callback, _enabled in actions] == [
+    assert [label for label, _callback, _enabled, _action_id in actions] == [
         "查看该行源数据",
         "查看该项目源数据",
     ]
-    assert [enabled for _label, _callback, enabled in actions] == [True, True]
+    assert [enabled for _label, _callback, enabled, _action_id in actions] == [True, True]
     actions[0][1]()
     actions[1][1]()
     assert window.opened == [
@@ -203,7 +203,10 @@ def test_project_dialog_filters_sources_and_emits_keyset_page_request(qapp) -> N
 
 def test_source_data_worker_is_cancellable_and_never_runs_on_ui_thread(qapp) -> None:
     called = []
-    worker = SourceDataReadWorker(load=lambda: called.append("loaded") or {"ok": True})
+    ui_thread = QThread.currentThread()
+    worker = SourceDataReadWorker(
+        load=lambda: called.append(QThread.currentThread()) or {"ok": True}
+    )
     results = []
     worker.loaded.connect(results.append)
     loop = QEventLoop()
@@ -211,8 +214,14 @@ def test_source_data_worker_is_cancellable_and_never_runs_on_ui_thread(qapp) -> 
     worker.start()
     QTimer.singleShot(3000, loop.quit)
     loop.exec()
+    assert worker.wait(3000)
+    deadline = time.monotonic() + 3
+    while not results and time.monotonic() < deadline:
+        qapp.processEvents()
+        time.sleep(0.005)
 
-    assert called == ["loaded"]
+    assert len(called) == 1
+    assert called[0] is not ui_thread
     assert results == [{"ok": True}]
 
     cancelled = SourceDataReadWorker(load=lambda: {"should": "not publish"})

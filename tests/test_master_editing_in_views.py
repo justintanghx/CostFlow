@@ -3815,6 +3815,7 @@ def test_vendor_master_edit_does_not_fallback_to_local_write_when_api_is_unavail
     )
     window._v2_on_view_mode_changed(ViewMode.SUPPLIER)
     SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    _enter_verified_online_authority(window, monkeypatch)
 
     class _OfflineClient:
         def is_available(self) -> bool:

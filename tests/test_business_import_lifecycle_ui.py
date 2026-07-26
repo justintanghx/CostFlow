@@ -196,9 +196,7 @@ def test_project_info_toolbar_import_preserves_project_and_area_choice(
                     selected_id=selected_id,
                 ) -> int:
                     observed["dialog_object_name"] = box.objectName()
-                    observed["labels"] = {
-                        item.objectName(): item.text() for item in box.buttons()
-                    }
+                    observed["labels"] = {item.objectName(): item.text() for item in box.buttons()}
                     target = box.findChild(QPushButton, selected_id)
                     assert target is not None
                     target.click()

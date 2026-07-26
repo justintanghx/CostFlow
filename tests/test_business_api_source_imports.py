@@ -229,9 +229,7 @@ def test_business_adapter_explicit_lifecycle_invalidates_only_after_confirm(
     assert request.org_id == "org-cloud"
     assert request.actor_session_id == "session-business"
     assert request.base_revision == 7
-    assert revision_client.calls == [
-        {"source_kind": "file_import", "source_key": "worker_roster"}
-    ]
+    assert revision_client.calls == [{"source_kind": "file_import", "source_key": "worker_roster"}]
 
     cancel_lifecycle = adapter.begin_import(
         import_type="worker_roster",
@@ -298,15 +296,9 @@ def test_ramp_adapter_builds_fixed_complete_form_request(tmp_path, monkeypatch) 
     assert request.base_revision == 19
     assert request.idempotency_key.startswith("source_ramp-")
     assert builder_kwargs == [
-        {
-            "confirm_timeout_seconds": (
-                module.SOURCE_IMPORT_CONFIRM_TIMEOUT_SECONDS
-            )
-        }
+        {"confirm_timeout_seconds": (module.SOURCE_IMPORT_CONFIRM_TIMEOUT_SECONDS)}
     ]
-    assert revision_client.calls == [
-        {"source_kind": "source_rows", "source_key": "ramp"}
-    ]
+    assert revision_client.calls == [{"source_kind": "source_rows", "source_key": "ramp"}]
 
     with pytest.raises(ValueError, match="form_key"):
         adapter.begin_import(source_key="ramp", file_path=str(path))

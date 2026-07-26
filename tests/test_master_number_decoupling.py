@@ -32,6 +32,7 @@ class _PushCloud:
 def test_project_number_edit_skips_full_refresh_and_split_rewrite(main_window, monkeypatch):
     from costflow.db import SettingsDAO
     from costflow.services import business_api_read_models as read_models
+    from costflow.services.ports import PermissionCheck
 
     window = main_window
     db = window._costflow_db
@@ -57,6 +58,13 @@ def test_project_number_edit_skips_full_refresh_and_split_rewrite(main_window, m
     )
     window._v2_on_view_mode_changed(ViewMode.PROJECT_INFO)
     SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    monkeypatch.setattr(window, "_v2_business_api_mode", lambda: True)
+    monkeypatch.setattr(window, "_current_user_id", lambda: "master-number-test-user")
+    monkeypatch.setattr(
+        window,
+        "_v2_permission_decision",
+        lambda *_args, **_kwargs: PermissionCheck(True, "test authority"),
+    )
     after_calls = []
     monkeypatch.setattr(window, "_v2_after_master_data_changed", lambda: after_calls.append(True))
     refresh_hints = []

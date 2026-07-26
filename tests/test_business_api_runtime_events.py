@@ -142,9 +142,7 @@ class _Provider:
         del user_id, view_key
         return {"preferences": {}, "revision": 0}
 
-    def financial_summary(
-        self, *, project_ids: tuple[str, ...], scope_key: str
-    ) -> dict:
+    def financial_summary(self, *, project_ids: tuple[str, ...], scope_key: str) -> dict:
         from business_api.financial_consistency import build_financial_contract
 
         effective_project_ids = project_ids or ("p1",)
@@ -447,9 +445,7 @@ def test_runtime_snapshot_rejects_nonadjacent_cursor_cycle() -> None:
             self.calls.append(cursor)
             if len(self.calls) > 3:
                 raise AssertionError("runtime followed a known cursor cycle")
-            next_cursor = {"": "cursor-a", "cursor-a": "cursor-b", "cursor-b": "cursor-a"}[
-                cursor
-            ]
+            next_cursor = {"": "cursor-a", "cursor-a": "cursor-b", "cursor-b": "cursor-a"}[cursor]
             return {
                 "schema_version": "cost_code_dict.v1",
                 "projection_revision": "11",
@@ -542,10 +538,7 @@ def test_runtime_org_scope_covers_all_cloud_ui_views_with_exact_project_identity
         }
         assert len(financial_contract["content_hash"]) == 64
         financial_contracts.append(financial_contract)
-    assert all(
-        contract == financial_contracts[0]
-        for contract in financial_contracts[1:]
-    )
+    assert all(contract == financial_contracts[0] for contract in financial_contracts[1:])
 
     budget_row = snapshots["project_budget"].json()["payload"]["rows"][0]
     assert budget_row["values"]["project_id"] == "p1"
@@ -765,9 +758,9 @@ def test_postgres_event_wait_uses_native_bounded_notification_iteration() -> Non
             yield Connection()
 
     changed = asyncio.run(
-        PostgresChangeEventStore(
-            "postgresql://unused", connection_pool=Pool()
-        ).wait_for_change(after_event_id=9, timeout=0.01)
+        PostgresChangeEventStore("postgresql://unused", connection_pool=Pool()).wait_for_change(
+            after_event_id=9, timeout=0.01
+        )
     )
 
     assert changed is False
@@ -829,9 +822,9 @@ def test_postgres_event_wait_returns_cancelled_lease_after_current_native_slice(
                     returned_active.append(connection.active)
 
         task = asyncio.create_task(
-            PostgresChangeEventStore(
-                "postgresql://unused", connection_pool=Pool()
-            ).wait_for_change(after_event_id=9, timeout=30.0)
+            PostgresChangeEventStore("postgresql://unused", connection_pool=Pool()).wait_for_change(
+                after_event_id=9, timeout=30.0
+            )
         )
         await entered.wait()
         loop = asyncio.get_running_loop()

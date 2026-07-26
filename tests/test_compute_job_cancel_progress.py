@@ -170,8 +170,7 @@ def test_worker_rolls_back_and_finalizes_cancel_without_calling_handler() -> Non
     assert control.finalized == ["job-1"]
     assert ("executing", 1, 4) in control.checkpoints
     assert not any(
-        "insert into business_change_events" in sql.lower()
-        for sql, _params in cursor.calls
+        "insert into business_change_events" in sql.lower() for sql, _params in cursor.calls
     )
 
 
@@ -184,9 +183,7 @@ def test_completion_cannot_publish_after_cancel_request() -> None:
             if "status='succeeded'" in sql.lower():
                 self.rowcount = 0
 
-    cursor = _CancelledCompletionCursor(
-        [{"output_revision": 7, "row_count": 2}]
-    )
+    cursor = _CancelledCompletionCursor([{"output_revision": 7, "row_count": 2}])
     with pytest.raises(RuntimeError, match="lease was lost before completion"):
         asyncio.run(
             complete_compute_job(
@@ -197,14 +194,11 @@ def test_completion_cannot_publish_after_cancel_request() -> None:
         )
 
     completion_sql = next(
-        sql.lower()
-        for sql, _params in cursor.calls
-        if "status='succeeded'" in sql.lower()
+        sql.lower() for sql, _params in cursor.calls if "status='succeeded'" in sql.lower()
     )
     assert "cancel_requested_at is null" in completion_sql
     assert not any(
-        "insert into business_change_events" in sql.lower()
-        for sql, _params in cursor.calls
+        "insert into business_change_events" in sql.lower() for sql, _params in cursor.calls
     )
 
 
@@ -228,8 +222,7 @@ def test_old_lease_cannot_publish_after_expired_job_is_reclaimed() -> None:
             )
         )
     assert not any(
-        "insert into business_change_events" in sql.lower()
-        for sql, _params in cursor.calls
+        "insert into business_change_events" in sql.lower() for sql, _params in cursor.calls
     )
 
 
@@ -264,8 +257,7 @@ def test_running_handler_observes_cancel_within_one_second_and_never_completes()
     assert control.finalized == ["job-1"]
     assert not any("status='succeeded'" in sql.lower() for sql, _params in cursor.calls)
     assert not any(
-        "insert into business_change_events" in sql.lower()
-        for sql, _params in cursor.calls
+        "insert into business_change_events" in sql.lower() for sql, _params in cursor.calls
     )
 
 

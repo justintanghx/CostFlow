@@ -222,9 +222,7 @@ def test_real_cell_edit_permission_pending_denied_and_error_are_async_fail_close
     SettingsDAO(window._costflow_db).set("cloud.business_api_read_models", "1")
     _select_projects(window, ["100 Main St"])
     target = next(
-        row
-        for row in window._v2_dyn_grid.grid_model().rows()
-        if getattr(row, "record_id", -1) >= 0
+        row for row in window._v2_dyn_grid.grid_model().rows() if getattr(row, "record_id", -1) >= 0
     )
     record = window._record_by_id(target.record_id)
     old_amount = record.get("amount")
@@ -252,10 +250,7 @@ def test_real_cell_edit_permission_pending_denied_and_error_are_async_fail_close
             decisions=MappingProxyType(decisions),
             source="api_live",
             snapshot_versions=MappingProxyType(
-                {
-                    project_uid: "permission_self:test"
-                    for project_uid in ("", *project_uids)
-                }
+                {project_uid: "permission_self:test" for project_uid in ("", *project_uids)}
             ),
         )
 
@@ -275,9 +270,7 @@ def test_real_cell_edit_permission_pending_denied_and_error_are_async_fail_close
     monkeypatch.setattr(
         QMessageBox,
         "warning",
-        staticmethod(
-            lambda _parent, title, message: warnings.append((title, message))
-        ),
+        staticmethod(lambda _parent, title, message: warnings.append((title, message))),
     )
 
     ticked = []
@@ -315,14 +308,15 @@ def test_real_cell_edit_permission_pending_denied_and_error_are_async_fail_close
     monkeypatch.setattr(
         business_api_read_models,
         "load_business_permission_snapshot_for_desktop",
-        lambda *_args, user_id, project_uids, **_kwargs:
-        business_api_read_models.BusinessPermissionSnapshotReadResult(
-            user_id=user_id,
-            project_uids=project_uids,
-            decisions=MappingProxyType({}),
-            source=business_api_read_models.API_UNAVAILABLE_SOURCE,
-            snapshot_versions=MappingProxyType({}),
-            diagnostic="network unavailable",
+        lambda *_args, user_id, project_uids, **_kwargs: (
+            business_api_read_models.BusinessPermissionSnapshotReadResult(
+                user_id=user_id,
+                project_uids=project_uids,
+                decisions=MappingProxyType({}),
+                source=business_api_read_models.API_UNAVAILABLE_SOURCE,
+                snapshot_versions=MappingProxyType({}),
+                diagnostic="network unavailable",
+            )
         ),
     )
     assert window._v2_prefetch_business_permissions(

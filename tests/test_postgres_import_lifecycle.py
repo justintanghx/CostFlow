@@ -111,18 +111,13 @@ class _FakeCursor:
             token_hash = str(params[0])
             preview_report = dict(_plain(params[1]))
             preview_metadata = dict(_plain(params[2]))
-            run_id, org_id, user_id = (
-                str(value) for value in params[3:]
-            )
+            run_id, org_id, user_id = (str(value) for value in params[3:])
             row = self._owned_row(
                 run_id,
                 org_id=org_id,
                 user_id=user_id,
             )
-            if (
-                row is not None
-                and row["status"] == "awaiting_confirmation"
-            ):
+            if row is not None and row["status"] == "awaiting_confirmation":
                 row.update(
                     preview_token_hash=token_hash,
                     preview_report=preview_report,
@@ -533,12 +528,8 @@ def test_postgres_store_replaces_preview_and_invalidates_old_token() -> None:
         )
 
         assert replaced["status"] == "awaiting_confirmation"
-        assert replaced["preview_report"]["identity_reconciliation"][
-            "confirm_allowed"
-        ] is True
-        assert replaced["preview_metadata"]["ramp_resolutions"] == [
-            {"ambiguity_id": "b" * 64}
-        ]
+        assert replaced["preview_report"]["identity_reconciliation"]["confirm_allowed"] is True
+        assert replaced["preview_metadata"]["ramp_resolutions"] == [{"ambiguity_id": "b" * 64}]
         with pytest.raises(
             RuntimeError,
             match="preview confirmation token is invalid",
@@ -688,7 +679,7 @@ def test_concurrent_live_confirm_invokes_domain_apply_only_once() -> None:
                     "base_revision": 0,
                     "operation_id": "operation-1",
                     "diagnostics_id": "diagnostics-1",
-                }
+                },
             },
             upload_payload=b"xlsx",
             parsed_state={

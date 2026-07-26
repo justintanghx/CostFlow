@@ -296,9 +296,7 @@ def test_ui_snapshot_accepts_zero_revision_for_empty_cloud_preferences(tmp_path)
 
     payload = _ui_payload([{"id": "1", "amount": "10"}])
     payload["preferences"]["revision"] = 0
-    payload["preferences"]["content_hash"] = canonical_preferences_hash(
-        payload["preferences"]
-    )
+    payload["preferences"]["content_hash"] = canonical_preferences_hash(payload["preferences"])
     manifest = _manifest("r-no-preferences", payload, 1)
     store = VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=_Protector())
     runtime = HttpCloudRuntime(
@@ -456,9 +454,7 @@ def test_manifest_sends_each_requested_project_as_a_repeated_query_parameter():
         client=client,
     )
 
-    adapter.fetch_snapshot_manifest(
-        _scope(project_id="__org__", project_ids=("p1", "p2"))
-    )
+    adapter.fetch_snapshot_manifest(_scope(project_id="__org__", project_ids=("p1", "p2")))
 
     assert client.calls[0][2]["params"] == [
         ("scope_key", "__org__"),

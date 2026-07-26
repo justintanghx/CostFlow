@@ -357,9 +357,7 @@ def test_complete_red_evidence_mechanically_enforces_required_fields() -> None:
     assert evidence["child_outcome"]["stdout"]["bytes"] == 0
     assert evidence["child_outcome"]["stderr"]["bytes"] == 0
 
-    incomplete = enforce_red_evidence_completeness(
-        {"classification": "BLOCKING_BUSINESS"}
-    )
+    incomplete = enforce_red_evidence_completeness({"classification": "BLOCKING_BUSINESS"})
     assert incomplete["classification"] == "EVIDENCE_METHOD_RED"
     assert incomplete["diagnostic_completeness"]["complete"] is False
     assert "diagnostic" in incomplete["diagnostic_completeness"]["missing"]
@@ -375,10 +373,7 @@ def test_complete_red_evidence_mechanically_enforces_required_fields() -> None:
     assert generic["first_failure_code_location"] == ""
     assert generic["diagnostic_completeness"]["complete"] is False
     assert "diagnostic.actual" in generic["diagnostic_completeness"]["missing"]
-    assert (
-        "first_failure_code_location"
-        in generic["diagnostic_completeness"]["missing"]
-    )
+    assert "first_failure_code_location" in generic["diagnostic_completeness"]["missing"]
 
     unknown_location = {
         **evidence,
@@ -386,10 +381,7 @@ def test_complete_red_evidence_mechanically_enforces_required_fields() -> None:
     }
     rejected_unknown = enforce_red_evidence_completeness(unknown_location)
     assert rejected_unknown["diagnostic_completeness"]["complete"] is False
-    assert (
-        "first_failure_code_location"
-        in rejected_unknown["diagnostic_completeness"]["missing"]
-    )
+    assert "first_failure_code_location" in rejected_unknown["diagnostic_completeness"]["missing"]
 
     try:
         raise RuntimeError("traceback location sentinel")
@@ -403,9 +395,7 @@ def test_complete_red_evidence_mechanically_enforces_required_fields() -> None:
             provenance={"producer": "unit-test"},
             first_failure_code_location="tests:incorrect_fallback",
         )
-    assert traceback_evidence["first_failure_code_location"] != (
-        "tests:incorrect_fallback"
-    )
+    assert traceback_evidence["first_failure_code_location"] != ("tests:incorrect_fallback")
     assert traceback_evidence["first_failure_code_location"].endswith(
         ":test_complete_red_evidence_mechanically_enforces_required_fields"
     )

@@ -73,9 +73,7 @@ def test_legacy_manual_duplicate_uses_exact_project_not_position() -> None:
     )
 
     assert plan["confirm_allowed"] is True
-    manual = next(
-        row for row in plan["mappings"] if row["legacy_record_key"] == "legacy-manual"
-    )
+    manual = next(row for row in plan["mappings"] if row["legacy_record_key"] == "legacy-manual")
     assert manual["input_index"] == 1
     assert manual["evidence"] == "exact_legacy_fields"
     assert manual["has_manual_overlay"] is True
@@ -90,10 +88,7 @@ def test_legacy_manual_singleton_strong_field_conflict_blocks_confirm() -> None:
     assert plan["confirm_allowed"] is False
     assert plan["mappings"] == []
     assert plan["ambiguous_count"] == 1
-    assert (
-        plan["ambiguous_matches"][0]["reason"]
-        == "legacy_manual_singleton_strong_field_conflict"
-    )
+    assert plan["ambiguous_matches"][0]["reason"] == "legacy_manual_singleton_strong_field_conflict"
 
 
 def test_legacy_manual_singleton_matching_strong_fields_is_mechanical() -> None:
@@ -118,10 +113,7 @@ def test_legacy_manual_duplicate_without_unique_evidence_blocks_confirm() -> Non
 
     assert plan["confirm_allowed"] is False
     assert plan["ambiguous_count"] == 1
-    assert (
-        plan["ambiguous_matches"][0]["reason"]
-        == "legacy_manual_duplicate_ambiguous"
-    )
+    assert plan["ambiguous_matches"][0]["reason"] == "legacy_manual_duplicate_ambiguous"
     assert len(plan["ambiguous_matches"][0]["ambiguity_id"]) == 64
     assert plan["ambiguous_matches"][0]["existing_record_keys"] == [
         "legacy-manual",
@@ -168,9 +160,7 @@ def test_legacy_manual_duplicate_accepts_exact_explicit_pairing() -> None:
     assert resolved["new_count"] == 0
     assert resolved["retire_count"] == 0
     manual = next(
-        item
-        for item in resolved["mappings"]
-        if item["legacy_record_key"] == "legacy-manual"
+        item for item in resolved["mappings"] if item["legacy_record_key"] == "legacy-manual"
     )
     assert manual["input_index"] == 1
     assert manual["has_manual_overlay"] is True
@@ -196,9 +186,7 @@ def test_legacy_resolution_can_explicitly_make_new_and_retire_manual_history() -
         incoming_rows=incoming_rows,
         resolutions=[
             {
-                "ambiguity_id": preview["ambiguous_matches"][0][
-                    "ambiguity_id"
-                ],
+                "ambiguity_id": preview["ambiguous_matches"][0]["ambiguity_id"],
                 "pairs": [],
                 "as_new_incoming_indexes": [0, 1],
                 "retire_existing_record_keys": [
@@ -226,9 +214,7 @@ def test_legacy_resolution_can_explicitly_make_new_and_retire_manual_history() -
     ("resolution_mutator", "error"),
     [
         (
-            lambda resolution: resolution.update(
-                {"ambiguity_id": "0" * 64}
-            ),
+            lambda resolution: resolution.update({"ambiguity_id": "0" * 64}),
             "ramp_legacy_resolution_stale",
         ),
         (
@@ -389,9 +375,7 @@ def test_non_manual_residual_multiset_can_use_stable_order() -> None:
         "legacy-a",
         "legacy-b",
     ]
-    assert {row["evidence"] for row in plan["mappings"]} == {
-        "non_manual_multiset_ordinal"
-    }
+    assert {row["evidence"] for row in plan["mappings"]} == {"non_manual_multiset_ordinal"}
 
 
 def test_unmatched_legacy_retires_and_unmatched_incoming_is_new() -> None:
