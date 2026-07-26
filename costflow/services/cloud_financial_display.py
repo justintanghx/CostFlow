@@ -131,9 +131,7 @@ def validate_cloud_composite_financial_metrics(
     if display.view_key == "payment":
         checks = {
             "budget_amount": _sum_mapping_values(widget_payload.get("budget_total_by_project")),
-            "incurred_cost": _sum_mapping_values(
-                widget_payload.get("incurred_total_by_project")
-            ),
+            "incurred_cost": _sum_mapping_values(widget_payload.get("incurred_total_by_project")),
         }
     elif display.view_key == "project_budget":
         summary = _mapping(widget_payload.get("summary"))
@@ -170,8 +168,7 @@ def _validated_contract(
     if (
         identity["schema_version"] != FINANCIAL_CONTRACT_SCHEMA
         or identity["currency"] != FINANCIAL_CONTRACT_CURRENCY
-        or str(contract_scope.get("scope_key") or "").strip()
-        != str(scope_key or "").strip()
+        or str(contract_scope.get("scope_key") or "").strip() != str(scope_key or "").strip()
         or str(bound.get("revision") or "") != expected_revision
         or str(bound.get("content_hash") or "") != expected_hash
         or not isinstance(identity["metrics"], Mapping)
@@ -189,14 +186,9 @@ def _sum_authoritative_column(
     eligible = [
         row
         for row in rows
-        if str(getattr(row, "row_id", "") or "") != "__totals__"
-        and not _row_is_deleted(row)
+        if str(getattr(row, "row_id", "") or "") != "__totals__" and not _row_is_deleted(row)
     ]
-    authoritative_own = [
-        (row, own[key])
-        for row in eligible
-        if key in (own := _footer_own(row))
-    ]
+    authoritative_own = [(row, own[key]) for row in eligible if key in (own := _footer_own(row))]
     if authoritative_own:
         return sum(
             (_decimal(value) for _row, value in authoritative_own),
@@ -208,13 +200,23 @@ def _sum_authoritative_column(
         return Decimal()
 
     if key == "split_amount":
-        parent_ids = _split_parent_ids(candidates)
+        split_identity = (
+            _cost_code_source_row_identity if view_key == "cost_code" else _row_identity
+        )
+        parent_ids = _split_parent_ids(
+            candidates,
+            identity=split_identity,
+        )
         candidates = [
             row
             for row in candidates
-            if not bool(getattr(row, "is_group", False))
-            and str(getattr(row, "row_id", "") or "") not in parent_ids
+            if not bool(getattr(row, "is_group", False)) and split_identity(row) not in parent_ids
         ]
+        if view_key == "cost_code":
+            candidates = _unique_rows(
+                candidates,
+                identity=_cost_code_source_row_identity,
+            )
     elif key == "flow_amount":
         candidates = [row for row in candidates if not bool(getattr(row, "is_group", False))]
         if any(not all(_flow_identity(row)) for row in candidates):
@@ -257,11 +259,12 @@ def _sum_authoritative_column(
     return total.quantize(Decimal("0.01"))
 
 
-def _split_parent_ids(rows: Sequence[Any]) -> set[str]:
-    row_ids = {str(getattr(row, "row_id", "") or "") for row in rows}
+def _split_parent_ids(rows: Sequence[Any], *, identity=None) -> set[str]:
+    identity = identity or _row_identity
+    row_ids = {identity(row) for row in rows}
     parents: set[str] = set()
     for row in rows:
-        row_id = str(getattr(row, "row_id", "") or "")
+        row_id = identity(row)
         record_id = int(getattr(row, "record_id", -1) or -1)
         if record_id >= 0 and int(getattr(row, "level", 0) or 0) > 1:
             possible = f"{record_id}-L1"
@@ -309,6 +312,17 @@ def _flow_identity(row: Any) -> tuple[str, str]:
         str(getattr(row, "source_key", "") or raw.get("source_key") or "").strip(),
         str(getattr(row, "record_key", "") or raw.get("record_key") or "").strip(),
     )
+
+
+def _row_identity(row: Any) -> str:
+    return str(getattr(row, "row_id", "") or "").strip()
+
+
+def _cost_code_source_row_identity(row: Any) -> str:
+    raw = getattr(row, "raw_cells", {}) or {}
+    return str(
+        getattr(row, "source_row_id", "") or raw.get("row_id") or getattr(row, "row_id", "") or ""
+    ).strip()
 
 
 def _worker_match_identity(row: Any) -> str:

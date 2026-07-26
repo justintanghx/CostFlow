@@ -8,6 +8,7 @@ JSON-only widget contracts.  The desktop only renders these structures.
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Callable, Mapping, Sequence
 from datetime import date, datetime, timedelta
@@ -27,41 +28,44 @@ def payment_widget_payload(
     projects = tuple(sorted({_text(value) for value in project_ids if _text(value)}))
     dictionaries = _cost_code_dictionary(fetchall, org_id=org_id)
     names = _project_names(fetchall, org_id=org_id, project_ids=projects)
-    amounts, budget_totals = _budget_amounts(
+    amounts, budget_totals, incurred = _p1_financial_amounts(
         fetchall,
         org_id=org_id,
         project_ids=projects,
         dictionaries=dictionaries,
     )
+    if amounts is None:
+        amounts, budget_totals = _budget_amounts(
+            fetchall,
+            org_id=org_id,
+            project_ids=projects,
+            dictionaries=dictionaries,
+        )
+        incurred = {
+            _text(row.get("project_id")): _float(row.get("incurred_total"))
+            for row in fetchall(
+                """select project_id,
+                          max(coalesce(nullif(values->>'summary_incurred_cost','')::numeric,0))
+                            as incurred_total
+                   from business_project_rollup_rows
+                   where org_id=%s and project_id=any(%s::text[])
+                   group by project_id""",
+                (org_id, list(projects)),
+            )
+        }
     events = _dynamic_events(fetchall, org_id=org_id, project_ids=projects)
-    for project_id, code, _paid_at, amount in events:
-        target = amounts.setdefault(project_id, {}).setdefault(
-            code,
-            {"budget": 0.0, "dynamic": 0.0, "desc": dictionaries.get(code, {}).get("desc", "")},
-        )
-        target["dynamic"] = round(float(target.get("dynamic") or 0.0) + amount, 2)
+    projected_timelines = {
+        granularity: _timelines(events, granularity=granularity) for granularity in GRANULARITIES
+    }
     timelines_by_granularity = {
-        granularity: _timelines(events, granularity=granularity)
-        for granularity in GRANULARITIES
-    }
-    all_codes = sorted(
-        set(dictionaries)
-        | {code for project in amounts.values() for code in project}
-        | {code for _project_id, code, _paid_at, _amount in events}
-    )
-    incurred = {
-        _text(row.get("project_id")): _float(row.get("incurred_total"))
-        for row in fetchall(
-            """select project_id,
-                      max(coalesce(nullif(values->>'summary_incurred_cost','')::numeric,0))
-                        as incurred_total
-               from business_project_rollup_rows
-               where org_id=%s and project_id=any(%s::text[])
-               group by project_id""",
-            (org_id, list(projects)),
+        granularity: (
+            timelines.get(projects[0], _empty_timeline(projects[0]))
+            if len(projects) == 1
+            else timelines
         )
+        for granularity, timelines in projected_timelines.items()
     }
-    month_timelines = timelines_by_granularity["month"]
+    month_timelines = projected_timelines["month"]
     return {
         "schema_version": "payment_widget.v1",
         "granularity": "month",
@@ -71,9 +75,11 @@ def payment_widget_payload(
         "project_names": names,
         "amounts_by_project": amounts,
         "combined_by_code": {code: value["combined"] for code, value in dictionaries.items()},
-        "all_codes": all_codes,
+        "all_codes": list(dictionaries),
         "budget_total_by_project": budget_totals,
-        "incurred_total_by_project": {project_id: incurred.get(project_id, 0.0) for project_id in projects},
+        "incurred_total_by_project": {
+            project_id: incurred.get(project_id, 0.0) for project_id in projects
+        },
     }
 
 
@@ -101,7 +107,9 @@ def metrics_widget_payload(
         for row in project_info.get("rows") or []
         if _text((row.get("values") or {}).get("project_id"))
     }
-    projects = [project_id for project_id in project_ids if project_id in names or project_id in profiles]
+    projects = [
+        project_id for project_id in project_ids if project_id in names or project_id in profiles
+    ]
     project_meta = {
         project_id: {
             "project_type": _text(profiles.get(project_id, {}).get("project_type")),
@@ -162,9 +170,7 @@ def project_budget_widget_payload(native: Mapping[str, Any]) -> dict[str, Any]:
     versions = [dict(row) for row in native.get("versions") or []]
     tabs = [dict(row) for row in native.get("tabs") or []]
     project_id = _text(native.get("project_id"))
-    project_ids = [
-        _text(value) for value in native.get("project_ids") or [] if _text(value)
-    ]
+    project_ids = [_text(value) for value in native.get("project_ids") or [] if _text(value)]
     if not project_ids and project_id and project_id != "__org__":
         project_ids = [project_id]
     current = next((row for row in versions if bool(row.get("is_current"))), None)
@@ -199,7 +205,11 @@ def cost_report_widget_payload(native: Mapping[str, Any]) -> dict[str, Any]:
             "job_type": "capture_cost_report_snapshot",
             "scope_type": "project",
         },
-        "history_action": {"kind": "cloud_snapshot_history", "method": "GET", "path": "/runtime/snapshots"},
+        "history_action": {
+            "kind": "cloud_snapshot_history",
+            "method": "GET",
+            "path": "/runtime/snapshots",
+        },
         "export_authority": "cloud_snapshot_payload",
     }
 
@@ -218,6 +228,7 @@ def _cost_code_dictionary(fetchall: QueryRunner, *, org_id: str) -> dict[str, di
         description = _text(row.get("description"))
         out[code] = {
             "desc": _text(row.get("desc_zh")) or description,
+            "description": description,
             "combined": f"{code} {description}".strip(),
         }
     return out
@@ -293,12 +304,196 @@ def _budget_amounts(
     return out, totals
 
 
+def _p1_financial_amounts(
+    fetchall: QueryRunner,
+    *,
+    org_id: str,
+    project_ids: tuple[str, ...],
+    dictionaries: Mapping[str, Mapping[str, str]],
+) -> tuple[
+    dict[str, dict[str, dict[str, Any]]] | None,
+    dict[str, float],
+    dict[str, float],
+]:
+    """Adapt the persisted P1 financial authority to the shipping payment shape."""
+    from costflow.cost_logic import classify_fee_category
+    from costflow.cost_rollup import code_ancestors
+
+    rows = fetchall(
+        """select project_id,values,output_revision
+        from (
+          select distinct on (project_id) project_id,values,output_revision
+          from business_project_rollup_rows
+          where org_id=%s and project_id=any(%s::text[])
+          order by project_id,output_revision desc
+        ) latest
+        order by project_id""",
+        (org_id, list(project_ids)),
+    )
+    if len(rows) != len(project_ids):
+        return None, {}, {}
+    amounts: dict[str, dict[str, dict[str, Any]]] = {}
+    budget_totals: dict[str, float] = {}
+    incurred_totals: dict[str, float] = {}
+    dictionary_codes = list(dictionaries)
+    contract_codes_by_project = _p1_contract_codes(
+        fetchall,
+        org_id=org_id,
+        project_ids=project_ids,
+    )
+    parent_codes = {
+        ancestor
+        for code in dictionary_codes
+        for ancestor in code_ancestors(code)
+        if ancestor in dictionaries
+    }
+    for row in rows:
+        project_id = _text(row.get("project_id"))
+        values = row.get("values")
+        if (
+            project_id not in project_ids
+            or not isinstance(values, Mapping)
+            or values.get("financial_authority_profile") != "calculation_2_2_0_p1"
+            or not isinstance(values.get("financial_by_cost_code"), list)
+        ):
+            return None, {}, {}
+        facts = {
+            _text(fact.get("cost_code")): dict(fact)
+            for fact in values["financial_by_cost_code"]
+            if isinstance(fact, Mapping) and _text(fact.get("cost_code"))
+        }
+        project_amounts: dict[str, dict[str, Any]] = {}
+        for code in [*dictionary_codes, *[value for value in facts if value not in dictionaries]]:
+            fact = facts.get(code, {})
+            has_level_value = any(
+                _float(fact.get(field))
+                for field in (
+                    "own_budget_amount",
+                    "own_incurred_amount",
+                    "dynamic_amount",
+                    "pending_amount",
+                    "budget_overrun",
+                    "budget_surplus",
+                )
+            )
+            if code in parent_codes and not has_level_value:
+                continue
+            pending_override = fact.get("pending_override_value")
+            budget = _float(fact.get("own_budget_amount"))
+            incurred = _float(fact.get("own_incurred_amount"))
+            unincurred = (
+                _float(pending_override)
+                if pending_override not in (None, "")
+                else max(0.0, round(budget - incurred, 2))
+                if budget
+                else 0.0
+            )
+            description = _text(dictionaries.get(code, {}).get("description"))
+            project_amounts[_p1_payment_code(code)] = {
+                "budget": budget,
+                "incurred": incurred,
+                "unincurred": unincurred,
+                "unincurred_display": _optional_float(fact.get("pending_amount")),
+                "overrun_display": _optional_float(fact.get("budget_overrun")),
+                "surplus_display": _optional_float(fact.get("budget_surplus")),
+                "dynamic_display": _float(fact.get("dynamic_amount")),
+                "override": (None if pending_override in (None, "") else str(pending_override)),
+                "dynamic": round(incurred + unincurred, 2),
+                "has_budget": bool(budget),
+                "desc": description,
+                "fee_category": classify_fee_category(
+                    code,
+                    description,
+                    1.0 if code in contract_codes_by_project.get(project_id, set()) else 0.0,
+                ),
+            }
+        amounts[project_id] = project_amounts
+        budget_totals[project_id] = _float(values.get("summary_budget_amount"))
+        incurred_totals[project_id] = _float(values.get("summary_incurred_cost"))
+    if set(amounts) != set(project_ids):
+        return None, {}, {}
+    return amounts, budget_totals, incurred_totals
+
+
+def _p1_contract_codes(
+    fetchall: QueryRunner,
+    *,
+    org_id: str,
+    project_ids: tuple[str, ...],
+) -> dict[str, set[str]]:
+    from .financial_authority import p1_effective_in_dynamic
+
+    rows = fetchall(
+        """select scope.project_id,
+                 coalesce(nullif(leaf.recognized_cost_code,''),leaf.cost_code)
+                   as cost_code,
+                 source.flow_type,source.status,
+                 coalesce(dynamic.value,'') as dynamic_override,
+                 coalesce(override.contract_ids_json,
+                          attribution.contract_ids_json,'[]') as contract_ids_json
+        from business_flow_projection_leaf_rows leaf
+        join lateral (
+          select min(scoped.recognized_project_id) as project_id
+          from business_flow_projection_leaf_rows scoped
+          where scoped.org_id=leaf.org_id
+            and scoped.source_key=leaf.source_key
+            and scoped.record_key=leaf.record_key
+            and scoped.is_leaf=true
+            and scoped.recognized_project_id=any(%s::text[])
+        ) scope on scope.project_id is not null
+        join source_transactions source
+          on source.source_key=leaf.source_key
+         and source.record_key=leaf.record_key
+         and coalesce(source.is_deleted,0)=0
+        left join cell_state dynamic
+          on dynamic.org_id=leaf.org_id
+         and dynamic.record_id=leaf.record_id
+         and dynamic."column"='include_in_dynamic'
+         and coalesce(dynamic.is_deleted,0)=0
+        left join cloud_contract_row_overrides override
+          on override.org_id=leaf.org_id and override.row_id=leaf.row_id
+         and coalesce(override.is_deleted,0)=0
+        left join business_contract_attribution_rows attribution
+          on attribution.org_id=leaf.org_id
+         and attribution.row_id=leaf.row_id
+        where leaf.org_id=%s and leaf.is_leaf=true
+        order by scope.project_id,leaf.source_key,leaf.record_key,
+                 leaf.sort_order,leaf.row_id""",
+        (list(project_ids), org_id),
+    )
+    out: dict[str, set[str]] = {}
+    for row in rows:
+        raw_ids = row.get("contract_ids_json")
+        if isinstance(raw_ids, str):
+            try:
+                raw_ids = json.loads(raw_ids)
+            except json.JSONDecodeError:
+                raw_ids = []
+        if (
+            not isinstance(raw_ids, list)
+            or not raw_ids
+            or not p1_effective_in_dynamic(
+                row.get("flow_type"),
+                row.get("status"),
+                row.get("dynamic_override"),
+            )
+        ):
+            continue
+        project_id = _text(row.get("project_id"))
+        code = _text(row.get("cost_code"))
+        if project_id and code:
+            out.setdefault(project_id, set()).add(code)
+    return out
+
+
 def _dynamic_events(
     fetchall: QueryRunner, *, org_id: str, project_ids: tuple[str, ...]
 ) -> list[tuple[str, str, date, float]]:
     rows = fetchall(
         """select leaf.recognized_project_id as project_id,
-                  leaf.recognized_cost_code as cost_code,leaf.split_amount,
+                  coalesce(nullif(leaf.recognized_cost_code,''),leaf.cost_code)
+                    as cost_code,
+                  leaf.split_amount,
                   source.request_no,source.flow_type,source.status,
                   cell.value as dynamic_override
            from business_flow_projection_leaf_rows leaf
@@ -319,7 +514,12 @@ def _dynamic_events(
         project_id = _text(row.get("project_id"))
         if paid_at and project_id:
             events.append(
-                (project_id, _text(row.get("cost_code")) or "(未识别)", paid_at, _float(row.get("split_amount")))
+                (
+                    project_id,
+                    _text(row.get("cost_code")) or "(未识别)",
+                    paid_at,
+                    _float(row.get("split_amount")),
+                )
             )
     off_process = fetchall(
         """select parent.project_id,parent.cost_code,payment.amount,
@@ -337,9 +537,31 @@ def _dynamic_events(
         project_id = _text(row.get("project_id"))
         if paid_at and project_id:
             events.append(
-                (project_id, _text(row.get("cost_code")) or "(未识别)", paid_at, _float(row.get("amount")))
+                (
+                    project_id,
+                    _text(row.get("cost_code")) or "(未识别)",
+                    paid_at,
+                    _float(row.get("amount")),
+                )
             )
     return events
+
+
+def _p1_payment_code(code: str) -> str:
+    return "(未分类)" if code == "(unrecognized)" else code
+
+
+def _empty_timeline(project_id: str) -> dict[str, Any]:
+    return {
+        "project_id": project_id,
+        "months": [],
+        "by_code": {},
+        "code_total": {},
+    }
+
+
+def _optional_float(value: Any) -> float | None:
+    return None if value is None else _float(value)
 
 
 def _is_dynamic(row: Mapping[str, Any]) -> bool:
@@ -453,9 +675,7 @@ def _metrics_matrix(
                     {
                         f"{project_id}::qty": benchmark_quantity,
                         f"{project_id}::budget": budget,
-                        f"{project_id}::budget_per_benchmark": _divide(
-                            budget, benchmark_quantity
-                        ),
+                        f"{project_id}::budget_per_benchmark": _divide(budget, benchmark_quantity),
                         f"{project_id}::dynamic": dynamic,
                         f"{project_id}::dynamic_per_benchmark": _divide(
                             dynamic, benchmark_quantity

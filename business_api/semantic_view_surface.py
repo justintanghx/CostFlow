@@ -20,12 +20,8 @@ from costflow.services.runtime_presentation import PRESENTATION_STRUCTURE_FIELDS
 from .financial_consistency import METRIC_FIELDS, validate_financial_contract
 
 SCHEMA_VERSION = "semantic_view_surface.v1"
-_QT_DISPLAY_DECIMAL = re.compile(
-    r"[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?"
-)
-COMPOSITE_VIEW_KEYS = frozenset(
-    {"project_budget", "payment", "metrics", "cost_report"}
-)
+_QT_DISPLAY_DECIMAL = re.compile(r"[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?")
+COMPOSITE_VIEW_KEYS = frozenset({"project_budget", "payment", "metrics", "cost_report"})
 _REFERENCE_WIDGET_BINDING_FIELDS = frozenset(
     {
         "schema_version",
@@ -39,12 +35,8 @@ _REFERENCE_WIDGET_BINDING_FIELDS = frozenset(
         "section_bindings",
     }
 )
-_REFERENCE_WIDGET_IDENTITY_FIELDS = frozenset(
-    {"profile_id", "version", "commit", "tree", "tag"}
-)
-FINANCE_VIEW_KEYS = frozenset(
-    {"cost_summary", "payment", "metrics", "cost_report"}
-)
+_REFERENCE_WIDGET_IDENTITY_FIELDS = frozenset({"profile_id", "version", "commit", "tree", "tag"})
+FINANCE_VIEW_KEYS = frozenset({"cost_summary", "payment", "metrics", "cost_report"})
 CORRECTNESS_VALUE_FIELDS = {
     "flow": ("flow_amount", "split_amount"),
     "cost_code": (
@@ -468,9 +460,7 @@ def rebuild_actual_view_surface(
     if str(actual_view.get("revision") or "") != str(snapshot.get("revision") or ""):
         _fail("actual_view_revision_source_mismatch")
     summary = _mapping(actual_view.get("summary"), "actual_view_summary_invalid")
-    metadata = _mapping(
-        presentation.get("metadata"), "actual_view_presentation_metadata_missing"
-    )
+    metadata = _mapping(presentation.get("metadata"), "actual_view_presentation_metadata_missing")
     widget = presentation.get("widget_payload")
     if view_key in COMPOSITE_VIEW_KEYS:
         widget = _mapping(widget, f"actual_view_widget_missing:{view_key}")
@@ -544,7 +534,10 @@ def reference_view_surface(
     footer_raw = reference_view.get("footer")
     if isinstance(footer_raw, list):
         footer: Any = sorted(
-            (_reference_semantic_record(row) for row in _rows(footer_raw, "reference_footer_invalid")),
+            (
+                _reference_semantic_record(row)
+                for row in _rows(footer_raw, "reference_footer_invalid")
+            ),
             key=lambda row: row["record_identity"],
         )
     elif isinstance(footer_raw, Mapping):
@@ -576,9 +569,7 @@ def reference_view_surface(
         normalized_details = [
             {
                 **row,
-                "record_identity": _reference_cost_code_identity(
-                    row["record_identity"]
-                ),
+                "record_identity": _reference_cost_code_identity(row["record_identity"]),
             }
             for row in normalized_details
         ]
@@ -591,17 +582,12 @@ def reference_view_surface(
             reference_view.get("display_oracle_binding"),
         )
         _validate_reference_cost_code_contract_footer(display, footer)
-        normalized_details.extend(
-            _reference_cost_code_display_records(display)
-        )
+        normalized_details.extend(_reference_cost_code_display_records(display))
         normalized_details.sort(key=lambda row: row["record_identity"])
         summary["record_count"] = len(normalized_details)
-    detail_identities = [
-        str(row.get("record_identity") or "") for row in normalized_details
-    ]
-    if (
-        any(not identity for identity in detail_identities)
-        or len(detail_identities) != len(set(detail_identities))
+    detail_identities = [str(row.get("record_identity") or "") for row in normalized_details]
+    if any(not identity for identity in detail_identities) or len(detail_identities) != len(
+        set(detail_identities)
     ):
         _fail(f"reference_view_record_identity_duplicate:{view_key}")
     return {
@@ -745,22 +731,14 @@ def _validate_reference_binding_common(
         _fail(f"{error_prefix}_identity_invalid")
     for field in ("commit", "tree"):
         value = str(identity[field])
-        if (
-            value != value.lower()
-            or len(value) != 40
-            or any(char not in _HEX64 for char in value)
-        ):
+        if value != value.lower() or len(value) != 40 or any(char not in _HEX64 for char in value):
             _fail(f"{error_prefix}_identity_invalid")
     calculation_root = binding.get("calculation_root")
     if (
         not isinstance(calculation_root, Mapping)
-        or set(calculation_root)
-        != {"path", *_REFERENCE_WIDGET_IDENTITY_FIELDS}
+        or set(calculation_root) != {"path", *_REFERENCE_WIDGET_IDENTITY_FIELDS}
         or not str(calculation_root.get("path") or "").strip()
-        or {
-            field: calculation_root.get(field)
-            for field in _REFERENCE_WIDGET_IDENTITY_FIELDS
-        }
+        or {field: calculation_root.get(field) for field in _REFERENCE_WIDGET_IDENTITY_FIELDS}
         != dict(identity)
     ):
         _fail(f"{error_prefix}_root_invalid")
@@ -782,8 +760,7 @@ def _validate_reference_binding_common(
             or not _is_lower_hex64(value_hash)
             or not isinstance(descriptor, Mapping)
             or set(descriptor) != {"schema_version", "payload", "sha256"}
-            or descriptor.get("schema_version")
-            != _INPUT_DESCRIPTOR_SCHEMA_VERSION
+            or descriptor.get("schema_version") != _INPUT_DESCRIPTOR_SCHEMA_VERSION
             or descriptor.get("sha256") != value_hash
             or canonical_hash(descriptor.get("payload")) != value_hash
         ):
@@ -793,15 +770,9 @@ def _validate_reference_binding_common(
         _fail(f"{error_prefix}_module_receipts_missing")
     seen_modules: set[tuple[str, str]] = set()
     for module in modules:
-        module_name = (
-            str(module.get("module") or "")
-            if isinstance(module, Mapping)
-            else ""
-        )
+        module_name = str(module.get("module") or "") if isinstance(module, Mapping) else ""
         relative_path = (
-            str(module.get("relative_path") or "")
-            if isinstance(module, Mapping)
-            else ""
+            str(module.get("relative_path") or "") if isinstance(module, Mapping) else ""
         )
         symbols = module.get("symbols") if isinstance(module, Mapping) else None
         module_identity = (module_name, relative_path)
@@ -813,20 +784,14 @@ def _validate_reference_binding_common(
             or not _is_lower_hex64(module.get("sha256"))
             or not isinstance(symbols, list)
             or not symbols
-            or any(
-                not isinstance(symbol, str) or not symbol.strip()
-                for symbol in symbols
-            )
+            or any(not isinstance(symbol, str) or not symbol.strip() for symbol in symbols)
             or len(set(symbols)) != len(symbols)
             or module_identity in seen_modules
         ):
             _fail(f"{error_prefix}_module_receipt_invalid")
         seen_modules.add(module_identity)
     section_bindings = binding.get("section_bindings")
-    if (
-        not isinstance(section_bindings, Mapping)
-        or set(section_bindings) != set(section_payloads)
-    ):
+    if not isinstance(section_bindings, Mapping) or set(section_bindings) != set(section_payloads):
         _fail(f"{error_prefix}_section_bindings_invalid")
     for section, (
         section_payload,
@@ -857,8 +822,7 @@ def _validate_reference_cost_code_display_payload(
     display: Mapping[str, Any],
 ) -> None:
     if (
-        display.get("schema_version")
-        != "costflow.cost_code_display_oracle.v1"
+        display.get("schema_version") != "costflow.cost_code_display_oracle.v1"
         or tuple(display.get("column_keys") or ()) != COST_CODE_DISPLAY_FIELDS
     ):
         _fail("reference_view_cost_code_display_contract_invalid")
@@ -876,9 +840,7 @@ def _validate_reference_cost_code_display_payload(
     ):
         _fail("reference_view_cost_code_display_contract_invalid")
     column_keys = [
-        str(column.get("key") or "")
-        for column in columns
-        if isinstance(column, Mapping)
+        str(column.get("key") or "") for column in columns if isinstance(column, Mapping)
     ]
     if tuple(column_keys) != COST_CODE_DISPLAY_FIELDS:
         _fail("reference_view_cost_code_display_columns_invalid")
@@ -893,30 +855,22 @@ def _validate_reference_cost_code_display_payload(
     }
     if (
         omissions.get("nonnumeric_display_fields") != expected_nonnumeric
-        or omissions.get("structured_display_fields")
-        != ["subject_contract_amount"]
-        or set(omissions.get("hierarchy_fields") or ())
-        != expected_hierarchy
+        or omissions.get("structured_display_fields") != ["subject_contract_amount"]
+        or set(omissions.get("hierarchy_fields") or ()) != expected_hierarchy
     ):
         _fail("reference_view_cost_code_display_omissions_invalid")
     seen: set[str] = set()
     for row in rows:
-        if not isinstance(row, Mapping) or set(row) != set(
-            COST_CODE_DISPLAY_ROW_FIELDS
-        ):
+        if not isinstance(row, Mapping) or set(row) != set(COST_CODE_DISPLAY_ROW_FIELDS):
             _fail("reference_view_cost_code_display_row_invalid")
         identity_value = str(row.get("identity") or "")
         cells = row.get("cells")
         contract_display = row.get("contract_display")
         scope_lines = (
-            contract_display.get("scope_lines")
-            if isinstance(contract_display, Mapping)
-            else None
+            contract_display.get("scope_lines") if isinstance(contract_display, Mapping) else None
         )
         amount_lines = (
-            contract_display.get("amount_lines")
-            if isinstance(contract_display, Mapping)
-            else None
+            contract_display.get("amount_lines") if isinstance(contract_display, Mapping) else None
         )
         if (
             not identity_value
@@ -924,17 +878,13 @@ def _validate_reference_cost_code_display_payload(
             or not isinstance(cells, Mapping)
             or set(cells) != set(COST_CODE_DISPLAY_FIELDS)
             or not isinstance(contract_display, Mapping)
-            or contract_display.get("scope_text")
-            != cells["subject_contract_names"]
-            or contract_display.get("amount_text")
-            != cells["subject_contract_amount"]
+            or contract_display.get("scope_text") != cells["subject_contract_names"]
+            or contract_display.get("amount_text") != cells["subject_contract_amount"]
             or not isinstance(scope_lines, list)
             or not isinstance(amount_lines, list)
-            or len(scope_lines)
-            not in {len(amount_lines), len(amount_lines) * 2}
+            or len(scope_lines) not in {len(amount_lines), len(amount_lines) * 2}
             or any(
-                not isinstance(line, Mapping)
-                or line.get("ordinal") != ordinal
+                not isinstance(line, Mapping) or line.get("ordinal") != ordinal
                 for ordinal, line in enumerate(amount_lines, start=1)
             )
         ):
@@ -963,12 +913,9 @@ def _validate_reference_cost_code_contract_footer(
         row
         for row in footer
         if isinstance(row, Mapping)
-        and str(row.get("record_identity") or "")
-        == "__totals__:subject_contract_amount"
+        and str(row.get("record_identity") or "") == "__totals__:subject_contract_amount"
     ]
-    if len(matches) != 1 or _decimal_text(matches[0].get("amount")) != _decimal_text(
-        expected
-    ):
+    if len(matches) != 1 or _decimal_text(matches[0].get("amount")) != _decimal_text(expected):
         _fail("reference_view_cost_code_numeric_footer_mismatch")
 
 
@@ -1096,8 +1043,7 @@ def _validate_snapshot_manifest(
         payload.get("schema_version") != "cloud_ui_snapshot.v1"
         or str(payload.get("view_key") or "") != view_key
         or payload.get("complete") is not True
-        or str(payload.get("projection_revision") or "")
-        != str(snapshot.get("revision") or "")
+        or str(payload.get("projection_revision") or "") != str(snapshot.get("revision") or "")
         or not isinstance(payload.get("presentation"), Mapping)
         or not isinstance(payload.get("rows"), list)
     ):
@@ -1139,9 +1085,7 @@ def _validate_row_identities(rows: list[dict[str, Any]]) -> None:
 
 
 def _validate_required_values(view_key: str, rows: list[dict[str, Any]]) -> None:
-    required = CORRECTNESS_VALUE_FIELDS.get(view_key) or REQUIRED_VALUE_FIELDS.get(
-        view_key, ()
-    )
+    required = CORRECTNESS_VALUE_FIELDS.get(view_key) or REQUIRED_VALUE_FIELDS.get(view_key, ())
     for row in rows:
         values = _mapping(row.get("values"), "actual_view_values_invalid")
         row_required = required
@@ -1176,10 +1120,6 @@ def _semantic_details(
             values = dict(row["values"])
             identity = _correctness_identity(view_key, row, values)
             for field in SEMANTIC_CORRECTNESS_FIELDS[view_key]:
-                if values[field] is None or (
-                    isinstance(values[field], str) and not values[field].strip()
-                ):
-                    continue
                 if view_key == "flow" and _display_decimal_text(values[field]) == "0":
                     continue
                 records.append(_metric_record(f"{identity}:{field}", field, values[field]))
@@ -1187,10 +1127,7 @@ def _semantic_details(
                 "cost_code": "subject_budget_overrun",
                 "fee_category": "fee_budget_overrun",
             }.get(view_key)
-            if (
-                optional_overrun
-                and _display_decimal_text(values.get(optional_overrun)) != "0"
-            ):
+            if optional_overrun and _display_decimal_text(values.get(optional_overrun)) != "0":
                 records.append(
                     _metric_record(
                         f"{identity}:{optional_overrun}",
@@ -1199,6 +1136,7 @@ def _semantic_details(
                     )
                 )
         if view_key == "cost_code":
+            records = list({str(record["record_identity"]): record for record in records}.values())
             records.extend(_actual_cost_code_display_records(rows))
         return sorted(records, key=lambda row: row["record_identity"])
     if view_key == "project_info":
@@ -1238,9 +1176,7 @@ def _semantic_details(
                 _semantic_record(
                     str(row["values"]["id"]),
                     cost_code=str(row["values"]["scope_cost_code"] or ""),
-                    paid_amount=_display_decimal_text(
-                        row["values"]["wk_applied_amount"]
-                    ),
+                    paid_amount=_display_decimal_text(row["values"]["wk_applied_amount"]),
                     split_result={
                         **_selected(
                             row["values"],
@@ -1253,9 +1189,7 @@ def _semantic_details(
                                 "scope_cost_code",
                             ),
                         ),
-                        "recognized_name": str(
-                            row["values"].get("recognized_name") or ""
-                        ),
+                        "recognized_name": str(row["values"].get("recognized_name") or ""),
                     },
                 )
                 for row in rows
@@ -1268,9 +1202,7 @@ def _semantic_details(
                 _semantic_record(
                     str(row["values"]["off_process_cost_id"]),
                     project=str(
-                        row["values"].get("project_id")
-                        or row["values"].get("project_name")
-                        or ""
+                        row["values"].get("project_id") or row["values"].get("project_name") or ""
                     ),
                     cost_code=str(row["values"].get("cost_code") or ""),
                     amount=row["values"]["amount"],
@@ -1359,9 +1291,7 @@ def _semantic_footer_summary(
                 _fail(f"actual_view_required_footer_missing:{view_key}:{field}")
             cells.append(_metric_record(f"__totals__:{field}", field, footer[field]))
         _validate_actual_record_count(actual_summary, rows)
-        return sorted(cells, key=lambda row: row["record_identity"]), {
-            "record_count": len(details)
-        }
+        return sorted(cells, key=lambda row: row["record_identity"]), {"record_count": len(details)}
     if view_key in FINANCE_VIEW_KEYS:
         metrics = _financial_metrics(financial)
         _validate_actual_record_count(actual_summary, rows)
@@ -1400,13 +1330,9 @@ def _actual_cost_code_display_records(
         if not isinstance(values, Mapping):
             invalid_fields.add("values")
             continue
+        missing_fields.update(field for field in COST_CODE_DISPLAY_FIELDS if field not in values)
         missing_fields.update(
-            field for field in COST_CODE_DISPLAY_FIELDS if field not in values
-        )
-        missing_fields.update(
-            field
-            for field in COST_CODE_ACTUAL_HIERARCHY_FIELDS
-            if field not in values
+            field for field in COST_CODE_ACTUAL_HIERARCHY_FIELDS if field not in values
         )
         if not str(values.get("row_id") or ""):
             invalid_fields.add("row_id")
@@ -1421,9 +1347,7 @@ def _actual_cost_code_display_records(
                 "missing_fields": sorted(missing_fields),
                 "invalid_fields": sorted(invalid_fields),
                 "required_display_fields": list(COST_CODE_DISPLAY_FIELDS),
-                "required_hierarchy_fields": sorted(
-                    COST_CODE_ACTUAL_HIERARCHY_FIELDS
-                ),
+                "required_hierarchy_fields": sorted(COST_CODE_ACTUAL_HIERARCHY_FIELDS),
             },
         )
 
@@ -1437,9 +1361,7 @@ def _actual_cost_code_display_records(
             code = str(values.get("scope_cost_code") or "")
             identity = f"scope:{code or '__unmatched__'}"
         else:
-            parent_identity = _actual_display_merge_identity(
-                values["parent_row_key"]
-            )
+            parent_identity = _actual_display_merge_identity(values["parent_row_key"])
             identity = f"detail:{parent_identity}:{source_row_id}"
         if identity in seen:
             _fail(
@@ -1447,31 +1369,21 @@ def _actual_cost_code_display_records(
                 evidence={"identity": identity},
             )
         seen.add(identity)
-        cells = {
-            field: _display_value(values[field])
-            for field in COST_CODE_DISPLAY_FIELDS
-        }
+        cells = {field: _display_value(values[field]) for field in COST_CODE_DISPLAY_FIELDS}
         display_row = {
             "display_ordinal": ordinal,
             "identity": identity,
-            "parent_identity": _actual_display_merge_identity(
-                values["parent_row_key"]
-            ),
+            "parent_identity": _actual_display_merge_identity(values["parent_row_key"]),
             "source_row_id": source_row_id,
             "record_id": int(values["record_id"]),
             "level": int(values["level"]),
             "is_group": is_group,
-            "merge_identity": _actual_display_merge_identity(
-                values["merge_group"]
-            ),
+            "merge_identity": _actual_display_merge_identity(values["merge_group"]),
             "cost_code_level": int(values["cost_code_level"]),
             "default_collapsed": bool(values["default_collapsed"]),
-            "shared_columns": sorted(
-                str(field) for field in values["shared_columns"]
-            ),
+            "shared_columns": sorted(str(field) for field in values["shared_columns"]),
             "span_overrides": {
-                str(key): str(value)
-                for key, value in sorted(values["span_overrides"].items())
+                str(key): str(value) for key, value in sorted(values["span_overrides"].items())
             },
             "cells": cells,
             "contract_display": _actual_contract_display(
@@ -1573,24 +1485,16 @@ def _validate_actual_footer_binding(
         metrics = _mapping(financial.get("metrics"), "financial_metrics_invalid")
         for metric, provider_field in METRIC_FIELDS.items():
             if provider_field not in cells:
-                _fail(
-                    f"actual_view_required_footer_missing:cost_summary:{provider_field}"
-                )
+                _fail(f"actual_view_required_footer_missing:cost_summary:{provider_field}")
             if _decimal_text(cells[provider_field]) != _decimal_text(metrics[metric]):
                 _fail(f"actual_view_footer_source_mismatch:cost_summary:{provider_field}")
         return
     if view_key == "contract_ledger":
         cells = _mapping(footer, "actual_view_footer_invalid:contract_ledger")
         headers = [
-            row
-            for row in rows
-            if str(row.get("entity_type") or "") != "contract_ledger_line"
+            row for row in rows if str(row.get("entity_type") or "") != "contract_ledger_line"
         ]
-        lines = [
-            row
-            for row in rows
-            if str(row.get("entity_type") or "") == "contract_ledger_line"
-        ]
+        lines = [row for row in rows if str(row.get("entity_type") or "") == "contract_ledger_line"]
         _require_footer_total(
             cells,
             view_key=view_key,
@@ -1659,9 +1563,7 @@ def _validate_composite_widget(
         tabs = _rows(widget.get("tabs"), "project_budget_widget_tabs_invalid")
         current_id = str(widget.get("current_version_id") or "")
         current = widget.get("current_version")
-        matches = [
-            row for row in versions if str(row.get("version_id") or "") == current_id
-        ]
+        matches = [row for row in versions if str(row.get("version_id") or "") == current_id]
         if (
             not versions
             or len(tabs) != 1
@@ -1677,14 +1579,22 @@ def _validate_composite_widget(
         )
         if set(timelines) != {"month", "week", "half_month", "quarter"}:
             _fail("actual_view_widget_granularity_incomplete:payment")
-        if widget.get("granularity") != "month" or widget.get("timelines") != timelines["month"]:
+        canonical = widget.get("timelines")
+        month = timelines["month"]
+        month_matches = canonical == month
+        if (
+            not month_matches
+            and isinstance(canonical, Mapping)
+            and len(canonical) == 1
+            and isinstance(month, Mapping)
+        ):
+            month_matches = next(iter(canonical.values())) == month
+        if widget.get("granularity") != "month" or not month_matches:
             _fail("actual_view_widget_month_mismatch:payment")
     elif view_key == "metrics":
         for table in ("building", "benchmark", "contract"):
             value = widget.get(table)
-            if not isinstance(value, Mapping) or not isinstance(
-                value.get("rows"), list
-            ):
+            if not isinstance(value, Mapping) or not isinstance(value.get("rows"), list):
                 _fail(f"actual_view_widget_table_invalid:metrics:{table}")
     elif view_key == "cost_report":
         snapshots = _rows(widget.get("snapshots"), "cost_report_widget_snapshots_invalid")
@@ -1837,10 +1747,7 @@ def _contract_records(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 contract_id,
                 project=str(contract.get("project_id") or ""),
                 cost_code=(
-                    sorted(
-                        str(line.get("scope_cost_code") or "")
-                        for line in contract_lines
-                    )
+                    sorted(str(line.get("scope_cost_code") or "") for line in contract_lines)
                     if contract_lines
                     else ""
                 ),
@@ -1865,9 +1772,7 @@ def _correctness_identity(
     if view_key == "cost_code":
         row_key = str(row.get("row_key") or "")
         identity = (
-            str(values.get("row_id") or row_key)
-            if not bool(values.get("is_group"))
-            else row_key
+            str(values.get("row_id") or row_key) if not bool(values.get("is_group")) else row_key
         )
         if not identity:
             _fail("actual_view_cost_code_identity_missing")
@@ -1998,11 +1903,7 @@ def _canonical_composite_widget(
         ]
         current_version_id = str(widget.get("current_version_id") or "")
         current = next(
-            (
-                row
-                for row in versions
-                if str(row.get("version_id") or "") == current_version_id
-            ),
+            (row for row in versions if str(row.get("version_id") or "") == current_version_id),
             None,
         )
         return _canonical(
@@ -2084,20 +1985,13 @@ def _stable_cost_report_snapshots(
     """Select one deterministic capture per project and normalize P1 totals."""
 
     selected: dict[str, dict[str, Any]] = {}
-    for row in sorted(
-        rows,
-        key=lambda item: (
-            str(item.get("created_at") or ""),
-            str(item.get("id") or ""),
-        ),
-    ):
+    for row in rows:
         project_id = str(row.get("project_id") or "").strip()
         if not project_id:
             _fail("cost_report_project_identity_invalid")
         selected[project_id] = row
     return [
-        _canonical_cost_report_snapshot(selected[project_id])
-        for project_id in sorted(selected)
+        _canonical_cost_report_snapshot(selected[project_id]) for project_id in sorted(selected)
     ]
 
 

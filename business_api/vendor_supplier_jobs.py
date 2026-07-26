@@ -10,6 +10,7 @@ from typing import Any
 from costflow.project_map import VendorIndex, VendorResolver, make_vendor
 from costflow.schema import record_id_for_key
 
+from .financial_authority import p1_effective_in_dynamic
 from .job_control import checkpoint_job
 
 ORG_ID = "local"
@@ -106,9 +107,7 @@ async def rebuild_vendor_resolution(
         )
         flow_output = await cur.fetchone()
         if flow_output is None:
-            raise RuntimeError(
-                "vendor resolution requires the matching persisted leaf projection"
-            )
+            raise RuntimeError("vendor resolution requires the matching persisted leaf projection")
         required_flow_revision = int(flow_output.get("output_revision") or 0)
 
     await cur.execute(
@@ -248,9 +247,7 @@ async def recalculate_supplier_rollups(
         return SupplierRollupResult(
             output_revision=int(replay.get("output_revision") or 0),
             row_count=int(replay.get("row_count") or 0),
-            vendor_resolution_revision=int(
-                replay.get("vendor_resolution_revision") or 0
-            ),
+            vendor_resolution_revision=int(replay.get("vendor_resolution_revision") or 0),
             leaf_output_revision=int(replay.get("leaf_output_revision") or 0),
         )
 
@@ -266,9 +263,7 @@ async def recalculate_supplier_rollups(
     )
     upstream = await cur.fetchone()
     if upstream is None:
-        raise RuntimeError(
-            "supplier rollup requires this operation's persisted vendor resolution"
-        )
+        raise RuntimeError("supplier rollup requires this operation's persisted vendor resolution")
     vendor_resolution_revision = int(upstream.get("output_revision") or 0)
 
     await cur.execute(
@@ -432,16 +427,39 @@ async def _resolved_leaf_rows(
 ) -> list[dict[str, Any]]:
     await cur.execute(
         """
-        select leaf.recognized_project_id as project_id,leaf.row_id,
+        select scope.project_id,leaf.row_id,
                resolution.record_id,leaf.split_amount,
                leaf.output_revision as leaf_output_revision,
                resolution.raw_payee,resolution.recognized_vendor_id,
-               resolution.vendor_number,resolution.recognized_vendor_name
+               resolution.vendor_number,resolution.recognized_vendor_name,
+               source.flow_type,source.status,
+               coalesce(dynamic.value,'') as dynamic_override
         from business_flow_projection_leaf_rows leaf
+        join lateral (
+          select min(scoped.recognized_project_id) as project_id
+          from business_flow_projection_leaf_rows scoped
+          where scoped.org_id=leaf.org_id
+            and scoped.source_key=leaf.source_key
+            and scoped.record_key=leaf.record_key
+            and scoped.is_leaf=true
+            and (
+              cardinality(%s::text[])=0
+              or scoped.recognized_project_id=any(%s::text[])
+            )
+        ) scope on scope.project_id is not null
         join business_vendor_resolution_rows resolution
           on resolution.org_id=leaf.org_id
          and resolution.source_key=leaf.source_key
          and resolution.record_key=leaf.record_key
+        join source_transactions source
+          on source.source_key=leaf.source_key
+         and source.record_key=leaf.record_key
+         and coalesce(source.is_deleted,0)=0
+        left join cell_state dynamic
+          on dynamic.org_id=leaf.org_id
+         and dynamic.record_id=leaf.record_id
+         and dynamic."column"='include_in_dynamic'
+         and coalesce(dynamic.is_deleted,0)=0
         join cloud_project_master project
           on project.org_id=leaf.org_id
          and project.project_id=leaf.recognized_project_id
@@ -450,14 +468,20 @@ async def _resolved_leaf_rows(
           and coalesce(leaf.recognized_project_id,'')<>''
           and leaf.recognized_project_state in
               ('confirmed','suggested','manual_override','user')
-          and (cardinality(%s::text[])=0
-               or leaf.recognized_project_id=any(%s::text[]))
-        order by leaf.recognized_project_id,leaf.source_key,leaf.record_key,
+        order by scope.project_id,leaf.source_key,leaf.record_key,
                  leaf.sort_order,leaf.row_id
         """,
-        (ORG_ID, list(project_ids), list(project_ids)),
+        (list(project_ids), list(project_ids), ORG_ID),
     )
-    return [dict(row) for row in await cur.fetchall()]
+    return [
+        dict(row)
+        for row in await cur.fetchall()
+        if p1_effective_in_dynamic(
+            row.get("flow_type"),
+            row.get("status"),
+            row.get("dynamic_override"),
+        )
+    ]
 
 
 def _supplier_rollup_rows(

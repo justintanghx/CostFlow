@@ -193,6 +193,9 @@ class _SupplierCursor:
                     "recognized_vendor_id": "V-1",
                     "vendor_number": "V-001",
                     "recognized_vendor_name": "Home Depot",
+                    "flow_type": "Speed Lark",
+                    "status": "Approved",
+                    "dynamic_override": "",
                 },
                 {
                     "project_id": "project-1",
@@ -204,6 +207,9 @@ class _SupplierCursor:
                     "recognized_vendor_id": "V-1",
                     "vendor_number": "V-001",
                     "recognized_vendor_name": "Home Depot",
+                    "flow_type": "Speed Lark",
+                    "status": "Approved",
+                    "dynamic_override": "",
                 },
                 {
                     "project_id": "project-1",
@@ -215,6 +221,23 @@ class _SupplierCursor:
                     "recognized_vendor_id": "",
                     "vendor_number": "",
                     "recognized_vendor_name": "",
+                    "flow_type": "Speed Lark",
+                    "status": "Approved",
+                    "dynamic_override": "",
+                },
+                {
+                    "project_id": "project-1",
+                    "row_id": "leaf-recalled",
+                    "record_id": 103,
+                    "split_amount": "5000.00",
+                    "leaf_output_revision": 11,
+                    "raw_payee": "Bulkbuild Material",
+                    "recognized_vendor_id": "",
+                    "vendor_number": "",
+                    "recognized_vendor_name": "",
+                    "flow_type": "Speed Lark",
+                    "status": "Recalled",
+                    "dynamic_override": "",
                 },
             ]
         else:
@@ -472,6 +495,10 @@ def test_supplier_rollup_includes_zero_master_and_leaf_unmatched_totals() -> Non
     assert "coalesce(project.is_deleted,0)=0" in leaf_query
     assert "leaf.recognized_project_state in" in leaf_query
     assert "'confirmed','suggested','manual_override','user'" in leaf_query
+    assert "join lateral" in leaf_query
+    assert "scoped.recognized_project_id=any" in leaf_query
+    assert "join source_transactions source" in leaf_query
+    assert "dynamic.\"column\"='include_in_dynamic'" in leaf_query
 
 
 def test_vendor_and_supplier_jobs_replay_their_typed_manifests_without_writes() -> None:

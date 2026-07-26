@@ -208,14 +208,10 @@ def normalize_runtime_presentation_row(
         "merge_group": _text(_lookup(raw, normalized_values, "merge_group")),
         "shared_columns": shared_columns,
         "span_overrides": span_overrides,
-        "default_collapsed": bool(
-            _lookup(raw, normalized_values, "default_collapsed", False)
-        ),
+        "default_collapsed": bool(_lookup(raw, normalized_values, "default_collapsed", False)),
         "footer_own": footer_own,
     }
-    normalized_values.update(
-        {field: structure[field] for field in PRESENTATION_STRUCTURE_FIELDS}
-    )
+    normalized_values.update({field: structure[field] for field in PRESENTATION_STRUCTURE_FIELDS})
     return structure, normalized_values
 
 
@@ -228,7 +224,7 @@ def validate_runtime_presentation_rows(
     clean_view = str(view_key or "").strip()
     normalized: list[dict[str, Any]] = []
     seen_row_keys: set[str] = set()
-    seen_source_row_ids: set[str] = set()
+    seen_source_row_ids: set[tuple[str, str]] = set()
     seen_entities: set[tuple[str, str]] = set()
     source_by_record_id: dict[int, tuple[str, str]] = {}
     record_id_by_source: dict[tuple[str, str], int] = {}
@@ -248,9 +244,7 @@ def validate_runtime_presentation_rows(
 
         for field in PRESENTATION_STRUCTURE_FIELDS:
             if field not in row or field not in values:
-                raise RuntimePresentationError(
-                    f"runtime presentation field {field!r} is missing"
-                )
+                raise RuntimePresentationError(f"runtime presentation field {field!r} is missing")
             if _canonical_structure_value(field, row[field]) != _canonical_structure_value(
                 field, values[field]
             ):
@@ -261,15 +255,15 @@ def validate_runtime_presentation_rows(
         source_key = _text(row["source_key"])
         record_key = _text(row["record_key"])
         if bool(source_key) != bool(record_key):
-            raise RuntimePresentationError(
-                "runtime presentation source identity is incomplete"
-            )
+            raise RuntimePresentationError("runtime presentation source identity is incomplete")
         source_row_id = _text(row["row_id"])
-        if not source_row_id or source_row_id in seen_source_row_ids:
+        source_row_parent = _text(row["parent_row_key"]) if clean_view == "cost_code" else ""
+        source_row_identity = (source_row_parent, source_row_id)
+        if not source_row_id or source_row_identity in seen_source_row_ids:
             raise RuntimePresentationError(
                 "runtime presentation source row identity is missing or duplicated"
             )
-        seen_source_row_ids.add(source_row_id)
+        seen_source_row_ids.add(source_row_identity)
 
         entity = (_text(row.get("entity_type")), _text(row.get("entity_id")))
         if not all(entity) or entity in seen_entities:
@@ -304,9 +298,7 @@ def validate_runtime_presentation_rows(
         parent_key = _text(row["parent_row_key"])
         if parent_key:
             if parent_key == row_key or parent_key not in by_row_key:
-                raise RuntimePresentationError(
-                    "runtime presentation parent must precede its child"
-                )
+                raise RuntimePresentationError("runtime presentation parent must precede its child")
 
         normalized_row = dict(row)
         normalized_row["values"] = dict(values)
@@ -324,19 +316,20 @@ def validate_runtime_presentation_rows(
 def cost_code_display_aliases(values: Mapping[str, Any]) -> dict[str, Any]:
     """Return the complete 38-field Cost Code desktop display contract."""
 
+    if values.get("_exact_p1_display") is True:
+        return {field: values.get(field, "") for field in COST_CODE_DISPLAY_FIELDS}
+
     code = _text(values.get("scope_cost_code"))
     description = _text(values.get("cost_code_description"))
     flow_reason = _text(values.get("flow_reason") or values.get("desc_reason"))
     flow_details = _text(values.get("flow_details") or values.get("desc_details"))
     flow_project = _text(values.get("flow_project") or values.get("desc_project"))
-    recognized_code = _text(
-        values.get("recognized_cost_code")
-        or values.get("flow_cost_code")
-        or values.get("scope_cost_code")
+    recognized_code = (
+        _text(values.get("recognized_cost_code"))
+        if "recognized_cost_code" in values
+        else _text(values.get("flow_cost_code") or values.get("scope_cost_code"))
     )
-    recognized_description = description or _text(
-        values.get("recognized_cost_code_desc")
-    )
+    recognized_description = description or _text(values.get("recognized_cost_code_desc"))
     if recognized_code and recognized_description:
         recognized_code = f"{recognized_code} {recognized_description}"
     detail_parts = [
@@ -350,12 +343,9 @@ def cost_code_display_aliases(values: Mapping[str, Any]) -> dict[str, Any]:
     if not attachment_hint and _text(values.get("attachment") or values.get("url")):
         attachment_hint = True
     aliases = {
-        "cc_code": _text(values.get("cc_code")) or " ".join(
-            item for item in (code, description) if item
-        ),
-        "cc_desc_zh": _text(
-            values.get("cc_desc_zh") or values.get("cost_code_description_zh")
-        ),
+        "cc_code": _text(values.get("cc_code"))
+        or " ".join(item for item in (code, description) if item),
+        "cc_desc_zh": _text(values.get("cc_desc_zh") or values.get("cost_code_description_zh")),
         "bg_item": values.get("bg_item", ""),
         "bg_desc": values.get("bg_desc", ""),
         "bg_qty": values.get("bg_qty", ""),
@@ -364,12 +354,8 @@ def cost_code_display_aliases(values: Mapping[str, Any]) -> dict[str, Any]:
         "bg_amount": values.get("bg_amount", ""),
         "bg_remark": values.get("bg_remark", ""),
         "subject_dynamic_cost": values.get("subject_dynamic_cost", ""),
-        "subject_incurred_dynamic_cost": values.get(
-            "subject_incurred_dynamic_cost", ""
-        ),
-        "subject_unincurred_dynamic_cost": values.get(
-            "subject_unincurred_dynamic_cost", ""
-        ),
+        "subject_incurred_dynamic_cost": values.get("subject_incurred_dynamic_cost", ""),
+        "subject_unincurred_dynamic_cost": values.get("subject_unincurred_dynamic_cost", ""),
         "subject_unincurred_remark": values.get("subject_unincurred_remark", ""),
         "subject_budget_overrun": values.get("subject_budget_overrun", ""),
         "subject_budget_surplus": values.get("subject_budget_surplus", ""),
@@ -415,31 +401,27 @@ def cost_code_display_aliases(values: Mapping[str, Any]) -> dict[str, Any]:
         "remark": values.get("remark", ""),
         "adjustment_log": values.get("adjustment_log", ""),
         "download_info": (
-            values.get("download_info") or "0 / —"
-            if is_detail
-            else values.get("download_info", "")
+            values.get("download_info") or "0 / —" if is_detail else values.get("download_info", "")
         ),
     }
     return {field: aliases.get(field, "") for field in COST_CODE_DISPLAY_FIELDS}
 
 
 def fee_category_display_aliases(values: Mapping[str, Any]) -> dict[str, Any]:
+    if values.get("_exact_p1_display") is True:
+        return {field: values.get(field, "") for field in FEE_CATEGORY_DISPLAY_FIELDS}
+
     code = _text(values.get("scope_cost_code"))
     description = _text(values.get("cost_code_description"))
     aliases = {
         "fee_category": values.get("fee_category", ""),
-        "fee_cc_code": _text(values.get("fee_cc_code")) or " ".join(
-            item for item in (code, description) if item
-        ),
+        "fee_cc_code": _text(values.get("fee_cc_code"))
+        or " ".join(item for item in (code, description) if item),
         "fee_cc_desc_zh": values.get("fee_cc_desc_zh")
         or values.get("cost_code_description_zh", ""),
         "fee_budget_amount": values.get("fee_budget_amount", ""),
-        "fee_incurred_dynamic_cost": values.get(
-            "fee_incurred_dynamic_cost", ""
-        ),
-        "fee_unincurred_dynamic_cost": values.get(
-            "fee_unincurred_dynamic_cost", ""
-        ),
+        "fee_incurred_dynamic_cost": values.get("fee_incurred_dynamic_cost", ""),
+        "fee_unincurred_dynamic_cost": values.get("fee_unincurred_dynamic_cost", ""),
         "fee_dynamic_cost": values.get("fee_dynamic_cost", ""),
         "fee_budget_overrun": values.get("fee_budget_overrun", ""),
         "fee_budget_surplus": values.get("fee_budget_surplus", ""),
@@ -492,9 +474,7 @@ def _validate_cost_code_row(
     if merge_group != _text(parent["merge_group"]):
         raise RuntimePresentationError("cost-code detail merge group mismatches its parent")
     expected_shared = frozenset(parent["shared_columns"]) | (
-        COST_CODE_SOURCE_SHARED_COLUMNS
-        if level == 3
-        else frozenset()
+        COST_CODE_SOURCE_SHARED_COLUMNS if level == 3 else frozenset()
     )
     if shared != expected_shared or spans != parent["span_overrides"]:
         raise RuntimePresentationError("cost-code detail merge geometry mismatches its parent")
@@ -569,9 +549,7 @@ def _integer(value: Any, *, default: int, field: str) -> int:
     try:
         return int(value)
     except (TypeError, ValueError) as exc:
-        raise RuntimePresentationError(
-            f"runtime presentation {field} is malformed"
-        ) from exc
+        raise RuntimePresentationError(f"runtime presentation {field} is malformed") from exc
 
 
 def _string_list(value: Any, *, field: str) -> list[str]:
@@ -605,9 +583,7 @@ def _number_mapping(value: Any, *, field: str) -> dict[str, float]:
                 Decimal(str(item or "0").replace(",", "").replace("$", "").strip() or "0")
             )
         except (InvalidOperation, TypeError, ValueError) as exc:
-            raise RuntimePresentationError(
-                f"runtime presentation {field} is malformed"
-            ) from exc
+            raise RuntimePresentationError(f"runtime presentation {field} is malformed") from exc
     return dict(sorted(result.items()))
 
 

@@ -8,7 +8,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from business_api import create_app
-from business_api.analysis_projections import _supplier_row, read_analysis_projection
+from business_api.analysis_projections import (
+    _p1_ledger_contracts,
+    _supplier_row,
+    read_analysis_projection,
+)
 from business_api.config import Settings
 from business_api.financial_consistency import build_financial_contract
 from business_api.models import TokenResponse, UserContext
@@ -19,10 +23,14 @@ from business_api.runtime_snapshots import (
     merge_runtime_pages,
     normalize_runtime_snapshot,
 )
+from business_api.semantic_view_surface import _semantic_details
 from costflow.app.controllers.cloud_authority import CloudAuthorityMixin
 from costflow.cost_logic import FEE_SUBCONTRACTOR, classify_fee_category
 from costflow.services.analysis_views import build_cost_metrics_analysis_view
-from costflow.services.cloud_financial_display import build_cloud_financial_display
+from costflow.services.cloud_financial_display import (
+    _sum_authoritative_column,
+    build_cloud_financial_display,
+)
 from costflow.services.cloud_runtime import canonical_snapshot_content_hash
 from costflow.services.cloud_view_authority import (
     SnapshotValidationError,
@@ -65,6 +73,64 @@ def test_cost_code_display_keeps_description_that_is_a_code_substring() -> None:
     assert aliases["recognized_cost_code"] == "12-30-0010 Framing Labor"
     assert aliases["sw_cost_code"] == aliases["recognized_cost_code"]
     assert aliases["download_info"] == "0 / —"
+
+
+def test_cost_code_display_preserves_explicit_unrecognized_detail() -> None:
+    aliases = cost_code_display_aliases(
+        {
+            "row_kind": "detail",
+            "recognized_cost_code": "",
+            "flow_cost_code": "99-99-9999",
+            "scope_cost_code": "(unrecognized)",
+        }
+    )
+
+    assert aliases["recognized_cost_code"] == ""
+    assert aliases["sw_cost_code"] == ""
+
+
+def test_cost_code_footer_uses_source_row_identity_for_leaf_only_sum() -> None:
+    rows = [
+        SimpleNamespace(
+            row_id="transport:scope-a:100-L1",
+            record_id=100,
+            level=1,
+            is_group=False,
+            raw_cells={"row_id": "100-L1", "split_amount": "100"},
+            cells={},
+            shared_columns=set(),
+            span_overrides={},
+        ),
+        SimpleNamespace(
+            row_id="transport:scope-a:100-L3-0",
+            record_id=100,
+            level=3,
+            is_group=False,
+            raw_cells={"row_id": "100-L3-0", "split_amount": "60"},
+            cells={},
+            shared_columns=set(),
+            span_overrides={},
+        ),
+        SimpleNamespace(
+            row_id="transport:scope-a:100-L3-1",
+            record_id=100,
+            level=3,
+            is_group=False,
+            raw_cells={"row_id": "100-L3-1", "split_amount": "40"},
+            cells={},
+            shared_columns=set(),
+            span_overrides={},
+        ),
+    ]
+
+    assert (
+        _sum_authoritative_column(
+            rows,
+            key="split_amount",
+            view_key="cost_code",
+        )
+        == 100
+    )
 
 
 class _Auth:
@@ -350,6 +416,7 @@ class _AnalysisRunner:
             },
         ]
         self.contract_rows: list[dict[str, Any]] = []
+        self.global_contract_context_rows = list(self.flow_rows)
         self.metric_rows = [
             {
                 "sort_key": "metrics:project-1",
@@ -450,6 +517,8 @@ class _AnalysisRunner:
             return list(self.cost_code_rows)
         if "from cloud_contract_ledger contract" in normalized:
             return list(self.contract_rows)
+        if "select leaf.source_key,leaf.record_key,leaf.row_id,leaf.level" in normalized:
+            return [dict(row) for row in self.global_contract_context_rows]
         if "from business_flow_projection_leaf_rows" in normalized:
             project_ids = next(
                 (set(value) for value in params if isinstance(value, list)),
@@ -679,7 +748,10 @@ def test_cost_code_analysis_projection_is_bounded_revisioned_and_keyset_paginate
     ]
     assert payload["rows"][0]["values"]["row_kind"] == "header"
     assert payload["rows"][0]["values"]["cost_code_level"] == 1
-    assert payload["rows"][0]["values"]["subject_incurred_dynamic_cost"] == "50.00"
+    # The exact 2.2.0 P1 view receives no project financial/budget facts.
+    # This shortened fixture code has no hierarchical descendants in the
+    # presenter's canonical aa-bb-cccc hierarchy, so the parent is blank.
+    assert payload["rows"][0]["values"]["subject_incurred_dynamic_cost"] == ""
     assert payload["rows"][0]["values"]["footer_own"]["subject_incurred_dynamic_cost"] == 0.0
 
     second = client.get(
@@ -695,7 +767,7 @@ def test_cost_code_analysis_projection_is_bounded_revisioned_and_keyset_paginate
     second_rows = second.json()["payload"]["rows"]
     assert [row["row_key"] for row in second_rows] == [
         "scope:01-00-0010",
-        "detail:speed:record-labor:leaf-labor-1",
+        "detail:01-00-0010:speed:record-labor:leaf-labor-1",
     ]
     detail = second_rows[1]["values"]
     assert detail["parent_row_key"] == "scope:01-00-0010"
@@ -706,7 +778,7 @@ def test_cost_code_analysis_projection_is_bounded_revisioned_and_keyset_paginate
     assert detail["flow_amount"] == "30"
     assert detail["bg_amount"] == ""
     assert detail["footer_own"] == {}
-    data_sql = [sql for sql, _params in runner.calls if "business_flow_projection_leaf_rows" in sql]
+    data_sql = [sql for sql, _params in runner.calls if "select scope.project_id" in sql]
     assert len(data_sql) == 1
     assert (
         sum("select project_id,values,output_revision" in sql for sql, _params in runner.calls) == 1
@@ -727,8 +799,7 @@ def test_cost_code_analysis_projection_is_bounded_revisioned_and_keyset_paginate
     assert all("scoped.record_key=leaf.record_key" in sql for sql in data_sql)
     assert all("not in ('rejected','recalled')" not in sql for sql in data_sql)
     assert all(
-        "not in ('yes','true','1','是','no','false','0','否')" not in sql
-        for sql in data_sql
+        "not in ('yes','true','1','是','no','false','0','否')" not in sql for sql in data_sql
     )
     assert all("leaf.output_revision=%s" not in sql for sql in data_sql)
     assert all("other-org" not in str(params) for _sql, params in runner.calls)
@@ -751,16 +822,14 @@ def test_cost_code_analysis_projection_is_bounded_revisioned_and_keyset_paginate
         refreshed.json()["payload"]["base_projection_revision"]
         != payload["base_projection_revision"]
     )
-    assert (
-        sum("from business_flow_projection_leaf_rows" in sql for sql, _params in runner.calls) == 2
-    )
+    assert sum("select scope.project_id" in sql for sql, _params in runner.calls) == 2
 
 
 def test_fee_category_analysis_projection_matches_local_no_contract_oracle() -> None:
     runner = _AnalysisRunner()
-    runner.project_financial_rows["project-1"]["values"]["financial_by_cost_code"][
-        -1
-    ]["cost_code"] = "99-99-9999"
+    runner.project_financial_rows["project-1"]["values"]["financial_by_cost_code"][-1][
+        "cost_code"
+    ] = "99-99-9999"
     client = _client(runner)
 
     response = client.get(
@@ -804,9 +873,9 @@ def test_fee_category_analysis_projection_matches_local_no_contract_oracle() -> 
 
 def test_fee_category_uses_leaf_description_for_preserved_raw_cost_code() -> None:
     runner = _AnalysisRunner()
-    runner.project_financial_rows["project-1"]["values"]["financial_by_cost_code"][
-        -1
-    ]["cost_code"] = "12-30-0010"
+    runner.project_financial_rows["project-1"]["values"]["financial_by_cost_code"][-1][
+        "cost_code"
+    ] = "12-30-0010"
     runner.flow_rows[-1]["recognized_cost_code"] = "12-30-0010"
     runner.flow_rows[-1]["recognized_cost_code_desc"] = "Labor"
     client = _client(runner)
@@ -823,12 +892,10 @@ def test_fee_category_uses_leaf_description_for_preserved_raw_cost_code() -> Non
         for row in response.json()["payload"]["rows"]
         if row["values"]["row_kind"] == "detail"
     ]
-    raw_detail = next(
-        row for row in details if row["scope_cost_code"] == "12-30-0010"
-    )
-    assert raw_detail["parent_row_key"] == (
-        f"fee:{classify_fee_category('12-30-0010', 'Labor')}"
-    )
+    raw_detail = next(row for row in details if row["scope_cost_code"] == "12-30-0010")
+    # P1 classifies preserved raw codes from the live dictionary entry only;
+    # a recognition snapshot description is not a dictionary substitute.
+    assert raw_detail["parent_row_key"] == (f"fee:{classify_fee_category('12-30-0010', '')}")
 
 
 def test_cost_code_contract_amount_is_exact_x_slash_y_display_and_numeric_footer_fact() -> None:
@@ -836,26 +903,57 @@ def test_cost_code_contract_amount_is_exact_x_slash_y_display_and_numeric_footer
     runner.contract_rows = [
         {
             "contract_id": "contract-1",
-            "contract_name": "Framing Contract",
-            "vendor_name": "Vendor A",
+            "contract_name": " Framing Contract",
+            "vendor_name": "Worker A",
             "contract_amount": 100,
             "signed_date": "2026-01-01",
             "contracting_method": "Lump sum",
             "award_status": "已中标",
             "contract_project_id": "project-1",
+            "contract_project_name": "Project One",
             "line_id": "line-1",
             "line_project_id": "project-1",
             "scope_cost_code": "01-00-0010",
             "split_amount": 75,
-        }
+        },
+        {
+            "contract_id": "contract-global",
+            "contract_name": "Global Framing Contract",
+            "vendor_name": "Worker Global",
+            "contract_amount": 50,
+            "signed_date": "2026-01-02",
+            "contracting_method": "Lump sum",
+            "award_status": "已中标",
+            "contract_project_id": "project-2",
+            "contract_project_name": "Project Two",
+            "line_id": "line-global",
+            "line_project_id": "project-2",
+            "scope_cost_code": "01-00-0010",
+            "split_amount": 50,
+        },
     ]
+    runner.global_contract_context_rows.append(
+        {
+            "row_id": "other-project-leaf",
+            "level": 3,
+            "recognized_project_name": "Project Two",
+            "recognized_cost_code": "01-00-0010",
+            "cost_code": "01-00-0010",
+            "split_amount": 10,
+            "flow_details": "",
+            "flow_reason": "",
+            "vendor_name": "Worker Global",
+            "override_contract_ids_json": None,
+        }
+    )
     for fact in runner.project_financial_rows["project-1"]["values"]["financial_by_cost_code"]:
         if fact["cost_code"] in {"01", "01-00", "01-00-0010"}:
             fact["contract_amount"] = 75.0
         if fact["cost_code"] == "01-00-0010":
             fact["own_contract_amount"] = 75.0
-    for flow in runner.flow_rows[:2]:
-        flow["contract_ids_json"] = '["contract-1"]'
+        for flow in runner.flow_rows[:2]:
+            flow["contract_ids_json"] = '["contract-1"]'
+            flow["recognized_project_name"] = "Project One"
     client = _client(runner)
 
     response = client.get(
@@ -867,14 +965,69 @@ def test_cost_code_contract_amount_is_exact_x_slash_y_display_and_numeric_footer
     assert response.status_code == 200
     rows = {row["row_key"]: row["values"] for row in response.json()["payload"]["rows"]}
     labor = rows["scope:01-00-0010"]
-    assert labor["subject_contract_names"].startswith("Framing Contract")
-    assert labor["subject_contract_amount"] == "75.00 / 30.00"
-    assert labor["subject_contract_commitment"] == 75.0
-    assert labor["footer_own"]["subject_contract_amount"] == 75.0
-    detail = rows["detail:speed:record-labor:leaf-labor-1"]
-    assert detail["subject_contract_amount"] == "75.00 / 30.00"
+    assert labor["subject_contract_names"].startswith(" Framing Contract")
+    assert "Global Framing Contract" in labor["subject_contract_names"]
+    assert labor["subject_contract_amount"] == "75.00 / 30.00\n50.00 / —"
+    # The exact oracle does not inject the desktop controller's optional
+    # contract-match context into this view-snapshot call.
+    assert labor["subject_contract_commitment"] == 0.0
+    assert labor["footer_own"]["subject_contract_amount"] == 0.0
+    detail = rows["detail:01-00-0010:speed:record-labor:leaf-labor-1"]
+    assert detail["subject_contract_amount"] == "75.00 / 30.00\n50.00 / —"
     assert detail["subject_contract_commitment"] == 0.0
     assert detail["footer_own"] == {}
+
+
+def test_p1_contract_matching_uses_contract_header_project_and_keeps_all_lines() -> None:
+    rows = [
+        {
+            "contract_id": "contract-1",
+            "contract_name": " Framing Contract",
+            "vendor_name": "Worker A",
+            "contract_amount": 100,
+            "signed_date": "2026-01-01",
+            "contracting_method": "Lump sum",
+            "contract_project_id": "project-1",
+            "contract_project_name": "Project One",
+            "line_id": "line-1",
+            "line_project_id": "project-2",
+            "scope_cost_code": "01-00-0010",
+            "split_amount": 75,
+        },
+        {
+            "contract_id": "contract-1",
+            "contract_name": " Framing Contract",
+            "vendor_name": "Worker A",
+            "contract_amount": 100,
+            "signed_date": "2026-01-01",
+            "contracting_method": "Lump sum",
+            "contract_project_id": "project-1",
+            "contract_project_name": "Project One",
+            "line_id": "line-2",
+            "line_project_id": "project-3",
+            "scope_cost_code": "01-00-0020",
+            "split_amount": 25,
+        },
+    ]
+
+    contracts = _p1_ledger_contracts(
+        rows,
+        project_rows=[
+            {
+                "project_id": "project-1",
+                "project_number": "1",
+                "project_name": "Project One",
+            }
+        ],
+    )
+
+    assert len(contracts) == 1
+    assert contracts[0].name == " Framing Contract"
+    assert contracts[0].project == "Project One"
+    assert contracts[0].lines == [
+        ("01-00-0010", 75.0),
+        ("01-00-0020", 25.0),
+    ]
 
 
 def test_metrics_analysis_projection_matches_local_cost_summary_mapping() -> None:
@@ -1155,7 +1308,9 @@ def test_cost_scope_uses_current_contract_attribution_row_across_mixed_revisions
     )
 
     detail = next(
-        row for row in payload["rows"] if row["row_key"] == "detail:speed:record-labor:leaf-labor-1"
+        row
+        for row in payload["rows"]
+        if row["row_key"] == "detail:01-00-0010:speed:record-labor:leaf-labor-1"
     )
     assert detail["values"]["contract_ids"] == ["contract-from-current-row"]
     attribution_query = next(
@@ -1168,9 +1323,9 @@ def test_cost_scope_uses_current_contract_attribution_row_across_mixed_revisions
 
 def test_cost_code_provider_runtime_qt_footer_contract_is_end_to_end() -> None:
     runner = _AnalysisRunner()
-    runner.project_financial_rows["project-1"]["values"]["financial_by_cost_code"][
-        -1
-    ]["cost_code"] = "99-99-9999"
+    runner.project_financial_rows["project-1"]["values"]["financial_by_cost_code"][-1][
+        "cost_code"
+    ] = "99-99-9999"
     for sort_order, flow in enumerate(runner.flow_rows[:2], start=1):
         flow.update(
             {
@@ -1262,47 +1417,121 @@ def test_cost_code_provider_runtime_qt_footer_contract_is_end_to_end() -> None:
     assert all(row.merge_group == labor_header.merge_group for row in labor_details)
     first_detail = labor_details[0]
     assert first_detail.raw_cells["flow_detail"] == (
-        "【原因】Labor\n【明细】Second split\n【归属】Project detail"
+        "【原因】Labor\n【明细】First split\n【归属】Project detail"
     )
     assert first_detail.raw_cells["attachment"] == "有/2"
     assert first_detail.raw_cells["include_in_dynamic"] == "是"
     assert first_detail.raw_cells["split_row_type"] == "拆分科目行"
-    assert (
-        first_detail.raw_cells["recognized_cost_code"]
-        == "01-00-0010 Framing Labor"
-    )
+    assert first_detail.raw_cells["recognized_cost_code"] == "01-00-0010 Framing Labor"
     assert first_detail.raw_cells["payee"] == "Worker Payee"
     assert first_detail.raw_cells["download_info"] == "0 / —"
-    assert (
-        first_detail.raw_cells["sw_cost_code"]
-        == first_detail.raw_cells["recognized_cost_code"]
-    )
-    assert COST_CODE_SOURCE_SHARED_COLUMNS.issubset(
-        first_detail.shared_columns
-    )
+    assert first_detail.raw_cells["sw_cost_code"] == "01-00-0010"
+    assert COST_CODE_SOURCE_SHARED_COLUMNS.issubset(first_detail.shared_columns)
     assert labor_header.shared_columns == COST_CODE_SHARED_COLUMNS
     assert labor_details[1].shared_columns == COST_CODE_SHARED_COLUMNS
+    assert all(
+        row.raw_cells["subject_dynamic_cost"] == labor_header.raw_cells["subject_dynamic_cost"]
+        for row in labor_details
+    )
+    assert all(
+        row.raw_cells["subject_incurred_dynamic_cost"]
+        == labor_header.raw_cells["subject_incurred_dynamic_cost"]
+        for row in labor_details
+    )
     assert "cc_desc" not in labor_header.shared_columns
     cost_scope_sql = next(
-        sql
-        for sql, _params in runner.calls
-        if "business_flow_projection_leaf_rows leaf" in sql
+        sql for sql, _params in runner.calls if "business_flow_projection_leaf_rows leaf" in sql
     )
-    assert (
-        "source.raw_json::jsonb->'canonical_fields'->>'attachment_count'"
-        in cost_scope_sql
-    )
+    assert "source.raw_json::jsonb->'canonical_fields'->>'attachment_count'" in cost_scope_sql
     compact_cost_scope_sql = "".join(cost_scope_sql.split())
     expected_attachment_count_sql = (
-        "nullif("
-        "substring(source.attachment_countfrom'[0-9]+')::integer,"
-        "0"
-        ")"
+        "nullif(substring(source.attachment_countfrom'[0-9]+')::integer,0)"
     )
     assert expected_attachment_count_sql in compact_cost_scope_sql
-    assert display.footer_raw_cells["bg_amount"] == 50.0
+    assert display.footer_raw_cells["bg_amount"] == 0.0
     assert display.footer_raw_cells["subject_incurred_dynamic_cost"] == 55.0
     assert display.footer_raw_cells["flow_amount"] == 55.0
+    assert display.footer_raw_cells["split_amount"] == 55.0
+
+
+def test_cost_code_runtime_allows_one_source_row_under_multiple_cost_codes() -> None:
+    runner = _AnalysisRunner()
+    flow = runner.flow_rows[0]
+    flow["recognized_cost_code"] = ""
+    flow["cost_code"] = "01-00-0010 | 01-00-0020"
+    flow["flow_cost_code"] = flow["cost_code"]
+
+    native = read_analysis_projection(
+        runner,
+        org_id="local",
+        view_key="cost_code",
+        project_ids=("project-1",),
+        limit=250,
+        cursor="",
+    )
+    source_rows = [row for row in native["rows"] if row["values"]["row_id"] == "leaf-labor-1"]
+    assert {row["values"]["parent_row_key"] for row in source_rows} == {
+        "scope:01-00-0010",
+        "scope:01-00-0020",
+    }
+    assert len({row["row_key"] for row in source_rows}) == 2
+
+    financial = build_financial_contract(
+        [runner.project_financial_rows["project-1"]],
+        scope_key="project-1",
+    )
+    runtime_payload = normalize_runtime_snapshot(
+        "cost_code",
+        attach_financial_contract(
+            merge_runtime_pages("cost_code", [native]),
+            financial,
+            scope_key="project-1",
+            project_ids=("project-1",),
+        ),
+    )
+    runtime_source_rows = [
+        row for row in runtime_payload["rows"] if row["values"]["row_id"] == "leaf-labor-1"
+    ]
+    assert len(runtime_source_rows) == 2
+    details = _semantic_details(
+        view_key="cost_code",
+        rows=runtime_payload["rows"],
+        financial=financial,
+        widget={},
+        scope_key="project-1",
+    )
+    assert sum(row["record_identity"] == "leaf-labor-1:split_amount" for row in details) == 1
+
+    scope = SimpleNamespace(
+        account_id="acct",
+        org_id="local",
+        project_id="project-1",
+        view_key="cost_code",
+    )
+    envelope = SimpleNamespace(
+        manifest=SimpleNamespace(
+            scope=scope,
+            revision="cost-code:r1",
+            content_hash=canonical_snapshot_content_hash(runtime_payload),
+            event_sequence=7,
+        ),
+        payload=runtime_payload,
+    )
+    snapshot = validate_view_snapshot(envelope, expected_scope=scope)
+    window = SimpleNamespace(_v2_hidden_keys=set())
+    rows, _flat_layout, _metadata = CloudAuthorityMixin._v2_cloud_grid_rows_with_metadata(
+        window,
+        snapshot,
+        ViewMode.COST_CODE,
+    )
+    display = build_cloud_financial_display(
+        rows=rows,
+        columns=visible_columns(ViewMode.COST_CODE, set()),
+        view_key="cost_code",
+        scope_key="project-1",
+        snapshot_revision=snapshot.revision,
+        financial_contract=financial,
+    )
     assert display.footer_raw_cells["split_amount"] == 55.0
 
 

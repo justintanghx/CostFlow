@@ -92,15 +92,13 @@ class CloudAuthorityMixin:
                 "must be configured before any business view can load"
             )
         authorized = frozenset(
-            str(value or "").strip()
-            for value in authorized_project_ids
-            if str(value or "").strip()
+            str(value or "").strip() for value in authorized_project_ids if str(value or "").strip()
         )
         self._v2_cancel_cloud_change_listener()
         self._v2_cloud_runtime = runtime
-        self._v2_cloud_transport_epoch = int(
-            self.__dict__.get("_v2_cloud_transport_epoch") or 0
-        ) + 1
+        self._v2_cloud_transport_epoch = (
+            int(self.__dict__.get("_v2_cloud_transport_epoch") or 0) + 1
+        )
         self._v2_session_loss_queued = False
         self._v2_cloud_session_loss_applied = False
         self._v2_cloud_fail_closed_reason = ""
@@ -212,8 +210,7 @@ class CloudAuthorityMixin:
         """Make a blocked legacy business path visible without touching SQLite."""
         mode = getattr(self, "_v2_view_mode", ViewMode.FLOW)
         detail = str(
-            message
-            or "Local business authority is disabled while cloud authority is active."
+            message or "Local business authority is disabled while cloud authority is active."
         )
         self._v2_publish_cloud_empty_state(mode, detail)
         self._v2_cloud_publication_error = detail
@@ -247,9 +244,9 @@ class CloudAuthorityMixin:
         )
         if callable(clear_scoped_workbenches):
             clear_scoped_workbenches(clean_reason)
-        self._v2_cloud_transport_epoch = int(
-            self.__dict__.get("_v2_cloud_transport_epoch") or 0
-        ) + 1
+        self._v2_cloud_transport_epoch = (
+            int(self.__dict__.get("_v2_cloud_transport_epoch") or 0) + 1
+        )
 
         workers = list(self.__dict__.get("_v2_cloud_workers") or ())
         workers.extend(
@@ -279,12 +276,10 @@ class CloudAuthorityMixin:
         state = self.__dict__.get("_v2_cloud_authority_state")
         if state is not None:
             state.cancel()
-        self._v2_cloud_mutation_generation = int(
-            self.__dict__.get("_v2_cloud_mutation_generation") or 0
-        ) + 1
-        self._v2_cloud_job_generation = int(
-            self.__dict__.get("_v2_cloud_job_generation") or 0
-        ) + 1
+        self._v2_cloud_mutation_generation = (
+            int(self.__dict__.get("_v2_cloud_mutation_generation") or 0) + 1
+        )
+        self._v2_cloud_job_generation = int(self.__dict__.get("_v2_cloud_job_generation") or 0) + 1
         self._v2_cancel_cloud_change_listener()
 
         self._v2_cloud_snapshot_worker = None
@@ -306,8 +301,7 @@ class CloudAuthorityMixin:
         if isinstance(current_mode, ViewMode):
             self._v2_publish_cloud_empty_state(
                 current_mode,
-                "Cloud session closed; local business fallback remains disabled: "
-                f"{clean_reason}",
+                f"Cloud session closed; local business fallback remains disabled: {clean_reason}",
             )
 
     def _v2_queue_cloud_session_boundary(self, ready) -> None:
@@ -566,9 +560,7 @@ class CloudAuthorityMixin:
             "project_id": str(self.__dict__.get("_v2_cloud_project_id") or ""),
             "view_key": view_key,
         }
-        selected_project_ids = tuple(
-            self.__dict__.get("_v2_cloud_selected_project_ids") or ()
-        )
+        selected_project_ids = tuple(self.__dict__.get("_v2_cloud_selected_project_ids") or ())
         if kwargs["project_id"] == "__org__" and selected_project_ids:
             kwargs["project_ids"] = selected_project_ids
         return factory(
@@ -581,9 +573,10 @@ class CloudAuthorityMixin:
         mode = mode or getattr(self, "_v2_view_mode", None)
         if runtime is None or grid is None or mode is None:
             return False
-        if mode == ViewMode.PROJECT_BUDGET and str(
-            self.__dict__.get("_v2_cloud_project_id") or ""
-        ) == "__org__":
+        if (
+            mode == ViewMode.PROJECT_BUDGET
+            and str(self.__dict__.get("_v2_cloud_project_id") or "") == "__org__"
+        ):
             self._v2_cancel_cloud_change_listener()
             self._v2_cloud_snapshot = None
             self._v2_cloud_row_metadata = {}
@@ -650,9 +643,7 @@ class CloudAuthorityMixin:
         }:
             try:
                 display, _footer = self._v2_cloud_financial_binding(snapshot, mode, ())
-                widget_payload = (getattr(snapshot, "presentation", {}) or {}).get(
-                    "widget_payload"
-                )
+                widget_payload = (getattr(snapshot, "presentation", {}) or {}).get("widget_payload")
                 validate_cloud_composite_financial_metrics(display, widget_payload)
             except CloudFinancialDisplayError as exc:
                 state.discard(scope, generation)
@@ -671,9 +662,7 @@ class CloudAuthorityMixin:
                 state.discard(scope, generation)
             return
         rows, flat_layout = self._v2_cloud_grid_rows(snapshot, mode)
-        if mode == ViewMode.COST_SUMMARY and not tuple(
-            getattr(scope, "project_ids", ()) or ()
-        ):
+        if mode == ViewMode.COST_SUMMARY and not tuple(getattr(scope, "project_ids", ()) or ()):
             accept_catalog = getattr(self, "_nav_accept_cloud_catalog", None)
             if callable(accept_catalog):
                 accept_catalog(rows, snapshot)
@@ -816,9 +805,7 @@ class CloudAuthorityMixin:
             rows=rows,
             mode=mode,
             hidden_keys=getattr(self, "_v2_hidden_keys", set()),
-            flat_layout=not any(
-                int(getattr(row, "cost_code_level", 0) or 0) for row in rows
-            ),
+            flat_layout=not any(int(getattr(row, "cost_code_level", 0) or 0) for row in rows),
             footer=footer,
         )
         self._v2_cloud_financial_display = display
@@ -874,16 +861,12 @@ class CloudAuthorityMixin:
         return generation
 
     def _v2_on_cloud_scope_changed(self, generation, scope, event) -> None:
-        if int(generation) != int(
-            self.__dict__.get("_v2_cloud_change_generation") or 0
-        ):
+        if int(generation) != int(self.__dict__.get("_v2_cloud_change_generation") or 0):
             return
         active_scope = self.__dict__.get("_v2_cloud_change_scope")
         if _cloud_scope_identity(active_scope) != _cloud_scope_identity(scope):
             return
-        if _cloud_scope_identity(getattr(event, "scope", None)) != _cloud_scope_identity(
-            scope
-        ):
+        if _cloud_scope_identity(getattr(event, "scope", None)) != _cloud_scope_identity(scope):
             return
         if str(getattr(event, "event_type", "") or "") == "stream_disconnected":
             self._v2_on_cloud_transport_disconnected(scope)
@@ -917,9 +900,9 @@ class CloudAuthorityMixin:
         state = self.__dict__.get("_v2_cloud_authority_state")
         if state is not None:
             state.invalidate(scope)
-        self._v2_cloud_transport_epoch = int(
-            self.__dict__.get("_v2_cloud_transport_epoch") or 0
-        ) + 1
+        self._v2_cloud_transport_epoch = (
+            int(self.__dict__.get("_v2_cloud_transport_epoch") or 0) + 1
+        )
         clear_permissions = getattr(self, "_v2_clear_permission_snapshot", None)
         if callable(clear_permissions):
             clear_permissions()
@@ -950,9 +933,7 @@ class CloudAuthorityMixin:
         )
 
     def _v2_on_cloud_change_listener_failed(self, generation, scope, error) -> None:
-        if int(generation) != int(
-            self.__dict__.get("_v2_cloud_change_generation") or 0
-        ):
+        if int(generation) != int(self.__dict__.get("_v2_cloud_change_generation") or 0):
             return
         if _cloud_scope_identity(
             self.__dict__.get("_v2_cloud_change_scope")
@@ -975,8 +956,7 @@ class CloudAuthorityMixin:
         mode = ViewMode(str(getattr(scope, "view_key", "")))
         self._v2_publish_cloud_empty_state(
             mode,
-            "Cloud change listener unavailable; validating authority online: "
-            f"{error}",
+            f"Cloud change listener unavailable; validating authority online: {error}",
         )
         # Revalidate the snapshot once, but do not immediately attach another
         # listener to the same failed transport and create an unbounded
@@ -1056,9 +1036,7 @@ class CloudAuthorityMixin:
         }
         lifecycle_actions: dict[str, dict[str, Any]] = {}
         for row in snapshot.rows:
-            snapshot_id = str(
-                (row.get("values") or {}).get("id") or row.get("entity_id") or ""
-            )
+            snapshot_id = str((row.get("values") or {}).get("id") or row.get("entity_id") or "")
             descriptor = (row.get("row_actions") or {}).get("snapshot_lifecycle")
             project_id = str((row.get("values") or {}).get("project_id") or "")
             if not _valid_cost_report_lifecycle_action(
@@ -1098,9 +1076,7 @@ class CloudAuthorityMixin:
                 {
                     "id": str(values["id"]),
                     "project_id": str(values["project_id"]),
-                    "project_name": str(
-                        values.get("project_name") or values["project_id"]
-                    ),
+                    "project_name": str(values.get("project_name") or values["project_id"]),
                     "label": str(values.get("label") or ""),
                     "created_at": values.get("created_at"),
                     "author": str(values.get("author") or ""),
@@ -1150,15 +1126,20 @@ class CloudAuthorityMixin:
                 raise ValueError("payment canonical granularity must be month")
             by_granularity = widget_payload.get("timelines_by_granularity")
             required_granularities = {"month", "week", "half_month", "quarter"}
-            if not isinstance(by_granularity, dict) or set(by_granularity) != required_granularities:
+            if (
+                not isinstance(by_granularity, dict)
+                or set(by_granularity) != required_granularities
+            ):
                 raise ValueError("payment granularity projections are incomplete")
-            if widget_payload.get("timelines") != by_granularity["month"]:
+            canonical_timelines = _payment_timeline_payload_map(widget_payload.get("timelines"))
+            month_timelines = _payment_timeline_payload_map(by_granularity["month"])
+            if canonical_timelines != month_timelines:
                 raise ValueError("payment canonical timeline does not match month projection")
             selected_granularity = str(widget.current_granularity() or "")
             if selected_granularity not in required_granularities:
                 raise ValueError("payment selected granularity is unsupported")
             timelines = _payment_timelines_from_payload(
-                by_granularity[selected_granularity]
+                _payment_timeline_payload_map(by_granularity[selected_granularity])
             )
             _require_mapping_keys(
                 widget_payload,
@@ -1202,9 +1183,7 @@ class CloudAuthorityMixin:
         """Reload payment authority; never aggregate business rows locally in cloud mode."""
         if self._v2_cloud_authority_active():
             snapshot = self.__dict__.get("_v2_cloud_snapshot")
-            snapshot_view = str(
-                getattr(getattr(snapshot, "scope", None), "view_key", "") or ""
-            )
+            snapshot_view = str(getattr(getattr(snapshot, "scope", None), "view_key", "") or "")
             if snapshot is not None and snapshot_view == ViewMode.PAYMENT.value:
                 self._v2_publish_cloud_payment(snapshot)
             else:
@@ -1287,9 +1266,7 @@ class CloudAuthorityMixin:
                 not isinstance(version, dict) for version in versions
             ):
                 raise TypeError("project budget versions are malformed")
-            version_ids = {
-                str(version.get("version_id") or "") for version in versions
-            }
+            version_ids = {str(version.get("version_id") or "") for version in versions}
             if "" in version_ids:
                 raise ValueError("project budget version identity is missing")
             action_descriptors: dict[str, dict[str, Any]] = {}
@@ -1317,9 +1294,7 @@ class CloudAuthorityMixin:
         stack.setCurrentWidget(widget)
         hint = getattr(self, "lbl_table_hint", None)
         if hint is not None:
-            hint.setText(
-                f"Cloud authoritative project budget / revision {snapshot.revision}"
-            )
+            hint.setText(f"Cloud authoritative project budget / revision {snapshot.revision}")
             hint.setStyleSheet("color: #107c41; font-weight: bold;")
         return True
 
@@ -1481,9 +1456,7 @@ class CloudAuthorityMixin:
         hidden_keys=None,
     ) -> tuple[list[GridRow], bool, dict[str, dict[str, Any]]]:
         effective_hidden = (
-            getattr(self, "_v2_hidden_keys", set())
-            if hidden_keys is None
-            else set(hidden_keys)
+            getattr(self, "_v2_hidden_keys", set()) if hidden_keys is None else set(hidden_keys)
         )
         columns = visible_columns(mode, effective_hidden)
         all_keys = {column.key for column in columns}
@@ -1508,9 +1481,7 @@ class CloudAuthorityMixin:
                         "editable_fields",
                     }
                 }
-            editable = {
-                str(key) for key in item.get("editable_fields", ()) if str(key) in all_keys
-            }
+            editable = {str(key) for key in item.get("editable_fields", ()) if str(key) in all_keys}
             cells = {str(key): _display_value(value) for key, value in values.items()}
             footer_own = dict(item.get("footer_own") or {})
             raw_cells = {
@@ -1530,9 +1501,7 @@ class CloudAuthorityMixin:
                 editable_override=editable,
                 readonly_override=all_keys - editable,
                 merge_group=str(item.get("merge_group") or "") or None,
-                shared_columns={
-                    str(key) for key in item.get("shared_columns", ()) if str(key)
-                },
+                shared_columns={str(key) for key in item.get("shared_columns", ()) if str(key)},
                 span_overrides={
                     str(key): str(value)
                     for key, value in dict(item.get("span_overrides") or {}).items()
@@ -1552,9 +1521,7 @@ class CloudAuthorityMixin:
                 "entity_type": str(item.get("entity_type") or mode.value),
                 "entity_id": str(item.get("entity_id") or row_key),
                 "row_revision": str(
-                    item["row_revision"]
-                    if "row_revision" in item
-                    else snapshot.revision
+                    item["row_revision"] if "row_revision" in item else snapshot.revision
                 ),
                 "field_revisions": dict(item.get("field_revisions") or {}),
                 "field_mutations": dict(item.get("field_mutations") or {}),
@@ -1579,9 +1546,9 @@ class CloudAuthorityMixin:
     ) -> bool:
         runtime = self._v2_cloud_runtime_instance()
         snapshot = authority_snapshot or self.__dict__.get("_v2_cloud_snapshot")
-        meta = authority_meta or (
-            self.__dict__.get("_v2_cloud_row_metadata") or {}
-        ).get(str(row_id))
+        meta = authority_meta or (self.__dict__.get("_v2_cloud_row_metadata") or {}).get(
+            str(row_id)
+        )
         mode = authority_mode or getattr(self, "_v2_view_mode", ViewMode.FLOW)
         if runtime is None:
             return False
@@ -1730,9 +1697,7 @@ class CloudAuthorityMixin:
         snapshot = self.__dict__.get("_v2_cloud_snapshot")
         if runtime is None:
             return False
-        snapshot_view = str(
-            getattr(getattr(snapshot, "scope", None), "view_key", "") or ""
-        )
+        snapshot_view = str(getattr(getattr(snapshot, "scope", None), "view_key", "") or "")
         if snapshot is None or snapshot_view != str(view_key):
             self._v2_publish_cloud_empty_state(
                 getattr(self, "_v2_view_mode", ViewMode.FLOW),
@@ -1895,9 +1860,7 @@ class CloudAuthorityMixin:
         runtime = self._v2_cloud_runtime_instance()
         if runtime is None:
             return False
-        mutation_context = dict(
-            self.__dict__.get("_v2_cloud_mutation_context") or {}
-        )
+        mutation_context = dict(self.__dict__.get("_v2_cloud_mutation_context") or {})
         scoped_dialog = mutation_context.get("refresh_scoped_dialog")
         if scoped_dialog is None and (
             self.__dict__.get("_v2_cloud_loading_scope") is not None
@@ -1905,9 +1868,7 @@ class CloudAuthorityMixin:
         ):
             hint = getattr(self, "lbl_table_hint", None)
             if hint is not None:
-                hint.setText(
-                    "Cloud snapshot refresh is incomplete or invalid; edit rejected."
-                )
+                hint.setText("Cloud snapshot refresh is incomplete or invalid; edit rejected.")
                 hint.setStyleSheet("color: #b3261e; font-weight: bold;")
             return False
         queue = self.__dict__.setdefault("_v2_cloud_mutation_queue", [])
@@ -1934,9 +1895,9 @@ class CloudAuthorityMixin:
         if runtime is None or not queue:
             return
         entry = queue.pop(0)
-        self._v2_cloud_mutation_generation = int(
-            self.__dict__.get("_v2_cloud_mutation_generation") or 0
-        ) + 1
+        self._v2_cloud_mutation_generation = (
+            int(self.__dict__.get("_v2_cloud_mutation_generation") or 0) + 1
+        )
         generation = self._v2_cloud_mutation_generation
         entry["generation"] = generation
         self._v2_cloud_active_mutation = entry
@@ -2031,9 +1992,7 @@ class CloudAuthorityMixin:
         else:
             self._v2_cloud_last_mutation_error = str(error)
         if retry_entry is not None:
-            self.__dict__.setdefault("_v2_cloud_mutation_queue", []).insert(
-                0, retry_entry
-            )
+            self.__dict__.setdefault("_v2_cloud_mutation_queue", []).insert(0, retry_entry)
         if self._v2_cloud_last_mutation_error:
             hint = getattr(self, "lbl_table_hint", None)
             if hint is not None:
@@ -2062,9 +2021,7 @@ class CloudAuthorityMixin:
             return
         hint = getattr(self, "lbl_table_hint", None)
         if hint is not None:
-            hint.setText(
-                f"Cloud edit failed; authoritative value restored: {error}"
-            )
+            hint.setText(f"Cloud edit failed; authoritative value restored: {error}")
             hint.setStyleSheet("color: #b3261e; font-weight: bold;")
 
     def _v2_start_authoritative_job(self, command) -> bool:
@@ -2076,9 +2033,7 @@ class CloudAuthorityMixin:
         ):
             hint = getattr(self, "lbl_table_hint", None)
             if hint is not None:
-                hint.setText(
-                    "Cloud snapshot refresh is incomplete or invalid; job rejected."
-                )
+                hint.setText("Cloud snapshot refresh is incomplete or invalid; job rejected.")
                 hint.setStyleSheet("color: #b3261e; font-weight: bold;")
             return False
         scope = getattr(command, "scope", None)
@@ -2111,9 +2066,7 @@ class CloudAuthorityMixin:
         self._v2_retain_cloud_worker(worker)
         self._v2_cloud_job_worker = worker
         workers[signature] = worker
-        self.__dict__.setdefault("_v2_cloud_job_scope_by_generation", {})[
-            generation
-        ] = signature
+        self.__dict__.setdefault("_v2_cloud_job_scope_by_generation", {})[generation] = signature
         worker.start()
         return True
 
@@ -2145,9 +2098,7 @@ class CloudAuthorityMixin:
         return self._v2_start_authoritative_job(command)
 
     def _v2_on_authoritative_job_progress(self, generation, status) -> None:
-        if int(generation) not in self.__dict__.get(
-            "_v2_cloud_job_scope_by_generation", {}
-        ):
+        if int(generation) not in self.__dict__.get("_v2_cloud_job_scope_by_generation", {}):
             return
         hint = getattr(self, "lbl_table_hint", None)
         if hint is not None:
@@ -2157,9 +2108,7 @@ class CloudAuthorityMixin:
         signature = self._v2_finish_authoritative_job(generation)
         if signature is None:
             return
-        current_scope = self._v2_cloud_scope_for_mode(
-            getattr(self, "_v2_view_mode", ViewMode.FLOW)
-        )
+        current_scope = self._v2_cloud_scope_for_mode(getattr(self, "_v2_view_mode", ViewMode.FLOW))
         if _cloud_scope_identity(current_scope) == signature:
             self._v2_request_authoritative_view()
 
@@ -2208,10 +2157,7 @@ def _cloud_scope_identity(scope: Any) -> tuple[str, str, str, str, tuple[str, ..
         str(getattr(scope, field, "") or "")
         for field in ("account_id", "org_id", "project_id", "view_key")
     )
-    project_ids = tuple(
-        str(value or "")
-        for value in (getattr(scope, "project_ids", ()) or ())
-    )
+    project_ids = tuple(str(value or "") for value in (getattr(scope, "project_ids", ()) or ()))
     return (*identity, project_ids)
 
 
@@ -2270,19 +2216,26 @@ def _payment_timelines_from_payload(raw_timelines: Any) -> dict[str, Any]:
             if not isinstance(period_values, dict):
                 raise TypeError("payment period values are malformed")
             normalized_by_code[str(code)] = {
-                str(period): float(amount or 0.0)
-                for period, amount in period_values.items()
+                str(period): float(amount or 0.0) for period, amount in period_values.items()
             }
         timelines[clean_project_id] = MonthlyPaymentTimeline(
             project_id=clean_project_id,
             months=list(months),
             by_code=normalized_by_code,
-            code_total={
-                str(code): float(amount or 0.0)
-                for code, amount in code_total.items()
-            },
+            code_total={str(code): float(amount or 0.0) for code, amount in code_total.items()},
         )
     return timelines
+
+
+def _payment_timeline_payload_map(raw_timelines: Any) -> dict[str, Any]:
+    if not isinstance(raw_timelines, dict):
+        raise TypeError("payment timelines are malformed")
+    if {"project_id", "months", "by_code", "code_total"}.issubset(raw_timelines):
+        project_id = str(raw_timelines.get("project_id") or "")
+        if not project_id:
+            raise TypeError("payment timeline project is missing")
+        return {project_id: raw_timelines}
+    return raw_timelines
 
 
 def _valid_cost_report_capture_action(value: Any) -> bool:
@@ -2419,11 +2372,7 @@ def _metric_table_from_payload(
         )
     normalized_mid_labels: dict[str, tuple[str, str]] = {}
     for key, labels in mid_labels.items():
-        if (
-            str(key) not in column_keys
-            or not isinstance(labels, (list, tuple))
-            or len(labels) != 2
-        ):
+        if str(key) not in column_keys or not isinstance(labels, (list, tuple)) or len(labels) != 2:
             raise TypeError("metrics middle header is malformed")
         normalized_mid_labels[str(key)] = (str(labels[0]), str(labels[1]))
     if any(not isinstance(metadata, dict) for metadata in project_meta.values()):
