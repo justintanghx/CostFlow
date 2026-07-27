@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -456,8 +457,18 @@ def test_modal_action_executes_without_leaving_a_modal(real_main_window) -> None
     assert QApplication.activeModalWidget() is None
 
 
+@pytest.mark.timeout(15)
 def test_static_qaction_uses_modal_safe_trigger(real_main_window, tmp_path: Path) -> None:
+    from PyQt6.QtCore import (
+        QEventLoop,
+        QObject,
+        Qt,
+        QThread,
+        pyqtSignal,
+        pyqtSlot,
+    )
     from PyQt6.QtGui import QAction
+    from PyQt6.QtWidgets import QMenu, QToolButton
 
     action = QAction("Terminal Static Action", real_main_window)
     action.setProperty("costflow_action_id", "terminal.columns.toggle")
@@ -544,6 +555,91 @@ def test_static_qaction_uses_modal_safe_trigger(real_main_window, tmp_path: Path
         "modal_cancel_trigger",
         "modal_cancel_click",
     }
+
+    class AsyncModalWorker(QThread):
+        completed = pyqtSignal()
+
+        def run(self) -> None:
+            time.sleep(0.05)
+            self.completed.emit()
+
+    class AsyncModalReceiver(QObject):
+        called = False
+        ran_on_gui_thread = False
+
+        @pyqtSlot()
+        def open_modal(self) -> None:
+            self.called = True
+            self.ran_on_gui_thread = (
+                QThread.currentThread() is QApplication.instance().thread()
+            )
+            dialog = QMessageBox(
+                QMessageBox.Icon.Warning,
+                "Async worker",
+                "Worker completed",
+                QMessageBox.StandardButton.Ok,
+                real_main_window,
+            )
+            dialog.setObjectName("test_async_static_action_dialog")
+            QTimer.singleShot(1000, dialog.reject)
+            dialog.setModal(True)
+            dialog.show()
+            modal_loop = QEventLoop()
+            dialog.finished.connect(modal_loop.quit)
+            if dialog.isVisible():
+                modal_loop.exec()
+
+    async_worker = AsyncModalWorker(real_main_window)
+    async_receiver = AsyncModalReceiver(real_main_window)
+    async_worker.completed.connect(
+        async_receiver.open_modal, Qt.ConnectionType.QueuedConnection
+    )
+    action.triggered.connect(async_worker.start)
+
+    async_started_at = time.monotonic()
+    _control_id, async_state = harness._perform(binding, real_main_window)
+    async_elapsed = time.monotonic() - async_started_at
+
+    assert async_worker.isFinished()
+    assert async_receiver.called
+    assert async_receiver.ran_on_gui_thread
+    assert async_elapsed < 0.8
+    assert async_state["interaction_receipt"]["modal_observed"] is True
+    assert (
+        async_state["interaction_receipt"]["modal_object_name"]
+        == "test_async_static_action_dialog"
+    )
+    assert QApplication.activeModalWidget() is None
+
+    menu_widget = real_main_window.menuWidget()
+    cycle_button = QToolButton(menu_widget)
+    first_menu = QMenu(cycle_button)
+    second_menu = QMenu(cycle_button)
+    first_menu.addMenu(second_menu)
+    second_menu.addMenu(first_menu)
+    cycle_action = second_menu.addAction("Terminal Cyclic Menu Action")
+    cycle_action.setProperty("costflow_action_id", "terminal.cyclic_menu")
+    cycle_button.setMenu(first_menu)
+    started_at = time.monotonic()
+    cycle_binding = probe.operation_binding(
+        {
+            "source": "static_inventory",
+            "inventory_id": "static:qaction:stable:terminal.cyclic_menu:occurrence-1",
+            "static_category": "qaction",
+            "static_attributes": {
+                "owner": "build_menus",
+                "action_id": "terminal.cyclic_menu",
+                "path": "costflow/views/shell/top_menu_bar.py",
+                "definition": (
+                    "setProperty('costflow_action_id', 'terminal.cyclic_menu')"
+                ),
+            },
+        }
+    )
+    elapsed = time.monotonic() - started_at
+
+    assert cycle_binding["target"] is cycle_action
+    assert elapsed < 0.5
 
     undo_redo_bindings = []
     for action_id in ("edit.undo", "edit.redo"):

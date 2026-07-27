@@ -3439,6 +3439,10 @@ class LiveDesktop:
             self.window._v2_cancel_cloud_change_listener()
         except Exception:
             pass
+        # ``CloudSnapshotWorker.cancel`` is cooperative and cannot interrupt an
+        # HTTP read already in progress.  Close the task-owned transport before
+        # joining workers so teardown does not wait forever on that read.
+        self.http.close()
         _quiesce_phase3_qt_worker(
             change_worker,
             timeout_seconds=self.contract.timeout_seconds,
@@ -3457,7 +3461,6 @@ class LiveDesktop:
         self.window._v2_cloud_runtime = None
         self.sqlite_probe.detach()
         self.db.close()
-        self.http.close()
 
     def load_view(
         self,

@@ -3050,6 +3050,49 @@ def test_live_desktop_load_view_drains_queued_loaded_signal_after_worker_stops()
     assert calls >= 3
 
 
+def test_live_desktop_close_stops_transport_before_snapshot_worker_join() -> None:
+    mod = _load_module()
+    order: list[object] = []
+
+    class SnapshotWorker:
+        def isRunning(self) -> bool:
+            return True
+
+        def cancel(self) -> None:
+            order.append("snapshot.cancel")
+
+        def wait(self, timeout_ms: int) -> bool:
+            order.append(("snapshot.wait", timeout_ms))
+            return "http.close" in order
+
+    window = SimpleNamespace(
+        _v2_cloud_change_worker=None,
+        _v2_cloud_snapshot_worker=SnapshotWorker(),
+        _v2_cloud_runtime=object(),
+        _v2_cancel_cloud_change_listener=lambda: order.append("listener.cancel"),
+        close=lambda: order.append("window.close"),
+    )
+    desktop = SimpleNamespace(
+        window=window,
+        http=SimpleNamespace(close=lambda: order.append("http.close")),
+        app=SimpleNamespace(processEvents=lambda: order.append("events")),
+        contract=SimpleNamespace(timeout_seconds=0.1),
+        sqlite_probe=SimpleNamespace(detach=lambda: order.append("probe.detach")),
+        db=SimpleNamespace(close=lambda: order.append("db.close")),
+    )
+
+    mod.LiveDesktop.close(desktop)
+
+    assert order[:4] == [
+        "listener.cancel",
+        "http.close",
+        "snapshot.cancel",
+        ("snapshot.wait", 100),
+    ]
+    assert order.count("http.close") == 1
+    assert window._v2_cloud_runtime is None
+
+
 def test_live_desktop_binds_real_account_to_window_session() -> None:
     mod = _load_module()
     from costflow.services.session import SessionContext

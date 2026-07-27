@@ -344,12 +344,13 @@ def _belongs_to_window(target, window) -> bool:
 
 
 def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
-    from PyQt6.QtCore import Qt, QTimer
+    from PyQt6.QtCore import QEvent, QEventLoop, QObject, Qt, QThread, QTimer
     from PyQt6.QtGui import QAction, QUndoCommand
     from PyQt6.QtTest import QTest
     from PyQt6.QtWidgets import (
         QAbstractButton,
         QAbstractItemView,
+        QDialog,
         QHeaderView,
         QLineEdit,
         QMenu,
@@ -366,6 +367,8 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
     kind = str(interaction.get("kind") or "")
     signal_count = 0
     interaction_receipt: dict[str, Any] = {}
+    modal_cancel_timer: QTimer | None = None
+    modal_reject_filter: QObject | None = None
 
     def observed(*_args) -> None:
         nonlocal signal_count
@@ -424,12 +427,17 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
         elif kind in {"modal_cancel_click", "modal_cancel_trigger"}:
             from PyQt6.QtWidgets import QApplication
 
-            attempts = 0
             timer = QTimer(window)
+            modal_cancel_timer = timer
+            baseline_threads = {
+                id(thread): thread.isRunning() for thread in window.findChildren(QThread)
+            }
+            action_threads: dict[int, QThread] = {}
+            deadline = time.monotonic() + float(
+                os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_TIMEOUT_SECONDS") or 30.0
+            )
 
             def reject_modal() -> None:
-                nonlocal attempts
-                attempts += 1
                 popup = QApplication.activePopupWidget()
                 modal = QApplication.activeModalWidget()
                 candidate = modal or popup
@@ -445,10 +453,29 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
                         candidate.reject()
                     else:
                         candidate.close()
-                    timer.stop()
-                elif attempts >= 100:
-                    timer.stop()
 
+            class ModalRejectFilter(QObject):
+                def eventFilter(self, watched, event) -> bool:
+                    if (
+                        event.type() == QEvent.Type.Show
+                        and watched is not window
+                        and isinstance(watched, (QDialog, QMenu))
+                    ):
+                        interaction_receipt["modal_observed"] = True
+                        interaction_receipt["modal_class"] = type(watched).__name__
+                        interaction_receipt["modal_object_name"] = str(
+                            watched.objectName() or ""
+                        )
+                        callback = (
+                            watched.close
+                            if isinstance(watched, QMenu) or not hasattr(watched, "reject")
+                            else watched.reject
+                        )
+                        QTimer.singleShot(0, callback)
+                    return False
+
+            modal_reject_filter = ModalRejectFilter(window)
+            QApplication.instance().installEventFilter(modal_reject_filter)
             timer.timeout.connect(reject_modal)
             timer.start(10)
             if kind == "modal_cancel_trigger":
@@ -457,9 +484,38 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
                 QTest.mouseClick(target, Qt.MouseButton.LeftButton)
             else:
                 target.click()
-            QApplication.processEvents()
-            if timer.isActive():
-                timer.stop()
+            settled_at: float | None = None
+            while True:
+                event_loop = QEventLoop()
+                QTimer.singleShot(1, event_loop.quit)
+                event_loop.exec()
+                for thread in window.findChildren(QThread):
+                    thread_id = id(thread)
+                    if thread_id not in baseline_threads or (
+                        not baseline_threads[thread_id] and thread.isRunning()
+                    ):
+                        action_threads[thread_id] = thread
+
+                def is_running(thread: QThread) -> bool:
+                    try:
+                        return thread.isRunning()
+                    except RuntimeError:
+                        return False
+
+                workers_running = any(is_running(thread) for thread in action_threads.values())
+                if action_threads and not workers_running:
+                    settled_at = settled_at or time.monotonic()
+                    if time.monotonic() - settled_at >= 0.05:
+                        interaction_receipt["async_workers_observed"] = len(action_threads)
+                        break
+                elif action_threads:
+                    settled_at = None
+                else:
+                    break
+                if time.monotonic() >= deadline:
+                    raise HarnessError(
+                        "modal-safe interaction timed out waiting for asynchronous Qt worker"
+                    )
         elif kind == "undo_redo_state_change":
             direction = str(interaction.get("direction") or "")
             stack = getattr(window, "_v2_undo_stack", None)
@@ -664,6 +720,13 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
                 signal.disconnect(observed)
             except (TypeError, RuntimeError):
                 pass
+        if modal_reject_filter is not None:
+            from PyQt6.QtWidgets import QApplication
+
+            QApplication.processEvents()
+            QApplication.instance().removeEventFilter(modal_reject_filter)
+        if modal_cancel_timer is not None:
+            modal_cancel_timer.stop()
     if (
         kind not in {
             "inspect",
@@ -1067,7 +1130,7 @@ class _TrackedCostFlowProbe:
             }
         from PyQt6 import sip
         from PyQt6.QtGui import QAction
-        from PyQt6.QtWidgets import QAbstractButton, QWidget
+        from PyQt6.QtWidgets import QAbstractButton, QMenu, QWidget
 
         owner_class = owner.split(".", 1)[0]
         dynamic_owner = None
@@ -1216,19 +1279,41 @@ class _TrackedCostFlowProbe:
         def menu_actions(roots: list[Any]) -> list[QAction]:
             result: list[QAction] = []
             pending: list[QAction] = []
+            queued_actions: set[int] = set()
+            expanded_menus: set[int] = set()
+
+            def enqueue_action(action: QAction) -> None:
+                identity = id(action)
+                if identity in queued_actions:
+                    return
+                queued_actions.add(identity)
+                pending.append(action)
+
+            def expand_menu(menu: QMenu) -> None:
+                identity = id(menu)
+                if identity in expanded_menus:
+                    return
+                expanded_menus.add(identity)
+                for action in menu.actions():
+                    enqueue_action(action)
+
             for root in roots:
-                pending.extend(list(root.actions()) if hasattr(root, "actions") else [])
+                if isinstance(root, QMenu):
+                    expand_menu(root)
+                elif hasattr(root, "actions"):
+                    for action in root.actions():
+                        enqueue_action(action)
                 for button in root.findChildren(QAbstractButton):
                     menu = button.menu() if hasattr(button, "menu") else None
                     if menu is not None:
-                        pending.extend(menu.actions())
+                        expand_menu(menu)
             while pending:
                 action = pending.pop(0)
                 result.append(action)
                 submenu = action.menu()
                 if submenu is not None:
-                    pending.extend(submenu.actions())
-            return _unique_targets(result)
+                    expand_menu(submenu)
+            return result
 
         def owned_targets(kind) -> list[Any]:
             result: list[Any] = []
