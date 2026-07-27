@@ -89,6 +89,9 @@ PAYMENT_D221_023_APPROVAL_ID = "D221-023"
 PAYMENT_D221_023_APPROVED_TOTAL = Decimal("5448687.17")
 PAYMENT_D221_023_REJECTED_LEGACY_TOTAL = Decimal("5432120.54")
 GLOBAL_SUPPLIER_AUTHORITY_APPROVAL_ID = "PHASE4_CONVERGENCE_CLOSURE_USER_OVERRIDE_20260727_01"
+CONTRACT_ORDER_METADATA_APPROVAL_ID = (
+    "PHASE4_AGGREGATE_GLOBAL_FILTER_ORDER_METADATA_RECOVERY_AMENDMENT_20260727_01"
+)
 _MONEY_QUANTUM = Decimal("0.01")
 REQUIRED_OPERATION_SEQUENCE = (
     "create",
@@ -1496,6 +1499,7 @@ def run_business_semantic_parity_gate(
         actual_view_differences = _actual_view_differences(
             cloud=cloud,
             uncovered=uncovered,
+            approved=approved_view_changes,
         )
     except SemanticParityError:
         uncovered.append("evidence.semantic_shape")
@@ -2290,6 +2294,7 @@ def _actual_view_differences(
     *,
     cloud: Mapping[str, Any],
     uncovered: list[str],
+    approved: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     current_views = _mapping_or_empty(cloud.get("views"))
     actual_views = _mapping_or_empty(cloud.get("actual_views"))
@@ -2315,18 +2320,26 @@ def _actual_view_differences(
             if view == "supplier"
             else oracle_surface
         )
-        differences.extend(
-            {
+        for difference in compare_view_surfaces(
+            comparison_oracle,
+            actual_surface,
+            cross_system=True,
+        ):
+            classified = {
                 "view": view,
                 "comparison": "current_composite_oracle_to_actual",
                 **difference,
             }
-            for difference in compare_view_surfaces(
-                comparison_oracle,
-                actual_surface,
-                cross_system=True,
-            )
-        )
+            if _approved_contract_order_metadata_difference(classified):
+                approved.append(
+                    {
+                        **classified,
+                        "classification": "APPROVED_CONTRACT_ORDER_METADATA_CHANGE",
+                        "approval_id": CONTRACT_ORDER_METADATA_APPROVAL_ID,
+                    }
+                )
+            else:
+                differences.append(classified)
         for account in ("account_a", "account_b"):
             account_views = _mapping_or_empty(
                 _mapping_or_empty(clients.get(account)).get("actual_views")
@@ -2348,18 +2361,26 @@ def _actual_view_differences(
                 if view == "supplier"
                 else oracle_surface
             )
-            differences.extend(
-                {
+            for difference in compare_view_surfaces(
+                account_oracle,
+                candidate_surface,
+                cross_system=True,
+            ):
+                classified = {
                     "view": view,
                     "comparison": f"current_composite_oracle_to_{account}_actual",
                     **difference,
                 }
-                for difference in compare_view_surfaces(
-                    account_oracle,
-                    candidate_surface,
-                    cross_system=True,
-                )
-            )
+                if _approved_contract_order_metadata_difference(classified):
+                    approved.append(
+                        {
+                            **classified,
+                            "classification": "APPROVED_CONTRACT_ORDER_METADATA_CHANGE",
+                            "approval_id": CONTRACT_ORDER_METADATA_APPROVAL_ID,
+                        }
+                    )
+                else:
+                    differences.append(classified)
             for field in (
                 "details",
                 "footer",
@@ -2396,6 +2417,79 @@ def _actual_view_differences(
                     }
                 )
     return differences
+
+
+def _approved_contract_order_metadata_difference(
+    difference: Mapping[str, Any],
+) -> bool:
+    """Accept only cost-code display deltas that are pure contract reordering."""
+
+    if (
+        difference.get("view") != "cost_code"
+        or difference.get("kind") != "actual_view_record_mismatch"
+        or difference.get("field") != "details"
+    ):
+        return False
+    reference = difference.get("reference")
+    candidate = difference.get("candidate")
+    if not isinstance(reference, Mapping) or not isinstance(candidate, Mapping):
+        return False
+    normalized_reference = _normalize_contract_order_metadata(reference)
+    normalized_candidate = _normalize_contract_order_metadata(candidate)
+    return (
+        normalized_reference is not None
+        and normalized_candidate is not None
+        and _canonical_nested(normalized_reference) == _canonical_nested(normalized_candidate)
+    )
+
+
+def _normalize_contract_order_metadata(record: Mapping[str, Any]) -> dict[str, Any] | None:
+    normalized = deepcopy(dict(record))
+    split_result = normalized.get("split_result")
+    if not isinstance(split_result, Mapping):
+        return None
+    split_result = deepcopy(dict(split_result))
+    display_row = split_result.get("display_row")
+    if not isinstance(display_row, Mapping):
+        return None
+    display_row = deepcopy(dict(display_row))
+    contract_display = display_row.get("contract_display")
+    cells = display_row.get("cells")
+    if not isinstance(contract_display, Mapping) or not isinstance(cells, Mapping):
+        return None
+    contract_display = deepcopy(dict(contract_display))
+    amount_lines = contract_display.get("amount_lines")
+    scope_lines = contract_display.get("scope_lines")
+    if (
+        not isinstance(amount_lines, list)
+        or not all(isinstance(line, Mapping) for line in amount_lines)
+        or not isinstance(scope_lines, list)
+        or not all(isinstance(line, str) for line in scope_lines)
+        or len(scope_lines) % 2
+    ):
+        return None
+    normalized_amount_lines = [
+        {key: value for key, value in dict(line).items() if key != "ordinal"}
+        for line in amount_lines
+    ]
+    normalized_amount_lines.sort(key=_canonical_nested)
+    scope_pairs = [tuple(scope_lines[index : index + 2]) for index in range(0, len(scope_lines), 2)]
+    scope_pairs.sort(key=_canonical_nested)
+    normalized_scope_lines = [line for pair in scope_pairs for line in pair]
+    amount_text = "\n".join(str(line.get("display") or "") for line in normalized_amount_lines)
+    scope_text = "\n".join(normalized_scope_lines)
+    contract_display["amount_lines"] = normalized_amount_lines
+    contract_display["amount_text"] = amount_text
+    contract_display["scope_lines"] = normalized_scope_lines
+    contract_display["scope_text"] = scope_text
+    normalized_cells = deepcopy(dict(cells))
+    normalized_cells["subject_contract_amount"] = amount_text
+    normalized_cells["subject_contract_names"] = scope_text
+    display_row["cells"] = normalized_cells
+    display_row["contract_display"] = contract_display
+    split_result["display_row"] = display_row
+    normalized["split_result"] = split_result
+    return normalized
 
 
 def _approved_override_view_fields(

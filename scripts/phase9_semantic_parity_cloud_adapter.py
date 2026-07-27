@@ -991,7 +991,7 @@ def _semantic_view_from_actual(
     if isinstance(footer_raw, Mapping):
         footer = dict(footer_raw)
     elif isinstance(footer_raw, list):
-        footer = [dict(row) for row in footer_raw]
+        footer = [semantic_record_from_input(row, revision=revision) for row in footer_raw]
     else:
         raise ProducerInputError(f"cloud_native_view_footer_invalid:{view_key}")
     summary = dict(surface["summary"])
