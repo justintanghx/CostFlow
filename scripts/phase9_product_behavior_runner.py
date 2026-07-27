@@ -290,11 +290,13 @@ def bind_formal_business_evidence(
         label="formal BUSINESS Gate",
     )
     raw_identity = scenario.get("release_identity")
-    if not isinstance(raw_identity, Mapping) or set(raw_identity) != set(
-        _FORMAL_RELEASE_FIELDS
+    if not isinstance(raw_identity, Mapping) or not set(_FORMAL_RELEASE_FIELDS).issubset(
+        raw_identity
     ):
         raise EvidenceError("formal BUSINESS scenario release_identity is incomplete")
-    identity = {field: str(raw_identity.get(field) or "").strip() for field in _FORMAL_RELEASE_FIELDS}
+    identity = {
+        field: str(raw_identity.get(field) or "").strip() for field in _FORMAL_RELEASE_FIELDS
+    }
     if identity["release_version"] != RELEASE_VERSION:
         raise EvidenceError(f"formal BUSINESS release_version must equal {RELEASE_VERSION}")
     identity["commit"] = _hex(identity["commit"], 40, label="formal BUSINESS commit")
@@ -343,10 +345,21 @@ def bind_formal_business_evidence(
     if producer_inputs.get("oracle_profile_hash") != identity["oracle_profile_hash"]:
         raise EvidenceError("formal BUSINESS oracle_profile_hash mismatched")
 
+    gate_identity = gate.get("release_identity")
     if (
         gate.get("gate") != "BUSINESS_SEMANTIC_PARITY_GATE"
         or gate.get("ready") is not True
-        or gate.get("release_identity") != dict(identity)
+        or (
+            gate_identity is not None
+            and (
+                not isinstance(gate_identity, Mapping)
+                or not set(_FORMAL_RELEASE_FIELDS).issubset(gate_identity)
+                or any(
+                    str(gate_identity.get(field) or "").strip() != identity[field]
+                    for field in _FORMAL_RELEASE_FIELDS
+                )
+            )
+        )
     ):
         raise EvidenceError("formal BUSINESS Gate is not GREEN for the same release identity")
     evidence = {

@@ -352,6 +352,8 @@ def _formal_business_binding(
     *,
     commit: str,
     tree: str,
+    identity_extra: dict[str, object] | None = None,
+    gate_repeats_identity: bool = True,
 ) -> tuple[dict[str, str], dict[str, object]]:
     input_files = {
         "source_archive": root / "source.tar",
@@ -381,6 +383,7 @@ def _formal_business_binding(
         "oracle_profile_hash": "e" * 64,
         "database_fingerprint": "f" * 64,
     }
+    identity.update(identity_extra or {})
     scenario = root / "business-scenario.json"
     scenario.write_text(
         json.dumps(
@@ -400,7 +403,7 @@ def _formal_business_binding(
             {
                 "gate": "BUSINESS_SEMANTIC_PARITY_GATE",
                 "ready": True,
-                "release_identity": identity,
+                **({"release_identity": identity} if gate_repeats_identity else {}),
             }
         ),
         encoding="utf-8",
@@ -411,6 +414,26 @@ def _formal_business_binding(
         expected_source={"commit": commit, "tree": tree},
     )
     return actual_identity, evidence
+
+
+def test_product_runner_formal_business_binding_accepts_additive_row_count(
+    tmp_path: Path,
+) -> None:
+    commit = "a" * 40
+    tree = "b" * 40
+
+    identity, evidence = _formal_business_binding(
+        tmp_path,
+        commit=commit,
+        tree=tree,
+        identity_extra={"canonical_snapshot_row_count": 30685},
+        gate_repeats_identity=False,
+    )
+
+    assert identity["commit"] == commit
+    assert identity["tree"] == tree
+    assert "canonical_snapshot_row_count" not in identity
+    assert set(evidence) == {"scenario", "gate", "producer_inputs"}
 
 
 def test_runtime_required_manifest_rejects_shrinking_and_forged_evidence_hash(
