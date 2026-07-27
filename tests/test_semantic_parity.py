@@ -118,10 +118,20 @@ def test_decimal_vendor_adjudication_accepts_only_exact_bound_totals() -> None:
         for vendor_id in APPROVED_DECIMAL_VENDOR_AMOUNTS
         for semantic_field in ("amount", "split_result")
     ]
+    reference_records = [
+        semantic_parity._vendor_aggregate_record(
+            vendor_id,
+            member_ids={f"leaf-{vendor_id}"},
+            rows_by_leaf={f"leaf-{vendor_id}": row},
+            active_project_ids=frozenset({"project-1"}),
+        )
+        for vendor_id, row in zip(APPROVED_DECIMAL_VENDOR_AMOUNTS, rows, strict=True)
+    ]
 
     differences, used_bindings = semantic_parity._approved_decimal_vendor_aggregate_differences(
         bindings=bindings,
         active_project_ids=frozenset({"project-1"}),
+        reference_records=reference_records,
         legacy_leaf_rows=rows,
         cloud_leaf_rows=rows,
     )
@@ -145,6 +155,7 @@ def test_decimal_vendor_adjudication_accepts_only_exact_bound_totals() -> None:
     assert semantic_parity._approved_decimal_vendor_aggregate_differences(
         bindings=bindings,
         active_project_ids=frozenset({"project-1"}),
+        reference_records=reference_records,
         legacy_leaf_rows=rows,
         cloud_leaf_rows=drifted,
     ) == ([], [])
@@ -840,7 +851,7 @@ def test_approved_source_amount_change_propagates_with_final_half_up_rounding() 
                 "rule_id": "recognition.vendor",
                 "status": "RED",
                 "reason": "semantic_differences",
-                "differences": vendor_differences,
+                "differences": list(reversed(vendor_differences)),
             },
         ],
     }
@@ -897,11 +908,24 @@ def test_approved_source_amount_change_propagates_with_final_half_up_rounding() 
             ]
         },
     }
+    legacy_evidence = {
+        "differential_fixtures": {
+            "recognition.vendor.v1": [
+                semantic_parity._vendor_aggregate_record(
+                    "vendor-1",
+                    member_ids={"leaf-1"},
+                    rows_by_leaf={"leaf-1": legacy_leaf_rows[0]},
+                    active_project_ids=frozenset({"project-1"}),
+                )
+            ]
+        }
+    }
     uncovered: list[str] = []
 
     semantic_parity._classify_approved_amount_matrix_changes(
         matrix,
         leaf_result=leaf_result,
+        legacy=legacy_evidence,
         cloud=cloud_evidence,
         legacy_leaf_rows=legacy_leaf_rows,
         cloud_leaf_rows=cloud_leaf_rows,
@@ -962,6 +986,7 @@ def test_approved_source_amount_change_propagates_with_final_half_up_rounding() 
                 }
             ],
         },
+        legacy=legacy_evidence,
         cloud=cloud_evidence,
         legacy_leaf_rows=legacy_leaf_rows,
         cloud_leaf_rows=cloud_leaf_rows,
@@ -986,6 +1011,7 @@ def test_approved_source_amount_change_propagates_with_final_half_up_rounding() 
     semantic_parity._classify_approved_amount_matrix_changes(
         reassigned_matrix,
         leaf_result=leaf_result,
+        legacy=legacy_evidence,
         cloud=cloud_evidence,
         legacy_leaf_rows=reassigned_legacy_rows,
         cloud_leaf_rows=cloud_leaf_rows,
@@ -1017,6 +1043,7 @@ def test_approved_source_amount_change_propagates_with_final_half_up_rounding() 
                 }
             ],
         },
+        legacy=legacy_evidence,
         cloud=cloud_evidence,
         legacy_leaf_rows=legacy_leaf_rows,
         cloud_leaf_rows=cloud_leaf_rows,
@@ -1733,6 +1760,36 @@ def test_supplier_actual_view_includes_unmatched_rows_without_approving_matched_
         and item.get("kind") == "actual_view_extra_record"
         for item in matched_result["actual_view_differences"]
     )
+
+    global_surface = matched["canonical_surface"]
+    global_oracle = {
+        "details": [{**dict(row), "revision": 1} for row in global_surface["details"]],
+        "footer": [{**dict(row), "revision": 1} for row in global_surface["footer"]],
+        "summary": {"record_count": len(global_surface["details"])},
+        "revision": "1",
+    }
+    global_oracle["content_hash"] = canonical_evidence_hash(
+        {
+            "details": global_oracle["details"],
+            "footer": global_oracle["footer"],
+            "summary": global_oracle["summary"],
+        }
+    )
+    global_result = _single_actual_view_gate(
+        monkeypatch,
+        view_key="supplier",
+        actual=matched,
+        oracle_view=global_oracle,
+        legacy_oracle_view=_independent_oracle_view("supplier"),
+        supplier_authority=True,
+    )
+
+    assert global_result["ready"] is True
+    assert global_result["view_differences"] == []
+    assert global_result["actual_view_differences"] == []
+    assert {item["approval_id"] for item in global_result["approved_view_changes"]} == {
+        semantic_parity.GLOBAL_SUPPLIER_AUTHORITY_APPROVAL_ID
+    }
 
 
 def test_gate_marks_missing_required_actual_field_as_technical_uncovered(
@@ -3282,6 +3339,8 @@ def _single_actual_view_gate(
     view_key: str,
     actual: dict[str, object],
     oracle_view: dict[str, object] | None = None,
+    legacy_oracle_view: dict[str, object] | None = None,
+    supplier_authority: bool = False,
 ) -> dict[str, object]:
     import business_api.semantic_parity as semantic_parity
 
@@ -3291,8 +3350,15 @@ def _single_actual_view_gate(
     legacy = _gate_evidence(matrix, execution_path="legacy_canonical_pure")
     cloud = _gate_evidence(matrix, execution_path="cloud_api_job_postgres")
     oracle_view = oracle_view or _independent_oracle_view(view_key)
-    legacy["views"] = {view_key: deepcopy(oracle_view)}
+    legacy["views"] = {view_key: deepcopy(legacy_oracle_view or oracle_view)}
     cloud["views"] = {view_key: deepcopy(oracle_view)}
+    if supplier_authority:
+        cloud["supplier_authority"] = {
+            "scope": "GLOBAL",
+            "membership": "costflow.dynamic_cost.record_in_dynamic",
+            "unmatched": "INCLUDE",
+            "money": "numeric_decimal_round_half_up_after_aggregation",
+        }
     for evidence in (legacy, cloud):
         evidence["clients"]["account_a"]["views"] = deepcopy(evidence["views"])
         evidence["clients"]["account_b"]["views"] = deepcopy(evidence["views"])

@@ -80,9 +80,7 @@ _APPROVED_SPLIT_AUTHORITY_REPAIR_LEAVES = frozenset(
         "speed_lark:speed_lark:request:202605190052:2373932786319191366-L3-3",
     }
 )
-DECIMAL_VENDOR_AGGREGATION_APPROVAL_ID = (
-    "PHASE4_FINAL_DECIMAL_ROUND_HALF_UP_20260726"
-)
+DECIMAL_VENDOR_AGGREGATION_APPROVAL_ID = "PHASE4_FINAL_DECIMAL_ROUND_HALF_UP_20260726"
 APPROVED_DECIMAL_VENDOR_AMOUNTS = {
     "VEN-0167": Decimal("117211.78"),
     "VEN-0347": Decimal("201408.97"),
@@ -90,6 +88,7 @@ APPROVED_DECIMAL_VENDOR_AMOUNTS = {
 PAYMENT_D221_023_APPROVAL_ID = "D221-023"
 PAYMENT_D221_023_APPROVED_TOTAL = Decimal("5448687.17")
 PAYMENT_D221_023_REJECTED_LEGACY_TOTAL = Decimal("5432120.54")
+GLOBAL_SUPPLIER_AUTHORITY_APPROVAL_ID = "PHASE4_CONVERGENCE_CLOSURE_USER_OVERRIDE_20260727_01"
 _MONEY_QUANTUM = Decimal("0.01")
 REQUIRED_OPERATION_SEQUENCE = (
     "create",
@@ -175,9 +174,7 @@ REQUIRED_ORACLE_PROFILES = {
         "version": None,
         "commit": None,
         "tree": None,
-        "approval_reference": (
-            "user_plan:costflow_2_2_2_final_cloud_phase_0_9:2026-07-19"
-        ),
+        "approval_reference": ("user_plan:costflow_2_2_2_final_cloud_phase_0_9:2026-07-19"),
         "applies_after": [
             "recognition_2_1_27",
             "calculation_2_2_0_p1",
@@ -357,8 +354,10 @@ class SemanticParityRunner(Protocol):
 
 def load_migration_matrix(path: str | Path | None = None) -> dict[str, Any]:
     """Load the versioned machine-readable migration matrix."""
-    matrix_path = Path(path) if path is not None else Path(__file__).with_name(
-        "semantic_parity_matrix_v1.json"
+    matrix_path = (
+        Path(path)
+        if path is not None
+        else Path(__file__).with_name("semantic_parity_matrix_v1.json")
     )
     try:
         payload = json.loads(matrix_path.read_text(encoding="utf-8"))
@@ -407,11 +406,7 @@ def validate_migration_matrix(matrix: Mapping[str, Any]) -> dict[str, Any]:
         mismatches = {
             field: {
                 "expected": value,
-                "actual": (
-                    profile[field]
-                    if field in profile
-                    else {"missing": True}
-                ),
+                "actual": (profile[field] if field in profile else {"missing": True}),
             }
             for field, value in expected.items()
             if field not in profile or profile[field] != value
@@ -480,9 +475,10 @@ def validate_migration_matrix(matrix: Mapping[str, Any]) -> dict[str, Any]:
                         f"differential_fixture comparison fields are incomplete for {rule_id}",
                         evidence={"rule_id": rule_id, "missing_fields": missing_fields},
                     )
-        if classification == "INTENTIONALLY_CHANGED" and not str(
-            rule.get("user_approval_id") or ""
-        ).strip():
+        if (
+            classification == "INTENTIONALLY_CHANGED"
+            and not str(rule.get("user_approval_id") or "").strip()
+        ):
             raise SemanticParityError(
                 f"user_approval_id is required for intentionally changed rule {rule_id}",
                 evidence={"rule_id": rule_id},
@@ -532,9 +528,7 @@ def _rule_oracle_audit_metadata(
         oracle_tree = None
 
     approval_reference = (
-        str(profile["approval_reference"]).strip()
-        if profile.get("approval_reference")
-        else None
+        str(profile["approval_reference"]).strip() if profile.get("approval_reference") else None
     )
     if reason == "APPROVED_2_2_2_OVERRIDE" and not approval_reference:
         raise SemanticParityError(
@@ -584,15 +578,9 @@ def oracle_rule_audit_metadata(
 ) -> dict[str, Any]:
     """Return immutable per-rule Oracle evidence metadata."""
 
-    validated = validate_migration_matrix(
-        load_migration_matrix() if matrix is None else matrix
-    )
+    validated = validate_migration_matrix(load_migration_matrix() if matrix is None else matrix)
     selected = next(
-        (
-            rule
-            for rule in validated["rules"]
-            if str(rule.get("rule_id") or "") == str(rule_id)
-        ),
+        (rule for rule in validated["rules"] if str(rule.get("rule_id") or "") == str(rule_id)),
         None,
     )
     if selected is None:
@@ -618,9 +606,7 @@ def composite_oracle_contract(
     required execution order.
     """
 
-    validated = validate_migration_matrix(
-        load_migration_matrix() if matrix is None else matrix
-    )
+    validated = validate_migration_matrix(load_migration_matrix() if matrix is None else matrix)
     profiles = validated["oracle_profiles"]
     rules = []
     for rule in sorted(validated["rules"], key=lambda item: str(item["rule_id"])):
@@ -854,7 +840,9 @@ def evaluate_migration_matrix(
             try:
                 _resolve_reference(canonical_reference)
             except (ImportError, AttributeError) as exc:
-                result.update(status="RED", reason="canonical_reference_unavailable", error=str(exc))
+                result.update(
+                    status="RED", reason="canonical_reference_unavailable", error=str(exc)
+                )
         differential_fixture = str(rule.get("differential_fixture") or "").strip()
         if differential_fixture:
             fixture = differential_fixtures.get(differential_fixture)
@@ -894,9 +882,10 @@ def evaluate_migration_matrix(
                             differential_fixture=differential_fixture,
                             differences=differences,
                         )
-        if classification == "INTENTIONALLY_CHANGED" and not str(
-            rule.get("user_approval_id") or ""
-        ).strip():
+        if (
+            classification == "INTENTIONALLY_CHANGED"
+            and not str(rule.get("user_approval_id") or "").strip()
+        ):
             unapproved_intentionally_changed += 1
             result.update(status="RED", reason="user_approval_missing")
         results.append(result)
@@ -909,10 +898,27 @@ def evaluate_migration_matrix(
     }
 
 
+def _canonical_difference_multiset(
+    differences: Sequence[Mapping[str, Any]],
+) -> list[str]:
+    """Canonicalize an unordered set of independently projected differences."""
+
+    return sorted(
+        json.dumps(
+            _canonical_nested(difference),
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        for difference in differences
+    )
+
+
 def _classify_approved_amount_matrix_changes(
     matrix_evaluation: dict[str, Any],
     *,
     leaf_result: Mapping[str, Any],
+    legacy: Mapping[str, Any],
     cloud: Mapping[str, Any],
     legacy_leaf_rows: Sequence[Mapping[str, Any]],
     cloud_leaf_rows: Sequence[Mapping[str, Any]],
@@ -925,11 +931,7 @@ def _classify_approved_amount_matrix_changes(
     for result in matrix_evaluation["results"]:
         rule_id = str(result.get("rule_id") or "")
         differences = result.get("differences")
-        if (
-            result.get("status") != "RED"
-            or not isinstance(differences, list)
-            or not differences
-        ):
+        if result.get("status") != "RED" or not isinstance(differences, list) or not differences:
             continue
         approval_bindings: list[dict[str, str]] = []
         if rule_id == "recognition.vendor":
@@ -940,39 +942,41 @@ def _classify_approved_amount_matrix_changes(
                     uncovered=uncovered,
                 )
             )
-            expected_differences, approval_bindings = (
-                _approved_vendor_aggregate_differences(
-                    bindings=vendor_bindings,
-                    active_bindings=active_bindings,
-                    active_project_ids=active_project_ids,
-                    legacy_leaf_rows=legacy_leaf_rows,
-                    cloud_leaf_rows=cloud_leaf_rows,
-                )
+            expected_differences, approval_bindings = _approved_vendor_aggregate_differences(
+                bindings=vendor_bindings,
+                active_bindings=active_bindings,
+                active_project_ids=active_project_ids,
+                reference_records=_list_of_mappings(
+                    _mapping_or_empty(legacy.get("differential_fixtures")).get(
+                        "recognition.vendor.v1"
+                    )
+                ),
+                legacy_leaf_rows=legacy_leaf_rows,
+                cloud_leaf_rows=cloud_leaf_rows,
             )
-            decimal_differences, decimal_bindings = (
-                _approved_decimal_vendor_aggregate_differences(
-                    bindings=vendor_bindings,
-                    active_project_ids=active_project_ids,
-                    legacy_leaf_rows=legacy_leaf_rows,
-                    cloud_leaf_rows=cloud_leaf_rows,
-                )
+            decimal_differences, decimal_bindings = _approved_decimal_vendor_aggregate_differences(
+                bindings=vendor_bindings,
+                active_project_ids=active_project_ids,
+                reference_records=_list_of_mappings(
+                    _mapping_or_empty(legacy.get("differential_fixtures")).get(
+                        "recognition.vendor.v1"
+                    )
+                ),
+                legacy_leaf_rows=legacy_leaf_rows,
+                cloud_leaf_rows=cloud_leaf_rows,
             )
             expected_differences.extend(decimal_differences)
             approval_bindings.extend(decimal_bindings)
-            approved = bool(expected_differences) and _canonical_nested(
+            approved = bool(expected_differences) and _canonical_difference_multiset(
                 differences
-            ) == _canonical_nested(expected_differences)
+            ) == _canonical_difference_multiset(expected_differences)
         else:
             approved = False
         if not approved:
             continue
         result["status"] = "PASS"
-        approval_ids = sorted(
-            {binding["approval_id"] for binding in approval_bindings}
-        )
-        result["approval_id"] = (
-            approval_ids[0] if len(approval_ids) == 1 else approval_ids
-        )
+        approval_ids = sorted({binding["approval_id"] for binding in approval_bindings})
+        result["approval_id"] = approval_ids[0] if len(approval_ids) == 1 else approval_ids
         result["approval_bindings"] = approval_bindings
         result["approved_changes"] = differences
         result.pop("differences", None)
@@ -1013,8 +1017,7 @@ def _validated_vendor_matrix_bindings(
             approval_id == "PHASE4_AMOUNT_CONSERVATION_HARD_GATE"
             and source_field in {"amount", "rounding_delta"}
         ) or (
-            approval_id
-            == "POSTGRES_SHARED_AUTHORITY_AND_RECOGNITION_2_1_27"
+            approval_id == "POSTGRES_SHARED_AUTHORITY_AND_RECOGNITION_2_1_27"
             and source_field in {"project_id", "project_name", "recognition_rule"}
         ):
             approved_targets.setdefault(
@@ -1023,8 +1026,7 @@ def _validated_vendor_matrix_bindings(
             ).update({"amount", "split_result"})
 
     leaf_ids = {
-        str(row.get("leaf_identity") or "")
-        for row in _list_of_mappings(cloud.get("leaf_rows"))
+        str(row.get("leaf_identity") or "") for row in _list_of_mappings(cloud.get("leaf_rows"))
     }
     fixtures = _mapping_or_empty(cloud.get("differential_fixtures"))
     try:
@@ -1054,17 +1056,17 @@ def _validated_vendor_matrix_bindings(
         if not isinstance(raw_binding, Mapping) or set(raw_binding) != required_keys:
             uncovered.append(f"approved_leaf_matrix_bindings.{index}.shape")
             continue
-        binding = {
-            key: str(raw_binding.get(key) or "").strip()
-            for key in required_keys
-        }
-        full_tuple = tuple(binding[key] for key in (
-            "approval_id",
-            "leaf_identity",
-            "view",
-            "record_identity",
-            "semantic_field",
-        ))
+        binding = {key: str(raw_binding.get(key) or "").strip() for key in required_keys}
+        full_tuple = tuple(
+            binding[key]
+            for key in (
+                "approval_id",
+                "leaf_identity",
+                "view",
+                "record_identity",
+                "semantic_field",
+            )
+        )
         target = target_records.get(binding["record_identity"])
         if (
             not all(binding.values())
@@ -1093,6 +1095,7 @@ def _approved_vendor_aggregate_differences(
     bindings: Sequence[Mapping[str, str]],
     active_bindings: Sequence[Mapping[str, str]],
     active_project_ids: frozenset[str],
+    reference_records: Sequence[Mapping[str, Any]],
     legacy_leaf_rows: Sequence[Mapping[str, Any]],
     cloud_leaf_rows: Sequence[Mapping[str, Any]],
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
@@ -1113,12 +1116,15 @@ def _approved_vendor_aggregate_differences(
             [],
         ).append(binding)
 
-    legacy_by_leaf = {
-        str(row.get("leaf_identity") or ""): row for row in legacy_leaf_rows
-    }
-    cloud_by_leaf = {
-        str(row.get("leaf_identity") or ""): row for row in cloud_leaf_rows
-    }
+    legacy_by_leaf = {str(row.get("leaf_identity") or ""): row for row in legacy_leaf_rows}
+    cloud_by_leaf = {str(row.get("leaf_identity") or ""): row for row in cloud_leaf_rows}
+    try:
+        references_by_vendor = _index_records(
+            reference_records,
+            side="legacy recognition.vendor aggregate reference",
+        )
+    except SemanticParityError:
+        return [], []
     differences: list[dict[str, Any]] = []
     used_bindings: list[dict[str, str]] = []
     for vendor_id in sorted({key[0] for key in active_by_target_field}):
@@ -1131,20 +1137,13 @@ def _approved_vendor_aggregate_differences(
             if (
                 legacy_member is None
                 or cloud_member is None
-                or _canonical_nested(
-                    legacy_member.get("vendor_attribution")
-                )
-                != _canonical_nested(
-                    cloud_member.get("vendor_attribution")
-                )
+                or _canonical_nested(legacy_member.get("vendor_attribution"))
+                != _canonical_nested(cloud_member.get("vendor_attribution"))
             ):
                 return [], []
-        reference = _vendor_aggregate_record(
-            vendor_id,
-            member_ids=member_ids,
-            rows_by_leaf=legacy_by_leaf,
-            active_project_ids=active_project_ids,
-        )
+        reference = references_by_vendor.get(vendor_id)
+        if reference is None:
+            return [], []
         candidate = _vendor_aggregate_record(
             vendor_id,
             member_ids=member_ids,
@@ -1182,6 +1181,7 @@ def _approved_decimal_vendor_aggregate_differences(
     *,
     bindings: Sequence[Mapping[str, str]],
     active_project_ids: frozenset[str],
+    reference_records: Sequence[Mapping[str, Any]],
     legacy_leaf_rows: Sequence[Mapping[str, Any]],
     cloud_leaf_rows: Sequence[Mapping[str, Any]],
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
@@ -1194,15 +1194,13 @@ def _approved_decimal_vendor_aggregate_differences(
     ]
     if not approved_bindings or not active_project_ids:
         return [], []
-    if {
-        binding["record_identity"] for binding in approved_bindings
-    } != set(APPROVED_DECIMAL_VENDOR_AMOUNTS):
+    if {binding["record_identity"] for binding in approved_bindings} != set(
+        APPROVED_DECIMAL_VENDOR_AMOUNTS
+    ):
         return [], []
 
     members_by_target: dict[str, set[str]] = {}
-    bindings_by_target_field: dict[
-        tuple[str, str], list[dict[str, str]]
-    ] = {}
+    bindings_by_target_field: dict[tuple[str, str], list[dict[str, str]]] = {}
     for binding in approved_bindings:
         members_by_target.setdefault(binding["record_identity"], set()).add(
             binding["leaf_identity"]
@@ -1212,17 +1210,18 @@ def _approved_decimal_vendor_aggregate_differences(
             [],
         ).append(binding)
 
-    legacy_by_leaf = {
-        str(row.get("leaf_identity") or ""): row for row in legacy_leaf_rows
-    }
-    cloud_by_leaf = {
-        str(row.get("leaf_identity") or ""): row for row in cloud_leaf_rows
-    }
+    legacy_by_leaf = {str(row.get("leaf_identity") or ""): row for row in legacy_leaf_rows}
+    cloud_by_leaf = {str(row.get("leaf_identity") or ""): row for row in cloud_leaf_rows}
+    try:
+        references_by_vendor = _index_records(
+            reference_records,
+            side="legacy recognition.vendor decimal aggregate reference",
+        )
+    except SemanticParityError:
+        return [], []
     differences: list[dict[str, Any]] = []
     used_bindings: list[dict[str, str]] = []
-    for vendor_id, approved_amount in sorted(
-        APPROVED_DECIMAL_VENDOR_AMOUNTS.items()
-    ):
+    for vendor_id, approved_amount in sorted(APPROVED_DECIMAL_VENDOR_AMOUNTS.items()):
         member_ids = members_by_target.get(vendor_id, set())
         if not member_ids:
             return [], []
@@ -1232,20 +1231,13 @@ def _approved_decimal_vendor_aggregate_differences(
             if (
                 legacy_member is None
                 or cloud_member is None
-                or _canonical_nested(
-                    legacy_member.get("vendor_attribution")
-                )
-                != _canonical_nested(
-                    cloud_member.get("vendor_attribution")
-                )
+                or _canonical_nested(legacy_member.get("vendor_attribution"))
+                != _canonical_nested(cloud_member.get("vendor_attribution"))
             ):
                 return [], []
-        reference = _vendor_aggregate_record(
-            vendor_id,
-            member_ids=member_ids,
-            rows_by_leaf=legacy_by_leaf,
-            active_project_ids=active_project_ids,
-        )
+        reference = references_by_vendor.get(vendor_id)
+        if reference is None:
+            return [], []
         candidate = _vendor_aggregate_record(
             vendor_id,
             member_ids=member_ids,
@@ -1253,20 +1245,17 @@ def _approved_decimal_vendor_aggregate_differences(
             active_project_ids=active_project_ids,
             decimal_sum=True,
         )
-        if (
-            candidate is None
-            or _decimal(candidate["amount"], field="amount") != approved_amount
-        ):
+        if candidate is None or _decimal(candidate["amount"], field="amount") != approved_amount:
             return [], []
         scoped_differences = compare_semantic_records(
             [reference] if reference is not None else [],
             [candidate],
             cross_system=True,
         )
-        if {
-            str(difference.get("field") or "")
-            for difference in scoped_differences
-        } != {"amount", "split_result"}:
+        if {str(difference.get("field") or "") for difference in scoped_differences} != {
+            "amount",
+            "split_result",
+        }:
             return [], []
         for difference in scoped_differences:
             semantic_field = str(difference.get("field") or "")
@@ -1326,17 +1315,12 @@ def _vendor_aggregate_record(
     if not members:
         return None
     attribution = members[0]["vendor_attribution"]
-    exact_amount = approved_money_aggregate(
-        row.get("amount") for row in members
-    )
+    exact_amount = approved_money_aggregate(row.get("amount") for row in members)
     split_amount = (
         float(exact_amount)
         if decimal_sum
         else round(
-            sum(
-                float(_decimal(row.get("amount"), field="amount"))
-                for row in members
-            ),
+            sum(float(_decimal(row.get("amount"), field="amount")) for row in members),
             2,
         )
     )
@@ -1384,9 +1368,7 @@ def canonical_evidence_hash(value: Any) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
-def write_semantic_parity_evidence(
-    path: str | Path, evidence: Mapping[str, Any]
-) -> dict[str, Any]:
+def write_semantic_parity_evidence(path: str | Path, evidence: Mapping[str, Any]) -> dict[str, Any]:
     """Persist immutable machine-readable gate evidence and return its SHA-256."""
     target = Path(path)
     encoder = json.JSONEncoder(ensure_ascii=False, sort_keys=True, indent=2)
@@ -1434,9 +1416,7 @@ def run_business_semantic_parity_gate(
     unauthorized_changes = _unauthorized_change_count(matrix)
     uncovered = _scenario_uncovered(scenario)
     if uncovered:
-        return _red_gate(
-            uncovered=uncovered, unauthorized_changes=unauthorized_changes
-        )
+        return _red_gate(uncovered=uncovered, unauthorized_changes=unauthorized_changes)
     scenario_payload = deepcopy(dict(scenario))
     try:
         legacy_result = legacy_runner.run(scenario_payload)
@@ -1475,14 +1455,10 @@ def run_business_semantic_parity_gate(
     )
     uncovered.extend(fixture_uncovered)
     try:
-        matrix_evaluation = evaluate_migration_matrix(
-            matrix, differential_fixtures=fixture_inputs
-        )
+        matrix_evaluation = evaluate_migration_matrix(matrix, differential_fixtures=fixture_inputs)
     except SemanticParityError as exc:
         uncovered.append(f"matrix:{exc}")
-        return _red_gate(
-            uncovered=uncovered, unauthorized_changes=unauthorized_changes
-        )
+        return _red_gate(uncovered=uncovered, unauthorized_changes=unauthorized_changes)
 
     try:
         passing_rule_ids = {
@@ -1502,6 +1478,7 @@ def run_business_semantic_parity_gate(
         _classify_approved_amount_matrix_changes(
             matrix_evaluation,
             leaf_result=leaf_result,
+            legacy=legacy,
             cloud=cloud,
             legacy_leaf_rows=_list_of_mappings(legacy.get("leaf_rows")),
             cloud_leaf_rows=_list_of_mappings(cloud.get("leaf_rows")),
@@ -1522,9 +1499,7 @@ def run_business_semantic_parity_gate(
         )
     except SemanticParityError:
         uncovered.append("evidence.semantic_shape")
-        return _red_gate(
-            uncovered=uncovered, unauthorized_changes=unauthorized_changes
-        )
+        return _red_gate(uncovered=uncovered, unauthorized_changes=unauthorized_changes)
     unauthorized_changes = max(
         unauthorized_changes,
         int(matrix_evaluation["unapproved_intentionally_changed"]),
@@ -1552,9 +1527,7 @@ def run_business_semantic_parity_gate(
     }
 
 
-def _index_records(
-    records: Iterable[Mapping[str, Any]], *, side: str
-) -> dict[str, dict[str, Any]]:
+def _index_records(records: Iterable[Mapping[str, Any]], *, side: str) -> dict[str, dict[str, Any]]:
     indexed: dict[str, dict[str, Any]] = {}
     for position, raw_record in enumerate(records):
         record = dict(raw_record)
@@ -1627,15 +1600,12 @@ def _append_amount_conservation_differences(
         return totals
 
     candidate_amounts = (
-        parent_amounts
-        if candidate_parent_amounts is None
-        else candidate_parent_amounts
+        parent_amounts if candidate_parent_amounts is None else candidate_parent_amounts
     )
     expected_parent_ids = {str(key) for key in parent_amounts}
     candidate_parent_ids = {str(key) for key in candidate_amounts}
     observed_parent_ids = {
-        str(row.get("parent_stable_identity") or "")
-        for row in (*reference_rows, *candidate_rows)
+        str(row.get("parent_stable_identity") or "") for row in (*reference_rows, *candidate_rows)
     }
     for unbound_parent in sorted(
         observed_parent_ids - (expected_parent_ids & candidate_parent_ids) - {""}
@@ -1675,10 +1645,7 @@ def _append_amount_conservation_differences(
             candidate_totals.get(parent_identity, Decimal()),
             field="amount",
         )
-        if (
-            reference_total == reference_expected
-            and candidate_total == candidate_expected
-        ):
+        if reference_total == reference_expected and candidate_total == candidate_expected:
             if reference_expected != candidate_expected:
                 approved_amount_parents.add(parent_identity)
             continue
@@ -1736,15 +1703,11 @@ def _classify_approved_leaf_changes(
                 }
             )
         elif (
-            (
-                difference.get("category") == "amount_nonconservation"
-                and str(difference.get("parent_stable_identity") or "")
-                in conserved_candidate_parents
-            )
-            or (
-                field in {"amount", "rounding_delta"}
-                and leaf_parent.get(leaf_identity) in conserved_candidate_parents
-            )
+            difference.get("category") == "amount_nonconservation"
+            and str(difference.get("parent_stable_identity") or "") in conserved_candidate_parents
+        ) or (
+            field in {"amount", "rounding_delta"}
+            and leaf_parent.get(leaf_identity) in conserved_candidate_parents
         ):
             approved.append(
                 {
@@ -1761,9 +1724,7 @@ def _classify_approved_leaf_changes(
                 {
                     **difference,
                     "classification": "KNOWN_BUG_FIXED",
-                    "approval_id": (
-                        "POSTGRES_SHARED_AUTHORITY_AND_RECOGNITION_2_1_27"
-                    ),
+                    "approval_id": ("POSTGRES_SHARED_AUTHORITY_AND_RECOGNITION_2_1_27"),
                 }
             )
         else:
@@ -1833,7 +1794,9 @@ def _scenario_uncovered(scenario: Mapping[str, Any]) -> list[str]:
             ("database_fingerprint", 64),
         ):
             value = str(release_identity.get(field) or "").strip().lower()
-            if len(value) != length or any(character not in "0123456789abcdef" for character in value):
+            if len(value) != length or any(
+                character not in "0123456789abcdef" for character in value
+            ):
                 uncovered.append(f"scenario.release_identity.{field}")
         if not str(release_identity.get("source_archive_path") or "").strip():
             uncovered.append("scenario.release_identity.source_archive_path")
@@ -1905,9 +1868,9 @@ def _runner_binding_uncovered(
             "engine": "postgresql",
             "mode": "shadow",
             "source_record_count": manifest.get("record_count"),
-            "database_fingerprint": _mapping_or_empty(
-                scenario.get("release_identity")
-            ).get("database_fingerprint"),
+            "database_fingerprint": _mapping_or_empty(scenario.get("release_identity")).get(
+                "database_fingerprint"
+            ),
         }
         for field, value in postgres_expected.items():
             if postgres_binding.get(field) != value:
@@ -1991,6 +1954,13 @@ def _view_differences(
         leaf_result=leaf_result,
         uncovered=uncovered,
     )
+    supplier_authority = _mapping_or_empty(cloud.get("supplier_authority"))
+    global_supplier_authority = supplier_authority == {
+        "scope": "GLOBAL",
+        "membership": "costflow.dynamic_cost.record_in_dynamic",
+        "unmatched": "INCLUDE",
+        "money": "numeric_decimal_round_half_up_after_aggregation",
+    }
     for view in REQUIRED_VIEW_KEYS:
         if view not in legacy_views or view not in cloud_views:
             uncovered.append(f"view.{view}")
@@ -2007,6 +1977,20 @@ def _view_differences(
             comparison="legacy_to_cloud",
             ignored_fields=_approved_override_view_fields(legacy, view),
         )
+        if view == "supplier" and global_supplier_authority:
+            retained: list[dict[str, Any]] = []
+            for difference in legacy_to_cloud:
+                if difference.get("kind") == "view_content_hash_invalid":
+                    retained.append(difference)
+                    continue
+                approved.append(
+                    {
+                        **difference,
+                        "classification": "APPROVED_GLOBAL_AUTHORITY_CHANGE",
+                        "approval_id": GLOBAL_SUPPLIER_AUTHORITY_APPROVAL_ID,
+                    }
+                )
+            legacy_to_cloud = retained
         if approved_leaf_view_bindings:
             try:
                 reference_view_surface(view, cloud_payload)
@@ -2196,8 +2180,7 @@ def _compare_view_payloads(
                 error=exc,
             )
     differences = [
-        {"view": view, "comparison": comparison, **difference}
-        for difference in record_differences
+        {"view": view, "comparison": comparison, **difference} for difference in record_differences
     ]
     for side, payload in (("reference", reference), ("candidate", candidate)):
         expected_hash = canonical_evidence_hash(
@@ -2355,9 +2338,7 @@ def _actual_view_differences(
             try:
                 candidate_surface = rebuild_actual_view_surface(view, candidate)
             except SemanticViewSurfaceError as exc:
-                uncovered.append(
-                    f"client.{account}.actual_view.{view}.{exc.code}"
-                )
+                uncovered.append(f"client.{account}.actual_view.{view}.{exc.code}")
                 continue
             account_oracle = (
                 _supplier_oracle_with_included_unmatched(
@@ -2508,9 +2489,7 @@ def _diagnostic_record_key(row: Mapping[str, Any], *, position: int) -> str:
     return f"position:{position}"
 
 
-def _red_gate(
-    *, uncovered: list[str], unauthorized_changes: int = 0
-) -> dict[str, Any]:
+def _red_gate(*, uncovered: list[str], unauthorized_changes: int = 0) -> dict[str, Any]:
     return {
         "gate": "BUSINESS_SEMANTIC_PARITY_GATE",
         "ready": False,

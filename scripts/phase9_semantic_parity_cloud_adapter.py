@@ -1252,9 +1252,7 @@ def _cloud_view_oracle_cells(
     normalized_cells: dict[str, list[dict[str, Any]]] = {}
     for view in _CALCULATION_VIEW_KEYS:
         rows = cells.get(view)
-        if not isinstance(rows, list) or not all(
-            isinstance(row, Mapping) for row in rows
-        ):
+        if not isinstance(rows, list) or not all(isinstance(row, Mapping) for row in rows):
             raise ProducerInputError("cloud_view_oracle_output_invalid")
         normalized_cells[view] = [dict(row) for row in rows]
     return {
@@ -1336,7 +1334,7 @@ def _semantic_cloud_views(
             }
         ),
     }
-    for view in ("payment", "metrics", "cost_report", "off_process_cost"):
+    for view in ("supplier", "payment", "metrics", "cost_report", "off_process_cost"):
         actual_view = actual_views.get(view)
         if not isinstance(actual_view, Mapping):
             raise ProducerInputError(f"cloud_native_view_missing:{view}")
@@ -2897,9 +2895,7 @@ def _setup_complex_financial_fixture(
                 },
             )
             payments = [Decimal(str(value)) for value in contract.get("payments") or ()]
-            contract_bindings.extend(
-                (role, contract_id, cost_code, amount) for amount in payments
-            )
+            contract_bindings.extend((role, contract_id, cost_code, amount) for amount in payments)
         attributed, row_ids = _seed_finance_fixture_payment_leaves(
             dsn,
             source_key=source_key,
@@ -3240,9 +3236,7 @@ def _pg_readback(
             order by project_id"""
         )
         active_project_ids = [
-            str(row["project_id"])
-            for row in cur.fetchall()
-            if str(row.get("project_id") or "")
+            str(row["project_id"]) for row in cur.fetchall() if str(row.get("project_id") or "")
         ]
         cur.execute(
             """select leaf.source_key,leaf.record_key,leaf.record_id,leaf.row_id,leaf.parent_row_id,
@@ -4160,6 +4154,35 @@ def main(argv: list[str] | None = None) -> int:
                 master_fixture_records=fixture_records,
                 project_id=str(runtime_scope.get("project_id") or ""),
             )
+        supplier_authorities = {
+            canonical_hash(
+                dict(
+                    (
+                        response.get("payload")
+                        if isinstance(response.get("payload"), Mapping)
+                        else response
+                    ).get("authority")
+                    or {}
+                )
+            )
+            for response in (raw_client_views[account]["supplier"] for account in raw_client_views)
+        }
+        if len(supplier_authorities) != 1:
+            raise ProducerInputError("cloud_supplier_authority_cross_account_mismatch")
+        supplier_payload = raw_client_views["account_a"]["supplier"]
+        supplier_payload = (
+            supplier_payload.get("payload")
+            if isinstance(supplier_payload.get("payload"), Mapping)
+            else supplier_payload
+        )
+        supplier_authority = dict(supplier_payload.get("authority") or {})
+        if supplier_authority != {
+            "scope": "GLOBAL",
+            "membership": "costflow.dynamic_cost.record_in_dynamic",
+            "unmatched": "INCLUDE",
+            "money": "numeric_decimal_round_half_up_after_aggregation",
+        }:
+            raise ProducerInputError("cloud_supplier_authority_invalid")
         operation_evidence = {
             key: (
                 _contract_operation_records(
@@ -4219,6 +4242,13 @@ def main(argv: list[str] | None = None) -> int:
             "schema_version": SCHEMA_VERSION,
             "execution_path": "cloud_api_job_postgres",
             "input_binding": binding,
+            "postgres_binding": {
+                "engine": "postgresql",
+                "mode": "shadow",
+                "source_record_count": len(pg["source_rows"]),
+                "database_fingerprint": scenario["release_identity"]["database_fingerprint"],
+            },
+            "supplier_authority": supplier_authority,
             "oracle_profile_hash": profile_hash,
             "rule_invocations": rule_invocations,
             "differential_fixtures": fixtures,
@@ -4227,9 +4257,7 @@ def main(argv: list[str] | None = None) -> int:
             "approved_leaf_matrix_bindings": _vendor_matrix_bindings(
                 list(pg["leaf_rows"]),
                 active_project_ids=list(pg["active_project_ids"]),
-                recognition_records=list(
-                    fixtures["recognition.vendor.v1"]
-                ),
+                recognition_records=list(fixtures["recognition.vendor.v1"]),
             ),
             # No current canonical projection surface exposes auditable
             # leaf-to-view-record lineage. The explicit empty set preserves the

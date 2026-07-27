@@ -57,7 +57,7 @@ def test_supplier_projection_uses_exact_p1_display_rounding() -> None:
         }
     )
 
-    assert row["values"]["split_amount"] == 117211.77
+    assert row["values"]["split_amount"] == 117211.78
 
 
 def test_cost_code_display_keeps_description_that_is_a_code_substring() -> None:
@@ -512,7 +512,7 @@ class _AnalysisRunner:
             ]
         if "from business_project_rollup_rows" in normalized:
             return self._page(self.metric_rows, params)
-        if "from business_supplier_rollup_rows" in normalized:
+        if "with masters as" in normalized and "leaf_groups as" in normalized:
             return self._page(self.supplier_rows, params)
         if "from cloud_cost_code_dict" in normalized:
             return list(self.cost_code_rows)
@@ -621,6 +621,12 @@ def test_supplier_projection_is_scoped_keyset_revisioned_and_cacheable() -> None
     payload = first.json()["payload"]
     assert payload["view_key"] == "supplier"
     assert payload["project_ids"] == ["project-1"]
+    assert payload["authority"] == {
+        "scope": "GLOBAL",
+        "membership": "costflow.dynamic_cost.record_in_dynamic",
+        "unmatched": "INCLUDE",
+        "money": "numeric_decimal_round_half_up_after_aggregation",
+    }
     assert payload["component_revisions"] == {
         "supplier_rollup": 12,
         "vendor_resolution": 11,
@@ -707,8 +713,14 @@ def test_supplier_projection_is_scoped_keyset_revisioned_and_cacheable() -> None
     assert cross_scope.status_code == 400
     assert cross_scope.json()["code"] == "invalid_cursor"
     supplier_sql = next(
-        sql for sql, _params in runner.calls if "business_supplier_rollup_rows" in sql
+        sql for sql, _params in runner.calls if "with masters as" in sql and "leaf_groups as" in sql
     )
+    assert "from business_supplier_rollup_rows" not in supplier_sql
+    assert "from business_flow_projection_leaf_rows leaf" in supplier_sql
+    assert "join cloud_project_master project" in supplier_sql
+    assert "dynamic.column='include_in_dynamic'" in supplier_sql
+    assert "not in ('rejected','recalled')" in supplier_sql
+    assert "sum(split_amount)" in supplier_sql
     assert "project_id=any" not in supplier_sql.replace(" ", "")
     assert " offset " not in f" {supplier_sql} "
     assert " limit %s" in supplier_sql
@@ -984,8 +996,7 @@ def test_cost_code_contract_amount_is_exact_x_slash_y_display_and_numeric_footer
         for sql, _params in runner.calls
         if "from cloud_contract_ledger contract" in sql and "order by contract.created_at" in sql
     )
-    assert "order by contract.created_at,line.created_at" in contract_sql
-    assert "contract.created_at,contract.id" not in contract_sql
+    assert "order by contract.created_at,contract.id,line.created_at,line.id" in contract_sql
 
 
 def test_p1_contract_matching_uses_contract_header_project_and_keeps_all_lines() -> None:

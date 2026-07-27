@@ -1329,6 +1329,15 @@ def test_cloud_terminal_waits_for_projection_jobs_before_view_reads() -> None:
     assert source.count("timeout_seconds=_RUNTIME_VIEW_HTTP_TIMEOUT_SECONDS") == 2
     assert '"approved_leaf_matrix_bindings": _vendor_matrix_bindings(' in source
     assert '"approved_leaf_view_bindings": []' in source
+    assert '"postgres_binding": {' in source
+    assert '"source_record_count": len(pg["source_rows"])' in source
+    assert '"database_fingerprint": scenario["release_identity"][' in source
+    assert '"supplier_authority": supplier_authority' in source
+    assert '"scope": "GLOBAL"' in source
+    assert (
+        'for view in ("supplier", "payment", "metrics", "cost_report", "off_process_cost")'
+        in inspect.getsource(cloud._semantic_cloud_views)
+    )
 
 
 def test_cloud_vendor_matrix_bindings_use_canonical_group_membership() -> None:
@@ -4581,6 +4590,13 @@ def test_cloud_semantic_views_bind_2_2_0_finance_baseline_and_actual_contracts(
         lambda view, _receipt, **_kwargs: view.update({"display_oracle": {"bound": True}}),
     )
     native_details = {
+        "supplier": [
+            {
+                **source_record,
+                "record_identity": "supplier-V-1:split_amount",
+                "amount": "10",
+            }
+        ],
         "payment": [
             {
                 **source_record,
@@ -4708,7 +4724,13 @@ def test_cloud_semantic_views_bind_2_2_0_finance_baseline_and_actual_contracts(
         },
         actual_views={
             view: {"native_view": view}
-            for view in ("payment", "metrics", "cost_report", "off_process_cost")
+            for view in (
+                "supplier",
+                "payment",
+                "metrics",
+                "cost_report",
+                "off_process_cost",
+            )
         },
         oracle_bundle={
             "view_amount_cells": oracle_cells,

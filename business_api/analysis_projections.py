@@ -11,6 +11,7 @@ import threading
 from collections import OrderedDict, defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from datetime import date, datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 from costflow.cost_rollup import code_ancestors, code_level
@@ -23,6 +24,7 @@ from costflow.services.runtime_presentation import (
 
 from .financial_authority import (
     p1_effective_in_dynamic,
+    p1_effective_in_dynamic_sql,
 )
 from .read_models import InvalidReadModelCursor, ReadModelUnavailable
 
@@ -436,6 +438,13 @@ def read_analysis_projection(
         "has_more": has_more,
         "next_cursor": next_cursor,
     }
+    if view_key == "supplier":
+        payload["authority"] = {
+            "scope": "GLOBAL",
+            "membership": "costflow.dynamic_cost.record_in_dynamic",
+            "unmatched": "INCLUDE",
+            "money": "numeric_decimal_round_half_up_after_aggregation",
+        }
     payload["canonical_hash"] = _canonical_hash(payload)
     return payload
 
@@ -869,7 +878,7 @@ def _load_cost_scope(
              and project.project_id=contract.project_id
              and coalesce(project.is_deleted,0)=0
             where contract.org_id=%s and coalesce(contract.is_deleted,0)=0
-            order by contract.created_at,line.created_at
+            order by contract.created_at,contract.id,line.created_at,line.id
             limit %s
             """,
             (
@@ -1277,6 +1286,7 @@ def _p1_ledger_contracts(
         if _text(row.get("project_id"))
     ]
     resolver = ProjectResolver(ProjectIndex(projects))
+
     def canonical_project(value: Any) -> str:
         raw = _text(value)
         if not raw:
@@ -1931,15 +1941,77 @@ def _supplier_rows(
     cursor_key: str,
     limit: int,
 ) -> list[dict[str, Any]]:
+    del project_ids  # Supplier authority is GLOBAL across every active project.
     rows = fetchall(
-        """
-        with scoped as (
-          select rollup.group_key,rollup.section,rollup.vendor_id,
-                 rollup.vendor_number,rollup.vendor_name,
-                 rollup.vendor_scope_of_work,rollup.is_master,
-                 rollup.is_unmatched,rollup.flow_count,rollup.split_amount
-          from business_supplier_rollup_rows rollup
-          where rollup.org_id=%s
+        f"""
+        with masters as (
+          select 'master:' || vendor.vendor_id as group_key,
+                 'confirmed' as section,
+                 vendor.vendor_id,vendor.vendor_number,vendor.vendor_name,
+                 vendor.scope_of_work as vendor_scope_of_work,
+                 true as is_master,false as is_unmatched,
+                 0::bigint as flow_count,0::numeric as split_amount
+          from cloud_vendor_master vendor
+          where vendor.org_id=%s and coalesce(vendor.is_deleted,0)=0
+        ), eligible as (
+          select case when master.vendor_id is not null
+                      then 'master:' || master.vendor_id
+                      when coalesce(nullif(resolution.raw_payee,''),
+                                    nullif(source.payee,''),'')<>''
+                      then 'unmatched:' || coalesce(
+                           nullif(resolution.raw_payee,''),nullif(source.payee,''))
+                      else 'empty:' end as group_key,
+                 case when master.vendor_id is not null
+                      then 'confirmed' else 'unconfirmed' end as section,
+                 coalesce(master.vendor_id,'') as vendor_id,
+                 coalesce(master.vendor_number,'') as vendor_number,
+                 case when master.vendor_id is not null then master.vendor_name
+                      else coalesce(nullif(resolution.raw_payee,''),
+                                    nullif(source.payee,''),'') end as vendor_name,
+                 coalesce(master.scope_of_work,'') as vendor_scope_of_work,
+                 master.vendor_id is not null as is_master,
+                 master.vendor_id is null as is_unmatched,
+                 leaf.split_amount::numeric as split_amount
+          from business_flow_projection_leaf_rows leaf
+          join source_transactions source
+            on source.source_key=leaf.source_key
+           and source.record_key=leaf.record_key
+           and coalesce(source.is_deleted,0)=0
+          join cloud_project_master project
+            on project.org_id=leaf.org_id
+           and project.project_id=leaf.recognized_project_id
+           and coalesce(project.is_deleted,0)=0
+          join business_vendor_resolution_rows resolution
+            on resolution.org_id=leaf.org_id
+           and resolution.source_key=leaf.source_key
+           and resolution.record_key=leaf.record_key
+          left join cloud_vendor_master master
+            on master.org_id=resolution.org_id
+           and master.vendor_id=resolution.recognized_vendor_id
+           and coalesce(master.is_deleted,0)=0
+          left join cell_state dynamic
+            on dynamic.org_id=leaf.org_id
+           and dynamic.record_id=leaf.record_id
+           and dynamic.column='include_in_dynamic'
+           and coalesce(dynamic.is_deleted,0)=0
+          where leaf.org_id=%s and leaf.is_leaf=true
+            and leaf.recognized_project_state in
+                ('confirmed','suggested','manual_override','user')
+            and {p1_effective_in_dynamic_sql(cell_alias="dynamic")}
+        ), leaf_groups as (
+          select group_key,max(section) as section,max(vendor_id) as vendor_id,
+                 max(vendor_number) as vendor_number,
+                 max(vendor_name) as vendor_name,
+                 max(vendor_scope_of_work) as vendor_scope_of_work,
+                 bool_or(is_master) as is_master,
+                 bool_or(is_unmatched) as is_unmatched,
+                 count(*) as flow_count,sum(split_amount) as split_amount
+          from eligible
+          group by group_key
+        ), scoped as (
+          select * from masters
+          union all
+          select * from leaf_groups
         ), grouped as (
           select case when bool_or(is_unmatched) then '1:' || lower(max(vendor_name))
                       else '0:' || lower(max(vendor_name)) || ':' || max(vendor_id)
@@ -1963,13 +2035,20 @@ def _supplier_rows(
         order by sort_key
         limit %s
         """,
-        (org_id, cursor_key, cursor_key, limit),
+        (org_id, org_id, cursor_key, cursor_key, limit),
     )
     return [_supplier_row(row) for row in rows]
 
 
 def _supplier_row(row: Mapping[str, Any]) -> dict[str, Any]:
     group_key = _text(row.get("group_key"))
+    try:
+        split_amount = Decimal(str(row.get("split_amount") or 0)).quantize(
+            Decimal("0.01"),
+            rounding=ROUND_HALF_UP,
+        )
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise ReadModelUnavailable("supplier split amount is invalid") from exc
     return {
         "_sort_key": _text(row.get("sort_key")),
         "row_key": f"supplier:{group_key}",
@@ -1981,7 +2060,7 @@ def _supplier_row(row: Mapping[str, Any]) -> dict[str, Any]:
             "vendor_name": _text(row.get("vendor_name")),
             "vendor_scope_of_work": _text(row.get("vendor_scope_of_work")),
             "flow_count": _int(row.get("flow_count")),
-            "split_amount": round(_to_float(row.get("split_amount")), 2),
+            "split_amount": float(split_amount),
         },
     }
 
