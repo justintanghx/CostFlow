@@ -3795,12 +3795,16 @@ def _apply_payment_d221_023_override(
     totals = payload.get("incurred_total_by_project")
     if not isinstance(totals, Mapping) or project_id not in totals:
         raise ProducerInputError("payment_d221_023_legacy_total_missing")
-    rejected_total = approved_money_aggregate([totals[project_id]])
-    if rejected_total != PAYMENT_D221_023_REJECTED_LEGACY_TOTAL:
+    input_total = approved_money_aggregate([totals[project_id]])
+    if input_total not in (
+        PAYMENT_D221_023_REJECTED_LEGACY_TOTAL,
+        PAYMENT_D221_023_APPROVED_TOTAL,
+    ):
         raise ProducerInputError("payment_d221_023_legacy_total_mismatch")
     approved = dict(payload)
     approved_totals = dict(totals)
-    approved_totals[project_id] = float(PAYMENT_D221_023_APPROVED_TOTAL)
+    if input_total == PAYMENT_D221_023_REJECTED_LEGACY_TOTAL:
+        approved_totals[project_id] = float(PAYMENT_D221_023_APPROVED_TOTAL)
     approved["incurred_total_by_project"] = approved_totals
     receipt = {
         "approval_id": PAYMENT_D221_023_APPROVAL_ID,

@@ -1456,6 +1456,25 @@ def test_payment_d221_023_override_is_exact_and_fail_closed() -> None:
         "input_hash": legacy.canonical_hash(payload),
         "output_hash": legacy.canonical_hash(approved),
     }
+    already_approved_payload = {
+        **payload,
+        "incurred_total_by_project": {"project-1": 5448687.17},
+    }
+    preserved, idempotent_receipt = legacy._apply_payment_d221_023_override(
+        already_approved_payload,
+        project_id="project-1",
+    )
+    assert preserved == already_approved_payload
+    assert idempotent_receipt == {
+        "approval_id": "D221-023",
+        "classification": "APPROVED_2_2_2_OVERRIDE",
+        "aggregation_rule": "DECIMAL_SUM_THEN_ROUND_HALF_UP_2DP",
+        "detail_surfaces_equal": True,
+        "rejected_legacy_total": "5432120.54",
+        "approved_total": "5448687.17",
+        "input_hash": legacy.canonical_hash(already_approved_payload),
+        "output_hash": legacy.canonical_hash(preserved),
+    }
     with pytest.raises(
         ProducerInputError,
         match="payment_d221_023_legacy_total_mismatch",

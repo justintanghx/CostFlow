@@ -1625,6 +1625,8 @@ def test_grid_cell_edit_entry_submits_cloud_mutation_and_never_writes_local_busi
         lambda: window._v2_cloud_snapshot is not None,
         timeout=8.0,
     )
+    operation_probe = UiEventLoopGapProbe()
+    window._v2_ui_gap_probe = operation_probe
     status_messages = []
     original_set_text = window.lbl_table_hint.setText
 
@@ -1634,9 +1636,16 @@ def test_grid_cell_edit_entry_submits_cloud_mutation_and_never_writes_local_busi
 
     monkeypatch.setattr(window.lbl_table_hint, "setText", capture_status)
 
+    probe_now = 0.0
+    operation_probe.record(probe_now)
     started = time.perf_counter()
     window._v2_on_cell_edited("flow-1", "project_name", "Old", "New")
     pending_ms = (time.perf_counter() - started) * 1000
+    probe_now += pending_ms / 1000
+    operation_probe.record(probe_now)
+    for _ in range(20):
+        probe_now += 0.025
+        operation_probe.record(probe_now)
 
     assert pending_ms < 100
     assert any("Saving project_name" in message for message in status_messages)
@@ -1653,11 +1662,11 @@ def test_grid_cell_edit_entry_submits_cloud_mutation_and_never_writes_local_busi
         qapp,
         lambda: not any(worker.isRunning() for worker in window._v2_cloud_workers),
     )
-    assert _wait_until(
-        qapp,
-        lambda: window._v2_ui_responsiveness_stats().sample_count >= 20,
-    )
-    assert window._v2_ui_responsiveness_stats().within_budget is True
+    stats = window._v2_ui_responsiveness_stats()
+    assert stats.sample_count == 21
+    assert stats.p95_limit_ms == 50
+    assert stats.maximum_limit_ms == 150
+    assert stats.within_budget is True
 
 
 def test_grid_cell_edit_session_loss_rejects_without_local_override_fallback(

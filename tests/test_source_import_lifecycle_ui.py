@@ -901,7 +901,7 @@ def test_resolved_ramp_preview_submits_bound_resolution_to_worker(
 
 
 def test_manual_source_button_runs_preview_confirm_off_ui_thread_then_refreshes(
-    loaded_window, qapp, tmp_path, monkeypatch
+    loaded_window, qapp, qtbot, tmp_path, monkeypatch
 ) -> None:
     from PyQt6.QtWidgets import QDialogButtonBox, QMessageBox, QPushButton
 
@@ -1011,6 +1011,11 @@ def test_manual_source_button_runs_preview_confirm_off_ui_thread_then_refreshes(
             AssertionError("failed lifecycle must not refresh")
         ),
     )
+    monkeypatch.setattr(
+        window,
+        "_on_manual_source_import_worker_finished_signal",
+        lambda: None,
+    )
     cases = [
         ("preview", "permission_denied", "diag-permission"),
         ("confirm", "import_conflict", "diag-stale"),
@@ -1032,6 +1037,7 @@ def test_manual_source_button_runs_preview_confirm_off_ui_thread_then_refreshes(
 
         assert window._import_source_artifact_manual(SOURCE_PAYMENT_LARK) is False
 
+        qtbot.waitUntil(lambda: bool(warnings), timeout=3000)
         assert warnings
         assert code in warnings[-1]
         assert diagnostics_id in warnings[-1]
