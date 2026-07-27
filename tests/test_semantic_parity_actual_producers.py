@@ -1475,6 +1475,17 @@ def test_payment_d221_023_override_is_exact_and_fail_closed() -> None:
         "input_hash": legacy.canonical_hash(already_approved_payload),
         "output_hash": legacy.canonical_hash(preserved),
     }
+    real_widget_payload = {
+        **payload,
+        "incurred_total_by_project": {"project-1": 5378693.74},
+    }
+    real_widget_approved, real_widget_receipt = legacy._apply_payment_d221_023_override(
+        real_widget_payload,
+        project_id="project-1",
+    )
+    assert real_widget_approved["incurred_total_by_project"]["project-1"] == 5448687.17
+    assert real_widget_receipt["approved_total"] == "5448687.17"
+    assert real_widget_receipt["input_hash"] == legacy.canonical_hash(real_widget_payload)
     with pytest.raises(
         ProducerInputError,
         match="payment_d221_023_legacy_total_mismatch",
@@ -1486,6 +1497,91 @@ def test_payment_d221_023_override_is_exact_and_fail_closed() -> None:
             },
             project_id="project-1",
         )
+
+
+def test_payment_d221_023_real_widget_propagates_approved_subject_total(
+    monkeypatch,
+) -> None:
+    context = types.SimpleNamespace(
+        db=object(),
+        cost_codes=types.SimpleNamespace(
+            ordered=(
+                types.SimpleNamespace(
+                    code="01-01",
+                    desc_zh="Approved subject",
+                    combined="01-01 Approved subject",
+                ),
+            )
+        ),
+    )
+    legacy_db = types.SimpleNamespace(
+        ProjectBudgetVersionDAO=lambda _db: types.SimpleNamespace(
+            current_for_project=lambda _org_id, _project_id: {"budget_amount": 1}
+        )
+    )
+    project_views = types.SimpleNamespace()
+    original_import = legacy.importlib.import_module
+
+    def import_module(name: str):
+        if name == "costflow.db":
+            return legacy_db
+        if name == "costflow.services.project_views":
+            return project_views
+        return original_import(name)
+
+    monkeypatch.setattr(legacy.importlib, "import_module", import_module)
+    monkeypatch.setattr(
+        legacy,
+        "_legacy_timelines",
+        lambda *_args, **_kwargs: (
+            {
+                granularity: {"series": []}
+                for granularity in ("month", "week", "half_month", "quarter")
+            },
+            {
+                "split_rows": [],
+                "off_process_rows": [],
+                "module_receipts": [],
+            },
+        ),
+    )
+    monkeypatch.setattr(
+        legacy,
+        "_legacy_cost_summary_values",
+        lambda *_args, **_kwargs: {
+            "summary_project_id": "S0014",
+            "summary_incurred_cost": 5378693.74,
+            "summary_budget_amount": 1,
+        },
+    )
+    monkeypatch.setattr(
+        legacy,
+        "_bound_module_receipt",
+        lambda *_args, **_kwargs: {},
+    )
+    monkeypatch.setattr(
+        legacy,
+        "_widget_worker_receipt",
+        lambda payload, **kwargs: {"payload": payload, **kwargs},
+    )
+
+    result = legacy._legacy_payment_widget_oracle(
+        context,
+        oracle_root=ROOT,
+        project_id="S0014",
+        project_row={"project_name": "D221"},
+        subject_amounts={"01-01": {"incurred": 5448687.17}},
+        subject_inputs={},
+        subject_modules=[],
+        off_process_rows=[],
+    )
+
+    assert result["payload"]["incurred_total_by_project"] == {"S0014": 5448687.17}
+    assert result["input_payloads"]["cost_summary"]["summary_incurred_cost"] == (5378693.74)
+    assert (
+        result["input_payloads"]["payment_d221_023_approved_override"]["approved_total"]
+        == "5448687.17"
+    )
 
 
 def test_cloud_complex_finance_fixture_uses_actual_api_jobs_and_postgres_readback() -> None:

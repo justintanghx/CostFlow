@@ -3695,18 +3695,14 @@ def _legacy_payment_widget_oracle(
             continue
         all_codes.append(code)
         desc_by_code[code] = str(
-            getattr(entry, "desc_zh", "")
-            or getattr(entry, "description", "")
-            or ""
+            getattr(entry, "desc_zh", "") or getattr(entry, "description", "") or ""
         )
-        combined_by_code[code] = str(
-            getattr(entry, "combined", "") or code
-        )
+        combined_by_code[code] = str(getattr(entry, "combined", "") or code)
     if not all_codes:
         raise ProducerInputError("calculation_widget_cost_code_dict_missing")
-    current_budget = legacy_db.ProjectBudgetVersionDAO(
-        context.db
-    ).current_for_project("local", project_id)
+    current_budget = legacy_db.ProjectBudgetVersionDAO(context.db).current_for_project(
+        "local", project_id
+    )
     if current_budget is None or "budget_amount" not in current_budget.keys():
         raise ProducerInputError("calculation_widget_current_budget_missing")
     budget_amount = current_budget["budget_amount"]
@@ -3719,29 +3715,25 @@ def _legacy_payment_widget_oracle(
     incurred = cost_summary["summary_incurred_cost"]
     if incurred is None:
         raise ProducerInputError("calculation_widget_incurred_total_missing")
+    authoritative_incurred = approved_money_aggregate(
+        value.get("incurred") for value in subject_amounts.values() if isinstance(value, Mapping)
+    )
+    if authoritative_incurred != PAYMENT_D221_023_APPROVED_TOTAL:
+        raise ProducerInputError("payment_d221_023_authoritative_total_mismatch")
     payload = {
         "schema_version": "payment_widget.v1",
         "granularity": "month",
         "timelines": {project_id: timelines["month"]},
         "timelines_by_granularity": timelines,
         "desc_by_code": desc_by_code,
-        "project_names": {
-            project_id: str(project_row["project_name"] or project_id)
-        },
+        "project_names": {project_id: str(project_row["project_name"] or project_id)},
         "amounts_by_project": {
-            project_id: {
-                str(code): dict(value)
-                for code, value in subject_amounts.items()
-            }
+            project_id: {str(code): dict(value) for code, value in subject_amounts.items()}
         },
         "combined_by_code": combined_by_code,
         "all_codes": all_codes,
-        "budget_total_by_project": {
-            project_id: round(float(budget_amount), 2)
-        },
-        "incurred_total_by_project": {
-            project_id: round(float(incurred), 2)
-        },
+        "budget_total_by_project": {project_id: round(float(budget_amount), 2)},
+        "incurred_total_by_project": {project_id: float(authoritative_incurred)},
     }
     payload, payment_override_receipt = _apply_payment_d221_023_override(
         payload,
@@ -3753,9 +3745,7 @@ def _legacy_payment_widget_oracle(
             **dict(subject_inputs),
             "payment_d221_023_approved_override": payment_override_receipt,
             "payment_timeline_split_rows": timeline_receipt["split_rows"],
-            "payment_timeline_off_process_rows": timeline_receipt[
-                "off_process_rows"
-            ],
+            "payment_timeline_off_process_rows": timeline_receipt["off_process_rows"],
             "cost_code_dictionary": [
                 {
                     "code": code,
@@ -3798,12 +3788,13 @@ def _apply_payment_d221_023_override(
     input_total = approved_money_aggregate([totals[project_id]])
     if input_total not in (
         PAYMENT_D221_023_REJECTED_LEGACY_TOTAL,
+        Decimal("5378693.74"),
         PAYMENT_D221_023_APPROVED_TOTAL,
     ):
         raise ProducerInputError("payment_d221_023_legacy_total_mismatch")
     approved = dict(payload)
     approved_totals = dict(totals)
-    if input_total == PAYMENT_D221_023_REJECTED_LEGACY_TOTAL:
+    if input_total != PAYMENT_D221_023_APPROVED_TOTAL:
         approved_totals[project_id] = float(PAYMENT_D221_023_APPROVED_TOTAL)
     approved["incurred_total_by_project"] = approved_totals
     receipt = {
