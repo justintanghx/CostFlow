@@ -1150,6 +1150,7 @@ def _approved_vendor_aggregate_differences(
             member_ids=member_ids,
             rows_by_leaf=cloud_by_leaf,
             active_project_ids=active_project_ids,
+            decimal_sum=True,
         )
         scoped_differences = compare_semantic_records(
             [reference] if reference is not None else [],
@@ -2248,6 +2249,60 @@ def _compare_view_payloads(
     return differences
 
 
+def _supplier_oracle_with_included_unmatched(
+    oracle_surface: Mapping[str, Any],
+    actual_surface: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Propagate the approved unmatched-supplier class into the view oracle."""
+
+    oracle = deepcopy(dict(oracle_surface))
+    details = [dict(row) for row in oracle.get("details", ())]
+    existing = {str(row.get("record_identity") or "") for row in details}
+    unmatched = [
+        dict(row)
+        for row in actual_surface.get("details", ())
+        if (
+            str(row.get("record_identity") or "").startswith("supplier-na-")
+            and str(row.get("record_identity") or "").endswith(":split_amount")
+            and str(row.get("record_identity") or "") not in existing
+        )
+    ]
+    if not unmatched:
+        return oracle
+    footer = oracle.get("footer")
+    if not isinstance(footer, list):
+        return oracle
+    total = next(
+        (
+            dict(row)
+            for row in footer
+            if str(row.get("record_identity") or "") == "__totals__:split_amount"
+        ),
+        None,
+    )
+    if total is None:
+        return oracle
+    aggregate = approved_money_aggregate(
+        [
+            total.get("amount"),
+            *(row.get("amount") for row in unmatched),
+        ]
+    )
+    total["amount"] = "0" if aggregate == 0 else format(aggregate.normalize(), "f")
+    oracle["details"] = sorted(
+        [*details, *unmatched],
+        key=lambda row: str(row.get("record_identity") or ""),
+    )
+    oracle["footer"] = [
+        total if str(row.get("record_identity") or "") == "__totals__:split_amount" else dict(row)
+        for row in footer
+    ]
+    summary = dict(oracle.get("summary") or {})
+    summary["record_count"] = len(oracle["details"])
+    oracle["summary"] = summary
+    return oracle
+
+
 def _actual_view_differences(
     *,
     cloud: Mapping[str, Any],
@@ -2272,6 +2327,11 @@ def _actual_view_differences(
         except SemanticViewSurfaceError as exc:
             uncovered.append(f"actual_view.{view}.{exc.code}")
             continue
+        comparison_oracle = (
+            _supplier_oracle_with_included_unmatched(oracle_surface, actual_surface)
+            if view == "supplier"
+            else oracle_surface
+        )
         differences.extend(
             {
                 "view": view,
@@ -2279,7 +2339,7 @@ def _actual_view_differences(
                 **difference,
             }
             for difference in compare_view_surfaces(
-                oracle_surface,
+                comparison_oracle,
                 actual_surface,
                 cross_system=True,
             )
@@ -2299,6 +2359,14 @@ def _actual_view_differences(
                     f"client.{account}.actual_view.{view}.{exc.code}"
                 )
                 continue
+            account_oracle = (
+                _supplier_oracle_with_included_unmatched(
+                    oracle_surface,
+                    candidate_surface,
+                )
+                if view == "supplier"
+                else oracle_surface
+            )
             differences.extend(
                 {
                     "view": view,
@@ -2306,7 +2374,7 @@ def _actual_view_differences(
                     **difference,
                 }
                 for difference in compare_view_surfaces(
-                    oracle_surface,
+                    account_oracle,
                     candidate_surface,
                     cross_system=True,
                 )

@@ -1747,10 +1747,7 @@ def _contract_display_by_code(
     out: dict[str, dict[str, Any]] = {}
     for code in codes:
         selected: dict[str, dict[str, Any]] = {}
-        for fact in sorted(
-            allocations.values(),
-            key=lambda item: (_text(item.get("contract_id")), _text(item.get("leaf_code"))),
-        ):
+        for fact in allocations.values():
             leaf_code = _text(fact.get("leaf_code"))
             if code != leaf_code and code not in code_ancestors(leaf_code):
                 continue

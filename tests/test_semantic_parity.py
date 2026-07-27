@@ -754,7 +754,7 @@ def test_recognition_drift_is_approved_only_when_recognition_oracles_pass() -> N
     }
 
 
-def test_approved_source_amount_change_propagates_only_to_bound_matrix_fields() -> None:
+def test_approved_source_amount_change_propagates_with_final_half_up_rounding() -> None:
     import business_api.semantic_parity as semantic_parity
 
     legacy_leaf_rows = [
@@ -766,24 +766,24 @@ def test_approved_source_amount_change_propagates_only_to_bound_matrix_fields() 
                 "vendor_id": "vendor-1",
                 "vendor_name": "Vendor One",
             },
-            "amount": "1.00",
+            "amount": "2.674",
         }
     ]
     cloud_leaf_rows = deepcopy(legacy_leaf_rows)
-    cloud_leaf_rows[0]["amount"] = "1.01"
+    cloud_leaf_rows[0]["amount"] = "2.675"
     vendor_differences = semantic_parity.compare_semantic_records(
         [
             {
                 "record_identity": "vendor-1",
                 "project": "",
                 "cost_code": "",
-                "amount": "1.0",
+                "amount": "2.67",
                 "contract_attribution": [],
                 "split_result": {
                     "vendor_id": "vendor-1",
                     "vendor_name": "Vendor One",
                     "flow_count": 1,
-                    "split_amount": 1.0,
+                    "split_amount": 2.67,
                 },
                 "incurred_cost": "0",
                 "paid_amount": "0",
@@ -800,13 +800,13 @@ def test_approved_source_amount_change_propagates_only_to_bound_matrix_fields() 
                 "record_identity": "vendor-1",
                 "project": "",
                 "cost_code": "",
-                "amount": "1.01",
+                "amount": "2.68",
                 "contract_attribution": [],
                 "split_result": {
                     "vendor_id": "vendor-1",
                     "vendor_name": "Vendor One",
                     "flow_count": 1,
-                    "split_amount": 1.01,
+                    "split_amount": 2.68,
                 },
                 "incurred_cost": "0",
                 "paid_amount": "0",
@@ -877,13 +877,13 @@ def test_approved_source_amount_change_propagates_only_to_bound_matrix_fields() 
                     "record_identity": "vendor-1",
                     "project": "",
                     "cost_code": "",
-                    "amount": "1.01",
+                    "amount": "2.68",
                     "contract_attribution": [],
                     "split_result": {
                         "vendor_id": "vendor-1",
                         "vendor_name": "Vendor One",
                         "flow_count": 1,
-                        "split_amount": 1.01,
+                        "split_amount": 2.68,
                     },
                     "incurred_cost": "0",
                     "paid_amount": "0",
@@ -1685,6 +1685,53 @@ def test_gate_compares_rebuilt_actual_value_to_oracle_even_after_self_rehash(
     assert any(
         difference.get("comparison") == "current_composite_oracle_to_actual"
         for difference in result["actual_view_differences"]
+    )
+
+
+def test_supplier_actual_view_includes_unmatched_rows_without_approving_matched_drift(
+    monkeypatch,
+) -> None:
+    unmatched_row = {
+        "row_key": "supplier:project-1:unmatched:Mystery Payee",
+        "entity_type": "supplier_rollup",
+        "entity_id": "unmatched:Mystery Payee",
+        "row_revision": 9,
+        "values": {
+            "vendor_id": "",
+            "vendor_name": "Mystery Payee",
+            "split_amount": "7.00",
+        },
+    }
+    unmatched = _actual_fixture_with_rows("supplier", [unmatched_row])
+    unmatched_result = _single_actual_view_gate(
+        monkeypatch,
+        view_key="supplier",
+        actual=unmatched,
+    )
+
+    assert unmatched_result["ready"] is True
+    assert unmatched_result["actual_view_differences"] == []
+
+    matched_row = deepcopy(unmatched_row)
+    matched_row["row_key"] = "supplier:project-1:master:V-1"
+    matched_row["entity_id"] = "master:V-1"
+    matched_row["values"] = {
+        "vendor_id": "V-1",
+        "vendor_name": "Vendor One",
+        "split_amount": "7.00",
+    }
+    matched = _actual_fixture_with_rows("supplier", [matched_row])
+    matched_result = _single_actual_view_gate(
+        monkeypatch,
+        view_key="supplier",
+        actual=matched,
+    )
+
+    assert matched_result["ready"] is False
+    assert any(
+        item.get("record_identity") == "supplier-V-1:split_amount"
+        and item.get("kind") == "actual_view_extra_record"
+        for item in matched_result["actual_view_differences"]
     )
 
 
@@ -3210,12 +3257,21 @@ def _actual_fixture_with_rows(
     summary["record_count"] = len(rows)
     if view_key == "cost_report":
         summary["widget_payload"] = deepcopy(snapshot["payload"]["presentation"]["widget_payload"])
+    footer = deepcopy(baseline["footer"])
+    if view_key == "supplier":
+        footer["split_amount"] = format(
+            sum(
+                (Decimal(str(row["values"]["split_amount"])) for row in rows),
+                Decimal("0"),
+            ),
+            "f",
+        )
     return build_actual_view_evidence(
         view_key=view_key,
         scope_key=str(snapshot["scope_key"]),
         snapshot_response=snapshot,
         manifest_response=manifest,
-        footer=deepcopy(baseline["footer"]),
+        footer=footer,
         summary=summary,
     )
 

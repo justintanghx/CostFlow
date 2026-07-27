@@ -902,7 +902,7 @@ def test_cost_code_contract_amount_is_exact_x_slash_y_display_and_numeric_footer
     runner = _AnalysisRunner()
     runner.contract_rows = [
         {
-            "contract_id": "contract-1",
+            "contract_id": "contract-z",
             "contract_name": " Framing Contract",
             "vendor_name": "Worker A",
             "contract_amount": 100,
@@ -917,7 +917,7 @@ def test_cost_code_contract_amount_is_exact_x_slash_y_display_and_numeric_footer
             "split_amount": 75,
         },
         {
-            "contract_id": "contract-global",
+            "contract_id": "contract-a",
             "contract_name": "Global Framing Contract",
             "vendor_name": "Worker Global",
             "contract_amount": 50,
@@ -952,7 +952,7 @@ def test_cost_code_contract_amount_is_exact_x_slash_y_display_and_numeric_footer
         if fact["cost_code"] == "01-00-0010":
             fact["own_contract_amount"] = 75.0
         for flow in runner.flow_rows[:2]:
-            flow["contract_ids_json"] = '["contract-1"]'
+            flow["contract_ids_json"] = '["contract-z"]'
             flow["recognized_project_name"] = "Project One"
     client = _client(runner)
 
@@ -965,8 +965,10 @@ def test_cost_code_contract_amount_is_exact_x_slash_y_display_and_numeric_footer
     assert response.status_code == 200
     rows = {row["row_key"]: row["values"] for row in response.json()["payload"]["rows"]}
     labor = rows["scope:01-00-0010"]
-    assert labor["subject_contract_names"].startswith(" Framing Contract")
-    assert "Global Framing Contract" in labor["subject_contract_names"]
+    contract_names = labor["subject_contract_names"]
+    assert contract_names.index(" Framing Contract") < contract_names.index(
+        "Global Framing Contract"
+    )
     assert labor["subject_contract_amount"] == "75.00 / 30.00\n50.00 / —"
     # The exact oracle does not inject the desktop controller's optional
     # contract-match context into this view-snapshot call.

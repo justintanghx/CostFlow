@@ -10,6 +10,7 @@ from typing import Any
 from costflow.project_map import VendorIndex, VendorResolver, make_vendor
 from costflow.schema import record_id_for_key
 
+from .financial_authority import p1_effective_in_dynamic_sql
 from .job_control import checkpoint_job
 
 ORG_ID = "local"
@@ -425,7 +426,7 @@ async def _resolved_leaf_rows(
     project_ids: tuple[str, ...],
 ) -> list[dict[str, Any]]:
     await cur.execute(
-        """
+        f"""
         select leaf.recognized_project_id as project_id,leaf.row_id,
                resolution.record_id,leaf.split_amount,
                leaf.output_revision as leaf_output_revision,
@@ -436,6 +437,14 @@ async def _resolved_leaf_rows(
           on resolution.org_id=leaf.org_id
          and resolution.source_key=leaf.source_key
          and resolution.record_key=leaf.record_key
+        join source_transactions source
+          on source.source_key=leaf.source_key
+         and source.record_key=leaf.record_key
+         and coalesce(source.is_deleted,0)=0
+        left join cell_state dynamic
+          on dynamic.org_id=leaf.org_id and dynamic.record_id=leaf.record_id
+         and dynamic.column='include_in_dynamic'
+         and coalesce(dynamic.is_deleted,0)=0
         join cloud_project_master project
           on project.org_id=leaf.org_id
          and project.project_id=leaf.recognized_project_id
@@ -444,6 +453,7 @@ async def _resolved_leaf_rows(
           and coalesce(leaf.recognized_project_id,'')<>''
           and leaf.recognized_project_state in
               ('confirmed','suggested','manual_override','user')
+          and {p1_effective_in_dynamic_sql(cell_alias="dynamic")}
           and (
             cardinality(%s::text[])=0
             or leaf.recognized_project_id=any(%s::text[])
