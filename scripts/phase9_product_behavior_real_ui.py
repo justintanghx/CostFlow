@@ -345,7 +345,7 @@ def _belongs_to_window(target, window) -> bool:
 
 def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
     from PyQt6.QtCore import Qt, QTimer
-    from PyQt6.QtGui import QAction
+    from PyQt6.QtGui import QAction, QUndoCommand
     from PyQt6.QtTest import QTest
     from PyQt6.QtWidgets import (
         QAbstractButton,
@@ -393,6 +393,8 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
     elif kind == "source_hierarchy" and isinstance(target, QWidget):
         signal = None
     elif kind == "modal_cancel_click" and isinstance(target, QAbstractButton):
+        signal = target.clicked
+    elif kind == "undo_redo_state_change" and isinstance(target, QAbstractButton):
         signal = target.clicked
     elif kind == "project_mapping_cancel" and isinstance(target, QWidget):
         signal = None
@@ -458,6 +460,49 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
             QApplication.processEvents()
             if timer.isActive():
                 timer.stop()
+        elif kind == "undo_redo_state_change":
+            direction = str(interaction.get("direction") or "")
+            stack = getattr(window, "_v2_undo_stack", None)
+            if direction not in {"undo", "redo"} or stack is None:
+                raise HarnessError("undo/redo state-change binding is incomplete")
+            if stack.count() != 0:
+                raise HarnessError("undo/redo state-change requires an empty product stack")
+
+            state = {"value": 0}
+
+            class _StateChangeCommand(QUndoCommand):
+                def redo(self) -> None:
+                    state["value"] = 1
+
+                def undo(self) -> None:
+                    state["value"] = 0
+
+            stack.push(_StateChangeCommand("Phase 5 state change"))
+            if direction == "redo":
+                stack.undo()
+            before = {"index": stack.index(), "value": state["value"]}
+            try:
+                target.click()
+                expected = (
+                    {"index": 0, "value": 0}
+                    if direction == "undo"
+                    else {"index": 1, "value": 1}
+                )
+                after = {"index": stack.index(), "value": state["value"]}
+                if after != expected:
+                    raise HarnessError(
+                        f"real {direction} did not change product stack state: {after}"
+                    )
+                interaction_receipt.update(
+                    {
+                        "direction": direction,
+                        "before": before,
+                        "after": after,
+                        "state_change_observed": True,
+                    }
+                )
+            finally:
+                stack.clear()
         elif kind == "project_mapping_cancel":
             from PyQt6.QtWidgets import QApplication, QLabel, QPushButton
 
@@ -1155,7 +1200,35 @@ class _TrackedCostFlowProbe:
         elif owner in {"build_menus", "build_top_menu_bar"} or owner.startswith(
             "build_menus."
         ):
-            owner_roots = [self.window.menuBar()]
+            menu_widget = self.window.menuWidget()
+            owner_roots = [menu_widget] if menu_widget is not None else []
+
+        def _unique_targets(targets: list[Any]) -> list[Any]:
+            unique: list[Any] = []
+            seen: set[int] = set()
+            for target in targets:
+                identity = id(target)
+                if identity not in seen:
+                    seen.add(identity)
+                    unique.append(target)
+            return unique
+
+        def menu_actions(roots: list[Any]) -> list[QAction]:
+            result: list[QAction] = []
+            pending: list[QAction] = []
+            for root in roots:
+                pending.extend(list(root.actions()) if hasattr(root, "actions") else [])
+                for button in root.findChildren(QAbstractButton):
+                    menu = button.menu() if hasattr(button, "menu") else None
+                    if menu is not None:
+                        pending.extend(menu.actions())
+            while pending:
+                action = pending.pop(0)
+                result.append(action)
+                submenu = action.menu()
+                if submenu is not None:
+                    pending.extend(submenu.actions())
+            return _unique_targets(result)
 
         def owned_targets(kind) -> list[Any]:
             result: list[Any] = []
@@ -1163,7 +1236,9 @@ class _TrackedCostFlowProbe:
                 if isinstance(root, kind):
                     result.append(root)
                 result.extend(root.findChildren(kind))
-            return result
+            if kind is QAction:
+                result.extend(menu_actions(owner_roots))
+            return _unique_targets(result)
 
         category = str(operation.get("static_category") or "").strip()
         if not category:
@@ -1183,7 +1258,18 @@ class _TrackedCostFlowProbe:
             if scan_buttons:
                 buttons = list(self.window.findChildren(QAbstractButton))
             if scan_actions:
-                actions = list(self.window.findChildren(QAction))
+                menu_widget = self.window.menuWidget()
+                actions = _unique_targets(
+                    [
+                        *self.window.findChildren(QAction),
+                        *menu_actions(
+                            [
+                                self.window,
+                                *([menu_widget] if menu_widget is not None else []),
+                            ]
+                        ),
+                    ]
+                )
         targets = [*buttons, *actions]
         action_id = str(attributes.get("action_id") or "").strip()
         object_name = str(attributes.get("object_name") or "").strip()
@@ -1212,15 +1298,29 @@ class _TrackedCostFlowProbe:
             action_id,
             lambda target: target.property("costflow_action_id"),
         )
+        if (
+            not candidates
+            and action_id == "language.toggle"
+            and owner_roots
+            and getattr(owner_roots[0], "_lang_button", None) is not None
+        ):
+            candidates = [owner_roots[0]._lang_button]
         if not candidates and action_id:
+            menu_widget = self.window.menuWidget()
             global_targets = [
                 *self.window.findChildren(QAbstractButton),
                 *self.window.findChildren(QAction),
+                *menu_actions(
+                    [
+                        self.window,
+                        *([menu_widget] if menu_widget is not None else []),
+                    ]
+                ),
             ]
             candidates = exact_candidates(
                 action_id,
                 lambda target: target.property("costflow_action_id"),
-                global_targets,
+                _unique_targets(global_targets),
             )
         if not candidates:
             candidates = exact_candidates(object_name, lambda target: target.objectName())
@@ -1242,16 +1342,27 @@ class _TrackedCostFlowProbe:
             candidates = exact_candidates(lookup, lambda target: target.text())
         if len(candidates) == 1:
             target = candidates[0]
+            state_change_direction = {
+                "edit.undo": "undo",
+                "edit.redo": "redo",
+            }.get(action_id)
             return remember({
                 "target": target,
                 "control_id": f"inventory.{operation.get('inventory_id')}",
                 "semantic_control_id": str(operation.get("inventory_id") or ""),
                 "interaction": {
                     "kind": (
-                        "modal_cancel_trigger"
+                        "undo_redo_state_change"
+                        if state_change_direction
+                        else "modal_cancel_trigger"
                         if isinstance(target, QAction)
                         else "click" if dynamic_owner is not None else "modal_cancel_click"
-                    )
+                    ),
+                    **(
+                        {"direction": state_change_direction}
+                        if state_change_direction
+                        else {}
+                    ),
                 },
             })
 
@@ -1440,7 +1551,11 @@ class _TrackedCostFlowProbe:
             "cost_code_dict": "cost_code_dict",
             "off_process_cost": "off_process_cost",
             "project_area": "project_info",
-            "project_budget": "project_budget",
+            # Project Budget is a composite workbook, not the active grid CSV
+            # source.  The roundtrip already verifies its import revision; use
+            # the authoritative Cost Summary projection for the real current-
+            # page CSV and second-client row readback.
+            "project_budget": "cost_summary",
             "project_master": "project_info",
             "vendor_master": "supplier",
             "worker_roster": "worker_roster",

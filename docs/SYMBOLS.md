@@ -1791,12 +1791,12 @@ _Unified grid context menu, sort/filter channel wiring for MainWindow.._
 | method | `GridInteractionMixin._v2_cell_history_rows `(private)`` | 402 | 该单元格 (record_id, 列) 的全员修改时间线(旧→新), 取自统一审计账 audit_log。 |
 | method | `GridInteractionMixin._v2_cell_details_text `(private)`` | 452 | 条 6: 取该单元格「修改详情 / 公式来源 / 覆盖 / 冲突」格式化文本(并入单元格历史弹窗)。 |
 | method | `GridInteractionMixin._v2_build_grid_context_extra_sections `(private)`` | 471 | View-specific entries that sit below the standard service/clipboard block. |
-| method | `GridInteractionMixin._v2_show_off_process_payment_details `(private)`` | 782 |  |
-| method | `GridInteractionMixin._v2_open_contract_links `(private)`` | 823 | Open only the exact selected contract's deduplicated authoritative URL. |
-| method | `GridInteractionMixin._v2_grid_context_stub `(private)`` | 901 | Phase 11+ — unified right-click menu for the main v2 grid. |
-| method | `GridInteractionMixin._v2_scoped_grid_context_stub `(private)`` | 916 | Unified right-click menu for scoped workbench grids. |
-| method | `GridInteractionMixin._v2_show_view_filters_dialog `(private)`` | 929 | Show a readable summary of the active filter/sort channel. |
-| method | `GridInteractionMixin._v2_active_filter_summary_lines `(private)`` | 941 |  |
+| method | `GridInteractionMixin._v2_show_off_process_payment_details `(private)`` | 766 |  |
+| method | `GridInteractionMixin._v2_open_contract_links `(private)`` | 807 | Open only the exact selected contract's deduplicated authoritative URL. |
+| method | `GridInteractionMixin._v2_grid_context_stub `(private)`` | 885 | Phase 11+ — unified right-click menu for the main v2 grid. |
+| method | `GridInteractionMixin._v2_scoped_grid_context_stub `(private)`` | 900 | Unified right-click menu for scoped workbench grids. |
+| method | `GridInteractionMixin._v2_show_view_filters_dialog `(private)`` | 913 | Show a readable summary of the active filter/sort channel. |
+| method | `GridInteractionMixin._v2_active_filter_summary_lines `(private)`` | 925 |  |
 
 ### `costflow/app/controllers/navigation.py`
 

@@ -499,6 +499,78 @@ def test_static_qaction_uses_modal_safe_trigger(real_main_window, tmp_path: Path
     assert binding["target"] is action
     assert binding["interaction"]["kind"] == "modal_cancel_trigger"
 
+    menu_action_ids = {
+        "ai.batch_cost_analysis",
+        "ai.cost_analysis_summary",
+        "ai.install_translation_model",
+        "language.toggle",
+        "manual_import.format_help",
+        "manual_import.source_file",
+        "panels.combined.toggle",
+        "splits.hide",
+        "splits.open_parents",
+        "splits.show",
+        "translate.cell",
+        "update.check",
+    }
+    menu_bindings = [
+        probe.operation_binding(
+            {
+                "source": "static_inventory",
+                "inventory_id": f"static:qaction:stable:{action_id}:occurrence-1",
+                "static_category": "qaction",
+                "static_attributes": {
+                    "owner": "build_menus",
+                    "action_id": action_id,
+                    "path": "costflow/views/shell/top_menu_bar.py",
+                    "definition": f"setProperty('costflow_action_id', {action_id!r})",
+                },
+            }
+        )
+        for action_id in sorted(menu_action_ids)
+    ]
+
+    resolved_menu_ids = {
+        binding["target"].property("costflow_action_id")
+        or (
+            "language.toggle"
+            if binding["target"] is getattr(real_main_window.menuWidget(), "_lang_button", None)
+            else ""
+        )
+        for binding in menu_bindings
+    }
+    assert resolved_menu_ids == menu_action_ids
+    assert {binding["interaction"]["kind"] for binding in menu_bindings} == {
+        "modal_cancel_trigger",
+        "modal_cancel_click",
+    }
+
+    undo_redo_bindings = []
+    for action_id in ("edit.undo", "edit.redo"):
+        operation = {
+            "source": "static_inventory",
+            "inventory_id": f"static:button:stable:{action_id}:occurrence-1",
+            "static_category": "button",
+            "static_attributes": {
+                "owner": "TopToolbar.__init__",
+                "action_id": action_id,
+                "path": "costflow/views/toolbar.py",
+                "definition": f"setProperty('costflow_action_id', {action_id!r})",
+            },
+        }
+        undo_redo_bindings.append(probe.operation_binding(operation))
+
+    assert [binding["interaction"] for binding in undo_redo_bindings] == [
+        {"kind": "undo_redo_state_change", "direction": "undo"},
+        {"kind": "undo_redo_state_change", "direction": "redo"},
+    ]
+    receipts = [
+        harness._perform(binding, real_main_window)[1]["interaction_receipt"]
+        for binding in undo_redo_bindings
+    ]
+    assert [receipt["direction"] for receipt in receipts] == ["undo", "redo"]
+    assert all(receipt["state_change_observed"] is True for receipt in receipts)
+
     dynamic = probe.operation_binding(
         {
             "source": "static_inventory",
@@ -763,12 +835,13 @@ def test_import_csv_export_readback_uses_real_toolbar_action(
 
     monkeypatch.setattr(real_main_window, "export_data", export_csv)
 
-    receipt = probe._export_import_readback("source_ramp", state)
+    assert probe._import_readback_view("project_budget") == "cost_summary"
+    receipt = probe._export_import_readback("project_budget", state)
 
     assert receipt["record_ids"] == ["row-a", "row-b"]
     assert receipt["row_count"] == 2
     assert len(receipt["canonical_rows_sha256"]) == 64
-    assert (tmp_path / "source_ramp-terminal-export.csv").is_file()
+    assert (tmp_path / "project_budget-terminal-export.csv").is_file()
 
 
 def test_import_second_client_readback_loads_real_authority_view(
