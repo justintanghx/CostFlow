@@ -2158,8 +2158,9 @@ complete source-record hierarchy whenever one sibling leaf is in scope.
   validation, exact Cost Code parentage, revision-bound Payment widget reuse,
   encrypted cache revalidation, local-compute prohibition and UI entry/repaint
   behavior. `test_product_behavior_real_ui.py` additionally covers deleted
-  QAction cache recovery, serialized two-client loads, terminal Qt signal
-  draining and real-listener SSE state preservation.
+  QAction cache recovery, serialized two-client loads, ordinary-operation SSE
+  listener isolation, terminal Qt signal draining and real-listener SSE state
+  preservation.
 - Cloud runtime recovery retirement is covered by
   `test_cloud_recovery_retirement.py` and
   `test_phase9_runtime_authority_audit.py`, including explicit separation of

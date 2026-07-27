@@ -1623,6 +1623,41 @@ def test_terminal_reads_published_validated_snapshot_shape(
     assert real_main_window._v2_skip_cloud_change_listener_once is True
 
 
+def test_prepare_operation_skips_listener_for_static_action(
+    real_main_window,
+    tmp_path: Path,
+) -> None:
+    context = harness.HarnessContext(
+        kind="current",
+        phase="behavior",
+        fixture={},
+        fixture_path=tmp_path / "fixture.json",
+        profile_root=tmp_path,
+        contract={"required_imports": []},
+        entry_inventory={},
+        runtime_root=ROOT,
+        runtime_binding=_git_binding(),
+    )
+    probe = harness._TrackedCostFlowProbe(
+        context=context,
+        window=real_main_window,
+        close_callback=lambda: None,
+        cleanup_callback=lambda: None,
+        backend="postgres_staging",
+    )
+    real_main_window._v2_skip_cloud_change_listener_once = False
+
+    probe.prepare_operation(
+        {
+            "operation_id": (
+                "inventory:static:qaction:stable:splits.hide:occurrence-1"
+            )
+        }
+    )
+
+    assert real_main_window._v2_skip_cloud_change_listener_once is True
+
+
 def test_terminal_drains_completed_worker_signal_at_timeout_boundary(
     real_main_window,
     tmp_path: Path,

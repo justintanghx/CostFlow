@@ -1607,7 +1607,10 @@ class _TrackedCostFlowProbe:
 
         operation_id = str(operation.get("operation_id") or "")
         parts = operation_id.split(":")
-        if self.context.kind != "current" or len(parts) != 3 or parts[0] != "view":
+        if self.context.kind != "current":
+            return
+        self.window._v2_skip_cloud_change_listener_once = True
+        if len(parts) != 3 or parts[0] != "view":
             return
         view = parts[1]
         active = str(getattr(getattr(self.window, "_v2_view_mode", None), "value", "") or "")
