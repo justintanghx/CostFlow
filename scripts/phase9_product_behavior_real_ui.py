@@ -1021,13 +1021,25 @@ class _TrackedCostFlowProbe:
         raise HarnessError(f"tracked actual product UI binding is unresolved: {evidence_id}")
 
     def _static_binding(self, operation: Mapping[str, Any]) -> Mapping[str, Any]:
+        from PyQt6 import sip
+
         attributes = operation.get("static_attributes")
         if not isinstance(attributes, Mapping):
             raise HarnessError("static operation lacks tracked inventory attributes")
         inventory_id = str(operation.get("inventory_id") or "")
         cached = self._static_runtime_bindings.get(inventory_id)
         if cached is not None:
-            return cached
+            target = cached.get("target")
+            try:
+                if (
+                    target is not None
+                    and not sip.isdeleted(target)
+                    and _belongs_to_window(target, self.window)
+                ):
+                    return cached
+            except (ReferenceError, RuntimeError):
+                pass
+            self._static_runtime_bindings.pop(inventory_id, None)
 
         def remember(binding: Mapping[str, Any]) -> Mapping[str, Any]:
             self._static_runtime_bindings[inventory_id] = binding
@@ -1128,7 +1140,6 @@ class _TrackedCostFlowProbe:
                     "category": str(operation.get("static_category") or ""),
                 },
             }
-        from PyQt6 import sip
         from PyQt6.QtGui import QAction
         from PyQt6.QtWidgets import QAbstractButton, QMenu, QWidget
 
@@ -1485,9 +1496,15 @@ class _TrackedCostFlowProbe:
         binding["semantic_control_id"] = str(operation.get("operation_id") or "")
         return binding
 
-    def _await_authoritative_view(self, view: str) -> None:
+    def _await_authoritative_view(
+        self,
+        view: str,
+        *,
+        enable_change_listener: bool = False,
+    ) -> None:
         if self.context.kind != "current":
             return
+        self.window._v2_skip_cloud_change_listener_once = not enable_change_listener
         deadline = time.monotonic() + float(
             os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_TIMEOUT_SECONDS") or 30.0
         )
@@ -1518,6 +1535,27 @@ class _TrackedCostFlowProbe:
             else:
                 worker_stopped_at = None
             if time.monotonic() >= deadline:
+                if active_mutation is None and worker is not None and not worker_running:
+                    # The worker can finish at the timeout boundary while its
+                    # queued ``loaded`` signal is still pending on the Qt
+                    # thread. Drain that already-completed terminal event once;
+                    # do not extend the authority timeout or wait on live work.
+                    QApplication.processEvents()
+                    snapshot = getattr(self.window, "_v2_cloud_snapshot", None)
+                    scope = _published_snapshot_scope(snapshot)
+                    active_mutation = getattr(
+                        self.window,
+                        "_v2_cloud_active_mutation",
+                        None,
+                    )
+                    worker = getattr(self.window, "_v2_cloud_snapshot_worker", None)
+                    worker_running = worker is not None and worker.isRunning()
+                    if (
+                        str(getattr(scope, "view_key", "") or "") == view
+                        and active_mutation is None
+                        and not worker_running
+                    ):
+                        return
                 raise HarnessError(f"real cloud snapshot timed out for view {view}")
             time.sleep(0.001)
 
@@ -1742,6 +1780,7 @@ class _TrackedCostFlowProbe:
             receipt=receipt,
         )
         view = self._import_readback_view(import_type)
+        self._second_desktop.window._v2_skip_cloud_change_listener_once = True
         snapshot = self._second_desktop.load_view(view)
         state = self._grid_state(self._second_desktop.window)
         state["authority_revision"] = revision
@@ -2023,6 +2062,8 @@ class _TrackedCostFlowProbe:
                     ),
                 ),
             ):
+                if self.context.kind == "current":
+                    self.window._v2_skip_cloud_change_listener_once = True
                 invoke()
                 if self.context.kind == "current":
                     deadline = time.monotonic() + float(
@@ -2481,6 +2522,17 @@ class _TrackedCostFlowProbe:
 
             from scripts.phase9_full_cloud_authority_ui_driver import _expanded_mutation
 
+            mode = getattr(self.window, "_v2_view_mode", None)
+            if str(getattr(mode, "value", "") or "") != "flow":
+                raise HarnessError("SSE probe requires the real flow view")
+            self.window._v2_skip_cloud_change_listener_once = False
+            if self.window._v2_request_authoritative_view(mode) is not True:
+                raise HarnessError("SSE probe flow revalidation was rejected")
+            self._await_authoritative_view("flow", enable_change_listener=True)
+            listener = getattr(self.window, "_v2_cloud_change_worker", None)
+            if listener is None or not listener.isRunning():
+                raise HarnessError("SSE probe change listener is not running")
+
             if model.rowCount() > 0:
                 grid.selectionModel().select(
                     model.index(0, 0),
@@ -2660,6 +2712,7 @@ def _build_current_probe(context: HarnessContext, app) -> _TrackedCostFlowProbe:
         max_reconnect_attempts=1,
     )
     factory = DesktopFactory(app)
+    desktop = None
     second_desktop = None
     try:
         desktop = factory.build(
@@ -2668,6 +2721,8 @@ def _build_current_probe(context: HarnessContext, app) -> _TrackedCostFlowProbe:
             profile_root=context.profile_root,
             cache_path=context.profile_root / "verified-cloud-snapshot.json",
         )
+        desktop.window._v2_skip_cloud_change_listener_once = True
+        desktop.load_view(contract.authority_view_key, reuse_inflight=True)
         second_profile = context.profile_root / "second-client"
         second_profile.mkdir(parents=True, exist_ok=True)
         second_desktop = factory.build(
@@ -2676,10 +2731,14 @@ def _build_current_probe(context: HarnessContext, app) -> _TrackedCostFlowProbe:
             profile_root=second_profile,
             cache_path=second_profile / "verified-cloud-snapshot.json",
         )
+        second_desktop.window._v2_skip_cloud_change_listener_once = True
+        second_desktop.load_view(contract.authority_view_key, reuse_inflight=True)
     except Exception:
         denied_adapter.close()
         if second_desktop is not None:
             second_desktop.close()
+        if desktop is not None:
+            desktop.close()
         factory.close()
         raise
 

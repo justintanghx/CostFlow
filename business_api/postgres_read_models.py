@@ -9,6 +9,7 @@ import json
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
+from copy import deepcopy
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import ROUND_HALF_EVEN, Decimal
@@ -99,6 +100,9 @@ class PostgresReadModelProvider:
         self._query_seconds_total = 0.0
         self._query_seconds_max = 0.0
         self._analysis_rows_cache = RevisionBoundAnalysisRowsCache()
+        self._payment_widget_cache_lock = threading.Lock()
+        self._payment_widget_cache_key: tuple[str, tuple[str, ...], str] | None = None
+        self._payment_widget_cache_payload: dict[str, Any] | None = None
 
     def metrics_snapshot(self) -> PostgresReadMetrics:
         with self._metrics_lock:
@@ -1498,10 +1502,9 @@ class PostgresReadModelProvider:
                 payload["projection_revision"] = projection_revision
                 payload["contract_links"] = contract_links
             elif view_key == "payment":
-                payload["widget_payload"] = payment_widget_payload(
-                    self._fetchall,
-                    org_id=self._org_id,
+                payload["widget_payload"] = self._revision_bound_payment_widget(
                     project_ids=project_ids,
+                    projection_revision=_text(payload.get("projection_revision")),
                 )
             elif view_key == "metrics":
                 widget_fetchall = self._fetchall
@@ -1539,6 +1542,29 @@ class PostgresReadModelProvider:
                     "analysis projection migrations 019, 026, and 028 are unavailable"
                 ) from exc
             raise
+
+    def _revision_bound_payment_widget(
+        self,
+        *,
+        project_ids: tuple[str, ...],
+        projection_revision: str,
+    ) -> dict[str, Any]:
+        clean_projects = tuple(sorted({_text(project_id) for project_id in project_ids if _text(project_id)}))
+        key = (self._org_id, clean_projects, projection_revision)
+        with self._payment_widget_cache_lock:
+            if (
+                self._payment_widget_cache_key == key
+                and self._payment_widget_cache_payload is not None
+            ):
+                return deepcopy(self._payment_widget_cache_payload)
+            payload = payment_widget_payload(
+                self._fetchall,
+                org_id=self._org_id,
+                project_ids=clean_projects,
+            )
+            self._payment_widget_cache_key = key
+            self._payment_widget_cache_payload = deepcopy(payload)
+            return deepcopy(payload)
 
     def _contract_links(self, *, project_ids: tuple[str, ...]) -> dict[str, Any]:
         project_scope = tuple(

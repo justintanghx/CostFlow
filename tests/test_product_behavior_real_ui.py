@@ -851,9 +851,19 @@ def test_current_probe_reuses_loopback_cloud_runtime_driver(
 
         def build(self, **kwargs):
             observed.setdefault("builds", []).append(dict(kwargs))
+            account_id = kwargs["account"].account_id
+            observed.setdefault("events", []).append(f"build:{account_id}")
+
+            def load_view(view_key, *, reuse_inflight=False):
+                observed["events"].append(
+                    f"await:{account_id}:{view_key}:{reuse_inflight}"
+                )
+                return object()
+
             return SimpleNamespace(
                 window=real_main_window,
                 close=lambda: None,
+                load_view=load_view,
                 runtime=runtime,
             )
 
@@ -885,6 +895,12 @@ def test_current_probe_reuses_loopback_cloud_runtime_driver(
     assert second_build["cache_path"] == (
         tmp_path / "second-client" / "verified-cloud-snapshot.json"
     )
+    assert observed["events"] == [
+        "build:account-a",
+        "await:account-a:flow:True",
+        "build:account-b",
+        "await:account-b:flow:True",
+    ]
     assert probe._runtime is runtime
     assert probe.environment_evidence()["backend"] == "postgres_staging"
     probe.close()
@@ -1240,6 +1256,57 @@ def test_static_binding_skips_deleted_qt_wrappers(
     assert binding["target"] is live
 
 
+def test_static_binding_re_resolves_after_cached_qaction_is_deleted(
+    real_main_window,
+    tmp_path: Path,
+) -> None:
+    from PyQt6 import sip
+    from PyQt6.QtGui import QAction
+
+    context = harness.HarnessContext(
+        kind="old",
+        phase="behavior",
+        fixture={},
+        fixture_path=tmp_path / "fixture.json",
+        profile_root=tmp_path,
+        contract={"required_imports": []},
+        entry_inventory={},
+        runtime_root=ROOT,
+        runtime_binding=_git_binding(),
+    )
+    probe = harness._TrackedCostFlowProbe(
+        context=context,
+        window=real_main_window,
+        close_callback=lambda: None,
+        cleanup_callback=lambda: None,
+        backend="isolated_read_only_oracle",
+    )
+    operation = {
+        "source": "static_inventory",
+        "inventory_id": "static:qaction:stable:terminal.rebuilt:occurrence-1",
+        "operation_id": "inventory:static:qaction:stable:terminal.rebuilt:occurrence-1",
+        "static_category": "qaction",
+        "static_attributes": {
+            "owner": "MainWindow",
+            "action_id": "terminal.rebuilt",
+            "path": "costflow/app/main_window.py",
+            "definition": "setProperty('costflow_action_id', 'terminal.rebuilt')",
+        },
+    }
+    original = QAction("Original", real_main_window)
+    original.setProperty("costflow_action_id", "terminal.rebuilt")
+    real_main_window.addAction(original)
+
+    assert probe.operation_binding(operation)["target"] is original
+
+    sip.delete(original)
+    replacement = QAction("Replacement", real_main_window)
+    replacement.setProperty("costflow_action_id", "terminal.rebuilt")
+    real_main_window.addAction(replacement)
+
+    assert probe.operation_binding(operation)["target"] is replacement
+
+
 def test_static_source_hierarchy_is_not_counted_as_runtime_pass() -> None:
     operation = {"source": "static_inventory"}
 
@@ -1553,6 +1620,52 @@ def test_terminal_reads_published_validated_snapshot_shape(
 
     assert harness._published_snapshot_scope(real_main_window._v2_cloud_snapshot).view_key == "flow"
     assert probe._revision_and_hash() == ("projection-8", "a" * 64)
+    assert real_main_window._v2_skip_cloud_change_listener_once is True
+
+
+def test_terminal_drains_completed_worker_signal_at_timeout_boundary(
+    real_main_window,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    context = harness.HarnessContext(
+        kind="current",
+        phase="behavior",
+        fixture={},
+        fixture_path=tmp_path / "fixture.json",
+        profile_root=tmp_path,
+        contract={"required_imports": []},
+        entry_inventory={},
+        runtime_root=ROOT,
+        runtime_binding=_git_binding(),
+    )
+    probe = harness._TrackedCostFlowProbe(
+        context=context,
+        window=real_main_window,
+        close_callback=lambda: None,
+        cleanup_callback=lambda: None,
+        backend="postgres_staging",
+    )
+    real_main_window._v2_cloud_snapshot = None
+    real_main_window._v2_cloud_active_mutation = None
+    real_main_window._v2_cloud_snapshot_worker = SimpleNamespace(isRunning=lambda: False)
+    process_events_calls = 0
+
+    def process_events(*_args) -> None:
+        nonlocal process_events_calls
+        process_events_calls += 1
+        if process_events_calls == 2:
+            real_main_window._v2_cloud_snapshot = SimpleNamespace(
+                scope=SimpleNamespace(view_key="flow")
+            )
+
+    monkeypatch.setattr(QApplication, "processEvents", process_events)
+    monkeypatch.setattr(harness.time, "monotonic", lambda: 10.0)
+    monkeypatch.setenv("COSTFLOW_PRODUCT_BEHAVIOR_TIMEOUT_SECONDS", "0")
+
+    probe._await_authoritative_view("flow")
+
+    assert process_events_calls == 2
 
 
 def test_terminal_waits_for_active_mutation_before_reentering_current_view(
@@ -1777,11 +1890,43 @@ def test_sse_terminal_uses_real_runtime_mutation_and_preserves_grid_state(
         flat_layout=True,
     )
     real_main_window._v2_grid_header_filters = {"cost_code": SimpleNamespace(selected_values=None)}
-    monkeypatch.setattr(probe, "_view_button", lambda _view: SimpleNamespace(click=lambda: None))
-    monkeypatch.setattr(probe, "_await_authoritative_view", lambda _view: None)
+    listener = SimpleNamespace(isRunning=lambda: True)
+    revalidation_events: list[object] = []
+
+    def request_authoritative_view(mode) -> bool:
+        revalidation_events.append(
+            (
+                "request",
+                mode,
+                real_main_window.__dict__.get("_v2_skip_cloud_change_listener_once"),
+            )
+        )
+        real_main_window._v2_cloud_change_worker = listener
+        return True
+
+    def await_authoritative_view(view, *, enable_change_listener=False) -> None:
+        revalidation_events.append(("await", view, enable_change_listener))
+
+    real_main_window._v2_skip_cloud_change_listener_once = True
+    monkeypatch.setattr(
+        real_main_window,
+        "_v2_request_authoritative_view",
+        request_authoritative_view,
+    )
+    monkeypatch.setattr(
+        probe,
+        "_await_authoritative_view",
+        await_authoritative_view,
+    )
 
     observed = probe.capture_scenario_state({"id": "cloud.sse_state_preservation"})
 
+    assert revalidation_events == [
+        ("await", "flow", False),
+        ("request", ViewMode.FLOW, False),
+        ("await", "flow", True),
+    ]
+    assert real_main_window._v2_cloud_change_worker is listener
     assert observed["revision"] == "r2"
     assert observed["selection_before"] == observed["selection_after"] == ["1"]
     assert observed["empty_race"]["old_result_retained_while_loading"] is True

@@ -838,6 +838,48 @@ def test_cost_code_analysis_projection_is_bounded_revisioned_and_keyset_paginate
     assert sum("select scope.project_id" in sql for sql, _params in runner.calls) == 2
 
 
+def test_cost_code_projection_leaves_missing_immediate_parent_unbound() -> None:
+    runner = _AnalysisRunner()
+    runner.cost_code_rows.extend(
+        [
+            {
+                "code": "04-00-0000",
+                "description": "Masonry",
+                "desc_zh": "砌体",
+                "scope_en": "",
+                "scope_zh": "",
+                "level": 1,
+                "sort_index": 53,
+            },
+            {
+                "code": "04-02-0010",
+                "description": "Fixture leaf without imported L2",
+                "desc_zh": "",
+                "scope_en": "",
+                "scope_zh": "",
+                "level": 3,
+                "sort_index": 0,
+            },
+        ]
+    )
+    runner.flow_metadata["cost_code_count"] = 6
+    runner.flow_metadata["cost_code_revision_sum"] = 8
+
+    payload = read_analysis_projection(
+        runner,
+        org_id="local",
+        view_key="cost_code",
+        project_ids=("project-1",),
+        limit=250,
+        cursor="",
+    )
+    rows = {row["row_key"]: row["values"] for row in payload["rows"]}
+
+    assert rows["scope:04-00-0000"]["parent_row_key"] == ""
+    assert rows["scope:04-02-0010"]["cost_code_level"] == 3
+    assert rows["scope:04-02-0010"]["parent_row_key"] == ""
+
+
 def test_fee_category_analysis_projection_matches_local_no_contract_oracle() -> None:
     runner = _AnalysisRunner()
     runner.project_financial_rows["project-1"]["values"]["financial_by_cost_code"][-1][
@@ -1224,6 +1266,99 @@ def test_payment_projection_is_flat_zero_filled_and_revision_scoped() -> None:
         }
     ]
     assert payload["component_revisions"] == {"flow": 7, "project_rollup": 3}
+
+
+def test_payment_provider_reuses_revision_bound_widget_across_pages(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from business_api import postgres_read_models
+
+    widget_calls: list[tuple[str, tuple[str, ...]]] = []
+
+    def payment_widget(_fetchall, *, org_id: str, project_ids: tuple[str, ...]):
+        widget_calls.append((org_id, project_ids))
+        return {
+            "schema_version": "payment_widget.v1",
+            "project_ids": list(project_ids),
+        }
+
+    revision = 7
+
+    def payment_runner(query: str, _params: tuple[Any, ...]):
+        normalized = " ".join(query.lower().split())
+        if "from business_flow_projection_outputs" in normalized:
+            return [
+                {
+                    "output_revision": revision,
+                    "generated_at": "2026-07-11T10:00:00+00:00",
+                    "project_rollup_revision": 3,
+                }
+            ]
+        if "from business_flow_projection_leaf_rows" in normalized:
+            return [
+                {
+                    "project_id": "project-1",
+                    "cost_code": "01",
+                    "split_amount": 10,
+                    "record_key": "r1",
+                    "flow_type": "Speed Lark",
+                    "status": "Approved",
+                    "request_no": "20260105",
+                    "dynamic_override": "",
+                    "project_name": "Project One",
+                },
+                {
+                    "project_id": "project-1",
+                    "cost_code": "01",
+                    "split_amount": 20,
+                    "record_key": "r2",
+                    "flow_type": "Speed Lark",
+                    "status": "Approved",
+                    "request_no": "20260205",
+                    "dynamic_override": "",
+                    "project_name": "Project One",
+                },
+            ]
+        if "from cloud_off_process_payments" in normalized:
+            return []
+        raise AssertionError(normalized)
+
+    monkeypatch.setattr(postgres_read_models, "payment_widget_payload", payment_widget)
+    provider = PostgresReadModelProvider(
+        "",
+        org_id="local",
+        query_runner=payment_runner,
+    )
+
+    first = provider.analysis_projection(
+        view_key="payment",
+        project_ids=("project-1",),
+        limit=1,
+    )
+    second = provider.analysis_projection(
+        view_key="payment",
+        project_ids=("project-1",),
+        limit=1,
+        cursor=first["next_cursor"],
+    )
+    revision = 8
+    provider.analysis_projection(
+        view_key="payment",
+        project_ids=("project-1",),
+        limit=1,
+    )
+    provider.analysis_projection(
+        view_key="payment",
+        project_ids=("project-2",),
+        limit=1,
+    )
+
+    assert first["widget_payload"] == second["widget_payload"]
+    assert widget_calls == [
+        ("local", ("project-1",)),
+        ("local", ("project-1",)),
+        ("local", ("project-2",)),
+    ]
 
 
 def test_payment_projection_uses_off_process_child_payments_only() -> None:

@@ -1418,8 +1418,13 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
             if not code and source_row_id.startswith("cc-"):
                 code = source_row_id[3:]
             level = _int(row.cost_code_level) or 3
-            lower_levels = [known for known in group_stack if known < level]
-            parent_key = f"scope:{group_stack[max(lower_levels)]}" if lower_levels else ""
+            ancestors = code_ancestors(code)
+            if ancestors:
+                immediate_parent_key = f"scope:{ancestors[0]}"
+                parent_key = immediate_parent_key if immediate_parent_key in header_values else ""
+            else:
+                lower_levels = [known for known in group_stack if known < level]
+                parent_key = f"scope:{group_stack[max(lower_levels)]}" if lower_levels else ""
             group_stack = {
                 known: known_code for known, known_code in group_stack.items() if known < level
             }
