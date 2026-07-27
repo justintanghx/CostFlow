@@ -442,6 +442,7 @@ class _AnalysisRunner:
         self.supplier_rows = [
             {
                 "sort_key": "0:Home Depot:V-1",
+                "project_id": "project-2",
                 "group_key": "master:V-1",
                 "section": "confirmed",
                 "vendor_id": "V-1",
@@ -552,7 +553,7 @@ class _AnalysisRunner:
             row
             for row in rows
             if row["sort_key"] > cursor_key
-            and (not row.get("project_id") or row["project_id"] in project_ids)
+            and (not project_ids or not row.get("project_id") or row["project_id"] in project_ids)
         ][:limit]
 
 
@@ -708,7 +709,7 @@ def test_supplier_projection_is_scoped_keyset_revisioned_and_cacheable() -> None
     supplier_sql = next(
         sql for sql, _params in runner.calls if "business_supplier_rollup_rows" in sql
     )
-    assert "project_id=any" in supplier_sql.replace(" ", "")
+    assert "project_id=any" not in supplier_sql.replace(" ", "")
     assert " offset " not in f" {supplier_sql} "
     assert " limit %s" in supplier_sql
     assert all("other-org" not in str(call_params) for _sql, call_params in runner.calls)
@@ -978,6 +979,13 @@ def test_cost_code_contract_amount_is_exact_x_slash_y_display_and_numeric_footer
     assert detail["subject_contract_amount"] == "75.00 / 30.00\n50.00 / —"
     assert detail["subject_contract_commitment"] == 0.0
     assert detail["footer_own"] == {}
+    contract_sql = next(
+        sql
+        for sql, _params in runner.calls
+        if "from cloud_contract_ledger contract" in sql and "order by contract.created_at" in sql
+    )
+    assert "order by contract.created_at,line.created_at" in contract_sql
+    assert "contract.created_at,contract.id" not in contract_sql
 
 
 def test_p1_contract_matching_uses_contract_header_project_and_keeps_all_lines() -> None:

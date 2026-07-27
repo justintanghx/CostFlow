@@ -38,6 +38,7 @@ from business_api.semantic_parity import (  # noqa: E402
     REQUIRED_OPERATION_SEQUENCE,
     REQUIRED_RULE_IDS,
     SEMANTIC_COMPARISON_FIELDS,
+    approved_money_aggregate,
     complex_financial_golden_fixture,
     oracle_rule_audit_metadata,
 )
@@ -1371,11 +1372,64 @@ def _selected(row: Mapping[str, Any], fields: tuple[str, ...]) -> dict[str, Any]
     return {field: row.get(field) for field in fields}
 
 
+def _approved_leaf_vendor_groups(
+    leaf_rows: list[Mapping[str, Any]],
+    *,
+    active_project_ids: list[str],
+) -> list[tuple[str, list[Mapping[str, Any]]]]:
+    """Group the approved recognition leaf membership before view-only filtering."""
+
+    active_projects = {str(value) for value in active_project_ids if str(value)}
+    allowed_project_states = {
+        "confirmed",
+        "suggested",
+        "manual_override",
+        "user",
+    }
+    by_name: dict[str, list[Mapping[str, Any]]] = {}
+    for row in sorted(
+        leaf_rows,
+        key=lambda item: (
+            int((item.get("other_attribution") or {}).get("record_id") or 0),
+            int(item.get("occurrence") or 0),
+            str(item.get("leaf_identity") or ""),
+        ),
+    ):
+        recognition_rule = row.get("recognition_rule")
+        project_state = (
+            str(recognition_rule.get("project") or "")
+            if isinstance(recognition_rule, Mapping)
+            else ""
+        )
+        if (
+            str(row.get("project_id") or "") not in active_projects
+            or project_state not in allowed_project_states
+        ):
+            continue
+        attribution = row.get("vendor_attribution")
+        if not isinstance(attribution, Mapping):
+            raise ProducerInputError("cloud_vendor_binding_attribution_invalid")
+        vendor_name = str(attribution.get("vendor_name") or "").strip()
+        by_name.setdefault(vendor_name or "(空收款单位)", []).append(row)
+
+    grouped: list[tuple[str, list[Mapping[str, Any]]]] = []
+    for children in by_name.values():
+        attribution = children[0].get("vendor_attribution")
+        if not isinstance(attribution, Mapping):
+            raise ProducerInputError("cloud_vendor_binding_attribution_invalid")
+        vendor_id = str(attribution.get("vendor_id") or "").strip()
+        if vendor_id:
+            grouped.append((vendor_id, children))
+    return grouped
+
+
 def _cloud_master_fixture_records(
     *,
     view_responses: Mapping[str, Mapping[str, Any]],
     project_response: Mapping[str, Any],
     vendor_response: Mapping[str, Any],
+    leaf_rows: list[Mapping[str, Any]],
+    active_project_ids: list[str],
     excluded_off_process_ids: tuple[str, ...] = (),
     excluded_vendor_ids: tuple[str, ...] = (),
 ) -> dict[str, list[dict[str, Any]]]:
@@ -1639,34 +1693,28 @@ def _cloud_master_fixture_records(
             }
         )
 
-    supplier_payload = _response_payload(view_responses["supplier"])
-    supplier_rows = supplier_payload.get("rows") if isinstance(supplier_payload, Mapping) else None
-    if not isinstance(supplier_rows, list):
-        raise ProducerInputError("cloud_supplier_rows_invalid")
     recognition_inputs = []
     excluded_vendors = {str(value) for value in excluded_vendor_ids}
-    for raw in supplier_rows:
-        row = dict(raw)
-        values = row.get("values")
-        if not isinstance(values, Mapping):
-            raise ProducerInputError("cloud_supplier_row_invalid")
-        values = dict(values)
-        vendor_id = str(values.get("vendor_id") or "")
-        if not vendor_id or int(values.get("flow_count") or 0) <= 0:
-            continue
+    for vendor_id, children in _approved_leaf_vendor_groups(
+        leaf_rows,
+        active_project_ids=active_project_ids,
+    ):
         if vendor_id in excluded_vendors:
             continue
         if vendor_id not in vendor_revisions:
             raise ProducerInputError("cloud_vendor_recognition_master_missing")
+        attribution = children[0]["vendor_attribution"]
+        exact_amount = approved_money_aggregate(row.get("amount") for row in children)
+        display_amount = float(exact_amount)
         recognition_inputs.append(
             {
                 "record_identity": vendor_id,
-                "amount": values.get("split_amount", 0),
+                "amount": format(exact_amount, "f"),
                 "split_result": {
                     "vendor_id": vendor_id,
-                    "vendor_name": values.get("vendor_name") or "",
-                    "flow_count": values.get("flow_count") or 0,
-                    "split_amount": values.get("split_amount") or 0,
+                    "vendor_name": attribution.get("vendor_name") or "",
+                    "flow_count": len(children),
+                    "split_amount": display_amount,
                 },
                 "revision": vendor_revisions[vendor_id],
                 "deleted": False,
@@ -3501,53 +3549,19 @@ def _vendor_matrix_bindings(
 ) -> list[dict[str, str]]:
     """Enumerate canonical leaf-to-vendor tuples before the Gate observes REDs."""
 
-    active_projects = {str(value) for value in active_project_ids if str(value)}
     targets = {
         str(row.get("record_identity") or ""): row
         for row in recognition_records
         if str(row.get("record_identity") or "")
     }
-    allowed_project_states = {
-        "confirmed",
-        "suggested",
-        "manual_override",
-        "user",
-    }
-    grouped: dict[str, list[Mapping[str, Any]]] = {}
-    for row in sorted(
+    groups = _approved_leaf_vendor_groups(
         leaf_rows,
-        key=lambda item: (
-            int(
-                (item.get("other_attribution") or {}).get("record_id") or 0
-            ),
-            int(item.get("occurrence") or 0),
-            str(item.get("leaf_identity") or ""),
-        ),
-    ):
-        recognition_rule = row.get("recognition_rule")
-        project_state = (
-            str(recognition_rule.get("project") or "")
-            if isinstance(recognition_rule, Mapping)
-            else ""
-        )
-        if (
-            str(row.get("project_id") or "") not in active_projects
-            or project_state not in allowed_project_states
-        ):
-            continue
-        attribution = row.get("vendor_attribution")
-        if not isinstance(attribution, Mapping):
-            raise ProducerInputError("cloud_vendor_binding_attribution_invalid")
-        group_key = str(attribution.get("vendor_name") or "").strip() or "(空收款单位)"
-        grouped.setdefault(group_key, []).append(row)
+        active_project_ids=active_project_ids,
+    )
 
     bindings: list[dict[str, str]] = []
-    for children in grouped.values():
-        first_attribution = children[0].get("vendor_attribution")
-        if not isinstance(first_attribution, Mapping):
-            raise ProducerInputError("cloud_vendor_binding_attribution_invalid")
-        vendor_id = str(first_attribution.get("vendor_id") or "").strip()
-        if not vendor_id or vendor_id not in targets:
+    for vendor_id, children in groups:
+        if vendor_id not in targets:
             continue
         for row in children:
             leaf_identity = str(row.get("leaf_identity") or "").strip()
@@ -4131,6 +4145,8 @@ def main(argv: list[str] | None = None) -> int:
             view_responses=fixture_view_responses,
             project_response=project_response,
             vendor_response=vendor_response,
+            leaf_rows=list(pg["leaf_rows"]),
+            active_project_ids=list(pg["active_project_ids"]),
             excluded_off_process_ids=tuple(off_process_parent_ids),
             excluded_vendor_ids=_EXCLUDED_STAGING_VENDOR_IDS,
         )

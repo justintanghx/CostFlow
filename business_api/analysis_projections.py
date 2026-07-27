@@ -869,7 +869,7 @@ def _load_cost_scope(
              and project.project_id=contract.project_id
              and coalesce(project.is_deleted,0)=0
             where contract.org_id=%s and coalesce(contract.is_deleted,0)=0
-            order by contract.created_at,contract.id,line.created_at,line.id
+            order by contract.created_at,line.created_at
             limit %s
             """,
             (
@@ -1940,7 +1940,6 @@ def _supplier_rows(
                  rollup.is_unmatched,rollup.flow_count,rollup.split_amount
           from business_supplier_rollup_rows rollup
           where rollup.org_id=%s
-            and (rollup.project_id='' or rollup.project_id=any(%s))
         ), grouped as (
           select case when bool_or(is_unmatched) then '1:' || lower(max(vendor_name))
                       else '0:' || lower(max(vendor_name)) || ':' || max(vendor_id)
@@ -1964,7 +1963,7 @@ def _supplier_rows(
         order by sort_key
         limit %s
         """,
-        (org_id, list(project_ids), cursor_key, cursor_key, limit),
+        (org_id, cursor_key, cursor_key, limit),
     )
     return [_supplier_row(row) for row in rows]
 

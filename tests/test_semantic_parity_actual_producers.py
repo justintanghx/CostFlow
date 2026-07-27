@@ -3820,8 +3820,8 @@ def test_cloud_master_fixtures_remove_run_rows_and_preserve_legacy_shape() -> No
                         "values": {
                             "vendor_id": "vendor-1",
                             "vendor_name": "Vendor",
-                            "flow_count": 2,
-                            "split_amount": 30,
+                            "flow_count": 1,
+                            "split_amount": 10,
                         },
                     },
                     {
@@ -3854,6 +3854,35 @@ def test_cloud_master_fixtures_remove_run_rows_and_preserve_legacy_shape() -> No
                 }
             ]
         },
+        leaf_rows=[
+            {
+                "leaf_identity": "leaf-1",
+                "occurrence": 1,
+                "project_id": "project-child",
+                "amount": "10.005",
+                "effective": True,
+                "recognition_rule": {"project": "confirmed"},
+                "vendor_attribution": {
+                    "vendor_id": "vendor-1",
+                    "vendor_name": "Vendor",
+                },
+                "other_attribution": {"record_id": 1},
+            },
+            {
+                "leaf_identity": "leaf-2",
+                "occurrence": 2,
+                "project_id": "project-child",
+                "amount": "19.995",
+                "effective": False,
+                "recognition_rule": {"project": "confirmed"},
+                "vendor_attribution": {
+                    "vendor_id": "vendor-1",
+                    "vendor_name": "Vendor",
+                },
+                "other_attribution": {"record_id": 2},
+            },
+        ],
+        active_project_ids=["project-child"],
         excluded_off_process_ids=("semantic-off",),
         excluded_vendor_ids=("golden-222-vendor",),
     )
@@ -3870,7 +3899,8 @@ def test_cloud_master_fixtures_remove_run_rows_and_preserve_legacy_shape() -> No
     vendor_recognition = fixtures["recognition.vendor.v1"]
     assert len(vendor_recognition) == 1
     assert vendor_recognition[0]["record_identity"] == "vendor-1"
-    assert vendor_recognition[0]["amount"] == "30"
+    assert vendor_recognition[0]["amount"] == "30.00"
+    assert vendor_recognition[0]["split_result"]["flow_count"] == 2
 
     scope_key = "project-1"
     financial_values = {
@@ -3959,7 +3989,8 @@ def test_cloud_master_fixtures_remove_run_rows_and_preserve_legacy_shape() -> No
         for row in supplier_actual["canonical_surface"]["details"]
         if row["record_identity"] == "supplier-vendor-1:split_amount"
     )
-    assert actual_record["amount"] == vendor_recognition[0]["amount"]
+    assert actual_record["amount"] == "10"
+    assert actual_record["amount"] != vendor_recognition[0]["amount"]
 
 
 def test_legacy_supplier_cells_use_exact_presenter_and_keep_zero_amount_masters(
