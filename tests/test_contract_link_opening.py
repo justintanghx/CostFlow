@@ -141,8 +141,19 @@ def test_contract_link_cloud_entry_uses_authoritative_row_metadata_without_local
         lambda urls: opened.extend(urls) or type("Result", (), {"ok": True})(),
     )
     grid = _Grid()
+    window = CloudWindow()
+    sections = window._v2_build_grid_context_extra_sections(
+        "cc-1",
+        "subject_contract_names",
+        grid=grid,
+    )
+    action_ids = [entry[3] for section in sections for entry in section.actions]
 
-    assert CloudWindow()._v2_open_contract_links(
+    assert action_ids == [
+        "contract.open_preview_link",
+        "contract.open_download_link",
+    ]
+    assert window._v2_open_contract_links(
         grid,
         "cc-1",
         "subject_contract_names",

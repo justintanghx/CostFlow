@@ -471,8 +471,37 @@ class GridInteractionMixin:
     def _v2_build_grid_context_extra_sections(self, row_id: str, col_key: str, *, grid=None):
         """View-specific entries that sit below the standard service/clipboard block."""
         if self._v2_cloud_authority_active():
-            # Legacy extras depend on local records, audit tables or split engines.
-            # Cloud rows expose only server-verified standard actions above.
+            # Most legacy extras depend on local records, audit tables or split
+            # engines. Contract links are already backed by verified snapshot
+            # metadata in ``_v2_open_contract_links`` and remain safe online.
+            if col_key in {
+                "subject_contract_names",
+                "subject_contract_amount",
+                "attributed_contract",
+            }:
+                return [
+                    GridContextMenuSection(
+                        actions=[
+                            (
+                                _lbl("打开预览链接"),
+                                lambda: self._v2_open_contract_links(
+                                    grid, row_id, col_key, "preview_url"
+                                ),
+                                True,
+                                "contract.open_preview_link",
+                            ),
+                            (
+                                _lbl("打开下载链接"),
+                                lambda: self._v2_open_contract_links(
+                                    grid, row_id, col_key, "download_url"
+                                ),
+                                True,
+                                "contract.open_download_link",
+                            ),
+                        ],
+                        separator_before=True,
+                    )
+                ]
             return []
         sections: list[GridContextMenuSection] = []
         summary_actions: list[tuple[str, Callable[[], None], bool]] = []

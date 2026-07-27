@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 
 import pytest
-from PyQt6.QtCore import QEvent, QObject
+from PyQt6.QtCore import QEvent, QItemSelectionModel, QObject
 from PyQt6.QtWidgets import QMessageBox, QPushButton
 
 from business_api.financial_consistency import build_financial_contract
@@ -1482,8 +1482,8 @@ def test_snapshot_refresh_hides_previous_revision_until_atomic_publish(loaded_wi
     window._v2_dyn_grid.apply_authoritative_rows(
         rows=[
             GridRow(
-                row_id="prior-row",
-                record_id=1,
+                row_id="flow-row",
+                record_id=101,
                 level=0,
                 cells={"request_no": "PRIOR"},
                 raw_cells={"request_no": "PRIOR"},
@@ -1493,6 +1493,12 @@ def test_snapshot_refresh_hides_previous_revision_until_atomic_publish(loaded_wi
         flat_layout=True,
     )
     window._v2_view_mode = ViewMode.FLOW
+    window._v2_dyn_grid.selectionModel().select(
+        window._v2_dyn_grid.grid_model().index(0, 0),
+        QItemSelectionModel.SelectionFlag.ClearAndSelect,
+    )
+    window._v2_publish_cloud_empty_state(ViewMode.FLOW, "transport disconnected")
+    assert window._v2_dyn_grid.selectionModel().selectedIndexes() == []
 
     assert window._v2_request_authoritative_view()
     assert runtime.snapshot_started.wait(1.0)
@@ -1508,7 +1514,10 @@ def test_snapshot_refresh_hides_previous_revision_until_atomic_publish(loaded_wi
         lambda: window._v2_cloud_snapshot is not None,
         timeout=8.0,
     )
-    assert [row.row_id for row in window._v2_dyn_grid.grid_model().rows()] != ["prior-row"]
+    assert window._v2_dyn_grid.grid_model().rows()[0].raw_cells["marker"] == "cloud"
+    assert [index.row() for index in window._v2_dyn_grid.selectionModel().selectedIndexes()] == [
+        0
+    ]
 
 
 def test_real_view_switch_entry_routes_all_14_modes_without_local_presenter(

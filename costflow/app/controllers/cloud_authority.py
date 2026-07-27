@@ -599,6 +599,18 @@ class CloudAuthorityMixin:
         ) != _cloud_scope_identity(scope):
             self._v2_cancel_cloud_change_listener()
         generation = state.begin(scope)
+        repaint_state = None
+        if mode == ViewMode.FLOW:
+            captured = _capture_cloud_grid_repaint_state(grid)
+            pending = self.__dict__.get("_v2_cloud_pending_repaint_state")
+            if not captured["identity_candidates"] and isinstance(pending, dict):
+                captured = dict(pending)
+            repaint_state = {
+                "generation": generation,
+                "scope": _cloud_scope_identity(scope),
+                **captured,
+            }
+        self._v2_cloud_repaint_state = repaint_state
         # A reconnect, SSE/revision invalidation, explicit refresh, or view
         # request starts a new online validation boundary.  The previous
         # revision is no longer current evidence, so hide every business
@@ -699,6 +711,34 @@ class CloudAuthorityMixin:
             flat_layout=flat_layout,
             footer=footer,
         )
+        repaint_state = self.__dict__.pop("_v2_cloud_repaint_state", None)
+        if (
+            mode == ViewMode.FLOW
+            and isinstance(repaint_state, dict)
+            and repaint_state.get("generation") == generation
+            and repaint_state.get("scope") == _cloud_scope_identity(scope)
+        ):
+            from PyQt6.QtCore import QItemSelectionModel
+
+            model = self._v2_dyn_grid.grid_model()
+            wanted_ids = set(repaint_state.get("identity_candidates") or ())
+            selection = self._v2_dyn_grid.selectionModel()
+            first = True
+            for row_index, row in enumerate(model.rows()):
+                if not (_cloud_grid_row_identity_candidates(row) & wanted_ids):
+                    continue
+                flag = (
+                    QItemSelectionModel.SelectionFlag.ClearAndSelect
+                    if first
+                    else QItemSelectionModel.SelectionFlag.Select
+                )
+                selection.select(model.index(row_index, 0), flag)
+                first = False
+            self._v2_dyn_grid.verticalScrollBar().setValue(
+                int(repaint_state.get("scroll") or 0)
+            )
+        if mode == ViewMode.FLOW:
+            self.__dict__.pop("_v2_cloud_pending_repaint_state", None)
         self._v2_cloud_snapshot = snapshot
         self._v2_cloud_publication_error = ""
         self._v2_base_grid_rows = list(rows)
@@ -1400,6 +1440,10 @@ class CloudAuthorityMixin:
         self._v2_clear_cloud_publication_state(mode)
         grid = getattr(self, "_v2_dyn_grid", None)
         if grid is not None:
+            if mode == ViewMode.FLOW:
+                captured = _capture_cloud_grid_repaint_state(grid)
+                if captured["identity_candidates"]:
+                    self._v2_cloud_pending_repaint_state = captured
             stack = getattr(self, "_v2_center_stack", None)
             if stack is not None:
                 stack.setCurrentWidget(grid)
@@ -2159,6 +2203,39 @@ def _cloud_scope_identity(scope: Any) -> tuple[str, str, str, str, tuple[str, ..
     )
     project_ids = tuple(str(value or "") for value in (getattr(scope, "project_ids", ()) or ()))
     return (*identity, project_ids)
+
+
+def _cloud_grid_row_identity_candidates(row: Any) -> set[str]:
+    """Return every canonical identity candidate carried by one cloud row."""
+
+    candidates = set()
+    for attribute in ("record_id", "row_id", "id", "record_key", "source_row_id"):
+        value = str(getattr(row, attribute, "") or "").strip()
+        if value not in {"", "-1"}:
+            candidates.add(f"{attribute}:{value}")
+    raw_cells = getattr(row, "raw_cells", None)
+    if isinstance(raw_cells, dict):
+        for key in ("record_key", "project_uid", "project_id", "entity_id", "id"):
+            value = str(raw_cells.get(key) or "").strip()
+            if value not in {"", "-1"}:
+                candidates.add(f"{key}:{value}")
+    return candidates
+
+
+def _capture_cloud_grid_repaint_state(grid) -> dict[str, Any]:
+    """Capture FLOW selection before a fail-closed model reset."""
+
+    model = grid.grid_model()
+    rows = model.rows()
+    identity_candidates = set()
+    for index in grid.selectionModel().selectedIndexes():
+        row_index = index.row()
+        if 0 <= row_index < len(rows):
+            identity_candidates.update(_cloud_grid_row_identity_candidates(rows[row_index]))
+    return {
+        "identity_candidates": tuple(sorted(identity_candidates)),
+        "scroll": grid.verticalScrollBar().value(),
+    }
 
 
 def _safe_int(value: Any, *, default: int) -> int:

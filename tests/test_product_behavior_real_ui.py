@@ -216,6 +216,37 @@ def test_tracked_probe_clicks_real_costflow_view_control(real_main_window, tmp_p
     assert snapshot["class_name"] == "QToolButton"
     assert real_main_window._v2_view_mode.value == "flow"
 
+    from PyQt6.QtGui import QStandardItem, QStandardItemModel
+    from PyQt6.QtWidgets import QTableView
+
+    table = QTableView(real_main_window)
+    model = QStandardItemModel(table)
+    model.appendRow(QStandardItem("editable"))
+    table.setModel(model)
+    observed = []
+    table.doubleClicked.connect(observed.append)
+    harness._perform(
+        {
+            "target": table,
+            "control_id": "grid.edit",
+            "interaction": {"kind": "model_double_click", "row": 0, "column": 0},
+        },
+        real_main_window,
+    )
+
+    assert observed and observed[0].isValid()
+    model.clear()
+    _control, empty_state = harness._perform(
+        {
+            "target": table,
+            "control_id": "grid.edit.empty",
+            "interaction": {"kind": "empty_model_edit"},
+        },
+        real_main_window,
+    )
+
+    assert empty_state["interaction_receipt"]["empty_model_observed"] is True
+
 
 def test_static_unique_control_uses_exact_inventory_identity_when_qt_id_is_absent(
     real_main_window,
@@ -429,6 +460,7 @@ def test_static_qaction_uses_modal_safe_trigger(real_main_window, tmp_path: Path
     from PyQt6.QtGui import QAction
 
     action = QAction("Terminal Static Action", real_main_window)
+    action.setProperty("costflow_action_id", "terminal.columns.toggle")
     real_main_window.addAction(action)
     context = harness.HarnessContext(
         kind="old",
@@ -452,10 +484,11 @@ def test_static_qaction_uses_modal_safe_trigger(real_main_window, tmp_path: Path
     binding = probe.operation_binding(
         {
             "source": "static_inventory",
-            "inventory_id": "static:menu:test",
-            "static_category": "menu",
+            "inventory_id": "static:qaction:stable:terminal.columns.toggle:occurrence-1",
+            "static_category": "qaction",
             "static_attributes": {
-                "owner": "MainWindow.initUI",
+                "owner": "TopToolbar.__init__",
+                "action_id": "terminal.columns.toggle",
                 "label_or_key": "Terminal Static Action",
                 "path": "costflow/app/main_window.py",
                 "definition": "addAction('Terminal Static Action')",
@@ -465,6 +498,67 @@ def test_static_qaction_uses_modal_safe_trigger(real_main_window, tmp_path: Path
 
     assert binding["target"] is action
     assert binding["interaction"]["kind"] == "modal_cancel_trigger"
+
+    dynamic = probe.operation_binding(
+        {
+            "source": "static_inventory",
+            "inventory_id": (
+                "static:button:costflow/views/source_data_dialog.py:"
+                "sourcerowdatadialog.__init__:cancel:occurrence-1"
+            ),
+            "static_category": "button",
+            "static_attributes": {
+                "owner": "SourceRowDataDialog.__init__",
+                "label_or_key": "Cancel",
+                "path": "costflow/views/source_data_dialog.py",
+                "definition": "QPushButton('Cancel')",
+            },
+        }
+    )
+
+    assert dynamic["target"].text() == "Cancel"
+    assert dynamic["interaction"]["kind"] == "click"
+    assert harness._perform(dynamic, real_main_window)[0].startswith("inventory.")
+
+    context_action = probe.operation_binding(
+        {
+            "source": "static_inventory",
+            "inventory_id": "static:context_menu:stable:clipboard.copy_cell:occurrence-1",
+            "static_category": "context_menu",
+            "static_attributes": {
+                "owner": "populate_standard_grid_context_menu",
+                "action_id": "clipboard.copy_cell",
+                "path": "costflow/views/grid_context_menu.py",
+                "definition": "menu.addAction('Copy')",
+            },
+        }
+    )
+
+    assert context_action["target"].property("costflow_action_id") == "clipboard.copy_cell"
+    assert context_action["interaction"]["kind"] == "modal_cancel_trigger"
+    assert harness._perform(context_action, real_main_window)[0].startswith("inventory.")
+
+    contract_action = probe.operation_binding(
+        {
+            "source": "static_inventory",
+            "inventory_id": (
+                "static:context_menu:stable:contract.open_preview_link:occurrence-1"
+            ),
+            "static_category": "context_menu",
+            "static_attributes": {
+                "owner": "GridInteractionMixin._v2_build_grid_context_extra_sections",
+                "action_id": "contract.open_preview_link",
+                "path": "costflow/app/controllers/grid_interaction.py",
+                "definition": "GridContextMenuSection(contract.open_preview_link)",
+            },
+        }
+    )
+
+    assert (
+        contract_action["target"].property("costflow_action_id")
+        == "contract.open_preview_link"
+    )
+    assert contract_action["interaction"]["kind"] == "modal_cancel_trigger"
 
 
 def test_grid_state_fails_closed_on_non_numeric_visible_amount(
@@ -490,7 +584,7 @@ def test_grid_state_fails_closed_on_non_numeric_visible_amount(
     )
     model = SimpleNamespace(
         rows=lambda: [
-            SimpleNamespace(row_id="row-1", cells={"amount": "$10.00"}),
+            SimpleNamespace(row_id="row-1", cells={"amount": "10.00 / ¥"}),
             SimpleNamespace(row_id="row-2", cells={"amount": "(1.50)"}),
         ],
         columns=lambda: [SimpleNamespace(key="amount", is_amount=True)],
@@ -1007,7 +1101,16 @@ def test_structured_scenario_readback_uses_executed_view_operation_states(
         fixture_path=tmp_path / "fixture.json",
         profile_root=tmp_path,
         contract={"required_imports": []},
-        entry_inventory={},
+        entry_inventory={
+            "not_applicable_operations": [
+                {
+                    "operation_id": f"view:flow:{operation}",
+                    "reason": "confirmed read-only derived-view operation",
+                    "user_instruction_ref": "confirmed-read-only-derived-view-crud",
+                }
+                for operation in ("create", "delete", "restore")
+            ]
+        },
         runtime_root=ROOT,
         runtime_binding=_git_binding(),
     )
@@ -1029,6 +1132,13 @@ def test_structured_scenario_readback_uses_executed_view_operation_states(
     assert observed["operations"]["sort"] == state
     assert observed["operations"]["expand"] == state
     assert observed["operations"]["column_display"] == state
+    for operation in ("edit", "refresh"):
+        probe._operation_states[f"view:flow:{operation}"] = dict(state)
+
+    crud = probe.capture_scenario_state({"id": "view.flow.crud_refresh"})
+
+    assert crud["supported_actions"] == ["edit", "refresh"]
+    assert crud["operations"]["create"]["classification"] == "NOT_APPLICABLE"
 
 
 def test_import_fixture_requires_exact_declared_sha(
@@ -1157,6 +1267,64 @@ def test_terminal_import_confirm_state_rejects_wrong_receipt_identity() -> None:
             "project_area",
             {"operation_id": "op-area", "source_batch_id": "batch-area"},
         )
+
+
+def test_current_import_permission_snapshot_is_warmed_before_entry(
+    real_main_window,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[tuple[str, ...], bool]] = []
+    snapshot = object()
+    real_main_window._v2_permission_snapshot_state = "ready"
+    real_main_window._v2_permission_snapshot_request = (
+        "account-a",
+        ("S0014",),
+        0,
+        "session-a",
+    )
+    real_main_window._v2_permission_snapshot = snapshot
+
+    def prefetch(project_uids=(), *, force: bool = False) -> bool:
+        calls.append((tuple(project_uids), force))
+        return True
+
+    monkeypatch.setattr(
+        real_main_window,
+        "_v2_prefetch_business_permissions",
+        prefetch,
+    )
+    monkeypatch.setattr(
+        real_main_window,
+        "_v2_permission_snapshot_is_current",
+        lambda candidate, *, user_id, project_uids: (
+            candidate is snapshot
+            and user_id == "account-a"
+            and project_uids == ("S0014",)
+        ),
+    )
+    context = harness.HarnessContext(
+        kind="current",
+        phase="candidate_behavior",
+        fixture={},
+        fixture_path=tmp_path / "fixture.json",
+        profile_root=tmp_path,
+        contract={"required_imports": []},
+        entry_inventory={},
+        runtime_root=ROOT,
+        runtime_binding=_git_binding(),
+    )
+    probe = harness._TrackedCostFlowProbe(
+        context=context,
+        window=real_main_window,
+        close_callback=lambda: None,
+        cleanup_callback=lambda: None,
+        backend="postgres_staging",
+    )
+
+    probe._await_current_permission_snapshot()
+
+    assert calls == [((), True)]
 
 
 def test_i18n_terminal_uses_real_retranslate_entry(real_main_window, tmp_path: Path) -> None:
@@ -1376,18 +1544,20 @@ def test_permission_terminal_executes_visible_denied_mutation_path(
 
 
 def test_sse_terminal_uses_real_runtime_mutation_and_preserves_grid_state(
-    real_main_window, tmp_path: Path
+    real_main_window, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fixture = {
         "sse_probe_mutations": [
             {
-                "operation": "upsert",
-                "entity_type": "ai_cost_analysis",
-                "entity_id": "sse-probe-{run_id}",
-                "expected_revision": "0",
-                "payload": {"project_id": "project-a"},
-                "idempotency_key": "sse-probe-{run_id}",
-                "client_mutation_id": "sse-probe-{run_id}",
+                "request": {
+                    "operation": "upsert",
+                    "entity_type": "ai_cost_analysis",
+                    "entity_id": "sse-probe-{run_id}",
+                    "expected_revision": "0",
+                    "payload": {"project_id": "project-a"},
+                    "idempotency_key": "sse-probe-{run_id}",
+                    "client_mutation_id": "sse-probe-{run_id}",
+                }
             }
         ]
     }
@@ -1438,6 +1608,8 @@ def test_sse_terminal_uses_real_runtime_mutation_and_preserves_grid_state(
         flat_layout=True,
     )
     real_main_window._v2_grid_header_filters = {"cost_code": SimpleNamespace(selected_values=None)}
+    monkeypatch.setattr(probe, "_view_button", lambda _view: SimpleNamespace(click=lambda: None))
+    monkeypatch.setattr(probe, "_await_authoritative_view", lambda _view: None)
 
     observed = probe.capture_scenario_state({"id": "cloud.sse_state_preservation"})
 

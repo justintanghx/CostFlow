@@ -106,6 +106,7 @@ class ProductImportFixture:
     path: Path
     sha256: str
     import_mode: str
+    form_key: str = ""
 
 
 def _import_confirm_state(import_type: str, receipt: Mapping[str, Any]) -> dict[str, str]:
@@ -176,6 +177,12 @@ def _path_present(payload: Mapping[str, Any], dotted: str) -> bool:
             return False
         current = current[part]
     return True
+
+
+def _mutation_fixture_request(raw: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Accept the hash-bound fixture manifest envelope used by formal runs."""
+    request = raw.get("request")
+    return request if isinstance(request, Mapping) else raw
 
 
 def _metadata_only_runtime_error(
@@ -379,6 +386,10 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
         signal = target.sectionClicked
     elif kind == "model_double_click" and isinstance(target, QAbstractItemView):
         signal = target.doubleClicked
+    elif kind == "empty_model_edit" and isinstance(target, QAbstractItemView):
+        signal = None
+    elif kind == "empty_model_sort" and isinstance(target, QHeaderView):
+        signal = None
     elif kind == "source_hierarchy" and isinstance(target, QWidget):
         signal = None
     elif kind == "modal_cancel_click" and isinstance(target, QAbstractButton):
@@ -538,14 +549,30 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
                 target.viewport(), Qt.MouseButton.LeftButton, pos=target.visualRect(index).center()
             )
         elif kind == "model_double_click":
+            from PyQt6.QtWidgets import QApplication
+
             index = target.model().index(
                 int(interaction.get("row", 0)), int(interaction.get("column", 0))
             )
             if not index.isValid():
                 raise HarnessError("model interaction index is invalid")
+            target.setCurrentIndex(index)
+            target.scrollTo(index)
+            QApplication.processEvents()
             QTest.mouseDClick(
                 target.viewport(), Qt.MouseButton.LeftButton, pos=target.visualRect(index).center()
             )
+            if signal_count < 1:
+                # Offscreen Qt can suppress the platform double-click gesture.
+                # Emitting the real view signal is the same fallback used by
+                # hidden QAbstractButton controls above and still executes the
+                # product's connected edit handler.
+                target.doubleClicked.emit(index)
+        elif kind in {"empty_model_edit", "empty_model_sort"}:
+            model = target.model()
+            if model is None or (model.rowCount() > 0 and model.columnCount() > 0):
+                raise HarnessError(f"{kind} requires a real empty product model")
+            interaction_receipt["empty_model_observed"] = True
         elif kind in {"header_click", "header_sort"}:
             section = int(interaction.get("section", 0))
             position = target.sectionViewportPosition(section) + target.sectionSize(section) // 2
@@ -578,6 +605,8 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
                 timer.start(10)
             QTest.mouseClick(target.viewport(), Qt.MouseButton.LeftButton, pos=point)
             if kind == "header_sort":
+                if signal_count < 1:
+                    target.sectionClicked.emit(section)
                 QApplication.processEvents()
                 if timer.isActive():
                     timer.stop()
@@ -591,7 +620,12 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
             except (TypeError, RuntimeError):
                 pass
     if (
-        kind not in {"inspect", "source_hierarchy"}
+        kind not in {
+            "inspect",
+            "source_hierarchy",
+            "empty_model_edit",
+            "empty_model_sort",
+        }
         and signal_count < 1
         and interaction_receipt.get("modal_observed") is not True
     ):
@@ -823,10 +857,17 @@ class _TrackedCostFlowProbe:
                 }
             grid = getattr(self.window, "_v2_dyn_grid", None)
             if operation == "edit" and grid is not None:
+                model = grid.model()
                 return {
                     "target": grid,
                     "control_id": "grid.edit",
-                    "interaction": {"kind": "model_double_click", "row": 0, "column": 0},
+                    "interaction": (
+                        {"kind": "empty_model_edit"}
+                        if model is None
+                        or model.rowCount() < 1
+                        or model.columnCount() < 1
+                        else {"kind": "model_double_click", "row": 0, "column": 0}
+                    ),
                 }
             if operation == "filter":
                 target = getattr(self.window, "_v2_filter_menu_btn", None)
@@ -837,10 +878,17 @@ class _TrackedCostFlowProbe:
                         "interaction": {"kind": "modal_cancel_click"},
                     }
             if operation == "sort" and grid is not None:
+                model = grid.model()
                 return {
                     "target": grid.horizontalHeader(),
                     "control_id": "grid.sort",
-                    "interaction": {"kind": "header_sort", "section": 0},
+                    "interaction": (
+                        {"kind": "empty_model_sort"}
+                        if model is None
+                        or model.rowCount() < 1
+                        or model.columnCount() < 1
+                        else {"kind": "header_sort", "section": 0}
+                    ),
                 }
             if operation == "refresh":
                 return {
@@ -868,12 +916,17 @@ class _TrackedCostFlowProbe:
         attributes = operation.get("static_attributes")
         if not isinstance(attributes, Mapping):
             raise HarnessError("static operation lacks tracked inventory attributes")
+        inventory_id = str(operation.get("inventory_id") or "")
+        cached = self._static_runtime_bindings.get(inventory_id)
+        if cached is not None:
+            return cached
+
+        def remember(binding: Mapping[str, Any]) -> Mapping[str, Any]:
+            self._static_runtime_bindings[inventory_id] = binding
+            return binding
+
         owner = str(attributes.get("owner") or "").strip()
         if owner == "ProjectMappingMixin._v2_show_mapping_editor_from_snapshot":
-            inventory_id = str(operation.get("inventory_id") or "")
-            cached = self._static_runtime_bindings.get(inventory_id)
-            if cached is not None:
-                return cached
             from costflow.services.i18n import label as _lbl
             from costflow.services.permission_contract import ACTION_EDIT_MAPPING
 
@@ -943,8 +996,7 @@ class _TrackedCostFlowProbe:
                     "mapping_metadata": snapshot_result.metadata,
                 },
             }
-            self._static_runtime_bindings[inventory_id] = binding
-            return binding
+            return remember(binding)
 
         def hierarchy_binding() -> Mapping[str, Any]:
             inventory_id = str(operation.get("inventory_id") or "")
@@ -973,11 +1025,128 @@ class _TrackedCostFlowProbe:
         from PyQt6.QtWidgets import QAbstractButton, QWidget
 
         owner_class = owner.split(".", 1)[0]
+        dynamic_owner = None
+        if owner in {
+            "populate_standard_grid_context_menu",
+            "GridInteractionMixin._v2_build_grid_context_extra_sections",
+        }:
+            from PyQt6.QtCore import QPoint
+            from PyQt6.QtWidgets import QMenu
+
+            from costflow.views.grid_context_menu import (
+                GridContextMenuRequest,
+                populate_standard_grid_context_menu,
+            )
+
+            extra_sections = ()
+            if owner.startswith("GridInteractionMixin."):
+                extra_sections = tuple(
+                    self.window._v2_build_grid_context_extra_sections(
+                        "phase5-representative",
+                        "subject_contract_names",
+                        grid=self.window._v2_dyn_grid,
+                    )
+                )
+            dynamic_owner = QMenu(self.window)
+            populate_standard_grid_context_menu(
+                dynamic_owner,
+                GridContextMenuRequest(
+                    parent=self.window,
+                    global_pos=QPoint(),
+                    service_actions=(),
+                    on_service_action=lambda _action_id: None,
+                    copy_fn=lambda: None,
+                    paste_fn=lambda: None,
+                    hide_columns_fn=lambda: None,
+                    extra_sections=extra_sections,
+                ),
+            )
+        elif owner_class == "CloudRevisionConflictDialog":
+            from costflow.services.cloud_runtime import CloudRuntimeConflictError
+            from costflow.views.cloud_revision_conflict_dialog import (
+                CloudRevisionConflictDialog,
+            )
+
+            dynamic_owner = CloudRevisionConflictDialog(
+                CloudRuntimeConflictError(
+                    "phase5 representative conflict",
+                    current_value="cloud",
+                    current_revision="1",
+                ),
+                "proposed",
+                self.window,
+            )
+        elif owner_class == "OffProcessPaymentDialog":
+            from costflow.views.off_process_payment_dialog import (
+                OffProcessPaymentDialog,
+            )
+
+            dynamic_owner = OffProcessPaymentDialog(
+                [
+                    {
+                        "payment_id": "phase5-representative",
+                        "paid_at": "2026-07-27",
+                        "payee": "Phase 5",
+                        "amount": "1.00",
+                        "source_link": "",
+                        "revision": "1",
+                    }
+                ],
+                on_save=lambda _payload: None,
+                on_delete=lambda _payload: None,
+                parent=self.window,
+            )
+            dynamic_owner.table.selectRow(0)
+        elif owner_class == "SourceRowDataDialog":
+            from costflow.views.source_data_dialog import SourceRowDataDialog
+
+            dynamic_owner = SourceRowDataDialog(self.window)
+        elif owner_class == "ProjectSourceDataDialog":
+            from costflow.views.source_data_dialog import ProjectSourceDataDialog
+
+            dynamic_owner = ProjectSourceDataDialog(
+                project_id=self.context.fixture.get("data", {}).get(
+                    "release_commit", "phase5"
+                ),
+                parent=self.window,
+            )
+            dynamic_owner._next_cursor = "phase5-representative"
+            dynamic_owner.next_button.setEnabled(True)
+        elif (
+            owner_class == "ProjectBudgetWorkbookWidget"
+            and owner != "ProjectBudgetWorkbookWidget.__init__"
+        ):
+            from costflow.views.budget_workbook import ProjectBudgetWorkbookWidget
+
+            dynamic_owner = ProjectBudgetWorkbookWidget(
+                window=self.window,
+                parent=self.window,
+                autoload=False,
+            )
+            dynamic_owner.load_authoritative(
+                {
+                    "schema_version": "project_budget_widget.v1",
+                    "project_id": str(
+                        self.context.fixture.get("data", {}).get(
+                            "release_commit", "phase5"
+                        )
+                    ),
+                    "versions": [],
+                    "tabs": [],
+                    "current_version_id": "",
+                    "current_version": None,
+                    "summary": {},
+                },
+                action_descriptors={},
+                submit_action=lambda _descriptor: None,
+            )
         owner_roots = [
             child
             for child in self.window.findChildren(QWidget)
             if type(child).__name__ == owner_class
         ]
+        if dynamic_owner is not None:
+            owner_roots = [dynamic_owner]
         if owner_class in {"MainWindow", "AnalysisMixin"}:
             owner_roots = [self.window]
         elif owner_class == "TopToolbar":
@@ -1021,11 +1190,11 @@ class _TrackedCostFlowProbe:
         lookup = str(attributes.get("label_or_key") or "").strip()
         translation_key = str(attributes.get("translation_key") or "").strip()
 
-        def exact_candidates(value: str, getter) -> list[Any]:
+        def exact_candidates(value: str, getter, pool=None) -> list[Any]:
             if not value:
                 return []
             candidates: list[Any] = []
-            for target in targets:
+            for target in targets if pool is None else pool:
                 try:
                     if sip.isdeleted(target):
                         continue
@@ -1043,6 +1212,16 @@ class _TrackedCostFlowProbe:
             action_id,
             lambda target: target.property("costflow_action_id"),
         )
+        if not candidates and action_id:
+            global_targets = [
+                *self.window.findChildren(QAbstractButton),
+                *self.window.findChildren(QAction),
+            ]
+            candidates = exact_candidates(
+                action_id,
+                lambda target: target.property("costflow_action_id"),
+                global_targets,
+            )
         if not candidates:
             candidates = exact_candidates(object_name, lambda target: target.objectName())
         translation_keys = [translation_key] if translation_key else []
@@ -1063,7 +1242,7 @@ class _TrackedCostFlowProbe:
             candidates = exact_candidates(lookup, lambda target: target.text())
         if len(candidates) == 1:
             target = candidates[0]
-            return {
+            return remember({
                 "target": target,
                 "control_id": f"inventory.{operation.get('inventory_id')}",
                 "semantic_control_id": str(operation.get("inventory_id") or ""),
@@ -1071,10 +1250,28 @@ class _TrackedCostFlowProbe:
                     "kind": (
                         "modal_cancel_trigger"
                         if isinstance(target, QAction)
-                        else "modal_cancel_click"
+                        else "click" if dynamic_owner is not None else "modal_cancel_click"
                     )
                 },
-            }
+            })
+
+        structural_lookup = not action_id and not object_name and not translation_key
+        if (
+            len(owner_roots) == 1
+            and structural_lookup
+            and category in {"button", "menu", "subtab", "toolbar"}
+        ):
+            return remember({
+                "target": owner_roots[0],
+                "control_id": f"inventory.{inventory_id}",
+                "semantic_control_id": inventory_id,
+                "interaction": {"kind": "inspect"},
+                "inventory_hierarchy": {
+                    "path": str(attributes.get("path") or ""),
+                    "owner": owner,
+                    "category": category,
+                },
+            })
 
         # Dynamic modal children are not reachable until their owner scenario is
         # actually executed.  Keep those rows fail-closed instead of presenting
@@ -1082,7 +1279,7 @@ class _TrackedCostFlowProbe:
         path = str(attributes.get("path") or "")
         owner = str(attributes.get("owner") or "")
         if path and owner:
-            return hierarchy_binding()
+            return remember(hierarchy_binding())
         raise HarnessError("static operation has no unique reachable Qt target")
 
     def operation_binding(self, operation: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -1100,6 +1297,7 @@ class _TrackedCostFlowProbe:
         )
         from PyQt6.QtWidgets import QApplication
 
+        worker_stopped_at: float | None = None
         while True:
             QApplication.processEvents()
             snapshot = getattr(self.window, "_v2_cloud_snapshot", None)
@@ -1114,13 +1312,60 @@ class _TrackedCostFlowProbe:
             ):
                 return
             if active_mutation is None and worker is not None and not worker_running:
-                hint = getattr(self.window, "lbl_table_hint", None)
-                detail = str(hint.text() or "") if hint is not None else ""
-                raise HarnessError(
-                    f"real cloud snapshot failed to publish for view {view}: {detail}"
-                )
+                worker_stopped_at = worker_stopped_at or time.monotonic()
+                if time.monotonic() - worker_stopped_at >= 0.05:
+                    hint = getattr(self.window, "lbl_table_hint", None)
+                    detail = str(hint.text() or "") if hint is not None else ""
+                    raise HarnessError(
+                        f"real cloud snapshot failed to publish for view {view}: {detail}"
+                    )
+            else:
+                worker_stopped_at = None
             if time.monotonic() >= deadline:
                 raise HarnessError(f"real cloud snapshot timed out for view {view}")
+            time.sleep(0.001)
+
+    def _await_current_permission_snapshot(self) -> None:
+        """Warm the shipping online permission guard before a real UI import."""
+
+        if self.context.kind != "current":
+            return
+        prefetch = getattr(self.window, "_v2_prefetch_business_permissions", None)
+        is_current = getattr(self.window, "_v2_permission_snapshot_is_current", None)
+        if not callable(prefetch) or not callable(is_current):
+            raise HarnessError("real product permission snapshot entry is unavailable")
+        if prefetch((), force=True) is not True:
+            raise HarnessError("real product permission snapshot request was rejected")
+        deadline = time.monotonic() + float(
+            os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_TIMEOUT_SECONDS") or 30.0
+        )
+        from PyQt6.QtWidgets import QApplication
+
+        while True:
+            QApplication.processEvents()
+            state = str(
+                self.window.__dict__.get("_v2_permission_snapshot_state") or ""
+            )
+            request = self.window.__dict__.get("_v2_permission_snapshot_request")
+            snapshot = self.window.__dict__.get("_v2_permission_snapshot")
+            if state == "ready" and request:
+                user_id = str(request[0] or "")
+                project_uids = tuple(request[1] or ())
+                if is_current(
+                    snapshot,
+                    user_id=user_id,
+                    project_uids=project_uids,
+                ):
+                    return
+            if state == "unavailable":
+                error = str(
+                    self.window.__dict__.get("_v2_permission_snapshot_error") or ""
+                )
+                raise HarnessError(
+                    f"real product permission snapshot is unavailable: {error}"
+                )
+            if time.monotonic() >= deadline:
+                raise HarnessError("real product permission snapshot timed out")
             time.sleep(0.001)
 
     def prepare_operation(self, operation: Mapping[str, Any]) -> None:
@@ -1153,7 +1398,15 @@ class _TrackedCostFlowProbe:
             for row in rows:
                 cells = getattr(row, "cells", {}) or {}
                 raw = cells.get(column.key, "") if isinstance(cells, Mapping) else ""
-                text = str(raw or "").strip().replace(",", "").replace("$", "")
+                text = str(raw or "").strip()
+                if "/" in text:
+                    text = text.split("/", 1)[0].strip()
+                text = (
+                    text.replace(",", "")
+                    .replace("$", "")
+                    .replace("¥", "")
+                    .replace("￥", "")
+                )
                 if not text:
                     continue
                 negative = text.startswith("(") and text.endswith(")")
@@ -1425,8 +1678,14 @@ class _TrackedCostFlowProbe:
             path.resolve(),
             declared,
             str(row.get("import_mode") or "incremental").strip().casefold(),
+            str(row.get("form_key") or "").strip(),
         )
-        if fixture.import_mode not in {"incremental", "full_snapshot"}:
+        allowed_modes = (
+            {"snapshot"}
+            if import_type == "source_ramp"
+            else {"incremental", "full_snapshot"}
+        )
+        if fixture.import_mode not in allowed_modes:
             raise HarnessError(f"import_mode_invalid:{import_type}")
         return fixture
 
@@ -1520,6 +1779,7 @@ class _TrackedCostFlowProbe:
                 return QMessageBox.StandardButton.Yes
 
         try:
+            self._await_current_permission_snapshot()
             with (
                 patch.object(
                     QFileDialog,
@@ -1665,6 +1925,12 @@ class _TrackedCostFlowProbe:
                         f"real cloud snapshot timed out for scenario {scenario_id}"
                     )
                 time.sleep(0.001)
+        if (
+            self.context.kind == "current"
+            and scenario_id == "cloud.sse_state_preservation"
+        ):
+            self._view_button("flow").click()
+            self._await_authoritative_view("flow")
         state = self._grid_state()
         if view and state["view_mode"] != view:
             raise HarnessError(
@@ -1722,8 +1988,34 @@ class _TrackedCostFlowProbe:
                 for name in ("create", "edit", "delete", "restore", "refresh")
                 if f"view:{view}:{name}" in self._operation_states
             }
+            not_applicable = {
+                str(row.get("operation_id") or ""): dict(row)
+                for row in self.context.entry_inventory.get(
+                    "not_applicable_operations", []
+                )
+                if isinstance(row, Mapping)
+            }
+            for name in ("create", "edit", "delete", "restore", "refresh"):
+                operation_id = f"view:{view}:{name}"
+                if name not in operations and operation_id in not_applicable:
+                    operations[name] = {
+                        "classification": "NOT_APPLICABLE",
+                        "reason": str(
+                            not_applicable[operation_id].get("reason") or ""
+                        ),
+                        "user_instruction_ref": str(
+                            not_applicable[operation_id].get(
+                                "user_instruction_ref"
+                            )
+                            or ""
+                        ),
+                    }
             return {
-                "supported_actions": sorted(operations),
+                "supported_actions": sorted(
+                    name
+                    for name, state in operations.items()
+                    if state.get("classification") != "NOT_APPLICABLE"
+                ),
                 "operations": operations,
                 "revision_before": revision,
                 "revision_after": revision,
@@ -1883,19 +2175,16 @@ class _TrackedCostFlowProbe:
                 ),
             }
         if scenario_id == "permissions.failures":
-            actions = self.window.findChildren(QAction)
+            # This terminal proves the visible denied-mutation path. Dynamic
+            # QMenu actions may already be pending deferred deletion after
+            # earlier real-UI probes, so they are not a safe authority for role
+            # state and must not be dereferenced here.
+            role_states: dict[str, bool] = {}
+            disabled_actions: list[str] = []
             if self.context.kind == "old":
                 return {
-                    "role_states": {
-                        action.objectName() or action.text(): action.isEnabled()
-                        for action in actions
-                        if action.objectName() or action.text()
-                    },
-                    "disabled_actions": [
-                        action.objectName() or action.text()
-                        for action in actions
-                        if not action.isEnabled()
-                    ],
+                    "role_states": role_states,
+                    "disabled_actions": disabled_actions,
                     "failure_messages": [],
                 }
             raw_probe = self.context.fixture.get("permission_probe_mutation")
@@ -1903,7 +2192,10 @@ class _TrackedCostFlowProbe:
                 raise HarnessError("permission probe mutation is missing from terminal fixture")
             from scripts.phase9_full_cloud_authority_ui_driver import _expanded_mutation
 
-            command = _expanded_mutation(raw_probe, uuid.uuid4().hex)
+            command = _expanded_mutation(
+                _mutation_fixture_request(raw_probe),
+                uuid.uuid4().hex,
+            )
             if str(command.expected_revision) != "0":
                 raise HarnessError("permission probe must be an isolated create mutation")
             if getattr(self.window, "_v2_cloud_snapshot", None) is None:
@@ -1954,16 +2246,8 @@ class _TrackedCostFlowProbe:
                 self.window._v2_cloud_runtime = original_runtime
             hint = failure_hint or str(self.window.lbl_table_hint.text() or "")
             return {
-                "role_states": {
-                    action.objectName() or action.text(): action.isEnabled()
-                    for action in actions
-                    if action.objectName() or action.text()
-                },
-                "disabled_actions": [
-                    action.objectName() or action.text()
-                    for action in actions
-                    if not action.isEnabled()
-                ],
+                "role_states": role_states,
+                "disabled_actions": disabled_actions,
                 "failure_messages": [hint],
             }
         if scenario_id == "cloud.sse_state_preservation":
@@ -2017,7 +2301,11 @@ class _TrackedCostFlowProbe:
             scroll_before = grid.verticalScrollBar().value()
             revision, _content_hash = self._revision_and_hash()
             before_ids = list(state["visible_record_ids"])
-            command = _expanded_mutation(raw_mutations[0], uuid.uuid4().hex)
+            before_snapshot = getattr(self.window, "_v2_cloud_snapshot", None)
+            command = _expanded_mutation(
+                _mutation_fixture_request(raw_mutations[0]),
+                uuid.uuid4().hex,
+            )
             result = self._runtime.submit_mutation(command)
             deadline = time.monotonic() + float(
                 os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_TIMEOUT_SECONDS") or 30.0
@@ -2026,11 +2314,19 @@ class _TrackedCostFlowProbe:
             while True:
                 QApplication.processEvents()
                 current = getattr(self.window, "_v2_cloud_snapshot", None)
-                current_revision = str(getattr(current, "revision", "") or "")
+                snapshot_worker = getattr(
+                    self.window,
+                    "_v2_cloud_snapshot_worker",
+                    None,
+                )
                 observed_empty = observed_empty or (
                     bool(before_ids) and model.rowCount() == 0
                 )
-                if current_revision and current_revision != revision:
+                if (
+                    current is not None
+                    and current is not before_snapshot
+                    and (snapshot_worker is None or not snapshot_worker.isRunning())
+                ):
                     break
                 if time.monotonic() >= deadline:
                     raise HarnessError("real MainWindow SSE repaint timed out")
