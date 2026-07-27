@@ -383,6 +383,8 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
         signal = None
     elif kind == "modal_cancel_click" and isinstance(target, QAbstractButton):
         signal = target.clicked
+    elif kind == "project_mapping_cancel" and isinstance(target, QWidget):
+        signal = None
     elif kind != "inspect":
         raise HarnessError(f"interaction {kind!r} does not match its Qt target")
     if signal is not None:
@@ -445,6 +447,75 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
             QApplication.processEvents()
             if timer.isActive():
                 timer.stop()
+        elif kind == "project_mapping_cancel":
+            from PyQt6.QtWidgets import QApplication, QLabel, QPushButton
+
+            row_id = str(interaction.get("row_id") or "").strip()
+            expected_text = str(interaction.get("expected_text") or "").strip()
+            mapping_metadata = interaction.get("mapping_metadata")
+            if not row_id or not expected_text or not isinstance(mapping_metadata, Mapping):
+                raise HarnessError("project mapping cancel binding is incomplete")
+            attempts = 0
+            timer = QTimer(window)
+
+            def cancel_mapping_editor() -> None:
+                nonlocal attempts
+                attempts += 1
+                modal = QApplication.activeModalWidget()
+                buttons = modal.findChildren(QPushButton) if modal is not None else []
+                matches = [button for button in buttons if button.text().strip() == expected_text]
+                if len(matches) == 1:
+                    button = matches[0]
+                    button.clicked.connect(observed)
+                    interaction_receipt["modal_observed"] = True
+                    interaction_receipt["modal_class"] = type(modal).__name__
+                    interaction_receipt["runtime_target_text"] = button.text()
+                    button.click()
+                    timer.stop()
+                elif modal is not None and attempts >= 5:
+                    interaction_receipt["unexpected_modal"] = type(modal).__name__
+                    interaction_receipt["unexpected_modal_title"] = str(
+                        modal.windowTitle() or ""
+                    )
+                    interaction_receipt["unexpected_button_texts"] = [
+                        button.text() for button in buttons
+                    ]
+                    interaction_receipt["unexpected_label_texts"] = [
+                        label.text()
+                        for label in modal.findChildren(QLabel)
+                        if label.text().strip()
+                    ]
+                    if hasattr(modal, "reject"):
+                        modal.reject()
+                    else:
+                        modal.close()
+                    timer.stop()
+                elif attempts >= 2500:
+                    timer.stop()
+
+            timer.timeout.connect(cancel_mapping_editor)
+            timer.start(10)
+            window._v2_show_mapping_editor_from_snapshot(row_id, mapping_metadata)
+            deadline = time.monotonic() + float(
+                os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_TIMEOUT_SECONDS") or 30.0
+            )
+            while timer.isActive() and time.monotonic() < deadline:
+                QApplication.processEvents()
+                time.sleep(0.001)
+            if timer.isActive():
+                timer.stop()
+            if interaction_receipt.get("unexpected_modal"):
+                raise HarnessError(
+                    "project mapping owner opened an unexpected modal: "
+                    f"{interaction_receipt}"
+                )
+            if not interaction_receipt.get("modal_observed"):
+                hint = window.__dict__.get("lbl_table_hint")
+                raise HarnessError(
+                    "project mapping owner produced no modal: "
+                    f"hint={str(hint.text() or '') if hint is not None else ''}; "
+                    f"row_id={row_id}"
+                )
         elif kind == "trigger":
             target.trigger()
         elif kind == "tab":
@@ -630,6 +701,7 @@ class _TrackedCostFlowProbe:
         self.identity = _real_window_identity(window, runtime_root=context.runtime_root)
         self._operation_states: dict[str, dict[str, Any]] = {}
         self._import_receipts: dict[str, dict[str, Any]] = {}
+        self._static_runtime_bindings: dict[str, Mapping[str, Any]] = {}
 
     def environment_evidence(self) -> dict[str, Any]:
         return {
@@ -796,6 +868,83 @@ class _TrackedCostFlowProbe:
         attributes = operation.get("static_attributes")
         if not isinstance(attributes, Mapping):
             raise HarnessError("static operation lacks tracked inventory attributes")
+        owner = str(attributes.get("owner") or "").strip()
+        if owner == "ProjectMappingMixin._v2_show_mapping_editor_from_snapshot":
+            inventory_id = str(operation.get("inventory_id") or "")
+            cached = self._static_runtime_bindings.get(inventory_id)
+            if cached is not None:
+                return cached
+            from costflow.services.i18n import label as _lbl
+            from costflow.services.permission_contract import ACTION_EDIT_MAPPING
+
+            if str(getattr(getattr(self.window, "_v2_view_mode", None), "value", "")) != (
+                "cost_summary"
+            ):
+                self._view_button("cost_summary").click()
+            self._await_authoritative_view("cost_summary")
+            grid = getattr(self.window, "_v2_dyn_grid", None)
+            model = grid.grid_model() if grid is not None else None
+            rows = list(model.rows()) if model is not None else []
+            eligible = [
+                row
+                for row in rows
+                if str((row.raw_cells or {}).get("summary_project_id") or "").strip()
+                and list(
+                    (row.raw_cells or {}).get("summary_source_project_tokens") or ()
+                )
+            ]
+            if not eligible:
+                raise HarnessError(
+                    "project mapping owner has no eligible authoritative summary row"
+                )
+            project_id = str(
+                eligible[0].raw_cells.get("summary_project_id") or ""
+            ).strip()
+            from costflow.services.business_api_read_models import (
+                load_business_permission_snapshot_for_desktop,
+            )
+
+            permission_snapshot = load_business_permission_snapshot_for_desktop(
+                self.window._costflow_db,
+                getattr(self.window, "_costflow_cloud", None),
+                user_id=self.window._current_user_id(),
+                project_uids=(project_id,),
+            )
+            decision = permission_snapshot.decisions.get(
+                (project_id, ACTION_EDIT_MAPPING)
+            )
+            if decision is None or not decision.allowed:
+                raise HarnessError(
+                    "project mapping owner permission is not verified or allowed: "
+                    f"{getattr(decision, 'reason', '')}; "
+                    f"{permission_snapshot.diagnostic}"
+                )
+            context = self.window._v2_project_mapping_editor_context(
+                str(eligible[0].row_id or "")
+            )
+            if context is None:
+                raise HarnessError(
+                    "project mapping owner lost its authoritative row context"
+                )
+            snapshot_result = self.window._v2_load_project_mapping_snapshot(context[1])
+            if str(getattr(snapshot_result, "source", "")) != "api_live":
+                raise HarnessError(
+                    "project mapping owner lacks a verified API snapshot: "
+                    f"{getattr(snapshot_result, 'diagnostic', '')}"
+                )
+            binding = {
+                "target": self.window,
+                "control_id": f"inventory.{inventory_id}",
+                "semantic_control_id": inventory_id,
+                "interaction": {
+                    "kind": "project_mapping_cancel",
+                    "row_id": str(eligible[0].row_id or ""),
+                    "expected_text": _lbl("取消"),
+                    "mapping_metadata": snapshot_result.metadata,
+                },
+            }
+            self._static_runtime_bindings[inventory_id] = binding
+            return binding
 
         def hierarchy_binding() -> Mapping[str, Any]:
             inventory_id = str(operation.get("inventory_id") or "")
@@ -823,7 +972,6 @@ class _TrackedCostFlowProbe:
         from PyQt6.QtGui import QAction
         from PyQt6.QtWidgets import QAbstractButton, QWidget
 
-        owner = str(attributes.get("owner") or "").strip()
         owner_class = owner.split(".", 1)[0]
         owner_roots = [
             child
@@ -956,10 +1104,16 @@ class _TrackedCostFlowProbe:
             QApplication.processEvents()
             snapshot = getattr(self.window, "_v2_cloud_snapshot", None)
             scope = _published_snapshot_scope(snapshot)
-            if str(getattr(scope, "view_key", "") or "") == view:
-                return
+            active_mutation = getattr(self.window, "_v2_cloud_active_mutation", None)
             worker = getattr(self.window, "_v2_cloud_snapshot_worker", None)
-            if worker is not None and not worker.isRunning():
+            worker_running = worker is not None and worker.isRunning()
+            if (
+                str(getattr(scope, "view_key", "") or "") == view
+                and active_mutation is None
+                and not worker_running
+            ):
+                return
+            if active_mutation is None and worker is not None and not worker_running:
                 hint = getattr(self.window, "lbl_table_hint", None)
                 detail = str(hint.text() or "") if hint is not None else ""
                 raise HarnessError(
@@ -980,7 +1134,7 @@ class _TrackedCostFlowProbe:
         active = str(getattr(getattr(self.window, "_v2_view_mode", None), "value", "") or "")
         if active != view:
             self._view_button(view).click()
-        if parts[2] != "enter":
+        if parts[2] != "enter" or active == view:
             self._await_authoritative_view(view)
 
     def _grid_state(self, window=None) -> dict[str, Any]:

@@ -18,6 +18,7 @@ from .financial_authority import (
     require_single_current_budget_versions,
 )
 from .job_control import checkpoint_job
+from .postgres_mutations import source_project_tokens
 from .postgres_read_models import (
     YES_VALUE,
     _effective_show_in_cost_summary,
@@ -159,6 +160,10 @@ async def rebuild_project_rollup(cur: Any, job: dict[str, Any]) -> ProjectRollup
     financial_by_project, budget_version_ids, row_counts_by_project_code = (
         await _load_p1_project_financial_facts(cur, active_project_ids)
     )
+    source_tokens_by_project = await _load_summary_source_project_tokens(
+        cur,
+        active_project_ids,
+    )
 
     if project_ids:
         await cur.execute(
@@ -198,6 +203,9 @@ async def rebuild_project_rollup(cur: Any, job: dict[str, Any]) -> ProjectRollup
             paid_amount=float(facts.paid),
             pending_cost_override=pending_value,
             pending_cost_note=row.get("override_pending_cost_note"),
+        )
+        values["summary_source_project_tokens"] = list(
+            source_tokens_by_project.get(project_id, ())
         )
         if manual_pending is None:
             values["summary_budget_overrun"] = float(facts.overrun)
@@ -294,6 +302,49 @@ async def rebuild_project_rollup(cur: Any, job: dict[str, Any]) -> ProjectRollup
         ),
     )
     return ProjectRollupResult(output_revision=output_revision, row_count=len(snapshot_rows))
+
+
+async def _load_summary_source_project_tokens(
+    cur: Any,
+    project_ids: tuple[str, ...],
+) -> dict[str, tuple[str, ...]]:
+    """Derive each summary row's source tokens from the current flow authority."""
+    if not project_ids:
+        return {}
+    await cur.execute(
+        """
+        select flow.recognized_project_id as project_id,
+          source.desc_project,source.desc_project_addr,source.sw_project_addr,
+          source.raw_json
+        from business_flow_projection_rows flow
+        join source_transactions source
+          on source.org_id=flow.org_id
+         and source.source_key=flow.source_key
+         and source.record_key=flow.record_key
+        where flow.org_id=%s
+          and flow.recognized_project_id=any(%s::text[])
+          and coalesce(source.is_deleted,0)=0
+        order by flow.recognized_project_id,flow.source_key,flow.record_key
+        """,
+        (ORG_ID, list(project_ids)),
+    )
+    tokens_by_project: dict[str, dict[str, str]] = defaultdict(dict)
+    for source in await cur.fetchall():
+        row = dict(source)
+        project_id = str(row.get("project_id") or "").strip()
+        if not project_id:
+            continue
+        for token in source_project_tokens(row):
+            clean = str(token or "").strip()
+            if clean:
+                tokens_by_project[project_id].setdefault(clean.casefold(), clean)
+    return {
+        project_id: tuple(
+            value
+            for _folded, value in sorted(tokens.items(), key=lambda item: item[0])
+        )
+        for project_id, tokens in tokens_by_project.items()
+    }
 
 
 async def _load_p1_project_financial_facts(

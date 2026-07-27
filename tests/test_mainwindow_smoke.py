@@ -1348,22 +1348,18 @@ def test_cloud_project_mapping_editor_uses_one_verified_batch_and_zero_sqlite_re
 
     window = loaded_window
     target_row = SimpleNamespace(
-        row_id="summary-P1",
+        row_id="P1",
         raw_cells={
-            "project_key": "P1",
-            "project_id": "P1",
-            "project_name": "Project One",
-            "filter_names": ["Token One"],
+            "summary_project_id": "P1",
+            "summary_source_project_tokens": ["Token One"],
         },
         cells={"summary_project_name": "Project One"},
     )
     other_row = SimpleNamespace(
-        row_id="summary-P2",
+        row_id="P2",
         raw_cells={
-            "project_key": "P2",
-            "project_id": "P2",
-            "project_name": "Project Two",
-            "filter_names": ["Token Two"],
+            "summary_project_id": "P2",
+            "summary_source_project_tokens": ["Token Two"],
         },
         cells={"summary_project_name": "Project Two"},
     )

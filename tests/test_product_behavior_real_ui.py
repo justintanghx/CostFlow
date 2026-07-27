@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from PyQt6.QtCore import QEvent
+from PyQt6.QtCore import QEvent, QTimer
 from PyQt6.QtWidgets import (
     QApplication,
     QDialog,
@@ -1216,6 +1216,45 @@ def test_terminal_reads_published_validated_snapshot_shape(
 
     assert harness._published_snapshot_scope(real_main_window._v2_cloud_snapshot).view_key == "flow"
     assert probe._revision_and_hash() == ("projection-8", "a" * 64)
+
+
+def test_terminal_waits_for_active_mutation_before_reentering_current_view(
+    real_main_window, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    context = harness.HarnessContext(
+        kind="current",
+        phase="behavior",
+        fixture={},
+        fixture_path=tmp_path / "fixture.json",
+        profile_root=tmp_path,
+        contract={"required_imports": []},
+        entry_inventory={},
+        runtime_root=ROOT,
+        runtime_binding=_git_binding(),
+    )
+    probe = harness._TrackedCostFlowProbe(
+        context=context,
+        window=real_main_window,
+        close_callback=lambda: None,
+        cleanup_callback=lambda: None,
+        backend="postgres_staging",
+    )
+    real_main_window._v2_cloud_snapshot = SimpleNamespace(scope=SimpleNamespace(view_key="flow"))
+    real_main_window._v2_view_mode = ViewMode.FLOW
+    real_main_window._v2_cloud_active_mutation = object()
+    monkeypatch.setenv("COSTFLOW_PRODUCT_BEHAVIOR_TIMEOUT_SECONDS", "1")
+    QTimer.singleShot(
+        10,
+        lambda: setattr(real_main_window, "_v2_cloud_active_mutation", None),
+    )
+
+    probe.prepare_operation(
+        {
+            "operation_id": "view:flow:enter",
+        }
+    )
+
+    assert real_main_window._v2_cloud_active_mutation is None
 
 
 def test_terminal_uses_cloud_row_key_when_record_id_is_local_sentinel() -> None:

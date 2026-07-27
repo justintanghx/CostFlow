@@ -217,6 +217,7 @@ def _project_rollup_fetchalls(
     *,
     budget_rows: list[dict[str, Any]] | None = None,
     legacy_budget_rows: list[dict[str, Any]] | None = None,
+    source_token_rows: list[dict[str, Any]] | None = None,
     snapshot_rows: list[dict[str, Any]] | None = None,
 ) -> list[list[dict[str, Any]]]:
     return [
@@ -235,6 +236,7 @@ def _project_rollup_fetchalls(
         [],
         [],
         legacy_budget_rows or [],
+        source_token_rows or [],
         snapshot_rows
         or [{"project_id": "project-1", "values": {"summary_project_id": "project-1"}}],
     ]
@@ -1344,6 +1346,48 @@ def test_project_rollup_preserves_manual_pending_cost_and_note() -> None:
     sql = "\n".join(statement.lower() for statement, _params in cursor.calls)
     assert "cloud_project_cost_overrides pending_override" in sql
     assert "cloud_project_cost_overrides pending_note_override" in sql
+
+
+def test_project_rollup_persists_source_tokens_from_authoritative_flow_rows() -> None:
+    cursor = _Cursor(
+        fetchones=[None, {"revision": 4}],
+        fetchalls=_project_rollup_fetchalls(
+            source_token_rows=[
+                {
+                    "project_id": "project-1",
+                    "desc_project": "Project Token",
+                    "desc_project_addr": "Project Token|Alternate Token",
+                    "sw_project_addr": "",
+                    "raw_json": {},
+                },
+                {
+                    "project_id": "project-1",
+                    "desc_project": "project token",
+                    "desc_project_addr": "",
+                    "sw_project_addr": "",
+                    "raw_json": {},
+                },
+            ]
+        ),
+    )
+
+    asyncio.run(rebuild_project_rollup(cursor, _job("recalculate_project_rollups")))
+
+    row_insert = next(
+        call
+        for call in cursor.calls
+        if "insert into business_project_rollup_snapshot_rows" in call[0].lower()
+        and "values(%s" in call[0].lower()
+    )
+    values = json.loads(row_insert[1][3])
+    assert values["summary_source_project_tokens"] == [
+        "Alternate Token",
+        "Project Token",
+    ]
+    source_query = next(
+        sql for sql, _params in cursor.calls if "business_flow_projection_rows flow" in sql.lower()
+    )
+    assert "join source_transactions source" in source_query.lower()
 
 
 def test_scoped_project_rollup_copies_forward_unchanged_projects_into_one_revision() -> None:

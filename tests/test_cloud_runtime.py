@@ -1397,7 +1397,7 @@ def test_http_sse_repeated_session_unknown_does_not_reregister_twice():
         _StreamResponse(["data: not-json", ""]),
     ],
 )
-def test_http_sse_transport_and_parse_errors_are_normalized_for_reconnect(response):
+def test_http_sse_transport_and_parse_errors_use_heartbeat_safe_timeout(response):
     from costflow.services.cloud_runtime import CloudRuntimeError, HttpxCloudRuntimeAdapter
 
     adapter = HttpxCloudRuntimeAdapter(
@@ -1412,7 +1412,7 @@ def test_http_sse_transport_and_parse_errors_are_normalized_for_reconnect(respon
     with pytest.raises(CloudRuntimeError, match="SSE"):
         next(adapter.stream_scope_changes(_scope(), last_event_id=8))
 
-    assert adapter._client.stream_calls[0][2]["timeout"] == 0.2
+    assert adapter._client.stream_calls[0][2]["timeout"] == 20.0
 
 
 def test_incomplete_change_event_reloads_authoritative_snapshot(tmp_path):

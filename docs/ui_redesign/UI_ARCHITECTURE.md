@@ -175,6 +175,9 @@ Custom columns are view-specific.
 ## Project Mapping Editor
 
 This dialog edits the `summary_source_project_tokens` cell.
+The cell's token list comes from the persisted project rollup's authoritative
+flow/source projection, and opening the dialog requires a current online
+permission snapshot plus one verified mapping snapshot.
 
 ### Top Panel: Current Mapped Tokens
 

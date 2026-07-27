@@ -211,7 +211,7 @@ Allowed `project_area_type` values:
 | `summary_paid_dynamic_ratio` | 已支付金额占动态成本比例 | `summary_paid_amount / summary_dynamic_cost` | No |
 | `summary_remaining_payment` | 剩余待支付金额 | `max(summary_dynamic_cost - summary_paid_amount, 0)` | No |
 | `summary_weekly_report` | 成本周报 | Report link/action | No |
-| `summary_source_project_tokens` | 本行所包含的 lark ramp 识别项目 | `project_mapping` + source tokens | Yes mapping editor |
+| `summary_source_project_tokens` | 本行所包含的 lark ramp 识别项目 | Authoritative flow recognition + source transaction tokens; mapping metadata is loaded separately | Yes mapping editor |
 
 ## Formula Defaults
 
@@ -243,6 +243,10 @@ The `summary_source_project_tokens` cell opens a mapping editor with:
 - already mapped target project, if any
 - add/remove checkbox
 - affected flow detail preview
+
+The project rollup persists these tokens per authoritative project ID. The
+desktop consumes that field directly; `filter_names` and `raw_tokens` remain
+legacy presentation fallbacks, not cloud authority.
 
 Saving submits a revision/OCC-protected API mutation, writes the PostgreSQL
 `project_mapping` and audit/change event, queues the authoritative compute job,

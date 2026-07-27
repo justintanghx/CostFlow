@@ -50,6 +50,7 @@ COMPOSITE_WIDGET_VIEW_KEYS = frozenset({"payment", "project_budget", "metrics", 
 CLOUD_JOB_STATUSES = frozenset(
     {"queued", "leased", "running", "failed", "succeeded", "dead", "cancelled"}
 )
+_SSE_HEARTBEAT_SAFE_READ_TIMEOUT_SECONDS = 20.0
 
 
 class CloudRuntimeError(RuntimeError):
@@ -603,7 +604,7 @@ class HttpxCloudRuntimeAdapter:
         client=None,
         verify: bool | Any = True,
         timeout_seconds: float = 30.0,
-        sse_read_timeout_seconds: float = 2.0,
+        sse_read_timeout_seconds: float = _SSE_HEARTBEAT_SAFE_READ_TIMEOUT_SECONDS,
     ) -> None:
         self._base_url = str(base_url or "").rstrip("/")
         self._token_provider = token_provider
@@ -611,7 +612,12 @@ class HttpxCloudRuntimeAdapter:
         self._session_registrar = session_registrar
         self._session_ready_provider = session_ready_provider or session_registrar
         self._session_boundary_callback = session_boundary_callback
-        self._sse_read_timeout_seconds = max(0.1, float(sse_read_timeout_seconds))
+        # The Business API sends an idle-stream heartbeat every 15 seconds.
+        # Never let a configured read timeout expire before that heartbeat.
+        self._sse_read_timeout_seconds = max(
+            _SSE_HEARTBEAT_SAFE_READ_TIMEOUT_SECONDS,
+            float(sse_read_timeout_seconds),
+        )
         self._sse_session_retry_pending = False
         if client is None:
             import httpx

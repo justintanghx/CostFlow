@@ -432,6 +432,7 @@ class ProjectMappingMixin:
         target_key = str(
             row.raw_cells.get("project_key")
             or row.raw_cells.get("project_id")
+            or row.raw_cells.get("summary_project_id")
             or ""
         )
         if not target_key:
@@ -445,10 +446,17 @@ class ProjectMappingMixin:
         tokens: list[str] = []
         seen: set[str] = set()
         for item in all_rows:
-            if not str(item.row_id or "").startswith("summary-"):
+            item_project_id = str(
+                item.raw_cells.get("project_key")
+                or item.raw_cells.get("project_id")
+                or item.raw_cells.get("summary_project_id")
+                or ""
+            ).strip()
+            if not item_project_id:
                 continue
             for token in list(
-                item.raw_cells.get("filter_names")
+                item.raw_cells.get("summary_source_project_tokens")
+                or item.raw_cells.get("filter_names")
                 or item.raw_cells.get("raw_tokens")
                 or []
             ):
@@ -640,6 +648,7 @@ class ProjectMappingMixin:
         target_key = str(
             row.raw_cells.get("project_key")
             or row.raw_cells.get("project_id")
+            or row.raw_cells.get("summary_project_id")
             or ""
         )
         if not target_key:
@@ -658,20 +667,22 @@ class ProjectMappingMixin:
         token_to_bucket: dict = {}
         own_tokens: list = []
         for grid_row in all_rows:
-            if not str(grid_row.row_id or "").startswith("summary-"):
-                continue
             bucket_key = str(
                 grid_row.raw_cells.get("project_key")
                 or grid_row.raw_cells.get("project_id")
+                or grid_row.raw_cells.get("summary_project_id")
                 or ""
-            )
+            ).strip()
+            if not bucket_key:
+                continue
             bucket_label = str(
                 grid_row.cells.get("summary_project_name")
                 or grid_row.raw_cells.get("project_name")
                 or bucket_key
             )
             tokens = list(
-                grid_row.raw_cells.get("filter_names")
+                grid_row.raw_cells.get("summary_source_project_tokens")
+                or grid_row.raw_cells.get("filter_names")
                 or grid_row.raw_cells.get("raw_tokens")
                 or []
             )
