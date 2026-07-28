@@ -584,6 +584,78 @@ def test_manual_rows_replace_the_entire_automatic_record_tree() -> None:
     assert any("coalesce(selected.is_deleted,0)=0" in sql for sql in manual_sql)
 
 
+def test_reused_manual_trees_route_recognition_overlay_through_parallel_batches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = _source_row()
+    record_id = record_id_for_key(source["record_key"])
+    manual_rows = [
+        {
+            "row_id": "manual-leaf",
+            "record_id": record_id,
+            "record_key": source["record_key"],
+            "parent_row_id": None,
+            "level": 3,
+            "sort_order": 0,
+            "project_name": "Project Two",
+            "cost_code": "01-00-0020",
+            "split_amount": 100,
+            "recognized_project_id": "P2",
+            "recognized_project_state": "confirmed",
+            "recognized_project_name": "Project Two",
+            "recognized_cost_code": "01-00-0020",
+            "recognized_cost_code_state": "user",
+            "recognized_cost_code_desc": "Framing Material",
+            "is_user_modified": 1,
+        }
+    ]
+    cursor = _Cursor(
+        sources=[source],
+        projects=_project_rows(),
+        cost_codes=_cost_code_rows(),
+        manual_rows=manual_rows,
+    )
+    calls: list[tuple[int, bool]] = []
+
+    async def project(sources, *, manual_rows_by_index=None, **kwargs):
+        calls.append((len(sources), manual_rows_by_index is not None))
+        projected = _project_automatic_chunk(
+            (
+                sources,
+                kwargs["project_rows"],
+                kwargs["cost_code_rows"],
+                kwargs["vendor_rows"],
+                kwargs["contract_rows"],
+                kwargs["project_identities"],
+                kwargs["output_revision"],
+                kwargs["sequential_engine"],
+                kwargs["sequential_vendor_resolver"],
+            )
+        )
+        return dict(projected), ()
+
+    monkeypatch.setattr(leaf_projection, "_automatic_projection_batches", project)
+
+    result = asyncio.run(
+        rebuild_flow_projection(
+            cursor,
+            {
+                "job_id": "job-manual-parallel-overlay",
+                "job_type": "rebuild_split_rows",
+                "source_key": "speed_lark",
+                "source_batch_id": "batch-7",
+            },
+        )
+    )
+
+    assert calls == [(0, False), (1, True)]
+    assert result.leaf_rows == 1
+    persisted = _inserted_rows(cursor, "business_flow_projection_leaf_rows")
+    assert persisted[0]["row_id"] == "manual-leaf"
+    assert persisted[0]["recognized_project_id"] == "P2"
+    assert persisted[0]["recognized_cost_code_state"] == "user"
+
+
 @pytest.mark.parametrize(
     ("source_key", "reuse_persisted"),
     [("speed_lark", True), ("payment_lark", True), ("ramp", False)],
@@ -1276,6 +1348,104 @@ def test_parallel_worker_returns_compact_copy_bytes_without_row_object_ipc() -> 
     assert {line.split("\t")[-1] for line in copied} == {"9"}
 
 
+def test_parallel_manual_worker_merges_persisted_rows_before_compact_copy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = _source_row()
+    automatic = _oracle_rows(source)
+    persisted = automatic[0]
+    manual_row = {
+        "row_id": persisted.row_id,
+        "record_id": record_id_for_key(source["record_key"]),
+        "record_key": source["record_key"],
+        "parent_row_id": persisted.parent_row_id,
+        "level": persisted.level,
+        "sort_order": persisted.sort_order,
+        "project_name": "Manual Project",
+        "cost_code": persisted.cost_code,
+        "split_amount": persisted.split_amount,
+        "recognized_project_id": "manual-project",
+        "recognized_project_state": "user",
+        "recognized_project_name": "Manual Project",
+        "recognized_cost_code": persisted.cost_code,
+        "recognized_cost_code_state": "user",
+        "recognized_cost_code_desc": "Manual Cost Code",
+        "split_basis": persisted.split_basis,
+        "warning_flags": persisted.warning_flags,
+        "is_user_modified": 1,
+    }
+
+    monkeypatch.setattr(leaf_projection, "_WORKER_ENGINE", None)
+    monkeypatch.setattr(leaf_projection, "_WORKER_VENDOR_RESOLVER", None)
+    monkeypatch.setattr(leaf_projection, "_WORKER_PROJECT_IDENTITIES", {})
+    leaf_projection._initialize_projection_worker(
+        _project_rows(),
+        _cost_code_rows(),
+        [],
+        [],
+        {},
+    )
+
+    batch = leaf_projection._project_initialized_manual_copy_chunk(
+        ([(0, source)], 9, {0: [manual_row]})
+    )
+
+    copied = b"".join(batch.chunks).decode("utf-8").splitlines()
+    assert batch.row_count == len(copied)
+    assert persisted.row_id in {line.split("\t")[4] for line in copied}
+    manual_line = next(line for line in copied if line.split("\t")[4] == persisted.row_id)
+    assert manual_line.split("\t")[11] == "manual-project"
+    assert manual_line.split("\t")[15] == "user"
+
+
+def test_parallel_manual_worker_skips_automatic_rows_that_cannot_merge(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = _source_row()
+    record_id = record_id_for_key(source["record_key"])
+    manual_row = {
+        "row_id": "legacy-record-id-L1",
+        "record_id": record_id,
+        "record_key": source["record_key"],
+        "parent_row_id": None,
+        "level": 0,
+        "sort_order": 0,
+        "project_name": "Persisted Project",
+        "cost_code": "01-00-0020",
+        "split_amount": 100,
+        "recognized_project_id": "persisted-project",
+        "recognized_project_state": "confirmed",
+        "recognized_project_name": "Persisted Project",
+        "recognized_cost_code": "01-00-0020",
+        "recognized_cost_code_state": "user",
+        "recognized_cost_code_desc": "Persisted Cost Code",
+        "split_basis": "",
+        "warning_flags": (),
+        "is_user_modified": 1,
+    }
+
+    class RejectAutomaticEngine:
+        def auto_split(self, _record):
+            pytest.fail("non-mergeable persisted tree ran automatic recognition")
+
+    monkeypatch.setattr(leaf_projection, "_WORKER_ENGINE", RejectAutomaticEngine())
+    monkeypatch.setattr(
+        leaf_projection,
+        "_WORKER_VENDOR_RESOLVER",
+        leaf_projection.VendorResolver([]),
+    )
+    monkeypatch.setattr(leaf_projection, "_WORKER_PROJECT_IDENTITIES", {})
+
+    batch = leaf_projection._project_initialized_manual_copy_chunk(
+        ([(0, source)], 9, {0: [manual_row]})
+    )
+
+    copied = b"".join(batch.chunks).decode("utf-8").splitlines()
+    assert batch.row_count == 1
+    assert copied[0].split("\t")[4] == "legacy-record-id-L1"
+    assert copied[0].split("\t")[11] == "persisted-project"
+
+
 def test_preformatted_worker_batches_share_the_one_transactional_copy() -> None:
     cursor = _CopyCursor(
         sources=[_source_row()],
@@ -1316,18 +1486,16 @@ def test_parallel_chunk_rebuild_preserves_source_and_leaf_order(
     ]
     baseline_bytes = b"".join(chunk for batch in baseline for chunk in batch.chunks)
     real_get_running_loop = asyncio.get_running_loop
-    submitted: list[
-        tuple[tuple[int, ...], asyncio.Future[ProjectionCopyBatch], ProjectionCopyBatch]
-    ] = []
-    pool = object()
+    submitted: list[tuple[Any, tuple[int, ...], asyncio.Future[Any], Any]] = []
+    pools = (object(), object())
     discarded: list[Any] = []
 
     class FakeLoop:
         @staticmethod
-        def run_in_executor(_pool: Any, _worker: Any, payload: Any):
+        def run_in_executor(pool: Any, _worker: Any, payload: Any):
             indices = tuple(index for index, _source in payload[0])
             future = real_get_running_loop().create_future()
-            submitted.append((indices, future, _worker(payload)))
+            submitted.append((pool, indices, future, _worker(payload)))
             return future
 
     async def invoke() -> tuple[dict[int, list[Any]], tuple[ProjectionCopyBatch, ...]]:
@@ -1339,30 +1507,54 @@ def test_parallel_chunk_rebuild_preserves_source_and_leaf_order(
             contract_rows=[],
             project_identities={},
             output_revision=9,
-            sequential_engine=SplitEngine(ProjectIndex([]), CostCodeIndex([])),
-            sequential_vendor_resolver=leaf_projection.VendorResolver([]),
+            sequential_engine=None,
+            sequential_vendor_resolver=None,
         )
 
     async def complete_in_reverse():
         task = asyncio.create_task(invoke())
         await asyncio.sleep(0)
-        for _indices, future, result in reversed(submitted):
+        for _pool, _indices, future, result in reversed(submitted):
             future.set_result(result)
         return await task
 
     monkeypatch.setattr(leaf_projection, "_projection_worker_count", lambda _count: worker_count)
-    monkeypatch.setattr(leaf_projection, "_get_projection_pool", lambda _count: pool)
+    engine, vendor_resolver = leaf_projection._projection_engine_from_rows(
+        project_rows=project_rows,
+        cost_code_rows=cost_code_rows,
+        vendor_rows=[],
+        contract_rows=[],
+    )
+    monkeypatch.setattr(leaf_projection, "_WORKER_ENGINE", engine)
+    monkeypatch.setattr(leaf_projection, "_WORKER_VENDOR_RESOLVER", vendor_resolver)
+    monkeypatch.setattr(leaf_projection, "_WORKER_PROJECT_IDENTITIES", {})
+    monkeypatch.setattr(
+        leaf_projection,
+        "_projection_engine_from_rows",
+        lambda **_kwargs: pytest.fail("parallel parent rebuilt sequential authority"),
+    )
+    monkeypatch.setattr(
+        leaf_projection,
+        "_get_projection_pools",
+        lambda _count, **_kwargs: pools,
+    )
     monkeypatch.setattr(leaf_projection.asyncio, "get_running_loop", lambda: FakeLoop())
     monkeypatch.setattr(
         leaf_projection,
-        "_discard_projection_pool",
-        lambda discarded_pool: discarded.append(discarded_pool),
+        "_discard_projection_pools",
+        lambda discarded_pools: discarded.append(discarded_pools),
     )
 
     projected, batches = asyncio.run(complete_in_reverse())
 
     assert projected == {}
-    assert [indices for indices, _future, _result in submitted] == [
+    assert [(pool, indices) for pool, indices, _future, _result in submitted] == [
+        (pools[0], (0, 2)),
+        (pools[1], (1, 3)),
+        (pools[0], (4, 6)),
+        (pools[1], (5, 7)),
+    ]
+    assert [indices for _pool, indices, _future, _result in submitted] == [
         (0, 2),
         (1, 3),
         (4, 6),
@@ -1375,10 +1567,10 @@ def test_parallel_chunk_rebuild_preserves_source_and_leaf_order(
 
     submitted.clear()
 
-    async def fail_one_shard() -> list[asyncio.Future[ProjectionCopyBatch]]:
+    async def fail_one_shard() -> list[asyncio.Future[Any]]:
         task = asyncio.create_task(invoke())
         await asyncio.sleep(0)
-        futures = [future for _indices, future, _result in submitted]
+        futures = [future for _pool, _indices, future, _result in submitted]
         futures[0].set_exception(RuntimeError("projection shard failed"))
         with pytest.raises(RuntimeError, match="projection shard failed"):
             await task
@@ -1387,7 +1579,69 @@ def test_parallel_chunk_rebuild_preserves_source_and_leaf_order(
     failed_futures = asyncio.run(fail_one_shard())
 
     assert all(future.cancelled() for future in failed_futures[1:])
-    assert discarded == [pool]
+    assert discarded == [pools]
+
+
+def test_inline_projection_lazily_builds_sequential_authority(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real_builder = leaf_projection._projection_engine_from_rows
+    builds: list[dict[str, Any]] = []
+
+    def build_authority(**kwargs: Any):
+        builds.append(kwargs)
+        return real_builder(**kwargs)
+
+    monkeypatch.setattr(leaf_projection, "_projection_worker_count", lambda _count: 1)
+    monkeypatch.setattr(
+        leaf_projection,
+        "_projection_engine_from_rows",
+        build_authority,
+    )
+
+    async def invoke() -> tuple[dict[int, list[Any]], tuple[ProjectionCopyBatch, ...]]:
+        return await leaf_projection._automatic_projection_batches(
+            [(0, _source_row())],
+            project_rows=_project_rows(),
+            cost_code_rows=_cost_code_rows(),
+            vendor_rows=[],
+            contract_rows=[],
+            project_identities={},
+            output_revision=9,
+            sequential_engine=None,
+            sequential_vendor_resolver=None,
+        )
+
+    projected, batches = asyncio.run(invoke())
+
+    assert len(builds) == 1
+    assert projected[0]
+    assert batches == ()
+
+
+def test_empty_projection_batch_skips_sequential_authority(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        leaf_projection,
+        "_projection_engine_from_rows",
+        lambda **_kwargs: pytest.fail("empty projection rebuilt sequential authority"),
+    )
+
+    async def invoke() -> tuple[dict[int, list[Any]], tuple[ProjectionCopyBatch, ...]]:
+        return await leaf_projection._automatic_projection_batches(
+            [],
+            project_rows=_project_rows(),
+            cost_code_rows=_cost_code_rows(),
+            vendor_rows=[],
+            contract_rows=[],
+            project_identities={},
+            output_revision=9,
+            sequential_engine=None,
+            sequential_vendor_resolver=None,
+        )
+
+    assert asyncio.run(invoke()) == ({}, ())
 
 
 def test_projection_workers_are_bounded_and_small_scopes_stay_inline(
@@ -1400,22 +1654,61 @@ def test_projection_workers_are_bounded_and_small_scopes_stay_inline(
     assert _projection_worker_count(2_000) == 4
 
 
-def test_projection_pool_is_reused_but_replaced_when_worker_limit_changes(
+def test_projection_authority_key_is_stable_but_changes_with_authority_content() -> None:
+    authority = {
+        "project_rows": [{"project_id": "project-1", "name": "Alpha"}],
+        "cost_code_rows": [{"code": "100", "description": "Labor"}],
+        "vendor_rows": [{"vendor_id": "vendor-1", "name": "Acme"}],
+        "contract_rows": [{"contract_id": "contract-1", "vendor_id": "vendor-1"}],
+        "project_identities": {
+            "project-1": {"name": "Alpha", "project_number": "P-001"}
+        },
+    }
+    reordered = {
+        "project_rows": [{"name": "Alpha", "project_id": "project-1"}],
+        "cost_code_rows": [{"description": "Labor", "code": "100"}],
+        "vendor_rows": [{"name": "Acme", "vendor_id": "vendor-1"}],
+        "contract_rows": [{"vendor_id": "vendor-1", "contract_id": "contract-1"}],
+        "project_identities": {
+            "project-1": {"project_number": "P-001", "name": "Alpha"}
+        },
+    }
+    changed = {
+        **authority,
+        "vendor_rows": [{"vendor_id": "vendor-1", "name": "Changed"}],
+    }
+
+    first_key = leaf_projection._projection_authority_key(**authority)
+    assert leaf_projection._projection_authority_key(**reordered) == first_key
+    assert leaf_projection._projection_authority_key(**changed) != first_key
+
+
+def test_projection_lane_pools_are_reused_but_replaced_with_worker_or_authority_changes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     created: list[Any] = []
 
     class FakePool:
-        def __init__(self, *, max_workers: int, mp_context: Any) -> None:
+        def __init__(
+            self,
+            *,
+            max_workers: int,
+            mp_context: Any,
+            initializer: Any,
+            initargs: tuple[Any, ...],
+        ) -> None:
             self.max_workers = max_workers
             self.mp_context = mp_context
+            self.initializer = initializer
+            self.initargs = initargs
             self.shutdown_calls: list[tuple[bool, bool]] = []
             created.append(self)
 
         def shutdown(self, *, wait: bool, cancel_futures: bool) -> None:
             self.shutdown_calls.append((wait, cancel_futures))
 
-    monkeypatch.setattr(leaf_projection, "_PROJECTION_POOL", None)
+    monkeypatch.setattr(leaf_projection, "_PROJECTION_POOLS", ())
+    monkeypatch.setattr(leaf_projection, "_PROJECTION_POOL_AUTHORITY_KEY", "")
     monkeypatch.setattr(leaf_projection, "_PROJECTION_POOL_WORKERS", 0)
     monkeypatch.setattr(leaf_projection, "ProcessPoolExecutor", FakePool)
     monkeypatch.setattr(
@@ -1424,15 +1717,84 @@ def test_projection_pool_is_reused_but_replaced_when_worker_limit_changes(
         lambda method: f"context:{method}",
     )
 
-    first = leaf_projection._get_projection_pool(4)
-    assert leaf_projection._get_projection_pool(4) is first
-    second = leaf_projection._get_projection_pool(2)
+    first = leaf_projection._get_projection_pools(
+        4,
+        authority_key="authority-a",
+        initializer_payload=("authority-a",),
+    )
+    assert (
+        leaf_projection._get_projection_pools(
+            4,
+            authority_key="authority-a",
+            initializer_payload=("authority-a",),
+        )
+        is first
+    )
+    second = leaf_projection._get_projection_pools(
+        4,
+        authority_key="authority-b",
+        initializer_payload=("authority-b",),
+    )
+    third = leaf_projection._get_projection_pools(
+        2,
+        authority_key="authority-b",
+        initializer_payload=("authority-b",),
+    )
 
     assert second is not first
-    assert len(created) == 2
-    assert first.shutdown_calls == [(False, True)]
-    leaf_projection._discard_projection_pool(second)
-    assert second.shutdown_calls == [(False, True)]
+    assert third is not second
+    assert len(first) == 4
+    assert len(second) == 4
+    assert len(third) == 2
+    assert len(created) == 10
+    assert all(pool.max_workers == 1 for pool in created)
+    assert all(pool.shutdown_calls == [(False, True)] for pool in first)
+    assert all(pool.shutdown_calls == [(False, True)] for pool in second)
+    leaf_projection._discard_projection_pools(third)
+    assert all(pool.shutdown_calls == [(False, True)] for pool in third)
+
+
+def test_projection_pool_replacement_keeps_old_cache_when_lane_creation_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    created: list[Any] = []
+    attempts = 0
+
+    class FakePool:
+        def __init__(self, **_kwargs: Any) -> None:
+            nonlocal attempts
+            attempts += 1
+            if attempts == 4:
+                raise RuntimeError("lane creation failed")
+            self.shutdown_calls: list[tuple[bool, bool]] = []
+            created.append(self)
+
+        def shutdown(self, *, wait: bool, cancel_futures: bool) -> None:
+            self.shutdown_calls.append((wait, cancel_futures))
+
+    old_pools = (FakePool(), FakePool())
+    monkeypatch.setattr(leaf_projection, "_PROJECTION_POOLS", old_pools)
+    monkeypatch.setattr(leaf_projection, "_PROJECTION_POOL_AUTHORITY_KEY", "old")
+    monkeypatch.setattr(leaf_projection, "_PROJECTION_POOL_WORKERS", 2)
+    monkeypatch.setattr(leaf_projection, "ProcessPoolExecutor", FakePool)
+    monkeypatch.setattr(
+        leaf_projection.multiprocessing,
+        "get_context",
+        lambda method: f"context:{method}",
+    )
+
+    with pytest.raises(RuntimeError, match="lane creation failed"):
+        leaf_projection._get_projection_pools(
+            2,
+            authority_key="new",
+            initializer_payload=("new",),
+        )
+
+    assert leaf_projection._PROJECTION_POOLS is old_pools
+    assert leaf_projection._PROJECTION_POOL_WORKERS == 2
+    assert leaf_projection._PROJECTION_POOL_AUTHORITY_KEY == "old"
+    assert all(pool.shutdown_calls == [] for pool in old_pools)
+    assert created[-1].shutdown_calls == [(False, True)]
 
 
 def test_flow_completion_rejects_a_half_output_leaf_manifest() -> None:

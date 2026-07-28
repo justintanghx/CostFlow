@@ -1151,6 +1151,20 @@ def test_postgres_contract_ledger_empty_scope_reads_all_non_hidden_contracts() -
     assert all(params[0] == "local" for _query, params in observed)
 
 
+def _worker_resolution_coverage(**overrides: int) -> dict[str, int]:
+    counts = {
+        "active_identity_count": 3,
+        "current_resolution_count": 3,
+        "missing_resolution_count": 0,
+        "duplicate_resolution_count": 0,
+        "stale_batch_count": 0,
+        "stale_revision_count": 0,
+        "missing_match_key_count": 0,
+    }
+    counts.update(overrides)
+    return counts
+
+
 def test_postgres_worker_roster_reads_recognized_name_from_raw_json() -> None:
     from business_api.postgres_read_models import PostgresReadModelProvider
 
@@ -1163,8 +1177,12 @@ def test_postgres_worker_roster_reads_recognized_name_from_raw_json() -> None:
                     "worker_generated_at": "2026-07-14T00:00:00+00:00",
                     "flow_revision": 7,
                     "flow_generated_at": "2026-07-14T00:01:00+00:00",
+                    "vendor_resolution_revision": 5,
+                    "vendor_resolution_batch_row_count": 3,
                 }
             ]
+        if "as active_identity_count" in lowered:
+            return [_worker_resolution_coverage()]
         if "from cloud_worker_master" in lowered:
             row = {
                 "row_key": "worker-1",
@@ -1175,11 +1193,18 @@ def test_postgres_worker_roster_reads_recognized_name_from_raw_json() -> None:
             if "nullif(raw_json,'')" in lowered and "::jsonb" in lowered:
                 row["recognized_name"] = "W. A."
             return [row]
+        if "as match_name" in lowered:
+            return [{"match_name": "w. a."}]
         if "from business_flow_projection_leaf_rows" in lowered:
             assert "leaf.output_revision=%s" not in lowered
-            assert _params == ("local",)
+            assert _params == (
+                "local",
+                ["w. a."],
+                "local",
+            )
             assert "cell.column='include_in_dynamic'" in lowered
             assert "not in ('rejected','recalled')" in lowered
+            assert "effective_match_key=any" in lowered
             return [{"payee_name": "W. A.", "applied_amount": 125}]
         raise AssertionError(lowered)
 
@@ -1187,7 +1212,11 @@ def test_postgres_worker_roster_reads_recognized_name_from_raw_json() -> None:
 
     assert payload["rows"][0]["recognized_name"] == "W. A."
     assert payload["rows"][0]["wk_applied_amount"] == 125.0
-    assert payload["component_revisions"] == {"worker": 4, "flow": 7}
+    assert payload["component_revisions"] == {
+        "worker": 4,
+        "flow": 7,
+        "vendor_resolution": 5,
+    }
 
 
 def test_postgres_worker_roster_filters_residual_blank_trade_duplicates() -> None:
@@ -1205,8 +1234,12 @@ def test_postgres_worker_roster_filters_residual_blank_trade_duplicates() -> Non
                     "worker_generated_at": "2026-07-14T00:00:00+00:00",
                     "flow_revision": 7,
                     "flow_generated_at": "2026-07-14T00:01:00+00:00",
+                    "vendor_resolution_revision": 5,
+                    "vendor_resolution_batch_row_count": 3,
                 }
             ]
+        if "as active_identity_count" in lowered:
+            return [_worker_resolution_coverage()]
         if "from cloud_worker_master" in lowered:
             worker_query = lowered
             return [
@@ -1218,6 +1251,8 @@ def test_postgres_worker_roster_filters_residual_blank_trade_duplicates() -> Non
                     "revision": 4,
                 }
             ]
+        if "as match_name" in lowered:
+            return [{"match_name": "worker a"}]
         if "from business_flow_projection_leaf_rows" in lowered:
             return []
         raise AssertionError(lowered)
@@ -1246,8 +1281,12 @@ def test_postgres_worker_roster_applied_amount_matches_exact_p1_grouping() -> No
                     "worker_generated_at": "2026-07-14T00:00:00+00:00",
                     "flow_revision": 7,
                     "flow_generated_at": "2026-07-14T00:01:00+00:00",
+                    "vendor_resolution_revision": 5,
+                    "vendor_resolution_batch_row_count": 3,
                 }
             ]
+        if "as active_identity_count" in lowered:
+            return [_worker_resolution_coverage()]
         if "from cloud_worker_master" in lowered:
             return [
                 {
@@ -1282,6 +1321,11 @@ def test_postgres_worker_roster_applied_amount_matches_exact_p1_grouping() -> No
                     "labor_trade": "Plumbing",
                     "revision": 4,
                 },
+            ]
+        if "as match_name" in lowered:
+            return [
+                {"match_name": "shared supplier"},
+                {"match_name": "other supplier"},
             ]
         if "from business_flow_projection_leaf_rows" in lowered:
             return [
@@ -1323,6 +1367,215 @@ def test_postgres_worker_roster_applied_amount_matches_exact_p1_grouping() -> No
     assert footer_total == 175.0
 
 
+def test_postgres_worker_roster_aggregates_only_names_on_the_current_page() -> None:
+    from business_api.postgres_read_models import PostgresReadModelProvider
+
+    applied_params: tuple = ()
+
+    def runner(query: str, params: tuple) -> list[dict]:
+        nonlocal applied_params
+        lowered = " ".join(query.casefold().split())
+        if "as worker_revision" in lowered:
+            return [
+                {
+                    "worker_revision": 4,
+                    "worker_generated_at": "2026-07-14T00:00:00+00:00",
+                    "flow_revision": 7,
+                    "flow_generated_at": "2026-07-14T00:01:00+00:00",
+                    "vendor_resolution_revision": 5,
+                    "vendor_resolution_batch_row_count": 3,
+                }
+            ]
+        if "as active_identity_count" in lowered:
+            return [_worker_resolution_coverage()]
+        if "from cloud_worker_master" in lowered:
+            return [
+                {
+                    "row_key": "worker-a",
+                    "id": "worker-a",
+                    "worker_name": "Worker A",
+                    "recognized_name": "Vendor A",
+                    "revision": 4,
+                },
+                {
+                    "row_key": "worker-b",
+                    "id": "worker-b",
+                    "worker_name": "Worker B",
+                    "recognized_name": "",
+                    "revision": 4,
+                },
+                {
+                    "row_key": "worker-c",
+                    "id": "worker-c",
+                    "worker_name": "Worker C",
+                    "recognized_name": "Vendor C",
+                    "revision": 4,
+                },
+            ]
+        if "as match_name" in lowered:
+            return [
+                {"match_name": "vendor a"},
+                {"match_name": "worker b"},
+                {"match_name": "vendor c"},
+            ]
+        if "from business_flow_projection_leaf_rows" in lowered:
+            applied_params = params
+            assert "effective_match_key=any" in lowered
+            return []
+        raise AssertionError(lowered)
+
+    payload = PostgresReadModelProvider(
+        "postgresql://example",
+        query_runner=runner,
+    ).worker_roster(limit=2)
+
+    assert payload["has_more"] is True
+    assert [row["id"] for row in payload["rows"]] == ["worker-a", "worker-b"]
+    assert applied_params == (
+        "local",
+        ["vendor a", "worker b"],
+        "local",
+    )
+
+
+def test_postgres_worker_roster_does_not_prefilter_python_casefold_equivalents() -> None:
+    from business_api.postgres_read_models import PostgresReadModelProvider
+
+    applied_params: tuple = ()
+
+    def runner(query: str, params: tuple) -> list[dict]:
+        nonlocal applied_params
+        lowered = " ".join(query.casefold().split())
+        if "as worker_revision" in lowered:
+            return [
+                {
+                    "worker_revision": 4,
+                    "worker_generated_at": "2026-07-14T00:00:00+00:00",
+                    "flow_revision": 7,
+                    "flow_generated_at": "2026-07-14T00:01:00+00:00",
+                    "vendor_resolution_revision": 5,
+                    "vendor_resolution_batch_row_count": 3,
+                }
+            ]
+        if "as active_identity_count" in lowered:
+            return [_worker_resolution_coverage()]
+        if "from cloud_worker_master" in lowered:
+            return [
+                {
+                    "row_key": "worker-ss",
+                    "id": "worker-ss",
+                    "worker_name": "SS",
+                    "recognized_name": "",
+                    "revision": 4,
+                }
+            ]
+        if "from business_vendor_resolution_rows" in lowered and "as match_name" in lowered:
+            return [{"match_name": "ß"}]
+        if "from source_transactions source" in lowered and "as match_name" in lowered:
+            return []
+        if "from business_flow_projection_leaf_rows" in lowered:
+            applied_params = params
+            return [{"payee_name": "ß", "applied_amount": 125}]
+        raise AssertionError(lowered)
+
+    payload = PostgresReadModelProvider(
+        "postgresql://example",
+        query_runner=runner,
+    ).worker_roster()
+
+    assert payload["rows"][0]["wk_applied_amount"] == 125.0
+    assert applied_params == (
+        "local",
+        ["ss"],
+        "local",
+    )
+
+
+@pytest.mark.parametrize(
+    ("coverage", "diagnostic"),
+    [
+        (
+            _worker_resolution_coverage(
+                current_resolution_count=2,
+                missing_resolution_count=1,
+            ),
+            "missing=1",
+        ),
+        (
+            _worker_resolution_coverage(
+                current_resolution_count=2,
+                stale_batch_count=1,
+            ),
+            "stale_batch=1",
+        ),
+        (
+            _worker_resolution_coverage(
+                current_resolution_count=2,
+                stale_revision_count=1,
+            ),
+            "stale_revision=1",
+        ),
+        (
+            _worker_resolution_coverage(
+                current_resolution_count=2,
+                duplicate_resolution_count=1,
+            ),
+            "duplicate=1",
+        ),
+        (
+            _worker_resolution_coverage(
+                current_resolution_count=2,
+                missing_match_key_count=1,
+            ),
+            "missing_key=1",
+        ),
+    ],
+)
+def test_postgres_worker_roster_fails_closed_for_incomplete_resolution_coverage(
+    coverage: dict[str, int],
+    diagnostic: str,
+) -> None:
+    from business_api.postgres_read_models import (
+        PostgresReadModelProvider,
+        ReadModelUnavailable,
+    )
+
+    observed_queries: list[str] = []
+
+    def runner(query: str, _params: tuple) -> list[dict]:
+        lowered = " ".join(query.casefold().split())
+        observed_queries.append(lowered)
+        if "as worker_revision" in lowered:
+            return [
+                {
+                    "worker_revision": 4,
+                    "worker_generated_at": "2026-07-14T00:00:00+00:00",
+                    "flow_revision": 7,
+                    "flow_generated_at": "2026-07-14T00:01:00+00:00",
+                    "vendor_resolution_revision": 5,
+                    "vendor_resolution_batch_row_count": 3,
+                }
+            ]
+        if "as active_identity_count" in lowered:
+            return [coverage]
+        raise AssertionError(lowered)
+
+    with pytest.raises(ReadModelUnavailable, match=diagnostic):
+        PostgresReadModelProvider(
+            "postgresql://example",
+            query_runner=runner,
+        ).worker_roster()
+
+    assert len(observed_queries) == 2
+    coverage_query = observed_queries[1]
+    assert "source.source_batch_id" in coverage_query
+    assert "distinct on (leaf.org_id,leaf.source_key,leaf.record_key)" in coverage_query
+    assert "leaf.output_revision desc" in coverage_query
+    assert "pg_get_constraintdef(constraint_row.oid,true)" in coverage_query
+    assert "primary key (org_id, source_key, record_key)" in coverage_query
+    assert "effective_match_key is null" in coverage_query
+
+
 def test_postgres_worker_roster_matches_text_raw_json_schema() -> None:
     from business_api.postgres_read_models import PostgresReadModelProvider
 
@@ -1338,8 +1591,12 @@ def test_postgres_worker_roster_matches_text_raw_json_schema() -> None:
                     "worker_generated_at": "",
                     "flow_revision": 7,
                     "flow_generated_at": "2026-07-14T00:01:00+00:00",
+                    "vendor_resolution_revision": 5,
+                    "vendor_resolution_batch_row_count": 3,
                 }
             ]
+        if "as active_identity_count" in lowered:
+            return [_worker_resolution_coverage()]
         if "from cloud_worker_master" in lowered:
             return []
         if "from business_flow_projection_leaf_rows" in lowered:

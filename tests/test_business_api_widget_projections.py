@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import date
 from typing import Any
 
 import pytest
@@ -9,7 +10,11 @@ from business_api.app import _runtime_org_project_budget_payload
 from business_api.models import MutationDryRunRequest, UserContext
 from business_api.postgres_mutations import apply_typed_mutation
 from business_api.runtime_snapshots import merge_runtime_pages, normalize_runtime_snapshot
-from business_api.widget_projections import metrics_widget_payload, payment_widget_payload
+from business_api.widget_projections import (
+    _dynamic_events,
+    metrics_widget_payload,
+    payment_widget_payload,
+)
 from costflow.services.cloud_runtime import CloudScope, SnapshotEnvelope, SnapshotManifest
 from costflow.services.cloud_view_authority import (
     COMPOSITE_WIDGET_FIELDS,
@@ -141,6 +146,70 @@ def test_payment_and_metrics_widgets_are_complete_cloud_payloads() -> None:
     assert contract["cells"]["mc_per_benchmark"] == 12.5
     assert contract["field_mutations"]["mc_remark"]["entity_type"] == "contract_ledger"
     assert contract["field_mutations"]["mc_remark"]["expected_revision"] == 6
+
+
+def test_dynamic_events_keep_each_leaf_amount_in_its_own_requested_project() -> None:
+    calls: list[tuple[str, tuple[Any, ...]]] = []
+
+    def fetchall(query: str, params: tuple[Any, ...]) -> list[dict[str, Any]]:
+        calls.append((" ".join(query.casefold().split()), params))
+        if "from scoped_leaves leaf" in query.casefold():
+            return [
+                {
+                    "project_id": "p1",
+                    "cost_code": "01-100",
+                    "split_amount": 125,
+                    "request_no": "20260715",
+                    "flow_type": "Speed Lark",
+                    "status": "Approved",
+                    "dynamic_override": "",
+                },
+                {
+                    "project_id": "p2",
+                    "cost_code": "01-100",
+                    "split_amount": 875,
+                    "request_no": "20260715",
+                    "flow_type": "Speed Lark",
+                    "status": "Approved",
+                    "dynamic_override": "",
+                },
+                {
+                    "project_id": "p1",
+                    "cost_code": "01-200",
+                    "split_amount": 25,
+                    "request_no": "20260716",
+                    "flow_type": "Speed Lark",
+                    "status": "Rejected",
+                    "dynamic_override": " YES ",
+                },
+                {
+                    "project_id": "p1",
+                    "cost_code": "01-300",
+                    "split_amount": 99,
+                    "request_no": "20260717",
+                    "flow_type": "Speed Lark",
+                    "status": "Approved",
+                    "dynamic_override": "No",
+                },
+            ]
+        return []
+
+    assert _dynamic_events(fetchall, org_id="local", project_ids=("p1",)) == [
+        ("p1", "01-100", date(2026, 7, 15), 125.0),
+        ("p1", "01-200", date(2026, 7, 16), 25.0),
+    ]
+
+    query, params = calls[0]
+    assert "with scoped_leaves as materialized" in query
+    assert "scoped.recognized_project_id as project_id" in query
+    assert "scoped.recognized_project_id=any(%s::text[])" in query
+    assert "lower(btrim(coalesce(cell.value,''))) in" in query
+    assert "not in ('是','yes','true','1','否','no','false','0')" in query
+    assert "btrim(coalesce(selected.flow_type,'')) in" in query
+    assert "btrim(coalesce(selected.status,'')) in" in query
+    assert "offset 0" in query
+    assert "min(scoped.recognized_project_id)" not in query
+    assert params == ("local", ["p1"])
 
 
 def test_budget_and_report_widget_actions_are_in_normalized_contract() -> None:

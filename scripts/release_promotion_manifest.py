@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib
 import json
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -393,6 +395,77 @@ def _database_migration_identity() -> dict[str, str]:
     if not separator or not re.fullmatch(r"[0-9]{3}", version):
         raise ValueError(f"invalid Business API migration filename: {latest.name}")
     return {"version": version, "filename": latest.name}
+
+
+def _tracked_deploy_migration_expectations() -> dict[str, Any]:
+    scripts_path = str(ROOT / "scripts")
+    inserted = scripts_path not in sys.path
+    if inserted:
+        sys.path.insert(0, scripts_path)
+    try:
+        deploy = importlib.import_module("phase9_business_api_deploy")
+    finally:
+        if inserted:
+            sys.path.remove(scripts_path)
+
+    contracts = deploy._migration_contracts()
+    schema_tokens = set().union(
+        *(
+            deploy._MIGRATION_SCHEMA_TOKENS[contract["version"]]
+            for contract in contracts
+        )
+    )
+    ledger_stdout = "".join(
+        f"{contract['version']}|{contract['filename']}|"
+        f"{contract['ledger_sha256']}\n"
+        for contract in contracts
+    )
+    ledger_command = (
+        "docker exec supabase-db psql -X -At -v ON_ERROR_STOP=1 "
+        "-U postgres -d postgres -c "
+        + shlex.quote(deploy._migration_ledger_readback_sql())
+    )
+    schema_command = (
+        "docker exec supabase-db psql -X -At -v ON_ERROR_STOP=1 "
+        "-U postgres -d postgres -c "
+        + shlex.quote(deploy._migration_schema_readback_sql())
+    )
+    return {
+        "ordered_versions": [contract["version"] for contract in contracts],
+        "migrations": [
+            {
+                "version": contract["version"],
+                "filename": contract["filename"],
+                "migration_raw_sha256": contract["raw_sha256"],
+                "migration_ledger_sha256": contract["ledger_sha256"],
+                "schema_identity_sha256": deploy._canonical_sha256(
+                    sorted(
+                        deploy._MIGRATION_SCHEMA_TOKENS[contract["version"]]
+                    )
+                ),
+                "schema_identity_count": len(
+                    deploy._MIGRATION_SCHEMA_TOKENS[contract["version"]]
+                ),
+            }
+            for contract in contracts
+        ],
+        "ledger_readback_sha256": deploy._text_sha256(ledger_stdout),
+        "schema_identity_sha256": deploy._canonical_sha256(sorted(schema_tokens)),
+        "schema_identity_count": len(schema_tokens),
+        "generated_expression_sha256": deploy._canonical_sha256(
+            deploy._MIGRATION_043_GENERATED_EXPRESSIONS
+        ),
+        "index_definition_sha256": deploy._canonical_sha256(
+            deploy._MIGRATION_043_INDEX_DEFINITIONS
+        ),
+        "command_sha256": {
+            "migration:apply-042-043": deploy._text_sha256(
+                deploy._migration_apply_command(contracts)
+            ),
+            "migration:ledger-readback": deploy._text_sha256(ledger_command),
+            "migration:schema-readback": deploy._text_sha256(schema_command),
+        },
+    }
 
 
 def repository_version_identity(version: str) -> dict[str, Any]:
@@ -1674,52 +1747,104 @@ def _validated_deployed_source(
     deployment = deployment if isinstance(deployment, dict) else {}
     migration = deployment.get("migration")
     migration = migration if isinstance(migration, dict) else {}
-    expected_migration = _database_migration_identity()
-    migration_path = ROOT / "business_api" / "sql" / expected_migration["filename"]
-    raw_migration = migration_path.read_bytes()
-    canonical_migration = (
-        raw_migration.decode("utf-8")
-        .replace("\r\n", "\n")
-        .replace("\r", "\n")
-        .encode("utf-8")
+    expected_migration = _tracked_deploy_migration_expectations()
+    expected_migrations = expected_migration["migrations"]
+    observed_migrations = migration.get("migrations")
+    observed_migrations = (
+        observed_migrations if isinstance(observed_migrations, list) else []
     )
     if (
-        migration.get("version") != expected_migration["version"]
-        or migration.get("filename") != expected_migration["filename"]
-        or migration.get("migration_raw_sha256")
-        != hashlib.sha256(raw_migration).hexdigest()
-        or migration.get("migration_ledger_sha256")
-        != hashlib.sha256(canonical_migration).hexdigest()
-        or migration.get("schema_identity_count") != 17
+        migration.get("ordered_versions") != expected_migration["ordered_versions"]
+        or len(observed_migrations) != len(expected_migrations)
+        or any(
+            not isinstance(observed, dict)
+            or any(observed.get(key) != expected[key] for key in expected)
+            for observed, expected in zip(
+                observed_migrations,
+                expected_migrations,
+                strict=True,
+            )
+        )
+        or migration.get("ledger_readback_sha256")
+        != expected_migration["ledger_readback_sha256"]
+        or migration.get("schema_identity_count")
+        != expected_migration["schema_identity_count"]
+        or migration.get("schema_identity_sha256")
+        != expected_migration["schema_identity_sha256"]
+        or migration.get("generated_expression_sha256")
+        != expected_migration["generated_expression_sha256"]
+        or migration.get("index_definition_sha256")
+        != expected_migration["index_definition_sha256"]
         or migration.get("verified") is not True
-        or not re.fullmatch(
-            r"[0-9a-f]{64}",
-            str(migration.get("ledger_readback_sha256") or "").strip().lower(),
-        )
-        or not re.fullmatch(
-            r"[0-9a-f]{64}",
-            str(migration.get("schema_identity_sha256") or "").strip().lower(),
-        )
     ):
-        raise ValueError("production migration 042 ledger/schema readback is not GREEN")
+        raise ValueError("production migration 042+043 ledger/schema readback is not GREEN")
+    vendor_upgrade = deployment.get("vendor_match_key_upgrade")
+    vendor_upgrade = vendor_upgrade if isinstance(vendor_upgrade, dict) else {}
+    for stage in ("before_restart", "after_restart"):
+        upgrade = vendor_upgrade.get(stage)
+        upgrade = upgrade if isinstance(upgrade, dict) else {}
+        coverage = upgrade.get("resolution_coverage")
+        coverage = coverage if isinstance(coverage, dict) else {}
+        if (
+            upgrade.get("schema") != "costflow.vendor_match_key_upgrade.v1"
+            or upgrade.get("algorithm") != "python.str.casefold.v1"
+            or upgrade.get("verified") is not True
+            or upgrade.get("remaining_null_count") != 0
+            or upgrade.get("mismatch_count") != 0
+            or coverage.get("authority") != "active_leaf_source_identity"
+            or coverage.get("verified") is not True
+            or coverage.get("active_identity_count")
+            != coverage.get("current_resolution_count")
+            or any(
+                coverage.get(key) != 0
+                for key in (
+                    "missing_resolution_count",
+                    "duplicate_resolution_count",
+                    "stale_batch_count",
+                    "stale_revision_count",
+                    "missing_match_key_count",
+                )
+            )
+        ):
+            raise ValueError(
+                f"production vendor resolution upgrade is not GREEN: {stage}"
+            )
     receipts = deployment.get("command_receipts")
     receipts = receipts if isinstance(receipts, list) else []
-    receipt_by_stage = {
-        str(item.get("stage") or ""): item
-        for item in receipts
-        if isinstance(item, dict)
-    }
-    for stage in (
-        "migration:apply-042",
+    required_receipt_stages = (
+        "verify:compose",
+        "migration:apply-042-043",
         "migration:ledger-readback",
         "migration:schema-readback",
-    ):
-        receipt = receipt_by_stage.get(stage, {})
+        "deploy:build",
+        "deploy:quiesce-business-api",
+        "upgrade:vendor-match-keys",
+        "deploy:restart",
+        "readback:vendor-match-keys",
+        "readback:release-binding",
+        "readback:containers",
+    )
+    observed_receipt_stages = [
+        str(item.get("stage") or "") if isinstance(item, dict) else ""
+        for item in receipts
+    ]
+    if observed_receipt_stages != list(required_receipt_stages):
+        raise ValueError(
+            "production deploy command receipt sequence is not exact"
+        )
+    expected_command_hashes = expected_migration["command_sha256"]
+    for stage, receipt in zip(required_receipt_stages, receipts, strict=True):
         if (
-            receipt.get("exit_code") != 0
+            not isinstance(receipt, dict)
+            or receipt.get("exit_code") != 0
             or not re.fullmatch(
                 r"[0-9a-f]{64}",
                 str(receipt.get("command_sha256") or "").strip().lower(),
+            )
+            or (
+                stage in expected_command_hashes
+                and receipt.get("command_sha256")
+                != expected_command_hashes[stage]
             )
         ):
             raise ValueError(f"production migration command receipt is not GREEN: {stage}")

@@ -19,6 +19,106 @@ VENDOR_RESOLUTION_KEY = "vendor_resolution"
 SUPPLIER_ROLLUP_JOB_TYPE = "recalculate_supplier_rollups"
 SUPPLIER_ROLLUP_KEY = "supplier_rollup"
 
+VENDOR_RESOLUTION_COVERAGE_SQL = """
+with active_identities as (
+  select distinct on (leaf.org_id,leaf.source_key,leaf.record_key)
+         leaf.org_id,leaf.source_key,leaf.record_key,
+         source.source_batch_id,leaf.output_revision as flow_output_revision
+  from business_flow_projection_leaf_rows leaf
+  join source_transactions source
+    on source.source_key=leaf.source_key
+   and source.record_key=leaf.record_key
+   and coalesce(source.is_deleted,0)=0
+  where leaf.org_id=%s and leaf.is_leaf=true
+  order by leaf.org_id,leaf.source_key,leaf.record_key,
+           leaf.output_revision desc
+),
+resolution_identity_constraint as (
+  select count(*)::integer as constraint_count
+  from pg_constraint constraint_row
+  where constraint_row.conrelid=
+          'public.business_vendor_resolution_rows'::regclass
+    and constraint_row.contype='p'
+    and pg_get_constraintdef(constraint_row.oid,true)=
+          'PRIMARY KEY (org_id, source_key, record_key)'
+)
+select count(*)::integer as active_identity_count,
+       count(*) filter (
+         where resolution.record_key is not null
+           and resolution.source_batch_id is not distinct from active.source_batch_id
+           and resolution.flow_output_revision=active.flow_output_revision
+           and resolution.effective_match_key is not null
+       )::integer as current_resolution_count,
+       count(*) filter (
+         where resolution.record_key is null
+       )::integer as missing_resolution_count,
+       case
+         when (
+           select constraint_count from resolution_identity_constraint
+         )=1 then 0
+         else 1
+       end::integer as duplicate_resolution_count,
+       count(*) filter (
+         where resolution.record_key is not null
+           and resolution.source_batch_id is distinct from active.source_batch_id
+       )::integer as stale_batch_count,
+       count(*) filter (
+         where resolution.record_key is not null
+           and resolution.flow_output_revision<>active.flow_output_revision
+       )::integer as stale_revision_count,
+       count(*) filter (
+         where resolution.record_key is not null
+           and resolution.effective_match_key is null
+       )::integer as missing_match_key_count
+from active_identities active
+left join business_vendor_resolution_rows resolution
+ on resolution.org_id=active.org_id
+ and resolution.source_key=active.source_key
+ and resolution.record_key=active.record_key
+"""
+VENDOR_RESOLUTION_COVERAGE_FIELDS = (
+    "active_identity_count",
+    "current_resolution_count",
+    "missing_resolution_count",
+    "duplicate_resolution_count",
+    "stale_batch_count",
+    "stale_revision_count",
+    "missing_match_key_count",
+)
+
+
+def validate_vendor_resolution_coverage(row: dict[str, Any]) -> dict[str, int]:
+    """Require exact current resolution coverage for every active flow identity."""
+    counts = {
+        key: int(row[key]) if key in row and row[key] is not None else -1
+        for key in VENDOR_RESOLUTION_COVERAGE_FIELDS
+    }
+    if (
+        counts["active_identity_count"] < 0
+        or counts["current_resolution_count"] != counts["active_identity_count"]
+        or any(
+            counts[key] != 0
+            for key in (
+                "missing_resolution_count",
+                "duplicate_resolution_count",
+                "stale_batch_count",
+                "stale_revision_count",
+                "missing_match_key_count",
+            )
+        )
+    ):
+        raise RuntimeError(
+            "vendor resolution coverage is incomplete "
+            f"(active={counts['active_identity_count']}, "
+            f"current={counts['current_resolution_count']}, "
+            f"missing={counts['missing_resolution_count']}, "
+            f"duplicate={counts['duplicate_resolution_count']}, "
+            f"stale_batch={counts['stale_batch_count']}, "
+            f"stale_revision={counts['stale_revision_count']}, "
+            f"missing_key={counts['missing_match_key_count']})"
+        )
+    return counts
+
 
 @dataclass(frozen=True)
 class VendorResolutionResult:
@@ -616,8 +716,8 @@ async def _insert_vendor_resolution_row(
           recognized_vendor_id,vendor_number,recognized_vendor_name,
           recognized_vendor_state,recognized_vendor_method,recognized_vendor_score,
           is_user_override,source_batch_id,flow_output_revision,output_revision,
-          created_at,updated_at
-        ) values(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,now(),now())
+          effective_match_key,created_at,updated_at
+        ) values(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,now(),now())
         """,
         (
             ORG_ID,
@@ -635,6 +735,7 @@ async def _insert_vendor_resolution_row(
             row.source_batch_id,
             row.flow_output_revision,
             output_revision,
+            _effective_vendor_match_key(row.vendor_name, row.raw_payee),
         ),
     )
 
@@ -696,3 +797,7 @@ def _decimal(value: Any) -> Decimal:
 
 def _text(value: Any) -> str:
     return str(value or "").strip()
+
+
+def _effective_vendor_match_key(recognized_vendor_name: Any, raw_payee: Any) -> str:
+    return _text(recognized_vendor_name or raw_payee).casefold()

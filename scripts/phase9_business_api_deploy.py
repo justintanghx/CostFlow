@@ -56,7 +56,10 @@ PUBLIC_REOPEN_VALIDATION_SCHEMA = "costflow.public_8443_reopen_validation.v1"
 MIN_CLIENT_FLOOR_SCHEMA = "costflow.min_client_floor_promotion.v1"
 FEED_PROMOTION_READBACK_SCHEMA = "costflow.feed_promotion_readback.v1"
 PRODUCTION_PREWRITE_BACKUP_SCHEMA = "costflow.production_prewrite_backup.v1"
-MIGRATION_042_PATH = ROOT / "business_api" / "sql" / "042_ramp_identity_v2.sql"
+MIGRATION_PATHS = (
+    ("042", ROOT / "business_api" / "sql" / "042_ramp_identity_v2.sql"),
+    ("043", ROOT / "business_api" / "sql" / "043_phase7_read_plan_indexes.sql"),
+)
 _PRODUCTION_BACKUP_COMPONENTS = frozenset(
     {
         "database",
@@ -994,6 +997,7 @@ def _rollback_payload(
         f"{_docker_cmd(f'compose -f {shlex.quote(compose_file)} up -d --build business_api diagnostics_retention')} "
         f"&& {_docker_cmd(f'compose -f {shlex.quote(compose_file)} restart kong')}"
     )
+    migration_contracts = _migration_contracts()
     return {
         "schema": ROLLBACK_SCHEMA,
         "release_version": "2.2.2",
@@ -1010,6 +1014,22 @@ def _rollback_payload(
             "env": str(preserved["env_backup"]),
             "compose": str(preserved["compose_backup"]),
             "kong": str(preserved["kong_backup"]),
+        },
+        "database_migrations": {
+            "ordered_versions": [
+                contract["version"] for contract in migration_contracts
+            ],
+            "contracts": [
+                {
+                    "version": contract["version"],
+                    "filename": contract["filename"],
+                    "raw_sha256": contract["raw_sha256"],
+                    "ledger_sha256": contract["ledger_sha256"],
+                }
+                for contract in migration_contracts
+            ],
+            "rollback_authority": "commands.database_cutover_rollback",
+            "reapply_authority": "phase9_business_api_deploy apply",
         },
         "public_8443_reopen_evidence": reopen,
         "commands": {
@@ -1191,47 +1211,60 @@ def _parse_deployed_services(stdout: str) -> dict[str, dict[str, Any]]:
     return services
 
 
-def _migration_042_contract() -> dict[str, str]:
-    raw = MIGRATION_042_PATH.read_bytes()
-    canonical = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
-    return {
-        "version": "042",
-        "filename": MIGRATION_042_PATH.name,
-        "raw_sha256": hashlib.sha256(raw).hexdigest(),
-        "ledger_sha256": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
-        "sql": canonical,
-    }
+def _migration_contracts() -> tuple[dict[str, str], ...]:
+    contracts: list[dict[str, str]] = []
+    for version, path in MIGRATION_PATHS:
+        raw = path.read_bytes()
+        canonical = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+        contracts.append(
+            {
+                "version": version,
+                "filename": path.name,
+                "raw_sha256": hashlib.sha256(raw).hexdigest(),
+                "ledger_sha256": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+                "sql": canonical,
+            }
+        )
+    return tuple(contracts)
 
 
-def _migration_042_apply_command(contract: Mapping[str, str]) -> str:
-    ledger_sql = f"""
+def _migration_apply_command(contracts: tuple[dict[str, str], ...]) -> str:
+    ledger_head = """
 create table if not exists public.phase9_shadow_migrations (
   migration_version text primary key,
   filename text not null,
   sha256 text not null,
   applied_at timestamptz not null default now()
 );
+"""
+    migration_sql: list[str] = [ledger_head.strip()]
+    for contract in contracts:
+        version = contract["version"]
+        migration_sql.extend(
+            [
+                contract["sql"].rstrip(),
+                f"""
 insert into public.phase9_shadow_migrations(migration_version, filename, sha256)
-values ('042', '{contract["filename"]}', '{contract["ledger_sha256"]}')
+values ('{version}', '{contract["filename"]}', '{contract["ledger_sha256"]}')
 on conflict(migration_version) do nothing;
 do $costflow$
 begin
   if not exists (
     select 1 from public.phase9_shadow_migrations
-     where migration_version = '042'
+     where migration_version = '{version}'
        and filename = '{contract["filename"]}'
        and sha256 = '{contract["ledger_sha256"]}'
   ) then
-    raise exception 'migration 042 ledger identity mismatch';
+    raise exception 'migration {version} ledger identity mismatch';
   end if;
 end
 $costflow$;
-"""
+""".strip(),
+            ]
+        )
     transaction = (
         "begin;\n"
-        + contract["sql"].rstrip()
-        + "\n"
-        + ledger_sql.strip()
+        + "\n".join(migration_sql)
         + "\ncommit;\n"
     )
     encoded = base64.b64encode(transaction.encode("utf-8")).decode("ascii")
@@ -1243,20 +1276,8 @@ $costflow$;
     )
 
 
-def _parse_migration_042_readback(
-    *,
-    ledger_stdout: str,
-    schema_stdout: str,
-    contract: Mapping[str, str],
-) -> dict[str, Any]:
-    ledger_parts = ledger_stdout.strip().split("|")
-    if ledger_parts != [
-        "042",
-        contract["filename"],
-        contract["ledger_sha256"],
-    ]:
-        raise RuntimeError("migration 042 ledger readback mismatch")
-    expected_schema_tokens = {
+_MIGRATION_SCHEMA_TOKENS = {
+    "042": {
         "source_transactions.source_form_key",
         "source_transactions.identity_version",
         "source_transactions.transaction_parent_hash",
@@ -1274,20 +1295,297 @@ def _parse_migration_042_readback(
         "index.idx_source_import_batches_ramp_form_receipts",
         "index.idx_source_transactions_ramp_form_retirement",
         "index.uq_source_transactions_ramp_identity_v2",
+    },
+    "043": {
+        "business_flow_projection_leaf_rows.contract_match_code",
+        "business_flow_projection_leaf_rows.contract_match_section_code",
+        "business_flow_projection_leaf_rows.contract_match_division_code",
+        "business_vendor_resolution_rows.effective_match_key",
+        "index.idx_business_flow_leaf_global_contract_row",
+        "index.idx_business_flow_leaf_global_contract_code",
+        "index.idx_business_flow_leaf_global_contract_section",
+        "index.idx_business_flow_leaf_global_contract_division",
+        "index.idx_business_flow_leaf_active_source_identity",
+        "index.idx_source_transactions_active_identity",
+        "index.idx_business_vendor_resolution_coverage_identity",
+        "index.idx_business_vendor_resolution_effective_match",
+    },
+}
+_MIGRATION_043_GENERATED_EXPRESSIONS = {
+    "contract_match_code": (
+        "COALESCE(NULLIF(btrim(recognized_cost_code), ''::text), "
+        "btrim(cost_code), ''::text)"
+    ),
+    "contract_match_section_code": (
+        "CASE WHEN array_length(string_to_array(COALESCE(NULLIF("
+        "btrim(recognized_cost_code), ''::text), btrim(cost_code), ''::text), "
+        "'-'::text), 1) = 3 THEN ((split_part(COALESCE(NULLIF("
+        "btrim(recognized_cost_code), ''::text), btrim(cost_code), ''::text), "
+        "'-'::text, 1) || '-'::text) || split_part(COALESCE(NULLIF("
+        "btrim(recognized_cost_code), ''::text), btrim(cost_code), ''::text), "
+        "'-'::text, 2)) || '-0000'::text ELSE ''::text END"
+    ),
+    "contract_match_division_code": (
+        "CASE WHEN array_length(string_to_array(COALESCE(NULLIF("
+        "btrim(recognized_cost_code), ''::text), btrim(cost_code), ''::text), "
+        "'-'::text), 1) = 3 THEN split_part(COALESCE(NULLIF("
+        "btrim(recognized_cost_code), ''::text), btrim(cost_code), ''::text), "
+        "'-'::text, 1) || '-00-0000'::text ELSE ''::text END"
+    ),
+}
+_MIGRATION_043_INDEX_DEFINITIONS = {
+    "idx_business_flow_leaf_global_contract_row": (
+        "CREATE INDEX idx_business_flow_leaf_global_contract_row ON "
+        "business_flow_projection_leaf_rows USING btree (org_id, row_id) "
+        "WHERE level = ANY (ARRAY[0, 3])"
+    ),
+    "idx_business_flow_leaf_global_contract_code": (
+        "CREATE INDEX idx_business_flow_leaf_global_contract_code ON "
+        "business_flow_projection_leaf_rows USING btree "
+        "(org_id, contract_match_code, row_id) WHERE level = ANY (ARRAY[0, 3])"
+    ),
+    "idx_business_flow_leaf_global_contract_section": (
+        "CREATE INDEX idx_business_flow_leaf_global_contract_section ON "
+        "business_flow_projection_leaf_rows USING btree "
+        "(org_id, contract_match_section_code, row_id) "
+        "WHERE level = ANY (ARRAY[0, 3])"
+    ),
+    "idx_business_flow_leaf_global_contract_division": (
+        "CREATE INDEX idx_business_flow_leaf_global_contract_division ON "
+        "business_flow_projection_leaf_rows USING btree "
+        "(org_id, contract_match_division_code, row_id) "
+        "WHERE level = ANY (ARRAY[0, 3])"
+    ),
+    "idx_business_flow_leaf_active_source_identity": (
+        "CREATE INDEX idx_business_flow_leaf_active_source_identity ON "
+        "business_flow_projection_leaf_rows USING btree "
+        "(org_id, source_key, record_key, output_revision DESC) "
+        "WHERE is_leaf = true"
+    ),
+    "idx_source_transactions_active_identity": (
+        "CREATE INDEX idx_source_transactions_active_identity ON "
+        "source_transactions USING btree (source_key, record_key) "
+        "INCLUDE (source_batch_id) WHERE COALESCE(is_deleted, 0) = 0"
+    ),
+    "idx_business_vendor_resolution_effective_match": (
+        "CREATE INDEX idx_business_vendor_resolution_effective_match ON "
+        "business_vendor_resolution_rows USING btree "
+        "(org_id, effective_match_key, source_key, record_key)"
+    ),
+    "idx_business_vendor_resolution_coverage_identity": (
+        "CREATE INDEX idx_business_vendor_resolution_coverage_identity ON "
+        "business_vendor_resolution_rows USING btree "
+        "(org_id, source_key, record_key) INCLUDE "
+        "(source_batch_id, flow_output_revision, effective_match_key)"
+    ),
+}
+
+
+def _normalize_pg_definition(value: object) -> str:
+    return " ".join(str(value or "").split())
+
+
+def _parse_migration_readback(
+    *,
+    ledger_stdout: str,
+    schema_stdout: str,
+    contracts: tuple[dict[str, str], ...],
+) -> dict[str, Any]:
+    observed_ledger = [
+        line.strip().split("|")
+        for line in ledger_stdout.splitlines()
+        if line.strip()
+    ]
+    expected_ledger = [
+        [contract["version"], contract["filename"], contract["ledger_sha256"]]
+        for contract in contracts
+    ]
+    if observed_ledger != expected_ledger:
+        raise RuntimeError("ordered migration 042+043 ledger readback mismatch")
+    expected_schema_tokens = set().union(
+        *(_MIGRATION_SCHEMA_TOKENS[contract["version"]] for contract in contracts)
+    )
+    schema_lines = [line.strip() for line in schema_stdout.splitlines() if line.strip()]
+    generated_prefix = "generated_definitions|"
+    indexes_prefix = "index_definitions|"
+    generated_lines = [
+        line.removeprefix(generated_prefix)
+        for line in schema_lines
+        if line.startswith(generated_prefix)
+    ]
+    index_lines = [
+        line.removeprefix(indexes_prefix)
+        for line in schema_lines
+        if line.startswith(indexes_prefix)
+    ]
+    if len(generated_lines) != 1 or len(index_lines) != 1:
+        raise RuntimeError("migration 043 SQL definition readback is missing")
+    try:
+        generated_definitions = json.loads(generated_lines[0])
+        index_definitions = json.loads(index_lines[0])
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("migration 043 SQL definition readback is invalid") from exc
+    normalized_generated = {
+        str(key): _normalize_pg_definition(value)
+        for key, value in generated_definitions.items()
     }
-    observed = {line.strip() for line in schema_stdout.splitlines() if line.strip()}
+    normalized_indexes = {
+        str(key): _normalize_pg_definition(value)
+        for key, value in index_definitions.items()
+    }
+    if normalized_generated != _MIGRATION_043_GENERATED_EXPRESSIONS:
+        raise RuntimeError("migration 043 generated expression identity mismatch")
+    if normalized_indexes != _MIGRATION_043_INDEX_DEFINITIONS:
+        raise RuntimeError("migration 043 index definition identity mismatch")
+    observed = {
+        line
+        for line in schema_lines
+        if not line.startswith((generated_prefix, indexes_prefix))
+    }
     if observed != expected_schema_tokens:
-        raise RuntimeError("migration 042 schema identity readback mismatch")
+        raise RuntimeError("ordered migration 042+043 schema identity readback mismatch")
     return {
-        "version": "042",
-        "filename": contract["filename"],
-        "migration_raw_sha256": contract["raw_sha256"],
-        "migration_ledger_sha256": contract["ledger_sha256"],
+        "ordered_versions": [contract["version"] for contract in contracts],
+        "migrations": [
+            {
+                "version": contract["version"],
+                "filename": contract["filename"],
+                "migration_raw_sha256": contract["raw_sha256"],
+                "migration_ledger_sha256": contract["ledger_sha256"],
+                "schema_identity_sha256": _canonical_sha256(
+                    sorted(_MIGRATION_SCHEMA_TOKENS[contract["version"]])
+                ),
+                "schema_identity_count": len(
+                    _MIGRATION_SCHEMA_TOKENS[contract["version"]]
+                ),
+            }
+            for contract in contracts
+        ],
         "ledger_readback_sha256": _text_sha256(ledger_stdout),
         "schema_identity_sha256": _canonical_sha256(sorted(observed)),
         "schema_identity_count": len(observed),
+        "generated_expression_sha256": _canonical_sha256(normalized_generated),
+        "index_definition_sha256": _canonical_sha256(normalized_indexes),
         "verified": True,
     }
+
+
+def _parse_vendor_match_key_upgrade(stdout: str) -> dict[str, Any]:
+    try:
+        payload = json.loads(stdout)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("vendor match-key upgrade receipt is not valid JSON") from exc
+    coverage = payload.get("resolution_coverage") if isinstance(payload, dict) else {}
+    coverage = coverage if isinstance(coverage, dict) else {}
+    if (
+        not isinstance(payload, dict)
+        or payload.get("schema") != "costflow.vendor_match_key_upgrade.v1"
+        or payload.get("algorithm") != "python.str.casefold.v1"
+        or payload.get("verified") is not True
+        or int(payload.get("remaining_null_count") or 0) != 0
+        or int(payload.get("mismatch_count") or 0) != 0
+        or int(payload.get("verified_row_count") or 0) < 0
+        or coverage.get("authority") != "active_leaf_source_identity"
+        or coverage.get("verified") is not True
+        or not {
+            "active_identity_count",
+            "current_resolution_count",
+            "missing_resolution_count",
+            "duplicate_resolution_count",
+            "stale_batch_count",
+            "stale_revision_count",
+            "missing_match_key_count",
+        }.issubset(coverage)
+        or int(coverage.get("active_identity_count") or 0) < 0
+        or int(coverage.get("active_identity_count") or 0)
+        != int(coverage.get("current_resolution_count") or 0)
+        or any(
+            int(coverage.get(key) or 0) != 0
+            for key in (
+                "missing_resolution_count",
+                "duplicate_resolution_count",
+                "stale_batch_count",
+                "stale_revision_count",
+                "missing_match_key_count",
+            )
+        )
+    ):
+        raise RuntimeError("vendor match-key upgrade receipt is not verified")
+    return dict(payload)
+
+
+def _migration_ledger_readback_sql() -> str:
+    return (
+        "select migration_version || '|' || filename || '|' || sha256 "
+        "from public.phase9_shadow_migrations "
+        "where migration_version in ('042','043') "
+        "order by migration_version"
+    )
+
+
+def _migration_schema_readback_sql() -> str:
+    return (
+        "select table_name || '.' || column_name "
+        "from information_schema.columns "
+        "where table_schema = 'public' and "
+        "((table_name = 'source_transactions' and column_name in "
+        "('source_form_key','identity_version','transaction_parent_hash',"
+        "'canonical_fingerprint','occurrence_ordinal','raw_row_hash',"
+        "'canonical_content_hash','retirement_reason')) or "
+        "(table_name = 'source_import_batches' and column_name in "
+        "('source_form_key','file_sha256','raw_multiset_hash',"
+        "'canonical_multiset_hash','business_changed','receipt_status')) or "
+        "(table_name = 'business_flow_projection_leaf_rows' and column_name in "
+        "('contract_match_code','contract_match_section_code',"
+        "'contract_match_division_code')) or "
+        "(table_name = 'business_vendor_resolution_rows' and column_name in "
+        "('effective_match_key'))) "
+        "union all select 'index.' || indexname from pg_indexes "
+        "where schemaname = 'public' and indexname in "
+        "('uq_source_transactions_ramp_identity_v2',"
+        "'idx_source_transactions_ramp_form_retirement',"
+        "'idx_source_import_batches_ramp_form_receipts',"
+        "'idx_business_flow_leaf_global_contract_row',"
+        "'idx_business_flow_leaf_global_contract_code',"
+        "'idx_business_flow_leaf_global_contract_section',"
+        "'idx_business_flow_leaf_global_contract_division',"
+        "'idx_business_flow_leaf_active_source_identity',"
+        "'idx_source_transactions_active_identity',"
+        "'idx_business_vendor_resolution_coverage_identity',"
+        "'idx_business_vendor_resolution_effective_match') "
+        "union all select 'generated_definitions|' || "
+        "jsonb_object_agg(attribute.attname,"
+        "pg_get_expr(definition.adbin,definition.adrelid,true) "
+        "order by attribute.attname)::text "
+        "from pg_attribute attribute "
+        "join pg_attrdef definition "
+        "on definition.adrelid=attribute.attrelid "
+        "and definition.adnum=attribute.attnum "
+        "where attribute.attrelid="
+        "'public.business_flow_projection_leaf_rows'::regclass "
+        "and attribute.attname in "
+        "('contract_match_code','contract_match_section_code',"
+        "'contract_match_division_code') "
+        "union all select 'index_definitions|' || "
+        "jsonb_object_agg(index_class.relname,"
+        "pg_get_indexdef(index_row.indexrelid,0,true) "
+        "order by index_class.relname)::text "
+        "from pg_index index_row "
+        "join pg_class index_class on index_class.oid=index_row.indexrelid "
+        "where index_row.indrelid in "
+        "('public.business_flow_projection_leaf_rows'::regclass,"
+        "'public.source_transactions'::regclass,"
+        "'public.business_vendor_resolution_rows'::regclass) "
+        "and index_class.relname in "
+        "('idx_business_flow_leaf_global_contract_row',"
+        "'idx_business_flow_leaf_global_contract_code',"
+        "'idx_business_flow_leaf_global_contract_section',"
+        "'idx_business_flow_leaf_global_contract_division',"
+        "'idx_business_flow_leaf_active_source_identity',"
+        "'idx_source_transactions_active_identity',"
+        "'idx_business_vendor_resolution_coverage_identity',"
+        "'idx_business_vendor_resolution_effective_match') order by 1"
+    )
 
 
 def _deploy_build_restart_readback(
@@ -1341,10 +1639,10 @@ def _deploy_build_restart_readback(
     if not required_services.issubset(configured_services):
         raise RuntimeError("compose config does not contain both required services")
 
-    migration_contract = _migration_042_contract()
+    migration_contracts = _migration_contracts()
     run_remote(
-        "migration:apply-042",
-        _migration_042_apply_command(migration_contract),
+        "migration:apply-042-043",
+        _migration_apply_command(migration_contracts),
         timeout=600,
     )
     ledger_stdout = run_remote(
@@ -1352,11 +1650,7 @@ def _deploy_build_restart_readback(
         (
             "docker exec supabase-db psql -X -At -v ON_ERROR_STOP=1 "
             "-U postgres -d postgres -c "
-            + shlex.quote(
-                "select migration_version || '|' || filename || '|' || sha256 "
-                "from public.phase9_shadow_migrations "
-                "where migration_version = '042'"
-            )
+            + shlex.quote(_migration_ledger_readback_sql())
         ),
         timeout=60,
     )
@@ -1365,30 +1659,14 @@ def _deploy_build_restart_readback(
         (
             "docker exec supabase-db psql -X -At -v ON_ERROR_STOP=1 "
             "-U postgres -d postgres -c "
-            + shlex.quote(
-                "select table_name || '.' || column_name "
-                "from information_schema.columns "
-                "where table_schema = 'public' and "
-                "((table_name = 'source_transactions' and column_name in "
-                "('source_form_key','identity_version','transaction_parent_hash',"
-                "'canonical_fingerprint','occurrence_ordinal','raw_row_hash',"
-                "'canonical_content_hash','retirement_reason')) or "
-                "(table_name = 'source_import_batches' and column_name in "
-                "('source_form_key','file_sha256','raw_multiset_hash',"
-                "'canonical_multiset_hash','business_changed','receipt_status'))) "
-                "union all select 'index.' || indexname from pg_indexes "
-                "where schemaname = 'public' and indexname in "
-                "('uq_source_transactions_ramp_identity_v2',"
-                "'idx_source_transactions_ramp_form_retirement',"
-                "'idx_source_import_batches_ramp_form_receipts') order by 1"
-            )
+            + shlex.quote(_migration_schema_readback_sql())
         ),
         timeout=60,
     )
-    migration_readback = _parse_migration_042_readback(
+    migration_readback = _parse_migration_readback(
         ledger_stdout=ledger_stdout,
         schema_stdout=schema_stdout,
-        contract=migration_contract,
+        contracts=migration_contracts,
     )
 
     run_remote(
@@ -1400,6 +1678,23 @@ def _deploy_build_restart_readback(
         timeout=1800,
     )
     run_remote(
+        "deploy:quiesce-business-api",
+        f"{remote_prefix}{_docker_cmd(f'{compose_command} stop business_api')}",
+        timeout=300,
+    )
+    upgrade_compose_command = (
+        f"{compose_command} run --rm --no-deps business_api "
+        "python -m business_api.vendor_match_key_upgrade"
+    )
+    upgrade_command = f"{remote_prefix}{_docker_cmd(upgrade_compose_command)}"
+    pre_restart_upgrade = _parse_vendor_match_key_upgrade(
+        run_remote(
+            "upgrade:vendor-match-keys",
+            upgrade_command,
+            timeout=600,
+        )
+    )
+    run_remote(
         "deploy:restart",
         (
             f"{remote_prefix}"
@@ -1407,6 +1702,13 @@ def _deploy_build_restart_readback(
             f" && {_docker_cmd(f'{compose_command} restart kong')}"
         ),
         timeout=600,
+    )
+    post_restart_upgrade = _parse_vendor_match_key_upgrade(
+        run_remote(
+            "readback:vendor-match-keys",
+            upgrade_command,
+            timeout=600,
+        )
     )
     binding_stdout = run_remote(
         "readback:release-binding",
@@ -1441,20 +1743,35 @@ def _deploy_build_restart_readback(
                 "compose contains business_api and diagnostics_retention",
             ),
             _step(
-                "migration:apply-042",
+                "migration:apply-042-043",
                 "pass",
-                "migration 042 applied transactionally",
+                "migrations 042 then 043 applied in one hash-bound transaction",
             ),
             _step(
                 "migration:readback",
                 "pass",
-                "migration ledger and schema identity match 042",
+                "ordered migration ledger and schema identity match 042+043",
             ),
             _step("deploy:build", "pass", "fresh service images built with --pull"),
+            _step(
+                "deploy:quiesce-business-api",
+                "pass",
+                "legacy writer stopped before match-key upgrade",
+            ),
+            _step(
+                "upgrade:vendor-match-keys",
+                "pass",
+                "legacy rows upgraded with Python casefold before service replacement",
+            ),
             _step(
                 "deploy:restart",
                 "pass",
                 "business services replaced and Kong restarted",
+            ),
+            _step(
+                "readback:vendor-match-keys",
+                "pass",
+                "post-restart full match-key verification is exact",
             ),
             _step(
                 "readback:release-binding",
@@ -1472,6 +1789,10 @@ def _deploy_build_restart_readback(
             "release_source_path": binding_path,
             "services": services,
             "migration": migration_readback,
+            "vendor_match_key_upgrade": {
+                "before_restart": pre_restart_upgrade,
+                "after_restart": post_restart_upgrade,
+            },
             "command_receipts": command_receipts,
         },
     )

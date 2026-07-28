@@ -424,23 +424,27 @@ def _p1_contract_codes(
     from .financial_authority import p1_effective_in_dynamic
 
     rows = fetchall(
-        """select scope.project_id,
+        """with scoped_records as materialized (
+          select scoped.org_id,scoped.source_key,scoped.record_key,
+                 min(scoped.recognized_project_id) as project_id
+          from business_flow_projection_leaf_rows scoped
+          where scoped.org_id=%s
+            and scoped.is_leaf=true
+            and scoped.recognized_project_id=any(%s::text[])
+          group by scoped.org_id,scoped.source_key,scoped.record_key
+        )
+        select scope.project_id,
                  coalesce(nullif(leaf.recognized_cost_code,''),leaf.cost_code)
                    as cost_code,
                  source.flow_type,source.status,
                  coalesce(dynamic.value,'') as dynamic_override,
                  coalesce(override.contract_ids_json,
                           attribution.contract_ids_json,'[]') as contract_ids_json
-        from business_flow_projection_leaf_rows leaf
-        join lateral (
-          select min(scoped.recognized_project_id) as project_id
-          from business_flow_projection_leaf_rows scoped
-          where scoped.org_id=leaf.org_id
-            and scoped.source_key=leaf.source_key
-            and scoped.record_key=leaf.record_key
-            and scoped.is_leaf=true
-            and scoped.recognized_project_id=any(%s::text[])
-        ) scope on scope.project_id is not null
+        from scoped_records scope
+        join business_flow_projection_leaf_rows leaf
+          on leaf.org_id=scope.org_id
+         and leaf.source_key=scope.source_key
+         and leaf.record_key=scope.record_key
         join source_transactions source
           on source.source_key=leaf.source_key
          and source.record_key=leaf.record_key
@@ -459,7 +463,7 @@ def _p1_contract_codes(
         where leaf.org_id=%s and leaf.is_leaf=true
         order by scope.project_id,leaf.source_key,leaf.record_key,
                  leaf.sort_order,leaf.row_id""",
-        (list(project_ids), org_id),
+        (org_id, list(project_ids), org_id),
     )
     out: dict[str, set[str]] = {}
     for row in rows:
@@ -490,29 +494,63 @@ def _dynamic_events(
     fetchall: QueryRunner, *, org_id: str, project_ids: tuple[str, ...]
 ) -> list[tuple[str, str, date, float]]:
     rows = fetchall(
-        """select leaf.recognized_project_id as project_id,
+        """with scoped_leaves as materialized (
+             select scoped.org_id,scoped.source_key,scoped.record_key,
+                    scoped.row_id,scoped.record_id,
+                    scoped.recognized_project_id as project_id,
+                    scoped.recognized_cost_code,scoped.cost_code,
+                    scoped.split_amount
+             from business_flow_projection_leaf_rows scoped
+             where scoped.org_id=%s
+               and scoped.is_leaf=true
+               and scoped.recognized_project_id=any(%s::text[])
+           )
+           select leaf.project_id,
                   coalesce(nullif(leaf.recognized_cost_code,''),leaf.cost_code)
                     as cost_code,
                   leaf.split_amount,
                   source.request_no,source.flow_type,source.status,
                   cell.value as dynamic_override
-           from business_flow_projection_leaf_rows leaf
-           join source_transactions source
-             on source.source_key=leaf.source_key and source.record_key=leaf.record_key
+           from scoped_leaves leaf
            left join cell_state cell on cell.org_id=leaf.org_id
              and cell.record_id=leaf.record_id and cell.column='include_in_dynamic'
              and coalesce(cell.is_deleted,0)=0
-           where leaf.org_id=%s and leaf.recognized_project_id=any(%s::text[])
-             and leaf.is_leaf=true and coalesce(source.is_deleted,0)=0""",
+           cross join lateral (
+             select selected.request_no,selected.flow_type,selected.status
+             from source_transactions selected
+             where selected.source_key=leaf.source_key
+               and selected.record_key=leaf.record_key
+               and coalesce(selected.is_deleted,0)=0
+               and (
+                 lower(btrim(coalesce(cell.value,'')))
+                   in ('是','yes','true','1')
+                 or (
+                   lower(btrim(coalesce(cell.value,'')))
+                     not in ('是','yes','true','1','否','no','false','0')
+                   and btrim(coalesce(selected.flow_type,'')) in (
+                     'Speed Lark',
+                     'Ramp',
+                     'Payment - Project Expense (Hard Cost)'
+                   )
+                   and btrim(coalesce(selected.status,'')) in (
+                     'Approved',
+                     'Under Review',
+                     'Ramp'
+                   )
+                 )
+               )
+             offset 0
+           ) source""",
         (org_id, list(project_ids)),
     )
     events: list[tuple[str, str, date, float]] = []
+    requested_projects = set(project_ids)
     for row in rows:
         if not _is_dynamic(row):
             continue
         paid_at = _payment_date(row.get("request_no"))
         project_id = _text(row.get("project_id"))
-        if paid_at and project_id:
+        if paid_at and project_id in requested_projects:
             events.append(
                 (
                     project_id,

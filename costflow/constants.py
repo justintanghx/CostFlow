@@ -17,6 +17,10 @@ SAVE_MODE_FLAT = "flat"
 SOURCE_SPEED_LARK = "speed_lark"
 SOURCE_PAYMENT_LARK = "payment_lark"
 SOURCE_RAMP = "ramp"
+FLOW_PROJECTION_REUSED_SOURCE_KEYS = (
+    SOURCE_SPEED_LARK,
+    SOURCE_PAYMENT_LARK,
+)
 SOURCE_PROJECT = "project"
 RAMP_FORM_KEYS = ("other_ramp", "construction_ramp")
 RAMP_SNAPSHOT_MODE = "complete_form"

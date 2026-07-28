@@ -518,6 +518,23 @@ class _AnalysisRunner:
             return list(self.cost_code_rows)
         if "from cloud_contract_ledger contract" in normalized:
             return list(self.contract_rows)
+        if (
+            "select coalesce(" in normalized
+            and "as cost_code" in normalized
+            and "order by coalesce(" in normalized
+        ):
+            return [
+                {"cost_code": code}
+                for code in sorted(
+                    {
+                        str(row.get("recognized_cost_code") or row.get("cost_code") or "")
+                        for row in self.global_contract_context_rows
+                        if str(
+                            row.get("recognized_cost_code") or row.get("cost_code") or ""
+                        )
+                    }
+                )
+            ]
         if "select leaf.source_key,leaf.record_key,leaf.row_id,leaf.level" in normalized:
             return [dict(row) for row in self.global_contract_context_rows]
         if "from business_flow_projection_leaf_rows" in normalized:
@@ -808,8 +825,11 @@ def test_cost_code_analysis_projection_is_bounded_revisioned_and_keyset_paginate
     assert all(" limit %s" in sql for sql in data_sql)
     assert all("org_id=%s" in sql.replace(" ", "") for sql in data_sql)
     assert all("cell.column='include_in_dynamic'" in sql for sql in data_sql)
-    assert all("scoped.source_key=leaf.source_key" in sql for sql in data_sql)
-    assert all("scoped.record_key=leaf.record_key" in sql for sql in data_sql)
+    assert all("with scoped_records as materialized" in sql for sql in data_sql)
+    assert all("leaf.source_key=scope.source_key" in sql for sql in data_sql)
+    assert all("leaf.record_key=scope.record_key" in sql for sql in data_sql)
+    assert all("where scoped.org_id=%s" in sql for sql in data_sql)
+    assert all("scoped.is_leaf=true" in sql for sql in data_sql)
     assert all("not in ('rejected','recalled')" not in sql for sql in data_sql)
     assert all(
         "not in ('yes','true','1','是','no','false','0','否')" not in sql for sql in data_sql
@@ -920,8 +940,9 @@ def test_fee_category_analysis_projection_matches_local_no_contract_oracle() -> 
         sql for sql, _params in runner.calls if "business_flow_projection_leaf_rows" in sql
     )
     assert "cell.column='include_in_dynamic'" in fee_sql
-    assert "scoped.source_key=leaf.source_key" in fee_sql
-    assert "scoped.record_key=leaf.record_key" in fee_sql
+    assert "with scoped_records as materialized" in fee_sql
+    assert "leaf.source_key=scope.source_key" in fee_sql
+    assert "leaf.record_key=scope.record_key" in fee_sql
     assert "not in ('rejected','recalled')" not in fee_sql
     assert " offset " not in f" {fee_sql} "
 
@@ -998,6 +1019,7 @@ def test_cost_code_contract_amount_is_exact_x_slash_y_display_and_numeric_footer
             "flow_details": "",
             "flow_reason": "",
             "vendor_name": "Worker Global",
+            "attribution_contract_ids_json": '["contract-z"]',
             "override_contract_ids_json": None,
         }
     )
@@ -1039,6 +1061,102 @@ def test_cost_code_contract_amount_is_exact_x_slash_y_display_and_numeric_footer
         if "from cloud_contract_ledger contract" in sql and "order by contract.created_at" in sql
     )
     assert "order by contract.created_at,contract.id,line.created_at,line.id" in contract_sql
+    global_sql, global_params = next(
+        (sql, params)
+        for sql, params in runner.calls
+        if "with candidate_row_ids as materialized" in sql
+    )
+    assert "coalesce(override.is_deleted,0)=0" in global_sql
+    assert "business_contract_attribution_rows" not in global_sql
+    assert "output_revision" not in global_sql
+    assert "leaf.contract_match_code=match_code.value" in global_sql
+    assert "leaf.contract_match_section_code=match_code.value" in global_sql
+    assert "leaf.contract_match_division_code=match_code.value" in global_sql
+    assert "selected.level in (0,3)" in global_sql
+    assert "bool_or(candidate.is_user_modified) over" in global_sql
+    assert "record_is_user_modified" in global_sql
+    assert "01-00-0010" in global_params[1]
+    assert global_params == (
+        "local",
+        global_params[1],
+        "local",
+        global_params[3],
+        "local",
+        global_params[5],
+        "local",
+        "local",
+        100_001,
+        "local",
+    )
+
+
+def test_global_contract_context_passes_only_explicit_overrides_to_live_matcher(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from costflow.services import contract_matching
+
+    runner = _AnalysisRunner()
+    runner.global_contract_context_rows = [
+        {
+            "row_id": "forced-empty",
+            "level": 3,
+            "recognized_project_name": "Project One",
+            "recognized_cost_code": "01-00-0010",
+            "cost_code": "01-00-0010",
+            "split_amount": 10,
+            "flow_details": "",
+            "flow_reason": "",
+            "vendor_name": "Worker A",
+            "attribution_contract_ids_json": '["stale-contract"]',
+            "override_contract_ids_json": "[]",
+        },
+        {
+            "row_id": "new-unattributed-leaf",
+            "level": 3,
+            "recognized_project_name": "Project One",
+            "recognized_cost_code": "01-00-0010",
+            "cost_code": "01-00-0010",
+            "split_amount": 20,
+            "flow_details": "",
+            "flow_reason": "",
+            "vendor_name": "Worker A",
+            "attribution_contract_ids_json": None,
+            "override_contract_ids_json": None,
+        },
+    ]
+    runner.contract_rows = [
+        {
+            "contract_id": "live-contract",
+            "contract_name": "Live Contract",
+            "vendor_name": "Worker A",
+            "contract_amount": 20,
+            "contract_project_id": "project-1",
+            "contract_project_name": "Project One",
+            "line_id": "line-1",
+            "line_project_id": "project-1",
+            "scope_cost_code": "01-00-0010",
+            "split_amount": 20,
+        }
+    ]
+    captured: dict[str, list[str]] = {}
+    real_match = contract_matching.match_contracts
+
+    def capture_match(leaves, contracts, overrides=None):
+        captured.update(overrides or {})
+        return real_match(leaves, contracts, overrides)
+
+    monkeypatch.setattr(contract_matching, "match_contracts", capture_match)
+
+    read_analysis_projection(
+        runner,
+        org_id="local",
+        view_key="cost_code",
+        project_ids=("project-1",),
+        limit=250,
+        cursor="",
+    )
+
+    assert captured == {"forced-empty": []}
 
 
 def test_p1_contract_matching_uses_contract_header_project_and_keeps_all_lines() -> None:
@@ -1449,7 +1567,7 @@ def test_payment_projection_parent_without_child_payment_is_zero() -> None:
     assert payload["rows"] == []
 
 
-def test_cost_scope_uses_current_contract_attribution_row_across_mixed_revisions() -> None:
+def test_cost_scope_reads_mixed_revisions_without_freezing_global_live_matcher() -> None:
     runner = _AnalysisRunner()
     runner.flow_metadata["contract_rollup_revision"] = 99
     runner.flow_rows[0]["contract_ids_json"] = '["contract-from-current-row"]'
@@ -1472,9 +1590,10 @@ def test_cost_scope_uses_current_contract_attribution_row_across_mixed_revisions
     attribution_query = next(
         query
         for query, _params in runner.calls
-        if "business_contract_attribution_rows attribution" in query
+        if "with candidate_row_ids as materialized" in query
     )
-    assert "attribution.output_revision=" not in attribution_query
+    assert "business_contract_attribution_rows" not in attribution_query
+    assert "output_revision" not in attribution_query
 
 
 def test_cost_code_provider_runtime_qt_footer_contract_is_end_to_end() -> None:

@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import zipfile
@@ -388,6 +389,27 @@ def _load_promotion_module():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def _load_deploy_module():
+    path = ROOT / "scripts" / "phase9_business_api_deploy.py"
+    scripts_path = str(path.parent)
+    inserted = scripts_path not in sys.path
+    if inserted:
+        sys.path.insert(0, scripts_path)
+    try:
+        spec = importlib.util.spec_from_file_location(
+            "phase9_business_api_deploy",
+            path,
+        )
+        assert spec and spec.loader
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        return module
+    finally:
+        if inserted:
+            sys.path.remove(scripts_path)
 
 
 def _load_sandbox_module():
@@ -1007,10 +1029,35 @@ def _write_bound_evidence(
         payload["checks"] = _signed_gui_checks()
     if evidence_type == "deployed_source":
         payload["production_version"] = "2.2.2"
-        migration_path = ROOT / "business_api" / "sql" / "042_ramp_identity_v2.sql"
-        migration_raw = migration_path.read_bytes()
-        migration_canonical = (
-            migration_raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n").encode("utf-8")
+        deploy = _load_deploy_module()
+        contracts = deploy._migration_contracts()
+        schema_tokens = set().union(
+            *(
+                deploy._MIGRATION_SCHEMA_TOKENS[contract["version"]]
+                for contract in contracts
+            )
+        )
+        migration_entries = [
+            {
+                "version": contract["version"],
+                "filename": contract["filename"],
+                "migration_raw_sha256": contract["raw_sha256"],
+                "migration_ledger_sha256": contract["ledger_sha256"],
+                "schema_identity_sha256": deploy._canonical_sha256(
+                    sorted(
+                        deploy._MIGRATION_SCHEMA_TOKENS[contract["version"]]
+                    )
+                ),
+                "schema_identity_count": len(
+                    deploy._MIGRATION_SCHEMA_TOKENS[contract["version"]]
+                ),
+            }
+            for contract in contracts
+        ]
+        ledger_stdout = "".join(
+            f"{contract['version']}|{contract['filename']}|"
+            f"{contract['ledger_sha256']}\n"
+            for contract in contracts
         )
         backup_receipt = tmp_path / "production-prewrite-backup.json"
         backup_payload = {
@@ -1059,30 +1106,86 @@ def _write_bound_evidence(
             "binding": common_binding,
             "backups": backup_payload["backups"],
         }
+        ledger_command = (
+            "docker exec supabase-db psql -X -At -v ON_ERROR_STOP=1 "
+            "-U postgres -d postgres -c "
+            + shlex.quote(deploy._migration_ledger_readback_sql())
+        )
+        schema_command = (
+            "docker exec supabase-db psql -X -At -v ON_ERROR_STOP=1 "
+            "-U postgres -d postgres -c "
+            + shlex.quote(deploy._migration_schema_readback_sql())
+        )
+        expected_command_hashes = {
+            "migration:apply-042-043": deploy._text_sha256(
+                deploy._migration_apply_command(contracts)
+            ),
+            "migration:ledger-readback": deploy._text_sha256(ledger_command),
+            "migration:schema-readback": deploy._text_sha256(schema_command),
+        }
+        receipt_stages = (
+            "verify:compose",
+            "migration:apply-042-043",
+            "migration:ledger-readback",
+            "migration:schema-readback",
+            "deploy:build",
+            "deploy:quiesce-business-api",
+            "upgrade:vendor-match-keys",
+            "deploy:restart",
+            "readback:vendor-match-keys",
+            "readback:release-binding",
+            "readback:containers",
+        )
         payload["deployment_readback"] = {
             "migration": {
-                "version": "042",
-                "filename": migration_path.name,
-                "migration_raw_sha256": hashlib.sha256(migration_raw).hexdigest(),
-                "migration_ledger_sha256": hashlib.sha256(migration_canonical).hexdigest(),
-                "ledger_readback_sha256": "b" * 64,
-                "schema_identity_sha256": "c" * 64,
-                "schema_identity_count": 17,
+                "ordered_versions": [
+                    contract["version"] for contract in contracts
+                ],
+                "migrations": migration_entries,
+                "ledger_readback_sha256": deploy._text_sha256(ledger_stdout),
+                "schema_identity_sha256": deploy._canonical_sha256(
+                    sorted(schema_tokens)
+                ),
+                "schema_identity_count": len(schema_tokens),
+                "generated_expression_sha256": deploy._canonical_sha256(
+                    deploy._MIGRATION_043_GENERATED_EXPRESSIONS
+                ),
+                "index_definition_sha256": deploy._canonical_sha256(
+                    deploy._MIGRATION_043_INDEX_DEFINITIONS
+                ),
                 "verified": True,
+            },
+            "vendor_match_key_upgrade": {
+                stage: {
+                    "schema": "costflow.vendor_match_key_upgrade.v1",
+                    "algorithm": "python.str.casefold.v1",
+                    "remaining_null_count": 0,
+                    "mismatch_count": 0,
+                    "verified": True,
+                    "resolution_coverage": {
+                        "active_identity_count": 3,
+                        "current_resolution_count": 3,
+                        "missing_resolution_count": 0,
+                        "duplicate_resolution_count": 0,
+                        "stale_batch_count": 0,
+                        "stale_revision_count": 0,
+                        "missing_match_key_count": 0,
+                        "authority": "active_leaf_source_identity",
+                        "verified": True,
+                    },
+                }
+                for stage in ("before_restart", "after_restart")
             },
             "command_receipts": [
                 {
                     "stage": stage,
-                    "command_sha256": f"{index + 4:x}" * 64,
+                    "command_sha256": expected_command_hashes.get(
+                        stage,
+                        f"{index + 4:x}" * 64,
+                    ),
                     "exit_code": 0,
                 }
-                for index, stage in enumerate(
-                    (
-                        "migration:apply-042",
-                        "migration:ledger-readback",
-                        "migration:schema-readback",
-                    )
-                )
+                for index, stage in enumerate(receipt_stages)
             ],
         }
     if evidence_type == "github_release":
@@ -2491,6 +2594,77 @@ def test_prepared_manifest_rejects_deployed_migration_readback_drift(
     path.write_text(json.dumps(payload), encoding="utf-8")
 
     with pytest.raises(ValueError, match="migration 042"):
+        module.build_promotion_manifest(
+            release_dir,
+            version="2.2.2",
+            source_commit="f" * 40,
+            source_tree="e" * 40,
+            source_archive_sha256=_write_business_release_evidence(tmp_path)[2][
+                "source_archive_sha256"
+            ],
+            signer_thumbprint="B" * 40,
+            evidence_paths=evidence,
+        )
+
+
+def test_prepared_manifest_rejects_deploy_definition_hash_drift(
+    tmp_path: Path,
+) -> None:
+    module = _load_promotion_module()
+    release_dir = tmp_path / "release"
+    _write_release_assets(release_dir)
+    evidence = _prepared_evidence(tmp_path)
+    path = evidence["deployed_source"]
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    observed = payload["deployment_readback"]["migration"][
+        "index_definition_sha256"
+    ]
+    payload["deployment_readback"]["migration"]["index_definition_sha256"] = (
+        observed[:-1] + ("0" if observed[-1] != "0" else "1")
+    )
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(ValueError, match=r"migration 042\+043"):
+        module.build_promotion_manifest(
+            release_dir,
+            version="2.2.2",
+            source_commit="f" * 40,
+            source_tree="e" * 40,
+            source_archive_sha256=_write_business_release_evidence(tmp_path)[2][
+                "source_archive_sha256"
+            ],
+            signer_thumbprint="B" * 40,
+            evidence_paths=evidence,
+        )
+
+
+@pytest.mark.parametrize("mutation", ["out_of_order", "duplicate"])
+def test_prepared_manifest_rejects_upgrade_receipt_sequence_drift(
+    tmp_path: Path,
+    mutation: str,
+) -> None:
+    module = _load_promotion_module()
+    release_dir = tmp_path / "release"
+    _write_release_assets(release_dir)
+    evidence = _prepared_evidence(tmp_path)
+    path = evidence["deployed_source"]
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    receipts = payload["deployment_readback"]["command_receipts"]
+    upgrade_index = next(
+        index
+        for index, receipt in enumerate(receipts)
+        if receipt["stage"] == "upgrade:vendor-match-keys"
+    )
+    if mutation == "out_of_order":
+        receipts[upgrade_index - 1], receipts[upgrade_index] = (
+            receipts[upgrade_index],
+            receipts[upgrade_index - 1],
+        )
+    else:
+        receipts.insert(upgrade_index + 1, dict(receipts[upgrade_index]))
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="receipt sequence"):
         module.build_promotion_manifest(
             release_dir,
             version="2.2.2",

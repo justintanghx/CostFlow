@@ -775,6 +775,15 @@ def _load_cost_scope(
     flow_rows = list(
         fetchall(
             """
+            with scoped_records as materialized (
+              select scoped.org_id,scoped.source_key,scoped.record_key,
+                     min(scoped.recognized_project_id) as project_id
+              from business_flow_projection_leaf_rows scoped
+              where scoped.org_id=%s
+                and scoped.is_leaf=true
+                and scoped.recognized_project_id=any(%s)
+              group by scoped.org_id,scoped.source_key,scoped.record_key
+            )
             select scope.project_id,
                    leaf.source_key,leaf.record_key,leaf.record_id,leaf.row_id,
                    leaf.parent_row_id,leaf.level,leaf.sort_order,
@@ -813,16 +822,11 @@ def _load_cost_scope(
                    override.contract_ids_json as override_contract_ids_json,
                    coalesce(override.contract_ids_json,
                             attribution.contract_ids_json,'[]') as contract_ids_json
-            from business_flow_projection_leaf_rows leaf
-            join lateral (
-              select min(scoped.recognized_project_id) as project_id
-              from business_flow_projection_leaf_rows scoped
-              where scoped.org_id=leaf.org_id
-                and scoped.source_key=leaf.source_key
-                and scoped.record_key=leaf.record_key
-                and scoped.recognized_project_id=any(%s)
-                and scoped.is_leaf=true
-            ) scope on scope.project_id is not null
+            from scoped_records scope
+            join business_flow_projection_leaf_rows leaf
+              on leaf.org_id=scope.org_id
+             and leaf.source_key=scope.source_key
+             and leaf.record_key=scope.record_key
             join source_transactions source
               on source.source_key=leaf.source_key
              and source.record_key=leaf.record_key
@@ -847,6 +851,7 @@ def _load_cost_scope(
             limit %s
             """,
             (
+                org_id,
                 list(project_ids),
                 org_id,
                 _ANALYSIS_INPUT_ROW_LIMIT + 1,
@@ -905,9 +910,96 @@ def _load_cost_scope(
     if len(project_master_rows) > _ANALYSIS_INPUT_ROW_LIMIT:
         raise ReadModelUnavailable("project master exceeds the bounded analysis input")
 
+    contract_scope_codes = {
+        _text(row.get("scope_cost_code"))
+        for row in contract_rows
+        if _text(row.get("scope_cost_code"))
+    }
+    section_scope_codes = sorted(
+        code
+        for code in contract_scope_codes
+        if len(code.split("-")) == 3 and code.split("-")[2] == "0000"
+    )
+    division_scope_codes = sorted(
+        code
+        for code in section_scope_codes
+        if code.split("-")[1] == "00"
+    )
     global_contract_context_rows = list(
         fetchall(
             """
+            with candidate_row_ids as materialized (
+              select candidate.row_id
+              from (values (%s::text)) scope(org_id)
+              cross join unnest(%s::text[]) match_code(value)
+              cross join lateral (
+                select leaf.row_id
+                from business_flow_projection_leaf_rows leaf
+                where leaf.org_id=scope.org_id and leaf.level in (0,3)
+                  and leaf.contract_match_code=match_code.value
+                order by leaf.row_id
+                offset 0
+              ) candidate
+              union
+              select candidate.row_id
+              from (values (%s::text)) scope(org_id)
+              cross join unnest(%s::text[]) match_code(value)
+              cross join lateral (
+                select leaf.row_id
+                from business_flow_projection_leaf_rows leaf
+                where leaf.org_id=scope.org_id and leaf.level in (0,3)
+                  and leaf.contract_match_section_code=match_code.value
+                order by leaf.row_id
+                offset 0
+              ) candidate
+              union
+              select candidate.row_id
+              from (values (%s::text)) scope(org_id)
+              cross join unnest(%s::text[]) match_code(value)
+              cross join lateral (
+                select leaf.row_id
+                from business_flow_projection_leaf_rows leaf
+                where leaf.org_id=scope.org_id and leaf.level in (0,3)
+                  and leaf.contract_match_division_code=match_code.value
+                order by leaf.row_id
+                offset 0
+              ) candidate
+              union
+              select override.row_id
+              from cloud_contract_row_overrides override
+              where override.org_id=%s and coalesce(override.is_deleted,0)=0
+            ),
+            candidate_leaf_set as materialized (
+              select leaf.*
+              from candidate_row_ids candidate
+              cross join lateral (
+                select selected.*
+                from business_flow_projection_leaf_rows selected
+                where selected.org_id=%s and selected.row_id=candidate.row_id
+                  and selected.level in (0,3)
+                offset 0
+              ) leaf
+            ),
+            ranked_candidate_leaves as (
+              select candidate.*,
+                     bool_or(candidate.is_user_modified) over (
+                       partition by candidate.org_id,candidate.record_id
+                     ) as record_is_user_modified
+              from candidate_leaf_set candidate
+            ),
+            candidate_leaves as materialized (
+              select ranked.*
+              from ranked_candidate_leaves ranked
+              order by
+                case when ranked.record_is_user_modified then 0 else 1 end,
+                case when ranked.record_is_user_modified then ranked.record_id end,
+                case when not ranked.record_is_user_modified
+                     then ranked.source_key end,
+                case when not ranked.record_is_user_modified
+                     then ranked.record_key end,
+                ranked.sort_order,ranked.row_id
+              limit %s
+            )
             select leaf.source_key,leaf.record_key,leaf.row_id,leaf.level,
                    leaf.sort_order,leaf.recognized_project_name,
                    leaf.recognized_cost_code,leaf.cost_code,leaf.split_amount,
@@ -916,21 +1008,15 @@ def _load_cost_scope(
                    coalesce(nullif(vendor.recognized_vendor_name,''),
                             nullif(source.payee,''),'') as vendor_name,
                    override.contract_ids_json as override_contract_ids_json
-            from (
-                select projected.*,
-                       bool_or(projected.is_user_modified) over (
-                           partition by projected.org_id,
-                                        projected.output_revision,
-                                        projected.record_id
-                       ) as record_is_user_modified
-                from business_flow_projection_leaf_rows projected
-                where projected.org_id=%s
-                  and projected.output_revision=%s
-            ) leaf
-            join source_transactions source
-              on source.source_key=leaf.source_key
-             and source.record_key=leaf.record_key
-             and coalesce(source.is_deleted,0)=0
+            from candidate_leaves leaf
+            cross join lateral (
+              select selected.*
+              from source_transactions selected
+              where selected.source_key=leaf.source_key
+                and selected.record_key=leaf.record_key
+                and coalesce(selected.is_deleted,0)=0
+              offset 0
+            ) source
             left join business_vendor_resolution_rows vendor
               on vendor.org_id=leaf.org_id
              and vendor.source_key=leaf.source_key
@@ -938,19 +1024,25 @@ def _load_cost_scope(
             left join cloud_contract_row_overrides override
               on override.org_id=leaf.org_id and override.row_id=leaf.row_id
              and coalesce(override.is_deleted,0)=0
-            where leaf.level in (0,3)
+            where leaf.org_id=%s and leaf.level in (0,3)
             order by
               case when leaf.record_is_user_modified then 0 else 1 end,
               case when leaf.record_is_user_modified then leaf.record_id end,
-              case when not leaf.record_is_user_modified then source.source_key end,
-              case when not leaf.record_is_user_modified then source.record_key end,
+              case when not leaf.record_is_user_modified then leaf.source_key end,
+              case when not leaf.record_is_user_modified then leaf.record_key end,
               leaf.sort_order,leaf.row_id
-            limit %s
             """,
             (
                 org_id,
-                flow_revision,
+                sorted(contract_scope_codes),
+                org_id,
+                section_scope_codes,
+                org_id,
+                division_scope_codes,
+                org_id,
+                org_id,
                 _ANALYSIS_INPUT_ROW_LIMIT + 1,
+                org_id,
             ),
         )
     )

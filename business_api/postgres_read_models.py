@@ -28,6 +28,10 @@ from .financial_consistency import build_financial_contract
 from .models import UserContext
 from .postgres_mutations import source_project_tokens
 from .read_models import InvalidReadModelCursor, ReadModelUnavailable
+from .vendor_supplier_jobs import (
+    VENDOR_RESOLUTION_COVERAGE_SQL,
+    validate_vendor_resolution_coverage,
+)
 from .widget_projections import (
     cost_report_widget_payload,
     payment_widget_payload,
@@ -731,7 +735,21 @@ class PostgresReadModelProvider:
                    coalesce((
                      select max(output.created_at::text)
                      from business_flow_projection_outputs output
-                   ),'') as flow_generated_at
+                   ),'') as flow_generated_at,
+                   coalesce((
+                     select revision
+                     from business_projection_revisions projection
+                     where projection.projection_key='vendor_resolution'
+                   ),0) as vendor_resolution_revision,
+                   coalesce((
+                     select output.row_count
+                     from business_vendor_resolution_outputs output
+                     where output.output_revision=(
+                       select revision
+                       from business_projection_revisions projection
+                       where projection.projection_key='vendor_resolution'
+                     )
+                   ),-1) as vendor_resolution_batch_row_count
             from cloud_worker_master worker
             where worker.org_id=%s and coalesce(worker.is_deleted,0)=0
             """,
@@ -745,11 +763,37 @@ class PostgresReadModelProvider:
             raise ReadModelUnavailable(
                 "worker applied amount requires a flow projection revision"
             )
+        vendor_resolution_revision = _int(
+            revisions.get("vendor_resolution_revision")
+        )
+        if (
+            vendor_resolution_revision <= 0
+            or _int(revisions.get("vendor_resolution_batch_row_count")) < 0
+        ):
+            raise ReadModelUnavailable(
+                "worker applied amount requires a persisted vendor resolution"
+            )
+        coverage_rows = self._fetchall(
+            VENDOR_RESOLUTION_COVERAGE_SQL,
+            (self._org_id,),
+        )
+        if not coverage_rows:
+            raise ReadModelUnavailable(
+                "worker applied amount vendor resolution coverage is unavailable"
+            )
+        try:
+            validate_vendor_resolution_coverage(dict(coverage_rows[0]))
+        except (TypeError, ValueError, RuntimeError) as exc:
+            raise ReadModelUnavailable(
+                "worker applied amount requires complete current vendor resolution "
+                f"coverage: {exc}"
+            ) from exc
         projection_revision = _a8_component_revision(
             "worker_roster",
             {
                 "worker": _int(revisions.get("worker_revision")),
                 "flow": flow_revision,
+                "vendor_resolution": vendor_resolution_revision,
             },
         )
         scope_hash = _a8_scope_hash("worker_roster")
@@ -801,31 +845,51 @@ class PostgresReadModelProvider:
             """,
             params + (clean_limit + 1,),
         )
-        applied_rows = self._fetchall(
-            f"""
-            select coalesce(nullif(vendor.recognized_vendor_name,''),
-                            nullif(source.payee,''),'') as payee_name,
-                   round(sum(leaf.split_amount)::numeric,2) as applied_amount
-            from business_flow_projection_leaf_rows leaf
-            join source_transactions source
-              on source.source_key=leaf.source_key
-             and source.record_key=leaf.record_key
-             and coalesce(source.is_deleted,0)=0
-            left join business_vendor_resolution_rows vendor
-              on vendor.org_id=leaf.org_id
-             and vendor.source_key=leaf.source_key
-             and vendor.record_key=leaf.record_key
-            left join cell_state cell
-              on cell.org_id=leaf.org_id and cell.record_id=leaf.record_id
-             and cell.column='include_in_dynamic'
-             and coalesce(cell.is_deleted,0)=0
-            where leaf.org_id=%s and leaf.is_leaf=true
-              and {p1_effective_in_dynamic_sql()}
-            group by coalesce(nullif(vendor.recognized_vendor_name,''),
-                              nullif(source.payee,''),'')
-            """,
-            (self._org_id,),
+        page_match_names = sorted(
+            {
+                _text(row.get("recognized_name") or row.get("worker_name"))
+                .strip()
+                .casefold()
+                for row in rows[:clean_limit]
+                if _text(row.get("recognized_name") or row.get("worker_name")).strip()
+            }
         )
+        applied_rows = []
+        if page_match_names:
+            applied_rows = self._fetchall(
+                f"""
+                with matched_vendors as materialized (
+                  select vendor.org_id,vendor.source_key,vendor.record_key,
+                         vendor.effective_match_key as payee_name
+                  from business_vendor_resolution_rows vendor
+                  where vendor.org_id=%s
+                    and vendor.effective_match_key=any(%s)
+                )
+                select vendor.payee_name,
+                       round(sum(leaf.split_amount)::numeric,2) as applied_amount
+                from business_flow_projection_leaf_rows leaf
+                join matched_vendors vendor
+                  on vendor.org_id=leaf.org_id
+                 and vendor.source_key=leaf.source_key
+                 and vendor.record_key=leaf.record_key
+                join source_transactions source
+                  on source.source_key=leaf.source_key
+                 and source.record_key=leaf.record_key
+                 and coalesce(source.is_deleted,0)=0
+                left join cell_state cell
+                  on cell.org_id=leaf.org_id and cell.record_id=leaf.record_id
+                 and cell.column='include_in_dynamic'
+                 and coalesce(cell.is_deleted,0)=0
+                where leaf.org_id=%s and leaf.is_leaf=true
+                  and {p1_effective_in_dynamic_sql()}
+                group by vendor.payee_name
+                """,
+                (
+                    self._org_id,
+                    page_match_names,
+                    self._org_id,
+                ),
+            )
         applied_by_name: dict[str, float] = {}
         for row in applied_rows:
             payee_name = _text(row.get("payee_name")).strip().casefold()
@@ -874,6 +938,7 @@ class PostgresReadModelProvider:
             "component_revisions": {
                 "worker": _int(revisions.get("worker_revision")),
                 "flow": flow_revision,
+                "vendor_resolution": vendor_resolution_revision,
             },
             "generated_at": max(
                 _text(revisions.get("worker_generated_at")),
@@ -1113,6 +1178,15 @@ class PostgresReadModelProvider:
         next_cursor = ""
         if clean_project_ids:
             detail_query = """
+                with scoped_records as materialized (
+                  select scoped.org_id,scoped.source_key,scoped.record_key,
+                         min(scoped.recognized_project_id) as project_id
+                  from business_flow_projection_leaf_rows scoped
+                  where scoped.org_id=%s
+                    and scoped.is_leaf=true
+                    and scoped.recognized_project_id=any(%s)
+                  group by scoped.org_id,scoped.source_key,scoped.record_key
+                )
                 select scope.project_id as recognized_project_id,
                        leaf.source_key, leaf.record_key,
                        leaf.record_id, leaf.row_id, leaf.parent_row_id, leaf.level,
@@ -1136,16 +1210,11 @@ class PostgresReadModelProvider:
                        coalesce(vendor.recognized_vendor_name, '') as vendor_name,
                        coalesce(source.desc_reason, '') as desc_reason,
                        coalesce(source.desc_details, '') as desc_details
-                from business_flow_projection_leaf_rows leaf
-                join lateral (
-                  select min(scoped.recognized_project_id) as project_id
-                  from business_flow_projection_leaf_rows scoped
-                  where scoped.org_id=leaf.org_id
-                    and scoped.source_key=leaf.source_key
-                    and scoped.record_key=leaf.record_key
-                    and scoped.recognized_project_id=any(%s)
-                    and scoped.is_leaf=true
-                ) scope on scope.project_id is not null
+                from scoped_records scope
+                join business_flow_projection_leaf_rows leaf
+                  on leaf.org_id=scope.org_id
+                 and leaf.source_key=scope.source_key
+                 and leaf.record_key=scope.record_key
                 join source_transactions source
                   on source.source_key=leaf.source_key and source.record_key=leaf.record_key
                  and coalesce(source.is_deleted,0)=0
@@ -1174,6 +1243,7 @@ class PostgresReadModelProvider:
                        leaf.record_key, leaf.row_id) > (%s,%s,%s,%s)
                 """
                 params = (
+                    self._org_id,
                     list(clean_project_ids),
                     self._org_id,
                     cursor_key[0],
@@ -1183,7 +1253,12 @@ class PostgresReadModelProvider:
                     clean_limit + 1,
                 )
             else:
-                params = (list(clean_project_ids), self._org_id, clean_limit + 1)
+                params = (
+                    self._org_id,
+                    list(clean_project_ids),
+                    self._org_id,
+                    clean_limit + 1,
+                )
             detail_query += """
                 order by scope.project_id, leaf.source_key,
                          leaf.record_key, leaf.row_id

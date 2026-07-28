@@ -383,6 +383,25 @@ def test_duplicate_projection_normalization_restores_original_identity() -> None
     }
 
 
+def test_duplicate_projection_row_id_preserves_merge_compatible_identity() -> None:
+    original_id = mod.record_id_for_key("speed::9")
+    duplicate_id = mod.record_id_for_key("perf2x::speed::9")
+
+    assert mod._duplicate_projection_row_id(
+        f"{original_id}-L3-2",
+        original_record_id=original_id,
+        duplicate_record_id=duplicate_id,
+    ) == f"{duplicate_id}-L3-2"
+    assert (
+        mod._duplicate_projection_row_id(
+            "legacy-parent",
+            original_record_id=original_id,
+            duplicate_record_id=duplicate_id,
+        )
+        == "perf2x::legacy-parent"
+    )
+
+
 def test_binding_and_disposable_database_acknowledgement_fail_closed() -> None:
     args = argparse.Namespace(
         image_digest="sha256:" + "f" * 64,
@@ -510,6 +529,34 @@ def test_doubled_distribution_requires_exact_group_count_doubling() -> None:
     assert mod._doubled_distribution_matches(production, doubled) is True
     changed = [doubled[0].replace('"row_count":14', '"row_count":13')]
     assert mod._doubled_distribution_matches(production, changed) is False
+
+
+def test_duplicate_distribution_copies_every_tree_reused_by_production() -> None:
+    class Cursor:
+        def __init__(self) -> None:
+            self.statements: list[tuple[str, object]] = []
+            self.results = iter(
+                (
+                    [{"source_key": "speed_lark", "record_key": "speed::1"}],
+                    [],
+                )
+            )
+
+        async def execute(self, statement: str, params: object = None) -> None:
+            self.statements.append((statement, params))
+
+        async def fetchall(self) -> list[dict[str, object]]:
+            return next(self.results)
+
+    cursor = Cursor()
+
+    duplicate_record_ids = asyncio.run(mod._duplicate_distribution(cursor))
+
+    persisted_tree_sql, persisted_tree_params = cursor.statements[2]
+    assert "source.source_key=any(%s)" in persisted_tree_sql
+    assert "coalesce(changed.is_user_modified,0)=1" in persisted_tree_sql
+    assert persisted_tree_params == (list(mod.FLOW_PROJECTION_REUSED_SOURCE_KEYS),)
+    assert len(duplicate_record_ids) == 1
 
 
 def test_database_connection_evidence_hashes_but_never_emits_dsn() -> None:

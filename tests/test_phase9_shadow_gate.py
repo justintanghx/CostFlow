@@ -21,7 +21,7 @@ def _migration_root(tmp_path: Path) -> tuple[Path, list[tuple[str, str, str]]]:
     sql_dir = tmp_path / "business_api" / "sql"
     sql_dir.mkdir(parents=True)
     expected: list[tuple[str, str, str]] = []
-    for number in range(13, 43):
+    for number in range(13, 44):
         version = f"{number:03d}"
         name = f"{version}_gate_test.sql"
         payload = f"select '{version}' as migration_marker;\n"
@@ -296,6 +296,16 @@ def test_repository_catalog_keeps_pg15_plpgsql_syntax_and_ordered_hashes():
     assert "canonical_fingerprint" in by_version["042"].sql
     assert "canonical_content_hash" in by_version["042"].sql
     assert "source_form_key" in by_version["042"].sql
+    assert by_version["043"].filename == "043_phase7_read_plan_indexes.sql"
+    assert "idx_business_contract_attribution_contract_ids" not in by_version["043"].sql
+    assert "idx_business_flow_leaf_global_contract_row" in by_version["043"].sql
+    assert "idx_business_flow_leaf_global_contract_code" in by_version["043"].sql
+    assert "idx_business_flow_leaf_global_contract_section" in by_version["043"].sql
+    assert "idx_business_flow_leaf_global_contract_division" in by_version["043"].sql
+    assert "contract_match_code text" in by_version["043"].sql
+    assert "effective_match_key text" in by_version["043"].sql
+    assert "idx_business_vendor_resolution_effective_match" in by_version["043"].sql
+    assert "idx_source_transactions_normalized_payee" not in by_version["043"].sql
     for migration in migrations:
         sql = (mod.ROOT / "business_api" / "sql" / migration.filename).read_text(encoding="utf-8")
         assert (

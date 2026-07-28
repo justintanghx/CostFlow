@@ -54,6 +54,7 @@ from costflow.constants import (  # noqa: E402
     FLOW_PROJECTION_RATIO_HARD,
     FLOW_PROJECTION_RATIO_TARGET,
     FLOW_PROJECTION_RELEASE_VERSION,
+    FLOW_PROJECTION_REUSED_SOURCE_KEYS,
 )
 from costflow.paths import (  # noqa: E402
     linux_cgroup_cpu_max_path,
@@ -636,6 +637,18 @@ def _normalize_duplicate_projection(
     return row
 
 
+def _duplicate_projection_row_id(
+    value: Any,
+    *,
+    original_record_id: int,
+    duplicate_record_id: int,
+) -> str:
+    row_id = str(value or "")
+    if row_id.startswith(f"{original_record_id}-"):
+        return f"{duplicate_record_id}-{row_id.split('-', 1)[1]}"
+    return f"{_DUPLICATE_PREFIX}{row_id}"
+
+
 def _canonical_line(row: dict[str, Any]) -> str:
     normalized = {
         key: _amount_value(value) if key == "split_amount" else _json_value(value)
@@ -865,14 +878,24 @@ async def _duplicate_distribution(
     await cur.execute(
         """select selected.* from split_rows selected
         where selected.org_id='local' and coalesce(selected.is_deleted,0)=0
-          and exists (
-            select 1 from split_rows changed
-            where changed.org_id=selected.org_id
-              and changed.record_key=selected.record_key
-              and coalesce(changed.is_deleted,0)=0
-              and coalesce(changed.is_user_modified,0)=1
+          and (
+            exists (
+              select 1 from source_transactions source
+              where source.org_id=selected.org_id
+                and source.record_key=selected.record_key
+                and source.source_key=any(%s)
+                and coalesce(source.is_deleted,0)=0
+            )
+            or exists (
+              select 1 from split_rows changed
+              where changed.org_id=selected.org_id
+                and changed.record_key=selected.record_key
+                and coalesce(changed.is_deleted,0)=0
+                and coalesce(changed.is_user_modified,0)=1
+            )
           )
-        order by record_key,sort_order,row_id"""
+        order by record_key,sort_order,row_id""",
+        (list(FLOW_PROJECTION_REUSED_SOURCE_KEYS),),
     )
     manual_rows = [dict(row) for row in await cur.fetchall()]
     if manual_rows:
@@ -885,11 +908,25 @@ async def _duplicate_distribution(
         values = []
         for row in manual_rows:
             duplicate_record_key = f"{_DUPLICATE_PREFIX}{row['record_key']}"
+            original_record_id = record_id_for_key(str(row["record_key"]))
+            duplicate_record_id = record_id_for_key(duplicate_record_key)
             row["record_key"] = duplicate_record_key
-            row["record_id"] = record_id_for_key(duplicate_record_key)
-            row["row_id"] = f"{_DUPLICATE_PREFIX}{row['row_id']}"
+            row["record_id"] = duplicate_record_id
+            row["row_id"] = _duplicate_projection_row_id(
+                row["row_id"],
+                original_record_id=original_record_id,
+                duplicate_record_id=duplicate_record_id,
+            )
             parent = str(row.get("parent_row_id") or "")
-            row["parent_row_id"] = f"{_DUPLICATE_PREFIX}{parent}" if parent else None
+            row["parent_row_id"] = (
+                _duplicate_projection_row_id(
+                    parent,
+                    original_record_id=original_record_id,
+                    duplicate_record_id=duplicate_record_id,
+                )
+                if parent
+                else None
+            )
             values.append(tuple(row[column] for column in columns))
         await cur.executemany(sql, values)
     return duplicate_record_ids

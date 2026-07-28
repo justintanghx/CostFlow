@@ -285,6 +285,7 @@ def _persisted_vendor_rows(cursor: _VendorCursor) -> list[dict[str, Any]]:
                 "method": params[9],
                 "score": params[10],
                 "is_user_override": params[11],
+                "effective_match_key": params[15],
             }
         )
     return rows
@@ -351,6 +352,7 @@ def test_vendor_resolution_preserves_user_override_and_recomputes_all_automatic_
             "method": "user",
             "score": 1.0,
             "is_user_override": True,
+            "effective_match_key": "manual home depot",
         },
         {
             "record_key": cursor.record_keys[1],
@@ -363,6 +365,7 @@ def test_vendor_resolution_preserves_user_override_and_recomputes_all_automatic_
             "method": "exact_name",
             "score": 1.0,
             "is_user_override": False,
+            "effective_match_key": "fresh supply",
         },
         {
             "record_key": cursor.record_keys[2],
@@ -375,6 +378,7 @@ def test_vendor_resolution_preserves_user_override_and_recomputes_all_automatic_
             "method": "exact_name",
             "score": 1.0,
             "is_user_override": False,
+            "effective_match_key": "fresh supply",
         },
         {
             "record_key": cursor.record_keys[3],
@@ -387,6 +391,7 @@ def test_vendor_resolution_preserves_user_override_and_recomputes_all_automatic_
             "method": "",
             "score": 0.0,
             "is_user_override": False,
+            "effective_match_key": "mystery payee",
         },
         {
             "record_key": cursor.record_keys[4],
@@ -399,6 +404,7 @@ def test_vendor_resolution_preserves_user_override_and_recomputes_all_automatic_
             "method": "user",
             "score": 1.0,
             "is_user_override": True,
+            "effective_match_key": "manual unlisted supplier",
         },
     ]
     assert (
@@ -414,6 +420,41 @@ def test_vendor_resolution_preserves_user_override_and_recomputes_all_automatic_
         oracle.method,
         oracle.score,
     )
+
+
+def test_vendor_match_key_uses_effective_python_casefold_semantics() -> None:
+    from business_api.vendor_supplier_jobs import _effective_vendor_match_key
+
+    assert _effective_vendor_match_key(" ß ", "ignored") == "ss"
+    assert _effective_vendor_match_key("", " Raw Payee ") == "raw payee"
+
+
+def test_legacy_vendor_match_key_upgrade_uses_exact_casefold_per_identity() -> None:
+    from business_api.vendor_match_key_upgrade import _match_key_updates
+
+    updates = _match_key_updates(
+        [
+            {
+                "org_id": "local",
+                "source_key": "ramp",
+                "record_key": "legacy-1",
+                "recognized_vendor_name": " ß ",
+                "raw_payee": "ignored",
+            },
+            {
+                "org_id": "local",
+                "source_key": "legacy",
+                "record_key": "legacy-2",
+                "recognized_vendor_name": "",
+                "raw_payee": "  İSTANBUL PAYEE ",
+            },
+        ]
+    )
+
+    assert updates == [
+        ("ss", "local", "ramp", "legacy-1"),
+        ("i̇stanbul payee", "local", "legacy", "legacy-2"),
+    ]
 
 
 def test_supplier_rollup_includes_zero_master_and_leaf_unmatched_totals() -> None:

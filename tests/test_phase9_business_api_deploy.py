@@ -26,6 +26,59 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _migration_ledger_stdout(
+    contracts: tuple[dict[str, str], ...] | None = None,
+) -> str:
+    selected = contracts or deploy._migration_contracts()
+    return "".join(
+        f"{contract['version']}|{contract['filename']}|{contract['ledger_sha256']}\n"
+        for contract in selected
+    )
+
+
+def _migration_schema_stdout() -> str:
+    tokens = sorted(
+        set().union(*deploy._MIGRATION_SCHEMA_TOKENS.values())
+    )
+    return (
+        "\n".join(tokens)
+        + "\n"
+        + "generated_definitions|"
+        + json.dumps(deploy._MIGRATION_043_GENERATED_EXPRESSIONS, sort_keys=True)
+        + "\nindex_definitions|"
+        + json.dumps(deploy._MIGRATION_043_INDEX_DEFINITIONS, sort_keys=True)
+        + "\n"
+    )
+
+
+def _vendor_upgrade_stdout(*, legacy_null_count: int = 0) -> str:
+    return json.dumps(
+        {
+            "schema": "costflow.vendor_match_key_upgrade.v1",
+            "algorithm": "python.str.casefold.v1",
+            "batch_size": 1000,
+            "legacy_null_count": legacy_null_count,
+            "updated_count": legacy_null_count,
+            "verified_row_count": 3,
+            "remaining_null_count": 0,
+            "mismatch_count": 0,
+            "verification_sha256": "a" * 64,
+            "resolution_coverage": {
+                "active_identity_count": 3,
+                "current_resolution_count": 3,
+                "missing_resolution_count": 0,
+                "duplicate_resolution_count": 0,
+                "stale_batch_count": 0,
+                "stale_revision_count": 0,
+                "missing_match_key_count": 0,
+                "authority": "active_leaf_source_identity",
+                "verified": True,
+            },
+            "verified": True,
+        }
+    )
+
+
 def _write_business_scenario(
     tmp_path: Path,
     *,
@@ -656,37 +709,17 @@ def test_deploy_build_restart_and_readback_are_all_required(
         "compose_path": "/srv/supabase/docker/docker-compose.yml",
     }
     commands: list[str] = []
-    migration_contract = deploy._migration_042_contract()
-    schema_tokens = "\n".join(
-        [
-            "index.idx_source_import_batches_ramp_form_receipts",
-            "index.idx_source_transactions_ramp_form_retirement",
-            "index.uq_source_transactions_ramp_identity_v2",
-            "source_import_batches.business_changed",
-            "source_import_batches.canonical_multiset_hash",
-            "source_import_batches.file_sha256",
-            "source_import_batches.raw_multiset_hash",
-            "source_import_batches.receipt_status",
-            "source_import_batches.source_form_key",
-            "source_transactions.canonical_content_hash",
-            "source_transactions.canonical_fingerprint",
-            "source_transactions.identity_version",
-            "source_transactions.occurrence_ordinal",
-            "source_transactions.raw_row_hash",
-            "source_transactions.retirement_reason",
-            "source_transactions.source_form_key",
-            "source_transactions.transaction_parent_hash",
-        ]
-    )
 
     def fake_ssh(_values, command: str, *, timeout: int = 60):
         commands.append(command)
         if "config --services" in command:
             stdout = "business_api\ndiagnostics_retention\nkong\n"
         elif "select migration_version" in command:
-            stdout = f"042|{migration_contract['filename']}|{migration_contract['ledger_sha256']}\n"
+            stdout = _migration_ledger_stdout()
         elif "information_schema.columns" in command:
-            stdout = schema_tokens + "\n"
+            stdout = _migration_schema_stdout()
+        elif "business_api.vendor_match_key_upgrade" in command:
+            stdout = _vendor_upgrade_stdout(legacy_null_count=2)
         elif (
             f"cat /srv/supabase/docker/business_api/{deploy._RELEASE_BINDING_REMOTE_NAME}"
             in command
@@ -735,10 +768,13 @@ def test_deploy_build_restart_and_readback_are_all_required(
 
     assert [step.name for step in steps] == [
         "verify:compose",
-        "migration:apply-042",
+        "migration:apply-042-043",
         "migration:readback",
         "deploy:build",
+        "deploy:quiesce-business-api",
+        "upgrade:vendor-match-keys",
         "deploy:restart",
+        "readback:vendor-match-keys",
         "readback:release-binding",
         "readback:containers",
     ]
@@ -747,37 +783,57 @@ def test_deploy_build_restart_and_readback_are_all_required(
     assert any(" restart kong" in item for item in commands)
     assert readback["release_source"] == binding
     assert readback["migration"]["verified"] is True
-    assert readback["migration"]["schema_identity_count"] == 17
+    assert readback["migration"]["ordered_versions"] == ["042", "043"]
+    assert readback["migration"]["schema_identity_count"] == 29
+    assert readback["vendor_match_key_upgrade"]["before_restart"]["updated_count"] == 2
     assert set(readback["services"]) == {"business_api", "diagnostics_retention"}
     assert all(item["running"] is True for item in readback["services"].values())
+
+
+def test_migration_readback_rejects_missing_043_ledger() -> None:
+    contracts = deploy._migration_contracts()
+
+    with pytest.raises(RuntimeError, match=r"042\+043 ledger"):
+        deploy._parse_migration_readback(
+            ledger_stdout=_migration_ledger_stdout(contracts[:1]),
+            schema_stdout=_migration_schema_stdout(),
+            contracts=contracts,
+        )
+
+
+def test_migration_readback_rejects_wrong_043_generated_expression() -> None:
+    altered = dict(deploy._MIGRATION_043_GENERATED_EXPRESSIONS)
+    altered["contract_match_code"] = "lower(recognized_cost_code)"
+    schema_stdout = _migration_schema_stdout().replace(
+        json.dumps(deploy._MIGRATION_043_GENERATED_EXPRESSIONS, sort_keys=True),
+        json.dumps(altered, sort_keys=True),
+    )
+
+    with pytest.raises(RuntimeError, match="generated expression identity"):
+        deploy._parse_migration_readback(
+            ledger_stdout=_migration_ledger_stdout(),
+            schema_stdout=schema_stdout,
+            contracts=deploy._migration_contracts(),
+        )
+
+
+def test_deploy_rejects_incomplete_vendor_resolution_coverage_before_readiness() -> None:
+    payload = json.loads(_vendor_upgrade_stdout())
+    payload["resolution_coverage"].update(
+        {
+            "current_resolution_count": 2,
+            "missing_resolution_count": 1,
+            "verified": False,
+        }
+    )
+
+    with pytest.raises(RuntimeError, match="not verified"):
+        deploy._parse_vendor_match_key_upgrade(json.dumps(payload))
 
 
 def test_deploy_failure_reports_stage_and_hashes_without_remote_output(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    migration_contract = deploy._migration_042_contract()
-    schema_tokens = "\n".join(
-        [
-            "index.idx_source_import_batches_ramp_form_receipts",
-            "index.idx_source_transactions_ramp_form_retirement",
-            "index.uq_source_transactions_ramp_identity_v2",
-            "source_import_batches.business_changed",
-            "source_import_batches.canonical_multiset_hash",
-            "source_import_batches.file_sha256",
-            "source_import_batches.raw_multiset_hash",
-            "source_import_batches.receipt_status",
-            "source_import_batches.source_form_key",
-            "source_transactions.canonical_content_hash",
-            "source_transactions.canonical_fingerprint",
-            "source_transactions.identity_version",
-            "source_transactions.occurrence_ordinal",
-            "source_transactions.raw_row_hash",
-            "source_transactions.retirement_reason",
-            "source_transactions.source_form_key",
-            "source_transactions.transaction_parent_hash",
-        ]
-    )
-
     def fake_ssh(_values, command: str, *, timeout: int = 60):
         if "config --services" in command:
             return subprocess.CompletedProcess(
@@ -790,16 +846,14 @@ def test_deploy_failure_reports_stage_and_hashes_without_remote_output(
             return subprocess.CompletedProcess(
                 ["ssh"],
                 0,
-                stdout=(
-                    f"042|{migration_contract['filename']}|{migration_contract['ledger_sha256']}\n"
-                ),
+                stdout=_migration_ledger_stdout(),
                 stderr="",
             )
         if "information_schema.columns" in command:
             return subprocess.CompletedProcess(
                 ["ssh"],
                 0,
-                stdout=schema_tokens + "\n",
+                stdout=_migration_schema_stdout(),
                 stderr="",
             )
         if "base64 -d" in command:
