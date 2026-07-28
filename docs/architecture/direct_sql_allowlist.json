@@ -29,9 +29,9 @@
   {
     "file": "costflow/app/controllers/project_mapping.py",
     "pattern": "fetchall(",
-    "line_hint": 482,
+    "line_hint": 490,
     "line_hints": [
-      482
+      490
     ],
     "expected_hit_count": 1,
     "feature_id": "recognition",

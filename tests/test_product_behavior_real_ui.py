@@ -570,9 +570,7 @@ def test_static_qaction_uses_modal_safe_trigger(real_main_window, tmp_path: Path
         @pyqtSlot()
         def open_modal(self) -> None:
             self.called = True
-            self.ran_on_gui_thread = (
-                QThread.currentThread() is QApplication.instance().thread()
-            )
+            self.ran_on_gui_thread = QThread.currentThread() is QApplication.instance().thread()
             dialog = QMessageBox(
                 QMessageBox.Icon.Warning,
                 "Async worker",
@@ -591,9 +589,7 @@ def test_static_qaction_uses_modal_safe_trigger(real_main_window, tmp_path: Path
 
     async_worker = AsyncModalWorker(real_main_window)
     async_receiver = AsyncModalReceiver(real_main_window)
-    async_worker.completed.connect(
-        async_receiver.open_modal, Qt.ConnectionType.QueuedConnection
-    )
+    async_worker.completed.connect(async_receiver.open_modal, Qt.ConnectionType.QueuedConnection)
     action.triggered.connect(async_worker.start)
 
     async_started_at = time.monotonic()
@@ -606,8 +602,7 @@ def test_static_qaction_uses_modal_safe_trigger(real_main_window, tmp_path: Path
     assert async_elapsed < 0.8
     assert async_state["interaction_receipt"]["modal_observed"] is True
     assert (
-        async_state["interaction_receipt"]["modal_object_name"]
-        == "test_async_static_action_dialog"
+        async_state["interaction_receipt"]["modal_object_name"] == "test_async_static_action_dialog"
     )
     assert QApplication.activeModalWidget() is None
 
@@ -630,9 +625,7 @@ def test_static_qaction_uses_modal_safe_trigger(real_main_window, tmp_path: Path
                 "owner": "build_menus",
                 "action_id": "terminal.cyclic_menu",
                 "path": "costflow/views/shell/top_menu_bar.py",
-                "definition": (
-                    "setProperty('costflow_action_id', 'terminal.cyclic_menu')"
-                ),
+                "definition": ("setProperty('costflow_action_id', 'terminal.cyclic_menu')"),
             },
         }
     )
@@ -709,9 +702,7 @@ def test_static_qaction_uses_modal_safe_trigger(real_main_window, tmp_path: Path
     contract_action = probe.operation_binding(
         {
             "source": "static_inventory",
-            "inventory_id": (
-                "static:context_menu:stable:contract.open_preview_link:occurrence-1"
-            ),
+            "inventory_id": ("static:context_menu:stable:contract.open_preview_link:occurrence-1"),
             "static_category": "context_menu",
             "static_attributes": {
                 "owner": "GridInteractionMixin._v2_build_grid_context_extra_sections",
@@ -722,10 +713,7 @@ def test_static_qaction_uses_modal_safe_trigger(real_main_window, tmp_path: Path
         }
     )
 
-    assert (
-        contract_action["target"].property("costflow_action_id")
-        == "contract.open_preview_link"
-    )
+    assert contract_action["target"].property("costflow_action_id") == "contract.open_preview_link"
     assert contract_action["interaction"]["kind"] == "modal_cancel_trigger"
 
 
@@ -855,9 +843,7 @@ def test_current_probe_reuses_loopback_cloud_runtime_driver(
             observed.setdefault("events", []).append(f"build:{account_id}")
 
             def load_view(view_key, *, reuse_inflight=False):
-                observed["events"].append(
-                    f"await:{account_id}:{view_key}:{reuse_inflight}"
-                )
+                observed["events"].append(f"await:{account_id}:{view_key}:{reuse_inflight}")
                 return object()
 
             return SimpleNamespace(
@@ -1534,9 +1520,7 @@ def test_current_import_permission_snapshot_is_warmed_before_entry(
         real_main_window,
         "_v2_permission_snapshot_is_current",
         lambda candidate, *, user_id, project_uids: (
-            candidate is snapshot
-            and user_id == "account-a"
-            and project_uids == ("S0014",)
+            candidate is snapshot and user_id == "account-a" and project_uids == ("S0014",)
         ),
     )
     context = harness.HarnessContext(
@@ -1648,11 +1632,7 @@ def test_prepare_operation_skips_listener_for_static_action(
     real_main_window._v2_skip_cloud_change_listener_once = False
 
     probe.prepare_operation(
-        {
-            "operation_id": (
-                "inventory:static:qaction:stable:splits.hide:occurrence-1"
-            )
-        }
+        {"operation_id": ("inventory:static:qaction:stable:splits.hide:occurrence-1")}
     )
 
     assert real_main_window._v2_skip_cloud_change_listener_once is True

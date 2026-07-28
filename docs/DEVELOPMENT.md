@@ -304,6 +304,13 @@ source projections to advance from the same revision without collision.
 The full-cloud authority terminal consumes that exact ten-job receipt matrix,
 including lease, retry, dead-letter, audit and output-revision proof, rather
 than synthesizing unresolved job results from success-only polling.
+Its evidence-runner CLI accepts `--job-timeout-seconds`, defaults that watchdog
+to 120 seconds, and forwards an explicit override through the complete terminal
+path to the ten-job collector without changing the 11-import, 63-mutation,
+10-job or 14-view evidence cardinalities. Focused runner coverage proves both
+the default and an explicit 300-second formal-run override; this evidence
+watchdog does not change production job semantics or Phase 7 performance
+thresholds.
 
 CostFlow 2.2.2 server authority adds a complete `cloud_ui_snapshot.v1`
 runtime boundary for all 14 desktop views, including `__org__` snapshots that

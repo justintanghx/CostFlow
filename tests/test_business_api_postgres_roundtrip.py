@@ -322,6 +322,50 @@ def postgres_dsn():
                     updated_at text, revision integer not null default 1,
                     is_deleted integer not null default 0, deleted_at text, raw_json text
                 );
+                create function cf_reject_stale_write() returns trigger
+                language plpgsql as $$
+                begin
+                  if new.revision is not null and old.revision is not null
+                     and new.revision <= old.revision then
+                    raise exception 'stale write (occ): table=% key has revision %, incoming %',
+                      tg_table_name, old.revision, new.revision
+                      using errcode = 'check_violation';
+                  end if;
+                  return new;
+                end;
+                $$;
+                create table cloud_contract_ledger(
+                    id text primary key, org_id text not null, contract_no text,
+                    contract_name text, vendor_id text, vendor_name text,
+                    contract_amount double precision, payment_terms text, signed_date text,
+                    remark text, contract_plan_no text, contract_plan_name text,
+                    project_id text, contract_type text, contract_status text,
+                    contract_kind text, attachment_url text, created_at text, updated_at text,
+                    revision integer not null default 1, is_deleted integer not null default 0,
+                    deleted_at text, raw_json text, contracting_method text, award_status text,
+                    preview_url text, download_url text, content_hash text
+                );
+                create table cloud_contract_ledger_lines(
+                    id text primary key, org_id text not null, contract_id text not null,
+                    scope_cost_code text, split_amount double precision, created_at text,
+                    updated_at text, revision integer not null default 1,
+                    is_deleted integer not null default 0, deleted_at text, raw_json text,
+                    project_id text, content_hash text
+                );
+                create table cell_state(
+                    record_id bigint not null, "column" text not null, value text,
+                    source text not null default 'user', updated_at double precision not null,
+                    is_user_modified integer not null default 0, content_hash text,
+                    org_id text not null default 'local', revision bigint not null default 1,
+                    is_deleted integer not null default 0, deleted_at timestamptz, raw_json text,
+                    primary key(record_id, "column")
+                );
+                create trigger cf_reject_stale_write before update
+                  on cloud_contract_ledger for each row
+                  execute function cf_reject_stale_write();
+                create trigger cf_reject_stale_write before update
+                  on cloud_contract_ledger_lines for each row
+                  execute function cf_reject_stale_write();
                 insert into cloud_project_master(org_id, project_id) values ('local', 'project-1');
                 insert into cloud_vendor_master(org_id, vendor_id, vendor_name) values ('local', 'vendor-1', 'Acme');
                 insert into cloud_sessions(session_id, user_id) values
@@ -340,7 +384,7 @@ def postgres_dsn():
             conn.execute(
                 _schema_scoped_sql("business_api/sql/017_budget_custom_typed_write.sql", schema)
             )
-            required_projection_migrations = {"019", "026", "027"}
+            required_projection_migrations = {"019", "025", "026", "027"}
             for migration in discover_migrations():
                 if (
                     migration.version in required_projection_migrations

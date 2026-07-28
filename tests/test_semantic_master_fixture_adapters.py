@@ -434,7 +434,7 @@ def test_actual_legacy_dao_and_cloud_api_rows_share_full_semantic_contract(monke
         lambda _context, *, vendor_rows, to_float: [
             {
                 "record_identity": "V-1",
-                "amount": 25,
+                "amount": "25.00",
                 "split_result": {
                     "vendor_id": "V-1",
                     "vendor_name": "Vendor One",
@@ -472,6 +472,35 @@ def test_actual_legacy_dao_and_cloud_api_rows_share_full_semantic_contract(monke
                 }
             ]
         },
+        leaf_rows=[
+            {
+                "leaf_identity": "L-1",
+                "occurrence": 1,
+                "project_id": "P-1",
+                "amount": 10,
+                "effective": True,
+                "recognition_rule": {"project": "confirmed"},
+                "vendor_attribution": {
+                    "vendor_id": "V-1",
+                    "vendor_name": "Vendor One",
+                },
+                "other_attribution": {"record_id": 1},
+            },
+            {
+                "leaf_identity": "L-2",
+                "occurrence": 2,
+                "project_id": "P-1",
+                "amount": 15,
+                "effective": True,
+                "recognition_rule": {"project": "confirmed"},
+                "vendor_attribution": {
+                    "vendor_id": "V-1",
+                    "vendor_name": "Vendor One",
+                },
+                "other_attribution": {"record_id": 2},
+            },
+        ],
+        active_project_ids=["P-1"],
     )
 
     assert set(reference) == set(candidate)
@@ -521,6 +550,8 @@ def test_cloud_fixture_adapter_does_not_coerce_missing_revision_to_zero() -> Non
                     }
                 ]
             },
+            leaf_rows=[],
+            active_project_ids=["P-1"],
         )
 
 
@@ -559,6 +590,22 @@ def test_cloud_fixture_adapter_excludes_its_own_off_process_probe() -> None:
                 }
             ]
         },
+        leaf_rows=[
+            {
+                "leaf_identity": "L-1",
+                "occurrence": 1,
+                "project_id": "P-1",
+                "amount": 25,
+                "effective": True,
+                "recognition_rule": {"project": "confirmed"},
+                "vendor_attribution": {
+                    "vendor_id": "V-1",
+                    "vendor_name": "Vendor One",
+                },
+                "other_attribution": {"record_id": 1},
+            }
+        ],
+        active_project_ids=["P-1"],
     )
 
     assert candidate["import.off_process_cost.v1"] == []

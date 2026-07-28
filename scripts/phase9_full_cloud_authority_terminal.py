@@ -2383,6 +2383,7 @@ async def _collect_real_job_receipts_async(
     http: HttpPort,
     *,
     run_id: str,
+    job_timeout_seconds: float = 120.0,
 ) -> dict[str, Any]:
     """Run the existing real ten-job collector in the disposable terminal DB."""
     try:
@@ -2416,6 +2417,7 @@ async def _collect_real_job_receipts_async(
             connection=connection,
             fixture_connection=fixture_connection,
             run_id=f"{run_id}:jobs",
+            job_timeout_seconds=job_timeout_seconds,
         )
     except TerminalExecutionError:
         raise
@@ -2431,10 +2433,18 @@ def _collect_real_job_receipts(
     http: HttpPort,
     *,
     run_id: str,
+    job_timeout_seconds: float = 120.0,
 ) -> dict[str, Any]:
     if os.name == "nt":
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
-    return asyncio.run(_collect_real_job_receipts_async(scenario, http, run_id=run_id))
+    return asyncio.run(
+        _collect_real_job_receipts_async(
+            scenario,
+            http,
+            run_id=run_id,
+            job_timeout_seconds=job_timeout_seconds,
+        )
+    )
 
 
 def _job_rows_from_actual_receipts(
@@ -2845,6 +2855,7 @@ def run_terminal(
     http: HttpPort,
     postgres: PostgresPort,
     ui: UiDriverPort,
+    job_timeout_seconds: float = 120.0,
 ) -> dict[str, Any]:
     _create_fresh_output_dir(output_dir)
     contract = source_contract()
@@ -3002,7 +3013,12 @@ def run_terminal(
 
     try:
         job_rows = _job_rows_from_actual_receipts(
-            _collect_real_job_receipts(scenario, http, run_id=run_id),
+            _collect_real_job_receipts(
+                scenario,
+                http,
+                run_id=run_id,
+                job_timeout_seconds=job_timeout_seconds,
+            ),
             binding=scenario.binding,
             expected_jobs=contract["jobs"],
         )
@@ -3446,6 +3462,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--construction-ramp-receipt", type=Path)
     parser.add_argument("--write-unresolved-contract", type=Path)
     parser.add_argument("--unresolved-reason", default="runtime_fixture_unavailable")
+    parser.add_argument("--job-timeout-seconds", type=float, default=120.0)
     args = parser.parse_args(argv)
     if args.prepare_import_fixtures is not None:
         if any(
@@ -3560,6 +3577,7 @@ def main(argv: list[str] | None = None) -> int:
                         work_dir=Path(temp),
                         binding=scenario.binding,
                     ),
+                    job_timeout_seconds=args.job_timeout_seconds,
                 )
     except Exception as exc:
         if scenario is not None and formal_preconditions_valid:

@@ -749,6 +749,7 @@ def test_payment_widget_payload_indexes_month_timeline_by_project(tmp_path, monk
             "01-00-0000": {
                 "budget": 100,
                 "dynamic": 75,
+                "incurred": 5448687.17,
                 "desc": "一般要求",
             }
         },

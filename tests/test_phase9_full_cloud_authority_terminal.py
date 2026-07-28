@@ -693,7 +693,8 @@ def test_formal_cli_manages_bound_loopback_runtime_around_terminal(
     monkeypatch.setattr(authority, "RealPostgres", lambda _dsn: object())
     monkeypatch.setattr(authority, "RealUiDriver", lambda **_kwargs: object())
 
-    def terminal(*_args, **_kwargs):
+    def terminal(*_args, **kwargs):
+        assert kwargs["job_timeout_seconds"] == 120.0
         events.append("terminal")
         return {"ready": True}
 
@@ -711,6 +712,149 @@ def test_formal_cli_manages_bound_loopback_runtime_around_terminal(
         == 0
     )
     assert events == ["runtime-start", "terminal", "runtime-stop"]
+
+
+def test_formal_cli_threads_explicit_job_timeout_through_complete_runner_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import psycopg
+
+    scenario_path, _ = _scenario(tmp_path, monkeypatch)
+    runtime = SimpleNamespace(close_calls=0)
+    owner = SimpleNamespace(close_calls=0)
+    connections = iter((runtime, owner))
+    observed_timeouts: list[float] = []
+
+    async def close_runtime() -> None:
+        runtime.close_calls += 1
+
+    async def close_owner() -> None:
+        owner.close_calls += 1
+
+    runtime.close = close_runtime
+    owner.close = close_owner
+
+    async def connect(_dsn, **_kwargs):
+        return next(connections)
+
+    async def collect(
+        scenario,
+        *,
+        http,
+        connection,
+        fixture_connection,
+        run_id,
+        job_timeout_seconds,
+    ):
+        assert http is http_port
+        assert connection is runtime
+        assert fixture_connection is owner
+        assert run_id.endswith(":jobs")
+        observed_timeouts.append(job_timeout_seconds)
+        return _actual_job_payload(binding=scenario.binding)
+
+    @contextmanager
+    def managed(*_args, **_kwargs):
+        yield {}
+
+    def mutations(scenario, _http, *, authority_trace, run_id):
+        assert authority_trace == _authority_trace()
+        return {
+            "mutations": [
+                {
+                    "operation": fixture["operation"],
+                    "entity_type": fixture["entity_type"],
+                    "status": "passed",
+                    "receipt": {
+                        "audit_id": f"audit-{fixture['operation']}-{fixture['entity_type']}",
+                        "operation_id": run_id,
+                        "revision": 1,
+                        "content_hash": "a" * 64,
+                    },
+                }
+                for fixture in scenario.mutations
+            ]
+        }
+
+    class Postgres:
+        @staticmethod
+        def verify_import(receipt):
+            return {"revision": receipt["revision"]}
+
+        @staticmethod
+        def verify_phase3_ramp_receipts(_receipts):
+            return {"passed": True}
+
+    class Ui:
+        @staticmethod
+        def import_file(row):
+            return {
+                "import_type": row["import_type"],
+                "revision": 1,
+                "second_client_revision": 1,
+                "authority_counters": _zero_import_authority_counters(),
+            }
+
+        @staticmethod
+        def authority_trace():
+            return _authority_trace()
+
+    http_port = object()
+    monkeypatch.setattr(authority, "_assert_clean_checkout", lambda _binding: None)
+    monkeypatch.setattr(authority, "managed_semantic_loopback_runtime", managed)
+    monkeypatch.setattr(authority, "RealHttp", lambda _url: http_port)
+    monkeypatch.setattr(authority, "RealPostgres", lambda _dsn: Postgres())
+    monkeypatch.setattr(authority, "RealUiDriver", lambda **_kwargs: Ui())
+    monkeypatch.setattr(authority, "_shipping_reachability_receipt", lambda: {"passed": True})
+    monkeypatch.setattr(authority, "_collect_real_mutation_receipts", mutations)
+    monkeypatch.setattr(
+        authority,
+        "_view_receipts",
+        lambda *_args: [
+            {"view_key": view_key, "passed": True} for view_key in sorted(CLOUD_VIEW_PATHS)
+        ],
+    )
+    monkeypatch.setattr(
+        psycopg.AsyncConnection,
+        "connect",
+        staticmethod(connect),
+    )
+    monkeypatch.setattr(
+        job_receipts,
+        "_cleanup_dsn",
+        lambda runtime_dsn: runtime_dsn,
+    )
+    monkeypatch.setattr(job_receipts, "collect_job_matrix", collect)
+    output_dir = tmp_path / "terminal-explicit-timeout"
+
+    assert (
+        main(
+            [
+                "--scenario",
+                str(scenario_path),
+                "--output-dir",
+                str(output_dir),
+                "--job-timeout-seconds",
+                "300.0",
+            ]
+        )
+        == 0
+    )
+
+    manifest = json.loads(
+        (output_dir / "full-cloud-authority-terminal.json").read_text(encoding="utf-8")
+    )
+    typed = manifest["sections"]["typed_mutations_jobs"]
+    assert observed_timeouts == [300.0]
+    assert runtime.close_calls == 1
+    assert owner.close_calls == 1
+    assert len(manifest["sections"]["imports"]["matrix"]) == 11
+    assert len(typed["mutations"]) == 63
+    assert len(typed["jobs"]) == 10
+    assert len(manifest["sections"]["views"]["matrix"]) == 14
+    assert manifest["coverage"]["expected_ids"] == manifest["coverage"]["visited_ids"]
+    assert manifest["coverage"]["collect_all"] is True
 
 
 def test_checkout_binding_requires_clean_exact_head_and_tree(
@@ -1822,11 +1966,20 @@ def test_real_job_entry_uses_matching_owner_fixture_connection(
     async def connect(_dsn, **_kwargs):
         return next(connections)
 
-    async def collect(_scenario, *, http, connection, fixture_connection, run_id):
+    async def collect(
+        _scenario,
+        *,
+        http,
+        connection,
+        fixture_connection,
+        run_id,
+        job_timeout_seconds,
+    ):
         assert http is http_port
         assert connection is runtime
         assert fixture_connection is owner
         assert run_id == "terminal-run:jobs"
+        assert job_timeout_seconds == 120.0
         return {"ready": True}
 
     monkeypatch.setattr(
@@ -1864,8 +2017,9 @@ def test_full_terminal_uses_real_job_collector_without_changing_import_or_mutati
     job_payload = _actual_job_payload(binding=scenario.binding)
     calls: list[str] = []
 
-    def collect(actual_scenario, _http, *, run_id):
+    def collect(actual_scenario, _http, *, run_id, job_timeout_seconds):
         assert actual_scenario is scenario
+        assert job_timeout_seconds == 120.0
         calls.append(run_id)
         return job_payload
 

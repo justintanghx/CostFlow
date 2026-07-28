@@ -777,6 +777,8 @@ class _LiveHttp:
         self,
         credentials: _LoginCredentials,
     ) -> tuple[dict[str, Any], float]:
+        import httpx
+
         from costflow import __version__
 
         started = time.perf_counter()
@@ -800,6 +802,10 @@ class _LiveHttp:
         except RequestDeadlineExceeded as exc:
             self._deadline_expired.set()
             raise SamplingError(str(exc)) from exc
+        except httpx.TimeoutException as exc:
+            raise SamplingError(
+                f"live authentication request timed out after {self.timeout_seconds:.2f}s"
+            ) from exc
         except Exception as exc:
             raise SamplingError(f"live authentication endpoint unavailable: {exc}") from exc
         if response.status_code != 200:

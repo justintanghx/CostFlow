@@ -992,6 +992,7 @@ def test_manual_source_button_runs_preview_confirm_off_ui_thread_then_refreshes(
     assert all(thread_id != ui_thread for _name, thread_id in lifecycle.calls)
     assert window._manual_import_done is False
     assert window._manual_import_refreshed is False
+    qapp.processEvents()
 
     warnings: list[str] = []
     monkeypatch.setattr(

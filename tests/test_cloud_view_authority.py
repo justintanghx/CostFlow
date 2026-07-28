@@ -1515,9 +1515,7 @@ def test_snapshot_refresh_hides_previous_revision_until_atomic_publish(loaded_wi
         timeout=8.0,
     )
     assert window._v2_dyn_grid.grid_model().rows()[0].raw_cells["marker"] == "cloud"
-    assert [index.row() for index in window._v2_dyn_grid.selectionModel().selectedIndexes()] == [
-        0
-    ]
+    assert [index.row() for index in window._v2_dyn_grid.selectionModel().selectedIndexes()] == [0]
 
 
 def test_real_view_switch_entry_routes_all_14_modes_without_local_presenter(
