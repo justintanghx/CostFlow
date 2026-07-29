@@ -121,7 +121,7 @@ def _valid_machine_payload() -> tuple[dict[str, object], dict[str, str], dict[st
                 "effective_cpu_count": 4,
                 "cpuset_cpu_count": 4,
                 "visible_cpu_count": 4,
-                "memory_limit_bytes": 8 * 1024**3,
+                "memory_limit_bytes": 4 * 1024**3,
                 "source_bind_mount": False,
             },
             "database_connection": {"database": "costflow_staging"},
@@ -330,7 +330,7 @@ def test_absolute_or_ratio_hard_limit_is_red(
     assert any(failure in item for item in failures)
 
 
-def test_environment_must_prove_exact_four_cores_and_eight_gib(
+def test_environment_must_prove_exact_four_cores_and_four_gib(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -338,7 +338,7 @@ def test_environment_must_prove_exact_four_cores_and_eight_gib(
     memory = tmp_path / "memory.max"
     cpuset = tmp_path / "cpuset.cpus.effective"
     cpu.write_text("400000 100000\n", encoding="ascii")
-    memory.write_text(f"{8 * 1024**3}\n", encoding="ascii")
+    memory.write_text(f"{4 * 1024**3}\n", encoding="ascii")
     cpuset.write_text("0-3\n", encoding="ascii")
     container_marker = tmp_path / ".dockerenv"
     container_marker.touch()
@@ -352,9 +352,12 @@ def test_environment_must_prove_exact_four_cores_and_eight_gib(
     )
 
     assert environment["effective_cpu_count"] == 4
-    assert environment["memory_limit_bytes"] == 8 * 1024**3
+    assert environment["memory_limit_bytes"] == 4 * 1024**3
     assert environment["cpuset_cpu_count"] == 4
     assert mod._environment_failures(environment) == []
+
+    environment["memory_limit_bytes"] = 8 * 1024**3
+    assert mod._environment_failures(environment) == ["memory limit is not exactly 4 GiB"]
 
 
 def test_duplicate_projection_normalization_restores_original_identity() -> None:
@@ -495,7 +498,7 @@ def test_source_mount_evidence_rejects_mount_over_image_source(tmp_path: Path) -
         "effective_cpu_count": 4,
         "cpuset_cpu_count": 4,
         "visible_cpu_count": 4,
-        "memory_limit_bytes": 8 * 1024**3,
+        "memory_limit_bytes": 4 * 1024**3,
         **evidence,
     }
     assert mod._environment_failures(environment) == [

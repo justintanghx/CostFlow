@@ -127,7 +127,7 @@ FLOW_PROJECTION_DOUBLE_HARD_SECONDS = 60.0
 FLOW_PROJECTION_RATIO_TARGET = 2.2
 FLOW_PROJECTION_RATIO_HARD = 2.5
 FLOW_PROJECTION_MEASUREMENT_CPU_COUNT = 4
-FLOW_PROJECTION_MEASUREMENT_MEMORY_BYTES = 8 * 1024**3
+FLOW_PROJECTION_MEASUREMENT_MEMORY_BYTES = 4 * 1024**3
 
 # --- Lark / Ramp browser-automation source configuration ---------------------
 # Bitable export URLs, expected URL markers, sheet names and column extents used

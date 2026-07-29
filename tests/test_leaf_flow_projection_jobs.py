@@ -1905,6 +1905,9 @@ def test_business_api_image_contains_the_exact_projection_collector() -> None:
         "COPY scripts/phase9_projection_performance_collect.py "
         "/app/scripts/phase9_projection_performance_collect.py"
     ) in dockerfile
+    assert (
+        "COPY scripts/phase9_terminal_credentials.py /app/scripts/phase9_terminal_credentials.py"
+    ) in dockerfile
 
 
 def test_leaf_projection_rerun_is_deterministic_and_replaces_scope_first() -> None:

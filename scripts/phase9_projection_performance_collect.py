@@ -1,4 +1,4 @@
-"""Measure the authoritative flow projection in one disposable 4c/8GiB database.
+"""Measure the authoritative flow projection in one disposable 4c/4GiB database.
 
 The command is intentionally narrow: it exercises the real PostgreSQL rebuild,
 compares every optimized leaf field with a same-H run of the unoptimized
@@ -494,7 +494,7 @@ def _environment_failures(environment: dict[str, Any]) -> list[str]:
     if environment.get("visible_cpu_count") != EXPECTED_CPU_COUNT:
         failures.append("container-visible CPU count is not exactly 4 cores")
     if environment.get("memory_limit_bytes") != EXPECTED_MEMORY_BYTES:
-        failures.append("memory limit is not exactly 8 GiB")
+        failures.append("memory limit is not exactly 4 GiB")
     if environment.get("source_bind_mount") is True:
         failures.append("Business API source root is covered by a runtime mount")
     return failures

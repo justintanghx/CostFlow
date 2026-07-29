@@ -652,7 +652,7 @@ def _staging_manifest(tmp_path: Path) -> tuple[Path, dict[str, str]]:
             "benchmark_environment": {
                 "cpu_quota_cores": 4,
                 "visible_cpu_cores": 4,
-                "memory_limit_bytes": 8 * 1024**3,
+                "memory_limit_bytes": 4 * 1024**3,
                 "runtime_identity": "docker:costflow-222-performance",
                 "evidence_sha256": "7" * 64,
                 "production_environment_sha256": "6" * 64,
@@ -1410,7 +1410,7 @@ def test_staging_performance_requires_warmed_three_run_near_linear_contract(
     )
 
     failures = payload["section_status"]["performance"]["blocking_failures"]
-    assert "benchmark environment effective limits must be 4 cores and 8 GiB" in failures
+    assert "benchmark environment effective limits must be 4 cores and 4 GiB" in failures
     assert "benchmark environment runtime identity is not SHA-bound" in failures
     assert "benchmark production and synthetic_2x environments do not match" in failures
     assert "benchmark environment must use the same H and database config" in failures
@@ -1479,7 +1479,7 @@ def test_staging_performance_rejects_unconstrained_runtime_self_declaration(
     raw = json.loads(manifest.read_text(encoding="utf-8"))
     raw["sections"]["performance"]["benchmark_environment"] = {
         "cpu_cores": 4,
-        "memory_gb": 8,
+        "memory_gb": 4,
         "cpu_quota_cores": 0,
         "visible_cpu_cores": 4,
         "memory_limit_bytes": 0,
@@ -1500,7 +1500,7 @@ def test_staging_performance_rejects_unconstrained_runtime_self_declaration(
     )
 
     failures = payload["section_status"]["performance"]["blocking_failures"]
-    assert "benchmark environment effective limits must be 4 cores and 8 GiB" in failures
+    assert "benchmark environment effective limits must be 4 cores and 4 GiB" in failures
 
 
 def test_staging_performance_rejects_median_ratio_above_release_hard_maximum(

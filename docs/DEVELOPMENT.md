@@ -402,7 +402,7 @@ reassembled in the original lane order; every task receives the full current
 source/master/rule inputs. Workers return compact preformatted COPY chunks and a
 failed shard is discarded before any database write. Small scoped jobs remain
 inline so ordinary edits do not pay process-startup cost. The staging
-performance collector runs the real rebuild in an exact 4-core/8-GiB cgroup,
+performance collector runs the real rebuild in an exact 4-core/4-GiB cgroup,
 uses one warm-up plus three measured runs for both 30,685 active sources
 (`speed_lark=24,295`, `payment_lark=2,770`, `ramp=3,620`) and a
 distribution-preserving independent-key 2x set. The existing split inventory is
@@ -411,9 +411,10 @@ of carrying the superseded 43,315-row value forward as a release fact. The
 collector fails closed on an incomplete binding, absolute hard limits, the exact
 unrounded median ratio, or any full-field difference from the same-H
 unoptimized recognition oracle. The
-collector is copied into the Business API image so formal measurements execute
-the immutable image bytes without a host source bind; only the evidence output
-directory is mounted. Build-time commit/tree/archive labels must match the
+collector and its tracked credential-sanitization dependency are copied into
+the Business API image so formal measurements execute self-contained immutable
+image bytes without a host source bind; only the evidence output directory is
+mounted. Build-time commit/tree/archive labels must match the
 requested evidence binding, mountinfo must prove the image source root is not
 covered, planner statistics are refreshed after constructing the independent-key
 2x set, and every one of the three measured count/hash results must match the
@@ -2037,7 +2038,10 @@ Phase 2 focused additions:
   `test_phase9_acceptance_evidence.py`,
   `test_phase9_projection_performance_collect.py`,
   `test_phase9_staging_client_performance.py` and
-  `test_release_222_contract.py`. Signed-process import acceptance drives the
+  `test_release_222_contract.py`. The focused projection tests require the
+  self-contained image dependency set, accept exactly four cores and 4 GiB,
+  reject other cgroup limits, and require the evaluator to enforce that same
+  constant-backed memory contract. Signed-process import acceptance drives the
   real Startup, Ramp-form, file-picker and preview-cancel dialogs; its
   pre-trigger deadline is also enforced by a task-owned watchdog thread that
   records the exact shown-dialog state and requests both native-window and Qt

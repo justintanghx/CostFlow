@@ -35,6 +35,7 @@ from business_api.performance_evidence_binding import (  # noqa: E402
 )
 from costflow.constants import (  # noqa: E402
     FLOW_PROJECTION_EXPECTED_PRODUCTION_SOURCE_COUNTS,
+    FLOW_PROJECTION_MEASUREMENT_MEMORY_BYTES,
 )
 from scripts.phase9_capture_business_restore_expected import (  # noqa: E402
     EXPECTED_BUSINESS_TABLE_MANIFEST,
@@ -2338,9 +2339,10 @@ def _validate_performance(section: dict[str, Any]) -> list[str]:
     if (
         _as_finite_number(benchmark_environment.get("cpu_quota_cores")) != 4
         or benchmark_environment.get("visible_cpu_cores") != 4
-        or benchmark_environment.get("memory_limit_bytes") != 8 * 1024**3
+        or benchmark_environment.get("memory_limit_bytes")
+        != FLOW_PROJECTION_MEASUREMENT_MEMORY_BYTES
     ):
-        failures.append("benchmark environment effective limits must be 4 cores and 8 GiB")
+        failures.append("benchmark environment effective limits must be 4 cores and 4 GiB")
     runtime_identity = str(benchmark_environment.get("runtime_identity") or "").strip()
     if not runtime_identity or not _valid_sha256(benchmark_environment.get("evidence_sha256")):
         failures.append("benchmark environment runtime identity is not SHA-bound")
