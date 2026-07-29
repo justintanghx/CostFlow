@@ -1137,6 +1137,67 @@ def test_import_second_client_readback_loads_real_authority_view(
     assert state["authority_content_hash"] == "a" * 64
 
 
+def test_import_primary_readback_refreshes_same_authority_view(
+    real_main_window,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    requested: list[ViewMode] = []
+    awaited: list[str] = []
+    context = harness.HarnessContext(
+        kind="current",
+        phase="behavior",
+        fixture={},
+        fixture_path=tmp_path / "fixture.json",
+        profile_root=tmp_path,
+        contract={"required_imports": []},
+        entry_inventory={},
+        runtime_root=ROOT,
+        runtime_binding=_git_binding(),
+    )
+    probe = harness._TrackedCostFlowProbe(
+        context=context,
+        window=real_main_window,
+        close_callback=lambda: None,
+        cleanup_callback=lambda: None,
+        backend="postgres_staging",
+    )
+    real_main_window._v2_view_mode = ViewMode.FLOW
+    monkeypatch.setattr(
+        real_main_window,
+        "_v2_request_authoritative_view",
+        lambda mode: requested.append(mode) or True,
+    )
+    monkeypatch.setattr(
+        probe,
+        "_await_authoritative_view",
+        lambda view: awaited.append(view),
+    )
+    monkeypatch.setattr(
+        probe,
+        "_grid_state",
+        lambda: {
+            "visible_record_ids": ["row-a"],
+            "visible_count": 1,
+            "visible_column_ids": [],
+            "view_mode": "flow",
+            "totals": {},
+        },
+    )
+    monkeypatch.setattr(
+        probe,
+        "_revision_and_hash",
+        lambda: ("view-revision-13", "b" * 64),
+    )
+
+    state = probe._load_primary_import_view("source_ramp")
+
+    assert requested == [ViewMode.FLOW]
+    assert awaited == ["flow"]
+    assert state["authority_revision"] == "view-revision-13"
+    assert state["authority_content_hash"] == "b" * 64
+
+
 def test_off_process_import_drains_projection_jobs_before_stable_readback(
     real_main_window,
     tmp_path: Path,

@@ -1709,8 +1709,11 @@ class _TrackedCostFlowProbe:
 
     def _load_primary_import_view(self, import_type: str) -> dict[str, Any]:
         view = self._import_readback_view(import_type)
-        if str(getattr(getattr(self.window, "_v2_view_mode", None), "value", "")) != view:
+        active_mode = getattr(self.window, "_v2_view_mode", None)
+        if str(getattr(active_mode, "value", "")) != view:
             self._view_button(view).click()
+        elif not self.window._v2_request_authoritative_view(active_mode):
+            raise HarnessError(f"authoritative view refresh rejected: {view}")
         self._await_authoritative_view(view)
         state = self._grid_state()
         revision, content_hash = self._revision_and_hash()

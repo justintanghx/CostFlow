@@ -768,7 +768,7 @@ def test_postgres_event_wait_uses_native_bounded_notification_iteration() -> Non
     assert all(timeout > 0 and stop_after == 1 for timeout, stop_after in calls)
 
 
-def test_postgres_event_wait_returns_cancelled_lease_after_current_native_slice() -> None:
+def test_postgres_event_wait_finishes_native_slice_before_cancel_returns() -> None:
     async def scenario() -> tuple[list[bool], bool, int, float]:
         entered = asyncio.Event()
         returned_active: list[bool] = []
@@ -830,23 +830,21 @@ def test_postgres_event_wait_returns_cancelled_lease_after_current_native_slice(
         loop = asyncio.get_running_loop()
         cancelled_at = loop.time()
         task.cancel()
+        await asyncio.sleep(0)
+        assert task.cancel() is True
         with pytest.raises(asyncio.CancelledError):
             await task
-        lease_stayed_owned_after_client_cancel = returned_active == []
-        for _attempt in range(500):
-            if returned_active:
-                break
-            await asyncio.sleep(0.001)
+        lease_returned_before_cancel_completed = returned_active == [False]
         return (
             returned_active,
-            lease_stayed_owned_after_client_cancel,
+            lease_returned_before_cancel_completed,
             notify_calls,
             loop.time() - cancelled_at,
         )
 
-    returned_active, lease_stayed_owned, notify_calls, elapsed = asyncio.run(scenario())
+    returned_active, lease_returned, notify_calls, elapsed = asyncio.run(scenario())
 
-    assert lease_stayed_owned is True
+    assert lease_returned is True
     assert returned_active == [False]
     assert notify_calls == 1
     assert elapsed < 1.0

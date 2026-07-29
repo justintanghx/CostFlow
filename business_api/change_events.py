@@ -9,6 +9,8 @@ from collections.abc import AsyncIterator, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
+from anyio import CancelScope
+
 from .models import ChangeEventItem, ChangeEventPage
 from .postgres_pool import AsyncPostgresPool
 
@@ -287,14 +289,17 @@ class PostgresChangeEventStore:
             return bool(await asyncio.shield(wait_task))
         except asyncio.CancelledError:
             stop_requested.set()
-
-            def consume_result(task: asyncio.Task[bool]) -> None:
-                try:
-                    task.result()
-                except (asyncio.CancelledError, Exception):
-                    pass
-
-            wait_task.add_done_callback(consume_result)
+            with CancelScope(shield=True):
+                while not wait_task.done():
+                    try:
+                        await asyncio.shield(wait_task)
+                    except asyncio.CancelledError:
+                        continue
+                if not wait_task.cancelled():
+                    try:
+                        wait_task.result()
+                    except Exception:
+                        pass
             raise
 
 
