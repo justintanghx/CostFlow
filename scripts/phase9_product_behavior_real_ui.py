@@ -2,8 +2,8 @@
 
 The historical baseline is reference-only.  This harness never samples elapsed
 time and never emits performance measurements.  The current-side run produces
-only ``candidate_behavior`` evidence from the exact source candidate; signed
-GUI acceptance and performance use separate evidence contracts.
+``candidate_behavior`` or ``product_operation_performance`` evidence from the
+exact source candidate, as selected by its fixed outer runner.
 
 The driver is intentionally built in.  Arbitrary ``build_probe`` modules are
 not accepted because a synthetic ``QMainWindow`` can otherwise masquerade as
@@ -66,6 +66,9 @@ OBSERVATIONS_SCHEMA = "costflow.product_behavior_observations.v1"
 CONTRACT_SCHEMA = "costflow.product_behavior_parity.contract.v1"
 FIXTURE_SCHEMA = "costflow.product_behavior_fixture.v1"
 ENTRY_INVENTORY_SCHEMA = "costflow.product_behavior_entry_inventory.v1"
+CURRENT_EVIDENCE_PHASES = frozenset(
+    {"candidate_behavior", "product_operation_performance"}
+)
 SOURCE_ROW_IMPORT_TYPES = frozenset(
     {"source_speed_lark", "source_payment_lark", "source_ramp"}
 )
@@ -73,6 +76,23 @@ SOURCE_ROW_IMPORT_TYPES = frozenset(
 
 class HarnessError(RuntimeError):
     """Raised when a real UI observation cannot be proven."""
+
+
+def _evidence_phase(kind: str) -> str:
+    if kind == "old":
+        return "behavior"
+    phase = str(
+        os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_EVIDENCE_PHASE") or ""
+    ).strip()
+    if not phase:
+        return "candidate_behavior"
+    if phase not in CURRENT_EVIDENCE_PHASES:
+        allowed = ", ".join(sorted(CURRENT_EVIDENCE_PHASES))
+        raise HarnessError(
+            "COSTFLOW_PRODUCT_BEHAVIOR_EVIDENCE_PHASE must be one of "
+            f"{allowed}"
+        )
+    return phase
 
 
 def _safe_runtime_error(kind: str, item_id: str, error: BaseException) -> dict[str, Any]:
@@ -2881,7 +2901,7 @@ def run_harness(
 ) -> dict[str, Any]:
     if kind not in {"old", "current"}:
         raise HarnessError("kind must be old or current")
-    evidence_phase = "behavior" if kind == "old" else "candidate_behavior"
+    evidence_phase = _evidence_phase(kind)
     contract = _json_object(contract_path, "contract")
     fixture = _json_object(fixture_path, "fixture")
     inventory = _json_object(entry_inventory_path, "entry inventory")
@@ -3248,7 +3268,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         runtime_required_manifest = Path(value) if value else None
     if not str(fixture) or not str(output):
         return 1
+    evidence_phase = "candidate_behavior"
     try:
+        evidence_phase = _evidence_phase(args.kind)
         run_harness(
             kind=args.kind,
             contract_path=args.contract,
@@ -3266,9 +3288,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 json.dump(
                     {
                         "schema": OBSERVATIONS_SCHEMA,
-                        "evidence_phase": (
-                            "behavior" if args.kind == "old" else "candidate_behavior"
-                        ),
+                        "evidence_phase": evidence_phase,
                         "ready": False,
                         "kind": args.kind,
                         "error": error["sanitized_error_message"],

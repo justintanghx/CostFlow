@@ -804,6 +804,134 @@ def test_current_harness_fails_closed_without_staging_runtime(
         )
 
 
+@pytest.mark.parametrize(
+    ("configured_phase", "expected_phase"),
+    [
+        ("candidate_behavior", "candidate_behavior"),
+        ("product_operation_performance", "product_operation_performance"),
+        (None, "candidate_behavior"),
+    ],
+)
+def test_current_harness_uses_allowed_outer_runner_phase_in_success_payload(
+    configured_phase: str | None,
+    expected_phase: str,
+    real_main_window,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if configured_phase is None:
+        monkeypatch.delenv(
+            "COSTFLOW_PRODUCT_BEHAVIOR_EVIDENCE_PHASE",
+            raising=False,
+        )
+    else:
+        monkeypatch.setenv(
+            "COSTFLOW_PRODUCT_BEHAVIOR_EVIDENCE_PHASE",
+            configured_phase,
+        )
+
+    class FakeProbe:
+        window = real_main_window
+
+        @staticmethod
+        def environment_evidence():
+            return {
+                "backend": "postgres_staging",
+                "production": False,
+                "dangerous_actions_isolated": True,
+                "runtime_binding": _git_binding(),
+            }
+
+        @staticmethod
+        def available_views():
+            return ["flow"]
+
+        @staticmethod
+        def available_imports():
+            return []
+
+        @staticmethod
+        def close():
+            return None
+
+    monkeypatch.setattr(harness, "_build_current_probe", lambda _context, _app: FakeProbe())
+    output = tmp_path / "observations.json"
+
+    payload = harness.run_harness(
+        kind="current",
+        contract_path=_contract(tmp_path / "contract.json"),
+        fixture_path=_fixture(tmp_path / "fixture.json"),
+        entry_inventory_path=_inventory(tmp_path / "inventory.json"),
+        runtime_root=ROOT,
+        output_path=output,
+    )
+
+    assert payload["evidence_phase"] == expected_phase
+    assert json.loads(output.read_text(encoding="utf-8"))["evidence_phase"] == expected_phase
+
+
+def test_current_harness_failure_envelope_uses_allowed_outer_runner_phase(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(
+        "COSTFLOW_PRODUCT_BEHAVIOR_EVIDENCE_PHASE",
+        "product_operation_performance",
+    )
+    monkeypatch.setattr(
+        harness,
+        "run_harness",
+        lambda **_kwargs: (_ for _ in ()).throw(harness.HarnessError("focused failure")),
+    )
+    output = tmp_path / "observations.json"
+
+    exit_code = harness.main(
+        [
+            "--kind",
+            "current",
+            "--contract",
+            str(_contract(tmp_path / "contract.json")),
+            "--entry-inventory",
+            str(_inventory(tmp_path / "inventory.json")),
+            "--runtime-root",
+            str(ROOT),
+            "--fixture",
+            str(_fixture(tmp_path / "fixture.json")),
+            "--output",
+            str(output),
+        ]
+    )
+
+    assert exit_code == 1
+    assert (
+        json.loads(output.read_text(encoding="utf-8"))["evidence_phase"]
+        == "product_operation_performance"
+    )
+
+
+def test_current_harness_rejects_unknown_outer_runner_phase(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(
+        "COSTFLOW_PRODUCT_BEHAVIOR_EVIDENCE_PHASE",
+        "terminal",
+    )
+
+    with pytest.raises(
+        harness.HarnessError,
+        match="COSTFLOW_PRODUCT_BEHAVIOR_EVIDENCE_PHASE",
+    ):
+        harness.run_harness(
+            kind="current",
+            contract_path=_contract(tmp_path / "contract.json"),
+            fixture_path=_fixture(tmp_path / "fixture.json"),
+            entry_inventory_path=_inventory(tmp_path / "inventory.json"),
+            runtime_root=ROOT,
+            output_path=tmp_path / "observations.json",
+        )
+
+
 def test_current_probe_reuses_loopback_cloud_runtime_driver(
     real_main_window,
     tmp_path: Path,
