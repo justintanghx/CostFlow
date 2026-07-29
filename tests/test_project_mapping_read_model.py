@@ -61,6 +61,8 @@ class _Runner:
                         "worker_generated_at": "2026-07-11T12:00:00+00:00",
                         "flow_revision": 9,
                         "flow_generated_at": "2026-07-11T12:01:00+00:00",
+                        "vendor_resolution_revision": 5,
+                        "vendor_resolution_batch_row_count": 3,
                     }
                 ]
             if "max(revision)" in normalized:
@@ -76,6 +78,18 @@ class _Runner:
                     "scope_cost_code": "01-00-0010",
                     "revision": 5,
                     "updated_at": "2026-07-11T12:00:00+00:00",
+                }
+            ]
+        if "as active_identity_count" in normalized:
+            return [
+                {
+                    "active_identity_count": 3,
+                    "current_resolution_count": 3,
+                    "missing_resolution_count": 0,
+                    "duplicate_resolution_count": 0,
+                    "stale_batch_count": 0,
+                    "stale_revision_count": 0,
+                    "missing_match_key_count": 0,
                 }
             ]
         if "from business_flow_projection_leaf_rows leaf" in normalized:
@@ -405,7 +419,11 @@ def test_a8_global_read_models_are_revisioned_keyset_ready_and_cacheable() -> No
     assert workers.status_code == 200
     worker_payload = workers.json()["payload"]
     assert worker_payload["projection_revision"]
-    assert worker_payload["component_revisions"] == {"worker": 5, "flow": 9}
+    assert worker_payload["component_revisions"] == {
+        "worker": 5,
+        "flow": 9,
+        "vendor_resolution": 5,
+    }
     assert workers.json()["snapshot_version"] == worker_payload["projection_revision"]
     assert worker_payload["rows"][0]["worker_name"] == "Jane"
     assert workers.headers["x-projection-revision"] == worker_payload["projection_revision"]

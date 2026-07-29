@@ -384,7 +384,7 @@ def postgres_dsn():
             conn.execute(
                 _schema_scoped_sql("business_api/sql/017_budget_custom_typed_write.sql", schema)
             )
-            required_projection_migrations = {"019", "025", "026", "027"}
+            required_projection_migrations = {"019", "025", "026", "027", "028"}
             for migration in discover_migrations():
                 if (
                     migration.version in required_projection_migrations

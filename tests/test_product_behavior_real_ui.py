@@ -1009,6 +1009,167 @@ def test_import_second_client_readback_loads_real_authority_view(
     assert state["authority_content_hash"] == "a" * 64
 
 
+def test_off_process_import_drains_projection_jobs_before_stable_readback(
+    real_main_window,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from scripts import phase9_full_cloud_authority_ui_driver as authority_driver
+    from scripts import phase9_semantic_parity_cloud_adapter as cloud
+
+    context = harness.HarnessContext(
+        kind="current",
+        phase="candidate_behavior",
+        fixture={},
+        fixture_path=tmp_path / "fixture.json",
+        profile_root=tmp_path,
+        contract={"required_imports": ["off_process_cost"]},
+        entry_inventory={},
+        runtime_root=ROOT,
+        runtime_binding=_git_binding(),
+    )
+    probe = harness._TrackedCostFlowProbe(
+        context=context,
+        window=real_main_window,
+        close_callback=lambda: None,
+        cleanup_callback=lambda: None,
+        backend="postgres_staging",
+    )
+    fixture_path = tmp_path / "off-process.xlsx"
+    fixture_path.write_bytes(b"fixture")
+    monkeypatch.setattr(
+        probe,
+        "_fixture_for_import",
+        lambda _import_type: harness.ProductImportFixture(
+            "off_process_cost",
+            fixture_path,
+            "a" * 64,
+            "incremental",
+        ),
+    )
+    monkeypatch.setattr(probe, "_await_current_permission_snapshot", lambda: None)
+    monkeypatch.setattr(
+        probe,
+        "_grid_state",
+        lambda window=None: {
+            "visible_record_ids": ["off-process-1"],
+            "visible_count": 1,
+            "visible_column_ids": [],
+            "view_mode": "off_process_cost",
+            "totals": {},
+        },
+    )
+    real_main_window._v2_on_business_import_preview = lambda *_args: None
+    real_main_window._v2_on_business_import_confirmed = lambda *_args: None
+    lifecycle: list[str] = []
+
+    def invoke(window, _fixture) -> None:
+        receipt = {
+            "run_id": "off-process-run",
+            "operation_id": "off-process-operation",
+            "revision": 7,
+            "audit_id": "off-process-audit",
+            "entity_type": "off_process_cost",
+        }
+        window._v2_on_business_import_preview(None, receipt)
+        QMessageBox.question(window, "confirm", "confirm")
+        lifecycle.append("confirmed")
+        window._v2_on_business_import_confirmed(None, receipt)
+
+    monkeypatch.setattr(authority_driver, "invoke_import_ui_entry", invoke)
+    monkeypatch.setenv(
+        "COSTFLOW_SEMANTIC_CLOUD_DSN",
+        "postgresql://127.0.0.1/costflow_semantic_test",
+    )
+    monkeypatch.setenv("COSTFLOW_PRODUCT_BEHAVIOR_BUSINESS_URL", "http://127.0.0.1:8000")
+    monkeypatch.setenv("COSTFLOW_PRODUCT_BEHAVIOR_TOKEN", "token")
+    monkeypatch.setenv("COSTFLOW_PRODUCT_BEHAVIOR_SESSION_ID", "session")
+
+    def job(name, job_type, status="queued", revision=None):
+        return {
+            "job_id": f"job-{name}",
+            "operation_id": f"off-process-run:{name}",
+            "job_type": job_type,
+            "status": status,
+            "output_revision": revision,
+        }
+
+    fingerprint = job("fingerprint", "fingerprint_source_rows")
+    split = job("split", "rebuild_split_rows")
+    project = job("project", "recalculate_project_rollups")
+    snapshots = [
+        [fingerprint],
+        [job("fingerprint", "fingerprint_source_rows", "succeeded", 1), split],
+        [
+            job("fingerprint", "fingerprint_source_rows", "succeeded", 1),
+            job("split", "rebuild_split_rows", "succeeded", 2),
+            project,
+        ],
+        [
+            job("fingerprint", "fingerprint_source_rows", "succeeded", 1),
+            job("split", "rebuild_split_rows", "succeeded", 2),
+            job("project", "recalculate_project_rollups", "succeeded", 3),
+        ],
+    ]
+    active_run_once = False
+
+    def execute_jobs(*, job_ids, **_kwargs):
+        nonlocal active_run_once
+        assert not active_run_once
+        active_run_once = True
+        lifecycle.append(f"run_once:{job_ids[0]}")
+        snapshots.pop(0)
+        active_run_once = False
+        return [{"job_id": job_ids[0], "status": "succeeded"}]
+
+    monkeypatch.setattr(cloud, "_read_operation_jobs", lambda *_args, **_kwargs: snapshots[0])
+    monkeypatch.setattr(cloud, "_execute_target_jobs", execute_jobs)
+    monkeypatch.setattr(
+        probe,
+        "_load_primary_import_view",
+        lambda _import_type: (
+            lifecycle.append("primary_readback")
+            or {
+                "visible_record_ids": ["off-process-1"],
+                "authority_revision": "off_process_cost:3",
+                "authority_content_hash": "b" * 64,
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        probe,
+        "_export_import_readback",
+        lambda _import_type, _state: (
+            lifecycle.append("export_readback")
+            or {
+                "record_ids": ["off-process-1"],
+                "row_count": 1,
+                "canonical_rows_sha256": "c" * 64,
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        probe,
+        "_second_client_import_readback",
+        lambda *_args: (
+            lifecycle.append("second_client_readback") or {"visible_record_ids": ["off-process-1"]}
+        ),
+    )
+
+    result = probe._execute_import_roundtrip("off_process_cost")
+
+    assert result["visible_record_ids"] == ["off-process-1"]
+    assert lifecycle == [
+        "confirmed",
+        "run_once:job-fingerprint",
+        "run_once:job-split",
+        "run_once:job-project",
+        "primary_readback",
+        "export_readback",
+        "second_client_readback",
+    ]
+
+
 def test_unresolved_preflight_closes_real_probe_before_failing(
     real_main_window,
     tmp_path: Path,

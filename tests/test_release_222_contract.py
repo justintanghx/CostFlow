@@ -1032,10 +1032,7 @@ def _write_bound_evidence(
         deploy = _load_deploy_module()
         contracts = deploy._migration_contracts()
         schema_tokens = set().union(
-            *(
-                deploy._MIGRATION_SCHEMA_TOKENS[contract["version"]]
-                for contract in contracts
-            )
+            *(deploy._MIGRATION_SCHEMA_TOKENS[contract["version"]] for contract in contracts)
         )
         migration_entries = [
             {
@@ -1044,19 +1041,14 @@ def _write_bound_evidence(
                 "migration_raw_sha256": contract["raw_sha256"],
                 "migration_ledger_sha256": contract["ledger_sha256"],
                 "schema_identity_sha256": deploy._canonical_sha256(
-                    sorted(
-                        deploy._MIGRATION_SCHEMA_TOKENS[contract["version"]]
-                    )
+                    sorted(deploy._MIGRATION_SCHEMA_TOKENS[contract["version"]])
                 ),
-                "schema_identity_count": len(
-                    deploy._MIGRATION_SCHEMA_TOKENS[contract["version"]]
-                ),
+                "schema_identity_count": len(deploy._MIGRATION_SCHEMA_TOKENS[contract["version"]]),
             }
             for contract in contracts
         ]
         ledger_stdout = "".join(
-            f"{contract['version']}|{contract['filename']}|"
-            f"{contract['ledger_sha256']}\n"
+            f"{contract['version']}|{contract['filename']}|{contract['ledger_sha256']}\n"
             for contract in contracts
         )
         backup_receipt = tmp_path / "production-prewrite-backup.json"
@@ -1108,13 +1100,11 @@ def _write_bound_evidence(
         }
         ledger_command = (
             "docker exec supabase-db psql -X -At -v ON_ERROR_STOP=1 "
-            "-U postgres -d postgres -c "
-            + shlex.quote(deploy._migration_ledger_readback_sql())
+            "-U postgres -d postgres -c " + shlex.quote(deploy._migration_ledger_readback_sql())
         )
         schema_command = (
             "docker exec supabase-db psql -X -At -v ON_ERROR_STOP=1 "
-            "-U postgres -d postgres -c "
-            + shlex.quote(deploy._migration_schema_readback_sql())
+            "-U postgres -d postgres -c " + shlex.quote(deploy._migration_schema_readback_sql())
         )
         expected_command_hashes = {
             "migration:apply-042-043": deploy._text_sha256(
@@ -1138,14 +1128,10 @@ def _write_bound_evidence(
         )
         payload["deployment_readback"] = {
             "migration": {
-                "ordered_versions": [
-                    contract["version"] for contract in contracts
-                ],
+                "ordered_versions": [contract["version"] for contract in contracts],
                 "migrations": migration_entries,
                 "ledger_readback_sha256": deploy._text_sha256(ledger_stdout),
-                "schema_identity_sha256": deploy._canonical_sha256(
-                    sorted(schema_tokens)
-                ),
+                "schema_identity_sha256": deploy._canonical_sha256(sorted(schema_tokens)),
                 "schema_identity_count": len(schema_tokens),
                 "generated_expression_sha256": deploy._canonical_sha256(
                     deploy._MIGRATION_043_GENERATED_EXPRESSIONS
@@ -2616,11 +2602,9 @@ def test_prepared_manifest_rejects_deploy_definition_hash_drift(
     evidence = _prepared_evidence(tmp_path)
     path = evidence["deployed_source"]
     payload = json.loads(path.read_text(encoding="utf-8"))
-    observed = payload["deployment_readback"]["migration"][
-        "index_definition_sha256"
-    ]
-    payload["deployment_readback"]["migration"]["index_definition_sha256"] = (
-        observed[:-1] + ("0" if observed[-1] != "0" else "1")
+    observed = payload["deployment_readback"]["migration"]["index_definition_sha256"]
+    payload["deployment_readback"]["migration"]["index_definition_sha256"] = observed[:-1] + (
+        "0" if observed[-1] != "0" else "1"
     )
     path.write_text(json.dumps(payload), encoding="utf-8")
 

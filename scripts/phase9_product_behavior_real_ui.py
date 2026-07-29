@@ -2100,6 +2100,23 @@ class _TrackedCostFlowProbe:
                     "fixture_sha256": fixture.sha256,
                 }
                 confirm_state = _import_confirm_state(import_type, receipt)
+                from scripts.phase9_semantic_parity_cloud_adapter import (
+                    _drain_operation_jobs,
+                )
+
+                _drain_operation_jobs(
+                    dsn=_environment_value("COSTFLOW_SEMANTIC_CLOUD_DSN"),
+                    api_url=_environment_value(
+                        "COSTFLOW_PRODUCT_BEHAVIOR_BUSINESS_URL"
+                    ),
+                    token=_environment_value("COSTFLOW_PRODUCT_BEHAVIOR_TOKEN"),
+                    actor_session_id=_environment_value(
+                        "COSTFLOW_PRODUCT_BEHAVIOR_SESSION_ID"
+                    ),
+                    run_id=str(receipt["run_id"]),
+                    phase=self.context.phase,
+                    api_trace=[],
+                )
                 state = self._load_primary_import_view(import_type)
                 export_receipt = self._export_import_readback(import_type, state)
                 exported_record_ids = list(export_receipt["record_ids"])

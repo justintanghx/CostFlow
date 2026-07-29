@@ -48,7 +48,7 @@ def _business_restore_verify_payload(expected_manifest_sha256: str) -> dict:
             "sha256": expected_manifest_sha256,
             "business_table_count": expected_table_count,
             "business_table_manifest_sha256": expected_table_manifest_sha256,
-            "migration_last": "042",
+            "migration_last": "043",
         },
         "business_tables": {
             "expected_count": expected_table_count,
@@ -101,7 +101,7 @@ def _business_restore_verify_payload(expected_manifest_sha256: str) -> dict:
         "summary": {
             "business_table_count": expected_table_count,
             "business_table_manifest_sha256": expected_table_manifest_sha256,
-            "migration_last": "042",
+            "migration_last": "043",
             "all_table_data_match": True,
             "costflow_roles_verified": True,
             "costflow_business_login_least_privilege": True,
@@ -178,7 +178,7 @@ def _restore_artifact(
                 "sha256": capture_spec_sha256,
                 "business_table_count": expected_table_count,
                 "business_table_manifest_sha256": expected_table_manifest_sha256,
-                "migration_last": "042",
+                "migration_last": "043",
                 "permission_probe_count": 303,
             },
             "transaction": {
@@ -272,8 +272,8 @@ def _restore_artifact(
                 "database_exact_match": True,
             },
             "migration_catalog": {
-                "versions": {"first": "013", "last": "042"},
-                "count": 30,
+                "versions": {"first": "013", "last": "043"},
+                "count": 31,
                 "sha256": "9" * 64,
             },
             "contract_sha256": {
@@ -385,7 +385,7 @@ def _restore_artifact(
             "restore_zero_errors": True,
             "business_table_count": expected_table_count,
             "business_table_manifest_sha256": expected_table_manifest_sha256,
-            "migration_last": "042",
+            "migration_last": "043",
             "costflow_roles_verified": True,
             "row_security_contract_verified": True,
             "account_uuid_mfa_verified": True,
@@ -537,7 +537,7 @@ def _staging_manifest(tmp_path: Path) -> tuple[Path, dict[str, str]]:
             "production_rollback_bound": True,
             "business_table_count": mod.EXPECTED_BUSINESS_TABLE_MANIFEST["business_table_count"],
             "business_table_manifest_sha256": mod.EXPECTED_BUSINESS_TABLE_MANIFEST["sha256"],
-            "migration_last": "042",
+            "migration_last": "043",
             "restore_zero_errors": True,
             "table_parity": True,
             "ledger_complete": True,

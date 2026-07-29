@@ -387,11 +387,14 @@ def test_duplicate_projection_row_id_preserves_merge_compatible_identity() -> No
     original_id = mod.record_id_for_key("speed::9")
     duplicate_id = mod.record_id_for_key("perf2x::speed::9")
 
-    assert mod._duplicate_projection_row_id(
-        f"{original_id}-L3-2",
-        original_record_id=original_id,
-        duplicate_record_id=duplicate_id,
-    ) == f"{duplicate_id}-L3-2"
+    assert (
+        mod._duplicate_projection_row_id(
+            f"{original_id}-L3-2",
+            original_record_id=original_id,
+            duplicate_record_id=duplicate_id,
+        )
+        == f"{duplicate_id}-L3-2"
+    )
     assert (
         mod._duplicate_projection_row_id(
             "legacy-parent",

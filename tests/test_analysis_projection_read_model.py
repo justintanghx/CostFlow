@@ -529,9 +529,7 @@ class _AnalysisRunner:
                     {
                         str(row.get("recognized_cost_code") or row.get("cost_code") or "")
                         for row in self.global_contract_context_rows
-                        if str(
-                            row.get("recognized_cost_code") or row.get("cost_code") or ""
-                        )
+                        if str(row.get("recognized_cost_code") or row.get("cost_code") or "")
                     }
                 )
             ]

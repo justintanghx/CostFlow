@@ -1660,18 +1660,14 @@ def test_projection_authority_key_is_stable_but_changes_with_authority_content()
         "cost_code_rows": [{"code": "100", "description": "Labor"}],
         "vendor_rows": [{"vendor_id": "vendor-1", "name": "Acme"}],
         "contract_rows": [{"contract_id": "contract-1", "vendor_id": "vendor-1"}],
-        "project_identities": {
-            "project-1": {"name": "Alpha", "project_number": "P-001"}
-        },
+        "project_identities": {"project-1": {"name": "Alpha", "project_number": "P-001"}},
     }
     reordered = {
         "project_rows": [{"name": "Alpha", "project_id": "project-1"}],
         "cost_code_rows": [{"description": "Labor", "code": "100"}],
         "vendor_rows": [{"name": "Acme", "vendor_id": "vendor-1"}],
         "contract_rows": [{"vendor_id": "vendor-1", "contract_id": "contract-1"}],
-        "project_identities": {
-            "project-1": {"project_number": "P-001", "name": "Alpha"}
-        },
+        "project_identities": {"project-1": {"project_number": "P-001", "name": "Alpha"}},
     }
     changed = {
         **authority,

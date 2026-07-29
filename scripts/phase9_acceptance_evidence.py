@@ -1428,7 +1428,7 @@ def _validate_expected_capture(
         or capture_spec.get("business_table_count") != expected_table_count
         or capture_spec.get("business_table_manifest_sha256")
         != EXPECTED_BUSINESS_TABLE_MANIFEST["sha256"]
-        or capture_spec.get("migration_last") != "042"
+        or capture_spec.get("migration_last") != "043"
         or type(capture_spec.get("permission_probe_count")) is not int
         or capture_spec.get("permission_probe_count", 0) <= 0
     ):
@@ -1591,7 +1591,7 @@ def _validate_business_restore(
         or expected_manifest.get("business_table_count") != expected_table_count
         or expected_manifest.get("business_table_manifest_sha256")
         != EXPECTED_BUSINESS_TABLE_MANIFEST["sha256"]
-        or expected_manifest.get("migration_last") != "042"
+        or expected_manifest.get("migration_last") != "043"
     ):
         failures.append("business verifier expected manifest is not SHA-bound")
 
@@ -1669,7 +1669,7 @@ def _validate_business_restore(
         summary.get("business_table_count") != expected_table_count
         or summary.get("business_table_manifest_sha256")
         != EXPECTED_BUSINESS_TABLE_MANIFEST["sha256"]
-        or summary.get("migration_last") != "042"
+        or summary.get("migration_last") != "043"
         or any(
             summary.get(field) is not True for field in required_summary
         )
@@ -1972,7 +1972,7 @@ def _validate_restore_machine_evidence(
         != EXPECTED_BUSINESS_TABLE_MANIFEST["business_table_count"]
         or summary.get("business_table_manifest_sha256")
         != EXPECTED_BUSINESS_TABLE_MANIFEST["sha256"]
-        or summary.get("migration_last") != "042"
+        or summary.get("migration_last") != "043"
         or any(summary.get(field) is not True for field in required_summary)
     ):
         failures.append("application restore terminal summary is incomplete")
@@ -2137,7 +2137,7 @@ def _validate_restore_parity(section: dict[str, Any]) -> list[str]:
         != EXPECTED_BUSINESS_TABLE_MANIFEST["business_table_count"]
         or section.get("business_table_manifest_sha256")
         != EXPECTED_BUSINESS_TABLE_MANIFEST["sha256"]
-        or section.get("migration_last") != "042"
+        or section.get("migration_last") != "043"
     ):
         failures.append(
             "business table count/hash must match the migration-derived manifest"

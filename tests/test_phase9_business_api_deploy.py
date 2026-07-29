@@ -37,9 +37,7 @@ def _migration_ledger_stdout(
 
 
 def _migration_schema_stdout() -> str:
-    tokens = sorted(
-        set().union(*deploy._MIGRATION_SCHEMA_TOKENS.values())
-    )
+    tokens = sorted(set().union(*deploy._MIGRATION_SCHEMA_TOKENS.values()))
     return (
         "\n".join(tokens)
         + "\n"
