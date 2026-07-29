@@ -2113,9 +2113,10 @@ class _TrackedCostFlowProbe:
                     actor_session_id=_environment_value(
                         "COSTFLOW_PRODUCT_BEHAVIOR_SESSION_ID"
                     ),
-                    run_id=str(receipt["run_id"]),
+                    run_id=str(receipt["operation_id"]),
                     phase=self.context.phase,
                     api_trace=[],
+                    require_jobs=True,
                 )
                 state = self._load_primary_import_view(import_type)
                 export_receipt = self._export_import_readback(import_type, state)

@@ -577,6 +577,27 @@ def test_cloud_job_drain_executes_transitive_queued_jobs(monkeypatch) -> None:
     assert executed[0]["operation_id"] == "semantic-run:drain:1"
 
 
+def test_cloud_job_drain_fails_closed_when_confirmed_operation_has_no_jobs(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(cloud, "_read_operation_jobs", lambda *_args, **_kwargs: [])
+
+    with pytest.raises(
+        cloud.ProducerInputError,
+        match="cloud_postgres_operation_jobs_missing:confirmed-operation",
+    ):
+        cloud._drain_operation_jobs(
+            dsn="postgresql://127.0.0.1/costflow_semantic_test",
+            api_url="http://127.0.0.1:8000",
+            token="token",
+            actor_session_id="session",
+            run_id="confirmed-operation",
+            phase="candidate_behavior",
+            api_trace=[],
+            require_jobs=True,
+        )
+
+
 def test_cloud_cross_account_view_equality_ignores_receipt_time_and_user_preferences() -> None:
     account_a = {
         "generated_at": "2026-07-18T14:05:22+00:00",
@@ -1305,8 +1326,11 @@ def test_cloud_readback_waits_only_for_current_run_jobs(monkeypatch) -> None:
     assert jobs == [_job("succeeded", output_revision=7)]
     assert clock["sleeps"] == [0.25]
     assert len(cursor.calls) == 2
-    assert all("where operation_id like %s" in sql.lower() for sql, _params in cursor.calls)
-    assert all(params == ("semantic-run:%",) for _sql, params in cursor.calls)
+    assert all(
+        "where operation_id=%s or operation_id like %s" in sql.lower()
+        for sql, _params in cursor.calls
+    )
+    assert all(params == ("semantic-run", "semantic-run:%") for _sql, params in cursor.calls)
 
 
 def test_cloud_terminal_waits_for_projection_jobs_before_view_reads() -> None:

@@ -2093,8 +2093,10 @@ def _read_run_jobs(cur: Any, *, run_id: str) -> list[dict[str, Any]]:
     cur.execute(
         """select job_id,operation_id,job_type,status,output_revision,
         attempts,max_attempts,not_before,cancel_requested_at
-        from business_compute_jobs where operation_id like %s order by created_at,job_id""",
-        (f"{run_id}:%",),
+        from business_compute_jobs
+        where operation_id=%s or operation_id like %s
+        order by created_at,job_id""",
+        (run_id, f"{run_id}:%"),
     )
     return [_pg_evidence_row(row) for row in cur.fetchall()]
 
@@ -2483,6 +2485,7 @@ def _drain_operation_jobs(
     run_id: str,
     phase: str,
     api_trace: list[dict[str, Any]],
+    require_jobs: bool = False,
 ) -> list[dict[str, Any]]:
     """Execute the complete transitive job closure for one semantic run."""
 
@@ -2492,6 +2495,10 @@ def _drain_operation_jobs(
     while True:
         jobs = _read_operation_jobs(dsn, run_id=run_id)
         if not jobs:
+            if require_jobs:
+                raise ProducerInputError(
+                    f"cloud_postgres_operation_jobs_missing:{run_id}"
+                )
             return []
         _merge_run_job_identities(known_job_ids, jobs)
         queued_job_ids: list[str] = []

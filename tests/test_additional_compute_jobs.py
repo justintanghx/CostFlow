@@ -357,6 +357,21 @@ def test_shipping_claim_uses_shared_terminal_gate_and_exact_target() -> None:
     assert params[0] == "target-job"
 
 
+def test_shipping_claim_orders_projection_dependencies_before_uuid_ties() -> None:
+    cursor = _Cursor(fetchones=[None])
+
+    asyncio.run(claim_compute_job(cursor, worker_id="shipping-worker"))
+
+    sql, _params = cursor.calls[0]
+    fingerprint = sql.index("when 'fingerprint_source_rows'")
+    split = sql.index("when 'rebuild_split_rows'")
+    vendor = sql.index("when 'rebuild_vendor_resolution'")
+    supplier = sql.index("when 'recalculate_supplier_rollups'")
+    project = sql.index("when 'recalculate_project_rollups'")
+
+    assert fingerprint < split < vendor < supplier < project
+
+
 def test_shipping_exact_target_set_preflight_is_read_only() -> None:
     rows = [
         {"job_id": "target-a", "job_exists": True, "claimable": True},
@@ -441,6 +456,44 @@ def test_exact_target_runner_never_falls_back_to_global_claim_after_race() -> No
         "with candidate as" in sql.lower() and "and job_id=%s" not in sql
         for sql, _params in cursor.calls
     )
+
+
+def test_exact_target_runner_uses_persisted_dependency_order() -> None:
+    cursor = _Cursor(
+        fetchones=[None, None],
+        fetchalls=[
+            [
+                {
+                    "job_id": "job-vendor",
+                    "job_exists": True,
+                    "claimable": True,
+                },
+                {
+                    "job_id": "job-supplier",
+                    "job_exists": True,
+                    "claimable": True,
+                },
+            ]
+        ],
+    )
+    connection = _Connection(cursor)
+
+    asyncio.run(
+        run_compute_projection_jobs(
+            connection,
+            max_jobs=2,
+            worker_id="exact-worker",
+            target_job_ids=("job-supplier", "job-vendor"),
+        )
+    )
+
+    claim_calls = [
+        (sql, params) for sql, params in cursor.calls if "with candidate as" in sql.lower()
+    ]
+    assert [params[0] for _sql, params in claim_calls] == [
+        "job-vendor",
+        "job-supplier",
+    ]
 
 
 def test_contract_rollup_persists_allocated_and_unallocated_amounts() -> None:

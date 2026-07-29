@@ -83,6 +83,30 @@ ProjectionHandler = Callable[[Any, dict[str, Any]], Awaitable[ProjectionResult]]
 # claiming, so the terminal can own exact targets without stopping a process.
 TERMINAL_JOB_RECEIPT_LOCK = 0x4346_4A52
 
+_COMPUTE_JOB_DEPENDENCY_ORDER = (
+    SOURCE_FINGERPRINT_JOB_TYPE,
+    FLOW_JOB_TYPE,
+    PROJECT_RESOLUTION_JOB_TYPE,
+    VENDOR_RESOLUTION_JOB_TYPE,
+    SUPPLIER_ROLLUP_JOB_TYPE,
+    CONTRACT_ROLLUP_JOB_TYPE,
+    COST_CODE_SCAN_JOB_TYPE,
+    PROJECT_ROLLUP_JOB_TYPE,
+    REPORT_SNAPSHOT_JOB_TYPE,
+    APPLY_AI_COST_ANALYSIS_JOB_TYPE,
+)
+
+
+def _compute_job_dependency_order_sql(column: str) -> str:
+    return (
+        f"case {column} "
+        + " ".join(
+            f"when '{job_type}' then {index}"
+            for index, job_type in enumerate(_COMPUTE_JOB_DEPENDENCY_ORDER, start=1)
+        )
+        + " else 100 end"
+    )
+
 
 def _projection_change_event_scopes(job: Mapping[str, Any]) -> tuple[str, ...]:
     cache_scopes = {
@@ -351,7 +375,8 @@ async def claim_compute_job(
               (status in ('queued','failed') and not_before <= now())
               or (status in ('leased','running') and lease_expires_at < now())
             )
-          order by not_before,created_at,job_id
+          order by not_before,created_at,
+                   {_compute_job_dependency_order_sql("job_type")},job_id
           for update skip locked
           limit 1
         )
@@ -372,13 +397,13 @@ async def claim_compute_job(
     return dict(row) if row else None
 
 
-async def validate_compute_job_target_set(
+async def _validated_compute_job_target_order(
     cur: Any,
     *,
     target_job_ids: Sequence[str],
     bypass_terminal_gate: bool = False,
-) -> bool:
-    """Read-only preflight for a caller-owned exact job set."""
+) -> tuple[str, ...]:
+    """Return a claimable exact target set in persisted dependency order."""
 
     clean_targets = tuple(
         str(job_id or "").strip() for job_id in target_job_ids
@@ -425,20 +450,40 @@ async def validate_compute_job_target_set(
         from requested
         cross join terminal_gate
         left join business_compute_jobs job using(job_id)
-        order by requested.ordinal
+        order by job.not_before,job.created_at,
+                 {_compute_job_dependency_order_sql("job.job_type")},
+                 requested.ordinal
         """,
         (list(clean_targets),),
     )
     rows = [dict(row) for row in await cur.fetchall()]
-    return (
-        len(rows) == len(clean_targets)
-        and tuple(str(row.get("job_id") or "") for row in rows)
-        == clean_targets
-        and all(
+    ordered = tuple(str(row.get("job_id") or "") for row in rows)
+    if (
+        len(rows) != len(clean_targets)
+        or set(ordered) != set(clean_targets)
+        or not all(
             bool(row.get("job_exists")) and bool(row.get("claimable"))
             for row in rows
         )
+    ):
+        return ()
+    return ordered
+
+
+async def validate_compute_job_target_set(
+    cur: Any,
+    *,
+    target_job_ids: Sequence[str],
+    bypass_terminal_gate: bool = False,
+) -> bool:
+    """Read-only preflight for a caller-owned exact job set."""
+
+    ordered = await _validated_compute_job_target_order(
+        cur,
+        target_job_ids=target_job_ids,
+        bypass_terminal_gate=bypass_terminal_gate,
     )
+    return len(ordered) == len(tuple(target_job_ids))
 
 
 async def complete_compute_job(
@@ -714,13 +759,13 @@ async def run_compute_projection_jobs(
         )
     if clean_targets:
         async with connection.cursor() as cur:
-            targets_ready = await validate_compute_job_target_set(
+            clean_targets = await _validated_compute_job_target_order(
                 cur,
                 target_job_ids=clean_targets,
                 bypass_terminal_gate=bypass_terminal_gate,
             )
         await connection.commit()
-        if not targets_ready:
+        if not clean_targets:
             return ComputeJobRunResponse()
     items: list[ComputeJobRunItem] = []
     loop_limit = len(clean_targets) if clean_targets else bounded_limit

@@ -1122,7 +1122,11 @@ def test_off_process_import_drains_projection_jobs_before_stable_readback(
         active_run_once = False
         return [{"job_id": job_ids[0], "status": "succeeded"}]
 
-    monkeypatch.setattr(cloud, "_read_operation_jobs", lambda *_args, **_kwargs: snapshots[0])
+    def read_jobs(_dsn, *, run_id):
+        assert run_id == "off-process-operation"
+        return snapshots[0]
+
+    monkeypatch.setattr(cloud, "_read_operation_jobs", read_jobs)
     monkeypatch.setattr(cloud, "_execute_target_jobs", execute_jobs)
     monkeypatch.setattr(
         probe,
