@@ -887,10 +887,18 @@ def test_cloud_flow_aliases_fill_visible_stable_keys_without_overwriting_server_
         scope,
         rows=[
             _row(
+                "flow-visible",
+                values={
+                    "desc_details": "Source details",
+                    "flow_details": "Stable details",
+                    "flow_detail": "Visible details",
+                },
+            ),
+            _row(
                 "flow-stable",
                 values={
                     "desc_details": "Alias must not replace this",
-                    "flow_detail": "Stable details",
+                    "flow_details": "Stable details",
                 },
             ),
             _row(
@@ -922,14 +930,18 @@ def test_cloud_flow_aliases_fill_visible_stable_keys_without_overwriting_server_
     assert window._v2_request_authoritative_view()
     assert _wait_until(
         qapp,
-        lambda: window._v2_dyn_grid.grid_model().rowCount() == 2,
+        lambda: window._v2_dyn_grid.grid_model().rowCount() == 3,
         timeout=8.0,
     )
     rows = {row.row_id: row for row in window._v2_dyn_grid.grid_model().rows()}
+    assert rows["flow-visible"].cells["flow_detail"] == "Visible details"
+    assert rows["flow-visible"].raw_cells["flow_detail"] == "Visible details"
     assert rows["flow-stable"].cells["flow_detail"] == "Stable details"
-    assert rows["flow-stable"].raw_cells["flow_detail"] == "Stable details"
+    assert "flow_detail" not in rows["flow-stable"].raw_cells
+    assert rows["flow-stable"].raw_cells["flow_details"] == "Stable details"
+    assert rows["flow-stable"].raw_cells["desc_details"] == "Alias must not replace this"
     assert rows["flow-alias"].cells["flow_detail"] == "Alias details"
-    assert rows["flow-alias"].raw_cells["flow_detail"] == "Alias details"
+    assert "flow_detail" not in rows["flow-alias"].raw_cells
     assert rows["flow-alias"].raw_cells["desc_details"] == "Alias details"
 
     window._v2_grid_header_filters = {

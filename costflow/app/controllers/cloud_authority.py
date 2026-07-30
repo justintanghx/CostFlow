@@ -1512,9 +1512,9 @@ class CloudAuthorityMixin:
             row_key = str(item.get("row_key") or item.get("entity_id") or f"row-{index}")
             if row_key in metadata:
                 raise ValueError("validated cloud snapshot contains a duplicate row identity")
-            values = item.get("values")
-            if not isinstance(values, dict):
-                values = {
+            source_values = item.get("values")
+            if not isinstance(source_values, dict):
+                source_values = {
                     str(key): value
                     for key, value in item.items()
                     if key
@@ -1527,21 +1527,25 @@ class CloudAuthorityMixin:
                     }
                 }
             else:
-                values = dict(values)
-            for key in all_keys - values.keys():
-                stable_key = standard_field_key_for_grid_key(key) or key
-                definition = maybe_field(stable_key)
-                if definition is None:
-                    continue
-                for source_column in definition.source_columns:
-                    if source_column in values:
-                        values[key] = values[source_column]
-                        break
+                source_values = dict(source_values)
+            display_values = dict(source_values)
+            visible_key = "flow_detail"
+            if visible_key in all_keys and visible_key not in display_values:
+                stable_key = standard_field_key_for_grid_key(visible_key) or visible_key
+                if stable_key in source_values:
+                    display_values[visible_key] = source_values[stable_key]
+                else:
+                    definition = maybe_field(stable_key)
+                    if definition is not None:
+                        for source_column in definition.source_columns:
+                            if source_column in source_values:
+                                display_values[visible_key] = source_values[source_column]
+                                break
             editable = {str(key) for key in item.get("editable_fields", ()) if str(key) in all_keys}
-            cells = {str(key): _display_value(value) for key, value in values.items()}
+            cells = {str(key): _display_value(value) for key, value in display_values.items()}
             footer_own = dict(item.get("footer_own") or {})
             raw_cells = {
-                **{str(key): value for key, value in values.items()},
+                **{str(key): value for key, value in source_values.items()},
                 "__footer_own": footer_own,
                 "lineage": dict(item.get("lineage") or {}),
             }
