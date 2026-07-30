@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -1624,7 +1625,8 @@ def test_direct_crud_plan_binds_candidate_to_runtime_authority() -> None:
 
 def test_direct_crud_identity_derivation_preserves_each_entity_grammar() -> None:
     operation_id = "view:off_process_cost:create"
-    name = "production/3mbps/2/view:off_process_cost:create"
+    run_identity = hashlib.sha256(b"formal-root/run-01/raw.json").hexdigest()
+    name = f"{run_identity}/production/3mbps/2/view:off_process_cost:create"
     source_uuid = "22222222-2222-5222-8222-222222222222"
     assert harness.derive_direct_crud_entity_id(
         source_uuid,
@@ -1632,6 +1634,7 @@ def test_direct_crud_identity_derivation_preserves_each_entity_grammar() -> None
         dataset="production",
         network="3mbps",
         sample_index=2,
+        run_identity=run_identity,
         existing_ids=set(),
     ) == str(uuid.uuid5(uuid.UUID(source_uuid), name))
 
@@ -1641,6 +1644,7 @@ def test_direct_crud_identity_derivation_preserves_each_entity_grammar() -> None
         dataset="synthetic_2x",
         network="normal",
         sample_index=3,
+        run_identity=run_identity,
         existing_ids=set(),
     )
     assert [len(part) for part in cost_code.split("-")] == [2, 2, 4]
@@ -1653,6 +1657,7 @@ def test_direct_crud_identity_derivation_preserves_each_entity_grammar() -> None
         dataset="production",
         network="normal",
         sample_index=1,
+        run_identity=run_identity,
         existing_ids=set(),
         max_length=24,
     )
@@ -1665,9 +1670,33 @@ def test_direct_crud_identity_derivation_preserves_each_entity_grammar() -> None
             dataset="production",
             network="normal",
             sample_index=1,
+            run_identity=run_identity,
             existing_ids={free_text},
             max_length=24,
         )
+
+    retry = harness.derive_direct_crud_entity_id(
+        "authority-project",
+        operation_id="view:project_info:create",
+        dataset="production",
+        network="normal",
+        sample_index=1,
+        run_identity=run_identity,
+        existing_ids=set(),
+        max_length=24,
+    )
+    next_run = harness.derive_direct_crud_entity_id(
+        "authority-project",
+        operation_id="view:project_info:create",
+        dataset="production",
+        network="normal",
+        sample_index=1,
+        run_identity=hashlib.sha256(b"formal-root/run-02/raw.json").hexdigest(),
+        existing_ids=set(),
+        max_length=24,
+    )
+    assert retry == free_text
+    assert next_run != free_text
 
 
 def test_contract_create_ui_entry_uses_uuid_and_dialog_product_paths(

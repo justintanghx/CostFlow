@@ -1331,9 +1331,9 @@ def test_worker_source_payload_includes_business_input_and_excludes_transient_me
         "remark",
         "source_sheet",
         "source_record_id",
-        "source.raw_json",
     ):
         assert field in sql
+    assert "source.raw_json" not in sql
     assert "jsonb_strip_nulls" not in sql
     assert "source_artifact_path" not in sql
     assert "imported_at" not in sql
@@ -1450,7 +1450,11 @@ def test_parallel_manual_worker_merges_persisted_rows_before_compact_copy(
     )
 
     batch = leaf_projection._project_initialized_manual_copy_chunk(
-        ([(0, source)], 9, {0: [manual_row]})
+        (
+            [(0, source)],
+            9,
+            {0: leaf_projection._pack_manual_projection_rows([manual_row])},
+        )
     )
 
     copied = b"".join(batch.chunks).decode("utf-8").splitlines()
@@ -1500,7 +1504,11 @@ def test_parallel_manual_worker_skips_automatic_rows_that_cannot_merge(
     monkeypatch.setattr(leaf_projection, "_WORKER_PROJECT_IDENTITIES", {})
 
     batch = leaf_projection._project_initialized_manual_copy_chunk(
-        ([(0, source)], 9, {0: [manual_row]})
+        (
+            [(0, source)],
+            9,
+            {0: leaf_projection._pack_manual_projection_rows([manual_row])},
+        )
     )
 
     copied = b"".join(batch.chunks).decode("utf-8").splitlines()

@@ -852,6 +852,160 @@ def test_manifest_selects_exact_requested_projection_and_scope_params():
     assert client.calls[0][2]["params"] == {"scope_key": "p1", "view_key": "flow"}
 
 
+def test_http_runtime_fetches_embedded_manifest_and_payload_in_one_request(tmp_path):
+    from costflow.services.cloud_runtime import (
+        HttpCloudRuntime,
+        HttpxCloudRuntimeAdapter,
+        SessionReady,
+        VerifiedSnapshotStore,
+    )
+
+    payload = _ui_payload([{"id": "flow-1", "amount": "10"}])
+    manifest = _manifest("flow-r9", payload, 9)
+    client = _HttpClient(
+        [
+            _Response(
+                200,
+                {
+                    "scope_key": "p1",
+                    "view_key": "flow",
+                    "revision": manifest.revision,
+                    "content_hash": manifest.content_hash,
+                    "event_sequence": manifest.event_sequence,
+                    "payload": payload,
+                },
+            )
+        ]
+    )
+    adapter = HttpxCloudRuntimeAdapter(
+        base_url="https://api.costflowx.com/business-api",
+        token_provider=lambda: "token",
+        session_id_provider=lambda: "s1",
+        session_registrar=lambda: SessionReady(user_id="u1", session_id="s1", active=True),
+        client=client,
+    )
+    runtime = HttpCloudRuntime(
+        adapter,
+        cache=VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=_Protector()),
+    )
+
+    loaded = runtime.load_authoritative_snapshot(_scope())
+
+    assert loaded.payload == payload
+    assert [(method, url.rsplit("/", 1)[-1]) for method, url, _kwargs in client.calls] == [
+        ("GET", "snapshots")
+    ]
+    assert client.calls[0][2]["params"] == {"scope_key": "p1", "view_key": "flow"}
+
+
+def test_http_runtime_revalidates_warm_verified_cache_without_refetching_payload(tmp_path):
+    from costflow.services.cloud_runtime import (
+        HttpCloudRuntime,
+        HttpxCloudRuntimeAdapter,
+        SessionReady,
+        VerifiedSnapshotStore,
+    )
+
+    payload = _ui_payload([{"id": "flow-1", "amount": "10"}])
+    manifest = _manifest("flow-r9", payload, 9)
+    client = _HttpClient(
+        [
+            _Response(
+                200,
+                {
+                    "scope_key": "p1",
+                    "view_key": "flow",
+                    "revision": manifest.revision,
+                    "content_hash": manifest.content_hash,
+                    "event_sequence": manifest.event_sequence,
+                    "payload": payload,
+                },
+            ),
+            _Response(
+                200,
+                {
+                    "scope_key": "p1",
+                    "projections": [
+                        {
+                            "view_key": "flow",
+                            "revision": manifest.revision,
+                            "content_hash": manifest.content_hash,
+                            "event_sequence": manifest.event_sequence,
+                        }
+                    ],
+                },
+            ),
+        ]
+    )
+    adapter = HttpxCloudRuntimeAdapter(
+        base_url="https://api.costflowx.com/business-api",
+        token_provider=lambda: "token",
+        session_id_provider=lambda: "s1",
+        session_registrar=lambda: SessionReady(user_id="u1", session_id="s1", active=True),
+        client=client,
+    )
+    runtime = HttpCloudRuntime(
+        adapter,
+        cache=VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=_Protector()),
+    )
+
+    assert runtime.load_authoritative_snapshot(_scope()).payload == payload
+    assert runtime.load_authoritative_snapshot(_scope()).payload == payload
+    assert [url.rsplit("/", 1)[-1] for _method, url, _kwargs in client.calls] == [
+        "snapshots",
+        "manifest",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("scope_key", "p2", "scope_key mismatch"),
+        ("view_key", "cost", "view_key mismatch"),
+    ],
+)
+def test_http_runtime_rejects_mismatched_top_level_snapshot_scope(
+    tmp_path,
+    field,
+    value,
+    message,
+):
+    from costflow.services.cloud_runtime import (
+        HttpCloudRuntime,
+        HttpxCloudRuntimeAdapter,
+        SessionReady,
+        SnapshotVerificationError,
+        VerifiedSnapshotStore,
+    )
+
+    payload = _ui_payload([{"id": "flow-1", "amount": "10"}])
+    manifest = _manifest("flow-r9", payload, 9)
+    response = {
+        "scope_key": "p1",
+        "view_key": "flow",
+        "revision": manifest.revision,
+        "content_hash": manifest.content_hash,
+        "event_sequence": manifest.event_sequence,
+        "payload": payload,
+    }
+    response[field] = value
+    client = _HttpClient([_Response(200, response)])
+    adapter = HttpxCloudRuntimeAdapter(
+        base_url="https://api.costflowx.com/business-api",
+        token_provider=lambda: "token",
+        session_id_provider=lambda: "s1",
+        session_registrar=lambda: SessionReady(user_id="u1", session_id="s1", active=True),
+        client=client,
+    )
+    runtime = HttpCloudRuntime(
+        adapter,
+        cache=VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=_Protector()),
+    )
+
+    with pytest.raises(SnapshotVerificationError, match=message):
+        runtime.load_authoritative_snapshot(_scope())
+
+
 def test_manifest_projection_inventory_fails_closed_when_view_is_missing():
     from costflow.services.cloud_runtime import (
         HttpxCloudRuntimeAdapter,
@@ -1169,6 +1323,8 @@ def test_all_http_runtime_calls_send_client_version_required_by_426_gate():
             _Response(
                 200,
                 {
+                    "scope_key": "p1",
+                    "view_key": "flow",
                     "manifest": {
                         "revision": "r1",
                         "content_hash": "h1",

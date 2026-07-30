@@ -647,6 +647,7 @@ def derive_direct_crud_entity_id(
     dataset: str,
     network: str,
     sample_index: int,
+    run_identity: str,
     existing_ids: set[str] | frozenset[str],
     max_length: int | None = None,
 ) -> str:
@@ -663,7 +664,12 @@ def derive_direct_crud_entity_id(
     source = str(source_entity_id or "").strip()
     if not source:
         raise HarnessError("direct CRUD source entity identity is missing")
-    dimension_name = f"{dataset}/{network}/{sample_index}/{operation_id}"
+    clean_run_identity = str(run_identity or "").strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", clean_run_identity):
+        raise HarnessError("direct CRUD run identity must be a SHA-256 digest")
+    dimension_name = (
+        f"{clean_run_identity}/{dataset}/{network}/{sample_index}/{operation_id}"
+    )
     digest = hashlib.sha256(dimension_name.encode("utf-8")).hexdigest()
     entity_type = route["entity_type"]
     if entity_type == "off_process_cost":
@@ -3213,6 +3219,7 @@ class _TrackedCostFlowProbe:
             dataset=str(invocation.get("dataset") or ""),
             network=str(invocation.get("network") or ""),
             sample_index=int(invocation.get("sample_index") or 0),
+            run_identity=str(invocation.get("_raw_output_path_sha256") or ""),
             existing_ids=existing_ids,
             # The shipping contract entry creates its identity from
             # ``uuid.uuid4().hex`` in ``_v2_ledger_add_contract``.
@@ -5516,6 +5523,16 @@ def run_harness(
     expected_sha256 = os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_FIXTURE_SHA256", "")
     if expected_sha256 and expected_sha256.casefold() != fixture_sha256.casefold():
         raise HarnessError("fixture SHA-256 does not match runner environment")
+    execution_performance_run = (
+        {
+            **dict(performance_run),
+            "_raw_output_path_sha256": hashlib.sha256(
+                str(output_path.resolve()).encode("utf-8")
+            ).hexdigest(),
+        }
+        if performance_run is not None
+        else None
+    )
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PyQt6.QtWidgets import QApplication, QWidget
@@ -5544,13 +5561,13 @@ def run_harness(
             try:
                 if kind == "old":
                     probe = _build_old_probe(context, app)
-                elif performance_run is None:
+                elif execution_performance_run is None:
                     probe = _build_current_probe(context, app)
                 else:
                     probe = _build_current_probe(
                         context,
                         app,
-                        invocation=performance_run,
+                        invocation=execution_performance_run,
                 )
             except HarnessError:
                 raise
@@ -5713,7 +5730,7 @@ def run_harness(
                         execution = executor(
                             dict(operation),
                             dict(control_binding),
-                            dict(performance_run),
+                            dict(execution_performance_run),
                         )
                         if not isinstance(execution, Mapping):
                             raise HarnessError(

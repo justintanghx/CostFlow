@@ -307,6 +307,37 @@ class VerifiedSnapshotStore:
                 conn.execute("DELETE FROM verified_snapshots WHERE cache_key=?", (cache_key,))
                 return None
 
+    def load_current(self, scope: CloudScope) -> SnapshotEnvelope | None:
+        """Return the self-verified active snapshot before consulting online metadata."""
+        scope_key = _scope_key(scope)
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT cache_key, payload, revision, content_hash, event_sequence "
+                "FROM verified_snapshots WHERE scope_key=?",
+                (scope_key,),
+            ).fetchone()
+            if row is None:
+                return None
+            manifest = SnapshotManifest(
+                scope=scope,
+                revision=str(row["revision"]),
+                content_hash=str(row["content_hash"]),
+                event_sequence=int(row["event_sequence"]),
+            )
+            try:
+                payload = json.loads(
+                    self._protector.unprotect(bytes(row["payload"])).decode("utf-8")
+                )
+                envelope = SnapshotEnvelope(manifest=manifest, payload=payload)
+                _verify_snapshot(envelope, expected=manifest)
+                return envelope
+            except Exception:
+                conn.execute(
+                    "DELETE FROM verified_snapshots WHERE cache_key=?",
+                    (str(row["cache_key"]),),
+                )
+                return None
+
     def activate(self, envelope: SnapshotEnvelope) -> SnapshotEnvelope:
         _verify_snapshot(envelope, expected=envelope.manifest)
         manifest = envelope.manifest
@@ -407,6 +438,36 @@ class HttpCloudRuntime:
             ready_user_id=ready.user_id,
             authorized_project_ids=self._authorized_project_ids,
         )
+        fetch_complete = getattr(self._adapter, "fetch_authoritative_snapshot", None)
+        if callable(fetch_complete):
+            cached = self._cache.load_current(scope)
+            if cached is not None:
+                manifest = self._adapter.fetch_snapshot_manifest(scope)
+                _validate_manifest(manifest)
+                if manifest.scope != scope:
+                    raise SnapshotVerificationError("snapshot manifest scope mismatch")
+                if cached.manifest == manifest:
+                    _validate_authoritative_snapshot_payload(
+                        cached,
+                        expected_scope=scope,
+                        authorized_project_ids=self._authorized_project_ids,
+                    )
+                    self._known_hashes[_scope_key(scope)] = manifest.content_hash
+                    return cached
+            downloaded = fetch_complete(scope)
+            manifest = downloaded.manifest
+            _validate_manifest(manifest)
+            if manifest.scope != scope:
+                raise SnapshotVerificationError("snapshot manifest scope mismatch")
+            _verify_snapshot(downloaded, expected=manifest)
+            _validate_authoritative_snapshot_payload(
+                downloaded,
+                expected_scope=scope,
+                authorized_project_ids=self._authorized_project_ids,
+            )
+            activated = self._cache.activate(downloaded)
+            self._known_hashes[_scope_key(scope)] = manifest.content_hash
+            return activated
         manifest = self._adapter.fetch_snapshot_manifest(scope)
         _validate_manifest(manifest)
         if manifest.scope != scope:
@@ -687,8 +748,25 @@ class HttpxCloudRuntimeAdapter:
             "/runtime/snapshots",
             params=_scope_params(manifest.scope),
         )
+        _validate_snapshot_response_scope(payload, manifest.scope)
         server_manifest = _manifest_from_payload(
             manifest.scope,
+            dict(payload.get("manifest") or payload),
+        )
+        if "payload" not in payload:
+            raise SnapshotVerificationError("snapshot response omitted payload")
+        return SnapshotEnvelope(manifest=server_manifest, payload=payload.get("payload"))
+
+    def fetch_authoritative_snapshot(self, scope: CloudScope) -> SnapshotEnvelope:
+        """Fetch one response whose embedded manifest binds its complete payload."""
+        payload = self._request(
+            "GET",
+            "/runtime/snapshots",
+            params=_scope_params(scope),
+        )
+        _validate_snapshot_response_scope(payload, scope)
+        server_manifest = _manifest_from_payload(
+            scope,
             dict(payload.get("manifest") or payload),
         )
         if "payload" not in payload:
@@ -1412,6 +1490,16 @@ def _scope_params(scope: CloudScope) -> dict[str, str] | list[tuple[str, str]]:
         if str(project_id or "").strip()
     )
     return params
+
+
+def _validate_snapshot_response_scope(
+    payload: Mapping[str, Any],
+    scope: CloudScope,
+) -> None:
+    if str(payload.get("scope_key") or "") != scope.project_id:
+        raise SnapshotVerificationError("snapshot response scope_key mismatch")
+    if str(payload.get("view_key") or "") != scope.view_key:
+        raise SnapshotVerificationError("snapshot response view_key mismatch")
 
 
 def _manifest_from_payload(scope: CloudScope, payload: Mapping[str, Any]) -> SnapshotManifest:

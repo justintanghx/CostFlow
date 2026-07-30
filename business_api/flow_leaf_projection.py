@@ -90,6 +90,29 @@ class ProjectionCopyBatch:
     chunks: tuple[bytes, ...]
 
 
+_PACKED_MANUAL_ROW_FIELDS = (
+    "row_id",
+    "record_id",
+    "record_key",
+    "parent_row_id",
+    "level",
+    "sort_order",
+    "project_name",
+    "cost_code",
+    "split_amount",
+    "recognized_project_id",
+    "recognized_project_state",
+    "recognized_project_name",
+    "recognized_cost_code",
+    "recognized_cost_code_state",
+    "recognized_cost_code_desc",
+    "split_basis",
+    "warning_flags",
+    "is_user_modified",
+)
+PackedManualProjectionRow = tuple[Any, ...]
+
+
 async def rebuild_flow_leaf_projection(
     cur: Any,
     *,
@@ -360,7 +383,9 @@ async def _automatic_projection_batches(
             if manual_rows_by_index is not None:
                 payload += (
                     {
-                        source_index: manual_rows_by_index[source_index]
+                        source_index: _pack_manual_projection_rows(
+                            manual_rows_by_index[source_index]
+                        )
                         for source_index, _source in chunk
                     },
                 )
@@ -512,7 +537,7 @@ def _project_initialized_manual_copy_chunk(
     payload: tuple[
         list[tuple[int, dict[str, Any]]],
         int,
-        dict[int, list[dict[str, Any]]],
+        dict[int, tuple[PackedManualProjectionRow, ...]],
     ],
 ) -> ProjectionCopyBatch:
     if _WORKER_ENGINE is None or _WORKER_VENDOR_RESOLVER is None:
@@ -663,7 +688,7 @@ def _project_manual_copy_chunk(
         int,
         SplitEngine | None,
         VendorResolver | None,
-        dict[int, list[dict[str, Any]]],
+        dict[int, tuple[PackedManualProjectionRow, ...]],
     ],
 ) -> ProjectionCopyBatch:
     """Compute and merge persisted trees inside workers before compact COPY IPC."""
@@ -733,6 +758,23 @@ def _manual_tree_needs_automatic_overlay(
     return bool(manual_rows) and all(
         row.level in {0, 1, 3} and row.row_id.startswith(current_row_prefix) for row in manual_rows
     )
+
+
+def _pack_manual_projection_rows(
+    rows: list[dict[str, Any]],
+) -> tuple[PackedManualProjectionRow, ...]:
+    """Remove repeated mapping keys before persisted trees cross process pipes."""
+    return tuple(tuple(row.get(field) for field in _PACKED_MANUAL_ROW_FIELDS) for row in rows)
+
+
+def _unpack_manual_projection_row(
+    row: Mapping[str, Any] | PackedManualProjectionRow,
+) -> Mapping[str, Any]:
+    if isinstance(row, Mapping):
+        return row
+    if len(row) != len(_PACKED_MANUAL_ROW_FIELDS):
+        raise RuntimeError("packed manual projection row is malformed")
+    return dict(zip(_PACKED_MANUAL_ROW_FIELDS, row, strict=True))
 
 
 def _projection_worker_count(source_count: int) -> int:
@@ -869,7 +911,7 @@ async def _source_rows(
           attachment_count,desc_reason,desc_details,desc_cost_code,sw_cost_code,
           payer,payee,amount,flow_split_amount,sw_split_amount,d_door_numbers,
           fg_door_numbers,desc_project_addr,sw_project_addr,split_row_type,
-          split_basis,remark,source_sheet,source_record_id,source.raw_json
+          split_basis,remark,source_sheet,source_record_id
         from source_transactions source"""
     if source_records is not None:
         if not source_records:
@@ -1436,11 +1478,14 @@ def _manual_projection_rows(
     source: dict[str, Any],
     *,
     record_id: int,
-    manual_rows: list[dict[str, Any]],
+    manual_rows: list[dict[str, Any]] | tuple[PackedManualProjectionRow, ...],
     output_revision: int,
 ) -> list[FlowLeafProjectionRow]:
+    unpacked_rows = [_unpack_manual_projection_row(row) for row in manual_rows]
     parent_ids = {
-        _text(row.get("parent_row_id")) for row in manual_rows if _text(row.get("parent_row_id"))
+        _text(row.get("parent_row_id"))
+        for row in unpacked_rows
+        if _text(row.get("parent_row_id"))
     }
     return [
         FlowLeafProjectionRow(
@@ -1469,7 +1514,7 @@ def _manual_projection_rows(
             output_revision=output_revision,
         )
         for row in sorted(
-            manual_rows,
+            unpacked_rows,
             key=lambda item: (_int(item.get("sort_order")), _text(item.get("row_id"))),
         )
     ]

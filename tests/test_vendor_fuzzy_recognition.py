@@ -2,7 +2,9 @@
 但不误并不同实体, 且精确匹配永远优先, 排除名单永久拦截已知误并。"""
 
 import unittest
+from unittest.mock import patch
 
+import costflow.project_map as project_map
 from costflow.project_map import Vendor, VendorIndex, VendorResolver
 
 
@@ -61,6 +63,38 @@ class VendorFuzzyMatchTest(unittest.TestCase):
         idx = _idx(["J N CONSTRUCTION INNOVATION"])
         r = idx.resolve_one("J N Innovations")
         self.assertEqual(r.method, "fuzzy_token")
+
+    def test_dissimilar_vendor_profile_skips_full_sequence_ratio(self):
+        class UpperBoundReject:
+            def __init__(self, *_args):
+                pass
+
+            def real_quick_ratio(self):
+                return 1.0
+
+            def quick_ratio(self):
+                return 0.5
+
+            def ratio(self):
+                raise AssertionError("full ratio must not run below its upper-bound threshold")
+
+        with patch.object(project_map, "SequenceMatcher", UpperBoundReject):
+            score, method = VendorIndex._profile_score(
+                {
+                    "key": "alpha",
+                    "acronym": "",
+                    "words": {"alpha"},
+                    "token_key": "alpha",
+                },
+                {
+                    "key": "omega",
+                    "acronym": "",
+                    "words": {"omega"},
+                    "token_key": "omega",
+                },
+            )
+
+        self.assertEqual((score, method), (0.0, "fuzzy"))
 
 
 class VendorFuzzyBlocklistTest(unittest.TestCase):

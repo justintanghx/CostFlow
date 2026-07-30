@@ -818,7 +818,14 @@ def _near_token_overlap(words_a: set, words_b: set) -> int:
             for u in long:
                 if u in used:
                     continue
-                if len(t) >= 4 and len(u) >= 4 and SequenceMatcher(None, t, u).ratio() >= 0.86:
+                if len(t) < 4 or len(u) < 4:
+                    continue
+                matcher = SequenceMatcher(None, t, u)
+                # 性能根治: 两个 quick ratio 都是 ratio() 的上界；上界不到既有
+                # 0.86 阈值的 token 不可能命中，跳过昂贵的 find_longest_match。
+                if matcher.real_quick_ratio() < 0.86 or matcher.quick_ratio() < 0.86:
+                    continue
+                if matcher.ratio() >= 0.86:
                     match = u
                     break
         if match is not None:
@@ -914,7 +921,12 @@ class VendorIndex:
         token_a = a.get("token_key", "")
         token_b = b.get("token_key", "")
         if token_a and token_b:
-            return SequenceMatcher(None, token_a, token_b).ratio(), "fuzzy"
+            matcher = SequenceMatcher(None, token_a, token_b)
+            # 与上面的 token 路一致：quick ratio 是精确 ratio 的严格上界，
+            # 上界低于接受阈值时返回 0 不会改变 scored 候选、排序或匹配结果。
+            if matcher.real_quick_ratio() < 0.86 or matcher.quick_ratio() < 0.86:
+                return 0.0, "fuzzy"
+            return matcher.ratio(), "fuzzy"
         return 0.0, ""
 
     @staticmethod
