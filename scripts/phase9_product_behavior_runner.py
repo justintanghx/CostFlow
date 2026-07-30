@@ -14,11 +14,14 @@ import hashlib
 import json
 import math
 import os
+import socket
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 from collections.abc import Callable, Mapping, Sequence
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -65,6 +68,18 @@ REAL_UI_DRIVER_PATH = ROOT / "scripts" / "phase9_product_behavior_real_ui.py"
 PERFORMANCE_DATASETS = ("production", "synthetic_2x")
 PERFORMANCE_NETWORKS = ("normal", "3mbps")
 PERFORMANCE_SAMPLE_INDICES = (1, 2, 3)
+PORTABLE_PYTHON_IDENTITY = {
+    "path": (
+        r"C:\tmp\CostFlow-2.2.2-control-b755a291"
+        r"\release-final-controller-20260726-02"
+        r"\execution-phase6-isolated-20260728-01"
+        r"\portable-python-3.13.13\python.exe"
+    ),
+    "version": "3.13.13",
+    "sha256": "dc7ecf75280678175b4f931ce05f1ef9c10d48984399ca7de6beee69d71bcb1b",
+}
+BUSINESS_WORKER_COUNT = 2
+BUSINESS_ENDPOINT = {"host": "127.0.0.1", "port": 63514}
 
 
 def performance_run_matrix() -> list[dict[str, Any]]:
@@ -344,12 +359,31 @@ def load_performance_run_plan(path: Path) -> list[dict[str, Any]]:
         origin = urlsplit(str(raw.get("origin_url") or ""))
         proxy = urlsplit(str(raw.get("proxy_url") or ""))
         ca_path = Path(str(raw.get("ca_path") or "")).resolve()
-        if origin.scheme != "https" or not origin.hostname or not origin.port:
-            raise EvidenceError("performance plan origin must be explicit HTTPS")
+        runtime_dsn_env = str(raw.get("runtime_dsn_env") or "").strip()
+        business_runtime_dsn_env = str(
+            raw.get("business_runtime_dsn_env") or ""
+        ).strip()
+        if (
+            origin.scheme != "https"
+            or str(origin.hostname or "").lower() not in {"127.0.0.1", "localhost"}
+            or origin.port != 63511
+        ):
+            raise EvidenceError("performance plan origin must be fixed loopback HTTPS")
         if proxy.scheme != "http" or not proxy.hostname or not proxy.port:
             raise EvidenceError("performance plan proxy must be explicit HTTP CONNECT")
         if not ca_path.is_file():
             raise EvidenceError("performance plan CA file is missing")
+        if (
+            not runtime_dsn_env
+            or not business_runtime_dsn_env
+            or business_runtime_dsn_env == runtime_dsn_env
+            or raw.get("backend") != BUSINESS_ENDPOINT
+            or raw.get("python_runtime") != {
+                **PORTABLE_PYTHON_IDENTITY,
+                "business_worker_count": BUSINESS_WORKER_COUNT,
+            }
+        ):
+            raise EvidenceError("performance plan Business runtime identity mismatch")
         clone = raw.get("fresh_clone")
         if (
             not isinstance(clone, Mapping)
@@ -357,12 +391,205 @@ def load_performance_run_plan(path: Path) -> list[dict[str, Any]]:
             or clone.get("before_absent") is not True
             or clone.get("template_database") != template
             or clone.get("working_database") != working
+            or not isinstance(clone.get("content_proof"), Mapping)
         ):
             raise EvidenceError("performance run lacks an explicit fresh-clone receipt")
+        _validated_content_proof(clone["content_proof"])
         validated.append({**dict(raw), "ca_path": str(ca_path)})
     if set(templates) != set(PERFORMANCE_DATASETS) or len(set(templates.values())) != 2:
         raise EvidenceError("performance plan requires two distinct template databases")
     return validated
+
+
+def _validated_content_proof(value: Mapping[str, Any]) -> dict[str, Any]:
+    proof = dict(value)
+    active = proof.get("active_source")
+    split = proof.get("canonical_split")
+    migration = proof.get("migration")
+    if (
+        set(proof) != {"active_source", "canonical_split", "migration"}
+        or not isinstance(active, Mapping)
+        or not isinstance(split, Mapping)
+        or not isinstance(migration, Mapping)
+    ):
+        raise EvidenceError("performance clone content proof is incomplete")
+    partitions = active.get("partitions")
+    if (
+        not isinstance(active.get("row_count"), int)
+        or not isinstance(partitions, Mapping)
+        or set(partitions) != {"payment_lark", "ramp", "speed_lark"}
+        or any(not isinstance(count, int) for count in partitions.values())
+        or sum(partitions.values()) != active["row_count"]
+    ):
+        raise EvidenceError("performance clone active-source proof is invalid")
+    if (
+        not isinstance(split.get("joined_active_rows"), int)
+        or len(str(split.get("canonical_sha256") or "")) != 64
+    ):
+        raise EvidenceError("performance clone canonical-split proof is invalid")
+    migration_keys = {
+        "generated_expression_sha256",
+        "index_definition_sha256",
+        "ledger_readback_sha256",
+        "schema_identity_count",
+        "schema_identity_sha256",
+    }
+    if (
+        set(migration) != migration_keys
+        or not isinstance(migration.get("schema_identity_count"), int)
+        or any(
+            len(str(migration.get(key) or "")) != 64
+            for key in migration_keys - {"schema_identity_count"}
+        )
+    ):
+        raise EvidenceError("performance clone migration proof is invalid")
+    return proof
+
+
+def _inspect_clone_content(
+    dsn: str,
+    *,
+    expected_database: str | None = None,
+) -> dict[str, Any]:
+    """Read strong public-content and migration identity from one clone."""
+
+    import psycopg
+    from psycopg.rows import dict_row
+
+    scripts_root = str(ROOT / "scripts")
+    if scripts_root not in sys.path:
+        sys.path.insert(0, scripts_root)
+    from phase9_business_api_deploy import (  # noqa: PLC0415
+        _migration_contracts,
+        _migration_ledger_readback_sql,
+        _migration_schema_readback_sql,
+        _parse_migration_readback,
+    )
+
+    try:
+        with psycopg.connect(dsn, row_factory=dict_row) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("select current_database() as current_database")
+                current_database = str(cursor.fetchone()["current_database"])
+                if expected_database is not None and current_database != expected_database:
+                    raise EvidenceError(
+                        "connected database does not match planned working database"
+                    )
+                cursor.execute(
+                    """
+                    select source_key,count(*)::bigint as row_count
+                    from source_transactions
+                    where coalesce(is_deleted,0)=0
+                    group by source_key order by source_key
+                    """
+                )
+                partitions = {
+                    str(row["source_key"]): int(row["row_count"])
+                    for row in cursor.fetchall()
+                }
+                cursor.execute(
+                    """
+                    select split.org_id,source.source_key,split.record_key,
+                      split.record_id,split.row_id,split.parent_row_id,split.level,
+                      split.sort_order,
+                      not exists(
+                        select 1 from split_rows child
+                        where child.org_id=split.org_id
+                          and child.record_key=split.record_key
+                          and child.parent_row_id=split.row_id
+                          and coalesce(child.is_deleted,0)=0
+                      ) as is_leaf,
+                      split.project_name,split.cost_code,
+                      split.recognized_project_id,
+                      split.recognized_project_state,
+                      split.recognized_project_name,
+                      split.recognized_cost_code,
+                      split.recognized_cost_code_state,
+                      split.recognized_cost_code_desc,split.split_amount,
+                      (coalesce(split.is_user_modified,0)=1) as is_user_modified,
+                      source.source_batch_id
+                    from split_rows split
+                    join source_transactions source
+                      on source.source_key in ('speed_lark','ramp','payment_lark')
+                     and source.record_key=split.record_key
+                     and coalesce(source.is_deleted,0)=0
+                    where split.org_id='local' and coalesce(split.is_deleted,0)=0
+                    order by source.source_key,split.record_key,
+                      split.sort_order,split.row_id
+                    """
+                )
+                split_lines = []
+                for row in cursor.fetchall():
+                    normalized: dict[str, Any] = {}
+                    for key, value in sorted(row.items()):
+                        if key == "split_amount":
+                            try:
+                                value = format(
+                                    Decimal(str(value or 0)).normalize(),
+                                    "f",
+                                )
+                            except InvalidOperation:
+                                value = str(value)
+                        elif value is not None and not isinstance(
+                            value,
+                            (bool, int, float, str),
+                        ):
+                            value = str(value)
+                        normalized[str(key)] = value
+                    split_lines.append(
+                        json.dumps(
+                            normalized,
+                            ensure_ascii=False,
+                            sort_keys=True,
+                            separators=(",", ":"),
+                        )
+                    )
+                split_lines.sort()
+                cursor.execute(_migration_ledger_readback_sql())
+                ledger_rows = [
+                    str(next(iter(row.values()))) for row in cursor.fetchall()
+                ]
+                ledger_stdout = "\n".join(ledger_rows) + "\n"
+                cursor.execute(_migration_schema_readback_sql())
+                schema_stdout = "\n".join(
+                    str(next(iter(row.values()))) for row in cursor.fetchall()
+                )
+    except Exception as exc:
+        raise EvidenceError("performance runtime strong clone inspection failed") from exc
+    split_digest = hashlib.sha256()
+    for line in split_lines:
+        split_digest.update(line.encode("utf-8"))
+        split_digest.update(b"\n")
+    try:
+        migration = _parse_migration_readback(
+            ledger_stdout=ledger_stdout,
+            schema_stdout=schema_stdout,
+            contracts=_migration_contracts(),
+        )
+    except Exception as exc:
+        raise EvidenceError("performance runtime migration proof failed") from exc
+    return _validated_content_proof(
+        {
+            "active_source": {
+                "row_count": sum(partitions.values()),
+                "partitions": partitions,
+            },
+            "canonical_split": {
+                "joined_active_rows": len(split_lines),
+                "canonical_sha256": split_digest.hexdigest(),
+            },
+            "migration": {
+                key: migration[key]
+                for key in (
+                    "generated_expression_sha256",
+                    "index_definition_sha256",
+                    "ledger_readback_sha256",
+                    "schema_identity_count",
+                    "schema_identity_sha256",
+                )
+            },
+        }
+    )
 
 
 def collect_readiness_diagnostics(
@@ -1437,10 +1664,40 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
         raise EvidenceError("performance collection requires --performance-run-plan")
     if phase != "product_operation_performance" and args.performance_run_plan is not None:
         raise EvidenceError("performance run plan is valid only for performance collection")
+    python_runtime: dict[str, Any] | None = None
+    if performance_plan is not None:
+        executable = Path(PORTABLE_PYTHON_IDENTITY["path"]).resolve()
+        if not executable.is_file():
+            raise EvidenceError("portable Python runtime is missing")
+        executable_descriptor = _descriptor(executable)
+        if executable_descriptor["sha256"] != PORTABLE_PYTHON_IDENTITY["sha256"]:
+            raise EvidenceError("portable Python SHA-256 mismatch")
+        version_check = subprocess.run(
+            [
+                str(executable),
+                "-c",
+                "import platform; print(platform.python_version())",
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            env=os.environ.copy(),
+        )
+        if (
+            version_check.returncode != 0
+            or version_check.stdout.strip() != PORTABLE_PYTHON_IDENTITY["version"]
+        ):
+            raise EvidenceError("portable Python version mismatch")
+        python_runtime = {
+            **PORTABLE_PYTHON_IDENTITY,
+            "path": str(executable),
+            "business_worker_count": BUSINESS_WORKER_COUNT,
+        }
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     commands: list[list[str]] = []
     validated_children: list[dict[str, Any]] = []
+    performance_runtime_lifecycles: list[dict[str, Any]] = []
     with tempfile.TemporaryDirectory(prefix="costflow-product-behavior-") as temp_dir:
         child_runs: Sequence[Mapping[str, Any] | None] = (
             performance_plan if performance_plan is not None else (None,)
@@ -1495,14 +1752,284 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                     ),
                 }
             )
-            completed = subprocess.run(
-                command,
-                cwd=ROOT,
-                env=env,
-                check=False,
-                capture_output=True,
-                timeout=args.timeout_seconds,
-            )
+            runtime_receipt: dict[str, Any] = {}
+            business_process: subprocess.Popen[bytes] | None = None
+            proof_dsn = ""
+            try:
+                if performance_run is not None:
+                    proof_dsn_env = str(performance_run["runtime_dsn_env"])
+                    business_dsn_env = str(performance_run["business_runtime_dsn_env"])
+                    proof_dsn = str(os.environ.get(proof_dsn_env) or "")
+                    business_dsn = str(os.environ.get(business_dsn_env) or "")
+                    working_database = str(performance_run["working_database"])
+                    dsn_ports: list[int] = []
+                    for label, dsn in (
+                        ("proof", proof_dsn),
+                        ("Business", business_dsn),
+                    ):
+                        parsed = urlsplit(dsn)
+                        try:
+                            parsed_port = parsed.port
+                        except ValueError:
+                            parsed_port = None
+                        if (
+                            parsed.scheme not in {"postgres", "postgresql"}
+                            or str(parsed.hostname or "").lower()
+                            not in {"127.0.0.1", "localhost"}
+                            or parsed_port is None
+                            or parsed.path.lstrip("/") != working_database
+                        ):
+                            raise EvidenceError(
+                                f"{label} DSN does not bind the planned working database"
+                            )
+                        dsn_ports.append(parsed_port)
+                    if dsn_ports[0] != dsn_ports[1]:
+                        raise EvidenceError(
+                            "proof and Business DSNs must use the same loopback port"
+                        )
+                    expected_proof = _validated_content_proof(
+                        performance_run["fresh_clone"]["content_proof"]
+                    )
+                    before_proof = _inspect_clone_content(
+                        proof_dsn,
+                        expected_database=working_database,
+                    )
+                    runtime_receipt.update(
+                        {
+                            "run_index": performance_run["run_index"],
+                            "working_database": working_database,
+                            "expected_content_proof": expected_proof,
+                            "content_proof_before": before_proof,
+                            "content_proof_after": None,
+                            "release_database_fingerprint": release_binding[
+                                "database_fingerprint"
+                            ],
+                            "python_runtime": python_runtime,
+                            "business_endpoint": BUSINESS_ENDPOINT,
+                            "cleanup_steps": [],
+                            "lifecycle_entered": False,
+                            "lifecycle_exited": False,
+                        }
+                    )
+                    if before_proof != expected_proof:
+                        raise EvidenceError("working database content proof mismatch")
+                    try:
+                        with socket.create_connection(
+                            (BUSINESS_ENDPOINT["host"], BUSINESS_ENDPOINT["port"]),
+                            timeout=0.25,
+                        ):
+                            raise EvidenceError("Business endpoint is already in use")
+                    except OSError:
+                        pass
+                    business_env = os.environ.copy()
+                    business_env.update(
+                        {
+                            "BUSINESS_API_ENVIRONMENT": "production",
+                            "BUSINESS_DB_DSN": business_dsn,
+                        }
+                    )
+                    assert python_runtime is not None
+                    business_process = subprocess.Popen(
+                        [
+                            str(python_runtime["path"]),
+                            "-m",
+                            "uvicorn",
+                            "business_api.app:app",
+                            "--host",
+                            BUSINESS_ENDPOINT["host"],
+                            "--port",
+                            str(BUSINESS_ENDPOINT["port"]),
+                            "--workers",
+                            str(BUSINESS_WORKER_COUNT),
+                        ],
+                        cwd=ROOT,
+                        env=business_env,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+                try:
+                    if business_process is not None:
+                        deadline = time.monotonic() + 60
+                        while True:
+                            if business_process.poll() is not None:
+                                raise EvidenceError(
+                                    "Business runtime exited before readiness"
+                                )
+                            try:
+                                with socket.create_connection(
+                                    (
+                                        BUSINESS_ENDPOINT["host"],
+                                        BUSINESS_ENDPOINT["port"],
+                                    ),
+                                    timeout=0.25,
+                                ):
+                                    break
+                            except OSError:
+                                if time.monotonic() >= deadline:
+                                    raise EvidenceError(
+                                        "Business runtime readiness timed out"
+                                    ) from None
+                                time.sleep(0.1)
+                        runtime_receipt["lifecycle_entered"] = True
+                    completed = subprocess.run(
+                        command,
+                        cwd=ROOT,
+                        env=env,
+                        check=False,
+                        capture_output=True,
+                        timeout=args.timeout_seconds,
+                    )
+                finally:
+                    if business_process is not None:
+                        cleanup_failures: list[str] = []
+                        cleanup_steps = runtime_receipt["cleanup_steps"]
+                        try:
+                            if os.name != "nt":
+                                raise EvidenceError("taskkill requires Windows")
+                            taskkill = subprocess.run(
+                                [
+                                    "taskkill",
+                                    "/PID",
+                                    str(business_process.pid),
+                                    "/T",
+                                    "/F",
+                                ],
+                                check=False,
+                                capture_output=True,
+                                timeout=30,
+                            )
+                            if taskkill.returncode != 0:
+                                raise EvidenceError("taskkill returned nonzero")
+                            cleanup_steps.append(
+                                {
+                                    "step": "taskkill_tree",
+                                    "status": "GREEN",
+                                    "code": "taskkill_tree_ok",
+                                }
+                            )
+                        except Exception:
+                            cleanup_failures.append("taskkill_tree_failed")
+                            cleanup_steps.append(
+                                {
+                                    "step": "taskkill_tree",
+                                    "status": "RED",
+                                    "code": "taskkill_tree_failed",
+                                }
+                            )
+                        try:
+                            business_process.wait(timeout=30)
+                        except subprocess.TimeoutExpired:
+                            try:
+                                business_process.kill()
+                                business_process.wait(timeout=10)
+                            except Exception:
+                                cleanup_failures.append("parent_wait_failed")
+                        except Exception:
+                            cleanup_failures.append("parent_wait_failed")
+                        cleanup_steps.append(
+                            {
+                                "step": "parent_wait",
+                                "status": (
+                                    "RED"
+                                    if "parent_wait_failed" in cleanup_failures
+                                    else "GREEN"
+                                ),
+                                "code": (
+                                    "parent_wait_failed"
+                                    if "parent_wait_failed" in cleanup_failures
+                                    else "parent_wait_ok"
+                                ),
+                            }
+                        )
+                        try:
+                            with socket.create_connection(
+                                (BUSINESS_ENDPOINT["host"], BUSINESS_ENDPOINT["port"]),
+                                timeout=0.25,
+                            ):
+                                raise EvidenceError(
+                                    "Business endpoint remained live after cleanup"
+                                )
+                        except OSError:
+                            cleanup_steps.append(
+                                {
+                                    "step": "listener_absence",
+                                    "status": "GREEN",
+                                    "code": "listener_zero",
+                                }
+                            )
+                        except Exception:
+                            cleanup_failures.append("listener_absence_failed")
+                            cleanup_steps.append(
+                                {
+                                    "step": "listener_absence",
+                                    "status": "RED",
+                                    "code": "listener_absence_failed",
+                                }
+                            )
+                        try:
+                            after_proof = _inspect_clone_content(
+                                proof_dsn,
+                                expected_database=runtime_receipt["working_database"],
+                            )
+                            runtime_receipt["content_proof_after"] = after_proof
+                            if (
+                                after_proof != expected_proof
+                                or after_proof
+                                != runtime_receipt["content_proof_before"]
+                            ):
+                                raise EvidenceError(
+                                    "working database content changed during run"
+                                )
+                            cleanup_steps.append(
+                                {
+                                    "step": "after_content_proof",
+                                    "status": "GREEN",
+                                    "code": "after_content_proof_match",
+                                }
+                            )
+                        except Exception:
+                            cleanup_failures.append("after_content_proof_failed")
+                            cleanup_steps.append(
+                                {
+                                    "step": "after_content_proof",
+                                    "status": "RED",
+                                    "code": "after_content_proof_failed",
+                                }
+                            )
+                        runtime_receipt["lifecycle_exited"] = not cleanup_failures
+                        if cleanup_failures:
+                            raise EvidenceError(
+                                "Business runtime cleanup failed:"
+                                + ",".join(cleanup_failures)
+                            )
+            except (EvidenceError, OSError, subprocess.TimeoutExpired) as exc:
+                if performance_run is not None and runtime_receipt:
+                    performance_runtime_lifecycles.append(runtime_receipt)
+                failure = {
+                    "schema": {
+                        "candidate_behavior": CANDIDATE_BEHAVIOR_RUNNER_SCHEMA,
+                        "product_operation_performance": OPERATION_PERFORMANCE_RUNNER_SCHEMA,
+                    }.get(phase, RUNNER_SCHEMA),
+                    "runner_kind": args.kind,
+                    "runner_phase": phase,
+                    "ready": False,
+                    "execution_failure": safe_subprocess_evidence(
+                        "product_real_ui",
+                        stage="real_ui_driver",
+                        returncode=None,
+                        stdout=getattr(exc, "stdout", None),
+                        stderr=getattr(exc, "stderr", None),
+                        error=exc,
+                        environment=env,
+                    ),
+                    "performance_runtime_lifecycles": performance_runtime_lifecycles,
+                }
+                with args.output.open("x", encoding="utf-8") as handle:
+                    json.dump(failure, handle, ensure_ascii=False, indent=2, sort_keys=True)
+                    handle.write("\n")
+                raise
+            if performance_run is not None:
+                performance_runtime_lifecycles.append(runtime_receipt)
             child_output: Any = None
             if raw_path.is_file():
                 try:
@@ -1515,6 +2042,7 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                 returncode=completed.returncode,
                 stdout=completed.stdout,
                 stderr=completed.stderr,
+                environment=env,
             )
             if completed.returncode != 0 or not raw_path.is_file():
                 failure = {
@@ -1530,6 +2058,7 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                         "child_output": safe_evidence_value(child_output),
                         "run_index": child_index,
                     },
+                    "performance_runtime_lifecycles": performance_runtime_lifecycles,
                 }
                 with args.output.open("x", encoding="utf-8") as handle:
                     json.dump(failure, handle, ensure_ascii=False, indent=2, sort_keys=True)
@@ -1568,6 +2097,7 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                             exc,
                         ),
                     },
+                    "performance_runtime_lifecycles": performance_runtime_lifecycles,
                 }
                 with args.output.open("x", encoding="utf-8") as handle:
                     json.dump(failure, handle, ensure_ascii=False, indent=2, sort_keys=True)
@@ -1656,6 +2186,7 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
         payload["business_evidence"] = business_evidence
         payload["performance_contract"] = dict(performance_contract)
         payload["performance_contract_sha256"] = _canonical_sha256(performance_contract)
+        payload["performance_runtime_lifecycles"] = performance_runtime_lifecycles
     else:
         payload["runtime_asset"] = runtime_asset
     return payload

@@ -2729,6 +2729,30 @@ def _source_performance_contract() -> dict[str, object]:
     }
 
 
+def _source_performance_content_proof(multiplier: int) -> dict[str, object]:
+    return {
+        "active_source": {
+            "row_count": 30_685 * multiplier,
+            "partitions": {
+                "payment_lark": 2_770 * multiplier,
+                "ramp": 3_620 * multiplier,
+                "speed_lark": 24_295 * multiplier,
+            },
+        },
+        "canonical_split": {
+            "joined_active_rows": 43_312 * multiplier,
+            "canonical_sha256": "8" * 64,
+        },
+        "migration": {
+            "generated_expression_sha256": "9" * 64,
+            "index_definition_sha256": "a" * 64,
+            "ledger_readback_sha256": "b" * 64,
+            "schema_identity_count": 29,
+            "schema_identity_sha256": "c" * 64,
+        },
+    }
+
+
 def _source_performance_product_receipt(
     tmp_path: Path,
     *,
@@ -2781,6 +2805,31 @@ def _source_performance_product_receipt(
         "path": driver_descriptor["path"],
         "sha256": driver_descriptor["sha256"],
     }
+    from scripts import phase9_product_behavior_runner as product_runner
+
+    lifecycles = []
+    for run_index in range(1, 13):
+        proof = _source_performance_content_proof(1 if run_index <= 6 else 2)
+        lifecycles.append(
+            {
+                "run_index": run_index,
+                "working_database": f"costflow_p7_9bac_run_{run_index:02d}",
+                "expected_content_proof": proof,
+                "content_proof_before": proof,
+                "content_proof_after": proof,
+                "release_database_fingerprint": binding["database_fingerprint"],
+                "python_runtime": {
+                    **product_runner.PORTABLE_PYTHON_IDENTITY,
+                    "path": str(
+                        Path(product_runner.PORTABLE_PYTHON_IDENTITY["path"]).resolve()
+                    ),
+                    "business_worker_count": product_runner.BUSINESS_WORKER_COUNT,
+                },
+                "business_endpoint": product_runner.BUSINESS_ENDPOINT,
+                "lifecycle_entered": True,
+                "lifecycle_exited": True,
+            }
+        )
     return {
         "schema": "costflow.product_operation_performance.runner.v1",
         "runner_kind": "current",
@@ -2819,6 +2868,7 @@ def _source_performance_product_receipt(
         "driver": driver,
         "performance_contract": contract,
         "performance_contract_sha256": _canonical_object_sha256(contract),
+        "performance_runtime_lifecycles": lifecycles,
         "entry_operations": [
             {
                 "operation_id": "view:flow:enter",
@@ -3076,6 +3126,54 @@ def test_current_source_performance_rejects_query_and_product_matrix_gaps(
         expected_business_evidence=business_evidence,
     )
     assert "PRODUCT real-UI harness proof is incomplete" in fixed_driver_failures
+
+
+def test_product_performance_rejects_runtime_lifecycle_drift(
+    tmp_path: Path,
+) -> None:
+    binding = _source_performance_binding()
+    business_evidence = {
+        "scenario": {"path": "scenario.json", "bytes": 1, "sha256": "6" * 64},
+        "gate": {"path": "gate.json", "bytes": 1, "sha256": "7" * 64},
+        "producer_inputs": {},
+    }
+
+    product = _source_performance_product_receipt(
+        tmp_path,
+        binding=binding,
+        business_evidence=business_evidence,
+    )
+    product["performance_runtime_lifecycles"].pop()
+    failures = mod.validate_product_operation_performance_evidence(
+        product,
+        expected_binding=binding,
+        expected_business_evidence=business_evidence,
+    )
+    assert "PRODUCT Business runtime lifecycle count must equal 12" in failures
+
+    for field, value in (
+        ("run_index", 2),
+        ("working_database", ""),
+        ("content_proof_after", {}),
+        ("release_database_fingerprint", "0" * 64),
+        ("python_runtime", {}),
+        ("business_endpoint", {}),
+    ):
+        product = _source_performance_product_receipt(
+            tmp_path,
+            binding=binding,
+            business_evidence=business_evidence,
+        )
+        product["performance_runtime_lifecycles"][0][field] = value
+        failures = mod.validate_product_operation_performance_evidence(
+            product,
+            expected_binding=binding,
+            expected_business_evidence=business_evidence,
+        )
+        assert any(
+            item.endswith(":1") and "Business runtime" in item
+            for item in failures
+        )
 
 
 def test_cli_current_source_performance_writes_only_a_new_artifact(

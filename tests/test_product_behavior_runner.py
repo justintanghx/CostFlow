@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import platform
 import sys
 from argparse import Namespace
 from copy import deepcopy
@@ -149,6 +150,30 @@ def _measurements() -> list[dict[str, object]]:
     return rows
 
 
+def _content_proof(multiplier: int = 1) -> dict[str, object]:
+    return {
+        "active_source": {
+            "row_count": 30_685 * multiplier,
+            "partitions": {
+                "payment_lark": 2_770 * multiplier,
+                "ramp": 3_620 * multiplier,
+                "speed_lark": 24_295 * multiplier,
+            },
+        },
+        "canonical_split": {
+            "joined_active_rows": 43_312 * multiplier,
+            "canonical_sha256": "a" * 64,
+        },
+        "migration": {
+            "generated_expression_sha256": "b" * 64,
+            "index_definition_sha256": "c" * 64,
+            "ledger_readback_sha256": "d" * 64,
+            "schema_identity_count": 29,
+            "schema_identity_sha256": "e" * 64,
+        },
+    }
+
+
 def _performance_run_plan(path: Path) -> Path:
     ca_path = path.parent / "ca.pem"
     ca_path.write_text("test-ca", encoding="utf-8")
@@ -159,18 +184,30 @@ def _performance_run_plan(path: Path) -> Path:
                 **spec,
                 "template_database": f"template-{spec['dataset']}",
                 "working_database": f"working-{spec['run_index']}",
-                "origin_url": "https://localhost:63487",
+                "origin_url": "https://localhost:63511",
                 "proxy_url": (
                     "http://127.0.0.1:63488"
                     if spec["network"] == "normal"
                     else "http://127.0.0.1:63489"
                 ),
                 "ca_path": str(ca_path),
+                "runtime_dsn_env": f"COSTFLOW_PHASE7_PRODUCT_RUN_{spec['run_index']:02d}_DSN",
+                "business_runtime_dsn_env": (
+                    f"COSTFLOW_PHASE7_PRODUCT_RUN_{spec['run_index']:02d}_BUSINESS_DSN"
+                ),
+                "backend": runner.BUSINESS_ENDPOINT,
+                "python_runtime": {
+                    **runner.PORTABLE_PYTHON_IDENTITY,
+                    "business_worker_count": runner.BUSINESS_WORKER_COUNT,
+                },
                 "fresh_clone": {
                     "ready": True,
                     "before_absent": True,
                     "template_database": f"template-{spec['dataset']}",
                     "working_database": f"working-{spec['run_index']}",
+                    "content_proof": _content_proof(
+                        1 if spec["dataset"] == "production" else 2
+                    ),
                 },
             }
         )
@@ -474,6 +511,7 @@ output = Path(os.environ['COSTFLOW_PRODUCT_BEHAVIOR_RAW_OUTPUT'])
 driver_path = Path(__file__).resolve()
 measurements = {measurements!r}
 mapping = {OPERATION_MAPPING!r}
+measurements = [dict(row, **mapping, executed=True) for row in measurements]
 performance_dataset = os.environ.get('COSTFLOW_PRODUCT_BEHAVIOR_PERFORMANCE_DATASET')
 performance_network = os.environ.get('COSTFLOW_PRODUCT_BEHAVIOR_PERFORMANCE_NETWORK')
 performance_sample = os.environ.get('COSTFLOW_PRODUCT_BEHAVIOR_PERFORMANCE_SAMPLE_INDEX')
@@ -712,6 +750,10 @@ def test_collector_binds_final_signed_current_executable(tmp_path: Path, monkeyp
         "observed_count": 1,
         "green_count": 1,
         "red_count": 0,
+        "mapped_count": 0,
+        "measured_source_count": 1,
+        "missing_ids": [],
+        "not_performance_applicable_count": 0,
         "slowest_top_n": [{"operation_id": "view:flow:enter", "stable_ms": 100.0}],
         "performance_target": "2.2.2_exact_h",
         "oracle_performance_usage": "REFERENCE_ONLY_NOT_MEASURED",
@@ -866,6 +908,89 @@ def test_collector_emits_release_bound_source_operation_performance(
         tree="d" * 40,
     )
     output = tmp_path / "operation-performance.json"
+    portable = Path(sys.executable).resolve()
+    monkeypatch.setattr(
+        runner,
+        "PORTABLE_PYTHON_IDENTITY",
+        {
+            "path": str(portable),
+            "version": platform.python_version(),
+            "sha256": hashlib.sha256(portable.read_bytes()).hexdigest(),
+        },
+    )
+    for spec in runner.performance_run_matrix():
+        suffix = f"{spec['run_index']:02d}"
+        database = f"working-{spec['run_index']}"
+        monkeypatch.setenv(
+            f"COSTFLOW_PHASE7_PRODUCT_RUN_{suffix}_DSN",
+            f"postgresql://proof:temporary-secret@127.0.0.1:5432/{database}",
+        )
+        monkeypatch.setenv(
+            f"COSTFLOW_PHASE7_PRODUCT_RUN_{suffix}_BUSINESS_DSN",
+            f"postgresql://business:temporary-secret@127.0.0.1:5432/{database}",
+        )
+    monkeypatch.setattr(
+        runner,
+        "_inspect_clone_content",
+        lambda dsn, **_kwargs: _content_proof(
+            1 if int(dsn.rsplit("working-", 1)[1]) <= 6 else 2
+        ),
+    )
+
+    class _Connection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+    socket_calls = 0
+
+    def create_connection(*_args, **_kwargs):
+        nonlocal socket_calls
+        socket_calls += 1
+        if socket_calls % 3 == 2:
+            return _Connection()
+        raise OSError("listener absent")
+
+    monkeypatch.setattr(runner.socket, "create_connection", create_connection)
+    real_popen = runner.subprocess.Popen
+    popen_calls = []
+
+    class _BusinessProcess:
+        def __init__(self, command, kwargs):
+            self.pid = 900_000 + len(popen_calls)
+            self.command = command
+            self.kwargs = kwargs
+
+        def poll(self):
+            return None
+
+        def wait(self, **_kwargs):
+            return 0
+
+        def terminate(self):
+            return None
+
+        def kill(self):
+            return None
+
+    def popen(command, *args, **kwargs):
+        if command[1:4] == ["-m", "uvicorn", "business_api.app:app"]:
+            process = _BusinessProcess(command, kwargs)
+            popen_calls.append(process)
+            return process
+        return real_popen(command, *args, **kwargs)
+
+    monkeypatch.setattr(runner.subprocess, "Popen", popen)
+    real_run = runner.subprocess.run
+
+    def run(command, *args, **kwargs):
+        if command and command[0] == "taskkill":
+            return runner.subprocess.CompletedProcess(command, 0, b"", b"")
+        return real_run(command, *args, **kwargs)
+
+    monkeypatch.setattr(runner.subprocess, "run", run)
 
     result = runner.main(
         [
@@ -904,6 +1029,14 @@ def test_collector_emits_release_bound_source_operation_performance(
     assert payload["evidence_type"] == "product_operation_performance"
     assert payload["source_asset"]["usage"] == "SOURCE_OPERATION_PERFORMANCE"
     assert payload["release_binding"] == identity
+    assert len(popen_calls) == 12
+    assert all(process.command[-2:] == ["--workers", "2"] for process in popen_calls)
+    assert all(
+        process.kwargs["env"]["BUSINESS_DB_DSN"].startswith(
+            "postgresql://business:temporary-secret@"
+        )
+        for process in popen_calls
+    )
     assert (
         payload["business_evidence"]["scenario"]["sha256"]
         == hashlib.sha256(scenario.read_bytes()).hexdigest()
@@ -924,6 +1057,10 @@ def test_collector_emits_release_bound_source_operation_performance(
         ).hexdigest()
     )
     assert len(payload["entry_operations"]) == 1
+    assert len(payload["performance_runtime_lifecycles"]) == 12
+    assert "temporary-secret" not in json.dumps(
+        payload["performance_runtime_lifecycles"]
+    )
     measurements = payload["entry_operations"][0]["measurements"]
     assert len(measurements) == 4
     assert {(row["dataset"], row["network"]) for row in measurements} == {

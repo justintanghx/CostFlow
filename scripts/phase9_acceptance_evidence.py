@@ -929,7 +929,11 @@ def validate_product_operation_performance_evidence(
 ) -> list[str]:
     """Validate all PRODUCT operations and all four performance dimensions."""
     from scripts.phase9_product_behavior_runner import (  # noqa: PLC0415
+        BUSINESS_ENDPOINT,
+        BUSINESS_WORKER_COUNT,
+        PORTABLE_PYTHON_IDENTITY,
         EvidenceError,
+        _validated_content_proof,
         validate_entry_operations,
     )
 
@@ -956,6 +960,52 @@ def validate_product_operation_performance_evidence(
         != _canonical_object_sha256(contract)
     ):
         failures.append("PRODUCT performance contract is incomplete or drifted")
+
+    lifecycles = root.get("performance_runtime_lifecycles")
+    lifecycles = lifecycles if isinstance(lifecycles, list) else []
+    expected_python = {
+        **PORTABLE_PYTHON_IDENTITY,
+        "path": str(Path(PORTABLE_PYTHON_IDENTITY["path"]).resolve()),
+        "business_worker_count": BUSINESS_WORKER_COUNT,
+    }
+    working_databases: set[str] = set()
+    if len(lifecycles) != 12:
+        failures.append("PRODUCT Business runtime lifecycle count must equal 12")
+    for expected_index, raw_lifecycle in enumerate(lifecycles, start=1):
+        lifecycle = raw_lifecycle if isinstance(raw_lifecycle, dict) else {}
+        working_database = str(lifecycle.get("working_database") or "").strip()
+        if (
+            working_database != f"costflow_p7_9bac_run_{expected_index:02d}"
+            or working_database in working_databases
+        ):
+            failures.append(
+                f"PRODUCT Business runtime database identity invalid:{expected_index}"
+            )
+        working_databases.add(working_database)
+        expected_proof = lifecycle.get("expected_content_proof")
+        before_proof = lifecycle.get("content_proof_before")
+        after_proof = lifecycle.get("content_proof_after")
+        try:
+            validated_proof = _validated_content_proof(
+                expected_proof if isinstance(expected_proof, Mapping) else {}
+            )
+        except EvidenceError:
+            validated_proof = None
+        if (
+            lifecycle.get("run_index") != expected_index
+            or validated_proof is None
+            or before_proof != validated_proof
+            or after_proof != validated_proof
+            or lifecycle.get("release_database_fingerprint")
+            != expected_binding.get("database_fingerprint")
+            or lifecycle.get("python_runtime") != expected_python
+            or lifecycle.get("business_endpoint") != BUSINESS_ENDPOINT
+            or lifecycle.get("lifecycle_entered") is not True
+            or lifecycle.get("lifecycle_exited") is not True
+        ):
+            failures.append(
+                f"PRODUCT Business runtime lifecycle invalid:{expected_index}"
+            )
 
     source_asset = root.get("source_asset")
     source_asset = source_asset if isinstance(source_asset, dict) else {}
