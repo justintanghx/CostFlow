@@ -369,32 +369,77 @@ def test_desktop_cache_cleanup_waits_for_runtime_qt_executor_and_clients():
     lifecycle = []
     released = {"qt": False, "executor": False, "clients": False}
 
+    class Worker:
+        running = True
+
+        def isRunning(self):
+            return self.running
+
+    worker = Worker()
+
     class FakeWindow:
         def __init__(self):
             self._v2_cloud_runtime = object()
+            self._v2_close_retry_scheduled = True
+            self._v2_close_pending_workers = (worker,)
+            self.visible = True
+            self.deleted_while_running = False
 
         def close(self):
             lifecycle.append("window.close")
+            return False
+
+        def isVisible(self):
+            return self.visible
 
         def deleteLater(self):
             lifecycle.append("window.deleteLater")
+            self.deleted_while_running = worker.isRunning()
 
     window = FakeWindow()
 
     class LockedTemporaryDirectory:
         def cleanup(self):
             lifecycle.append("temporary.cleanup")
-            if window._v2_cloud_runtime is not None or not all(released.values()):
+            if (
+                window._v2_cloud_runtime is not None
+                or window.visible
+                or window._v2_close_retry_scheduled
+                or worker.isRunning()
+                or window.deleted_while_running
+                or not all(released.values())
+            ):
                 raise PermissionError(32, "cache.sqlite is still in use")
+
+    class App:
+        calls = 0
+
+        def processEvents(self):
+            self.calls += 1
+            lifecycle.append("qt.processEvents")
+            if self.calls == 2:
+                worker.running = False
+                window._v2_close_pending_workers = ()
+                window._v2_close_retry_scheduled = False
+                window.visible = False
 
     desktop = mod._DesktopHarness.__new__(mod._DesktopHarness)
     desktop.window = window
-    desktop.app = SimpleNamespace(processEvents=lambda: lifecycle.append("qt.processEvents"))
+    desktop.app = App()
+    desktop.timeout_seconds = 0.2
     desktop._temporary = LockedTemporaryDirectory()
 
     desktop.close()
 
     assert window._v2_cloud_runtime is None
+    assert desktop._close_diagnostics == {
+        "close_accepted": False,
+        "visible": False,
+        "retry_scheduled": False,
+        "pending_worker_count": 0,
+        "running_worker_count": 0,
+    }
+    assert not window.deleted_while_running
     assert "temporary.cleanup" not in lifecycle
     released["qt"] = True
     lifecycle.append("qt.quit")
@@ -422,9 +467,13 @@ def test_live_teardown_preserves_markers_and_cleans_caches_last(monkeypatch):
     class Desktop:
         def __init__(self, name):
             self.name = name
+            self.close_attempts = 0
 
         def close(self):
+            self.close_attempts += 1
             lifecycle.append(f"{self.name}.close")
+            if self.name == "current" and self.close_attempts == 1:
+                raise mod.SamplingError("first desktop close timeout")
             released["desktop"] = True
 
         def cleanup(self):
@@ -468,15 +517,16 @@ def test_live_teardown_preserves_markers_and_cleans_caches_last(monkeypatch):
         ),
     )
 
-    mod._teardown_live_measure(
-        stages=SimpleNamespace(mark=markers.append),
-        timer=SimpleNamespace(stop=lambda: lifecycle.append("timer.stop")),
-        desktop=current,
-        desktops=[previous, current],
-        app=App(),
-        executor=object(),
-        clients={"a": Client(), "b": Client()},
-    )
+    with pytest.raises(mod.SamplingError, match="first desktop close timeout"):
+        mod._teardown_live_measure(
+            stages=SimpleNamespace(mark=markers.append),
+            timer=SimpleNamespace(stop=lambda: lifecycle.append("timer.stop")),
+            desktop=current,
+            desktops=[previous, current],
+            app=App(),
+            executor=object(),
+            clients={"a": Client(), "b": Client()},
+        )
 
     assert markers == [
         "close_start",
@@ -488,10 +538,13 @@ def test_live_teardown_preserves_markers_and_cleans_caches_last(monkeypatch):
         "executor_shutdown_end",
         "clients_close_start",
         "clients_close_end",
+        "desktop_close_retry_start",
+        "desktop_close_retry_end",
         "desktop_cache_cleanup_start",
         "desktop_cache_cleanup_end",
         "close_end",
     ]
+    assert current.close_attempts == 2
     assert lifecycle[-2:] == ["previous.cleanup", "current.cleanup"]
 
 

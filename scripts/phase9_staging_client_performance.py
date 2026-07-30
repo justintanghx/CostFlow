@@ -1069,28 +1069,71 @@ def _teardown_live_measure(
     """Release live resources before deleting any harness-owned cache."""
 
     stages.mark("close_start")
-    timer.stop()
+    teardown_error: Exception | None = None
+    desktop_close_error: Exception | None = None
+    desktop_released = desktop is None
+    try:
+        timer.stop()
+    except Exception as exc:
+        teardown_error = exc
     if desktop is not None:
         stages.mark("desktop_close_start")
-        desktop.close()
-        stages.mark("desktop_close_end")
+        try:
+            desktop.close()
+            desktop_released = True
+        except Exception as exc:
+            desktop_close_error = exc
+            teardown_error = exc
+        finally:
+            stages.mark("desktop_close_end")
     stages.mark("qt_shutdown_start")
-    app.processEvents()
-    app.closeAllWindows()
-    app.quit()
-    stages.mark("qt_shutdown_end")
+    try:
+        app.processEvents()
+        app.closeAllWindows()
+        app.quit()
+    except Exception as exc:
+        if teardown_error is None:
+            teardown_error = exc
+    finally:
+        stages.mark("qt_shutdown_end")
     stages.mark("executor_shutdown_start")
-    _shutdown_executor(executor)
-    stages.mark("executor_shutdown_end")
+    try:
+        _shutdown_executor(executor)
+    except Exception as exc:
+        if teardown_error is None:
+            teardown_error = exc
+    finally:
+        stages.mark("executor_shutdown_end")
     stages.mark("clients_close_start")
     for client in clients.values():
-        client.close()
+        try:
+            client.close()
+        except Exception as exc:
+            if teardown_error is None:
+                teardown_error = exc
     stages.mark("clients_close_end")
+    if desktop_close_error is not None and desktop is not None:
+        stages.mark("desktop_close_retry_start")
+        try:
+            desktop.close()
+            desktop_released = True
+        except Exception:
+            desktop_released = False
+        finally:
+            stages.mark("desktop_close_retry_end")
     stages.mark("desktop_cache_cleanup_start")
     for closed_desktop in desktops:
-        closed_desktop.cleanup()
+        if closed_desktop is desktop and not desktop_released:
+            continue
+        try:
+            closed_desktop.cleanup()
+        except Exception as exc:
+            if teardown_error is None:
+                teardown_error = exc
     stages.mark("desktop_cache_cleanup_end")
     stages.mark("close_end")
+    if teardown_error is not None:
+        raise teardown_error
 
 
 def _qt_context():
@@ -1254,8 +1297,45 @@ class _DesktopHarness:
             "costflow.views.close_confirmation.confirm_application_close",
             return_value=True,
         ):
-            window.close()
-        self.app.processEvents()
+            close_accepted = bool(window.close())
+        deadline = time.monotonic() + max(
+            1.0, float(getattr(self, "timeout_seconds", 1.0))
+        )
+        while True:
+            self.app.processEvents()
+            is_visible = getattr(window, "isVisible", None)
+            visible = bool(is_visible()) if callable(is_visible) else False
+            retry_scheduled = bool(
+                getattr(window, "_v2_close_retry_scheduled", False)
+            )
+            pending_workers = tuple(
+                getattr(window, "_v2_close_pending_workers", ()) or ()
+            )
+            running_workers = sum(
+                bool(is_running())
+                for worker in pending_workers
+                if callable(is_running := getattr(worker, "isRunning", None))
+            )
+            self._close_diagnostics = {
+                "close_accepted": close_accepted,
+                "visible": visible,
+                "retry_scheduled": retry_scheduled,
+                "pending_worker_count": len(pending_workers),
+                "running_worker_count": running_workers,
+            }
+            if (
+                not visible
+                and not retry_scheduled
+                and not pending_workers
+                and running_workers == 0
+            ):
+                break
+            if time.monotonic() >= deadline:
+                raise SamplingError(
+                    "real MainWindow close did not release Qt workers: "
+                    f"{self._close_diagnostics}"
+                )
+            time.sleep(0.001)
         window._v2_cloud_runtime = None
         window.deleteLater()
         self.app.processEvents()
