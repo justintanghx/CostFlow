@@ -205,9 +205,7 @@ def _performance_run_plan(path: Path) -> Path:
                     "before_absent": True,
                     "template_database": f"template-{spec['dataset']}",
                     "working_database": f"working-{spec['run_index']}",
-                    "content_proof": _content_proof(
-                        1 if spec["dataset"] == "production" else 2
-                    ),
+                    "content_proof": _content_proof(1 if spec["dataset"] == "production" else 2),
                 },
             }
         )
@@ -233,17 +231,11 @@ def test_performance_run_matrix_is_fixed_to_twelve_fresh_runs() -> None:
         for network in ("normal", "3mbps")
         for sample_index in (1, 2, 3)
     }
-    assert [row["include_scenarios"] for row in matrix].count(True) == 1
-    assert next(row for row in matrix if row["include_scenarios"]) == {
-        "run_index": 1,
-        "dataset": "production",
-        "network": "normal",
-        "sample_index": 1,
-        "include_scenarios": True,
-    }
+    assert all(row["include_scenarios"] is False for row in matrix)
 
 
 def test_merge_performance_runs_requires_unique_working_databases_and_merges_samples() -> None:
+    operation_ids = [f"operation.{index:03d}" for index in range(218)]
     runs = []
     for spec in runner.performance_run_matrix():
         measurement = deepcopy(
@@ -257,14 +249,33 @@ def test_merge_performance_runs_requires_unique_working_databases_and_merges_sam
         measurement["stable_ms"] = 100 + spec["sample_index"]
         measurement["stable_p95_ms"] = measurement["stable_ms"]
         measurement["stable_max_ms"] = measurement["stable_ms"]
-        measurement.update(OPERATION_MAPPING, executed=True)
-        reference = {
-            "dataset": spec["dataset"],
-            "network": spec["network"],
-            "sample_index": spec["sample_index"],
-            **OPERATION_MAPPING,
-            "executed": False,
-        }
+        operations = []
+        for index, operation_id in enumerate(operation_ids):
+            family = index % 7
+            source_id = operation_ids[family]
+            basis = {"schema": "test.v1", "family": family}
+            mapping = {
+                "resource_path": f"resource.{family}",
+                "measurement_source_operation_id": source_id,
+                "equivalence_basis": basis,
+                "equivalence_basis_sha256": runner._canonical_sha256(basis),
+            }
+            executed = operation_id == source_id
+            operations.append(
+                {
+                    "operation_id": operation_id,
+                    "status": "GREEN" if executed else "MAPPED",
+                    **mapping,
+                    "executed": executed,
+                    "measurements": [
+                        {
+                            **measurement,
+                            **mapping,
+                            "executed": executed,
+                        }
+                    ],
+                }
+            )
         runs.append(
             {
                 "run": {
@@ -272,33 +283,8 @@ def test_merge_performance_runs_requires_unique_working_databases_and_merges_sam
                     "template_database": f"template-{spec['dataset']}",
                     "working_database": f"working-{spec['run_index']}",
                 },
-                "entry_operations": [
-                    {
-                        "operation_id": "view:flow:enter",
-                        "scenario_id": "view.flow.structure",
-                        "status": "GREEN",
-                        "ui_entrypoint": "main_window.view.flow",
-                        "semantic_control_id": "view:flow:enter",
-                        "state": {"visible_record_ids": ["row-1"]},
-                        **OPERATION_MAPPING,
-                        "executed": True,
-                        "measurements": [measurement],
-                    },
-                    {
-                        "operation_id": "view:flow:refresh",
-                        "scenario_id": "view.flow.structure",
-                        "status": "MAPPED",
-                        "state": {"mapping_only": True},
-                        **OPERATION_MAPPING,
-                        "executed": False,
-                        "measurements": [reference],
-                    },
-                ],
-                "scenarios": (
-                    [{"id": "view.flow.structure", "status": "PASS"}]
-                    if spec["include_scenarios"]
-                    else []
-                ),
+                "entry_operations": operations,
+                "scenarios": [],
             }
         )
 
@@ -306,23 +292,24 @@ def test_merge_performance_runs_requires_unique_working_databases_and_merges_sam
 
     assert merged["run_count"] == 12
     assert merged["working_database_count"] == 12
-    assert merged["mapped_operation_count"] == 2
-    assert merged["measured_resource_path_count"] == 1
-    assert merged["physical_measurement_count"] == 12
+    assert merged["mapped_operation_count"] == 218
+    assert merged["measured_resource_path_count"] == 7
+    assert merged["measurement_source_operation_count"] == 7
+    assert merged["physical_measurement_count"] == 84
     assert merged["template_databases"] == {
         "production": "template-production",
         "synthetic_2x": "template-synthetic_2x",
     }
-    assert merged["scenarios"] == [{"id": "view.flow.structure", "status": "PASS"}]
-    source, mapped = merged["entry_operations"]
+    assert merged["scenarios"] == []
+    source = merged["entry_operations"][0]
+    mapped = merged["entry_operations"][7]
     measurements = source["measurements"]
     assert len(measurements) == 4
     assert all(row["sample_count"] == 3 for row in measurements)
     assert all(row["stable_p95_ms"] == 103 for row in measurements)
     assert all(row["stable_max_ms"] == 103 for row in measurements)
     assert all(
-        row["source_measurement_sha256"]
-        == runner._canonical_sha256(source_measurement)
+        row["source_measurement_sha256"] == runner._canonical_sha256(source_measurement)
         for row, source_measurement in zip(mapped["measurements"], measurements, strict=True)
     )
 
@@ -330,7 +317,7 @@ def test_merge_performance_runs_requires_unique_working_databases_and_merges_sam
     with pytest.raises(runner.EvidenceError, match="working database"):
         runner.merge_performance_runs(runs)
     runs[-1]["run"]["working_database"] = "working-12"
-    runs[-1]["entry_operations"][1]["equivalence_basis_sha256"] = "0" * 64
+    runs[-1]["entry_operations"][7]["equivalence_basis_sha256"] = "0" * 64
     with pytest.raises(runner.EvidenceError, match="mapping"):
         runner.merge_performance_runs(runs)
 
@@ -372,7 +359,7 @@ def test_performance_cli_builds_twelve_single_dimension_real_ui_commands(
     assert all("--performance-dataset" in command for command in commands)
     assert all("--performance-network" in command for command in commands)
     assert all("--performance-sample-index" in command for command in commands)
-    assert sum("--performance-include-scenarios" in command for command in commands) == 1
+    assert all("--performance-include-scenarios" not in command for command in commands)
     assert {
         command[command.index("--performance-working-database") + 1] for command in commands
     } == {f"working-{index}" for index in range(1, 13)}
@@ -892,6 +879,8 @@ def test_collector_rejects_performance_fields_during_candidate_behavior(
 def test_collector_emits_release_bound_source_operation_performance(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(runner, "PERFORMANCE_MAPPED_OPERATION_COUNT", 1)
+    monkeypatch.setattr(runner, "PERFORMANCE_MEASUREMENT_SOURCE_COUNT", 1)
     contract = _contract(tmp_path / "contract.json")
     fixture = _fixture(tmp_path / "fixture.json")
     asset = tmp_path / "CostFlow.py"
@@ -932,9 +921,7 @@ def test_collector_emits_release_bound_source_operation_performance(
     monkeypatch.setattr(
         runner,
         "_inspect_clone_content",
-        lambda dsn, **_kwargs: _content_proof(
-            1 if int(dsn.rsplit("working-", 1)[1]) <= 6 else 2
-        ),
+        lambda dsn, **_kwargs: _content_proof(1 if int(dsn.rsplit("working-", 1)[1]) <= 6 else 2),
     )
 
     class _Connection:
@@ -1057,10 +1044,11 @@ def test_collector_emits_release_bound_source_operation_performance(
         ).hexdigest()
     )
     assert len(payload["entry_operations"]) == 1
+    assert payload["scenarios"] == []
+    assert payload["performance_run_summary"]["mapped_operation_count"] == 1
+    assert payload["performance_run_summary"]["measurement_source_operation_count"] == 1
     assert len(payload["performance_runtime_lifecycles"]) == 12
-    assert "temporary-secret" not in json.dumps(
-        payload["performance_runtime_lifecycles"]
-    )
+    assert "temporary-secret" not in json.dumps(payload["performance_runtime_lifecycles"])
     measurements = payload["entry_operations"][0]["measurements"]
     assert len(measurements) == 4
     assert {(row["dataset"], row["network"]) for row in measurements} == {

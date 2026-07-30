@@ -68,6 +68,8 @@ REAL_UI_DRIVER_PATH = ROOT / "scripts" / "phase9_product_behavior_real_ui.py"
 PERFORMANCE_DATASETS = ("production", "synthetic_2x")
 PERFORMANCE_NETWORKS = ("normal", "3mbps")
 PERFORMANCE_SAMPLE_INDICES = (1, 2, 3)
+PERFORMANCE_MAPPED_OPERATION_COUNT = 218
+PERFORMANCE_MEASUREMENT_SOURCE_COUNT = 7
 PORTABLE_PYTHON_IDENTITY = {
     "path": (
         r"C:\tmp\CostFlow-2.2.2-control-b755a291"
@@ -94,9 +96,7 @@ def performance_run_matrix() -> list[dict[str, Any]]:
                         "dataset": dataset,
                         "network": network,
                         "sample_index": sample_index,
-                        "include_scenarios": (
-                            dataset == "production" and network == "normal" and sample_index == 1
-                        ),
+                        "include_scenarios": False,
                     }
                 )
     return rows
@@ -292,6 +292,15 @@ def merge_performance_runs(runs: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
             for dataset in PERFORMANCE_DATASETS
             for network in PERFORMANCE_NETWORKS
         ]
+    if len(base_operations) != PERFORMANCE_MAPPED_OPERATION_COUNT:
+        raise EvidenceError("performance collection must retain all 218 operation mappings")
+    if (
+        len(source_samples) != PERFORMANCE_MEASUREMENT_SOURCE_COUNT
+        or len(applicable_paths or ()) != PERFORMANCE_MEASUREMENT_SOURCE_COUNT
+    ):
+        raise EvidenceError(
+            "performance collection must execute exactly 7 measurement-source families"
+        )
     merged_operations: list[dict[str, Any]] = []
     for operation_id in sorted(base_operations):
         row = {key: value for key, value in base_operations[operation_id].items() if key != "measurements"}
@@ -320,6 +329,7 @@ def merge_performance_runs(runs: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         "working_database_count": len(working_databases),
         "mapped_operation_count": len(merged_operations),
         "measured_resource_path_count": len(applicable_paths or ()),
+        "measurement_source_operation_count": len(source_samples),
         "physical_measurement_count": sum(
             len(samples)
             for dimensions in source_samples.values()

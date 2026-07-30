@@ -31,6 +31,7 @@ import math
 import os
 import platform
 import re
+import ssl
 import statistics
 import subprocess
 import sys
@@ -721,6 +722,21 @@ def _mutation_event_identity(
     return identity
 
 
+def _explicit_ssl_context() -> ssl.SSLContext:
+    raw_path = str(os.environ.get("SSL_CERT_FILE") or "").strip()
+    if not raw_path:
+        raise SamplingError("SSL_CERT_FILE is required for live staging TLS")
+    ca_path = Path(raw_path)
+    if not ca_path.is_absolute() or not ca_path.is_file():
+        raise SamplingError("SSL_CERT_FILE must name an existing absolute CA file")
+    try:
+        context = ssl.create_default_context(cafile=str(ca_path.resolve()))
+    except (OSError, ssl.SSLError) as exc:
+        raise SamplingError("SSL_CERT_FILE could not initialize live staging TLS") from exc
+    context.check_hostname = True
+    return context
+
+
 class _LiveHttp:
     def __init__(
         self,
@@ -743,7 +759,7 @@ class _LiveHttp:
             raise SamplingError("live staging profile requires an explicit HTTPS CONNECT proxy")
         self.timeout_seconds = max(0.01, float(timeout_seconds))
         self.client = httpx.Client(
-            verify=True,
+            verify=_explicit_ssl_context(),
             proxy=proxy,
             trust_env=False,
             timeout=self.timeout_seconds,

@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import sys
 import threading
 from argparse import Namespace
 from pathlib import Path
@@ -197,6 +198,52 @@ def test_login_measurement_runs_authentication_then_active_heartbeat():
     assert calls[0][0].endswith("/auth/login")
     assert calls[0][2]["Accept"] == "application/json"
     assert calls[0][2]["X-CostFlow-Client-Version"] == "2.2.2"
+
+
+def test_live_http_uses_explicit_ca_without_inheriting_proxy_env(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mod = _module()
+    ca_path = tmp_path / "staging-ca.pem"
+    ca_path.write_text("test-ca", encoding="utf-8")
+    monkeypatch.setenv("SSL_CERT_FILE", str(ca_path.resolve()))
+    monkeypatch.setenv("HTTPS_PROXY", "http://environment-proxy.invalid:9999")
+    context = SimpleNamespace(check_hostname=False)
+    captured: dict[str, object] = {}
+
+    def create_default_context(*, cafile: str):
+        captured["cafile"] = cafile
+        return context
+
+    class Client:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+    monkeypatch.setattr(mod.ssl, "create_default_context", create_default_context)
+    monkeypatch.setitem(sys.modules, "httpx", SimpleNamespace(Client=Client))
+    session = mod._Session(
+        label="A",
+        token="token",
+        session_id="session",
+        account_id="account",
+        org_id="org",
+        project_id="project",
+    )
+
+    mod._LiveHttp(
+        business_url="https://business.example.test",
+        admin_url="https://admin.example.test",
+        session=session,
+        proxy="http://127.0.0.1:63512",
+        timeout_seconds=30,
+    )
+
+    assert captured["cafile"] == str(ca_path.resolve())
+    assert captured["verify"] is context
+    assert captured["proxy"] == "http://127.0.0.1:63512"
+    assert captured["trust_env"] is False
+    assert context.check_hostname is True
 
 
 def test_network_profile_evidence_is_hash_bound_and_fail_closed(tmp_path):

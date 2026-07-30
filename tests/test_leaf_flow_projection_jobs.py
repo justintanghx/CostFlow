@@ -1620,16 +1620,12 @@ def test_parallel_chunk_rebuild_preserves_source_and_leaf_order(
 
     assert projected == {}
     assert [(pool, indices) for pool, indices, _future, _result in submitted] == [
-        (pools[0], (0, 2)),
-        (pools[1], (1, 3)),
-        (pools[0], (4, 6)),
-        (pools[1], (5, 7)),
+        (pools[0], (0, 2, 4, 6)),
+        (pools[1], (1, 3, 5, 7)),
     ]
     assert [indices for _pool, indices, _future, _result in submitted] == [
-        (0, 2),
-        (1, 3),
-        (4, 6),
-        (5, 7),
+        (0, 2, 4, 6),
+        (1, 3, 5, 7),
     ]
     assert b"".join(chunk for batch in batches for chunk in batch.chunks) == baseline_bytes
     assert sum(batch.row_count for batch in batches) == sum(batch.row_count for batch in baseline)
