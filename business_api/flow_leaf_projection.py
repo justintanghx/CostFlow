@@ -126,7 +126,11 @@ async def rebuild_flow_leaf_projection(
         )
     if not sources:
         return 0
-    manual_by_key, manual_by_record_id = await _manual_rows(cur, sources=sources)
+    manual_by_key, manual_by_record_id = await _manual_rows(
+        cur,
+        sources=sources,
+        full_scope=source_records is None and not source_key,
+    )
     runtime_job = job or {}
     total_sources = max(1, len(sources))
     await checkpoint_job(
@@ -249,6 +253,7 @@ async def stage_cost_code_projection_candidates(
         cur,
         sources=sources,
         manual_only=True,
+        full_scope=True,
     )
     automatic_sources: list[tuple[int, dict[str, Any]]] = []
     for index, source in enumerate(sources):
@@ -272,18 +277,16 @@ async def stage_cost_code_projection_candidates(
         sequential_engine=None,
         sequential_vendor_resolver=None,
     )
-    rows = [
-        row
-        for index in range(len(sources))
-        for row in projected.get(index, ())
-    ]
+    rows = [row for index in range(len(sources)) for row in projected.get(index, ())]
     await _persist_leaf_rows(
         cur,
         rows,
         copy_batches=copy_batches,
         table_name="costflow_cost_code_projection_candidates",
     )
-    await checkpoint_job(job, stage="cost_code_scan_compute", current=len(sources), total=len(sources))
+    await checkpoint_job(
+        job, stage="cost_code_scan_compute", current=len(sources), total=len(sources)
+    )
     return len(sources)
 
 
@@ -728,8 +731,7 @@ def _manual_tree_needs_automatic_overlay(
 
     current_row_prefix = f"{record_id}-"
     return bool(manual_rows) and all(
-        row.level in {0, 1, 3} and row.row_id.startswith(current_row_prefix)
-        for row in manual_rows
+        row.level in {0, 1, 3} and row.row_id.startswith(current_row_prefix) for row in manual_rows
     )
 
 
@@ -793,14 +795,10 @@ def _projection_shards(
     for lane in lanes:
         part_size = max(
             1,
-            (len(lane) + PROJECTION_SHARDS_PER_WORKER - 1)
-            // PROJECTION_SHARDS_PER_WORKER,
+            (len(lane) + PROJECTION_SHARDS_PER_WORKER - 1) // PROJECTION_SHARDS_PER_WORKER,
         )
         parts_by_lane.append(
-            [
-                lane[offset : offset + part_size]
-                for offset in range(0, len(lane), part_size)
-            ]
+            [lane[offset : offset + part_size] for offset in range(0, len(lane), part_size)]
         )
     return [
         ((lane_index, part_index), parts[part_index])
@@ -897,12 +895,18 @@ async def _source_rows(
             (source_key, source_key),
         )
     sources = [dict(row) for row in await cur.fetchall()]
-    return await _apply_source_overrides(cur, sources)
+    return await _apply_source_overrides(
+        cur,
+        sources,
+        full_scope=source_records is None and not source_key,
+    )
 
 
 async def _apply_source_overrides(
     cur: Any,
     sources: list[dict[str, Any]],
+    *,
+    full_scope: bool = False,
 ) -> list[dict[str, Any]]:
     """Apply durable legacy cell edits before the shared SplitEngine boundary."""
     source_by_record_id = {
@@ -911,11 +915,18 @@ async def _apply_source_overrides(
     record_ids = sorted(record_id for record_id in source_by_record_id if record_id > 0)
     if not record_ids:
         return sources
-    await cur.execute(
-        """select record_id,"column",value from cell_state
-        where org_id=%s and coalesce(is_deleted,0)=0 and record_id=any(%s)""",
-        (ORG_ID, record_ids),
-    )
+    if full_scope:
+        await cur.execute(
+            """select record_id,"column",value from cell_state
+            where org_id=%s and coalesce(is_deleted,0)=0""",
+            (ORG_ID,),
+        )
+    else:
+        await cur.execute(
+            """select record_id,"column",value from cell_state
+            where org_id=%s and coalesce(is_deleted,0)=0 and record_id=any(%s)""",
+            (ORG_ID, record_ids),
+        )
     editable_fields = frozenset(COLUMN_KEYS)
     for raw in await cur.fetchall():
         row = dict(raw)
@@ -933,23 +944,46 @@ async def _manual_rows(
     *,
     sources: list[dict[str, Any]],
     manual_only: bool = False,
+    full_scope: bool = False,
 ) -> tuple[dict[str, list[dict[str, Any]]], dict[int, list[dict[str, Any]]]]:
     record_keys = [_text(row.get("record_key")) for row in sources if _text(row.get("record_key"))]
     record_ids = [record_id_for_key(key) for key in record_keys]
-    manual_predicate = (
-        "and coalesce(is_user_modified,0)=1"
-        if manual_only
-        else ""
-    )
-    await cur.execute(
-        f"""select distinct record_key,record_id
-        from split_rows
-        where org_id=%s and coalesce(is_deleted,0)=0
-          {manual_predicate}
-          and (record_key=any(%s) or record_id=any(%s))""",
-        (ORG_ID, record_keys, record_ids),
-    )
-    changed_rows = [dict(row) for row in await cur.fetchall()]
+    active_rows: list[dict[str, Any]] | None = None
+    if full_scope:
+        await cur.execute(
+            """select row_id,record_id,record_key,parent_row_id,level,sort_order,
+              project_name,cost_code,split_amount,recognized_project_id,
+              recognized_project_state,recognized_project_name,recognized_cost_code,
+              recognized_cost_code_state,recognized_cost_code_desc,split_basis,warning_flags,
+              is_user_modified
+            from split_rows selected
+            where selected.org_id=%s and coalesce(selected.is_deleted,0)=0
+            order by record_id,sort_order,row_id""",
+            (ORG_ID,),
+        )
+        active_rows = [dict(row) for row in await cur.fetchall()]
+        record_key_scope = set(record_keys)
+        record_id_scope = set(record_ids)
+        changed_rows = [
+            row
+            for row in active_rows
+            if (
+                _text(row.get("record_key")) in record_key_scope
+                or _int(row.get("record_id")) in record_id_scope
+            )
+            and (not manual_only or bool(_int(row.get("is_user_modified"))))
+        ]
+    else:
+        manual_predicate = "and coalesce(is_user_modified,0)=1" if manual_only else ""
+        await cur.execute(
+            f"""select distinct record_key,record_id
+            from split_rows
+            where org_id=%s and coalesce(is_deleted,0)=0
+              {manual_predicate}
+              and (record_key=any(%s) or record_id=any(%s))""",
+            (ORG_ID, record_keys, record_ids),
+        )
+        changed_rows = [dict(row) for row in await cur.fetchall()]
     manual_record_keys = [
         _text(row.get("record_key")) for row in changed_rows if _text(row.get("record_key"))
     ]
@@ -958,25 +992,37 @@ async def _manual_rows(
     ]
     if not manual_record_keys and not manual_record_ids:
         return {}, {}
-    await cur.execute(
-        """select row_id,record_id,record_key,parent_row_id,level,sort_order,
-          project_name,cost_code,split_amount,recognized_project_id,
-          recognized_project_state,recognized_project_name,recognized_cost_code,
-          recognized_cost_code_state,recognized_cost_code_desc,split_basis,warning_flags,
-          is_user_modified
-        from split_rows selected
-        where selected.org_id=%s and coalesce(selected.is_deleted,0)=0
-          and (record_key=any(%s) or record_id=any(%s))
-        order by record_id,sort_order,row_id""",
-        (ORG_ID, manual_record_keys, manual_record_ids),
-    )
+    if active_rows is None:
+        await cur.execute(
+            """select row_id,record_id,record_key,parent_row_id,level,sort_order,
+              project_name,cost_code,split_amount,recognized_project_id,
+              recognized_project_state,recognized_project_name,recognized_cost_code,
+              recognized_cost_code_state,recognized_cost_code_desc,split_basis,warning_flags,
+              is_user_modified
+            from split_rows selected
+            where selected.org_id=%s and coalesce(selected.is_deleted,0)=0
+              and (record_key=any(%s) or record_id=any(%s))
+            order by record_id,sort_order,row_id""",
+            (ORG_ID, manual_record_keys, manual_record_ids),
+        )
+        selected_rows = [dict(row) for row in await cur.fetchall()]
+    else:
+        manual_record_key_scope = set(manual_record_keys)
+        manual_record_id_scope = set(manual_record_ids)
+        selected_rows = [
+            row
+            for row in active_rows
+            if (
+                _text(row.get("record_key")) in manual_record_key_scope
+                or _int(row.get("record_id")) in manual_record_id_scope
+            )
+        ]
     by_key: dict[str, list[dict[str, Any]]] = {}
     by_record_id: dict[int, list[dict[str, Any]]] = {}
     source_key_by_record_id = {
         record_id_for_key(record_key): record_key for record_key in record_keys
     }
-    for raw in await cur.fetchall():
-        row = dict(raw)
+    for row in selected_rows:
         record_id = _int(row.get("record_id"))
         by_record_id.setdefault(record_id, []).append(row)
         source_record_key = source_key_by_record_id.get(record_id, "")

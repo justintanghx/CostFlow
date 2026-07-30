@@ -2627,6 +2627,22 @@ def _source_performance_descriptor(path: Path) -> dict[str, object]:
 
 
 def _source_performance_measurements() -> list[dict[str, object]]:
+    basis = {
+        "schema": "costflow.performance_resource_equivalence.v1",
+        "resource_path": "view.authoritative_projection_load",
+        "representative_id": "view:flow:enter",
+        "member_operation_ids": ["view:flow:enter", "view:flow:refresh"],
+        "shared_handler": "_execute_non_mutation_view_performance_operation",
+        "applicability": "measured",
+        "evidence": "test resource equivalence",
+    }
+    mapping = {
+        "resource_path": "view.authoritative_projection_load",
+        "measurement_source_operation_id": "view:flow:enter",
+        "equivalence_basis": basis,
+        "equivalence_basis_sha256": _canonical_object_sha256(basis),
+        "executed": True,
+    }
     rows: list[dict[str, object]] = []
     for dataset in ("production", "synthetic_2x"):
         for network in ("normal", "3mbps"):
@@ -2670,6 +2686,10 @@ def _source_performance_measurements() -> list[dict[str, object]]:
                     "incremental_projection_p95_ms": 0,
                     "incremental_projection_max_ms": 0,
                     "progress_interval_ms": 0,
+                    "sample_count": 3,
+                    "sample_indices": [1, 2, 3],
+                    "samples": [{"sample_index": index} for index in (1, 2, 3)],
+                    **mapping,
                     "cloud_path": {
                         "qt_entry": True,
                         "cloud_runtime": True,
@@ -2715,6 +2735,16 @@ def _source_performance_product_receipt(
     binding: dict[str, str],
     business_evidence: dict[str, object],
 ) -> dict[str, object]:
+    measurements = _source_performance_measurements()
+    mapping = {
+        key: measurements[0][key]
+        for key in (
+            "resource_path",
+            "measurement_source_operation_id",
+            "equivalence_basis",
+            "equivalence_basis_sha256",
+        )
+    }
     inventory_path = tmp_path / "entry-inventory.json"
     inventory_path.write_text(
         json.dumps(
@@ -2729,7 +2759,11 @@ def _source_performance_product_receipt(
                     {
                         "operation_id": "view:flow:enter",
                         "scenario_id": "view.flow.structure",
-                    }
+                    },
+                    {
+                        "operation_id": "view:flow:refresh",
+                        "scenario_id": "view.flow.structure",
+                    },
                 ],
             }
         ),
@@ -2793,17 +2827,47 @@ def _source_performance_product_receipt(
                 "ui_entrypoint": "main_window.view.flow",
                 "semantic_control_id": "view:flow:enter",
                 "state": {"visible_record_ids": ["row-1"]},
-                "measurements": _source_performance_measurements(),
-            }
+                **mapping,
+                "executed": True,
+                "measurements": measurements,
+            },
+            {
+                "operation_id": "view:flow:refresh",
+                "scenario_id": "view.flow.structure",
+                "status": "MAPPED",
+                "state": {"mapping_only": True},
+                **mapping,
+                "executed": False,
+                "measurements": [
+                    {
+                        "dataset": measurement["dataset"],
+                        "network": measurement["network"],
+                        **mapping,
+                        "executed": False,
+                        "source_measurement_sha256": _canonical_object_sha256(measurement),
+                    }
+                    for measurement in measurements
+                ],
+            },
         ],
         "entry_operation_summary": {
-            "expected_count": 1,
-            "observed_count": 1,
+            "expected_count": 2,
+            "observed_count": 2,
             "green_count": 1,
             "red_count": 0,
+            "measured_source_count": 1,
+            "mapped_count": 1,
+            "not_performance_applicable_count": 0,
+            "missing_ids": [],
             "slowest_top_n": [{"operation_id": "view:flow:enter", "stable_ms": 100.0}],
             "performance_target": "2.2.2_exact_h",
             "oracle_performance_usage": "REFERENCE_ONLY_NOT_MEASURED",
+        },
+        "performance_run_summary": {
+            "run_count": 12,
+            "mapped_operation_count": 2,
+            "measured_resource_path_count": 1,
+            "physical_measurement_count": 12,
         },
     }
 
@@ -2985,7 +3049,20 @@ def test_current_source_performance_rejects_query_and_product_matrix_gaps(
         expected_binding=binding,
         expected_business_evidence=business_evidence,
     )
-    assert any("performance dimensions" in item for item in product_failures)
+    assert any("mapping/measurement invalid" in item for item in product_failures)
+
+    product = _source_performance_product_receipt(
+        tmp_path,
+        binding=binding,
+        business_evidence=business_evidence,
+    )
+    product["entry_operations"][1]["measurements"][0]["source_measurement_sha256"] = "0" * 64
+    product_failures = mod.validate_product_operation_performance_evidence(
+        product,
+        expected_binding=binding,
+        expected_business_evidence=business_evidence,
+    )
+    assert any("source measurement hash drifted" in item for item in product_failures)
 
     fixed_driver_product = _source_performance_product_receipt(
         tmp_path,

@@ -811,12 +811,13 @@ def test_cost_code_scan_does_not_exclude_a_persisted_automatic_tree(
     assert scanned == 1
     assert staged_sources == [(0, source)]
     assert staged_rows == automatic
-    manual_lookup_sql = next(
-        sql
-        for sql, _params in cursor.calls
-        if "select distinct record_key,record_id" in sql.lower()
-    )
-    assert "coalesce(is_user_modified,0)=1" in manual_lookup_sql.lower()
+    manual_lookups = [
+        (sql, params) for sql, params in cursor.calls if "from split_rows selected" in sql.lower()
+    ]
+    assert len(manual_lookups) == 1
+    manual_lookup_sql, params = manual_lookups[0]
+    assert "any(" not in manual_lookup_sql.lower()
+    assert len(params) == 1
 
 
 def test_one_modified_leaf_preserves_unmodified_siblings_in_the_manual_tree() -> None:
@@ -984,6 +985,49 @@ def test_manual_tree_groups_row_specific_keys_under_the_canonical_source() -> No
     ]
     assert "manual-leaf-a" not in by_key
     assert "manual-leaf-b" not in by_key
+
+
+def test_full_scope_manual_query_avoids_large_any_arrays_and_keeps_linked_siblings() -> None:
+    source = _source_row()
+    record_id = record_id_for_key(source["record_key"])
+    rows = [
+        {
+            "row_id": "automatic-sibling",
+            "record_id": record_id,
+            "record_key": "",
+            "is_user_modified": 0,
+        },
+        {
+            "row_id": "edited-sibling",
+            "record_id": record_id,
+            "record_key": source["record_key"],
+            "is_user_modified": 1,
+        },
+        {
+            "row_id": "unrelated",
+            "record_id": record_id_for_key("unrelated"),
+            "record_key": "unrelated",
+            "is_user_modified": 1,
+        },
+    ]
+    cursor = _MixedRecordKeyCursor({}, rows)
+    cursor._results = [rows]
+
+    by_key, by_record_id = asyncio.run(_manual_rows(cursor, sources=[source], full_scope=True))
+
+    assert [row["row_id"] for row in by_key[source["record_key"]]] == [
+        "automatic-sibling",
+        "edited-sibling",
+    ]
+    assert [row["row_id"] for row in by_record_id[record_id]] == [
+        "automatic-sibling",
+        "edited-sibling",
+    ]
+    assert record_id_for_key("unrelated") not in by_record_id
+    assert len(cursor.calls) == 1
+    sql, params = cursor.calls[0]
+    assert "any(" not in sql.lower()
+    assert len(params) == 1
 
 
 def test_flow_projection_bounds_leaf_insert_batches() -> None:
@@ -1295,6 +1339,25 @@ def test_worker_source_payload_includes_business_input_and_excludes_transient_me
     assert "imported_at" not in sql
     override_sql, override_params = cursor.calls[-1]
     assert "from cell_state" in override_sql.lower()
+    assert "any(" not in override_sql.lower()
+    assert override_params == ("local",)
+
+
+def test_scoped_source_overrides_keep_exact_record_id_filtering() -> None:
+    source = _source_row()
+    record_id = record_id_for_key(source["record_key"])
+    cursor = _Cursor(
+        sources=[source],
+        projects=_project_rows(),
+        cost_codes=_cost_code_rows(),
+        overrides=[{"record_id": record_id, "column": "amount", "value": "700"}],
+    )
+
+    rows = asyncio.run(_source_rows(cursor, source_key="speed_lark"))
+
+    assert rows[0]["amount"] == "700"
+    override_sql, override_params = cursor.calls[-1]
+    assert "record_id=any(%s)" in override_sql.lower()
     assert override_params == ("local", [record_id])
 
 

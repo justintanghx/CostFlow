@@ -850,6 +850,89 @@ def test_postgres_event_wait_finishes_native_slice_before_cancel_returns() -> No
     assert elapsed < 1.0
 
 
+@pytest.mark.parametrize("operation", ("latest", "list"))
+def test_postgres_event_query_finishes_driver_command_before_double_cancel_returns(
+    operation: str,
+) -> None:
+    async def scenario() -> tuple[list[bool], bool, bool, float]:
+        entered = asyncio.Event()
+        returned_active: list[bool] = []
+
+        class Connection:
+            active = False
+
+            def cursor(self):
+                return Cursor(self)
+
+        class Cursor:
+            def __init__(self, connection: Connection) -> None:
+                self.connection = connection
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_args):
+                return None
+
+            async def execute(self, _query, _params):
+                self.connection.active = True
+                entered.set()
+
+                async def finish_driver_command() -> None:
+                    await asyncio.sleep(0.02)
+                    self.connection.active = False
+
+                await asyncio.shield(asyncio.create_task(finish_driver_command()))
+
+            @staticmethod
+            async def fetchone():
+                return {"value": 0}
+
+            @staticmethod
+            async def fetchall():
+                return []
+
+        connection = Connection()
+
+        class Pool:
+            @asynccontextmanager
+            async def connection(self):
+                try:
+                    yield connection
+                finally:
+                    returned_active.append(connection.active)
+
+        store = PostgresChangeEventStore("postgresql://unused", connection_pool=Pool())
+        call = (
+            store.latest_event_sequence(scope_key="__org__")
+            if operation == "latest"
+            else store.list_events(scope_key="__org__", after_event_id=0, limit=1)
+        )
+        task = asyncio.create_task(call)
+        await entered.wait()
+        loop = asyncio.get_running_loop()
+        cancelled_at = loop.time()
+        first_cancel = task.cancel()
+        await asyncio.sleep(0)
+        second_cancel = task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await asyncio.sleep(0.03)
+        return (
+            returned_active,
+            first_cancel,
+            second_cancel,
+            loop.time() - cancelled_at,
+        )
+
+    returned_active, first_cancel, second_cancel, elapsed = asyncio.run(scenario())
+
+    assert first_cancel is True
+    assert second_cancel is True
+    assert returned_active == [False]
+    assert elapsed < 1.0
+
+
 def test_org_sse_replays_org_and_authorized_project_events_without_cross_project_leak() -> None:
     async def scenario() -> tuple[str, str]:
         store = InMemoryChangeEventStore(

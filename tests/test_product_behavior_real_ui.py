@@ -4,10 +4,13 @@ import json
 import os
 import subprocess
 import time
+import uuid
+from dataclasses import FrozenInstanceError
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import httpx
 import pytest
 from PyQt6.QtCore import QEvent, QTimer
 from PyQt6.QtWidgets import (
@@ -425,6 +428,75 @@ def test_modal_click_waits_for_real_dialog_lifecycle(real_main_window) -> None:
     assert control_id == "test.modal.open"
     assert state["object_name"] == "test_modal_open"
     assert QApplication.activeModalWidget() is None
+
+
+def test_real_search_entry_changes_runtime_results(
+    real_main_window,
+    tmp_path: Path,
+) -> None:
+    context = harness.HarnessContext(
+        kind="current",
+        phase="product_operation_performance",
+        fixture={},
+        fixture_path=tmp_path / "fixture.json",
+        profile_root=tmp_path,
+        contract={"required_imports": []},
+        entry_inventory={},
+        runtime_root=ROOT,
+        runtime_binding=_git_binding(),
+    )
+    probe = harness._TrackedCostFlowProbe(
+        context=context,
+        window=real_main_window,
+        close_callback=lambda: None,
+        cleanup_callback=lambda: None,
+        backend="postgres_staging",
+    )
+    rows = [
+        GridRow(
+            row_id="flow-beta",
+            record_id=2,
+            level=0,
+            cells={"request_no": "Beta request", "payee": "Vendor B"},
+            raw_cells={"request_no": "Beta request", "payee": "Vendor B"},
+        ),
+        GridRow(
+            row_id="flow-alpha",
+            record_id=1,
+            level=0,
+            cells={"request_no": "Alpha request", "payee": "Vendor A"},
+            raw_cells={"request_no": "Alpha request", "payee": "Vendor A"},
+        ),
+    ]
+    real_main_window._v2_view_mode = ViewMode.FLOW
+    real_main_window._v2_dyn_grid.apply_authoritative_rows(
+        rows=rows,
+        mode=ViewMode.FLOW,
+        flat_layout=True,
+    )
+    real_main_window._v2_base_grid_rows = list(rows)
+    real_main_window._v2_grid_header_filters = {}
+    real_main_window._v2_grid_header_sorts = {}
+    real_main_window.show()
+    QApplication.processEvents()
+
+    search_binding = probe._binding_for("view:flow:search")
+    search_interaction = search_binding["interaction"]
+    assert search_interaction["query"]
+    assert 0 < len(search_interaction["expected_matches"]) < search_interaction[
+        "total_cell_count"
+    ]
+    _, search_state = harness._perform(search_binding, real_main_window)
+    search_receipt = search_state["interaction_receipt"]
+    assert search_interaction["kind"] == "search_query"
+    assert search_receipt["before_match_count"] == 0
+    assert search_receipt["after_match_count"] >= 1
+    assert search_receipt["after_list_count"] == search_receipt["after_match_count"]
+    assert search_receipt["after_position"] != search_receipt["before_position"]
+    assert search_receipt["selected_position"] == search_interaction["selected_position"]
+    assert search_receipt["selected_cell_match_observed"] is True
+    assert search_receipt["all_matches_point_to_actual_cells"] is True
+    assert search_receipt["state_change_observed"] is True
 
 
 def test_modal_action_executes_without_leaving_a_modal(real_main_window) -> None:
@@ -854,8 +926,28 @@ def test_current_harness_uses_allowed_outer_runner_phase_in_success_payload(
         def close():
             return None
 
-    monkeypatch.setattr(harness, "_build_current_probe", lambda _context, _app: FakeProbe())
+    monkeypatch.setattr(
+        harness,
+        "_build_current_probe",
+        lambda _context, _app, **_kwargs: FakeProbe(),
+    )
     output = tmp_path / "observations.json"
+    performance_run = None
+    if expected_phase == "product_operation_performance":
+        ca_path = tmp_path / "ca.pem"
+        ca_path.write_text("test-ca", encoding="utf-8")
+        performance_run = harness.performance_invocation(
+            run_index=1,
+            dataset="production",
+            network="normal",
+            sample_index=1,
+            include_scenarios=True,
+            template_database="template-production",
+            working_database="working-production-normal-1",
+            origin_url="https://localhost:63487",
+            proxy_url="http://127.0.0.1:63488",
+            ca_path=ca_path,
+        )
 
     payload = harness.run_harness(
         kind="current",
@@ -864,10 +956,155 @@ def test_current_harness_uses_allowed_outer_runner_phase_in_success_payload(
         entry_inventory_path=_inventory(tmp_path / "inventory.json"),
         runtime_root=ROOT,
         output_path=output,
+        performance_run=performance_run,
     )
 
     assert payload["evidence_phase"] == expected_phase
     assert json.loads(output.read_text(encoding="utf-8"))["evidence_phase"] == expected_phase
+
+
+def test_performance_operation_loop_executes_six_representative_types(
+    real_main_window,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(
+        "COSTFLOW_PRODUCT_BEHAVIOR_EVIDENCE_PHASE",
+        "product_operation_performance",
+    )
+    operation_ids = [
+        "view:project_info:create",
+        "view:project_info:edit",
+        "view:project_info:delete",
+        "view:project_info:restore",
+        "import:source_ramp:roundtrip",
+        "view:flow:edit",
+    ]
+    contract = _write_json(
+        tmp_path / "contract.json",
+        {
+            "schema": "costflow.product_behavior_parity.contract.v1",
+            "required_views": ["flow"],
+            "required_imports": ["source_ramp"],
+            "runtime_scenarios": [],
+        },
+    )
+    inventory = _write_json(
+        tmp_path / "inventory.json",
+        {
+            "schema": "costflow.product_behavior_entry_inventory.v1",
+            "binding": _git_binding(),
+            "ready": True,
+            "scan_errors": [],
+            "operations": [
+                {
+                    "operation_id": operation_id,
+                    "scenario_id": f"scenario-{index}",
+                }
+                for index, operation_id in enumerate(operation_ids)
+            ],
+        },
+    )
+    ca_path = tmp_path / "ca.pem"
+    ca_path.write_text("test-ca", encoding="utf-8")
+    invocation = harness.performance_invocation(
+        run_index=1,
+        dataset="production",
+        network="normal",
+        sample_index=1,
+        include_scenarios=True,
+        template_database="template-production",
+        working_database="working-production-normal-1",
+        origin_url="https://localhost:63487",
+        proxy_url="http://127.0.0.1:63488",
+        ca_path=ca_path,
+    )
+    executed = []
+
+    class FakeProbe:
+        window = real_main_window
+
+        @staticmethod
+        def environment_evidence():
+            return {
+                "backend": "postgres_staging",
+                "production": False,
+                "dangerous_actions_isolated": True,
+                "runtime_binding": _git_binding(),
+            }
+
+        @staticmethod
+        def available_views():
+            return ["flow"]
+
+        @staticmethod
+        def available_imports():
+            return ["source_ramp"]
+
+        @staticmethod
+        def prepare_operation(operation):
+            executed.append(("prepare", operation["operation_id"]))
+
+        @staticmethod
+        def operation_binding(operation):
+            return {
+                "control_id": f"focused.{operation['operation_id']}",
+                "semantic_control_id": operation["operation_id"],
+                "interaction": {"kind": "focused_ui"},
+            }
+
+        @staticmethod
+        def execute_performance_operation(operation, binding, performance_run):
+            operation_id = operation["operation_id"]
+            executed.append(("ui", operation_id))
+            measured = {
+                "feedback_ms": 1.0,
+                "stable_ms": 2.0,
+                "server_query_job_ms": 3.0,
+                "progress_shown": True,
+                "progress_interval_ms": 100.0,
+                "event_loop_p95_gap_ms": 1.0,
+                "event_loop_max_gap_ms": 1.0,
+                "http_request_count": 1,
+                "http_bytes": 10,
+            }
+            measurement = harness.finalize_performance_measurement(
+                operation_id,
+                performance_run,
+                measured,
+                _complete_performance_observers(),
+            )
+            return {
+                "control_id": binding["control_id"],
+                "qt_observation": {"class_name": "QWidget"},
+                "state": {"visible_record_ids": ["row-1"]},
+                "measurement": measurement,
+            }
+
+        @staticmethod
+        def close():
+            return None
+
+    monkeypatch.setattr(
+        harness,
+        "_build_current_probe",
+        lambda _context, _app, **_kwargs: FakeProbe(),
+    )
+
+    payload = harness.run_harness(
+        kind="current",
+        contract_path=contract,
+        fixture_path=_fixture(tmp_path / "fixture.json"),
+        entry_inventory_path=inventory,
+        runtime_root=ROOT,
+        output_path=tmp_path / "performance.json",
+        performance_run=invocation,
+    )
+
+    assert payload["ready"] is True
+    assert [row["operation_id"] for row in payload["entry_operations"]] == operation_ids
+    assert all(len(row["measurements"]) == 1 for row in payload["entry_operations"])
+    assert [item for kind, item in executed if kind == "ui"] == operation_ids
 
 
 def test_current_harness_failure_envelope_uses_allowed_outer_runner_phase(
@@ -930,6 +1167,1467 @@ def test_current_harness_rejects_unknown_outer_runner_phase(
             runtime_root=ROOT,
             output_path=tmp_path / "observations.json",
         )
+
+
+def test_performance_invocation_is_one_dimension_and_scenarios_only_on_first_run(
+    tmp_path: Path,
+) -> None:
+    ca_path = tmp_path / "ca.pem"
+    ca_path.write_text("test-ca", encoding="utf-8")
+    invocation = harness.performance_invocation(
+        run_index=1,
+        dataset="production",
+        network="normal",
+        sample_index=1,
+        include_scenarios=True,
+        template_database="template-production",
+        working_database="working-production-normal-1",
+        origin_url="https://localhost:63487",
+        proxy_url="http://127.0.0.1:63488",
+        ca_path=ca_path,
+    )
+
+    assert invocation == {
+        "run_index": 1,
+        "dataset": "production",
+        "network": "normal",
+        "sample_index": 1,
+        "include_scenarios": True,
+        "template_database": "template-production",
+        "working_database": "working-production-normal-1",
+        "origin_url": "https://localhost:63487",
+        "proxy_url": "http://127.0.0.1:63488",
+        "ca_path": str(ca_path.resolve()),
+    }
+    scenarios = [{"id": "view.flow.structure"}]
+    assert harness.performance_scenarios(scenarios, invocation) == scenarios
+
+    later = harness.performance_invocation(
+        run_index=12,
+        dataset="synthetic_2x",
+        network="3mbps",
+        sample_index=3,
+        include_scenarios=False,
+        template_database="template-synthetic-2x",
+        working_database="working-synthetic-weak-3",
+        origin_url="https://localhost:63487",
+        proxy_url="http://127.0.0.1:63489",
+        ca_path=ca_path,
+    )
+    assert harness.performance_scenarios(scenarios, later) == []
+
+    with pytest.raises(harness.HarnessError, match="scenarios"):
+        harness.performance_invocation(
+            run_index=7,
+            dataset="synthetic_2x",
+            network="normal",
+            sample_index=1,
+            include_scenarios=True,
+            template_database="template-synthetic-2x",
+            working_database="working-synthetic-normal-1",
+            origin_url="https://localhost:63487",
+            proxy_url="http://127.0.0.1:63488",
+            ca_path=ca_path,
+        )
+
+
+def test_transport_observer_reports_actual_request_delta_and_true_local_zero() -> None:
+    observer = harness.HttpTransportObserver()
+    client = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda _request: httpx.Response(
+                200,
+                content=b"abc",
+                headers={"Content-Length": "3"},
+            )
+        ),
+        event_hooks={
+            "request": [observer.on_request],
+            "response": [observer.on_response],
+        },
+    )
+    before = observer.snapshot()
+
+    local_delta = observer.delta(before, observer.snapshot())
+    assert local_delta == {"http_request_count": 0, "http_bytes": 0}
+
+    client.get("https://example.test/runtime/snapshots/manifest")
+    cloud_delta = observer.delta(before, observer.snapshot())
+    assert cloud_delta == {"http_request_count": 1, "http_bytes": 3}
+    client.close()
+
+
+def test_business_permission_transport_bridge_reuses_injected_httpx_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from costflow.services import business_api_read_models, business_api_source_imports
+
+    captured = {"business_transports": [], "raw_transports": []}
+
+    def original_builder(_db, cloud, **kwargs):
+        captured["cloud"] = cloud
+        captured["business_transports"].append(kwargs.get("transport"))
+        return "client"
+
+    def original_raw_builder(_db, cloud, **kwargs):
+        captured["cloud"] = cloud
+        captured["raw_transports"].append(kwargs.get("transport"))
+        return "raw-client"
+
+    class FakeResponse:
+        status_code = 200
+        text = '{"ok":true}'
+        content = b'{"ok":true}'
+        headers = {"content-type": "application/json"}
+
+    class FakeHttpClient:
+        def __init__(self) -> None:
+            self.calls = []
+
+        def request(self, method, url, *, headers, content, timeout=None):
+            self.calls.append((method, url, headers, content, timeout))
+            return FakeResponse()
+
+    monkeypatch.setattr(
+        business_api_read_models,
+        "build_business_api_client_from_cloud",
+        original_builder,
+    )
+    monkeypatch.setattr(
+        business_api_source_imports,
+        "build_business_api_client_from_cloud",
+        original_builder,
+    )
+    monkeypatch.setattr(
+        business_api_source_imports,
+        "build_raw_file_import_client_from_cloud",
+        original_raw_builder,
+    )
+    restore = harness._install_business_api_transport_bridge()
+    cloud = SimpleNamespace()
+    http_client = FakeHttpClient()
+    cloud._costflow_business_api_transport = harness._httpx_business_api_transport(http_client)
+    try:
+        assert business_api_read_models.build_business_api_client_from_cloud(object(), cloud) == (
+            "client"
+        )
+        assert business_api_source_imports.build_business_api_client_from_cloud(
+            object(), cloud
+        ) == "client"
+        assert business_api_source_imports.build_raw_file_import_client_from_cloud(
+            object(), cloud
+        ) == "raw-client"
+        assert all(callable(item) for item in captured["business_transports"])
+        assert captured["business_transports"][0](
+            "GET",
+            "https://localhost:63487/permissions/self",
+            {"Accept": "application/json"},
+            None,
+        ) == (200, '{"ok":true}', {"content-type": "application/json"})
+        assert callable(captured["raw_transports"][0])
+        assert captured["raw_transports"][0](
+            "POST",
+            "https://localhost:63487/imports/raw",
+            {"Content-Type": "application/octet-stream"},
+            iter((b"abc",)),
+            12.5,
+        ) == (200, b'{"ok":true}')
+        assert http_client.calls[0][1].startswith("https://localhost:63487/")
+        assert http_client.calls[0][4] is None
+        assert http_client.calls[1][4] == 12.5
+    finally:
+        restore()
+    assert business_api_read_models.build_business_api_client_from_cloud is original_builder
+    assert business_api_source_imports.build_business_api_client_from_cloud is original_builder
+    assert (
+        business_api_source_imports.build_raw_file_import_client_from_cloud
+        is original_raw_builder
+    )
+
+
+def test_operation_load_kind_uses_explicit_product_semantics() -> None:
+    assert harness.operation_load_kind("import:source_ramp:roundtrip") == "long_task"
+    assert harness.operation_load_kind("view:flow:enter") == "cold"
+    assert harness.operation_load_kind("view:flow:refresh") == "cold"
+    assert harness.operation_load_kind("view:flow:edit") == "mutation"
+    assert harness.operation_load_kind("view:flow:sort") == "hot"
+    assert (
+        harness.operation_load_kind(
+            "view:flow:export",
+            observed_background_task=True,
+            observed_cloud_write=False,
+        )
+        == "long_task"
+    )
+    assert (
+        harness.operation_load_kind(
+            "inventory:static:qaction:example",
+            observed_background_task=False,
+            observed_cloud_write=True,
+        )
+        == "mutation"
+    )
+    with pytest.raises(harness.HarnessError, match="observer"):
+        harness.operation_load_kind("view:flow:export")
+
+
+def test_authoritative_runtime_operations_classify_into_exact_shared_families() -> None:
+    operations = [
+        {"operation_id": "view:flow:enter", "source": "contract_view_operation"},
+        {"operation_id": "view:flow:search", "source": "contract_view_operation"},
+        {"operation_id": "view:flow:filter", "source": "contract_view_operation"},
+        {"operation_id": "view:flow:sort", "source": "contract_view_operation"},
+        {"operation_id": "view:flow:export", "source": "contract_view_operation"},
+        {
+            "operation_id": "view:contract_ledger:create",
+            "source": "contract_view_operation",
+        },
+        {
+            "operation_id": "import:off_process_cost:roundtrip",
+            "source": "contract_import_operation",
+        },
+        {
+            "operation_id": "inventory:static:button:smoke",
+            "source": "static_inventory",
+            "inventory_id": "static:button:smoke",
+            "static_category": "button",
+            "static_attributes": {
+                "owner": "MainWindow",
+                "action_id": "smoke.button",
+                "object_name": "",
+                "translation_key": "",
+            },
+        },
+    ]
+
+    specs = [harness._operation_family_spec(operation) for operation in operations]
+
+    mappings = harness.performance_operation_mappings(operations)
+    assert set(mappings) == {operation["operation_id"] for operation in operations}
+    assert {row["resource_path"] for row in mappings.values()} == {
+        "view.authoritative_projection_load",
+        "view.local_qt_search_transform",
+        "view.local_qt_filter_transform",
+        "view.local_qt_sort_transform",
+        "view.local_current_page_csv_export",
+        "business_api.mutation_projection",
+        "business_api.import_job_projection",
+        "phase5_behavior_only/not_performance_applicable",
+    }
+    assert {
+        row["measurement_source_operation_id"]
+        for row in mappings.values()
+        if row["measurement_source_operation_id"] is not None
+    } == {
+        "view:flow:enter",
+        "view:flow:search",
+        "view:flow:filter",
+        "view:flow:sort",
+        "view:flow:export",
+        "view:contract_ledger:create",
+        "import:off_process_cost:roundtrip",
+    }
+    assert all(
+        row["equivalence_basis"]["schema"] == "costflow.performance_resource_equivalence.v1"
+        and row["equivalence_basis"]["resource_path"] == row["resource_path"]
+        and row["equivalence_basis"]["representative_id"]
+        == row["measurement_source_operation_id"]
+        and len(row["equivalence_basis_sha256"]) == 64
+        and all(character in "0123456789abcdef" for character in row["equivalence_basis_sha256"])
+        for row in mappings.values()
+    )
+    assert all(
+        spec.resource_path
+        and spec.load_kind
+        and spec.binding_strategy
+        and spec.interaction_kind
+        for spec in specs
+    )
+    assert {
+        spec.resource_path for spec in specs if spec.family.startswith("static.")
+    } == {"phase5_behavior_only/not_performance_applicable"}
+    with pytest.raises(FrozenInstanceError):
+        specs[0].family = "changed"
+
+
+def test_performance_crud_routes_cover_exact_direct_and_derived_operations() -> None:
+    routes = harness.performance_crud_routes()
+
+    assert len(routes) == 32
+    assert sum(row["kind"] == "direct_crud" for row in routes.values()) == 24
+    assert sum(row["kind"] == "derived_edit" for row in routes.values()) == 8
+    assert routes["view:contract_ledger:create"]["entity_type"] == "contract_ledger"
+    assert routes["view:cost_code_dict:restore"]["entity_type"] == "cost_code_dict"
+    assert routes["view:off_process_cost:delete"]["entity_type"] == "off_process_cost"
+    assert routes["view:project_info:edit"]["entity_type"] == "project_master"
+    assert routes["view:supplier:create"]["entity_type"] == "vendor_master"
+    assert routes["view:worker_roster:restore"]["entity_type"] == "worker_master"
+    assert routes["view:flow:edit"] == {
+        "kind": "derived_edit",
+        "view": "flow",
+        "action": "edit",
+    }
+
+
+@pytest.mark.parametrize("interaction_kind", ["inspect", "modal_cancel_click"])
+def test_performance_operation_truth_rejects_noop_crud_and_import_bindings(
+    interaction_kind: str,
+) -> None:
+    for operation_id in (
+        "view:project_info:create",
+        "view:flow:edit",
+        "import:source_ramp:roundtrip",
+    ):
+        with pytest.raises(harness.HarnessError, match="truthful"):
+            harness.validate_performance_operation_binding(
+                operation_id,
+                {"interaction": {"kind": interaction_kind}},
+            )
+
+    harness.validate_performance_operation_binding(
+        "view:flow:filter",
+        {"interaction": {"kind": "modal_cancel_click"}},
+    )
+
+
+def test_derived_edit_requires_one_registry_and_qt_editable_field() -> None:
+    row = {
+        "values": {"amount": "10.00", "description": "Original"},
+        "editable_fields": ["amount", "description"],
+        "field_revisions": {"amount": "4", "description": "7"},
+        "field_mutations": {
+            "amount": {
+                "operation": "upsert",
+                "entity_type": "off_process_cost",
+                "entity_id": "row-1",
+                "field_key": "amount",
+                "payload": {"row_id": "row-1", "field_key": "amount"},
+            },
+            "description": {
+                "operation": "upsert",
+                "entity_type": "off_process_cost",
+                "entity_id": "row-1",
+                "field_key": "description",
+                "payload": {"row_id": "row-1", "field_key": "description"},
+            },
+        },
+    }
+
+    resolved = harness.resolve_unique_derived_edit(
+        row,
+        qt_editable_fields={"amount"},
+        legal_fixture_values={"amount": "11.00"},
+    )
+
+    assert resolved == {
+        "field_key": "amount",
+        "original_value": "10.00",
+        "new_value": "11.00",
+        "expected_revision": "4",
+        "mutation": row["field_mutations"]["amount"],
+    }
+    with pytest.raises(harness.HarnessError, match="exactly one"):
+        harness.resolve_unique_derived_edit(
+            row,
+            qt_editable_fields={"amount", "description"},
+            legal_fixture_values={"amount": "11.00", "description": "Changed"},
+        )
+    with pytest.raises(harness.HarnessError, match="legal fixture"):
+        harness.resolve_unique_derived_edit(
+            row,
+            qt_editable_fields={"amount"},
+            legal_fixture_values={},
+        )
+
+
+def _direct_crud_candidates() -> list[dict]:
+    return [
+        {
+            "entity_type": "project_master",
+            "operation": operation,
+            "request": {
+                "operation": operation,
+                "entity_type": "project_master",
+                "entity_id": "authority-project",
+                "field_key": ("project_info_project_name" if operation == "upsert" else None),
+                "expected_revision": 0 if operation == "upsert" else 1,
+                "payload": (
+                    {
+                        "field_key": "project_info_project_name",
+                        "new_value": "Authority Project",
+                        "project_number": "AUTH-001",
+                    }
+                    if operation == "upsert"
+                    else {}
+                ),
+                "idempotency_key": f"fixture-{operation}",
+                "client_mutation_id": f"fixture-{operation}",
+            },
+        }
+        for operation in ("upsert", "delete", "restore")
+    ]
+
+
+def test_direct_crud_plan_binds_candidate_to_runtime_authority() -> None:
+    plan = harness.build_direct_crud_plan(
+        "view:project_info:create",
+        _direct_crud_candidates(),
+        unique_entity_id="performance-project-001",
+        project_id="runtime-project-001",
+    )
+
+    assert plan["entity_type"] == "project_master"
+    assert plan["source_entity_id"] == "authority-project"
+    assert plan["entity_id"] == "performance-project-001"
+    assert plan["commands"]["upsert"]["entity_id"] == "performance-project-001"
+    assert plan["commands"]["upsert"]["payload"] == {
+        "field_key": "project_info_project_name",
+        "new_value": "Authority Project",
+        "project_number": "AUTH-001",
+        "project_id": "runtime-project-001",
+    }
+    assert {
+        command["payload"]["project_id"] for command in plan["commands"].values()
+    } == {"runtime-project-001"}
+    assert "expected_revision" not in plan["commands"]["upsert"]
+    assert "idempotency_key" not in plan["commands"]["upsert"]
+    assert "client_mutation_id" not in plan["commands"]["upsert"]
+    matching_sse = {
+        "entity_id": "performance-project-001",
+        "client_mutation_id": "runtime-client-001",
+        "event_sequence": 17,
+        "operation": "upsert",
+    }
+    assert harness._correlated_mutation_sse(
+        [
+            {
+                "entity_id": "",
+                "client_mutation_id": "runtime-client-001",
+                "event_sequence": 17,
+                "operation": "upsert",
+            },
+            {
+                "entity_id": "performance-project-001",
+                "client_mutation_id": "unrelated-client",
+                "event_sequence": 16,
+                "operation": "upsert",
+            },
+            matching_sse,
+        ],
+        {
+            "client_mutation_id": "runtime-client-001",
+            "event_sequence": 17,
+        },
+        entity_id="performance-project-001",
+    ) == matching_sse
+
+
+def test_direct_crud_identity_derivation_preserves_each_entity_grammar() -> None:
+    operation_id = "view:off_process_cost:create"
+    name = "production/3mbps/2/view:off_process_cost:create"
+    source_uuid = "22222222-2222-5222-8222-222222222222"
+    assert harness.derive_direct_crud_entity_id(
+        source_uuid,
+        operation_id=operation_id,
+        dataset="production",
+        network="3mbps",
+        sample_index=2,
+        existing_ids=set(),
+    ) == str(uuid.uuid5(uuid.UUID(source_uuid), name))
+
+    cost_code = harness.derive_direct_crud_entity_id(
+        "01-00-0010",
+        operation_id="view:cost_code_dict:create",
+        dataset="synthetic_2x",
+        network="normal",
+        sample_index=3,
+        existing_ids=set(),
+    )
+    assert [len(part) for part in cost_code.split("-")] == [2, 2, 4]
+    assert cost_code.split("-")[:2] == ["01", "00"]
+    assert cost_code.split("-")[2].isdigit()
+
+    free_text = harness.derive_direct_crud_entity_id(
+        "authority-project",
+        operation_id="view:project_info:create",
+        dataset="production",
+        network="normal",
+        sample_index=1,
+        existing_ids=set(),
+        max_length=24,
+    )
+    assert free_text.startswith("authority-")
+    assert len(free_text) == 24
+    with pytest.raises(harness.HarnessError, match="collision"):
+        harness.derive_direct_crud_entity_id(
+            "authority-project",
+            operation_id="view:project_info:create",
+            dataset="production",
+            network="normal",
+            sample_index=1,
+            existing_ids={free_text},
+            max_length=24,
+        )
+
+
+def test_contract_create_ui_entry_uses_uuid_and_dialog_product_paths(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from PyQt6.QtWidgets import QInputDialog
+
+    uuid_button = QPushButton("Add contract")
+    uuid_submissions = []
+    monkeypatch.setattr(
+        QInputDialog,
+        "getText",
+        staticmethod(lambda *_args, **_kwargs: ("unpatched-dialog-answer", False)),
+    )
+
+    def uuid_clicked() -> None:
+        contract_name, accepted = QInputDialog.getText(
+            None, "Add contract", "Contract name:"
+        )
+        uuid_submissions.append(
+            {
+                "entity_id": uuid.uuid4().hex,
+                "accepted": accepted,
+                "payload": {"contract_name": contract_name},
+            }
+        )
+
+    uuid_button.clicked.connect(uuid_clicked)
+    uuid_window = SimpleNamespace(
+        _v2_top_toolbar=SimpleNamespace(btn_master_add_row=uuid_button),
+        _v2_cloud_last_mutation_error="",
+    )
+    uuid_receipt = harness.execute_direct_create_ui_entry(
+        uuid_window,
+        strategy="uuid",
+        entity_id="contract-performance-001",
+        dialog_answers=("Plan-owned Authority Contract",),
+        await_complete=lambda: "confirmed",
+    )
+    assert uuid_submissions == [
+        {
+            "entity_id": "contract-performance-001",
+            "accepted": True,
+            "payload": {"contract_name": "Plan-owned Authority Contract"},
+        }
+    ]
+    assert uuid_receipt["strategy"] == "uuid"
+    assert uuid_receipt["dialog_answer_count"] == 1
+
+
+def test_measure_operation_separates_first_stable_from_complete_and_uses_real_deltas(
+    real_main_window,
+) -> None:
+    app = QApplication.instance()
+    assert app is not None
+    observer = harness.HttpTransportObserver()
+    progress_events = []
+
+    result = harness.measure_operation(
+        app=app,
+        transport_observer=observer,
+        start_action=lambda: "clicked",
+        await_first_stable=lambda: progress_events.append(1.0) or "pending",
+        await_complete=lambda: progress_events.append(1.2) or "confirmed",
+        progress_event_times=progress_events,
+    )
+
+    assert result["action_result"] == "clicked"
+    assert result["stable_result"] == "pending"
+    assert result["complete_result"] == "confirmed"
+    assert 0 <= result["feedback_ms"] <= result["stable_ms"]
+    assert result["stable_ms"] <= result["server_query_job_ms"]
+    assert result["progress_shown"] is True
+    assert result["progress_interval_ms"] == pytest.approx(200)
+    assert result["http_request_count"] == 0
+    assert result["http_bytes"] == 0
+    assert result["event_loop_p95_gap_ms"] >= 0
+    assert result["event_loop_max_gap_ms"] >= 0
+
+
+def _complete_performance_observers() -> dict:
+    return {
+        "affected_records": 1,
+        "affected_projections": 1,
+        "repaint_count": 1,
+        "local_business_writes": 0,
+        "second_client_visible_ms": 1.0,
+        "incremental_projection_p95_ms": 1.0,
+        "incremental_projection_max_ms": 1.0,
+        "triggered_full_table_read": False,
+        "triggered_full_rebuild": False,
+        "sync_engine": False,
+        "sync_queue": False,
+        "polling": False,
+        "ui_thread_io": False,
+        "atomic_snapshot": True,
+        "generation_id": "generation-1",
+        "cancellation_token": "token-1",
+        "revision_before": "revision-1",
+        "revision_after": "revision-2",
+        "content_hash_before": "a" * 64,
+        "content_hash_after": "b" * 64,
+        "cloud_path": {field: True for field in harness.PERFORMANCE_CLOUD_PATH_FIELDS},
+    }
+
+
+@pytest.mark.parametrize(
+    "operation_id",
+    [
+        "view:project_info:create",
+        "view:project_info:edit",
+        "view:project_info:delete",
+        "view:project_info:restore",
+        "import:source_ramp:roundtrip",
+        "view:flow:edit",
+    ],
+)
+def test_representative_performance_lifecycles_require_complete_observers(
+    operation_id: str,
+    real_main_window,
+    tmp_path: Path,
+) -> None:
+    app = QApplication.instance()
+    assert app is not None
+    ca_path = tmp_path / f"{operation_id.replace(':', '-')}.pem"
+    ca_path.write_text("test-ca", encoding="utf-8")
+    invocation = harness.performance_invocation(
+        run_index=1,
+        dataset="production",
+        network="normal",
+        sample_index=1,
+        include_scenarios=True,
+        template_database="template-production",
+        working_database="working-production-normal-1",
+        origin_url="https://localhost:63487",
+        proxy_url="http://127.0.0.1:63488",
+        ca_path=ca_path,
+    )
+    events = []
+    result = harness.execute_measured_performance_lifecycle(
+        operation_id=operation_id,
+        invocation=invocation,
+        app=app,
+        transport_observer=harness.HttpTransportObserver(),
+        prepare=lambda: events.append("prepare") or {"revision": "revision-1"},
+        ui_action=lambda: events.append("ui") or "started",
+        await_first_stable=lambda: events.append("stable") or "pending",
+        await_complete=lambda: events.append("complete") or "confirmed",
+        capture_state=lambda: {"visible_record_ids": ["row-1"]},
+        observer_snapshot=_complete_performance_observers,
+        cleanup=lambda: events.append("cleanup") or {"revision": "revision-3"},
+        progress_event_times=[1.0, 1.2],
+    )
+
+    assert events == ["prepare", "ui", "stable", "complete", "cleanup"]
+    assert result["measurement"]["operation_id"] == operation_id
+    assert result["measurement"]["dataset"] == "production"
+    assert result["measurement"]["network"] == "normal"
+    assert result["measurement"]["sample_index"] == 1
+    assert result["measurement"]["cloud_path"] == {
+        field: True for field in harness.PERFORMANCE_CLOUD_PATH_FIELDS
+    }
+
+
+def test_performance_lifecycle_rejects_one_missing_observer(
+    real_main_window,
+    tmp_path: Path,
+) -> None:
+    app = QApplication.instance()
+    assert app is not None
+    observers = _complete_performance_observers()
+    observers.pop("repaint_count")
+    ca_path = tmp_path / "ca.pem"
+    ca_path.write_text("test-ca", encoding="utf-8")
+    invocation = harness.performance_invocation(
+        run_index=1,
+        dataset="production",
+        network="normal",
+        sample_index=1,
+        include_scenarios=True,
+        template_database="template-production",
+        working_database="working-production-normal-1",
+        origin_url="https://localhost:63487",
+        proxy_url="http://127.0.0.1:63488",
+        ca_path=ca_path,
+    )
+    cleaned = []
+
+    with pytest.raises(harness.HarnessError, match="repaint_count"):
+        harness.execute_measured_performance_lifecycle(
+            operation_id="view:flow:edit",
+            invocation=invocation,
+            app=app,
+            transport_observer=harness.HttpTransportObserver(),
+            prepare=lambda: None,
+            ui_action=lambda: None,
+            await_first_stable=lambda: None,
+            await_complete=lambda: None,
+            capture_state=lambda: {},
+            observer_snapshot=lambda: observers,
+            cleanup=lambda: cleaned.append(True),
+            progress_event_times=[],
+        )
+    assert cleaned == [True]
+
+
+def test_incomplete_cloud_path_error_preserves_actual_transport_diagnostics() -> None:
+    observers = _complete_performance_observers()
+    observers["cloud_path"]["sse"] = False
+    measured = {
+        "feedback_ms": 1.0,
+        "stable_ms": 2.0,
+        "server_query_job_ms": 3.0,
+        "progress_shown": False,
+        "progress_interval_ms": 0.0,
+        "event_loop_p95_gap_ms": 1.0,
+        "event_loop_max_gap_ms": 1.0,
+        "http_request_count": 4,
+        "http_bytes": 128,
+    }
+
+    with pytest.raises(harness.HarnessError) as caught:
+        harness.finalize_performance_measurement(
+            "view:flow:enter",
+            {
+                "dataset": "production",
+                "network": "normal",
+                "sample_index": 1,
+            },
+            measured,
+            observers,
+        )
+
+    error = str(caught.value)
+    assert '"sse": false' in error
+    assert '"http_request_count": 4' in error
+    assert '"http_bytes": 128' in error
+
+
+def test_real_probe_flow_enter_performance_uses_unique_real_view_button(
+    real_main_window,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    context = harness.HarnessContext(
+        kind="current",
+        phase="product_operation_performance",
+        fixture={},
+        fixture_path=tmp_path / "fixture.json",
+        profile_root=tmp_path,
+        contract={"required_imports": []},
+        entry_inventory={},
+        runtime_root=ROOT,
+        runtime_binding=_git_binding(),
+    )
+    probe = harness._TrackedCostFlowProbe(
+        context=context,
+        window=real_main_window,
+        close_callback=lambda: None,
+        cleanup_callback=lambda: None,
+        backend="postgres_staging",
+    )
+    clicked = []
+    listener_skip_at_click = []
+    real_main_window._v2_skip_cloud_change_listener_once = True
+    real_main_window._v2_home_view_buttons["flow"].clicked.connect(
+        lambda: (
+            clicked.append("flow"),
+            listener_skip_at_click.append(
+                real_main_window._v2_skip_cloud_change_listener_once
+            ),
+        )
+    )
+    captured = {}
+
+    def focused_lifecycle(**kwargs):
+        captured.update(kwargs)
+        control_id, qt_observation = kwargs["ui_action"]()
+        return {
+            "state": {"visible_record_ids": ["row-1"]},
+            "measurement": {"operation_id": "view:flow:enter"},
+            "action_result": (control_id, qt_observation),
+        }
+
+    monkeypatch.setattr(
+        harness,
+        "execute_measured_performance_lifecycle",
+        focused_lifecycle,
+    )
+    probe.performance_invocation = {"dataset": "production"}
+    probe.transport_observer = harness.HttpTransportObserver()
+    probe._execute_flow_enter_observer_snapshot = lambda: _complete_performance_observers()
+
+    operation = {"operation_id": "view:flow:enter"}
+    binding = probe.operation_binding(operation)
+    result = probe.execute_performance_operation(
+        operation,
+        binding,
+        probe.performance_invocation,
+    )
+
+    assert clicked == ["flow"]
+    assert listener_skip_at_click == [False]
+    assert captured["operation_id"] == "view:flow:enter"
+    assert result["control_id"] == "home.view.flow"
+    assert (
+        result["qt_observation"]["class_name"]
+        == type(real_main_window._v2_home_view_buttons["flow"]).__name__
+    )
+
+
+def test_resource_sources_dispatch_to_shared_performance_adapters(
+    real_main_window,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    context = harness.HarnessContext(
+        kind="current",
+        phase="product_operation_performance",
+        fixture={},
+        fixture_path=tmp_path / "fixture.json",
+        profile_root=tmp_path,
+        contract={"required_imports": ["off_process_cost"]},
+        entry_inventory={},
+        runtime_root=ROOT,
+        runtime_binding=_git_binding(),
+    )
+    probe = harness._TrackedCostFlowProbe(
+        context=context,
+        window=real_main_window,
+        close_callback=lambda: None,
+        cleanup_callback=lambda: None,
+        backend="postgres_staging",
+    )
+    rows = [
+        GridRow(
+            row_id="dispatch-beta",
+            record_id=2,
+            level=0,
+            cells={"request_no": "Beta request", "payee": "Vendor B"},
+            raw_cells={"request_no": "Beta request", "payee": "Vendor B"},
+        ),
+        GridRow(
+            row_id="dispatch-alpha",
+            record_id=1,
+            level=0,
+            cells={"request_no": "Alpha request", "payee": "Vendor A"},
+            raw_cells={"request_no": "Alpha request", "payee": "Vendor A"},
+        ),
+    ]
+    real_main_window._v2_dyn_grid.apply_authoritative_rows(
+        rows=rows,
+        mode=ViewMode.FLOW,
+        flat_layout=True,
+    )
+    real_main_window._v2_base_grid_rows = list(rows)
+    real_main_window._v2_grid_header_filters = {}
+    real_main_window._v2_grid_header_sorts = {}
+    calls = []
+
+    def shared_adapter(operation, binding, invocation, spec):
+        calls.append(
+            (
+                operation["operation_id"],
+                binding["semantic_control_id"],
+                dict(invocation),
+                spec.family,
+            )
+        )
+        return {"family": spec.family}
+
+    monkeypatch.setattr(
+        probe,
+        "_execute_non_mutation_view_performance_operation",
+        shared_adapter,
+        raising=False,
+    )
+    monkeypatch.setattr(
+        probe,
+        "_execute_import_performance_operation",
+        shared_adapter,
+        raising=False,
+    )
+    operations = [
+        {
+            "source": "contract_view_operation",
+            "operation_id": "view:flow:enter",
+        },
+        {
+            "source": "contract_view_operation",
+            "operation_id": "view:flow:search",
+        },
+        {
+            "source": "contract_view_operation",
+            "operation_id": "view:flow:filter",
+        },
+        {
+            "source": "contract_view_operation",
+            "operation_id": "view:flow:sort",
+        },
+        {
+            "source": "contract_view_operation",
+            "operation_id": "view:flow:export",
+        },
+        {
+            "source": "contract_import_operation",
+            "operation_id": "import:off_process_cost:roundtrip",
+        },
+    ]
+    invocation = {"dataset": "production", "network": "normal", "sample_index": 1}
+
+    results = [
+        probe.execute_performance_operation(
+            operation,
+            probe.operation_binding(operation),
+            invocation,
+        )
+        for operation in operations
+    ]
+
+    assert [row[3] for row in calls] == [
+        "view.cold_enter_refresh",
+        "view.hot_search",
+        "view.hot_filter",
+        "view.hot_sort",
+        "view.export_observed",
+        "import.business_direct",
+    ]
+    assert [result["family"] for result in results] == [row[3] for row in calls]
+    assert all(row[0] == row[1] for row in calls)
+    assert all(row[2] == invocation for row in calls)
+
+
+def test_contract_create_performance_dispatch_uses_truthful_real_toolbar_entry(
+    real_main_window,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    context = harness.HarnessContext(
+        kind="current",
+        phase="product_operation_performance",
+        fixture={},
+        fixture_path=tmp_path / "fixture.json",
+        profile_root=tmp_path,
+        contract={"required_imports": []},
+        entry_inventory={},
+        runtime_root=ROOT,
+        runtime_binding=_git_binding(),
+    )
+    probe = harness._TrackedCostFlowProbe(
+        context=context,
+        window=real_main_window,
+        close_callback=lambda: None,
+        cleanup_callback=lambda: None,
+        backend="postgres_staging",
+    )
+    operation = {
+        "operation_id": "view:contract_ledger:create",
+        "source": "contract_view_operation",
+    }
+    binding = probe.operation_binding(operation)
+    captured = {}
+
+    def execute(operation, binding, invocation):
+        captured.update(
+            operation=dict(operation),
+            binding=dict(binding),
+            invocation=dict(invocation),
+        )
+        return {"dispatched": True}
+
+    monkeypatch.setattr(
+        probe,
+        "_execute_direct_crud_performance_operation",
+        execute,
+        raising=False,
+    )
+
+    result = probe.execute_performance_operation(
+        operation,
+        binding,
+        {"dataset": "production", "network": "normal", "sample_index": 1},
+    )
+
+    assert binding["target"] is real_main_window._v2_top_toolbar.btn_master_add_row
+    assert binding["interaction"] == {"kind": "performance_direct_crud"}
+    assert captured["operation"] == operation
+    assert captured["binding"]["semantic_control_id"] == operation["operation_id"]
+    assert result == {"dispatched": True}
+
+
+def test_contract_create_performance_executes_real_ui_readback_and_cleanup(
+    real_main_window,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from scripts import phase9_full_cloud_authority_ui_driver as authority
+
+    app = QApplication.instance()
+    assert app is not None
+    context = harness.HarnessContext(
+        kind="current",
+        phase="product_operation_performance",
+        fixture={},
+        fixture_path=tmp_path / "fixture.json",
+        profile_root=tmp_path,
+        contract={"required_imports": []},
+        entry_inventory={},
+        runtime_root=ROOT,
+        runtime_binding=_git_binding(),
+    )
+    lifecycle = []
+    cleanup_commands = []
+
+    class Runtime:
+        def submit_mutation(self, command):
+            cleanup_commands.append(command)
+            real_main_window._v2_cloud_row_metadata = {}
+            return SimpleNamespace(revision="2")
+
+    class Observer:
+        def __init__(self, _desktop) -> None:
+            lifecycle.append("observer_init")
+
+        def begin(self) -> None:
+            lifecycle.append("observer_begin")
+
+        def close(self) -> None:
+            lifecycle.append("observer_close")
+
+    class SecondDesktop:
+        def __init__(self) -> None:
+            self.window = SimpleNamespace(_v2_cloud_row_metadata={})
+
+        def load_view(self, view: str, **_kwargs) -> None:
+            lifecycle.append(f"second_readback:{view}")
+            self.window._v2_cloud_row_metadata = dict(
+                real_main_window._v2_cloud_row_metadata
+            )
+
+    probe = harness._TrackedCostFlowProbe(
+        context=context,
+        window=real_main_window,
+        close_callback=lambda: None,
+        cleanup_callback=lambda: None,
+        backend="postgres_staging",
+        runtime=Runtime(),
+        desktop=SimpleNamespace(app=app),
+        second_desktop=SecondDesktop(),
+    )
+    probe.transport_observer = harness.HttpTransportObserver()
+    probe.performance_invocation = {
+        "dataset": "production",
+        "network": "normal",
+        "sample_index": 1,
+    }
+    probe._execute_flow_enter_observer_snapshot = (
+        lambda: _complete_performance_observers()
+    )
+    real_main_window._v2_view_mode = ViewMode.CONTRACT_LEDGER
+    real_main_window._v2_cloud_row_metadata = {}
+    real_main_window._v2_cloud_snapshot = SimpleNamespace(
+        revision="contract_ledger:1",
+        content_hash="a" * 64,
+    )
+    real_main_window._costflow_db = SimpleNamespace(close=lambda: None)
+    real_main_window._v2_cloud_runtime = object()
+    real_main_window._v2_cloud_active_mutation = None
+    real_main_window._v2_cloud_mutation_worker = None
+    real_main_window._v2_cloud_mutation_queue = []
+    real_main_window._v2_cloud_last_mutation_error = ""
+    real_main_window._v2_top_toolbar.btn_master_add_row.setEnabled(True)
+    monkeypatch.setattr(authority, "Phase3ProjectionObserver", Observer)
+    monkeypatch.setattr(
+        probe,
+        "_await_current_permission_snapshot",
+        lambda: lifecycle.append("permission_ready"),
+    )
+    monkeypatch.setattr(probe, "_await_authoritative_view", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        real_main_window,
+        "_v2_request_authoritative_view",
+        lambda *_args, **_kwargs: True,
+    )
+
+    monkeypatch.setattr(
+        real_main_window,
+        "_v2_guard_edit",
+        lambda *_args, **_kwargs: lifecycle.append("_v2_guard_edit") or True,
+    )
+
+    class RunningWorker:
+        def isRunning(self) -> bool:
+            return True
+
+    def submit_action(**kwargs) -> bool:
+        lifecycle.append("_v2_submit_authoritative_action")
+        entity_id = str(kwargs["entity_id"])
+        real_main_window._v2_cloud_active_mutation = {"entity_id": entity_id}
+        real_main_window._v2_cloud_mutation_worker = RunningWorker()
+
+        def complete() -> None:
+            real_main_window._v2_cloud_active_mutation = None
+            real_main_window._v2_cloud_mutation_worker = None
+            real_main_window._v2_cloud_row_metadata = {
+                entity_id: {
+                    "entity_type": "contract_ledger",
+                    "entity_id": entity_id,
+                    "row_revision": "1",
+                }
+            }
+
+        QTimer.singleShot(0, complete)
+        return True
+
+    monkeypatch.setattr(
+        real_main_window,
+        "_v2_submit_authoritative_action",
+        submit_action,
+    )
+    operation = {
+        "operation_id": "view:contract_ledger:create",
+        "source": "contract_view_operation",
+    }
+    binding = probe.operation_binding(operation)
+
+    result = probe.execute_performance_operation(
+        operation,
+        binding,
+        probe.performance_invocation,
+    )
+
+    assert lifecycle[:5] == [
+        "observer_init",
+        "permission_ready",
+        "observer_begin",
+        "_v2_guard_edit",
+        "_v2_submit_authoritative_action",
+    ]
+    assert "second_readback:contract_ledger" in lifecycle
+    assert lifecycle[-1] == "observer_close"
+    assert result["state"]["action_source"] == (
+        "_v2_master_add_row/_v2_ledger_add_contract"
+    )
+    assert result["state"]["created_readback"]["row_revision"] == "1"
+    assert result["state"]["ui_trace"] == {
+        "guard_called": True,
+        "guard_decision": True,
+        "submit_called": True,
+        "submit_return": True,
+    }
+    assert result["state"]["cleanup"]["zero_residual"] is True
+    assert real_main_window._v2_cloud_row_metadata == {}
+    assert len(cleanup_commands) == 1
+    assert cleanup_commands[0].operation == "delete"
+
+
+def test_contract_create_waits_for_permission_refresh_publication_before_click(
+    real_main_window,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from scripts import phase9_full_cloud_authority_ui_driver as authority
+
+    app = QApplication.instance()
+    assert app is not None
+    context = harness.HarnessContext(
+        kind="current",
+        phase="product_operation_performance",
+        fixture={},
+        fixture_path=tmp_path / "fixture.json",
+        profile_root=tmp_path,
+        contract={"required_imports": []},
+        entry_inventory={},
+        runtime_root=ROOT,
+        runtime_binding=_git_binding(),
+    )
+    events: list[str] = []
+
+    class Observer:
+        def __init__(self, _desktop) -> None:
+            pass
+
+        def begin(self) -> None:
+            events.append("observer_begin")
+
+        def close(self) -> None:
+            pass
+
+    probe = harness._TrackedCostFlowProbe(
+        context=context,
+        window=real_main_window,
+        close_callback=lambda: None,
+        cleanup_callback=lambda: None,
+        backend="postgres_staging",
+        runtime=object(),
+        desktop=SimpleNamespace(app=app),
+        second_desktop=SimpleNamespace(window=real_main_window),
+    )
+    probe.transport_observer = harness.HttpTransportObserver()
+    probe.performance_invocation = {
+        "dataset": "production",
+        "network": "normal",
+        "sample_index": 1,
+    }
+    real_main_window._v2_view_mode = ViewMode.CONTRACT_LEDGER
+    real_main_window._v2_cloud_row_metadata = {}
+    real_main_window._v2_cloud_snapshot = SimpleNamespace(
+        revision="contract_ledger:1",
+        content_hash="a" * 64,
+    )
+    real_main_window._v2_cloud_runtime = object()
+    real_main_window._v2_cloud_fail_closed_reason = ""
+    real_main_window._v2_cloud_active_mutation = None
+    real_main_window._v2_cloud_mutation_worker = None
+    real_main_window._v2_cloud_mutation_queue = []
+    real_main_window._v2_cloud_last_mutation_error = ""
+    real_main_window._v2_top_toolbar.btn_master_add_row.setEnabled(True)
+    monkeypatch.setattr(authority, "Phase3ProjectionObserver", Observer)
+
+    def await_permission() -> None:
+        events.append("permission_callback_refresh")
+        real_main_window._v2_cloud_snapshot = None
+
+    def await_publication(view: str, *, enable_change_listener: bool = False) -> None:
+        assert view == "contract_ledger"
+        assert enable_change_listener is True
+        assert real_main_window._v2_cloud_snapshot is None
+        events.append("second_authoritative_await")
+        real_main_window._v2_cloud_snapshot = SimpleNamespace(
+            revision="contract_ledger:2",
+            content_hash="b" * 64,
+        )
+
+    monkeypatch.setattr(probe, "_await_current_permission_snapshot", await_permission)
+    monkeypatch.setattr(probe, "_await_authoritative_view", await_publication)
+    monkeypatch.setattr(
+        real_main_window,
+        "_v2_guard_edit",
+        lambda *_args, **_kwargs: True,
+    )
+
+    class RunningWorker:
+        def isRunning(self) -> bool:
+            return True
+
+    def submit_action(**_kwargs) -> bool:
+        real_main_window._v2_cloud_active_mutation = {"operation": "upsert"}
+        real_main_window._v2_cloud_mutation_worker = RunningWorker()
+        return True
+
+    monkeypatch.setattr(
+        real_main_window,
+        "_v2_submit_authoritative_action",
+        submit_action,
+    )
+
+    def click_entry(window, **kwargs):
+        events.append("click")
+        assert window._v2_guard_edit("新增行") is True
+        assert window._v2_submit_authoritative_action(
+            operation="upsert",
+            entity_type="contract_ledger",
+            entity_id=str(kwargs["entity_id"]),
+            payload={},
+            create=True,
+        )
+        return {"control_id": "toolbar.create"}
+
+    monkeypatch.setattr(harness, "execute_direct_create_ui_entry", click_entry)
+
+    class SequenceComplete(Exception):
+        pass
+
+    def lifecycle(**kwargs):
+        kwargs["prepare"]()
+        kwargs["ui_action"]()
+        raise SequenceComplete
+
+    monkeypatch.setattr(harness, "execute_measured_performance_lifecycle", lifecycle)
+    operation = {
+        "operation_id": "view:contract_ledger:create",
+        "source": "contract_view_operation",
+    }
+    binding = probe.operation_binding(operation)
+
+    with pytest.raises(SequenceComplete):
+        probe.execute_performance_operation(
+            operation,
+            binding,
+            probe.performance_invocation,
+        )
+
+    assert events == [
+        "permission_callback_refresh",
+        "second_authoritative_await",
+        "observer_begin",
+        "click",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("failure", "message"),
+    [
+        ("guard", "contract create edit guard returned false"),
+        ("submit", "contract create authoritative submit returned false"),
+        ("async", "original async mutation failure"),
+    ],
+)
+def test_contract_create_performance_preserves_ui_mutation_failure(
+    real_main_window,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: str,
+    message: str,
+) -> None:
+    from scripts import phase9_full_cloud_authority_ui_driver as authority
+
+    app = QApplication.instance()
+    assert app is not None
+    context = harness.HarnessContext(
+        kind="current",
+        phase="product_operation_performance",
+        fixture={},
+        fixture_path=tmp_path / "fixture.json",
+        profile_root=tmp_path,
+        contract={"required_imports": []},
+        entry_inventory={},
+        runtime_root=ROOT,
+        runtime_binding=_git_binding(),
+    )
+
+    class Runtime:
+        def submit_mutation(self, _command):
+            raise AssertionError("failure cleanup must not submit a direct API mutation")
+
+    class Observer:
+        def __init__(self, _desktop) -> None:
+            pass
+
+        def begin(self) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    probe = harness._TrackedCostFlowProbe(
+        context=context,
+        window=real_main_window,
+        close_callback=lambda: None,
+        cleanup_callback=lambda: None,
+        backend="postgres_staging",
+        runtime=Runtime(),
+        desktop=SimpleNamespace(app=app),
+        second_desktop=SimpleNamespace(window=real_main_window),
+    )
+    probe.transport_observer = harness.HttpTransportObserver()
+    probe.performance_invocation = {
+        "dataset": "production",
+        "network": "normal",
+        "sample_index": 1,
+    }
+    real_main_window._v2_view_mode = ViewMode.CONTRACT_LEDGER
+    real_main_window._v2_cloud_row_metadata = {}
+    real_main_window._v2_cloud_snapshot = SimpleNamespace(
+        revision="contract_ledger:1",
+        content_hash="a" * 64,
+    )
+    real_main_window._costflow_db = SimpleNamespace(close=lambda: None)
+    real_main_window._v2_cloud_runtime = object()
+    real_main_window._v2_cloud_active_mutation = None
+    real_main_window._v2_cloud_mutation_worker = None
+    real_main_window._v2_cloud_mutation_queue = []
+    real_main_window._v2_cloud_last_mutation_error = ""
+    real_main_window._v2_top_toolbar.btn_master_add_row.setEnabled(True)
+    monkeypatch.setattr(authority, "Phase3ProjectionObserver", Observer)
+    monkeypatch.setattr(probe, "_await_current_permission_snapshot", lambda: None)
+    monkeypatch.setattr(probe, "_await_authoritative_view", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        real_main_window,
+        "_v2_request_authoritative_view",
+        lambda *_args, **_kwargs: True,
+    )
+    monkeypatch.setattr(
+        real_main_window,
+        "_v2_guard_edit",
+        lambda *_args, **_kwargs: failure != "guard",
+    )
+
+    class RunningWorker:
+        def isRunning(self) -> bool:
+            return True
+
+    def submit_action(**_kwargs) -> bool:
+        if failure == "submit":
+            return False
+        if failure != "async":
+            raise AssertionError("guard rejection must not call submit")
+        real_main_window._v2_cloud_active_mutation = {"operation": "upsert"}
+        real_main_window._v2_cloud_mutation_worker = RunningWorker()
+
+        def fail() -> None:
+            real_main_window._v2_cloud_active_mutation = None
+            real_main_window._v2_cloud_mutation_worker = None
+            real_main_window._v2_cloud_last_mutation_error = message
+
+        QTimer.singleShot(0, fail)
+        return True
+
+    monkeypatch.setattr(
+        real_main_window,
+        "_v2_submit_authoritative_action",
+        submit_action,
+    )
+    operation = {
+        "operation_id": "view:contract_ledger:create",
+        "source": "contract_view_operation",
+    }
+    binding = probe.operation_binding(operation)
+
+    with pytest.raises(harness.HarnessError, match=message):
+        probe.execute_performance_operation(
+            operation,
+            binding,
+            probe.performance_invocation,
+        )
+
+
+def test_performance_lifecycle_preserves_primary_error_when_cleanup_also_fails(
+    real_main_window,
+) -> None:
+    app = QApplication.instance()
+    assert app is not None
+
+    with pytest.raises(harness.HarnessError, match="primary-create-failure") as exc_info:
+        harness.execute_measured_performance_lifecycle(
+            operation_id="view:contract_ledger:create",
+            invocation={
+                "dataset": "production",
+                "network": "normal",
+                "sample_index": 1,
+            },
+            app=app,
+            transport_observer=harness.HttpTransportObserver(),
+            prepare=lambda: {"prepared": True},
+            ui_action=lambda: (_ for _ in ()).throw(
+                harness.HarnessError("primary-create-failure")
+            ),
+            await_first_stable=lambda: None,
+            await_complete=lambda: None,
+            capture_state=lambda: {},
+            observer_snapshot=_complete_performance_observers,
+            cleanup=lambda: (_ for _ in ()).throw(RuntimeError("cleanup-delete-failure")),
+            progress_event_times=[],
+        )
+
+    assert any(
+        "cleanup-delete-failure" in note
+        for note in getattr(exc_info.value, "__notes__", ())
+    )
 
 
 def test_current_probe_reuses_loopback_cloud_runtime_driver(
@@ -1143,7 +2841,7 @@ def test_import_primary_readback_refreshes_same_authority_view(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     requested: list[ViewMode] = []
-    awaited: list[str] = []
+    awaited: list[tuple[str, bool]] = []
     context = harness.HarnessContext(
         kind="current",
         phase="behavior",
@@ -1171,7 +2869,9 @@ def test_import_primary_readback_refreshes_same_authority_view(
     monkeypatch.setattr(
         probe,
         "_await_authoritative_view",
-        lambda view: awaited.append(view),
+        lambda view, *, enable_change_listener=False: awaited.append(
+            (view, enable_change_listener)
+        ),
     )
     monkeypatch.setattr(
         probe,
@@ -1193,7 +2893,7 @@ def test_import_primary_readback_refreshes_same_authority_view(
     state = probe._load_primary_import_view("source_ramp")
 
     assert requested == [ViewMode.FLOW]
-    assert awaited == ["flow"]
+    assert awaited == [("flow", True)]
     assert state["authority_revision"] == "view-revision-13"
     assert state["authority_content_hash"] == "b" * 64
 
@@ -1349,9 +3049,15 @@ def test_off_process_import_drains_projection_jobs_before_stable_readback(
         ),
     )
 
-    result = probe._execute_import_roundtrip("off_process_cost")
+    progress_event_times: list[float] = []
+    result = probe._execute_import_roundtrip(
+        "off_process_cost",
+        progress_event_times=progress_event_times,
+    )
 
     assert result["visible_record_ids"] == ["off-process-1"]
+    assert len(progress_event_times) == 3
+    assert progress_event_times == sorted(progress_event_times)
     assert lifecycle == [
         "confirmed",
         "run_once:job-fingerprint",
@@ -1428,6 +3134,103 @@ def test_unresolved_preflight_closes_real_probe_before_failing(
         )
 
     assert closed is True
+
+
+def test_operation_primary_error_survives_probe_cleanup_timeout(
+    real_main_window,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(
+        "COSTFLOW_PRODUCT_BEHAVIOR_EVIDENCE_PHASE",
+        "candidate_behavior",
+    )
+
+    class FakeProbe:
+        window = real_main_window
+
+        @staticmethod
+        def environment_evidence():
+            return {
+                "backend": "postgres_staging",
+                "production": False,
+                "dangerous_actions_isolated": True,
+                "runtime_binding": _git_binding(),
+            }
+
+        @staticmethod
+        def available_views():
+            return ["flow"]
+
+        @staticmethod
+        def available_imports():
+            return []
+
+        @staticmethod
+        def operation_binding(_operation):
+            return {
+                "target": real_main_window._v2_home_view_buttons["flow"],
+                "control_id": "home.view.flow",
+                "interaction": {"kind": "click"},
+            }
+
+        @staticmethod
+        def prepare_operation(_operation):
+            return None
+
+        @staticmethod
+        def capture_operation_state(_operation):
+            raise harness.HarnessError("primary-flow-enter-error")
+
+        @staticmethod
+        def close():
+            raise RuntimeError("phase3_snapshot_worker_shutdown_timeout")
+
+    monkeypatch.setattr(
+        harness,
+        "_build_current_probe",
+        lambda _context, _app: FakeProbe(),
+    )
+    contract = _write_json(
+        tmp_path / "contract.json",
+        {
+            "schema": "costflow.product_behavior_parity.contract.v1",
+            "required_views": ["flow"],
+            "required_imports": [],
+            "runtime_scenarios": [],
+        },
+    )
+    inventory = _write_json(
+        tmp_path / "inventory.json",
+        {
+            "schema": "costflow.product_behavior_entry_inventory.v1",
+            "binding": _git_binding(),
+            "ready": True,
+            "scan_errors": [],
+            "operations": [
+                {
+                    "operation_id": "view:flow:enter",
+                    "scenario_id": "view.flow.structure",
+                }
+            ],
+        },
+    )
+
+    payload = harness.run_harness(
+        kind="current",
+        contract_path=contract,
+        fixture_path=_fixture(tmp_path / "fixture.json"),
+        entry_inventory_path=inventory,
+        runtime_root=ROOT,
+        output_path=tmp_path / "observations.json",
+    )
+
+    errors = payload["runtime_errors"]
+    assert any("primary-flow-enter-error" in str(row) for row in errors)
+    assert any(
+        row.get("kind") == "cleanup" and "phase3_snapshot_worker_shutdown_timeout" in str(row)
+        for row in errors
+    )
 
 
 def test_contract_view_and_scenario_preflight_bindings_are_complete(

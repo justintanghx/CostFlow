@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import subprocess
 import sys
@@ -20,6 +21,7 @@ import zipfile
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 try:
     from scripts.product_behavior_runtime_required import (
@@ -60,6 +62,307 @@ from scripts.phase9_terminal_credentials import (  # noqa: E402
 
 REAL_UI_DRIVER_MODULE = "scripts.phase9_product_behavior_real_ui"
 REAL_UI_DRIVER_PATH = ROOT / "scripts" / "phase9_product_behavior_real_ui.py"
+PERFORMANCE_DATASETS = ("production", "synthetic_2x")
+PERFORMANCE_NETWORKS = ("normal", "3mbps")
+PERFORMANCE_SAMPLE_INDICES = (1, 2, 3)
+
+
+def performance_run_matrix() -> list[dict[str, Any]]:
+    """Return the fixed PRODUCT 2x2x3 run order."""
+    rows: list[dict[str, Any]] = []
+    for dataset in PERFORMANCE_DATASETS:
+        for network in PERFORMANCE_NETWORKS:
+            for sample_index in PERFORMANCE_SAMPLE_INDICES:
+                rows.append(
+                    {
+                        "run_index": len(rows) + 1,
+                        "dataset": dataset,
+                        "network": network,
+                        "sample_index": sample_index,
+                        "include_scenarios": (
+                            dataset == "production" and network == "normal" and sample_index == 1
+                        ),
+                    }
+                )
+    return rows
+
+
+def _nearest_rank_p95(values: Sequence[float]) -> float:
+    ordered = sorted(float(value) for value in values)
+    return ordered[max(0, math.ceil(0.95 * len(ordered)) - 1)]
+
+
+def _aggregate_dimension_samples(samples: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    if len(samples) != len(PERFORMANCE_SAMPLE_INDICES):
+        raise EvidenceError("performance dimension must contain exactly three samples")
+    ordered = sorted(samples, key=lambda row: int(row.get("sample_index") or 0))
+    if [int(row.get("sample_index") or 0) for row in ordered] != list(PERFORMANCE_SAMPLE_INDICES):
+        raise EvidenceError("performance dimension sample indexes must be exactly 1, 2, 3")
+    representative = dict(sorted(ordered, key=lambda row: float(row["stable_ms"]))[1])
+    representative.pop("sample_index", None)
+    representative["sample_count"] = len(ordered)
+    representative["sample_indices"] = list(PERFORMANCE_SAMPLE_INDICES)
+    representative["samples"] = [dict(row) for row in ordered]
+    metric_fields = (
+        ("stable_ms", "stable_p95_ms", "stable_max_ms"),
+        (
+            "server_query_job_ms",
+            "server_query_job_p95_ms",
+            "server_query_job_max_ms",
+        ),
+        (
+            "second_client_visible_ms",
+            "second_client_visible_p95_ms",
+            "second_client_visible_max_ms",
+        ),
+    )
+    for sample_field, p95_field, max_field in metric_fields:
+        values = [float(row[sample_field]) for row in ordered]
+        representative[p95_field] = _nearest_rank_p95(values)
+        representative[max_field] = max(values)
+    representative["event_loop_p95_gap_ms"] = _nearest_rank_p95(
+        [float(row["event_loop_p95_gap_ms"]) for row in ordered]
+    )
+    representative["event_loop_max_gap_ms"] = max(
+        float(row["event_loop_max_gap_ms"]) for row in ordered
+    )
+    representative["incremental_projection_p95_ms"] = _nearest_rank_p95(
+        [float(row["incremental_projection_p95_ms"]) for row in ordered]
+    )
+    representative["incremental_projection_max_ms"] = max(
+        float(row["incremental_projection_max_ms"]) for row in ordered
+    )
+    return representative
+
+
+def merge_performance_runs(runs: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Merge five resource-path measurements while retaining all operation mappings."""
+    expected_matrix = performance_run_matrix()
+    if len(runs) != len(expected_matrix):
+        raise EvidenceError("performance collection must contain exactly 12 runs")
+    working_databases: set[str] = set()
+    template_databases: dict[str, str] = {}
+    base_operations: dict[str, dict[str, Any]] = {}
+    operation_mapping_sha256s: dict[str, str] = {}
+    source_samples: dict[str, dict[tuple[str, str], list[dict[str, Any]]]] = {}
+    expected_ids: set[str] | None = None
+    applicable_paths: set[str] | None = None
+    scenarios: list[dict[str, Any]] = []
+    for expected, raw_run in zip(expected_matrix, runs, strict=True):
+        run = raw_run.get("run")
+        if not isinstance(run, Mapping):
+            raise EvidenceError("performance run metadata is missing")
+        if any(run.get(key) != value for key, value in expected.items()):
+            raise EvidenceError("performance run matrix identity mismatch")
+        working_database = str(run.get("working_database") or "").strip()
+        if not working_database or working_database in working_databases:
+            raise EvidenceError("every performance run requires a unique working database")
+        working_databases.add(working_database)
+        dataset = str(expected["dataset"])
+        template_database = str(run.get("template_database") or "").strip()
+        if not template_database:
+            raise EvidenceError("performance run template database is missing")
+        prior_template = template_databases.setdefault(dataset, template_database)
+        if prior_template != template_database:
+            raise EvidenceError("dataset performance runs must share one template database")
+        raw_scenarios = raw_run.get("scenarios")
+        if not isinstance(raw_scenarios, list):
+            raise EvidenceError("performance run scenarios must be a list")
+        if expected["include_scenarios"]:
+            scenarios = [dict(row) for row in raw_scenarios if isinstance(row, Mapping)]
+            if len(scenarios) != len(raw_scenarios):
+                raise EvidenceError("performance run scenarios must be objects")
+        elif raw_scenarios:
+            raise EvidenceError("only the first production/normal run may execute scenarios")
+        operations = raw_run.get("entry_operations")
+        if not isinstance(operations, list):
+            raise EvidenceError("performance run entry_operations must be a list")
+        observed_ids: set[str] = set()
+        measured_paths: set[str] = set()
+        for raw_operation in operations:
+            if not isinstance(raw_operation, Mapping):
+                raise EvidenceError("performance run entry operation must be an object")
+            operation_id = str(raw_operation.get("operation_id") or "")
+            if not operation_id or operation_id in observed_ids:
+                raise EvidenceError("performance run operation IDs must be non-empty and unique")
+            observed_ids.add(operation_id)
+            resource_path = str(raw_operation.get("resource_path") or "")
+            source_id = raw_operation.get("measurement_source_operation_id")
+            source_id = str(source_id) if source_id is not None else None
+            basis = raw_operation.get("equivalence_basis")
+            basis_sha256 = str(raw_operation.get("equivalence_basis_sha256") or "")
+            if (
+                not resource_path
+                or not isinstance(basis, Mapping)
+                or _canonical_sha256(basis) != basis_sha256
+            ):
+                raise EvidenceError("performance operation resource mapping is invalid")
+            measurements = raw_operation.get("measurements")
+            if not isinstance(measurements, list):
+                raise EvidenceError("performance child measurements must be a list")
+            not_applicable = resource_path == "phase5_behavior_only/not_performance_applicable"
+            executed = raw_operation.get("executed") is True
+            mapping_sha256 = _canonical_sha256(
+                {
+                    "resource_path": resource_path,
+                    "measurement_source_operation_id": source_id,
+                    "equivalence_basis": basis,
+                    "equivalence_basis_sha256": basis_sha256,
+                    "applicability": "not_performance_applicable" if not_applicable else "measured",
+                    "executed": executed,
+                }
+            )
+            prior_mapping = operation_mapping_sha256s.setdefault(operation_id, mapping_sha256)
+            if prior_mapping != mapping_sha256:
+                raise EvidenceError("performance operation mapping drifted between child runs")
+            if not_applicable:
+                if source_id is not None or executed or measurements:
+                    raise EvidenceError("Phase5-only operation must not emit performance data")
+                base_operations.setdefault(operation_id, dict(raw_operation))
+                continue
+            if source_id is None or len(measurements) != 1:
+                raise EvidenceError("applicable operation must reference one child measurement")
+            measurement = measurements[0]
+            if not isinstance(measurement, Mapping) or any(
+                measurement.get(key) != raw_operation.get(key)
+                for key in (
+                    "resource_path",
+                    "measurement_source_operation_id",
+                    "equivalence_basis",
+                    "equivalence_basis_sha256",
+                    "executed",
+                )
+            ):
+                raise EvidenceError("performance child measurement mapping drifted")
+            if (
+                measurement.get("dataset") != expected["dataset"]
+                or measurement.get("network") != expected["network"]
+                or measurement.get("sample_index") != expected["sample_index"]
+            ):
+                raise EvidenceError("performance child measurement dimension mismatch")
+            if executed:
+                if operation_id != source_id or resource_path in measured_paths:
+                    raise EvidenceError("resource path must have one truthful source operation")
+                measured_paths.add(resource_path)
+                source_samples.setdefault(source_id, {}).setdefault(
+                    (dataset, str(expected["network"])), []
+                ).append(dict(measurement))
+            elif operation_id == source_id:
+                raise EvidenceError("measurement source operation was not executed")
+            base_operations.setdefault(operation_id, dict(raw_operation))
+        run_paths = {
+            str(row.get("resource_path") or "")
+            for row in operations
+            if row.get("measurement_source_operation_id") is not None
+        }
+        if measured_paths != run_paths:
+            raise EvidenceError("every applicable resource path requires one real measurement")
+        if expected_ids is None:
+            expected_ids, applicable_paths = observed_ids, run_paths
+        elif observed_ids != expected_ids or run_paths != applicable_paths:
+            raise EvidenceError("all performance runs must cover the same operation mappings")
+    if set(template_databases) != set(PERFORMANCE_DATASETS) or len(
+        set(template_databases.values())
+    ) != len(PERFORMANCE_DATASETS):
+        raise EvidenceError("performance collection requires two distinct template databases")
+    expected_dimensions = {
+        (dataset, network) for dataset in PERFORMANCE_DATASETS for network in PERFORMANCE_NETWORKS
+    }
+    aggregated_sources: dict[str, list[dict[str, Any]]] = {}
+    for source_id, dimensions in source_samples.items():
+        if set(dimensions) != expected_dimensions:
+            raise EvidenceError("resource source does not cover all four dimensions")
+        aggregated_sources[source_id] = [
+            _aggregate_dimension_samples(dimensions[(dataset, network)])
+            for dataset in PERFORMANCE_DATASETS
+            for network in PERFORMANCE_NETWORKS
+        ]
+    merged_operations: list[dict[str, Any]] = []
+    for operation_id in sorted(base_operations):
+        row = {key: value for key, value in base_operations[operation_id].items() if key != "measurements"}
+        source_id = row.get("measurement_source_operation_id")
+        if source_id is None:
+            measurements = []
+        elif operation_id == source_id:
+            measurements = aggregated_sources[str(source_id)]
+        else:
+            measurements = [
+                {
+                    "dataset": measurement["dataset"],
+                    "network": measurement["network"],
+                    "executed": False,
+                    "measurement_source_operation_id": source_id,
+                    "resource_path": row["resource_path"],
+                    "equivalence_basis": row["equivalence_basis"],
+                    "equivalence_basis_sha256": row["equivalence_basis_sha256"],
+                    "source_measurement_sha256": _canonical_sha256(measurement),
+                }
+                for measurement in aggregated_sources[str(source_id)]
+            ]
+        merged_operations.append({**row, "measurements": measurements})
+    return {
+        "run_count": len(runs),
+        "working_database_count": len(working_databases),
+        "mapped_operation_count": len(merged_operations),
+        "measured_resource_path_count": len(applicable_paths or ()),
+        "physical_measurement_count": sum(
+            len(samples)
+            for dimensions in source_samples.values()
+            for samples in dimensions.values()
+        ),
+        "template_databases": template_databases,
+        "entry_operations": merged_operations,
+        "scenarios": scenarios,
+    }
+
+
+def load_performance_run_plan(path: Path) -> list[dict[str, Any]]:
+    """Load the secret-free fixed run plan and require explicit fresh clones."""
+    payload = _json_object(path, label="performance run plan")
+    if payload.get("schema") != "costflow.product_operation_performance.run_plan.v1":
+        raise EvidenceError("performance run plan schema mismatch")
+    raw_runs = payload.get("runs")
+    expected = performance_run_matrix()
+    if not isinstance(raw_runs, list) or len(raw_runs) != len(expected):
+        raise EvidenceError("performance run plan must contain exactly 12 runs")
+    validated: list[dict[str, Any]] = []
+    working_databases: set[str] = set()
+    templates: dict[str, str] = {}
+    for expected_run, raw in zip(expected, raw_runs, strict=True):
+        if not isinstance(raw, Mapping) or any(
+            raw.get(key) != value for key, value in expected_run.items()
+        ):
+            raise EvidenceError("performance run plan matrix identity mismatch")
+        template = str(raw.get("template_database") or "").strip()
+        working = str(raw.get("working_database") or "").strip()
+        if not template or not working or working in working_databases:
+            raise EvidenceError("performance plan working databases must be unique")
+        working_databases.add(working)
+        prior = templates.setdefault(str(expected_run["dataset"]), template)
+        if prior != template:
+            raise EvidenceError("performance dataset template database mismatch")
+        origin = urlsplit(str(raw.get("origin_url") or ""))
+        proxy = urlsplit(str(raw.get("proxy_url") or ""))
+        ca_path = Path(str(raw.get("ca_path") or "")).resolve()
+        if origin.scheme != "https" or not origin.hostname or not origin.port:
+            raise EvidenceError("performance plan origin must be explicit HTTPS")
+        if proxy.scheme != "http" or not proxy.hostname or not proxy.port:
+            raise EvidenceError("performance plan proxy must be explicit HTTP CONNECT")
+        if not ca_path.is_file():
+            raise EvidenceError("performance plan CA file is missing")
+        clone = raw.get("fresh_clone")
+        if (
+            not isinstance(clone, Mapping)
+            or clone.get("ready") is not True
+            or clone.get("before_absent") is not True
+            or clone.get("template_database") != template
+            or clone.get("working_database") != working
+        ):
+            raise EvidenceError("performance run lacks an explicit fresh-clone receipt")
+        validated.append({**dict(raw), "ca_path": str(ca_path)})
+    if set(templates) != set(PERFORMANCE_DATASETS) or len(set(templates.values())) != 2:
+        raise EvidenceError("performance plan requires two distinct template databases")
+    return validated
 
 
 def collect_readiness_diagnostics(
@@ -72,6 +375,7 @@ def collect_readiness_diagnostics(
         expected_ids=expected_ids,
         validator=validator,
     )
+
 
 _FORMAL_RELEASE_FIELDS = (
     "release_version",
@@ -165,7 +469,12 @@ def _real_ui_driver_path() -> Path:
     return REAL_UI_DRIVER_PATH.resolve()
 
 
-def _fixed_real_ui_command(args: argparse.Namespace, raw_path: Path) -> list[str]:
+def _fixed_real_ui_command(
+    args: argparse.Namespace,
+    raw_path: Path,
+    *,
+    performance_run: Mapping[str, Any] | None = None,
+) -> list[str]:
     command = [
         sys.executable,
         "-m",
@@ -190,6 +499,31 @@ def _fixed_real_ui_command(args: argparse.Namespace, raw_path: Path) -> list[str
                 str(args.runtime_required_manifest.resolve()),
             ]
         )
+    if performance_run is not None:
+        command.extend(
+            [
+                "--performance-run-index",
+                str(performance_run["run_index"]),
+                "--performance-dataset",
+                str(performance_run["dataset"]),
+                "--performance-network",
+                str(performance_run["network"]),
+                "--performance-sample-index",
+                str(performance_run["sample_index"]),
+                "--performance-template-database",
+                str(performance_run["template_database"]),
+                "--performance-working-database",
+                str(performance_run["working_database"]),
+                "--performance-origin-url",
+                str(performance_run["origin_url"]),
+                "--performance-proxy-url",
+                str(performance_run["proxy_url"]),
+                "--performance-ca-path",
+                str(Path(str(performance_run["ca_path"])).resolve()),
+            ]
+        )
+        if performance_run.get("include_scenarios") is True:
+            command.append("--performance-include-scenarios")
     return command
 
 
@@ -337,9 +671,8 @@ def bind_formal_business_evidence(
                 f"formal BUSINESS producer input descriptor mismatched: {input_name}"
             )
         verified_inputs[input_name] = actual
-    if (
-        Path(identity["source_archive_path"]).resolve()
-        != Path(verified_inputs["source_archive"]["path"])
+    if Path(identity["source_archive_path"]).resolve() != Path(
+        verified_inputs["source_archive"]["path"]
     ):
         raise EvidenceError("formal BUSINESS source_archive_path mismatched")
     if producer_inputs.get("oracle_profile_hash") != identity["oracle_profile_hash"]:
@@ -445,6 +778,7 @@ def _validated_observations(
     required_operation_ids: set[str] | None = None,
     required_scenario_ids: set[str] | None = None,
     runtime_manifest_descriptor: Mapping[str, Any] | None = None,
+    performance_child_run: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     if payload.get("schema") != OBSERVATIONS_SCHEMA:
         raise EvidenceError(f"harness schema must equal {OBSERVATIONS_SCHEMA}")
@@ -459,12 +793,11 @@ def _validated_observations(
         "candidate_behavior": "candidate_behavior",
         "product_operation_performance": "product_operation_performance",
     }.get(phase)
-    if expected_evidence_phase is not None and payload.get(
-        "evidence_phase"
-    ) != expected_evidence_phase:
-        raise EvidenceError(
-            f"{expected_evidence_phase} runner received mismatched observations"
-        )
+    if (
+        expected_evidence_phase is not None
+        and payload.get("evidence_phase") != expected_evidence_phase
+    ):
+        raise EvidenceError(f"{expected_evidence_phase} runner received mismatched observations")
     isolation = payload.get("isolation")
     if not isinstance(isolation, dict) or any(
         isolation.get(field) is not expected
@@ -502,6 +835,11 @@ def _validated_observations(
         if not required_scenario_ids <= set(expected):
             raise EvidenceError("runtime manifest references unknown scenario IDs")
         expected = {key: expected[key] for key in sorted(required_scenario_ids)}
+    if (
+        performance_child_run is not None
+        and performance_child_run.get("include_scenarios") is not True
+    ):
+        expected = {}
     if set(scenarios) != set(expected):
         raise EvidenceError("harness scenarios do not exactly cover the contract")
     for scenario_id, required in expected.items():
@@ -534,6 +872,7 @@ def _validated_observations(
         kind=kind,
         phase=phase,
         expected_operation_ids=required_operation_ids,
+        performance_child_run=performance_child_run,
     )
     if runtime_manifest_descriptor is not None:
         observed_descriptor = payload.get("runtime_required_manifest")
@@ -562,6 +901,7 @@ def validate_entry_operations(
     kind: str,
     phase: str = "terminal",
     expected_operation_ids: set[str] | None = None,
+    performance_child_run: Mapping[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     if not isinstance(raw_operations, list):
         raise EvidenceError("entry_operations must be a list")
@@ -606,22 +946,77 @@ def validate_entry_operations(
         expected_row = expected[operation_id]
         if row.get("scenario_id") != expected_row.get("scenario_id"):
             raise EvidenceError(f"entry operation {operation_id} scenario binding mismatch")
-        if row.get("status") != "GREEN":
-            raise EvidenceError(f"entry operation {operation_id} is not GREEN")
-        if not str(row.get("ui_entrypoint") or "").strip() or not isinstance(
-            row.get("state"), dict
-        ):
-            raise EvidenceError(f"entry operation {operation_id} lacks UI entrypoint/state")
-        if not str(row.get("semantic_control_id") or "").strip():
-            raise EvidenceError(f"entry operation {operation_id} lacks semantic_control_id")
         measurements = row.get("measurements")
         if kind == "old" or phase == "candidate_behavior":
+            if row.get("status") != "GREEN":
+                raise EvidenceError(f"entry operation {operation_id} is not GREEN")
+            if not str(row.get("ui_entrypoint") or "").strip() or not isinstance(
+                row.get("state"), dict
+            ):
+                raise EvidenceError(f"entry operation {operation_id} lacks UI entrypoint/state")
+            if not str(row.get("semantic_control_id") or "").strip():
+                raise EvidenceError(f"entry operation {operation_id} lacks semantic_control_id")
             if measurements not in (None, []):
                 raise EvidenceError("behavior/reference runner must not report performance metrics")
             validated.append(row)
             continue
+        resource_path = str(row.get("resource_path") or "")
+        source_id = row.get("measurement_source_operation_id")
+        source_id = str(source_id) if source_id is not None else None
+        basis = row.get("equivalence_basis")
+        basis_sha256 = str(row.get("equivalence_basis_sha256") or "")
+        if (
+            not resource_path
+            or not isinstance(basis, Mapping)
+            or _canonical_sha256(basis) != basis_sha256
+        ):
+            raise EvidenceError(f"entry operation {operation_id} mapping is not hash-bound")
         if not isinstance(measurements, list):
             raise EvidenceError(f"entry operation {operation_id} lacks measurements")
+        not_applicable = resource_path == "phase5_behavior_only/not_performance_applicable"
+        if not_applicable:
+            if source_id is not None or row.get("executed") is not False or measurements:
+                raise EvidenceError(f"entry operation {operation_id} invalid Phase5-only mapping")
+            validated.append(row)
+            continue
+        source = observed.get(source_id or "")
+        if (
+            source is None
+            or source.get("resource_path") != resource_path
+            or source.get("equivalence_basis_sha256") != basis_sha256
+        ):
+            raise EvidenceError(f"entry operation {operation_id} measurement source drifted")
+        executed = operation_id == source_id
+        if row.get("executed") is not executed or row.get("status") != (
+            "GREEN" if executed else "MAPPED"
+        ):
+            raise EvidenceError(f"entry operation {operation_id} executed/status is untruthful")
+        if executed and (
+            not str(row.get("ui_entrypoint") or "").strip()
+            or not isinstance(row.get("state"), dict)
+            or not str(row.get("semantic_control_id") or "").strip()
+        ):
+            raise EvidenceError(f"entry operation {operation_id} lacks measured UI evidence")
+        if performance_child_run is not None:
+            if len(measurements) != 1 or not isinstance(measurements[0], dict):
+                raise EvidenceError(
+                    f"entry operation {operation_id} must emit one child measurement"
+                )
+            measurement = measurements[0]
+            if (
+                measurement.get("dataset") != performance_child_run.get("dataset")
+                or measurement.get("network") != performance_child_run.get("network")
+                or measurement.get("sample_index") != performance_child_run.get("sample_index")
+            ):
+                raise EvidenceError(f"entry operation {operation_id} child dimension mismatch")
+            if measurement.get("executed") is not executed:
+                raise EvidenceError(f"entry operation {operation_id} child mapping drifted")
+            if executed:
+                _validate_measurement(operation_id, measurement, performance)
+            validated.append(row)
+            continue
+        if len(measurements) != len(dimensions):
+            raise EvidenceError(f"entry operation {operation_id} lacks four mapped dimensions")
         measured_dimensions: set[tuple[str, str]] = set()
         max_stable = 0.0
         for measurement in measurements:
@@ -633,27 +1028,68 @@ def validate_entry_operations(
                     f"entry operation {operation_id} repeats a performance dimension"
                 )
             measured_dimensions.add(dimension)
-            _validate_measurement(operation_id, measurement, performance)
-            max_stable = max(max_stable, float(measurement["stable_max_ms"]))
+            if any(
+                measurement.get(key) != row.get(key)
+                for key in (
+                    "resource_path",
+                    "measurement_source_operation_id",
+                    "equivalence_basis",
+                    "equivalence_basis_sha256",
+                    "executed",
+                )
+            ):
+                raise EvidenceError(f"entry operation {operation_id} measurement mapping drifted")
+            if executed:
+                _validate_measurement(operation_id, measurement, performance)
+                max_stable = max(max_stable, float(measurement["stable_max_ms"]))
+            else:
+                source_measurement = next(
+                    (
+                        item
+                        for item in source.get("measurements", [])
+                        if (item.get("dataset"), item.get("network")) == dimension
+                    ),
+                    None,
+                )
+                if (
+                    not isinstance(source_measurement, Mapping)
+                    or measurement.get("source_measurement_sha256")
+                    != _canonical_sha256(source_measurement)
+                ):
+                    raise EvidenceError(
+                        f"entry operation {operation_id} source measurement hash drifted"
+                    )
         if measured_dimensions != dimensions:
             raise EvidenceError(
                 f"entry operation {operation_id} lacks production/2x normal/3Mbps dimensions"
             )
         validated.append(row)
-        slowest.append({"operation_id": operation_id, "stable_ms": max_stable})
+        if executed:
+            slowest.append({"operation_id": operation_id, "stable_ms": max_stable})
     top_n = int(performance.get("top_n") or 20) if isinstance(performance, Mapping) else 0
     slowest.sort(key=lambda item: (-float(item["stable_ms"]), str(item["operation_id"])))
     summary = {
         "expected_count": len(expected),
         "observed_count": len(observed),
-        "green_count": len(observed),
+        "green_count": sum(row.get("status") == "GREEN" for row in observed.values()),
         "red_count": 0,
     }
     if phase == "candidate_behavior":
-        summary["coverage_percent"] = (
-            100 if len(observed) == len(expected) else 0
-        )
+        summary["coverage_percent"] = 100 if len(observed) == len(expected) else 0
         return validated, summary
+    summary.update(
+        {
+            "measured_source_count": sum(
+                row.get("executed") is True for row in observed.values()
+            ),
+            "mapped_count": sum(row.get("status") == "MAPPED" for row in observed.values()),
+            "not_performance_applicable_count": sum(
+                row.get("status") == "NOT_PERFORMANCE_APPLICABLE"
+                for row in observed.values()
+            ),
+            "missing_ids": sorted(set(expected) - set(observed)),
+        }
+    )
     return validated, {
         **summary,
         "slowest_top_n": slowest[:top_n],
@@ -992,103 +1428,190 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
         "sha256": driver_descriptor["sha256"],
     }
 
+    performance_plan = (
+        load_performance_run_plan(args.performance_run_plan)
+        if phase == "product_operation_performance" and args.performance_run_plan is not None
+        else None
+    )
+    if phase == "product_operation_performance" and performance_plan is None:
+        raise EvidenceError("performance collection requires --performance-run-plan")
+    if phase != "product_operation_performance" and args.performance_run_plan is not None:
+        raise EvidenceError("performance run plan is valid only for performance collection")
+
     args.output.parent.mkdir(parents=True, exist_ok=True)
+    commands: list[list[str]] = []
+    validated_children: list[dict[str, Any]] = []
     with tempfile.TemporaryDirectory(prefix="costflow-product-behavior-") as temp_dir:
-        raw_path = Path(temp_dir) / "observations.json"
-        command = _fixed_real_ui_command(args, raw_path)
-        env = os.environ.copy()
-        env.update(
-            {
-                "COSTFLOW_PRODUCT_BEHAVIOR_FIXTURE": str(args.fixture.resolve()),
-                "COSTFLOW_PRODUCT_BEHAVIOR_FIXTURE_SHA256": str(fixture["sha256"]),
-                "COSTFLOW_PRODUCT_BEHAVIOR_EVIDENCE_PHASE": phase,
-                "COSTFLOW_PRODUCT_BEHAVIOR_RAW_OUTPUT": str(raw_path),
-                **(
-                    {
-                        "COSTFLOW_PRODUCT_BEHAVIOR_RUNTIME_REQUIRED_MANIFEST": str(
-                            args.runtime_required_manifest.resolve()
-                        )
-                    }
-                    if args.runtime_required_manifest is not None
-                    else {}
-                ),
-            }
+        child_runs: Sequence[Mapping[str, Any] | None] = (
+            performance_plan if performance_plan is not None else (None,)
         )
-        completed = subprocess.run(
-            command,
-            cwd=ROOT,
-            env=env,
-            check=False,
-            capture_output=True,
-            timeout=args.timeout_seconds,
-        )
-        child_output: Any = None
-        if raw_path.is_file():
-            try:
-                child_output = json.loads(raw_path.read_text(encoding="utf-8"))
-            except (OSError, UnicodeError, json.JSONDecodeError):
-                child_output = {"status": "unreadable"}
-        child_outcome = safe_subprocess_evidence(
-            "product_real_ui",
-            stage="real_ui_driver",
-            returncode=completed.returncode,
-            stdout=completed.stdout,
-            stderr=completed.stderr,
-        )
-        if completed.returncode != 0 or not raw_path.is_file():
-            failure = {
-                "schema": {
-                    "candidate_behavior": CANDIDATE_BEHAVIOR_RUNNER_SCHEMA,
-                    "product_operation_performance": OPERATION_PERFORMANCE_RUNNER_SCHEMA,
-                }.get(phase, RUNNER_SCHEMA),
-                "runner_kind": args.kind,
-                "runner_phase": phase,
-                "ready": False,
-                "execution_failure": {
-                    **child_outcome,
-                    "child_output": safe_evidence_value(child_output),
-                },
-            }
-            with args.output.open("x", encoding="utf-8") as handle:
-                json.dump(failure, handle, ensure_ascii=False, indent=2, sort_keys=True)
-                handle.write("\n")
-            raise EvidenceError("real-UI harness failed or produced no observation file")
-        try:
-            observations = _validated_observations(
-                _json_object(raw_path, label="harness observations"),
-                kind=args.kind,
-                fixture_sha256=str(fixture["sha256"]),
-                contract=contract,
-                entry_inventory=entry_inventory,
-                phase=phase,
-                expected_runtime_binding=source,
-                expected_driver=expected_driver,
-                required_operation_ids=required_operation_ids,
-                required_scenario_ids=required_scenario_ids,
-                runtime_manifest_descriptor=runtime_manifest_descriptor,
+        for child_index, performance_run in enumerate(child_runs, start=1):
+            raw_path = Path(temp_dir) / f"observations-{child_index:02d}.json"
+            command = (
+                _fixed_real_ui_command(args, raw_path)
+                if performance_run is None
+                else _fixed_real_ui_command(
+                    args,
+                    raw_path,
+                    performance_run=performance_run,
+                )
             )
-        except EvidenceError as exc:
-            failure = {
-                "schema": {
-                    "candidate_behavior": CANDIDATE_BEHAVIOR_RUNNER_SCHEMA,
-                    "product_operation_performance": OPERATION_PERFORMANCE_RUNNER_SCHEMA,
-                }.get(phase, RUNNER_SCHEMA),
-                "runner_kind": args.kind,
-                "runner_phase": phase,
-                "ready": False,
-                "execution_failure": {
-                    **child_outcome,
-                    "child_output": safe_evidence_value(child_output),
-                    "exception": safe_exception_evidence(
-                        "product_real_ui_validation",
-                        exc,
+            commands.append(command)
+            env = os.environ.copy()
+            env.update(
+                {
+                    "COSTFLOW_PRODUCT_BEHAVIOR_FIXTURE": str(args.fixture.resolve()),
+                    "COSTFLOW_PRODUCT_BEHAVIOR_FIXTURE_SHA256": str(fixture["sha256"]),
+                    "COSTFLOW_PRODUCT_BEHAVIOR_EVIDENCE_PHASE": phase,
+                    "COSTFLOW_PRODUCT_BEHAVIOR_RAW_OUTPUT": str(raw_path),
+                    **(
+                        {
+                            "COSTFLOW_PRODUCT_BEHAVIOR_RUNTIME_REQUIRED_MANIFEST": str(
+                                args.runtime_required_manifest.resolve()
+                            )
+                        }
+                        if args.runtime_required_manifest is not None
+                        else {}
                     ),
-                },
-            }
-            with args.output.open("x", encoding="utf-8") as handle:
-                json.dump(failure, handle, ensure_ascii=False, indent=2, sort_keys=True)
-                handle.write("\n")
-            raise
+                    **(
+                        {
+                            "COSTFLOW_PRODUCT_BEHAVIOR_PERFORMANCE_DATASET": str(
+                                performance_run["dataset"]
+                            ),
+                            "COSTFLOW_PRODUCT_BEHAVIOR_PERFORMANCE_NETWORK": str(
+                                performance_run["network"]
+                            ),
+                            "COSTFLOW_PRODUCT_BEHAVIOR_PERFORMANCE_SAMPLE_INDEX": str(
+                                performance_run["sample_index"]
+                            ),
+                            "COSTFLOW_PRODUCT_BEHAVIOR_PERFORMANCE_INCLUDE_SCENARIOS": (
+                                "true"
+                                if performance_run.get("include_scenarios") is True
+                                else "false"
+                            ),
+                        }
+                        if performance_run is not None
+                        else {}
+                    ),
+                }
+            )
+            completed = subprocess.run(
+                command,
+                cwd=ROOT,
+                env=env,
+                check=False,
+                capture_output=True,
+                timeout=args.timeout_seconds,
+            )
+            child_output: Any = None
+            if raw_path.is_file():
+                try:
+                    child_output = json.loads(raw_path.read_text(encoding="utf-8"))
+                except (OSError, UnicodeError, json.JSONDecodeError):
+                    child_output = {"status": "unreadable"}
+            child_outcome = safe_subprocess_evidence(
+                "product_real_ui",
+                stage="real_ui_driver",
+                returncode=completed.returncode,
+                stdout=completed.stdout,
+                stderr=completed.stderr,
+            )
+            if completed.returncode != 0 or not raw_path.is_file():
+                failure = {
+                    "schema": {
+                        "candidate_behavior": CANDIDATE_BEHAVIOR_RUNNER_SCHEMA,
+                        "product_operation_performance": OPERATION_PERFORMANCE_RUNNER_SCHEMA,
+                    }.get(phase, RUNNER_SCHEMA),
+                    "runner_kind": args.kind,
+                    "runner_phase": phase,
+                    "ready": False,
+                    "execution_failure": {
+                        **child_outcome,
+                        "child_output": safe_evidence_value(child_output),
+                        "run_index": child_index,
+                    },
+                }
+                with args.output.open("x", encoding="utf-8") as handle:
+                    json.dump(failure, handle, ensure_ascii=False, indent=2, sort_keys=True)
+                    handle.write("\n")
+                raise EvidenceError("real-UI harness failed or produced no observation file")
+            try:
+                child_observations = _validated_observations(
+                    _json_object(raw_path, label="harness observations"),
+                    kind=args.kind,
+                    fixture_sha256=str(fixture["sha256"]),
+                    contract=contract,
+                    entry_inventory=entry_inventory,
+                    phase=phase,
+                    expected_runtime_binding=source,
+                    expected_driver=expected_driver,
+                    required_operation_ids=required_operation_ids,
+                    required_scenario_ids=required_scenario_ids,
+                    runtime_manifest_descriptor=runtime_manifest_descriptor,
+                    performance_child_run=performance_run,
+                )
+            except EvidenceError as exc:
+                failure = {
+                    "schema": {
+                        "candidate_behavior": CANDIDATE_BEHAVIOR_RUNNER_SCHEMA,
+                        "product_operation_performance": OPERATION_PERFORMANCE_RUNNER_SCHEMA,
+                    }.get(phase, RUNNER_SCHEMA),
+                    "runner_kind": args.kind,
+                    "runner_phase": phase,
+                    "ready": False,
+                    "execution_failure": {
+                        **child_outcome,
+                        "child_output": safe_evidence_value(child_output),
+                        "run_index": child_index,
+                        "exception": safe_exception_evidence(
+                            "product_real_ui_validation",
+                            exc,
+                        ),
+                    },
+                }
+                with args.output.open("x", encoding="utf-8") as handle:
+                    json.dump(failure, handle, ensure_ascii=False, indent=2, sort_keys=True)
+                    handle.write("\n")
+                raise
+            validated_children.append(child_observations)
+
+    if performance_plan is not None:
+        merged = merge_performance_runs(
+            [
+                {
+                    "run": performance_run,
+                    "entry_operations": observations["entry_operations"],
+                    "scenarios": observations["scenarios"],
+                }
+                for performance_run, observations in zip(
+                    performance_plan,
+                    validated_children,
+                    strict=True,
+                )
+            ]
+        )
+        entry_operations, entry_summary = validate_entry_operations(
+            merged["entry_operations"],
+            entry_inventory=entry_inventory,
+            contract=contract,
+            kind=args.kind,
+            phase=phase,
+            expected_operation_ids=required_operation_ids,
+        )
+        observations = {
+            **validated_children[0],
+            "entry_operations": entry_operations,
+            "entry_operation_summary": entry_summary,
+            "scenarios": merged["scenarios"],
+            "performance_run_summary": {
+                key: value
+                for key, value in merged.items()
+                if key not in {"entry_operations", "scenarios"}
+            },
+        }
+    else:
+        observations = validated_children[0]
+    command = commands if len(commands) > 1 else commands[0]
 
     command_sha256 = hashlib.sha256(
         json.dumps(command, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -1159,6 +1682,7 @@ def build_parser() -> argparse.ArgumentParser:
     collect_parser.add_argument("--fixture", type=Path, required=True)
     collect_parser.add_argument("--entry-inventory", type=Path, required=True)
     collect_parser.add_argument("--runtime-required-manifest", type=Path)
+    collect_parser.add_argument("--performance-run-plan", type=Path)
     collect_parser.add_argument("--business-scenario", type=Path)
     collect_parser.add_argument("--business-gate", type=Path)
     collect_parser.add_argument("--runtime-asset", type=Path, required=True)

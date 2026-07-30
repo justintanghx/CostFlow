@@ -8,6 +8,7 @@
 """
 
 import unittest
+from types import SimpleNamespace
 
 from PyQt6.QtWidgets import QApplication
 
@@ -130,6 +131,120 @@ def test_ledger_add_contract_global_no_prefill(loaded_window):
     new = [c for c in dao.list_contracts("local") if str(c["id"]) not in before]
     assert len(new) == 1
     assert str(new[0]["project_id"] or "") == ""  # 全局新增不预挂项目
+
+
+def test_cloud_ledger_add_contract_requires_exact_single_project_scope(
+    loaded_window, monkeypatch
+):
+    from PyQt6.QtWidgets import QMessageBox
+
+    window = loaded_window
+    monkeypatch.setattr(window, "_v2_cloud_authority_active", lambda: True)
+    submissions = []
+    monkeypatch.setattr(
+        window,
+        "_v2_submit_authoritative_action",
+        lambda **kwargs: submissions.append(kwargs),
+    )
+    warnings = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "warning",
+        staticmethod(lambda _parent, title, message: warnings.append((title, message))),
+    )
+
+    invalid_scopes = [
+        None,
+        SimpleNamespace(scope_type="project_id", keys=lambda: ("P-A", "P-B")),
+    ]
+    for scope in invalid_scopes:
+        window._nav_scope = scope
+        window._v2_ledger_add_contract()
+
+    assert submissions == []
+    assert warnings == [
+        (
+            "新增合同",
+            "云端新增合同只能在单个项目范围内进行。请先进入一个项目的合同台账。",
+        ),
+        (
+            "新增合同",
+            "云端新增合同只能在单个项目范围内进行。请先进入一个项目的合同台账。",
+        ),
+    ]
+
+
+def test_cloud_ledger_add_contract_cancel_or_blank_name_does_not_submit(
+    loaded_window, monkeypatch
+):
+    from PyQt6.QtWidgets import QInputDialog, QMessageBox
+
+    window = loaded_window
+    window._nav_scope = SimpleNamespace(
+        scope_type="project_id", keys=lambda: ("P-A",)
+    )
+    monkeypatch.setattr(window, "_v2_cloud_authority_active", lambda: True)
+    answers = iter([("ignored", False), ("   ", True)])
+    monkeypatch.setattr(
+        QInputDialog,
+        "getText",
+        staticmethod(lambda *_args, **_kwargs: next(answers)),
+    )
+    submissions = []
+    monkeypatch.setattr(
+        window,
+        "_v2_submit_authoritative_action",
+        lambda **kwargs: submissions.append(kwargs),
+    )
+    warnings = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "warning",
+        staticmethod(lambda _parent, title, message: warnings.append((title, message))),
+    )
+
+    window._v2_ledger_add_contract()
+    window._v2_ledger_add_contract()
+
+    assert submissions == []
+    assert warnings == [("新增合同", "合同名称不能为空。")]
+
+
+def test_cloud_ledger_add_contract_submits_scoped_project_and_trimmed_name(
+    loaded_window, monkeypatch
+):
+    from PyQt6.QtWidgets import QInputDialog
+
+    window = loaded_window
+    window._nav_scope = SimpleNamespace(
+        scope_type="project_id", keys=lambda: ("P-A",)
+    )
+    monkeypatch.setattr(window, "_v2_cloud_authority_active", lambda: True)
+    monkeypatch.setattr(window, "_v2_cloud_runtime_instance", lambda: object())
+    monkeypatch.setattr(
+        QInputDialog,
+        "getText",
+        staticmethod(lambda *_args, **_kwargs: ("  Alpha Contract  ", True)),
+    )
+    window._v2_cloud_snapshot = SimpleNamespace()
+    window._v2_cloud_mutation_factory = SimpleNamespace
+    dispatched = []
+    monkeypatch.setattr(
+        window,
+        "_v2_dispatch_authoritative_mutation",
+        lambda command: dispatched.append(command),
+    )
+
+    window._v2_ledger_add_contract()
+
+    assert len(dispatched) == 1
+    command = dispatched[0]
+    assert command.operation == "upsert"
+    assert command.entity_type == "contract_ledger"
+    assert command.expected_revision == "0"
+    assert command.entity_id == command.payload["id"]
+    assert command.payload["project_id"] == "P-A"
+    assert command.payload["contract_name"] == "Alpha Contract"
 
 
 def test_contract_options_for_project_scoped_and_rich(loaded_window):

@@ -3,11 +3,31 @@ from __future__ import annotations
 import hashlib
 import json
 import sys
+from argparse import Namespace
+from copy import deepcopy
 from pathlib import Path
 
 import pytest
 
 from scripts import phase9_product_behavior_runner as runner
+
+EQUIVALENCE_BASIS = {
+    "schema": "costflow.performance_resource_equivalence.v1",
+    "resource_path": "view.authoritative_projection_load",
+    "representative_id": "view:flow:enter",
+    "member_operation_ids": ["view:flow:enter", "view:flow:refresh"],
+    "shared_handler": "_execute_non_mutation_view_performance_operation",
+    "applicability": "measured",
+    "evidence": "test resource equivalence",
+}
+OPERATION_MAPPING = {
+    "resource_path": "view.authoritative_projection_load",
+    "measurement_source_operation_id": "view:flow:enter",
+    "equivalence_basis": EQUIVALENCE_BASIS,
+    "equivalence_basis_sha256": hashlib.sha256(
+        json.dumps(EQUIVALENCE_BASIS, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest(),
+}
 
 
 def _contract(path: Path) -> Path:
@@ -129,6 +149,211 @@ def _measurements() -> list[dict[str, object]]:
     return rows
 
 
+def _performance_run_plan(path: Path) -> Path:
+    ca_path = path.parent / "ca.pem"
+    ca_path.write_text("test-ca", encoding="utf-8")
+    runs = []
+    for spec in runner.performance_run_matrix():
+        runs.append(
+            {
+                **spec,
+                "template_database": f"template-{spec['dataset']}",
+                "working_database": f"working-{spec['run_index']}",
+                "origin_url": "https://localhost:63487",
+                "proxy_url": (
+                    "http://127.0.0.1:63488"
+                    if spec["network"] == "normal"
+                    else "http://127.0.0.1:63489"
+                ),
+                "ca_path": str(ca_path),
+                "fresh_clone": {
+                    "ready": True,
+                    "before_absent": True,
+                    "template_database": f"template-{spec['dataset']}",
+                    "working_database": f"working-{spec['run_index']}",
+                },
+            }
+        )
+    path.write_text(
+        json.dumps(
+            {
+                "schema": "costflow.product_operation_performance.run_plan.v1",
+                "runs": runs,
+            }
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_performance_run_matrix_is_fixed_to_twelve_fresh_runs() -> None:
+    matrix = runner.performance_run_matrix()
+
+    assert len(matrix) == 12
+    assert {(row["dataset"], row["network"], row["sample_index"]) for row in matrix} == {
+        (dataset, network, sample_index)
+        for dataset in ("production", "synthetic_2x")
+        for network in ("normal", "3mbps")
+        for sample_index in (1, 2, 3)
+    }
+    assert [row["include_scenarios"] for row in matrix].count(True) == 1
+    assert next(row for row in matrix if row["include_scenarios"]) == {
+        "run_index": 1,
+        "dataset": "production",
+        "network": "normal",
+        "sample_index": 1,
+        "include_scenarios": True,
+    }
+
+
+def test_merge_performance_runs_requires_unique_working_databases_and_merges_samples() -> None:
+    runs = []
+    for spec in runner.performance_run_matrix():
+        measurement = deepcopy(
+            next(
+                row
+                for row in _measurements()
+                if row["dataset"] == spec["dataset"] and row["network"] == spec["network"]
+            )
+        )
+        measurement["sample_index"] = spec["sample_index"]
+        measurement["stable_ms"] = 100 + spec["sample_index"]
+        measurement["stable_p95_ms"] = measurement["stable_ms"]
+        measurement["stable_max_ms"] = measurement["stable_ms"]
+        measurement.update(OPERATION_MAPPING, executed=True)
+        reference = {
+            "dataset": spec["dataset"],
+            "network": spec["network"],
+            "sample_index": spec["sample_index"],
+            **OPERATION_MAPPING,
+            "executed": False,
+        }
+        runs.append(
+            {
+                "run": {
+                    **spec,
+                    "template_database": f"template-{spec['dataset']}",
+                    "working_database": f"working-{spec['run_index']}",
+                },
+                "entry_operations": [
+                    {
+                        "operation_id": "view:flow:enter",
+                        "scenario_id": "view.flow.structure",
+                        "status": "GREEN",
+                        "ui_entrypoint": "main_window.view.flow",
+                        "semantic_control_id": "view:flow:enter",
+                        "state": {"visible_record_ids": ["row-1"]},
+                        **OPERATION_MAPPING,
+                        "executed": True,
+                        "measurements": [measurement],
+                    },
+                    {
+                        "operation_id": "view:flow:refresh",
+                        "scenario_id": "view.flow.structure",
+                        "status": "MAPPED",
+                        "state": {"mapping_only": True},
+                        **OPERATION_MAPPING,
+                        "executed": False,
+                        "measurements": [reference],
+                    },
+                ],
+                "scenarios": (
+                    [{"id": "view.flow.structure", "status": "PASS"}]
+                    if spec["include_scenarios"]
+                    else []
+                ),
+            }
+        )
+
+    merged = runner.merge_performance_runs(runs)
+
+    assert merged["run_count"] == 12
+    assert merged["working_database_count"] == 12
+    assert merged["mapped_operation_count"] == 2
+    assert merged["measured_resource_path_count"] == 1
+    assert merged["physical_measurement_count"] == 12
+    assert merged["template_databases"] == {
+        "production": "template-production",
+        "synthetic_2x": "template-synthetic_2x",
+    }
+    assert merged["scenarios"] == [{"id": "view.flow.structure", "status": "PASS"}]
+    source, mapped = merged["entry_operations"]
+    measurements = source["measurements"]
+    assert len(measurements) == 4
+    assert all(row["sample_count"] == 3 for row in measurements)
+    assert all(row["stable_p95_ms"] == 103 for row in measurements)
+    assert all(row["stable_max_ms"] == 103 for row in measurements)
+    assert all(
+        row["source_measurement_sha256"]
+        == runner._canonical_sha256(source_measurement)
+        for row, source_measurement in zip(mapped["measurements"], measurements, strict=True)
+    )
+
+    runs[-1]["run"]["working_database"] = runs[0]["run"]["working_database"]
+    with pytest.raises(runner.EvidenceError, match="working database"):
+        runner.merge_performance_runs(runs)
+    runs[-1]["run"]["working_database"] = "working-12"
+    runs[-1]["entry_operations"][1]["equivalence_basis_sha256"] = "0" * 64
+    with pytest.raises(runner.EvidenceError, match="mapping"):
+        runner.merge_performance_runs(runs)
+
+
+def test_performance_cli_builds_twelve_single_dimension_real_ui_commands(
+    tmp_path: Path,
+) -> None:
+    ca_path = tmp_path / "ca.pem"
+    ca_path.write_text("test-ca", encoding="utf-8")
+    args = Namespace(
+        contract=tmp_path / "contract.json",
+        entry_inventory=tmp_path / "inventory.json",
+        fixture=tmp_path / "fixture.json",
+        runtime_required_manifest=None,
+    )
+    commands = []
+    for spec in runner.performance_run_matrix():
+        invocation = {
+            **spec,
+            "template_database": f"template-{spec['dataset']}",
+            "working_database": f"working-{spec['run_index']}",
+            "origin_url": "https://localhost:63487",
+            "proxy_url": (
+                "http://127.0.0.1:63488"
+                if spec["network"] == "normal"
+                else "http://127.0.0.1:63489"
+            ),
+            "ca_path": str(ca_path),
+        }
+        commands.append(
+            runner._fixed_real_ui_command(
+                args,
+                tmp_path / f"raw-{spec['run_index']}.json",
+                performance_run=invocation,
+            )
+        )
+
+    assert len(commands) == 12
+    assert all("--performance-dataset" in command for command in commands)
+    assert all("--performance-network" in command for command in commands)
+    assert all("--performance-sample-index" in command for command in commands)
+    assert sum("--performance-include-scenarios" in command for command in commands) == 1
+    assert {
+        command[command.index("--performance-working-database") + 1] for command in commands
+    } == {f"working-{index}" for index in range(1, 13)}
+
+
+def test_performance_run_plan_requires_explicit_fresh_clone_receipts(
+    tmp_path: Path,
+) -> None:
+    plan_path = _performance_run_plan(tmp_path / "performance-plan.json")
+    assert len(runner.load_performance_run_plan(plan_path)) == 12
+
+    payload = json.loads(plan_path.read_text(encoding="utf-8"))
+    payload["runs"][5]["fresh_clone"]["before_absent"] = False
+    plan_path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(runner.EvidenceError, match="fresh-clone"):
+        runner.load_performance_run_plan(plan_path)
+
+
 def _fixture(path: Path) -> Path:
     path.write_text(
         json.dumps(
@@ -233,7 +458,11 @@ def _harness(
     measurements = _measurements()
     if omit_dimension:
         measurements.pop()
-    performance_field = f", 'measurements': {measurements!r}" if include_performance else ""
+    performance_field = (
+        f", **{OPERATION_MAPPING!r}, 'executed': True, 'measurements': measurements"
+        if include_performance
+        else ""
+    )
     driver_sha = (
         "'0' * 64" if corrupt_driver_sha else "hashlib.sha256(driver_path.read_bytes()).hexdigest()"
     )
@@ -243,6 +472,28 @@ from pathlib import Path
 fixture = Path(os.environ['COSTFLOW_PRODUCT_BEHAVIOR_FIXTURE'])
 output = Path(os.environ['COSTFLOW_PRODUCT_BEHAVIOR_RAW_OUTPUT'])
 driver_path = Path(__file__).resolve()
+measurements = {measurements!r}
+mapping = {OPERATION_MAPPING!r}
+performance_dataset = os.environ.get('COSTFLOW_PRODUCT_BEHAVIOR_PERFORMANCE_DATASET')
+performance_network = os.environ.get('COSTFLOW_PRODUCT_BEHAVIOR_PERFORMANCE_NETWORK')
+performance_sample = os.environ.get('COSTFLOW_PRODUCT_BEHAVIOR_PERFORMANCE_SAMPLE_INDEX')
+if performance_dataset:
+  measurements = [
+    dict(row, sample_index=int(performance_sample), **mapping, executed=True)
+    for row in measurements
+    if row['dataset'] == performance_dataset and row['network'] == performance_network
+  ]
+scenarios = [{{
+  'id': 'view.flow.structure', 'status': 'PASS',
+  'execution': {{'driver': 'real_ui', 'entrypoint': 'main_window',
+                'actions': ['open-view'], 'observed_control_ids': ['grid']}},
+  'state': {state!r}
+}}]
+if (
+  performance_dataset
+  and os.environ.get('COSTFLOW_PRODUCT_BEHAVIOR_PERFORMANCE_INCLUDE_SCENARIOS') != 'true'
+):
+  scenarios = []
 payload = {{
   'schema': 'costflow.product_behavior_observations.v1',
   'evidence_phase': os.environ['COSTFLOW_PRODUCT_BEHAVIOR_EVIDENCE_PHASE'],
@@ -262,12 +513,7 @@ payload = {{
     'semantic_control_id': 'view:flow:enter',
     'state': {{'visible_record_ids': ['row-1']}}{performance_field}
   }}],
-  'scenarios': [{{
-    'id': 'view.flow.structure', 'status': 'PASS',
-    'execution': {{'driver': 'real_ui', 'entrypoint': 'main_window',
-                  'actions': ['open-view'], 'observed_control_ids': ['grid']}},
-    'state': {state!r}
-  }}]
+  'scenarios': scenarios
 }}
 output.write_text(json.dumps(payload), encoding='utf-8')
 """
@@ -276,7 +522,7 @@ output.write_text(json.dumps(payload), encoding='utf-8')
     monkeypatch.setattr(
         runner,
         "_fixed_real_ui_command",
-        lambda _args, _raw_path: [sys.executable, str(path.resolve())],
+        lambda _args, _raw_path, **_kwargs: [sys.executable, str(path.resolve())],
     )
     return path
 
@@ -640,6 +886,8 @@ def test_collector_emits_release_bound_source_operation_performance(
             str(gate),
             "--runtime-asset",
             str(asset),
+            "--performance-run-plan",
+            str(_performance_run_plan(tmp_path / "performance-plan.json")),
             "--source-commit",
             "c" * 40,
             "--source-tree",

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
@@ -15,6 +15,26 @@ from .models import ChangeEventItem, ChangeEventPage
 from .postgres_pool import AsyncPostgresPool
 
 ORG_SCOPE_KEY = "__org__"
+
+
+async def _run_cancellation_safe_db_operation[T](operation: Awaitable[T]) -> T:
+    """Finish driver cleanup before propagating the caller's first cancellation."""
+    operation_task = asyncio.create_task(operation)
+    try:
+        return await asyncio.shield(operation_task)
+    except asyncio.CancelledError:
+        with CancelScope(shield=True):
+            while not operation_task.done():
+                try:
+                    await asyncio.shield(operation_task)
+                except asyncio.CancelledError:
+                    continue
+            if not operation_task.cancelled():
+                try:
+                    operation_task.result()
+                except Exception:
+                    pass
+        raise
 
 
 def canonical_content_hash(payload: Any) -> str:
@@ -199,28 +219,32 @@ class PostgresChangeEventStore:
         scope = normalize_scope_key(scope_key)
         visible_scopes = _normalized_scope_keys(scope, scope_keys)
         bounded = max(1, min(int(limit), 500))
-        async with self._pool.connection() as conn:
-            async with conn.cursor() as cur:
-                await cur.execute(
-                    """
-                    select events.event_sequence,events.event_id,events.scope_key,
-                           events.audit_id,events.operation_id,events.diagnostics_id,
-                           coalesce(mutation.client_mutation_id,'') as client_mutation_id,
-                           events.operation,events.entity_type,events.entity_id,
-                           events.field_key,events.revision_scope,events.revision,
-                           events.actor_id,events.actor_display_name,
-                           events.authoritative_result,events.content_hash,
-                           events.is_deleted,events.created_at
-                    from business_change_events events
-                    left join business_mutations mutation
-                      on mutation.audit_id=events.audit_id
-                    where events.scope_key=any(%s) and events.event_sequence>%s
-                    order by events.event_sequence
-                    limit %s
-                    """,
-                    (list(visible_scopes), max(0, int(after_event_id)), bounded + 1),
-                )
-                rows = [dict(row) for row in await cur.fetchall()]
+
+        async def query() -> list[dict[str, Any]]:
+            async with self._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select events.event_sequence,events.event_id,events.scope_key,
+                               events.audit_id,events.operation_id,events.diagnostics_id,
+                               coalesce(mutation.client_mutation_id,'') as client_mutation_id,
+                               events.operation,events.entity_type,events.entity_id,
+                               events.field_key,events.revision_scope,events.revision,
+                               events.actor_id,events.actor_display_name,
+                               events.authoritative_result,events.content_hash,
+                               events.is_deleted,events.created_at
+                        from business_change_events events
+                        left join business_mutations mutation
+                          on mutation.audit_id=events.audit_id
+                        where events.scope_key=any(%s) and events.event_sequence>%s
+                        order by events.event_sequence
+                        limit %s
+                        """,
+                        (list(visible_scopes), max(0, int(after_event_id)), bounded + 1),
+                    )
+                    return [dict(row) for row in await cur.fetchall()]
+
+        rows = await _run_cancellation_safe_db_operation(query())
         items = [_event_item(row) for row in rows[:bounded]]
         return ChangeEventPage(
             scope_key=scope,
@@ -234,14 +258,18 @@ class PostgresChangeEventStore:
     ) -> int:
         scope = normalize_scope_key(scope_key)
         visible_scopes = _normalized_scope_keys(scope, scope_keys)
-        async with self._pool.connection() as conn:
-            async with conn.cursor() as cur:
-                await cur.execute(
-                    "select coalesce(max(event_sequence),0) as value "
-                    "from business_change_events where scope_key=any(%s)",
-                    (list(visible_scopes),),
-                )
-                row = await cur.fetchone()
+
+        async def query() -> Mapping[str, Any] | None:
+            async with self._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        "select coalesce(max(event_sequence),0) as value "
+                        "from business_change_events where scope_key=any(%s)",
+                        (list(visible_scopes),),
+                    )
+                    return await cur.fetchone()
+
+        row = await _run_cancellation_safe_db_operation(query())
         return int((row or {}).get("value") or 0)
 
     async def wait_for_change(

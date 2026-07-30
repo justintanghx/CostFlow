@@ -3337,6 +3337,8 @@ class LiveDesktop:
         cache_path: Path,
         authority_project_id: str | None = None,
         initial_selected_project_ids: tuple[str, ...] = (),
+        http_client: Any | None = None,
+        business_api_transport: Any | None = None,
     ) -> None:
         import httpx
 
@@ -3362,13 +3364,21 @@ class LiveDesktop:
             raise DriverContractError("authority_project_scope_missing")
         self.profile_root = profile_root
         self.cache_path = cache_path
-        self.http = httpx.Client(
-            timeout=contract.timeout_seconds,
-            trust_env=False,
+        # A supplied client transfers ownership to this desktop.  The desktop
+        # closes it before joining Qt workers, exactly like its default client.
+        self.http = (
+            http_client
+            if http_client is not None
+            else httpx.Client(
+                timeout=contract.timeout_seconds,
+                trust_env=False,
+            )
         )
         self.window = MainWindow()
         _bind_live_desktop_session(self.window, account)
         self.facade = _CloudFacade(account)
+        if business_api_transport is not None:
+            self.facade._costflow_business_api_transport = business_api_transport
         self.window._costflow_cloud = self.facade
         self.window._authority_driver_profile_root = str(profile_root)
         self.window.ensure_db_only()
@@ -3427,6 +3437,7 @@ class LiveDesktop:
             raise RuntimeEvidenceError("real_mainwindow_not_interactive")
 
     def close(self) -> None:
+        from PyQt6.QtCore import QCoreApplication, QEvent
         from PyQt6.QtWidgets import QMessageBox
 
         change_worker = getattr(self.window, "_v2_cloud_change_worker", None)
@@ -3461,6 +3472,9 @@ class LiveDesktop:
         self.window._v2_cloud_runtime = None
         self.sqlite_probe.detach()
         self.db.close()
+        self.window.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        self.app.processEvents()
 
     def load_view(
         self,
@@ -3680,6 +3694,9 @@ class Phase3ProjectionObserver:
         def loaded(_window, generation, scope, snapshot):
             revision = str(getattr(snapshot, "revision", "") or "").strip()
             observer._loading_revision = revision
+            if observer._active:
+                observer._on_ui_thread()
+                observer._trace_publication("loaded", revision)
             try:
                 result = observer._originals["loaded"](
                     generation,
@@ -3694,7 +3711,6 @@ class Phase3ProjectionObserver:
                     observer.loaded_count += 1
                     observer.loaded_revisions.append(revision)
                     observer._published_revision = revision
-                    observer._trace_publication("loaded", revision)
                 return result
             finally:
                 observer._loading_revision = ""
@@ -3845,6 +3861,8 @@ class DesktopFactory:
         cache_path: Path,
         authority_project_id: str | None = None,
         initial_selected_project_ids: tuple[str, ...] = (),
+        http_client: Any | None = None,
+        business_api_transport: Any | None = None,
     ) -> LiveDesktop:
         self.active_root = profile_root
         return LiveDesktop(
@@ -3855,6 +3873,8 @@ class DesktopFactory:
             cache_path=cache_path,
             authority_project_id=authority_project_id,
             initial_selected_project_ids=initial_selected_project_ids,
+            http_client=http_client,
+            business_api_transport=business_api_transport,
         )
 
     def close(self) -> None:

@@ -27,15 +27,17 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 import zipfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 try:
     from scripts.product_behavior_runtime_required import (
@@ -66,32 +68,1253 @@ OBSERVATIONS_SCHEMA = "costflow.product_behavior_observations.v1"
 CONTRACT_SCHEMA = "costflow.product_behavior_parity.contract.v1"
 FIXTURE_SCHEMA = "costflow.product_behavior_fixture.v1"
 ENTRY_INVENTORY_SCHEMA = "costflow.product_behavior_entry_inventory.v1"
-CURRENT_EVIDENCE_PHASES = frozenset(
-    {"candidate_behavior", "product_operation_performance"}
+CURRENT_EVIDENCE_PHASES = frozenset({"candidate_behavior", "product_operation_performance"})
+DIRECT_CRUD_VIEW_ENTITIES = {
+    "contract_ledger": "contract_ledger",
+    "cost_code_dict": "cost_code_dict",
+    "off_process_cost": "off_process_cost",
+    "project_info": "project_master",
+    "supplier": "vendor_master",
+    "worker_roster": "worker_master",
+}
+DERIVED_EDIT_VIEWS = frozenset(
+    {
+        "cost_code",
+        "cost_report",
+        "cost_summary",
+        "fee_category",
+        "flow",
+        "metrics",
+        "payment",
+        "project_budget",
+    }
 )
-SOURCE_ROW_IMPORT_TYPES = frozenset(
-    {"source_speed_lark", "source_payment_lark", "source_ramp"}
+PERFORMANCE_CLOUD_PATH_FIELDS = (
+    "qt_entry",
+    "cloud_runtime",
+    "api_client",
+    "https",
+    "business_api",
+    "postgres_or_job",
+    "sse",
+    "verified_cache",
+    "atomic_repaint",
 )
+PERFORMANCE_REQUIRED_OBSERVER_FIELDS = (
+    "affected_records",
+    "affected_projections",
+    "repaint_count",
+    "local_business_writes",
+    "second_client_visible_ms",
+    "incremental_projection_p95_ms",
+    "incremental_projection_max_ms",
+    "triggered_full_table_read",
+    "triggered_full_rebuild",
+    "sync_engine",
+    "sync_queue",
+    "polling",
+    "ui_thread_io",
+    "atomic_snapshot",
+    "generation_id",
+    "cancellation_token",
+    "revision_before",
+    "revision_after",
+    "content_hash_before",
+    "content_hash_after",
+    "cloud_path",
+)
+SOURCE_ROW_IMPORT_TYPES = frozenset({"source_speed_lark", "source_payment_lark", "source_ramp"})
+BUSINESS_DIRECT_IMPORT_TYPES = frozenset(
+    {
+        "contract_ledger",
+        "cost_code_dict",
+        "off_process_cost",
+        "project_area",
+        "project_budget",
+        "worker_roster",
+    }
+)
+PERFORMANCE_DATASETS = frozenset({"production", "synthetic_2x"})
+PERFORMANCE_NETWORKS = frozenset({"normal", "3mbps"})
+PERFORMANCE_SAMPLE_INDICES = frozenset({1, 2, 3})
 
 
 class HarnessError(RuntimeError):
     """Raised when a real UI observation cannot be proven."""
 
 
+class HttpTransportObserver:
+    """Count requests emitted by the injected real httpx transports."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._request_count = 0
+        self._response_bytes = 0
+        self._requests: list[dict[str, Any]] = []
+
+    def on_request(self, request: Any) -> None:
+        with self._lock:
+            self._request_count += 1
+            self._requests.append(
+                {
+                    "method": str(getattr(request, "method", "") or ""),
+                    "url": str(getattr(request, "url", "") or ""),
+                    "thread_id": threading.get_ident(),
+                }
+            )
+
+    def on_response(self, response: Any) -> None:
+        raw_length = str(response.headers.get("Content-Length") or "").strip()
+        response_bytes = int(raw_length) if raw_length.isdigit() else 0
+        with self._lock:
+            self._response_bytes += response_bytes
+
+    def snapshot(self) -> tuple[int, int]:
+        with self._lock:
+            return self._request_count, self._response_bytes
+
+    def requests(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return [dict(row) for row in self._requests]
+
+    @staticmethod
+    def delta(
+        before: tuple[int, int],
+        after: tuple[int, int],
+    ) -> dict[str, int]:
+        request_count = after[0] - before[0]
+        response_bytes = after[1] - before[1]
+        if request_count < 0 or response_bytes < 0:
+            raise HarnessError("HTTP transport observer counters moved backwards")
+        return {
+            "http_request_count": request_count,
+            "http_bytes": response_bytes,
+        }
+
+
+def operation_load_kind(
+    operation_id: str,
+    *,
+    observed_background_task: bool | None = None,
+    observed_cloud_write: bool | None = None,
+) -> str:
+    """Classify one operation only from the approved semantics and observers."""
+    parts = str(operation_id or "").split(":")
+    if len(parts) == 3 and parts[0] == "import" and parts[2] == "roundtrip":
+        return "long_task"
+    if len(parts) == 3 and parts[0] == "view":
+        action = parts[2]
+        if action in {"enter", "refresh"}:
+            return "cold"
+        if action in {"create", "edit", "delete", "restore"}:
+            return "mutation"
+        if action in {"filter", "search", "sort", "expand", "column_display"}:
+            return "hot"
+        if action == "export":
+            if observed_background_task is None:
+                raise HarnessError("export load_kind requires a background-task observer")
+            return "long_task" if observed_background_task else "hot"
+    if str(operation_id or "").startswith("inventory:static:"):
+        if observed_background_task is None or observed_cloud_write is None:
+            raise HarnessError("static load_kind requires task and cloud-write observers")
+        if observed_background_task:
+            return "long_task"
+        return "mutation" if observed_cloud_write else "hot"
+    raise HarnessError(f"operation load_kind is unresolved: {operation_id}")
+
+
+def performance_crud_routes() -> dict[str, dict[str, str]]:
+    """Return the frozen 24 direct plus eight derived PRODUCT CRUD routes."""
+    routes = {
+        f"view:{view}:{action}": {
+            "kind": "direct_crud",
+            "view": view,
+            "action": action,
+            "entity_type": entity_type,
+        }
+        for view, entity_type in DIRECT_CRUD_VIEW_ENTITIES.items()
+        for action in ("create", "edit", "delete", "restore")
+    }
+    routes.update(
+        {
+            f"view:{view}:edit": {
+                "kind": "derived_edit",
+                "view": view,
+                "action": "edit",
+            }
+            for view in DERIVED_EDIT_VIEWS
+        }
+    )
+    return routes
+
+
+@dataclass(frozen=True, slots=True)
+class _OperationFamilySpec:
+    family: str
+    resource_path: str
+    load_kind: str
+    binding_strategy: str
+    interaction_kind: str
+
+
+def _operation_family_spec(operation: Mapping[str, Any]) -> _OperationFamilySpec:
+    """Classify one manifest operation through shared product entry mechanics."""
+    operation_id = str(operation.get("operation_id") or "")
+    source = str(operation.get("source") or "")
+    if not operation_id and source == "static_inventory":
+        inventory_id = str(operation.get("inventory_id") or "")
+        if inventory_id.startswith("static:"):
+            operation_id = f"inventory:{inventory_id}"
+    parts = operation_id.split(":")
+    if len(parts) == 3 and parts[0] == "view":
+        if source not in {"", "contract_view_operation"}:
+            raise HarnessError(f"view operation source is invalid: {operation_id}")
+        _prefix, view, action = parts
+        routes = performance_crud_routes()
+        route = routes.get(operation_id)
+        known_views = frozenset(DIRECT_CRUD_VIEW_ENTITIES) | DERIVED_EDIT_VIEWS
+        if view not in known_views:
+            raise HarnessError(f"view operation family is unresolved: {operation_id}")
+        if route is not None:
+            if route["kind"] == "derived_edit":
+                return _OperationFamilySpec(
+                    family="view.derived_edit",
+                    resource_path="business_api.mutation_projection",
+                    load_kind="mutation",
+                    binding_strategy="grid.derived_edit",
+                    interaction_kind="performance_derived_edit",
+                )
+            if action == "create":
+                entity_type = route["entity_type"]
+                strategy = (
+                    "dialog"
+                    if entity_type == "project_master"
+                    else "uuid"
+                    if entity_type == "contract_ledger"
+                    else "inline"
+                )
+                return _OperationFamilySpec(
+                    family=f"view.direct_create_{strategy}",
+                    resource_path="business_api.mutation_projection",
+                    load_kind="mutation",
+                    binding_strategy=f"direct_create.{strategy}",
+                    interaction_kind="performance_direct_crud",
+                )
+            return _OperationFamilySpec(
+                family="view.direct_edit_delete_restore",
+                resource_path="business_api.mutation_projection",
+                load_kind="mutation",
+                binding_strategy=f"direct_crud.{action}",
+                interaction_kind="performance_direct_crud",
+            )
+        if action in {"enter", "refresh"}:
+            return _OperationFamilySpec(
+                family="view.cold_enter_refresh",
+                resource_path="view.authoritative_projection_load",
+                load_kind="cold",
+                binding_strategy="view.button",
+                interaction_kind="click",
+            )
+        hot_bindings = {
+            "search": ("toolbar.search", "search_query"),
+            "filter": ("grid.filter", "header_filter"),
+            "sort": ("grid.sort", "header_sort"),
+            "expand": ("grid.splits.show", "trigger"),
+            "column_display": (
+                "toolbar.columns",
+                "modal_cancel_click",
+            ),
+        }
+        hot_binding = hot_bindings.get(action)
+        if hot_binding is not None:
+            if action in {"expand", "column_display"}:
+                return _OperationFamilySpec(
+                    family=f"view.behavior_only_{action}",
+                    resource_path="phase5_behavior_only/not_performance_applicable",
+                    load_kind="not_performance_applicable",
+                    binding_strategy=hot_binding[0],
+                    interaction_kind=hot_binding[1],
+                )
+            return _OperationFamilySpec(
+                family=f"view.hot_{action}",
+                resource_path=f"view.local_qt_{action}_transform",
+                load_kind="hot",
+                binding_strategy=hot_binding[0],
+                interaction_kind=hot_binding[1],
+            )
+        if action == "export":
+            return _OperationFamilySpec(
+                family="view.export_observed",
+                resource_path="view.local_current_page_csv_export",
+                load_kind="observed",
+                binding_strategy="toolbar.export",
+                interaction_kind="modal_cancel_click",
+            )
+        raise HarnessError(f"view operation family is unresolved: {operation_id}")
+
+    if len(parts) == 3 and parts[0] == "import" and parts[2] == "roundtrip":
+        if source not in {"", "contract_import_operation"}:
+            raise HarnessError(f"import operation source is invalid: {operation_id}")
+        import_type = parts[1]
+        if import_type in SOURCE_ROW_IMPORT_TYPES - {"source_ramp"}:
+            family = "import.source_manual"
+            strategy = "source.manual"
+        elif import_type == "source_ramp":
+            family = "import.ramp_special"
+            strategy = "source.ramp_result"
+        elif import_type in BUSINESS_DIRECT_IMPORT_TYPES:
+            family = "import.business_direct"
+            strategy = "business.dedicated_entry"
+        elif import_type == "vendor_master":
+            family = "import.master_view_kind"
+            strategy = "master.view_kind"
+        elif import_type == "project_master":
+            family = "import.master_project_choice"
+            strategy = "master.project_choice"
+        else:
+            raise HarnessError(f"import operation family is unresolved: {operation_id}")
+        return _OperationFamilySpec(
+            family=family,
+            resource_path="business_api.import_job_projection",
+            load_kind="long_task",
+            binding_strategy=strategy,
+            interaction_kind="performance_import_roundtrip",
+        )
+
+    if operation_id.startswith("inventory:static:"):
+        if source not in {"", "static_inventory"}:
+            raise HarnessError(f"static operation source is invalid: {operation_id}")
+        attributes = operation.get("static_attributes")
+        if not isinstance(attributes, Mapping):
+            raise HarnessError("static operation lacks tracked inventory attributes")
+        owner = str(attributes.get("owner") or "").strip()
+        owner_class = owner.split(".", 1)[0]
+        action_id = str(attributes.get("action_id") or "").strip()
+        object_name = str(attributes.get("object_name") or "").strip()
+        translation_key = str(attributes.get("translation_key") or "").strip()
+        category = str(operation.get("static_category") or "").strip()
+        if not category:
+            inventory_parts = str(operation.get("inventory_id") or "").split(":", 2)
+            if len(inventory_parts) >= 2 and inventory_parts[0] == "static":
+                category = inventory_parts[1]
+        if owner == "ProjectMappingMixin._v2_show_mapping_editor_from_snapshot":
+            family = "static.project_mapping"
+            strategy = "static.project_mapping_cancel"
+            interaction = "project_mapping_cancel"
+        elif owner_class in {
+            "CloudRevisionConflictDialog",
+            "OffProcessPaymentDialog",
+            "ProjectSourceDataDialog",
+            "SourceRowDataDialog",
+        }:
+            family = "static.dynamic_dialog_button"
+            strategy = "static.dynamic_dialog"
+            interaction = "click"
+        elif owner in {
+            "populate_standard_grid_context_menu",
+            "GridInteractionMixin._v2_build_grid_context_extra_sections",
+        }:
+            family = "static.dynamic_context_action"
+            strategy = "static.dynamic_context_menu"
+            interaction = "modal_cancel_trigger"
+        elif category == "qaction" and action_id:
+            family = "static.stable_qaction"
+            strategy = "static.exact_action_id"
+            interaction = "modal_cancel_trigger"
+        elif action_id in {"edit.undo", "edit.redo"}:
+            family = "static.undo_redo"
+            strategy = "static.undo_redo"
+            interaction = "undo_redo_state_change"
+        elif category == "button" and action_id:
+            family = "static.stable_button"
+            strategy = "static.exact_button"
+            interaction = "modal_cancel_click"
+        elif (
+            not action_id
+            and not object_name
+            and not translation_key
+            and category in {"button", "menu", "subtab", "toolbar"}
+        ):
+            family = "static.structural_inspect"
+            strategy = "static.structural_owner"
+            interaction = "inspect"
+        else:
+            raise HarnessError(f"static operation family is unresolved: {operation_id}")
+        return _OperationFamilySpec(
+            family=family,
+            resource_path="phase5_behavior_only/not_performance_applicable",
+            load_kind="not_performance_applicable",
+            binding_strategy=strategy,
+            interaction_kind=interaction,
+        )
+    raise HarnessError(f"operation family is unresolved: {operation_id}")
+
+
+def performance_operation_mappings(
+    operations: Sequence[Mapping[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    """Map every operation to one conservative, hash-bound resource measurement."""
+    sources = {
+        "view.authoritative_projection_load": "view:flow:enter",
+        "view.local_qt_search_transform": "view:flow:search",
+        "view.local_qt_filter_transform": "view:flow:filter",
+        "view.local_qt_sort_transform": "view:flow:sort",
+        "view.local_current_page_csv_export": "view:flow:export",
+        "business_api.mutation_projection": "view:contract_ledger:create",
+        "business_api.import_job_projection": "import:off_process_cost:roundtrip",
+    }
+    definitions = {
+        "view.authoritative_projection_load": (
+            "_execute_non_mutation_view_performance_operation",
+            "Business API read -> published projection -> Qt paint; Phase6 view query-plan/fan-in",
+        ),
+        "view.local_qt_search_transform": (
+            "_execute_non_mutation_view_performance_operation",
+            "published grid -> real SearchDialog input -> changed result set",
+        ),
+        "view.local_qt_filter_transform": (
+            "_execute_non_mutation_view_performance_operation",
+            "published grid -> real ExcelHeaderMenu selection -> changed rows/content",
+        ),
+        "view.local_qt_sort_transform": (
+            "_execute_non_mutation_view_performance_operation",
+            "published grid -> real ExcelHeaderMenu sort -> verified displayed order",
+        ),
+        "view.local_current_page_csv_export": (
+            "_execute_non_mutation_view_performance_operation",
+            "published grid -> current-page serialization -> CSV; Phase5 export correctness",
+        ),
+        "business_api.mutation_projection": (
+            "_execute_direct_crud_performance_operation",
+            "UI mutation -> Business API write -> publication; Phase6 mutation query-plan/fan-in",
+        ),
+        "business_api.import_job_projection": (
+            "_execute_import_performance_operation",
+            "file entry -> Business API job -> publication; Phase6 job query-plan/fan-in",
+        ),
+        "phase5_behavior_only/not_performance_applicable": (
+            "_perform",
+            "Phase5 behavior-only static control; no independent performance resource",
+        ),
+    }
+    operation_ids = {str(operation.get("operation_id") or "") for operation in operations}
+    if "" in operation_ids or len(operation_ids) != len(operations):
+        raise HarnessError("performance operation mapping IDs must be non-empty and unique")
+    missing_sources = set(sources.values()) - operation_ids
+    if missing_sources:
+        raise HarnessError(
+            "performance measurement sources are absent: "
+            + json.dumps(sorted(missing_sources), ensure_ascii=False)
+        )
+    grouped: dict[str, list[str]] = {}
+    for operation in operations:
+        operation_id = str(operation["operation_id"])
+        spec = _operation_family_spec(operation)
+        grouped.setdefault(spec.resource_path, []).append(operation_id)
+    mapped: dict[str, dict[str, Any]] = {}
+    for resource_path, member_ids in grouped.items():
+        source_id = sources.get(resource_path)
+        basis = {
+            "schema": "costflow.performance_resource_equivalence.v1",
+            "resource_path": resource_path,
+            "representative_id": source_id,
+            "member_operation_ids": sorted(member_ids),
+            "shared_handler": definitions[resource_path][0],
+            "applicability": "measured" if source_id is not None else "not_performance_applicable",
+            "evidence": definitions[resource_path][1],
+        }
+        basis_sha256 = hashlib.sha256(
+            json.dumps(basis, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+        for operation_id in member_ids:
+            mapped[operation_id] = {
+                "resource_path": resource_path,
+                "measurement_source_operation_id": source_id,
+                "equivalence_basis": basis,
+                "equivalence_basis_sha256": basis_sha256,
+            }
+    return mapped
+
+
+def validate_performance_operation_binding(
+    operation_id: str,
+    binding: Mapping[str, Any],
+) -> None:
+    """Reject cancel, inspect, or open-editor-only timing for CRUD/import work."""
+    route = performance_crud_routes().get(str(operation_id or ""))
+    is_import = str(operation_id or "").startswith("import:") and str(operation_id or "").endswith(
+        ":roundtrip"
+    )
+    if route is None and not is_import:
+        return
+    interaction = binding.get("interaction")
+    kind = str(interaction.get("kind") or "") if isinstance(interaction, Mapping) else ""
+    expected = (
+        "performance_import_roundtrip"
+        if is_import
+        else (
+            "performance_direct_crud"
+            if route["kind"] == "direct_crud"
+            else "performance_derived_edit"
+        )
+    )
+    if kind != expected:
+        raise HarnessError(
+            f"performance operation lacks a truthful {expected} binding: {operation_id}"
+        )
+
+
+def resolve_unique_derived_edit(
+    row: Mapping[str, Any],
+    *,
+    qt_editable_fields: set[str] | frozenset[str],
+    legal_fixture_values: Mapping[str, Any],
+    preferred_field: str = "",
+) -> dict[str, Any]:
+    """Resolve one reversible derived edit from server registry plus Qt flags."""
+    values = row.get("values")
+    editable_fields = row.get("editable_fields")
+    field_revisions = row.get("field_revisions")
+    field_mutations = row.get("field_mutations")
+    if (
+        not isinstance(values, Mapping)
+        or not isinstance(editable_fields, list)
+        or not isinstance(field_revisions, Mapping)
+        or not isinstance(field_mutations, Mapping)
+    ):
+        raise HarnessError("derived edit registry is incomplete")
+    candidates = sorted(
+        {
+            str(field)
+            for field in editable_fields
+            if str(field)
+            and str(field) in qt_editable_fields
+            and str(field) in values
+            and str(field) in field_revisions
+            and str(field) in field_mutations
+        }
+    )
+    if preferred_field:
+        candidates = [field for field in candidates if field == str(preferred_field)]
+    if len(candidates) != 1:
+        raise HarnessError("derived edit requires exactly one registry and Qt editable field")
+    field_key = candidates[0]
+    if field_key not in legal_fixture_values:
+        raise HarnessError(f"derived edit legal fixture value is missing: {field_key}")
+    original_value = values[field_key]
+    new_value = legal_fixture_values[field_key]
+    if new_value == original_value:
+        raise HarnessError(f"derived edit legal fixture value is unchanged: {field_key}")
+    revision = str(field_revisions[field_key] or "")
+    mutation = field_mutations[field_key]
+    if not revision or not isinstance(mutation, Mapping):
+        raise HarnessError(f"derived edit mutation registry is invalid: {field_key}")
+    if (
+        str(mutation.get("operation") or "") == "field.update"
+        or not str(mutation.get("operation") or "")
+        or not str(mutation.get("entity_type") or "")
+        or not str(mutation.get("entity_id") or "")
+        or str(mutation.get("field_key") or "") != field_key
+        or not isinstance(mutation.get("payload"), Mapping)
+    ):
+        raise HarnessError(f"derived edit mutation registry is invalid: {field_key}")
+    return {
+        "field_key": field_key,
+        "original_value": original_value,
+        "new_value": new_value,
+        "expected_revision": revision,
+        "mutation": dict(mutation),
+    }
+
+
+def _replace_exact_identity(value: Any, source_id: str, target_id: str) -> Any:
+    if isinstance(value, str):
+        return target_id if value == source_id else value
+    if isinstance(value, Mapping):
+        return {
+            str(key): _replace_exact_identity(item, source_id, target_id)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_replace_exact_identity(item, source_id, target_id) for item in value]
+    return value
+
+
+def derive_direct_crud_entity_id(
+    source_entity_id: str,
+    *,
+    operation_id: str,
+    dataset: str,
+    network: str,
+    sample_index: int,
+    existing_ids: set[str] | frozenset[str],
+    max_length: int | None = None,
+) -> str:
+    """Derive one collision-intolerant ID while preserving the family grammar."""
+    route = performance_crud_routes().get(str(operation_id or ""))
+    if route is None or route["kind"] != "direct_crud":
+        raise HarnessError(f"direct CRUD identity route is unresolved: {operation_id}")
+    if (
+        dataset not in PERFORMANCE_DATASETS
+        or network not in PERFORMANCE_NETWORKS
+        or sample_index not in {1, 2, 3}
+    ):
+        raise HarnessError("direct CRUD identity dimension is invalid")
+    source = str(source_entity_id or "").strip()
+    if not source:
+        raise HarnessError("direct CRUD source entity identity is missing")
+    dimension_name = f"{dataset}/{network}/{sample_index}/{operation_id}"
+    digest = hashlib.sha256(dimension_name.encode("utf-8")).hexdigest()
+    entity_type = route["entity_type"]
+    if entity_type == "off_process_cost":
+        try:
+            namespace = uuid.UUID(source)
+        except ValueError as exc:
+            raise HarnessError("off-process candidate identity is not a UUID") from exc
+        derived = str(uuid.uuid5(namespace, dimension_name))
+    elif entity_type == "cost_code_dict":
+        segments = source.split("-")
+        if len(segments) < 2 or any(not item.isdigit() for item in segments):
+            raise HarnessError("cost-code candidate has no legal numeric last segment")
+        width = len(segments[-1])
+        if width < 1:
+            raise HarnessError("cost-code candidate has no legal numeric last segment")
+        replacement = str(int(digest, 16) % (10**width)).zfill(width)
+        derived = "-".join([*segments[:-1], replacement])
+    else:
+        if not isinstance(max_length, int) or max_length <= 0:
+            raise HarnessError("free-text direct CRUD identity requires registry max_length")
+        digest_suffix = digest[:12]
+        prefix_width = max_length - len(digest_suffix) - 1
+        if prefix_width < 1:
+            raise HarnessError("free-text direct CRUD identity has no legal prefix space")
+        derived = f"{source[:prefix_width]}-{digest_suffix}"
+    if derived == source or derived in {str(item) for item in existing_ids}:
+        raise HarnessError(f"direct CRUD identity collision: {derived}")
+    return derived
+
+
+def build_direct_crud_plan(
+    operation_id: str,
+    mutation_candidates: Sequence[Mapping[str, Any]],
+    *,
+    unique_entity_id: str,
+    project_id: str,
+) -> dict[str, Any]:
+    """Bind one direct CRUD operation to the exact v3 candidate family."""
+    route = performance_crud_routes().get(str(operation_id or ""))
+    if route is None or route["kind"] != "direct_crud":
+        raise HarnessError(f"direct CRUD operation is unresolved: {operation_id}")
+    entity_type = route["entity_type"]
+    commands: dict[str, dict[str, Any]] = {}
+    source_ids: set[str] = set()
+    for expected_operation in ("upsert", "delete", "restore"):
+        matches: list[Mapping[str, Any]] = []
+        for raw in mutation_candidates:
+            request = raw.get("request") if isinstance(raw.get("request"), Mapping) else raw
+            if (
+                str(raw.get("entity_type") or request.get("entity_type") or "") == entity_type
+                and str(raw.get("operation") or request.get("operation") or "")
+                == expected_operation
+            ):
+                matches.append(request)
+        if len(matches) != 1:
+            raise HarnessError(
+                f"direct CRUD fixture requires one {entity_type}/{expected_operation} candidate"
+            )
+        request = matches[0]
+        entity_id = str(request.get("entity_id") or "")
+        payload = request.get("payload")
+        if not entity_id or not isinstance(payload, Mapping):
+            raise HarnessError(
+                f"direct CRUD fixture candidate is invalid: {entity_type}/{expected_operation}"
+            )
+        source_ids.add(entity_id)
+        commands[expected_operation] = {
+            "operation": expected_operation,
+            "entity_type": entity_type,
+            "entity_id": entity_id,
+            "field_key": str(request.get("field_key") or ""),
+            "payload": dict(payload),
+        }
+    if len(source_ids) != 1:
+        raise HarnessError(f"direct CRUD fixture entity identity drifted: {entity_type}")
+    source_entity_id = next(iter(source_ids))
+    target_entity_id = str(unique_entity_id or "").strip()
+    if not target_entity_id or target_entity_id == source_entity_id:
+        raise HarnessError("direct CRUD operation requires a new deterministic entity identity")
+    runtime_project_id = str(project_id or "").strip()
+    if not runtime_project_id:
+        raise HarnessError("direct CRUD operation requires the runtime project identity")
+    commands = {
+        operation: _replace_exact_identity(
+            command,
+            source_entity_id,
+            target_entity_id,
+        )
+        for operation, command in commands.items()
+    }
+    for command in commands.values():
+        command["payload"]["project_id"] = runtime_project_id
+    return {
+        **route,
+        "operation_id": str(operation_id),
+        "source_entity_id": source_entity_id,
+        "entity_id": target_entity_id,
+        "commands": commands,
+    }
+
+
+def _correlated_mutation_sse(
+    candidates: Sequence[Mapping[str, Any]],
+    receipt: Mapping[str, Any],
+    *,
+    entity_id: str,
+) -> dict[str, Any] | None:
+    expected_entity_id = str(entity_id or "").strip()
+    expected_client_mutation_id = str(receipt.get("client_mutation_id") or "").strip()
+    expected_event_sequence = int(receipt.get("event_sequence") or 0)
+    if (
+        not expected_entity_id
+        or not expected_client_mutation_id
+        or expected_event_sequence <= 0
+    ):
+        return None
+    return next(
+        (
+            dict(candidate)
+            for candidate in candidates
+            if str(candidate.get("entity_id") or "") == expected_entity_id
+            and str(candidate.get("client_mutation_id") or "")
+            == expected_client_mutation_id
+            and int(candidate.get("event_sequence") or 0) == expected_event_sequence
+        ),
+        None,
+    )
+
+
+def execute_direct_create_ui_entry(
+    window: Any,
+    *,
+    strategy: str,
+    entity_id: str,
+    await_complete: Callable[[], Any],
+    dialog_answers: Sequence[str] = (),
+) -> dict[str, Any]:
+    """Invoke the representative contract UUID create through its shipping Qt entry."""
+    from unittest.mock import Mock, patch
+
+    from PyQt6.QtWidgets import QInputDialog
+
+    toolbar = getattr(window, "_v2_top_toolbar", None)
+    button = getattr(toolbar, "btn_master_add_row", None)
+    if button is None or not button.isEnabled():
+        raise HarnessError("direct create toolbar entry is unavailable")
+    clean_entity_id = str(entity_id or "").strip()
+    if not clean_entity_id:
+        raise HarnessError("direct create entity identity is missing")
+    answers = tuple(str(value) for value in dialog_answers)
+    if strategy != "uuid" or len(answers) != 1:
+        raise HarnessError("performance create requires one contract UUID dialog answer")
+    with (
+        patch.object(
+            QInputDialog,
+            "getText",
+            return_value=(answers[0], True),
+        ),
+        patch.object(uuid, "uuid4", return_value=Mock(hex=clean_entity_id)),
+    ):
+        button.click()
+    completion = await_complete()
+    failure = str(getattr(window, "_v2_cloud_last_mutation_error", "") or "")
+    if failure:
+        raise HarnessError(f"direct create UI entry failed: {failure}")
+    return {
+        "control_id": "toolbar.create",
+        "strategy": "uuid",
+        "dialog_answer_count": 1,
+        "completion": completion,
+    }
+
+
+def measure_operation(
+    *,
+    app: Any,
+    transport_observer: HttpTransportObserver,
+    start_action: Callable[[], Any],
+    await_first_stable: Callable[[], Any],
+    await_complete: Callable[[], Any],
+    progress_event_times: Sequence[float],
+) -> dict[str, Any]:
+    """Measure feedback, first stable state, completion, Qt gaps, and HTTP delta."""
+    from PyQt6.QtCore import QTimer
+
+    from costflow.services.ui_responsiveness import UiEventLoopGapProbe
+
+    gap_probe = UiEventLoopGapProbe()
+    timer = QTimer()
+    timer.setInterval(5)
+    timer.timeout.connect(gap_probe.record)
+    gap_probe.record()
+    before_transport = transport_observer.snapshot()
+    started = time.perf_counter()
+    timer.start()
+    try:
+        action_result = start_action()
+        feedback_ms = (time.perf_counter() - started) * 1000.0
+        stable_result = await_first_stable()
+        stable_ms = (time.perf_counter() - started) * 1000.0
+        complete_result = await_complete()
+        complete_ms = (time.perf_counter() - started) * 1000.0
+        app.processEvents()
+        gap_probe.record()
+    finally:
+        timer.stop()
+    after_transport = transport_observer.snapshot()
+    gap_stats = gap_probe.snapshot()
+    progress_times = [float(value) for value in progress_event_times]
+    progress_interval_ms = (
+        max(
+            (later - earlier) * 1000.0
+            for earlier, later in zip(progress_times, progress_times[1:], strict=False)
+        )
+        if len(progress_times) >= 2
+        else 0.0
+    )
+    return {
+        "action_result": action_result,
+        "stable_result": stable_result,
+        "complete_result": complete_result,
+        "feedback_ms": feedback_ms,
+        "stable_ms": stable_ms,
+        "server_query_job_ms": complete_ms,
+        "progress_shown": bool(progress_times),
+        "progress_interval_ms": progress_interval_ms,
+        "event_loop_p95_gap_ms": gap_stats.p95_ms,
+        "event_loop_max_gap_ms": gap_stats.maximum_ms,
+        **transport_observer.delta(before_transport, after_transport),
+    }
+
+
+def finalize_performance_measurement(
+    operation_id: str,
+    invocation: Mapping[str, Any],
+    measured: Mapping[str, Any],
+    observer_fields: Mapping[str, Any],
+    *,
+    observed_background_task: bool | None = None,
+    observed_cloud_write: bool | None = None,
+) -> dict[str, Any]:
+    """Bind one measured sample only when every non-timing observer is present."""
+    missing = [
+        field for field in PERFORMANCE_REQUIRED_OBSERVER_FIELDS if field not in observer_fields
+    ]
+    if missing:
+        raise HarnessError(
+            "performance measurement observer fields are missing: " + ", ".join(missing)
+        )
+    cloud_path = observer_fields.get("cloud_path")
+    if not isinstance(cloud_path, Mapping) or any(
+        cloud_path.get(field) is not True for field in PERFORMANCE_CLOUD_PATH_FIELDS
+    ):
+        diagnostics = {
+            "cloud_path": {
+                field: (
+                    cloud_path.get(field) is True
+                    if isinstance(cloud_path, Mapping)
+                    else False
+                )
+                for field in PERFORMANCE_CLOUD_PATH_FIELDS
+            },
+            "http_request_count": measured.get("http_request_count"),
+            "http_bytes": measured.get("http_bytes"),
+        }
+        raise HarnessError(
+            "performance measurement cloud path is incomplete: "
+            + json.dumps(diagnostics, ensure_ascii=False, sort_keys=True)
+        )
+    for field in (
+        "generation_id",
+        "cancellation_token",
+        "revision_before",
+        "revision_after",
+        "content_hash_before",
+        "content_hash_after",
+    ):
+        if not str(observer_fields.get(field) or "").strip():
+            raise HarnessError(f"performance measurement observer is empty: {field}")
+    numeric_fields = (
+        "affected_records",
+        "affected_projections",
+        "repaint_count",
+        "local_business_writes",
+        "second_client_visible_ms",
+        "incremental_projection_p95_ms",
+        "incremental_projection_max_ms",
+    )
+    for field in numeric_fields:
+        value = observer_fields.get(field)
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or value < 0:
+            raise HarnessError(f"performance measurement observer is invalid: {field}")
+    for field in (
+        "triggered_full_table_read",
+        "triggered_full_rebuild",
+        "sync_engine",
+        "sync_queue",
+        "polling",
+        "ui_thread_io",
+    ):
+        if observer_fields.get(field) is not False:
+            raise HarnessError(f"performance measurement observer requires {field}=false")
+    if observer_fields.get("atomic_snapshot") is not True:
+        raise HarnessError("performance measurement observer requires atomic_snapshot=true")
+    load_kind = operation_load_kind(
+        operation_id,
+        observed_background_task=observed_background_task,
+        observed_cloud_write=observed_cloud_write,
+    )
+    stable_ms = float(measured["stable_ms"])
+    server_ms = float(measured["server_query_job_ms"])
+    second_client_ms = float(observer_fields["second_client_visible_ms"])
+    return {
+        **dict(measured),
+        **dict(observer_fields),
+        "operation_id": str(operation_id),
+        "dataset": str(invocation["dataset"]),
+        "network": str(invocation["network"]),
+        "sample_index": int(invocation["sample_index"]),
+        "load_kind": load_kind,
+        "observed_background_task": observed_background_task,
+        "observed_cloud_write": observed_cloud_write,
+        "stable_p95_ms": stable_ms,
+        "stable_max_ms": stable_ms,
+        "server_query_job_p95_ms": server_ms,
+        "server_query_job_max_ms": server_ms,
+        "second_client_visible_p95_ms": second_client_ms,
+        "second_client_visible_max_ms": second_client_ms,
+    }
+
+
+def validate_performance_measurement_sample(
+    operation_id: str,
+    invocation: Mapping[str, Any],
+    measurement: Mapping[str, Any],
+) -> None:
+    """Fail one child operation before it can reach the parent runner."""
+    for field in (
+        "feedback_ms",
+        "stable_ms",
+        "stable_p95_ms",
+        "stable_max_ms",
+        "event_loop_p95_gap_ms",
+        "event_loop_max_gap_ms",
+        "http_request_count",
+        "http_bytes",
+        "server_query_job_ms",
+        "server_query_job_p95_ms",
+        "server_query_job_max_ms",
+        "affected_records",
+        "affected_projections",
+        "repaint_count",
+        "local_business_writes",
+        "second_client_visible_ms",
+        "second_client_visible_p95_ms",
+        "second_client_visible_max_ms",
+        "incremental_projection_p95_ms",
+        "incremental_projection_max_ms",
+        "progress_interval_ms",
+    ):
+        value = measurement.get(field)
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or value < 0:
+            raise HarnessError(f"performance operation {operation_id} lacks numeric {field}")
+    if measurement.get("local_business_writes") != 0:
+        raise HarnessError(f"performance operation {operation_id} performed local business writes")
+    for field in (
+        "triggered_full_table_read",
+        "triggered_full_rebuild",
+        "sync_engine",
+        "sync_queue",
+        "polling",
+        "ui_thread_io",
+    ):
+        if measurement.get(field) is not False:
+            raise HarnessError(f"performance operation {operation_id} requires {field}=false")
+    if measurement.get("atomic_snapshot") is not True:
+        raise HarnessError(f"performance operation {operation_id} requires atomic_snapshot=true")
+    for field in (
+        "generation_id",
+        "cancellation_token",
+        "revision_before",
+        "revision_after",
+        "content_hash_before",
+        "content_hash_after",
+    ):
+        if not str(measurement.get(field) or "").strip():
+            raise HarnessError(f"performance operation {operation_id} lacks {field}")
+    cloud_path = measurement.get("cloud_path")
+    if not isinstance(cloud_path, Mapping) or any(
+        cloud_path.get(field) is not True for field in PERFORMANCE_CLOUD_PATH_FIELDS
+    ):
+        raise HarnessError(f"performance operation {operation_id} lacks complete cloud_path")
+    if measurement.get("dataset") != invocation.get("dataset"):
+        raise HarnessError(f"performance operation {operation_id} dataset drifted")
+    if measurement.get("network") != invocation.get("network"):
+        raise HarnessError(f"performance operation {operation_id} network drifted")
+    if measurement.get("sample_index") != invocation.get("sample_index"):
+        raise HarnessError(f"performance operation {operation_id} sample index drifted")
+    if measurement.get("load_kind") != operation_load_kind(
+        operation_id,
+        observed_background_task=measurement.get("observed_background_task"),
+        observed_cloud_write=measurement.get("observed_cloud_write"),
+    ):
+        raise HarnessError(f"performance operation {operation_id} load_kind drifted")
+
+
+def execute_measured_performance_lifecycle(
+    *,
+    operation_id: str,
+    invocation: Mapping[str, Any],
+    app: Any,
+    transport_observer: HttpTransportObserver,
+    prepare: Callable[[], Any],
+    ui_action: Callable[[], Any],
+    await_first_stable: Callable[[], Any],
+    await_complete: Callable[[], Any],
+    capture_state: Callable[[], Mapping[str, Any]],
+    observer_snapshot: Callable[[], Mapping[str, Any]],
+    cleanup: Callable[[], Any],
+    progress_event_times: Sequence[float],
+    observed_background_task: bool | None = None,
+    observed_cloud_write: bool | None = None,
+) -> dict[str, Any]:
+    """Execute prepare/action/readback/cleanup with only the UI action measured."""
+    prepare_receipt = prepare()
+    primary_error: BaseException | None = None
+    try:
+        measured = measure_operation(
+            app=app,
+            transport_observer=transport_observer,
+            start_action=ui_action,
+            await_first_stable=await_first_stable,
+            await_complete=await_complete,
+            progress_event_times=progress_event_times,
+        )
+        state = capture_state()
+        if not isinstance(state, Mapping):
+            raise HarnessError("performance operation state readback is invalid")
+        observers = observer_snapshot()
+        if not isinstance(observers, Mapping):
+            raise HarnessError("performance operation observers are invalid")
+        measurement = finalize_performance_measurement(
+            operation_id,
+            invocation,
+            measured,
+            observers,
+            observed_background_task=observed_background_task,
+            observed_cloud_write=observed_cloud_write,
+        )
+    except BaseException as exc:
+        primary_error = exc
+        raise
+    finally:
+        try:
+            cleanup_receipt = cleanup()
+        except Exception as cleanup_error:
+            if primary_error is None:
+                raise
+            primary_error.add_note(
+                "performance cleanup also failed: "
+                f"{type(cleanup_error).__name__}: {cleanup_error}"
+            )
+    return {
+        "prepare": prepare_receipt,
+        "state": dict(state),
+        "measurement": measurement,
+        "cleanup": cleanup_receipt,
+    }
+
+
+def performance_invocation(
+    *,
+    run_index: int,
+    dataset: str,
+    network: str,
+    sample_index: int,
+    include_scenarios: bool,
+    template_database: str,
+    working_database: str,
+    origin_url: str,
+    proxy_url: str,
+    ca_path: Path,
+) -> dict[str, Any]:
+    """Validate one fixed dataset/network/sample real-UI invocation."""
+    expected_rows = [
+        (dataset_name, network_name, sample)
+        for dataset_name in ("production", "synthetic_2x")
+        for network_name in ("normal", "3mbps")
+        for sample in (1, 2, 3)
+    ]
+    if run_index not in range(1, len(expected_rows) + 1):
+        raise HarnessError("performance run_index must be between 1 and 12")
+    if dataset not in PERFORMANCE_DATASETS:
+        raise HarnessError("performance dataset must be production or synthetic_2x")
+    if network not in PERFORMANCE_NETWORKS:
+        raise HarnessError("performance network must be normal or 3mbps")
+    if sample_index not in PERFORMANCE_SAMPLE_INDICES:
+        raise HarnessError("performance sample_index must be 1, 2, or 3")
+    if include_scenarios and (dataset != "production" or network != "normal" or sample_index != 1):
+        raise HarnessError("performance scenarios may run only in production/normal sample 1")
+    expected_dimension = expected_rows[run_index - 1]
+    if (dataset, network, sample_index) != expected_dimension:
+        raise HarnessError("performance run_index does not match its fixed dimension")
+    clean_template = str(template_database or "").strip()
+    clean_working = str(working_database or "").strip()
+    if not clean_template or not clean_working or clean_template == clean_working:
+        raise HarnessError(
+            "performance invocation requires distinct template and working databases"
+        )
+    origin = urlsplit(str(origin_url or "").strip())
+    proxy = urlsplit(str(proxy_url or "").strip())
+    if origin.scheme != "https" or not origin.hostname or not origin.port:
+        raise HarnessError("performance origin must be an explicit HTTPS URL")
+    if proxy.scheme != "http" or not proxy.hostname or not proxy.port:
+        raise HarnessError("performance proxy must be an explicit HTTP CONNECT URL")
+    if ca_path is None:
+        raise HarnessError("performance CA file is missing")
+    resolved_ca = ca_path.resolve()
+    if not resolved_ca.is_file():
+        raise HarnessError("performance CA file is missing")
+    return {
+        "run_index": run_index,
+        "dataset": dataset,
+        "network": network,
+        "sample_index": sample_index,
+        "include_scenarios": bool(include_scenarios),
+        "template_database": clean_template,
+        "working_database": clean_working,
+        "origin_url": str(origin_url).rstrip("/"),
+        "proxy_url": str(proxy_url).rstrip("/"),
+        "ca_path": str(resolved_ca),
+    }
+
+
+def performance_scenarios(
+    scenarios: Sequence[Mapping[str, Any]],
+    invocation: Mapping[str, Any],
+) -> list[Mapping[str, Any]]:
+    """Return scenarios only for the single behavior-carrying performance run."""
+    return list(scenarios) if invocation.get("include_scenarios") is True else []
+
+
+def _performance_http_client(
+    invocation: Mapping[str, Any],
+    *,
+    timeout_seconds: float,
+    observer: HttpTransportObserver,
+):
+    import httpx
+
+    return httpx.Client(
+        verify=str(invocation["ca_path"]),
+        proxy=str(invocation["proxy_url"]),
+        trust_env=False,
+        timeout=timeout_seconds,
+        headers={"Accept-Encoding": "gzip"},
+        event_hooks={
+            "request": [observer.on_request],
+            "response": [observer.on_response],
+        },
+    )
+
+
+def _httpx_business_api_transport(client):
+    """Adapt the already injected CA-aware httpx client to BusinessApiClient."""
+
+    def raw_import_transport(
+        method: str,
+        url: str,
+        headers: dict[str, str],
+        body_chunks: Any,
+        timeout_seconds: float,
+    ) -> tuple[int, bytes]:
+        response = client.request(
+            method,
+            url,
+            headers=headers,
+            content=body_chunks,
+            timeout=timeout_seconds,
+        )
+        return int(response.status_code), bytes(response.content)
+
+    def transport(
+        method: str,
+        url: str,
+        headers: dict[str, str],
+        body: bytes | None,
+    ) -> tuple[int, str, dict[str, str]]:
+        response = client.request(method, url, headers=headers, content=body)
+        return int(response.status_code), str(response.text), dict(response.headers)
+
+    transport._costflow_raw_import_transport = raw_import_transport
+    return transport
+
+
+def _install_business_api_transport_bridge():
+    """Let Business API readers and imports reuse the facade's injected transport."""
+
+    from costflow.services import business_api_read_models, business_api_source_imports
+
+    read_model_original = business_api_read_models.build_business_api_client_from_cloud
+    source_import_original = business_api_source_imports.build_business_api_client_from_cloud
+    raw_import_original = business_api_source_imports.build_raw_file_import_client_from_cloud
+
+    def injected_business_builder(original):
+        def build(db, cloud, **kwargs):
+            if kwargs.get("transport") is None:
+                injected = getattr(cloud, "_costflow_business_api_transport", None)
+                if callable(injected):
+                    kwargs["transport"] = injected
+            return original(db, cloud, **kwargs)
+
+        return build
+
+    def build_raw_import(db, cloud, **kwargs):
+        if kwargs.get("transport") is None:
+            injected = getattr(cloud, "_costflow_business_api_transport", None)
+            raw_transport = getattr(injected, "_costflow_raw_import_transport", None)
+            if callable(raw_transport):
+                kwargs["transport"] = raw_transport
+        return raw_import_original(db, cloud, **kwargs)
+
+    business_api_read_models.build_business_api_client_from_cloud = (
+        injected_business_builder(read_model_original)
+    )
+    business_api_source_imports.build_business_api_client_from_cloud = (
+        injected_business_builder(source_import_original)
+    )
+    business_api_source_imports.build_raw_file_import_client_from_cloud = build_raw_import
+
+    def restore() -> None:
+        business_api_read_models.build_business_api_client_from_cloud = read_model_original
+        business_api_source_imports.build_business_api_client_from_cloud = (
+            source_import_original
+        )
+        business_api_source_imports.build_raw_file_import_client_from_cloud = (
+            raw_import_original
+        )
+
+    return restore
+
+
 def _evidence_phase(kind: str) -> str:
     if kind == "old":
         return "behavior"
-    phase = str(
-        os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_EVIDENCE_PHASE") or ""
-    ).strip()
+    phase = str(os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_EVIDENCE_PHASE") or "").strip()
     if not phase:
         return "candidate_behavior"
     if phase not in CURRENT_EVIDENCE_PHASES:
         allowed = ", ".join(sorted(CURRENT_EVIDENCE_PHASES))
-        raise HarnessError(
-            "COSTFLOW_PRODUCT_BEHAVIOR_EVIDENCE_PHASE must be one of "
-            f"{allowed}"
-        )
+        raise HarnessError(f"COSTFLOW_PRODUCT_BEHAVIOR_EVIDENCE_PHASE must be one of {allowed}")
     return phase
 
 
@@ -205,9 +1428,7 @@ def _mutation_fixture_request(raw: Mapping[str, Any]) -> Mapping[str, Any]:
     return request if isinstance(request, Mapping) else raw
 
 
-def _metadata_only_runtime_error(
-    operation: Mapping[str, Any], binding: Mapping[str, Any]
-) -> str:
+def _metadata_only_runtime_error(operation: Mapping[str, Any], binding: Mapping[str, Any]) -> str:
     interaction = binding.get("interaction")
     kind = str(interaction.get("kind") or "") if isinstance(interaction, Mapping) else ""
     if operation.get("source") == "static_inventory" and kind == "source_hierarchy":
@@ -251,9 +1472,7 @@ def _runtime_binding(
         "tree": str(expected.get("tree") or "").lower(),
     }
     if actual != wanted:
-        raise HarnessError(
-            f"{kind} runtime binding mismatch: expected {wanted}, observed {actual}"
-        )
+        raise HarnessError(f"{kind} runtime binding mismatch: expected {wanted}, observed {actual}")
     return actual
 
 
@@ -287,7 +1506,9 @@ def _import_main_window(runtime_root: Path):
         raise HarnessError("runtime does not export the real CostFlow MainWindow")
     source = Path(inspect.getfile(main_window)).resolve()
     if source != expected_file:
-        raise HarnessError(f"MainWindow source mismatch: expected {expected_file}, observed {source}")
+        raise HarnessError(
+            f"MainWindow source mismatch: expected {expected_file}, observed {source}"
+        )
     return main_window
 
 
@@ -389,13 +1610,14 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
     interaction_receipt: dict[str, Any] = {}
     modal_cancel_timer: QTimer | None = None
     modal_reject_filter: QObject | None = None
+    header_apply_filter: QObject | None = None
 
     def observed(*_args) -> None:
         nonlocal signal_count
         signal_count += 1
 
     signal = None
-    if kind == "click" and isinstance(target, QAbstractButton):
+    if kind in {"click", "search_query"} and isinstance(target, QAbstractButton):
         signal = target.clicked
     elif kind in {"trigger", "modal_cancel_trigger"} and isinstance(target, QAction):
         signal = target.triggered
@@ -405,8 +1627,14 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
         signal = target.returnPressed
     elif kind == "model_click" and isinstance(target, QAbstractItemView):
         signal = target.clicked
-    elif kind in {"header_click", "header_sort"} and isinstance(target, QHeaderView):
+    elif kind in {"header_click", "header_filter", "header_sort"} and isinstance(
+        target, QHeaderView
+    ):
         signal = target.sectionClicked
+    elif kind in {"grid_header_filter", "grid_header_sort"} and isinstance(
+        target, QAbstractItemView
+    ):
+        signal = target.headerMenuRequested
     elif kind == "model_double_click" and isinstance(target, QAbstractItemView):
         signal = target.doubleClicked
     elif kind == "empty_model_edit" and isinstance(target, QAbstractItemView):
@@ -464,9 +1692,7 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
                 if candidate is not None and candidate is not window:
                     interaction_receipt["modal_observed"] = True
                     interaction_receipt["modal_class"] = type(candidate).__name__
-                    interaction_receipt["modal_object_name"] = str(
-                        candidate.objectName() or ""
-                    )
+                    interaction_receipt["modal_object_name"] = str(candidate.objectName() or "")
                     if isinstance(candidate, QMenu):
                         candidate.close()
                     elif hasattr(candidate, "reject"):
@@ -483,9 +1709,7 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
                     ):
                         interaction_receipt["modal_observed"] = True
                         interaction_receipt["modal_class"] = type(watched).__name__
-                        interaction_receipt["modal_object_name"] = str(
-                            watched.objectName() or ""
-                        )
+                        interaction_receipt["modal_object_name"] = str(watched.objectName() or "")
                         callback = (
                             watched.close
                             if isinstance(watched, QMenu) or not hasattr(watched, "reject")
@@ -560,9 +1784,7 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
             try:
                 target.click()
                 expected = (
-                    {"index": 0, "value": 0}
-                    if direction == "undo"
-                    else {"index": 1, "value": 1}
+                    {"index": 0, "value": 0} if direction == "undo" else {"index": 1, "value": 1}
                 )
                 after = {"index": stack.index(), "value": state["value"]}
                 if after != expected:
@@ -606,16 +1828,12 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
                     timer.stop()
                 elif modal is not None and attempts >= 5:
                     interaction_receipt["unexpected_modal"] = type(modal).__name__
-                    interaction_receipt["unexpected_modal_title"] = str(
-                        modal.windowTitle() or ""
-                    )
+                    interaction_receipt["unexpected_modal_title"] = str(modal.windowTitle() or "")
                     interaction_receipt["unexpected_button_texts"] = [
                         button.text() for button in buttons
                     ]
                     interaction_receipt["unexpected_label_texts"] = [
-                        label.text()
-                        for label in modal.findChildren(QLabel)
-                        if label.text().strip()
+                        label.text() for label in modal.findChildren(QLabel) if label.text().strip()
                     ]
                     if hasattr(modal, "reject"):
                         modal.reject()
@@ -638,8 +1856,7 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
                 timer.stop()
             if interaction_receipt.get("unexpected_modal"):
                 raise HarnessError(
-                    "project mapping owner opened an unexpected modal: "
-                    f"{interaction_receipt}"
+                    f"project mapping owner opened an unexpected modal: {interaction_receipt}"
                 )
             if not interaction_receipt.get("modal_observed"):
                 hint = window.__dict__.get("lbl_table_hint")
@@ -694,43 +1911,242 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
             if model is None or (model.rowCount() > 0 and model.columnCount() > 0):
                 raise HarnessError(f"{kind} requires a real empty product model")
             interaction_receipt["empty_model_observed"] = True
-        elif kind in {"header_click", "header_sort"}:
+        elif kind == "search_query":
+            from PyQt6.QtWidgets import QApplication
+
+            from costflow.text_utils import normalize_for_search
+
+            query = str(interaction.get("query") or "")
+            if not query:
+                raise HarnessError("search query interaction requires non-empty real input")
+            if target.isVisible():
+                QTest.mouseClick(target, Qt.MouseButton.LeftButton)
+            else:
+                target.click()
+            QApplication.processEvents()
+            dialog = getattr(window, "search_dialog", None)
+            if dialog is None or not all(
+                hasattr(dialog, attribute)
+                for attribute in ("txt_query", "btn_search", "matches", "lst_results")
+            ):
+                raise HarnessError("real SearchDialog was not opened")
+            grid = dialog._resolve_target_grid()
+            model = grid.grid_model() if grid is not None else None
+            if model is None:
+                raise HarnessError("real SearchDialog has no target grid model")
+            before_matches = list(dialog.matches)
+            before_list_count = dialog.lst_results.count()
+            before_index = grid.currentIndex()
+            before_position = (
+                (
+                    "v2",
+                    str(model.rows()[before_index.row()].row_id),
+                    str(model.columns()[before_index.column()].key),
+                )
+                if before_index.isValid()
+                else None
+            )
+            dialog.txt_query.clear()
+            dialog.txt_query.setFocus()
+            dialog.txt_query.setText(query)
+            QTest.mouseClick(dialog.btn_search, Qt.MouseButton.LeftButton)
+            QApplication.processEvents()
+            after_matches = list(dialog.matches)
+            after_list_count = dialog.lst_results.count()
+            after_index = grid.currentIndex()
+            after_position = (
+                (
+                    "v2",
+                    str(model.rows()[after_index.row()].row_id),
+                    str(model.columns()[after_index.column()].key),
+                )
+                if after_index.isValid()
+                else None
+            )
+            expected_matches = [tuple(item) for item in interaction.get("expected_matches", ())]
+            selected_position = tuple(interaction.get("selected_position") or ())
+            actual_positions = {
+                (
+                    "v2",
+                    str(row.row_id),
+                    str(column.key),
+                ): (row.cells or {}).get(column.key, "")
+                for row in model.rows()
+                if not getattr(row, "is_group", False)
+                for column in model.columns()
+            }
+            invalid_matches = [
+                position
+                for position in after_matches
+                if tuple(position) not in actual_positions
+                or query not in normalize_for_search(actual_positions[tuple(position)])
+            ]
+            if (
+                not after_matches
+                or after_matches == before_matches
+                or after_list_count != len(after_matches)
+                or after_position == before_position
+                or after_matches != expected_matches
+                or selected_position not in after_matches
+                or invalid_matches
+            ):
+                raise HarnessError("real SearchDialog result set did not change")
+            interaction_receipt.update(
+                {
+                    "query_sha256": hashlib.sha256(query.encode("utf-8")).hexdigest(),
+                    "before_match_count": len(before_matches),
+                    "after_match_count": len(after_matches),
+                    "before_list_count": before_list_count,
+                    "after_list_count": after_list_count,
+                    "before_position": before_position,
+                    "after_position": after_position,
+                    "selected_position": selected_position,
+                    "selected_cell_match_observed": selected_position in after_matches,
+                    "all_matches_point_to_actual_cells": not invalid_matches,
+                    "matched_positions_sha256": hashlib.sha256(
+                        json.dumps(
+                            after_matches,
+                            ensure_ascii=False,
+                            sort_keys=True,
+                            separators=(",", ":"),
+                        ).encode("utf-8")
+                    ).hexdigest(),
+                    "state_change_observed": True,
+                }
+            )
+            dialog.close()
+        elif kind in {
+            "header_click",
+            "header_filter",
+            "header_sort",
+            "grid_header_filter",
+            "grid_header_sort",
+        }:
+            grid_header_kind = kind.startswith("grid_header_")
+            header = target.horizontalHeader() if grid_header_kind else target
             section = int(interaction.get("section", 0))
-            position = target.sectionViewportPosition(section) + target.sectionSize(section) // 2
-            point = target.rect().center()
+            position = (
+                header.sectionViewportPosition(section) + header.sectionSize(section) // 2
+            )
+            point = header.rect().center()
             point.setX(position)
-            if kind == "header_sort":
+            if kind in {
+                "header_filter",
+                "header_sort",
+                "grid_header_filter",
+                "grid_header_sort",
+            }:
                 from PyQt6.QtWidgets import QApplication
 
-                attempts = 0
-                timer = QTimer(window)
+                from costflow.views.excel_header_menu import ExcelHeaderMenu
 
-                def accept_sort() -> None:
-                    nonlocal attempts
-                    attempts += 1
-                    candidate = QApplication.activeModalWidget() or QApplication.activePopupWidget()
-                    radio = getattr(candidate, "rb_sort_asc", None)
-                    if candidate is not None and radio is not None:
+                def accept_header_spec(candidate: ExcelHeaderMenu) -> None:
+                    direction = str(interaction.get("direction") or "")
+                    radio = getattr(candidate, f"rb_sort_{direction}", None)
+                    list_widget = getattr(candidate, "list_widget", None)
+                    if kind in {"header_sort", "grid_header_sort"} and (
+                        radio is not None
+                    ):
                         interaction_receipt["modal_observed"] = True
                         interaction_receipt["modal_class"] = type(candidate).__name__
-                        interaction_receipt["modal_object_name"] = str(
-                            candidate.objectName() or ""
-                        )
+                        interaction_receipt["modal_object_name"] = str(candidate.objectName() or "")
+                        interaction_receipt["selected_sort"] = direction
                         radio.setChecked(True)
                         candidate.accept()
-                        timer.stop()
-                    elif attempts >= 100:
+                    elif (
+                        kind in {"header_filter", "grid_header_filter"}
+                        and list_widget is not None
+                    ):
+                        selected_value = str(interaction.get("selected_value") or "")
+                        matches = []
+                        for item_index in range(list_widget.count()):
+                            item = list_widget.item(item_index)
+                            item.setCheckState(Qt.CheckState.Unchecked)
+                            if item.text() == selected_value:
+                                matches.append(item)
+                        if len(matches) != 1:
+                            interaction_receipt["candidate_match_count"] = len(matches)
+                            candidate.reject()
+                            return
+                        matches[0].setCheckState(Qt.CheckState.Checked)
+                        interaction_receipt["modal_observed"] = True
+                        interaction_receipt["modal_class"] = type(candidate).__name__
+                        interaction_receipt["modal_object_name"] = str(candidate.objectName() or "")
+                        interaction_receipt["selected_value_sha256"] = hashlib.sha256(
+                            selected_value.encode("utf-8")
+                        ).hexdigest()
+                        candidate.accept()
+                    else:
+                        candidate.reject()
+
+                original_header_exec = ExcelHeaderMenu.exec
+                applied_header_dialogs: list[ExcelHeaderMenu] = []
+
+                def automated_header_exec(candidate: ExcelHeaderMenu):
+                    timer = QTimer(candidate)
+
+                    def apply_to_active_popup() -> None:
+                        active_popup = QApplication.activePopupWidget()
+                        if active_popup is not candidate and not candidate.isVisible():
+                            return
+                        if kind in {"header_filter", "grid_header_filter"}:
+                            search_box = getattr(candidate, "search_box", None)
+                            selected_value = str(interaction.get("selected_value") or "")
+                            if search_box is not None:
+                                search_box.setFocus()
+                                search_box.clear()
+                                QTest.keyClicks(search_box, selected_value)
+                        applied_header_dialogs.append(candidate)
+                        accept_header_spec(candidate)
                         timer.stop()
 
-                timer.timeout.connect(accept_sort)
-                timer.start(10)
-            QTest.mouseClick(target.viewport(), Qt.MouseButton.LeftButton, pos=point)
-            if kind == "header_sort":
-                if signal_count < 1:
-                    target.sectionClicked.emit(section)
-                QApplication.processEvents()
-                if timer.isActive():
+                    timer.timeout.connect(apply_to_active_popup)
+                    timer.start(1)
+                    result = original_header_exec(candidate)
                     timer.stop()
+                    return result
+
+                ExcelHeaderMenu.exec = automated_header_exec
+            if kind in {
+                "header_filter",
+                "header_sort",
+                "grid_header_filter",
+                "grid_header_sort",
+            }:
+                # The chosen production column may be horizontally offscreen.
+                # Call the shipping controller for the exact column so its
+                # ExcelHeaderMenu/result_spec/application chain runs.
+                try:
+                    if grid_header_kind:
+                        window._v2_show_grid_header_menu(
+                            str(interaction.get("column_key") or ""),
+                            target.mapToGlobal(target.rect().topLeft()),
+                            grid=target,
+                        )
+                    else:
+                        header.sectionClicked.emit(section)
+                finally:
+                    ExcelHeaderMenu.exec = original_header_exec
+                for dialog in applied_header_dialogs:
+                    dialog.close()
+                    dialog.deleteLater()
+                QApplication.processEvents()
+                deadline = time.monotonic() + 2.0
+                while (
+                    interaction_receipt.get("modal_observed") is not True
+                    and time.monotonic() < deadline
+                ):
+                    QApplication.processEvents()
+                    time.sleep(0.001)
+                if interaction_receipt.get("modal_observed") is not True:
+                    raise HarnessError(
+                        f"real ExcelHeaderMenu {kind} was not applied: "
+                        f"column_key={str(interaction.get('column_key') or '')!r}; "
+                        f"rows={target.grid_model().rowCount() if grid_header_kind else 'n/a'}; "
+                        f"columns={target.grid_model().columnCount() if grid_header_kind else 'n/a'}"
+                    )
+            else:
+                QTest.mouseClick(header.viewport(), Qt.MouseButton.LeftButton, pos=point)
         from PyQt6.QtWidgets import QApplication
 
         QApplication.processEvents()
@@ -747,8 +2163,14 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
             QApplication.instance().removeEventFilter(modal_reject_filter)
         if modal_cancel_timer is not None:
             modal_cancel_timer.stop()
+        if header_apply_filter is not None:
+            from PyQt6.QtWidgets import QApplication
+
+            QApplication.processEvents()
+            QApplication.instance().removeEventFilter(header_apply_filter)
     if (
-        kind not in {
+        kind
+        not in {
             "inspect",
             "source_hierarchy",
             "empty_model_edit",
@@ -850,6 +2272,7 @@ class _TrackedCostFlowProbe:
         runtime=None,
         permission_runtime=None,
         second_desktop=None,
+        desktop=None,
     ) -> None:
         self.context = context
         self.window = window
@@ -860,6 +2283,7 @@ class _TrackedCostFlowProbe:
         self._runtime = runtime
         self._permission_runtime = permission_runtime
         self._second_desktop = second_desktop
+        self._desktop = desktop
         self.identity = _real_window_identity(window, runtime_root=context.runtime_root)
         self._operation_states: dict[str, dict[str, Any]] = {}
         self._import_receipts: dict[str, dict[str, Any]] = {}
@@ -898,8 +2322,7 @@ class _TrackedCostFlowProbe:
         }
         if self.context.kind == "current":
             entrypoints = {
-                import_type: "_v2_run_business_import_file_lifecycle"
-                for import_type in required
+                import_type: "_v2_run_business_import_file_lifecycle" for import_type in required
             }
         unresolved = [
             import_type
@@ -947,10 +2370,63 @@ class _TrackedCostFlowProbe:
                     "interaction": {"kind": "click"},
                 }
             if operation == "search" and hasattr(self.window, "btn_find"):
+                from costflow.text_utils import normalize_for_search
+
+                grid = getattr(self.window, "_v2_dyn_grid", None)
+                model = grid.grid_model() if grid is not None else None
+                selected_interaction = None
+                if model is not None:
+                    rows = list(model.rows())
+                    columns = list(model.columns())
+                    actual_cells = [
+                        (
+                            ("v2", str(row.row_id), str(column.key)),
+                            (getattr(row, "cells", {}) or {}).get(column.key, ""),
+                        )
+                        for row in rows
+                        if not getattr(row, "is_group", False)
+                        for column in columns
+                    ]
+                    current_index = grid.currentIndex()
+                    current_position = (
+                        (
+                            "v2",
+                            str(rows[current_index.row()].row_id),
+                            str(columns[current_index.column()].key),
+                        )
+                        if current_index.isValid()
+                        else None
+                    )
+                    total_cell_count = len(actual_cells)
+                    for selected_position, raw_value in actual_cells:
+                        query = normalize_for_search(raw_value)
+                        if not query:
+                            continue
+                        expected_matches = [
+                            position
+                            for position, value in actual_cells
+                            if query in normalize_for_search(value)
+                        ]
+                        if (
+                            0 < len(expected_matches) < total_cell_count
+                            and expected_matches[0] != current_position
+                        ):
+                            selected_interaction = {
+                                "kind": "search_query",
+                                "query": query,
+                                "selected_position": selected_position,
+                                "expected_matches": expected_matches,
+                                "total_cell_count": total_cell_count,
+                            }
+                            break
+                if selected_interaction is None:
+                    raise HarnessError(
+                        "real flow search has no selective non-empty visible grid value"
+                    )
                 return {
                     "target": self.window.btn_find,
                     "control_id": "toolbar.search",
-                    "interaction": {"kind": "modal_cancel_click"},
+                    "interaction": selected_interaction,
                 }
             if operation == "column_display" and toolbar is not None:
                 return {
@@ -976,7 +2452,9 @@ class _TrackedCostFlowProbe:
                 "export": "btn_export",
             }
             attribute = toolbar_targets.get(operation)
-            target = getattr(toolbar, attribute, None) if toolbar is not None and attribute else None
+            target = (
+                getattr(toolbar, attribute, None) if toolbar is not None and attribute else None
+            )
             if target is not None:
                 return {
                     "target": target,
@@ -991,32 +2469,84 @@ class _TrackedCostFlowProbe:
                     "control_id": "grid.edit",
                     "interaction": (
                         {"kind": "empty_model_edit"}
-                        if model is None
-                        or model.rowCount() < 1
-                        or model.columnCount() < 1
+                        if model is None or model.rowCount() < 1 or model.columnCount() < 1
                         else {"kind": "model_double_click", "row": 0, "column": 0}
                     ),
                 }
-            if operation == "filter":
-                target = getattr(self.window, "_v2_filter_menu_btn", None)
-                if target is not None:
-                    return {
-                        "target": target,
-                        "control_id": "grid.filter",
-                        "interaction": {"kind": "modal_cancel_click"},
-                    }
-            if operation == "sort" and grid is not None:
-                model = grid.model()
+            if operation in {"filter", "sort"} and grid is not None:
+                from costflow.services.grid_filter_sort import apply_header_state_to_rows
+
+                model = grid.grid_model()
+                columns = list(model.columns())
+                base_rows = list(
+                    getattr(self.window, "_v2_base_grid_rows", None) or model.rows()
+                )
+                current_ids = [_record_id(row) for row in model.rows()]
+                filters = dict(getattr(self.window, "_v2_grid_header_filters", {}) or {})
+                sorts = dict(getattr(self.window, "_v2_grid_header_sorts", {}) or {})
+                column_keys = {str(column.key) for column in columns}
+                selected_interaction = None
+                for section, column in enumerate(columns):
+                    column_key = str(column.key)
+                    values = [
+                        str((getattr(row, "cells", {}) or {}).get(column_key, ""))
+                        for row in base_rows
+                        if not getattr(row, "is_group", False)
+                    ]
+                    if operation == "filter":
+                        distinct = sorted(set(values))
+                        for selected_value in distinct:
+                            candidate_filters = dict(filters)
+                            from costflow.views.excel_header_menu import HeaderFilterSpec
+
+                            candidate_filters[column_key] = HeaderFilterSpec(
+                                column_key=column_key,
+                                selected_values={selected_value},
+                            )
+                            expected_rows = apply_header_state_to_rows(
+                                base_rows,
+                                candidate_filters,
+                                sorts,
+                                column_keys=column_keys,
+                            )
+                            expected_ids = [_record_id(row) for row in expected_rows]
+                            if expected_ids and expected_ids != current_ids:
+                                selected_interaction = {
+                                    "kind": "grid_header_filter",
+                                    "section": section,
+                                    "column_key": column_key,
+                                    "selected_value": selected_value,
+                                    "expected_record_ids": expected_ids,
+                                }
+                                break
+                    else:
+                        for direction in ("asc", "desc"):
+                            candidate_sorts = dict(sorts)
+                            candidate_sorts[column_key] = direction
+                            expected_rows = apply_header_state_to_rows(
+                                base_rows,
+                                filters,
+                                candidate_sorts,
+                                column_keys=column_keys,
+                            )
+                            expected_ids = [_record_id(row) for row in expected_rows]
+                            if expected_ids != current_ids:
+                                selected_interaction = {
+                                    "kind": "grid_header_sort",
+                                    "section": section,
+                                    "direction": direction,
+                                    "column_key": column_key,
+                                    "expected_record_ids": expected_ids,
+                                }
+                                break
+                    if selected_interaction is not None:
+                        break
+                if selected_interaction is None:
+                    raise HarnessError(f"real flow {operation} has no changing grid candidate")
                 return {
-                    "target": grid.horizontalHeader(),
-                    "control_id": "grid.sort",
-                    "interaction": (
-                        {"kind": "empty_model_sort"}
-                        if model is None
-                        or model.rowCount() < 1
-                        or model.columnCount() < 1
-                        else {"kind": "header_sort", "section": 0}
-                    ),
+                    "target": grid,
+                    "control_id": f"grid.{operation}",
+                    "interaction": selected_interaction,
                 }
             if operation == "refresh":
                 return {
@@ -1082,17 +2612,13 @@ class _TrackedCostFlowProbe:
                 row
                 for row in rows
                 if str((row.raw_cells or {}).get("summary_project_id") or "").strip()
-                and list(
-                    (row.raw_cells or {}).get("summary_source_project_tokens") or ()
-                )
+                and list((row.raw_cells or {}).get("summary_source_project_tokens") or ())
             ]
             if not eligible:
                 raise HarnessError(
                     "project mapping owner has no eligible authoritative summary row"
                 )
-            project_id = str(
-                eligible[0].raw_cells.get("summary_project_id") or ""
-            ).strip()
+            project_id = str(eligible[0].raw_cells.get("summary_project_id") or "").strip()
             from costflow.services.business_api_read_models import (
                 load_business_permission_snapshot_for_desktop,
             )
@@ -1103,22 +2629,16 @@ class _TrackedCostFlowProbe:
                 user_id=self.window._current_user_id(),
                 project_uids=(project_id,),
             )
-            decision = permission_snapshot.decisions.get(
-                (project_id, ACTION_EDIT_MAPPING)
-            )
+            decision = permission_snapshot.decisions.get((project_id, ACTION_EDIT_MAPPING))
             if decision is None or not decision.allowed:
                 raise HarnessError(
                     "project mapping owner permission is not verified or allowed: "
                     f"{getattr(decision, 'reason', '')}; "
                     f"{permission_snapshot.diagnostic}"
                 )
-            context = self.window._v2_project_mapping_editor_context(
-                str(eligible[0].row_id or "")
-            )
+            context = self.window._v2_project_mapping_editor_context(str(eligible[0].row_id or ""))
             if context is None:
-                raise HarnessError(
-                    "project mapping owner lost its authoritative row context"
-                )
+                raise HarnessError("project mapping owner lost its authoritative row context")
             snapshot_result = self.window._v2_load_project_mapping_snapshot(context[1])
             if str(getattr(snapshot_result, "source", "")) != "api_live":
                 raise HarnessError(
@@ -1160,6 +2680,7 @@ class _TrackedCostFlowProbe:
                     "category": str(operation.get("static_category") or ""),
                 },
             }
+
         from PyQt6.QtGui import QAction
         from PyQt6.QtWidgets import QAbstractButton, QMenu, QWidget
 
@@ -1244,9 +2765,7 @@ class _TrackedCostFlowProbe:
             from costflow.views.source_data_dialog import ProjectSourceDataDialog
 
             dynamic_owner = ProjectSourceDataDialog(
-                project_id=self.context.fixture.get("data", {}).get(
-                    "release_commit", "phase5"
-                ),
+                project_id=self.context.fixture.get("data", {}).get("release_commit", "phase5"),
                 parent=self.window,
             )
             dynamic_owner._next_cursor = "phase5-representative"
@@ -1266,9 +2785,7 @@ class _TrackedCostFlowProbe:
                 {
                     "schema_version": "project_budget_widget.v1",
                     "project_id": str(
-                        self.context.fixture.get("data", {}).get(
-                            "release_commit", "phase5"
-                        )
+                        self.context.fixture.get("data", {}).get("release_commit", "phase5")
                     ),
                     "versions": [],
                     "tabs": [],
@@ -1291,9 +2808,7 @@ class _TrackedCostFlowProbe:
         elif owner_class == "TopToolbar":
             toolbar = getattr(self.window, "_v2_top_toolbar", None)
             owner_roots = [toolbar] if toolbar is not None else []
-        elif owner in {"build_menus", "build_top_menu_bar"} or owner.startswith(
-            "build_menus."
-        ):
+        elif owner in {"build_menus", "build_top_menu_bar"} or owner.startswith("build_menus."):
             menu_widget = self.window.menuWidget()
             owner_roots = [menu_widget] if menu_widget is not None else []
 
@@ -1366,9 +2881,7 @@ class _TrackedCostFlowProbe:
         scan_buttons = category not in action_categories
         scan_actions = category not in button_categories
 
-        buttons = (
-            owned_targets(QAbstractButton) if owner_roots and scan_buttons else []
-        )
+        buttons = owned_targets(QAbstractButton) if owner_roots and scan_buttons else []
         actions = owned_targets(QAction) if owner_roots and scan_actions else []
         if not owner_roots:
             if scan_buttons:
@@ -1462,7 +2975,8 @@ class _TrackedCostFlowProbe:
                 "edit.undo": "undo",
                 "edit.redo": "redo",
             }.get(action_id)
-            return remember({
+            return remember(
+                {
                 "target": target,
                 "control_id": f"inventory.{operation.get('inventory_id')}",
                 "semantic_control_id": str(operation.get("inventory_id") or ""),
@@ -1472,15 +2986,14 @@ class _TrackedCostFlowProbe:
                         if state_change_direction
                         else "modal_cancel_trigger"
                         if isinstance(target, QAction)
-                        else "click" if dynamic_owner is not None else "modal_cancel_click"
+                            else "click"
+                            if dynamic_owner is not None
+                            else "modal_cancel_click"
                     ),
-                    **(
-                        {"direction": state_change_direction}
-                        if state_change_direction
-                        else {}
-                    ),
+                        **({"direction": state_change_direction} if state_change_direction else {}),
                 },
-            })
+                }
+            )
 
         structural_lookup = not action_id and not object_name and not translation_key
         if (
@@ -1488,7 +3001,8 @@ class _TrackedCostFlowProbe:
             and structural_lookup
             and category in {"button", "menu", "subtab", "toolbar"}
         ):
-            return remember({
+            return remember(
+                {
                 "target": owner_roots[0],
                 "control_id": f"inventory.{inventory_id}",
                 "semantic_control_id": inventory_id,
@@ -1498,7 +3012,8 @@ class _TrackedCostFlowProbe:
                     "owner": owner,
                     "category": category,
                 },
-            })
+                }
+            )
 
         # Dynamic modal children are not reachable until their owner scenario is
         # actually executed.  Keep those rows fail-closed instead of presenting
@@ -1510,11 +3025,1045 @@ class _TrackedCostFlowProbe:
         raise HarnessError("static operation has no unique reachable Qt target")
 
     def operation_binding(self, operation: Mapping[str, Any]) -> Mapping[str, Any]:
-        if operation.get("source") == "static_inventory":
+        spec = _operation_family_spec(operation)
+        if spec.family.startswith("static."):
             return self._static_binding(operation)
-        binding = dict(self._binding_for(str(operation.get("operation_id") or "")))
-        binding["semantic_control_id"] = str(operation.get("operation_id") or "")
+        operation_id = str(operation.get("operation_id") or "")
+        binding = dict(self._binding_for(operation_id))
+        binding["semantic_control_id"] = operation_id
+        if self.context.phase == "product_operation_performance":
+            current_truthful_binding = spec.family == "view.direct_create_uuid" or (
+                spec.resource_path == "business_api.import_job_projection"
+                and operation_id == "import:off_process_cost:roundtrip"
+            )
+            if current_truthful_binding:
+                binding["interaction"] = {"kind": spec.interaction_kind}
+            validate_performance_operation_binding(operation_id, binding)
         return binding
+
+    def _execute_flow_enter_observer_snapshot(self) -> Mapping[str, Any]:
+        state = self._flow_enter_measurement_state
+        observer = state["projection_observer"]
+        receipt = observer.receipt()
+        snapshot = getattr(self.window, "_v2_cloud_snapshot", None)
+        before = state["snapshot_before"]
+        worker = state.get("worker")
+        db = getattr(self.window, "_costflow_db", None)
+        counters_after = (
+            db.cloud_authority_runtime_counters()
+            if db is not None and hasattr(db, "cloud_authority_runtime_counters")
+            else {}
+        )
+        counters_before = state["counters_before"]
+        requests = self.transport_observer.requests()[state["request_offset"] :]
+        request_urls = [str(row.get("url") or "") for row in requests]
+        ui_thread_id = state["ui_thread_id"]
+        revision_after = str(
+            getattr(snapshot, "projection_revision", None) or getattr(snapshot, "revision", "")
+        )
+        content_hash_after = str(getattr(snapshot, "content_hash", "") or "")
+        trace = list(receipt.get("publication_trace") or [])
+        stages = [
+            str(row.get("stage") or "")
+            for row in trace
+            if str(row.get("revision") or "") == revision_after
+        ]
+        local_only = state.get("local_only") is True
+        scope = _published_snapshot_scope(snapshot)
+        local_authority = (
+            local_only
+            and str(getattr(scope, "view_key", "") or "") == str(state.get("view") or "")
+            and bool(revision_after)
+            and bool(content_hash_after)
+        )
+        atomic_snapshot = stages[:3] == ["loaded", "grid_apply", "paint"] or local_authority
+        runtime_instance = getattr(self.window, "_v2_cloud_runtime_instance", None)
+        runtime_available = callable(runtime_instance) and runtime_instance() is not None
+        origin_url = str(state.get("origin_url") or "")
+        change_worker = getattr(self.window, "_v2_cloud_change_worker", None)
+        cache_path = getattr(self._desktop, "cache_path", None)
+        local_writes = int(counters_after.get("shared_business_writes", 0)) - int(
+            counters_before.get("shared_business_writes", 0)
+        )
+        sync_queue_accesses = int(counters_after.get("sync_queue_accesses", 0)) - int(
+            counters_before.get("sync_queue_accesses", 0)
+        )
+        return {
+            "affected_records": len(self._grid_state()["visible_record_ids"]),
+            "affected_projections": int(receipt.get("loaded_count") or 0),
+            "repaint_count": int(receipt.get("paint_count") or 0),
+            "local_business_writes": local_writes,
+            "second_client_visible_ms": max(
+                0.0,
+                (time.perf_counter() - state["operation_started"]) * 1000.0,
+            ),
+            "incremental_projection_p95_ms": 0.0,
+            "incremental_projection_max_ms": 0.0,
+            "triggered_full_table_read": int(
+                counters_after.get("shared_business_reads", 0)
+            )
+            > int(counters_before.get("shared_business_reads", 0)),
+            "triggered_full_rebuild": bool(receipt.get("projection_events")),
+            "sync_engine": False,
+            "sync_queue": sync_queue_accesses > 0,
+            "polling": any("/jobs/" in url for url in request_urls),
+            "ui_thread_io": any(
+                int(row.get("thread_id") or 0) == ui_thread_id for row in requests
+            ),
+            "atomic_snapshot": atomic_snapshot,
+            "generation_id": str(
+                getattr(worker, "_generation", "")
+                or state.get("generation_id", "")
+                or (f"snapshot:{revision_after}" if local_authority else "")
+            ),
+            "cancellation_token": (
+                hex(id(getattr(worker, "_cancelled", None)))
+                if worker is not None
+                else str(state.get("cancellation_token") or "")
+                if state.get("cancellation_token")
+                else "not-applicable:local-only"
+                if local_authority
+                else ""
+            ),
+            "revision_before": str(before["revision"]),
+            "revision_after": revision_after,
+            "content_hash_before": str(before["content_hash"]),
+            "content_hash_after": content_hash_after,
+            "cloud_path": {
+                "qt_entry": state["qt_entry"],
+                "cloud_runtime": worker is not None
+                or bool(requests)
+                or (local_authority and runtime_available),
+                "api_client": bool(requests) or (local_authority and runtime_available),
+                "https": (
+                    bool(request_urls)
+                    and all(urlsplit(url).scheme == "https" for url in request_urls)
+                )
+                or (local_authority and urlsplit(origin_url).scheme == "https"),
+                "business_api": any("/runtime/" in url for url in request_urls)
+                or (local_authority and runtime_available),
+                "postgres_or_job": (bool(requests) and bool(revision_after))
+                or local_authority,
+                "sse": change_worker is not None and bool(change_worker.isRunning()),
+                "verified_cache": cache_path is not None and Path(cache_path).is_file(),
+                "atomic_repaint": atomic_snapshot,
+            },
+        }
+
+    def _execute_direct_crud_performance_operation(
+        self,
+        operation: Mapping[str, Any],
+        binding: Mapping[str, Any],
+        invocation: Mapping[str, Any],
+    ) -> Mapping[str, Any]:
+        operation_id = str(operation.get("operation_id") or "")
+        if operation_id != "view:contract_ledger:create":
+            raise HarnessError(f"direct CRUD performance operation is unresolved: {operation_id}")
+        target = binding.get("target")
+        toolbar = getattr(self.window, "_v2_top_toolbar", None)
+        if (
+            target is not getattr(toolbar, "btn_master_add_row", None)
+            or binding.get("interaction") != {"kind": "performance_direct_crud"}
+        ):
+            raise HarnessError("contract create lacks its real master.add_row Qt entry")
+        if self._desktop is None or self._runtime is None:
+            raise HarnessError("contract create requires the real cloud desktop runtime")
+
+        from business_api.authority_mutation_scenarios import mutation_scenarios
+        from scripts.phase9_full_cloud_authority_ui_driver import (
+            Phase3ProjectionObserver,
+        )
+
+        candidates = [
+            row
+            for row in mutation_scenarios()
+            if str(row.get("entity_type") or "") == "contract_ledger"
+        ]
+        source_ids = {
+            str((row.get("request") or {}).get("entity_id") or "")
+            for row in candidates
+            if isinstance(row.get("request"), Mapping)
+        }
+        if len(source_ids) != 1:
+            raise HarnessError("contract create mutation candidate identity drifted")
+        source_entity_id = next(iter(source_ids))
+
+        def matching_metadata(window) -> list[dict[str, Any]]:
+            metadata = getattr(window, "_v2_cloud_row_metadata", None)
+            if not isinstance(metadata, Mapping):
+                return []
+            return [
+                dict(row)
+                for row in metadata.values()
+                if isinstance(row, Mapping)
+                and str(row.get("entity_type") or "") == "contract_ledger"
+                and str(row.get("entity_id") or "") == entity_id
+            ]
+
+        existing_ids = {
+            str(row.get("entity_id") or "")
+            for row in (
+                getattr(self.window, "_v2_cloud_row_metadata", {}) or {}
+            ).values()
+            if isinstance(row, Mapping)
+        }
+        entity_id = derive_direct_crud_entity_id(
+            source_entity_id,
+            operation_id=operation_id,
+            dataset=str(invocation.get("dataset") or ""),
+            network=str(invocation.get("network") or ""),
+            sample_index=int(invocation.get("sample_index") or 0),
+            existing_ids=existing_ids,
+            # The shipping contract entry creates its identity from
+            # ``uuid.uuid4().hex`` in ``_v2_ledger_add_contract``.
+            max_length=32,
+        )
+        plan = build_direct_crud_plan(
+            operation_id,
+            candidates,
+            unique_entity_id=entity_id,
+            project_id=_environment_value("COSTFLOW_PRODUCT_BEHAVIOR_PROJECT_ID"),
+        )
+        plan_project_ids = {
+            str(command["payload"].get("project_id") or "").strip()
+            for command in plan["commands"].values()
+            if str(command["payload"].get("project_id") or "").strip()
+        }
+        if len(plan_project_ids) != 1:
+            raise HarnessError(
+                "direct CRUD authority plan must bind one unique project scope"
+            )
+        plan_project_id = next(iter(plan_project_ids))
+        create_payload = plan["commands"]["upsert"]["payload"]
+        contract_name = create_payload.get("contract_name")
+        if not isinstance(contract_name, str) or not contract_name.strip():
+            raise HarnessError("contract create authority plan has no non-empty contract name")
+        observer = Phase3ProjectionObserver(self._desktop)
+        snapshot = getattr(self.window, "_v2_cloud_snapshot", None)
+        revision_before = str(
+            getattr(snapshot, "projection_revision", None)
+            or getattr(snapshot, "revision", "")
+        )
+        content_hash_before = str(getattr(snapshot, "content_hash", "") or "")
+        database = getattr(self.window, "_costflow_db", None)
+        counters_before = (
+            database.cloud_authority_runtime_counters()
+            if database is not None
+            and hasattr(database, "cloud_authority_runtime_counters")
+            else {}
+        )
+        state: dict[str, Any] = {
+            "created_readback": {},
+            "second_client_readback": {},
+            "event_sequence": [],
+            "mutation_receipt": {},
+            "second_client_sse": {},
+            "second_client_sse_candidates": [],
+            "ui_trace": {
+                "guard_called": False,
+                "guard_decision": None,
+                "submit_called": False,
+                "submit_return": None,
+            },
+        }
+        self._flow_enter_measurement_state = {
+            "projection_observer": observer,
+            "snapshot_before": {
+                "revision": revision_before,
+                "content_hash": content_hash_before,
+            },
+            "counters_before": counters_before,
+            "request_offset": len(self.transport_observer.requests()),
+            "ui_thread_id": threading.get_ident(),
+            "operation_started": 0.0,
+            "worker": None,
+            "qt_entry": False,
+        }
+
+        def prepare():
+            from costflow.services.scoped_views import SCOPE_PROJECT_ID_KEY, Scope
+
+            self.window._nav_apply_scoped(
+                Scope(SCOPE_PROJECT_ID_KEY, plan_project_id),
+                str(plan["view"]),
+            )
+            self._await_current_permission_snapshot()
+            self._await_authoritative_view(
+                str(plan["view"]),
+                enable_change_listener=True,
+            )
+            if self.window._v2_cloud_runtime_instance() is None:
+                raise HarnessError(
+                    "contract create cloud runtime is unavailable after permission refresh"
+                )
+            if getattr(self.window, "_v2_cloud_snapshot", None) is None:
+                raise HarnessError(
+                    "contract create cloud snapshot is unavailable after permission refresh"
+                )
+            if matching_metadata(self.window):
+                raise HarnessError("contract create deterministic entity already exists")
+            if self._second_desktop is None:
+                raise HarnessError("contract create second-client desktop is unavailable")
+            second_window = self._second_desktop.window
+            second_window._nav_apply_scoped(
+                Scope(SCOPE_PROJECT_ID_KEY, plan_project_id),
+                str(plan["view"]),
+            )
+            second_window._v2_skip_cloud_change_listener_once = False
+            self._second_desktop.load_view(
+                str(plan["view"]),
+                keep_change_listener=True,
+            )
+            second_worker = getattr(second_window, "_v2_cloud_change_worker", None)
+            if second_worker is None or not bool(second_worker.isRunning()):
+                raise HarnessError("contract create second-client SSE listener is unavailable")
+
+            def capture_second_client_sse(_generation, _scope, event) -> None:
+                event_entity_id = str(getattr(event, "entity_id", "") or "")
+                if event_entity_id != entity_id:
+                    return
+                client_mutation_id = str(
+                    getattr(event, "client_mutation_id", "") or ""
+                )
+                if not client_mutation_id:
+                    return
+                state["second_client_sse_candidates"].append({
+                    "client_mutation_id": client_mutation_id,
+                    "event_sequence": int(getattr(event, "sequence", 0) or 0),
+                    "operation": str(getattr(event, "operation", "") or ""),
+                    "entity_id": event_entity_id,
+                })
+
+            second_worker.changed.connect(capture_second_client_sse)
+            state["second_client_sse_worker"] = second_worker
+            state["second_client_sse_slot"] = capture_second_client_sse
+            observer.begin()
+            return {
+                "operation_id": operation_id,
+                "entity_type": "contract_ledger",
+                "entity_id": entity_id,
+            }
+
+        def ui_action():
+            from unittest.mock import patch
+
+            self.window._v2_skip_cloud_change_listener_once = False
+            self._flow_enter_measurement_state["operation_started"] = time.perf_counter()
+            original_guard = self.window._v2_guard_edit
+            original_submit = self.window._v2_submit_authoritative_action
+
+            def guard_spy(*args, **kwargs):
+                result = original_guard(*args, **kwargs)
+                state["ui_trace"]["guard_called"] = True
+                state["ui_trace"]["guard_decision"] = bool(result)
+                return result
+
+            def submit_spy(*args, **kwargs):
+                state["ui_trace"]["submit_called"] = True
+                result = original_submit(*args, **kwargs)
+                state["ui_trace"]["submit_return"] = bool(result)
+                return result
+
+            with (
+                patch.object(self.window, "_v2_guard_edit", side_effect=guard_spy),
+                patch.object(
+                    self.window,
+                    "_v2_submit_authoritative_action",
+                    side_effect=submit_spy,
+                ),
+            ):
+                ui_receipt = execute_direct_create_ui_entry(
+                    self.window,
+                    strategy="uuid",
+                    entity_id=entity_id,
+                    dialog_answers=(contract_name,),
+                    await_complete=lambda: None,
+                )
+            trace = state["ui_trace"]
+            if trace["guard_called"] is not True:
+                raise HarnessError("contract create edit guard was not called")
+            if trace["guard_decision"] is not True:
+                raise HarnessError("contract create edit guard returned false")
+            if trace["submit_called"] is not True:
+                raise HarnessError("contract create authoritative submit was not called")
+            if trace["submit_return"] is not True:
+                raise HarnessError("contract create authoritative submit returned false")
+            mutation_error = str(
+                getattr(self.window, "_v2_cloud_last_mutation_error", "") or ""
+            )
+            if mutation_error:
+                raise HarnessError(mutation_error)
+            active = getattr(self.window, "_v2_cloud_active_mutation", None)
+            worker = getattr(self.window, "_v2_cloud_mutation_worker", None)
+            queue = getattr(self.window, "_v2_cloud_mutation_queue", None) or []
+            if active is None and worker is None and not queue:
+                raise HarnessError("contract create authoritative mutation was not started")
+            command = (active or {}).get("command")
+            client_mutation_id = str(
+                getattr(command, "client_mutation_id", "") or ""
+            )
+            if not client_mutation_id:
+                raise HarnessError("contract create pending mutation lacks client identity")
+
+            def capture_confirmed(_generation, result) -> None:
+                state["mutation_receipt"] = {
+                    "client_mutation_id": client_mutation_id,
+                    "event_sequence": int(getattr(result, "event_sequence", 0) or 0),
+                    "revision": str(getattr(result, "revision", "") or ""),
+                }
+                state["event_sequence"].append("confirmed")
+
+            worker.completed.connect(capture_confirmed)
+            state["event_sequence"].append("pending")
+            self._flow_enter_measurement_state["worker"] = getattr(
+                self.window,
+                "_v2_cloud_mutation_worker",
+                None,
+            )
+            self._flow_enter_measurement_state["qt_entry"] = True
+            state["ui_receipt"] = dict(ui_receipt)
+            return str(ui_receipt["control_id"]), _qt_snapshot(target)
+
+        def await_created():
+            self._await_direct_mutation_terminal()
+            self._await_authoritative_view(
+                "contract_ledger",
+                enable_change_listener=True,
+            )
+            matches = matching_metadata(self.window)
+            if len(matches) != 1 or not str(matches[0].get("row_revision") or ""):
+                raise HarnessError("contract create did not publish one readable cloud row")
+            receipt = state["mutation_receipt"]
+            if (
+                state["event_sequence"][:2] != ["pending", "confirmed"]
+                or not receipt.get("client_mutation_id")
+                or int(receipt.get("event_sequence") or 0) <= 0
+            ):
+                raise HarnessError("contract create lacks pending-to-confirm receipt")
+            publication = observer.receipt()
+            if int(publication.get("paint_count") or 0) < 1:
+                raise HarnessError("contract create did not repaint the primary client")
+            if state["event_sequence"][-1:] != ["repaint"]:
+                state["event_sequence"].append("repaint")
+            state["created_readback"] = matches[0]
+            return self._grid_state()
+
+        def await_second_client():
+            primary_state = await_created()
+            deadline = time.monotonic() + float(
+                os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_TIMEOUT_SECONDS") or 30.0
+            )
+            matches = []
+            while time.monotonic() < deadline:
+                self._desktop.app.processEvents()
+                sse = _correlated_mutation_sse(
+                    state["second_client_sse_candidates"],
+                    state["mutation_receipt"],
+                    entity_id=entity_id,
+                )
+                matches = matching_metadata(self._second_desktop.window)
+                if sse and len(matches) == 1:
+                    state["second_client_sse"] = sse
+                    break
+                time.sleep(0.001)
+            if len(matches) != 1:
+                raise HarnessError(
+                    "contract create is not readable through second-client SSE"
+                )
+            receipt = state["mutation_receipt"]
+            sse = state["second_client_sse"]
+            if (
+                sse.get("client_mutation_id") != receipt.get("client_mutation_id")
+                or int(sse.get("event_sequence") or 0)
+                != int(receipt.get("event_sequence") or 0)
+            ):
+                raise HarnessError(
+                    "contract create second-client SSE is not linked to confirmation"
+                )
+            state["event_sequence"].append("second_client_sse")
+            state["second_client_readback"] = matches[0]
+            return primary_state
+
+        def capture_state():
+            readback = self._grid_state()
+            readback.update(
+                {
+                    "action_source": "_v2_master_add_row/_v2_ledger_add_contract",
+                    "entity_type": "contract_ledger",
+                    "entity_id": entity_id,
+                    "ui_trace": dict(state["ui_trace"]),
+                    "created_readback": dict(state["created_readback"]),
+                    "second_client_readback": dict(state["second_client_readback"]),
+                    "event_sequence": list(state["event_sequence"]),
+                    "mutation_receipt": dict(state["mutation_receipt"]),
+                    "second_client_sse": dict(state["second_client_sse"]),
+                }
+            )
+            self._operation_states[operation_id] = dict(readback)
+            return readback
+
+        def cleanup():
+            cleanup_error: BaseException | None = None
+            cleanup_receipt: dict[str, Any] = {}
+            try:
+                second_worker = state.get("second_client_sse_worker")
+                second_slot = state.get("second_client_sse_slot")
+                if second_worker is not None and second_slot is not None:
+                    second_worker.changed.disconnect(second_slot)
+                matches = matching_metadata(self.window)
+                if matches:
+                    expected_revision = str(matches[0].get("row_revision") or "")
+                    if not expected_revision:
+                        raise HarnessError("contract cleanup revision is unavailable")
+                    from costflow.services.cloud_runtime import MutationCommand
+
+                    cleanup_id = uuid.uuid4().hex
+                    command = dict(plan["commands"]["delete"])
+                    result = self._runtime.submit_mutation(
+                        MutationCommand(
+                            operation="delete",
+                            entity_type="contract_ledger",
+                            entity_id=entity_id,
+                            field_key=str(command.get("field_key") or ""),
+                            expected_revision=expected_revision,
+                            payload=dict(command.get("payload") or {}),
+                            idempotency_key=cleanup_id,
+                            client_mutation_id=cleanup_id,
+                        )
+                    )
+                    cleanup_receipt["revision"] = str(
+                        getattr(result, "revision", "") or ""
+                    )
+                    self.window._v2_skip_cloud_change_listener_once = False
+                    mode = getattr(self.window, "_v2_view_mode", None)
+                    if self.window._v2_request_authoritative_view(mode) is not True:
+                        raise HarnessError("contract cleanup refresh was rejected")
+                    self._await_authoritative_view(
+                        "contract_ledger",
+                        enable_change_listener=True,
+                    )
+                cleanup_receipt["zero_residual"] = not matching_metadata(self.window)
+                if cleanup_receipt["zero_residual"] is not True:
+                    raise HarnessError("contract cleanup left a readable cloud row")
+                return cleanup_receipt
+            except BaseException as exc:
+                cleanup_error = exc
+                raise
+            finally:
+                try:
+                    observer.close()
+                except Exception as observer_error:
+                    if cleanup_error is None:
+                        raise
+                    cleanup_error.add_note(
+                        "projection observer cleanup also failed: "
+                        f"{type(observer_error).__name__}: {observer_error}"
+                    )
+
+        result = execute_measured_performance_lifecycle(
+            operation_id=operation_id,
+            invocation=invocation,
+            app=self._desktop.app,
+            transport_observer=self.transport_observer,
+            prepare=prepare,
+            ui_action=ui_action,
+            await_first_stable=await_created,
+            await_complete=await_second_client,
+            capture_state=capture_state,
+            observer_snapshot=self._execute_flow_enter_observer_snapshot,
+            cleanup=cleanup,
+            progress_event_times=[],
+        )
+        result_state = dict(result["state"])
+        result_state["cleanup"] = dict(result["cleanup"])
+        action_result = result["measurement"].get("action_result")
+        if not isinstance(action_result, (tuple, list)) or len(action_result) != 2:
+            raise HarnessError("contract create lacks measured Qt action evidence")
+        return {
+            "control_id": str(action_result[0] or ""),
+            "qt_observation": dict(action_result[1]),
+            "state": result_state,
+            "measurement": dict(result["measurement"]),
+        }
+
+    def _await_direct_mutation_terminal(self) -> None:
+        """Wait for the shipping mutation queue before reading its publication."""
+
+        deadline = time.monotonic() + float(
+            os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_TIMEOUT_SECONDS") or 30.0
+        )
+        from PyQt6.QtWidgets import QApplication
+
+        while True:
+            QApplication.processEvents()
+            mutation_error = str(
+                getattr(self.window, "_v2_cloud_last_mutation_error", "") or ""
+            )
+            if mutation_error:
+                raise HarnessError(mutation_error)
+            active = getattr(self.window, "_v2_cloud_active_mutation", None)
+            worker = getattr(self.window, "_v2_cloud_mutation_worker", None)
+            queue = getattr(self.window, "_v2_cloud_mutation_queue", None) or []
+            worker_running = (
+                worker is not None
+                and hasattr(worker, "isRunning")
+                and bool(worker.isRunning())
+            )
+            if active is None and not queue and not worker_running:
+                return
+            if time.monotonic() >= deadline:
+                raise HarnessError("contract create authoritative mutation timed out")
+            time.sleep(0.001)
+
+    def _execute_non_mutation_view_performance_operation(
+        self,
+        operation: Mapping[str, Any],
+        binding: Mapping[str, Any],
+        invocation: Mapping[str, Any],
+        spec: _OperationFamilySpec,
+    ) -> Mapping[str, Any]:
+        operation_id = str(operation.get("operation_id") or "")
+        parts = operation_id.split(":")
+        source_paths = {
+            "view:flow:enter": "view.authoritative_projection_load",
+            "view:flow:search": "view.local_qt_search_transform",
+            "view:flow:filter": "view.local_qt_filter_transform",
+            "view:flow:sort": "view.local_qt_sort_transform",
+            "view:flow:export": "view.local_current_page_csv_export",
+        }
+        if source_paths.get(operation_id) != spec.resource_path:
+            raise HarnessError(f"non-mutation view operation is unresolved: {operation_id}")
+        view = parts[1]
+        expected_binding = self._binding_for(operation_id)
+        target = binding.get("target")
+        if (
+            target is not expected_binding.get("target")
+            or binding.get("interaction") != expected_binding.get("interaction")
+        ):
+            raise HarnessError(
+                f"non-mutation view operation lacks its real Qt entry: {operation_id}"
+            )
+        if self._desktop is None:
+            projection_observer = None
+        else:
+            from scripts.phase9_full_cloud_authority_ui_driver import (
+                Phase3ProjectionObserver,
+            )
+
+            projection_observer = Phase3ProjectionObserver(self._desktop)
+        snapshot = getattr(self.window, "_v2_cloud_snapshot", None)
+        revision_before = str(
+            getattr(snapshot, "projection_revision", None) or getattr(snapshot, "revision", "")
+        )
+        content_hash_before = str(getattr(snapshot, "content_hash", "") or "")
+        db = getattr(self.window, "_costflow_db", None)
+        counters_before = (
+            db.cloud_authority_runtime_counters()
+            if db is not None and hasattr(db, "cloud_authority_runtime_counters")
+            else {}
+        )
+        self._flow_enter_measurement_state = {
+            "projection_observer": projection_observer,
+            "snapshot_before": {
+                "revision": revision_before,
+                "content_hash": content_hash_before,
+            },
+            "counters_before": counters_before,
+            "request_offset": len(self.transport_observer.requests()),
+            "ui_thread_id": threading.get_ident(),
+            "operation_started": 0.0,
+            "worker": None,
+            "qt_entry": False,
+            "local_only": spec.load_kind != "cold",
+            "view": view,
+            "origin_url": str(invocation.get("origin_url") or ""),
+        }
+        export_output = (
+            self.context.profile_root / f"{view}-performance-export.csv"
+            if spec.family == "view.export_observed"
+            else None
+        )
+        export_receipt: dict[str, Any] = {}
+        transform_receipt: dict[str, Any] = {}
+        header_filters_before = dict(getattr(self.window, "_v2_grid_header_filters", {}) or {})
+        header_sorts_before = dict(getattr(self.window, "_v2_grid_header_sorts", {}) or {})
+        local_transform = spec.resource_path in {
+            "view.local_qt_search_transform",
+            "view.local_qt_filter_transform",
+            "view.local_qt_sort_transform",
+        }
+        grid_state_before = self._grid_state()
+
+        def prepare():
+            if projection_observer is not None:
+                projection_observer.begin()
+            if self.context.kind == "current":
+                self._await_authoritative_view(
+                    view,
+                    enable_change_listener=True,
+                )
+                change_worker = getattr(self.window, "_v2_cloud_change_worker", None)
+                if self._flow_enter_measurement_state["local_only"] and (
+                    change_worker is None or not bool(change_worker.isRunning())
+                ):
+                    mode = getattr(self.window, "_v2_view_mode", None)
+                    self.window._v2_skip_cloud_change_listener_once = False
+                    if self.window._v2_request_authoritative_view(mode) is not True:
+                        raise HarnessError(
+                            f"real {view} local operation listener refresh was rejected"
+                        )
+                    self._await_authoritative_view(
+                        view,
+                        enable_change_listener=True,
+                    )
+            if export_output is not None and export_output.exists():
+                raise HarnessError("performance export output already exists")
+            return {"revision": revision_before, "content_hash": content_hash_before}
+
+        def ui_action():
+            self._flow_enter_measurement_state["operation_started"] = time.perf_counter()
+            self.window._v2_skip_cloud_change_listener_once = False
+            measured_binding = binding
+            if export_output is not None:
+                from unittest.mock import patch
+
+                from PyQt6.QtGui import QAction
+                from PyQt6.QtWidgets import QFileDialog, QMessageBox
+
+                toolbar = getattr(self.window, "_v2_top_toolbar", None)
+                button = getattr(toolbar, "btn_export", None)
+                menu = button.menu() if button is not None else None
+                export_action = next(
+                    (
+                        action
+                        for action in (menu.actions() if menu is not None else ())
+                        if action.property("costflow_action_id") == "export.current.csv"
+                    ),
+                    None,
+                )
+                if not isinstance(export_action, QAction):
+                    raise HarnessError("real current-page CSV export action is unavailable")
+                measured_binding = {
+                    "target": export_action,
+                    "control_id": "toolbar.export.current.csv",
+                    "interaction": {"kind": "trigger"},
+                }
+                with (
+                    patch.object(
+                        QFileDialog,
+                        "getSaveFileName",
+                        return_value=(str(export_output), ""),
+                    ),
+                    patch.object(
+                        QMessageBox,
+                        "information",
+                        return_value=QMessageBox.StandardButton.Ok,
+                    ),
+                ):
+                    result = _perform(measured_binding, self.window)
+                if not export_output.is_file():
+                    raise HarnessError("real current-page CSV export produced no file")
+                with export_output.open("r", encoding="utf-8-sig", newline="") as handle:
+                    exported_rows = list(csv.DictReader(handle))
+                authoritative_rows = [dict(row) for row in self.window._v2_grid_export_rows()]
+                canonical = lambda row: json.dumps(  # noqa: E731
+                    dict(row),
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                )
+                exported_canonical = sorted(canonical(row) for row in exported_rows)
+                authoritative_canonical = sorted(
+                    canonical(row) for row in authoritative_rows
+                )
+                if exported_canonical != authoritative_canonical:
+                    raise HarnessError(
+                        "real current-page CSV export content mismatched authoritative grid"
+                    )
+                export_receipt.update(
+                    {
+                        "bytes": export_output.stat().st_size,
+                        "sha256": _sha256(export_output),
+                        "row_count": len(exported_rows),
+                        "canonical_rows_sha256": hashlib.sha256(
+                            "\n".join(exported_canonical).encode("utf-8")
+                        ).hexdigest(),
+                        "content_matches_authoritative_grid": True,
+                    }
+                )
+            else:
+                result = _perform(measured_binding, self.window)
+                if local_transform:
+                    interaction = binding["interaction"]
+                    interaction_receipt = dict(
+                        result[1].get("interaction_receipt") or {}
+                    )
+                    current_state = self._grid_state()
+                    if operation_id == "view:flow:search":
+                        if interaction_receipt.get("state_change_observed") is not True:
+                            raise HarnessError("real flow search result set did not change")
+                    else:
+                        expected_ids = list(interaction.get("expected_record_ids") or [])
+                        actual_ids = list(current_state["visible_record_ids"])
+                        if actual_ids != expected_ids or actual_ids == list(
+                            grid_state_before["visible_record_ids"]
+                        ):
+                            raise HarnessError(
+                                f"real flow {parts[2]} did not change to the expected row order/content"
+                            )
+                        if operation_id == "view:flow:filter":
+                            actual_spec = (
+                                getattr(self.window, "_v2_grid_header_filters", {}) or {}
+                            ).get(interaction["column_key"])
+                            if (
+                                actual_spec is None
+                                or set(actual_spec.selected_values or ())
+                                != {interaction["selected_value"]}
+                            ):
+                                raise HarnessError(
+                                    "real flow filter produced no applied filter spec"
+                                )
+                        elif operation_id == "view:flow:sort":
+                            actual_sort = (
+                                getattr(self.window, "_v2_grid_header_sorts", {}) or {}
+                            ).get(interaction["column_key"])
+                            if actual_sort != interaction["direction"]:
+                                raise HarnessError(
+                                    "real flow sort produced no header-sort state change"
+                                )
+                    interaction_receipt["before_record_ids_sha256"] = hashlib.sha256(
+                        json.dumps(
+                            grid_state_before["visible_record_ids"],
+                            separators=(",", ":"),
+                        ).encode("utf-8")
+                    ).hexdigest()
+                    interaction_receipt["after_record_ids_sha256"] = hashlib.sha256(
+                        json.dumps(
+                            current_state["visible_record_ids"],
+                            separators=(",", ":"),
+                        ).encode("utf-8")
+                    ).hexdigest()
+                    interaction_receipt["actual_row_postcondition"] = True
+                    result[1]["interaction_receipt"] = interaction_receipt
+                    transform_receipt.update(interaction_receipt)
+                    result[1]["interaction_receipt"]["state_change_observed"] = True
+            self._flow_enter_measurement_state["worker"] = getattr(
+                self.window,
+                "_v2_cloud_snapshot_worker",
+                None,
+            )
+            self._flow_enter_measurement_state["qt_entry"] = True
+            return result
+
+        def await_stable():
+            self._await_authoritative_view(view, enable_change_listener=True)
+            deadline = time.monotonic() + 1.0
+            while (
+                projection_observer is not None
+                and projection_observer.paint_count < 1
+                and time.monotonic() < deadline
+            ):
+                self._desktop.app.processEvents()
+                time.sleep(0.001)
+            return self._grid_state()
+
+        def cleanup():
+            try:
+                if projection_observer is not None:
+                    projection_observer.close()
+            finally:
+                if local_transform:
+                    self.window._v2_grid_header_filters = dict(header_filters_before)
+                    self.window._v2_grid_header_sorts = dict(header_sorts_before)
+                    self.window._v2_apply_header_filters()
+                if export_output is not None:
+                    export_output.unlink(missing_ok=True)
+            return {
+                "observer_closed": projection_observer is not None,
+                "export_removed": export_output is not None,
+            }
+
+        def capture_state():
+            state = dict(self.capture_operation_state(operation))
+            if export_receipt:
+                state["export"] = dict(export_receipt)
+            if transform_receipt:
+                state["local_transform"] = dict(transform_receipt)
+            return state
+
+        result = execute_measured_performance_lifecycle(
+            operation_id=operation_id,
+            invocation=invocation,
+            app=(
+                self._desktop.app
+                if self._desktop is not None
+                else __import__("PyQt6.QtWidgets", fromlist=["QApplication"]).QApplication.instance()
+            ),
+            transport_observer=self.transport_observer,
+            prepare=prepare,
+            ui_action=ui_action,
+            await_first_stable=await_stable,
+            await_complete=await_stable,
+            capture_state=capture_state,
+            observer_snapshot=self._execute_flow_enter_observer_snapshot,
+            cleanup=cleanup,
+            progress_event_times=[],
+            observed_background_task=False,
+            observed_cloud_write=False,
+        )
+        action_result = result.get("action_result") or result["measurement"].get("action_result")
+        if not isinstance(action_result, (tuple, list)) or len(action_result) != 2:
+            raise HarnessError(
+                f"non-mutation view operation lacks measured Qt action evidence: {operation_id}"
+            )
+        return {
+            "control_id": str(action_result[0] or ""),
+            "qt_observation": dict(action_result[1]),
+            "state": dict(result["state"]),
+            "measurement": dict(result["measurement"]),
+        }
+
+    def _execute_import_performance_operation(
+        self,
+        operation: Mapping[str, Any],
+        binding: Mapping[str, Any],
+        invocation: Mapping[str, Any],
+        spec: _OperationFamilySpec,
+    ) -> Mapping[str, Any]:
+        operation_id = str(operation.get("operation_id") or "")
+        if (
+            operation_id != "import:off_process_cost:roundtrip"
+            or spec.resource_path != "business_api.import_job_projection"
+            or binding.get("target") is not self.window
+            or binding.get("interaction") != {"kind": "performance_import_roundtrip"}
+            or self._desktop is None
+            or operation_id in self._import_receipts
+        ):
+            raise HarnessError(f"import performance operation is unresolved: {operation_id}")
+        from scripts.phase9_full_cloud_authority_ui_driver import Phase3ProjectionObserver
+
+        observer = Phase3ProjectionObserver(self._desktop)
+        snapshot = getattr(self.window, "_v2_cloud_snapshot", None)
+        revision_before = str(
+            getattr(snapshot, "projection_revision", None) or getattr(snapshot, "revision", "")
+        )
+        content_hash_before = str(getattr(snapshot, "content_hash", "") or "")
+        database = getattr(self.window, "_costflow_db", None)
+        counters_before = (
+            database.cloud_authority_runtime_counters()
+            if database is not None and hasattr(database, "cloud_authority_runtime_counters")
+            else {}
+        )
+        progress_event_times: list[float] = []
+        receipt: dict[str, Any] = {}
+        self._flow_enter_measurement_state = {
+            "projection_observer": observer,
+            "snapshot_before": {
+                "revision": revision_before,
+                "content_hash": content_hash_before,
+            },
+            "counters_before": counters_before,
+            "request_offset": len(self.transport_observer.requests()),
+            "ui_thread_id": threading.get_ident(),
+            "operation_started": 0.0,
+            "worker": None,
+            "qt_entry": False,
+            "origin_url": str(invocation.get("origin_url") or ""),
+        }
+
+        def prepare():
+            self._fixture_for_import("off_process_cost")
+            self._await_current_permission_snapshot()
+            observer.begin()
+            return {"revision": revision_before, "content_hash": content_hash_before}
+
+        def ui_action():
+            self._flow_enter_measurement_state["operation_started"] = time.perf_counter()
+            receipt.update(
+                self._execute_import_roundtrip(
+                    "off_process_cost",
+                    progress_event_times=progress_event_times,
+                    permission_prepared=True,
+                )
+            )
+            run_id = str((receipt.get("preview") or {}).get("run_id") or "")
+            if not run_id or len(progress_event_times) != 3:
+                raise HarnessError("off-process import lacks real lifecycle progress evidence")
+            self._flow_enter_measurement_state.update(
+                {
+                    "qt_entry": True,
+                    "generation_id": f"import:{run_id}",
+                    "cancellation_token": f"import-run:{run_id}",
+                }
+            )
+            snapshot = _qt_snapshot(self.window)
+            snapshot["interaction_receipt"] = {
+                "lifecycle_events": 3,
+                "run_id": run_id,
+                "state_change_observed": True,
+            }
+            return "import.off_process_cost.roundtrip", snapshot
+
+        def await_stable():
+            if not receipt.get("visible_record_ids") or not receipt.get("second_client_record_ids"):
+                raise HarnessError("off-process import lacks authoritative two-client readback")
+            return dict(receipt)
+
+        result = execute_measured_performance_lifecycle(
+            operation_id=operation_id,
+            invocation=invocation,
+            app=self._desktop.app,
+            transport_observer=self.transport_observer,
+            prepare=prepare,
+            ui_action=ui_action,
+            await_first_stable=await_stable,
+            await_complete=await_stable,
+            capture_state=lambda: {"import_roundtrip": dict(receipt)},
+            observer_snapshot=self._execute_flow_enter_observer_snapshot,
+            cleanup=lambda: observer.close() or {"observer_closed": True},
+            progress_event_times=progress_event_times,
+            observed_background_task=True,
+            observed_cloud_write=True,
+        )
+        action_result = result["measurement"].get("action_result")
+        if not isinstance(action_result, (tuple, list)) or len(action_result) != 2:
+            raise HarnessError("off-process import lacks measured Qt action evidence")
+        return {
+            "control_id": str(action_result[0] or ""),
+            "qt_observation": dict(action_result[1]),
+            "state": dict(result["state"]),
+            "measurement": dict(result["measurement"]),
+        }
+
+    def execute_performance_operation(
+        self,
+        operation: Mapping[str, Any],
+        binding: Mapping[str, Any],
+        invocation: Mapping[str, Any],
+    ) -> Mapping[str, Any]:
+        spec = _operation_family_spec(operation)
+        if spec.resource_path == "business_api.mutation_projection":
+            return self._execute_direct_crud_performance_operation(
+                operation,
+                binding,
+                invocation,
+            )
+        if spec.resource_path.startswith("view."):
+            return self._execute_non_mutation_view_performance_operation(
+                operation,
+                binding,
+                invocation,
+                spec,
+            )
+        if spec.resource_path == "business_api.import_job_projection":
+            return self._execute_import_performance_operation(
+                operation,
+                binding,
+                invocation,
+                spec,
+            )
+        operation_id = str(operation.get("operation_id") or "")
+        raise HarnessError(f"performance operation execution is unresolved: {operation_id}")
 
     def _await_authoritative_view(
         self,
@@ -1597,9 +4146,7 @@ class _TrackedCostFlowProbe:
 
         while True:
             QApplication.processEvents()
-            state = str(
-                self.window.__dict__.get("_v2_permission_snapshot_state") or ""
-            )
+            state = str(self.window.__dict__.get("_v2_permission_snapshot_state") or "")
             request = self.window.__dict__.get("_v2_permission_snapshot_request")
             snapshot = self.window.__dict__.get("_v2_permission_snapshot")
             if state == "ready" and request:
@@ -1612,12 +4159,8 @@ class _TrackedCostFlowProbe:
                 ):
                     return
             if state == "unavailable":
-                error = str(
-                    self.window.__dict__.get("_v2_permission_snapshot_error") or ""
-                )
-                raise HarnessError(
-                    f"real product permission snapshot is unavailable: {error}"
-                )
+                error = str(self.window.__dict__.get("_v2_permission_snapshot_error") or "")
+                raise HarnessError(f"real product permission snapshot is unavailable: {error}")
             if time.monotonic() >= deadline:
                 raise HarnessError("real product permission snapshot timed out")
             time.sleep(0.001)
@@ -1658,12 +4201,7 @@ class _TrackedCostFlowProbe:
                 text = str(raw or "").strip()
                 if "/" in text:
                     text = text.split("/", 1)[0].strip()
-                text = (
-                    text.replace(",", "")
-                    .replace("$", "")
-                    .replace("¥", "")
-                    .replace("￥", "")
-                )
+                text = text.replace(",", "").replace("$", "").replace("¥", "").replace("￥", "")
                 if not text:
                     continue
                 negative = text.startswith("(") and text.endswith(")")
@@ -1681,9 +4219,7 @@ class _TrackedCostFlowProbe:
             "visible_record_ids": [_record_id(row) for row in rows],
             "visible_count": len(rows),
             "visible_column_ids": [str(column.key) for column in columns],
-            "view_mode": str(
-                getattr(getattr(active_window, "_v2_view_mode", None), "value", "")
-            ),
+            "view_mode": str(getattr(getattr(active_window, "_v2_view_mode", None), "value", "")),
             "totals": totals,
         }
 
@@ -1714,16 +4250,17 @@ class _TrackedCostFlowProbe:
             self._view_button(view).click()
         elif not self.window._v2_request_authoritative_view(active_mode):
             raise HarnessError(f"authoritative view refresh rejected: {view}")
-        self._await_authoritative_view(view)
+        self._await_authoritative_view(
+            view,
+            enable_change_listener=self.context.kind == "current",
+        )
         state = self._grid_state()
         revision, content_hash = self._revision_and_hash()
         state["authority_revision"] = revision
         state["authority_content_hash"] = content_hash
         return state
 
-    def _export_import_readback(
-        self, import_type: str, state: Mapping[str, Any]
-    ) -> dict[str, Any]:
+    def _export_import_readback(self, import_type: str, state: Mapping[str, Any]) -> dict[str, Any]:
         """Run the shipping current-page CSV action and read its real output."""
         from unittest.mock import patch
 
@@ -1760,9 +4297,7 @@ class _TrackedCostFlowProbe:
             exported_rows = list(csv.DictReader(handle))
         authoritative_rows = list(self.window._v2_grid_export_rows())
         visible_ids = [str(item) for item in state.get("visible_record_ids", [])]
-        if len(exported_rows) != len(authoritative_rows) or len(exported_rows) != len(
-            visible_ids
-        ):
+        if len(exported_rows) != len(authoritative_rows) or len(exported_rows) != len(visible_ids):
             raise HarnessError(f"real CSV export row count mismatched: {import_type}")
         canonical = lambda row: json.dumps(  # noqa: E731 - local canonicalizer
             dict(row), ensure_ascii=False, sort_keys=True, separators=(",", ":")
@@ -1811,8 +4346,7 @@ class _TrackedCostFlowProbe:
         state = self._grid_state(self._second_desktop.window)
         state["authority_revision"] = revision
         state["view_revision"] = str(
-            getattr(snapshot, "projection_revision", None)
-            or getattr(snapshot, "revision", "")
+            getattr(snapshot, "projection_revision", None) or getattr(snapshot, "revision", "")
         )
         state["authority_content_hash"] = str(getattr(snapshot, "content_hash", "") or "")
         if state["view_revision"] != str(primary_state.get("authority_revision") or ""):
@@ -1886,9 +4420,7 @@ class _TrackedCostFlowProbe:
             or "reference-only"
         )
         content_hash = str(
-            getattr(manifest, "content_hash", None)
-            or getattr(snapshot, "content_hash", None)
-            or ""
+            getattr(manifest, "content_hash", None) or getattr(snapshot, "content_hash", None) or ""
         )
         if not content_hash:
             content_hash = hashlib.sha256(
@@ -1905,9 +4437,7 @@ class _TrackedCostFlowProbe:
         operation_id = f"view:{view}:{operation}"
         state = self._operation_states.get(operation_id)
         if state is None:
-            raise HarnessError(
-                f"scenario readback is missing executed operation {operation_id}"
-            )
+            raise HarnessError(f"scenario readback is missing executed operation {operation_id}")
         return dict(state)
 
     def _fixture_for_import(self, import_type: str):
@@ -1946,15 +4476,19 @@ class _TrackedCostFlowProbe:
             str(row.get("form_key") or "").strip(),
         )
         allowed_modes = (
-            {"snapshot"}
-            if import_type == "source_ramp"
-            else {"incremental", "full_snapshot"}
+            {"snapshot"} if import_type == "source_ramp" else {"incremental", "full_snapshot"}
         )
         if fixture.import_mode not in allowed_modes:
             raise HarnessError(f"import_mode_invalid:{import_type}")
         return fixture
 
-    def _execute_import_roundtrip(self, import_type: str) -> dict[str, Any]:
+    def _execute_import_roundtrip(
+        self,
+        import_type: str,
+        *,
+        progress_event_times: list[float] | None = None,
+        permission_prepared: bool = False,
+    ) -> dict[str, Any]:
         cached = self._import_receipts.get(import_type)
         if cached is not None:
             return dict(cached)
@@ -1964,7 +4498,13 @@ class _TrackedCostFlowProbe:
         from PyQt6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMessageBox
 
         warnings: list[str] = []
-        events: list[dict[str, Any]] = []
+        class TimedEvents(list[dict[str, Any]]):
+            def append(self, event: dict[str, Any]) -> None:
+                if progress_event_times is not None:
+                    progress_event_times.append(time.perf_counter())
+                super().append(event)
+
+        events: list[dict[str, Any]] = TimedEvents()
         originals: dict[str, Any] = {}
         original_message_exec = QMessageBox.exec
 
@@ -2000,9 +4540,7 @@ class _TrackedCostFlowProbe:
                     events.append(
                         {
                             "event": "confirm_submitted",
-                            "run_id": str(
-                                (events[-1].get("payload") or {}).get("run_id") or ""
-                            ),
+                            "run_id": str((events[-1].get("payload") or {}).get("run_id") or ""),
                         }
                     )
                 return QMessageBox.StandardButton.Yes
@@ -2044,7 +4582,8 @@ class _TrackedCostFlowProbe:
                 return QMessageBox.StandardButton.Yes
 
         try:
-            self._await_current_permission_snapshot()
+            if not permission_prepared:
+                self._await_current_permission_snapshot()
             with (
                 patch.object(
                     QFileDialog,
@@ -2060,18 +4599,16 @@ class _TrackedCostFlowProbe:
                 patch.object(
                     QMessageBox,
                     "warning",
-                    side_effect=lambda _parent, _title, text, *_args, **_kwargs: warnings.append(
-                        str(text)
-                    )
-                    or QMessageBox.StandardButton.Ok,
+                    side_effect=lambda _parent, _title, text, *_args, **_kwargs: (
+                        warnings.append(str(text)) or QMessageBox.StandardButton.Ok
+                    ),
                 ),
                 patch.object(
                     QMessageBox,
                     "critical",
-                    side_effect=lambda _parent, _title, text, *_args, **_kwargs: warnings.append(
-                        str(text)
-                    )
-                    or QMessageBox.StandardButton.Ok,
+                    side_effect=lambda _parent, _title, text, *_args, **_kwargs: (
+                        warnings.append(str(text)) or QMessageBox.StandardButton.Ok
+                    ),
                 ),
                 patch.object(
                     QMessageBox,
@@ -2104,9 +4641,7 @@ class _TrackedCostFlowProbe:
                         if warnings:
                             break
                         if time.monotonic() >= deadline:
-                            raise HarnessError(
-                                f"real import lifecycle timed out: {import_type}"
-                            )
+                            raise HarnessError(f"real import lifecycle timed out: {import_type}")
                         time.sleep(0.001)
             if warnings:
                 raise HarnessError(
@@ -2129,13 +4664,9 @@ class _TrackedCostFlowProbe:
 
                 _drain_operation_jobs(
                     dsn=_environment_value("COSTFLOW_SEMANTIC_CLOUD_DSN"),
-                    api_url=_environment_value(
-                        "COSTFLOW_PRODUCT_BEHAVIOR_BUSINESS_URL"
-                    ),
+                    api_url=_environment_value("COSTFLOW_PRODUCT_BEHAVIOR_BUSINESS_URL"),
                     token=_environment_value("COSTFLOW_PRODUCT_BEHAVIOR_TOKEN"),
-                    actor_session_id=_environment_value(
-                        "COSTFLOW_PRODUCT_BEHAVIOR_SESSION_ID"
-                    ),
+                    actor_session_id=_environment_value("COSTFLOW_PRODUCT_BEHAVIOR_SESSION_ID"),
                     run_id=str(receipt["operation_id"]),
                     phase=self.context.phase,
                     api_trace=[],
@@ -2171,9 +4702,7 @@ class _TrackedCostFlowProbe:
                 "exported_record_ids": exported_record_ids,
                 "export_readback": export_receipt,
                 "second_client_record_ids": second_client_record_ids,
-                "second_client_readback": (
-                    second_state if self.context.kind == "current" else {}
-                ),
+                "second_client_readback": (second_state if self.context.kind == "current" else {}),
                 "revision": revision,
                 "content_hash": content_hash,
             }
@@ -2206,14 +4735,9 @@ class _TrackedCostFlowProbe:
                         f"real cloud snapshot failed to publish for scenario {scenario_id}"
                     )
                 if time.monotonic() >= deadline:
-                    raise HarnessError(
-                        f"real cloud snapshot timed out for scenario {scenario_id}"
-                    )
+                    raise HarnessError(f"real cloud snapshot timed out for scenario {scenario_id}")
                 time.sleep(0.001)
-        if (
-            self.context.kind == "current"
-            and scenario_id == "cloud.sse_state_preservation"
-        ):
+        if self.context.kind == "current" and scenario_id == "cloud.sse_state_preservation":
             self._view_button("flow").click()
             self._await_authoritative_view("flow")
         state = self._grid_state()
@@ -2275,9 +4799,7 @@ class _TrackedCostFlowProbe:
             }
             not_applicable = {
                 str(row.get("operation_id") or ""): dict(row)
-                for row in self.context.entry_inventory.get(
-                    "not_applicable_operations", []
-                )
+                for row in self.context.entry_inventory.get("not_applicable_operations", [])
                 if isinstance(row, Mapping)
             }
             for name in ("create", "edit", "delete", "restore", "refresh"):
@@ -2285,14 +4807,9 @@ class _TrackedCostFlowProbe:
                 if name not in operations and operation_id in not_applicable:
                     operations[name] = {
                         "classification": "NOT_APPLICABLE",
-                        "reason": str(
-                            not_applicable[operation_id].get("reason") or ""
-                        ),
+                        "reason": str(not_applicable[operation_id].get("reason") or ""),
                         "user_instruction_ref": str(
-                            not_applicable[operation_id].get(
-                                "user_instruction_ref"
-                            )
-                            or ""
+                            not_applicable[operation_id].get("user_instruction_ref") or ""
                         ),
                     }
             return {
@@ -2326,9 +4843,7 @@ class _TrackedCostFlowProbe:
                     if child.objectName()
                 ],
                 "context_menus": [
-                    item
-                    for item in structure["available_actions"]
-                    if "context" in item.casefold()
+                    item for item in structure["available_actions"] if "context" in item.casefold()
                 ],
                 "shortcuts": [
                     str(action.shortcut().toString())
@@ -2357,9 +4872,7 @@ class _TrackedCostFlowProbe:
             return {
                 "html": str(mime.html() or ""),
                 "plain_text": str(mime.text() or ""),
-                "selected_record_ids": [
-                    state["visible_record_ids"][row] for row in selected_rows
-                ],
+                "selected_record_ids": [state["visible_record_ids"][row] for row in selected_rows],
                 "spans": [
                     {"cell": list(cell), "origin": list(origin)}
                     for cell, origin in sorted(grid.span_origin_map().items())
@@ -2409,9 +4922,7 @@ class _TrackedCostFlowProbe:
         if scenario_id == "finance.summaries":
             display = getattr(self.window, "_v2_cloud_financial_display", None)
             detail_totals = dict(state["totals"])
-            current_display = dict(
-                getattr(display, "current_display_totals", {}) or detail_totals
-            )
+            current_display = dict(getattr(display, "current_display_totals", {}) or detail_totals)
             footer = dict(getattr(display, "footer_raw_cells", {}) or detail_totals)
             project_metrics = dict(getattr(display, "project_metrics", {}) or {})
             return {
@@ -2512,17 +5023,11 @@ class _TrackedCostFlowProbe:
                     QApplication.processEvents()
                     active = self.window.__dict__.get("_v2_cloud_active_mutation")
                     worker = self.window.__dict__.get("_v2_cloud_snapshot_worker")
-                    failure = str(
-                        self.window.__dict__.get("_v2_cloud_last_mutation_error") or ""
-                    )
+                    failure = str(self.window.__dict__.get("_v2_cloud_last_mutation_error") or "")
                     hint = str(self.window.lbl_table_hint.text() or "")
                     if failure and "failed" in hint.casefold():
                         failure_hint = hint
-                    if (
-                        active is None
-                        and (worker is None or not worker.isRunning())
-                        and failure
-                    ):
+                    if active is None and (worker is None or not worker.isRunning()) and failure:
                         break
                     if time.monotonic() >= deadline:
                         raise HarnessError("permission failure UI path timed out")
@@ -2585,14 +5090,10 @@ class _TrackedCostFlowProbe:
             selected_before_rows = sorted(
                 {index.row() for index in grid.selectionModel().selectedIndexes()}
             )
-            selection_before = [
-                _record_id(model.rows()[row]) for row in selected_before_rows
-            ]
+            selection_before = [_record_id(model.rows()[row]) for row in selected_before_rows]
             filters_before = {
                 str(key): sorted(str(value) for value in (spec.selected_values or ()))
-                for key, spec in (
-                    self.window.__dict__.get("_v2_grid_header_filters") or {}
-                ).items()
+                for key, spec in (self.window.__dict__.get("_v2_grid_header_filters") or {}).items()
             }
             scroll_before = grid.verticalScrollBar().value()
             revision, _content_hash = self._revision_and_hash()
@@ -2615,9 +5116,7 @@ class _TrackedCostFlowProbe:
                     "_v2_cloud_snapshot_worker",
                     None,
                 )
-                observed_empty = observed_empty or (
-                    bool(before_ids) and model.rowCount() == 0
-                )
+                observed_empty = observed_empty or (bool(before_ids) and model.rowCount() == 0)
                 if (
                     current is not None
                     and current is not before_snapshot
@@ -2641,9 +5140,7 @@ class _TrackedCostFlowProbe:
             ]
             filters_after = {
                 str(key): sorted(str(value) for value in (spec.selected_values or ()))
-                for key, spec in (
-                    self.window.__dict__.get("_v2_grid_header_filters") or {}
-                ).items()
+                for key, spec in (self.window.__dict__.get("_v2_grid_header_filters") or {}).items()
             }
             if filters_after != filters_before or selection_after != selection_before:
                 raise HarnessError("SSE repaint did not preserve current UI state")
@@ -2672,8 +5169,19 @@ class _TrackedCostFlowProbe:
         raise HarnessError(f"tracked actual state capture is unresolved: {scenario_id}")
 
     def close(self) -> None:
-        self._close_callback()
-        self._cleanup_callback()
+        primary_error: BaseException | None = None
+        try:
+            self._close_callback()
+        except BaseException as exc:  # noqa: BLE001 - preserve the first cleanup failure
+            primary_error = exc
+        try:
+            self._cleanup_callback()
+        except BaseException as exc:  # noqa: BLE001 - retain both cleanup diagnostics
+            if primary_error is None:
+                raise
+            primary_error.add_note(f"secondary cleanup failure: {type(exc).__name__}: {exc}")
+        if primary_error is not None:
+            raise primary_error
 
 
 def _environment_value(name: str) -> str:
@@ -2683,7 +5191,13 @@ def _environment_value(name: str) -> str:
     return value
 
 
-def _build_current_probe(context: HarnessContext, app) -> _TrackedCostFlowProbe:
+def _build_current_probe(
+    context: HarnessContext,
+    app,
+    *,
+    invocation: Mapping[str, Any] | None = None,
+    transport_observer: HttpTransportObserver | None = None,
+) -> _TrackedCostFlowProbe:
     from costflow.services.cloud_runtime import (
         HttpCloudRuntime,
         HttpxCloudRuntimeAdapter,
@@ -2714,6 +5228,10 @@ def _build_current_probe(context: HarnessContext, app) -> _TrackedCostFlowProbe:
     admin_url = _environment_value("COSTFLOW_PRODUCT_BEHAVIOR_ADMIN_URL")
     if business_url.rstrip("/") != admin_url.rstrip("/"):
         raise HarnessError("product terminal requires one loopback authority endpoint")
+    if invocation is not None and business_url.rstrip("/") != str(invocation["origin_url"]).rstrip(
+        "/"
+    ):
+        raise HarnessError("performance invocation origin does not match product authority URL")
     contract = DriverContract(
         api_url=business_url,
         org_id=_environment_value("COSTFLOW_PRODUCT_BEHAVIOR_ORG_ID"),
@@ -2739,31 +5257,69 @@ def _build_current_probe(context: HarnessContext, app) -> _TrackedCostFlowProbe:
             True,
         )
 
+    observer = transport_observer or HttpTransportObserver()
+    denied_http = (
+        _performance_http_client(
+            invocation,
+            timeout_seconds=timeout,
+            observer=observer,
+        )
+        if invocation is not None
+        else None
+    )
     denied_adapter = HttpxCloudRuntimeAdapter(
         base_url=business_url,
         token_provider=lambda: denied_account.token,
         session_id_provider=lambda: denied_account.session_id,
         session_registrar=denied_ready,
         session_ready_provider=denied_ready,
+        client=denied_http,
         timeout_seconds=timeout,
     )
     permission_runtime = HttpCloudRuntime(
         denied_adapter,
-        cache=VerifiedSnapshotStore(
-            context.profile_root / "denied-verified-cloud-snapshot.json"
-        ),
+        cache=VerifiedSnapshotStore(context.profile_root / "denied-verified-cloud-snapshot.json"),
         authorized_project_ids=(contract.project_id,),
         max_reconnect_attempts=1,
     )
     factory = DesktopFactory(app)
     desktop = None
     second_desktop = None
+    restore_business_transport = (
+        _install_business_api_transport_bridge()
+        if invocation is not None
+        else lambda: None
+    )
+    primary_http = (
+        _performance_http_client(
+            invocation,
+            timeout_seconds=timeout,
+            observer=observer,
+        )
+        if invocation is not None
+        else None
+    )
+    second_http = (
+        _performance_http_client(
+            invocation,
+            timeout_seconds=timeout,
+            observer=observer,
+        )
+        if invocation is not None
+        else None
+    )
     try:
         desktop = factory.build(
             account=account,
             contract=contract,
             profile_root=context.profile_root,
             cache_path=context.profile_root / "verified-cloud-snapshot.json",
+            http_client=primary_http,
+            business_api_transport=(
+                _httpx_business_api_transport(primary_http)
+                if primary_http is not None
+                else None
+            ),
         )
         desktop.window._v2_skip_cloud_change_listener_once = True
         desktop.load_view(contract.authority_view_key, reuse_inflight=True)
@@ -2774,6 +5330,12 @@ def _build_current_probe(context: HarnessContext, app) -> _TrackedCostFlowProbe:
             contract=contract,
             profile_root=second_profile,
             cache_path=second_profile / "verified-cloud-snapshot.json",
+            http_client=second_http,
+            business_api_transport=(
+                _httpx_business_api_transport(second_http)
+                if second_http is not None
+                else None
+            ),
         )
         second_desktop.window._v2_skip_cloud_change_listener_once = True
         second_desktop.load_view(contract.authority_view_key, reuse_inflight=True)
@@ -2781,18 +5343,26 @@ def _build_current_probe(context: HarnessContext, app) -> _TrackedCostFlowProbe:
         denied_adapter.close()
         if second_desktop is not None:
             second_desktop.close()
+        elif second_http is not None:
+            second_http.close()
         if desktop is not None:
             desktop.close()
+        elif primary_http is not None:
+            primary_http.close()
         factory.close()
+        restore_business_transport()
         raise
 
     def cleanup() -> None:
-        denied_adapter.close()
-        if second_desktop is not None:
-            second_desktop.close()
-        factory.close()
+        try:
+            denied_adapter.close()
+            if second_desktop is not None:
+                second_desktop.close()
+            factory.close()
+        finally:
+            restore_business_transport()
 
-    return _TrackedCostFlowProbe(
+    probe = _TrackedCostFlowProbe(
         context=context,
         window=desktop.window,
         close_callback=desktop.close,
@@ -2801,7 +5371,11 @@ def _build_current_probe(context: HarnessContext, app) -> _TrackedCostFlowProbe:
         runtime=desktop.runtime,
         permission_runtime=permission_runtime,
         second_desktop=second_desktop,
+        desktop=desktop,
     )
+    probe.performance_invocation = dict(invocation) if invocation is not None else None
+    probe.transport_observer = observer
+    return probe
 
 
 def _initialize_old_window(window, app) -> None:
@@ -2867,9 +5441,7 @@ def _build_old_probe(context: HarnessContext, app) -> _TrackedCostFlowProbe:
 
         from PyQt6.QtWidgets import QMessageBox
 
-        with patch.object(
-            QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes
-        ):
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
             window.close()
         app.processEvents()
         main_window.script_dir = original_script_dir
@@ -2901,10 +5473,16 @@ def run_harness(
     runtime_required_manifest_path: Path | None = None,
     runtime_root: Path,
     output_path: Path,
+    performance_run: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     if kind not in {"old", "current"}:
         raise HarnessError("kind must be old or current")
     evidence_phase = _evidence_phase(kind)
+    if evidence_phase == "product_operation_performance":
+        if performance_run is None:
+            raise HarnessError("performance evidence requires one fixed invocation")
+    elif performance_run is not None:
+        raise HarnessError("non-performance evidence must not receive a performance invocation")
     contract = _json_object(contract_path, "contract")
     fixture = _json_object(fixture_path, "fixture")
     inventory = _json_object(entry_inventory_path, "entry inventory")
@@ -2933,9 +5511,7 @@ def run_harness(
             for row in inventory.get("operations", [])
             if isinstance(row, Mapping)
         }
-        required_scenario_ids = {
-            str(row.get("id") or "") for row in _expanded_scenarios(contract)
-        }
+        required_scenario_ids = {str(row.get("id") or "") for row in _expanded_scenarios(contract)}
     fixture_sha256 = _sha256(fixture_path)
     expected_sha256 = os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_FIXTURE_SHA256", "")
     if expected_sha256 and expected_sha256.casefold() != fixture_sha256.casefold():
@@ -2966,10 +5542,15 @@ def run_harness(
                 runtime_binding=source_binding,
             )
             try:
-                probe = (
-                    _build_old_probe(context, app)
-                    if kind == "old"
-                    else _build_current_probe(context, app)
+                if kind == "old":
+                    probe = _build_old_probe(context, app)
+                elif performance_run is None:
+                    probe = _build_current_probe(context, app)
+                else:
+                    probe = _build_current_probe(
+                        context,
+                        app,
+                        invocation=performance_run,
                 )
             except HarnessError:
                 raise
@@ -3011,6 +5592,16 @@ def run_harness(
                 str(row.get("operation_id") or "") for row in expected_operations
             } != required_operation_ids:
                 raise HarnessError("runtime manifest references unknown entry operation IDs")
+            performance_mappings = (
+                performance_operation_mappings(expected_operations)
+                if performance_run is not None
+                else {}
+            )
+            measurement_source_ids = {
+                str(row["measurement_source_operation_id"])
+                for row in performance_mappings.values()
+                if row["measurement_source_operation_id"] is not None
+            }
             unresolved: list[str] = []
             for operation in expected_operations:
                 operation_id = (
@@ -3018,14 +5609,21 @@ def run_harness(
                     if isinstance(operation, Mapping)
                     else "<invalid-operation>"
                 )
+                if performance_run is not None and operation_id not in measurement_source_ids:
+                    continue
                 try:
                     probe.operation_binding(dict(operation))
                 except (HarnessError, TypeError, ValueError):
                     unresolved.append(operation_id)
+            executed_scenario_ids = (
+                required_scenario_ids
+                if performance_run is None or performance_run.get("include_scenarios") is True
+                else set()
+            )
             expanded_scenarios = [
                 row
                 for row in _expanded_scenarios(contract)
-                if str(row.get("id") or "") in required_scenario_ids
+                if str(row.get("id") or "") in executed_scenario_ids
             ]
             # Keep all scenarios for one view adjacent.  This preserves the exact
             # required set while avoiding repeated cross-view cloud reloads between
@@ -3038,7 +5636,7 @@ def run_harness(
                     str(row.get("id") or ""),
                 )
             )
-            if {str(row.get("id") or "") for row in expanded_scenarios} != required_scenario_ids:
+            if {str(row.get("id") or "") for row in expanded_scenarios} != executed_scenario_ids:
                 raise HarnessError("runtime manifest references unknown scenario IDs")
             for scenario in expanded_scenarios:
                 scenario_id = str(scenario.get("id") or "")
@@ -3067,13 +5665,78 @@ def run_harness(
                     raise HarnessError("entry inventory operation identity is invalid")
                 operation_ids.add(operation_id)
                 print(f"PRODUCT_TERMINAL operation {operation_id}", flush=True)
+                mapping = performance_mappings.get(operation_id)
+                if mapping is not None and operation_id not in measurement_source_ids:
+                    applicable = mapping["measurement_source_operation_id"] is not None
+                    reference = (
+                        {
+                            "dataset": performance_run["dataset"],
+                            "network": performance_run["network"],
+                            "sample_index": performance_run["sample_index"],
+                            **mapping,
+                            "executed": False,
+                        }
+                        if applicable
+                        else None
+                    )
+                    operations.append(
+                        {
+                            "operation_id": operation_id,
+                            "scenario_id": scenario_id,
+                            "status": (
+                                "MAPPED" if applicable else "NOT_PERFORMANCE_APPLICABLE"
+                            ),
+                            **mapping,
+                            "executed": False,
+                            "state": {"mapping_only": True},
+                            "measurements": [reference] if reference is not None else [],
+                        }
+                    )
+                    continue
                 try:
                     probe.prepare_operation(dict(operation))
                     control_binding = probe.operation_binding(dict(operation))
                     if not isinstance(control_binding, Mapping):
                         raise HarnessError(f"operation {operation_id} lacks a Qt binding")
-                    control_id, snapshot = _perform(control_binding, window)
-                    state = probe.capture_operation_state(dict(operation))
+                    measurement = None
+                    if performance_run is None:
+                        control_id, snapshot = _perform(control_binding, window)
+                        state = probe.capture_operation_state(dict(operation))
+                    else:
+                        executor = getattr(
+                            probe,
+                            "execute_performance_operation",
+                            None,
+                        )
+                        if not callable(executor):
+                            raise HarnessError("performance probe lacks operation-loop execution")
+                        execution = executor(
+                            dict(operation),
+                            dict(control_binding),
+                            dict(performance_run),
+                        )
+                        if not isinstance(execution, Mapping):
+                            raise HarnessError(
+                                f"operation {operation_id} performance execution is invalid"
+                            )
+                        control_id = str(execution.get("control_id") or "")
+                        snapshot = execution.get("qt_observation")
+                        state = execution.get("state")
+                        measurement = execution.get("measurement")
+                        if not control_id or not isinstance(snapshot, Mapping):
+                            raise HarnessError(
+                                f"operation {operation_id} lacks measured Qt evidence"
+                            )
+                        if not isinstance(measurement, Mapping):
+                            raise HarnessError(
+                                f"operation {operation_id} lacks a performance measurement"
+                            )
+                        validate_performance_measurement_sample(
+                            operation_id,
+                            performance_run,
+                            measurement,
+                        )
+                        measurement = {**measurement, **mapping, "executed": True}
                     if not isinstance(state, Mapping):
                         raise HarnessError(f"operation {operation_id} lacks structured state")
                 except Exception as exc:  # noqa: BLE001 - collect the complete product batch
@@ -3087,6 +5750,8 @@ def run_harness(
                             "error": safe_error["error"],
                             "error_type": safe_error["error_type"],
                             "stable_error_code": safe_error["stable_error_code"],
+                            **(mapping or {}),
+                            **({"executed": False} if mapping is not None else {}),
                         }
                     )
                     continue
@@ -3106,8 +5771,7 @@ def run_harness(
                         }
                     )
                     continue
-                operations.append(
-                    {
+                operation_evidence = {
                         "operation_id": operation_id,
                         "scenario_id": scenario_id,
                         "status": "GREEN",
@@ -3115,9 +5779,13 @@ def run_harness(
                         "semantic_control_id": str(
                             control_binding.get("semantic_control_id") or operation_id
                         ),
-                        "state": {**dict(state), "qt_observation": snapshot},
+                        "state": {**dict(state), "qt_observation": dict(snapshot)},
+                        **(mapping or {}),
+                        **({"executed": True} if mapping is not None else {}),
                     }
-                )
+                if measurement is not None:
+                    operation_evidence["measurements"] = [dict(measurement)]
+                operations.append(operation_evidence)
 
             scenarios: list[dict[str, Any]] = []
             driver_path = Path(__file__).resolve()
@@ -3137,9 +5805,7 @@ def run_harness(
                         if not _path_present(state, str(path)):
                             raise HarnessError(f"scenario {scenario_id} lacks state path {path}")
                     terminal_errors = [
-                        str(item)
-                        for item in state.get("_terminal_errors", [])
-                        if str(item).strip()
+                        str(item) for item in state.get("_terminal_errors", []) if str(item).strip()
                     ]
                 except Exception as exc:  # noqa: BLE001 - collect the complete product batch
                     safe_error = _safe_runtime_error("scenario", scenario_id, exc)
@@ -3170,10 +5836,7 @@ def run_harness(
                         {
                             "id": scenario_id,
                             "status": "RED",
-                            "errors": [
-                                safe_evidence_value(error)
-                                for error in terminal_errors
-                            ],
+                            "errors": [safe_evidence_value(error) for error in terminal_errors],
                             "state": {
                                 key: value
                                 for key, value in state.items()
@@ -3203,6 +5866,10 @@ def run_harness(
                 )
             try:
                 probe.close()
+            except Exception as exc:  # noqa: BLE001 - cleanup is diagnostic, not primary
+                runtime_errors.append(
+                    _safe_runtime_error("cleanup", "probe.close", exc)
+                )
             finally:
                 app.processEvents()
 
@@ -3227,6 +5894,7 @@ def run_harness(
             if runtime_required_manifest_path is not None
             else None
         ),
+        "performance_run": dict(performance_run) if performance_run is not None else None,
         "views": views,
         "imports": imports,
         "entry_operations": operations,
@@ -3256,6 +5924,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--runtime-root", type=Path, required=True)
     parser.add_argument("--fixture", type=Path)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--performance-dataset", choices=sorted(PERFORMANCE_DATASETS))
+    parser.add_argument("--performance-run-index", type=int)
+    parser.add_argument("--performance-network", choices=sorted(PERFORMANCE_NETWORKS))
+    parser.add_argument("--performance-sample-index", type=int)
+    parser.add_argument("--performance-include-scenarios", action="store_true")
+    parser.add_argument("--performance-template-database")
+    parser.add_argument("--performance-working-database")
+    parser.add_argument("--performance-origin-url")
+    parser.add_argument("--performance-proxy-url")
+    parser.add_argument("--performance-ca-path", type=Path)
     return parser
 
 
@@ -3274,6 +5952,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     evidence_phase = "candidate_behavior"
     try:
         evidence_phase = _evidence_phase(args.kind)
+        performance_run = None
+        if evidence_phase == "product_operation_performance":
+            performance_run = performance_invocation(
+                run_index=args.performance_run_index,
+                dataset=args.performance_dataset,
+                network=args.performance_network,
+                sample_index=args.performance_sample_index,
+                include_scenarios=args.performance_include_scenarios,
+                template_database=args.performance_template_database,
+                working_database=args.performance_working_database,
+                origin_url=args.performance_origin_url,
+                proxy_url=args.performance_proxy_url,
+                ca_path=args.performance_ca_path,
+            )
         run_harness(
             kind=args.kind,
             contract_path=args.contract,
@@ -3282,6 +5974,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             runtime_required_manifest_path=runtime_required_manifest,
             runtime_root=args.runtime_root,
             output_path=output,
+            performance_run=performance_run,
         )
     except (HarnessError, OSError, RuntimeError) as exc:
         error = safe_exception_evidence("product_real_ui", exc)

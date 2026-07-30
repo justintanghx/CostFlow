@@ -48,6 +48,55 @@ def _load_module():
     return module
 
 
+def test_desktop_factory_transfers_optional_preconfigured_http_client(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    mod = _load_module()
+    captured = {}
+
+    class FakeLiveDesktop:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+    monkeypatch.setattr(mod, "LiveDesktop", FakeLiveDesktop)
+    factory = object.__new__(mod.DesktopFactory)
+    factory.app = object()
+    factory.active_root = tmp_path
+    client = object()
+    account = mod.AccountSpec(
+        context="test",
+        token="token",
+        session_id="session",
+        account_id="account",
+    )
+    contract = mod.DriverContract(
+        api_url="https://localhost:63487",
+        org_id="org",
+        project_id="project",
+        authority_view_key="flow",
+        offline_probe_view_key="flow",
+        accounts=(account, account),
+        imports={},
+        sse_probe_mutations=(),
+        timeout_seconds=30,
+    )
+    business_api_transport = object()
+
+    built = factory.build(
+        account=account,
+        contract=contract,
+        profile_root=tmp_path,
+        cache_path=tmp_path / "cache.json",
+        http_client=client,
+        business_api_transport=business_api_transport,
+    )
+
+    assert isinstance(built, FakeLiveDesktop)
+    assert captured["http_client"] is client
+    assert captured["business_api_transport"] is business_api_transport
+
+
 def _scenario(tmp_path: Path) -> Path:
     fixtures = []
     for import_type in sorted(EXPECTED_IMPORT_TYPES):
@@ -2419,7 +2468,46 @@ def test_phase3_persisted_projection_replay_coalesces_historical_sse() -> None:
         )
         is True
     )
-    assert [row["payload"]["job_id"] for row in observer.projection_events] == ["job-a", "job-b"]
+    assert [row["payload"]["job_id"] for row in observer.projection_events] == [
+        "job-a",
+        "job-b",
+    ]
+
+
+def test_phase3_projection_observer_traces_loaded_before_grid_apply() -> None:
+    from PyQt6.QtCore import QObject
+
+    mod = _load_module()
+    window = SimpleNamespace()
+
+    class Grid(QObject):
+        def apply_authoritative_rows(self, *args, **kwargs) -> None:
+            return None
+
+        def viewport(self):
+            return None
+
+    grid = Grid()
+    window._v2_dyn_grid = grid
+    window._v2_request_authoritative_view = lambda mode=None: True
+    window._v2_on_cloud_scope_changed = lambda generation, scope, event: None
+    window._v2_on_cloud_change_listener_failed = lambda generation, scope, error: None
+
+    def loaded(generation, scope, snapshot) -> None:
+        grid.apply_authoritative_rows(rows=[], mode=None)
+        window._v2_cloud_snapshot = snapshot
+
+    window._v2_on_authoritative_view_loaded = loaded
+    observer = mod.Phase3ProjectionObserver(SimpleNamespace(window=window))
+    snapshot = SimpleNamespace(revision="flow:17")
+    observer.begin()
+    try:
+        window._v2_on_authoritative_view_loaded(1, object(), snapshot)
+        stages = [row["stage"] for row in observer.receipt()["publication_trace"]]
+        assert stages[:2] == ["loaded", "grid_apply"]
+        assert observer.receipt()["loaded_count"] == 1
+    finally:
+        observer.close()
 
 
 def test_phase3_persisted_replay_cursor_uses_target_event_boundary() -> None:
@@ -5467,9 +5555,10 @@ def test_focused_continuation_does_not_require_a_second_ui_entry() -> None:
 def test_focused_runner_preserves_rejected_ui_diagnostic() -> None:
     mod = _load_module()
     source = inspect.getsource(mod._run_import)
+    compact_source = "".join(source.split())
 
-    assert "information_messages.append(str(text))" in source
-    assert "critical_messages.append(str(text))" in source
+    assert "information_messages.append(str(text))" in compact_source
+    assert "critical_messages.append(str(text))" in compact_source
     assert "ramp_focused_observer_critical:" in source
     assert "import_ui_critical:{import_type}" in source
     assert source.count('"critical",') == 2

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import queue
 import threading
+from collections.abc import Callable
 from typing import Protocol
 
 from PyQt6.QtCore import QThread, pyqtSignal
@@ -28,9 +29,19 @@ class BusinessApiSourceImportWorker(QThread):
     failed = pyqtSignal(object)
     progress = pyqtSignal(int, int)
 
-    def __init__(self, lifecycle: SourceImportLifecycle, *, parent=None) -> None:
+    def __init__(
+        self,
+        lifecycle: SourceImportLifecycle | Callable[[], SourceImportLifecycle],
+        *,
+        parent=None,
+    ) -> None:
         super().__init__(parent)
-        self._lifecycle = lifecycle
+        self._lifecycle: SourceImportLifecycle | None = (
+            None if callable(lifecycle) else lifecycle
+        )
+        self._lifecycle_factory = (
+            lifecycle if callable(lifecycle) else lambda: lifecycle
+        )
         self._decisions: queue.Queue[str] = queue.Queue(maxsize=1)
         self._decision_lock = threading.Lock()
         self._decision_submitted = False
@@ -80,7 +91,11 @@ class BusinessApiSourceImportWorker(QThread):
 
     def run(self) -> None:
         try:
-            preview = self._lifecycle.preview(
+            lifecycle = self._lifecycle_factory()
+            self._lifecycle = lifecycle
+            if self.close_cancel_requested:
+                return
+            preview = lifecycle.preview(
                 progress=self._emit_progress
             )
             if self.close_cancel_requested:
@@ -98,11 +113,11 @@ class BusinessApiSourceImportWorker(QThread):
                         self._cancel_preview_after_close()
                         return
                     if self._ramp_resolutions:
-                        result = self._lifecycle.confirm(
+                        result = lifecycle.confirm(
                             ramp_resolutions=list(self._ramp_resolutions)
                         )
                     else:
-                        result = self._lifecycle.confirm()
+                        result = lifecycle.confirm()
                     if self.close_cancel_requested:
                         self._cancel_preview_after_close()
                         return
@@ -116,7 +131,7 @@ class BusinessApiSourceImportWorker(QThread):
                     self._confirmed_result = dict(result)
                     self.confirmed.emit(result)
                 else:
-                    result = self._lifecycle.cancel_preview()
+                    result = lifecycle.cancel_preview()
                     if not self.close_cancel_requested:
                         self._cancelled_result = dict(result)
                         self.cancelled.emit(result)
@@ -132,6 +147,8 @@ class BusinessApiSourceImportWorker(QThread):
             self.progress.emit(int(sent), int(total))
 
     def _cancel_preview_after_close(self) -> None:
+        if self._lifecycle is None:
+            return
         try:
             self._lifecycle.cancel_preview()
         except Exception:

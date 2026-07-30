@@ -930,7 +930,7 @@ def validate_product_operation_performance_evidence(
     """Validate all PRODUCT operations and all four performance dimensions."""
     from scripts.phase9_product_behavior_runner import (  # noqa: PLC0415
         EvidenceError,
-        _validate_measurement,
+        validate_entry_operations,
     )
 
     failures: list[str] = []
@@ -1030,80 +1030,56 @@ def validate_product_operation_performance_evidence(
 
     operations = root.get("entry_operations")
     operations = operations if isinstance(operations, list) else []
-    observed: dict[str, dict[str, Any]] = {}
-    slowest: list[dict[str, Any]] = []
-    expected_dimensions = {
-        ("production", "normal"),
-        ("production", "3mbps"),
-        ("synthetic_2x", "normal"),
-        ("synthetic_2x", "3mbps"),
-    }
-    for row in operations:
-        if not isinstance(row, dict):
-            failures.append("PRODUCT operation is not an object")
-            continue
-        operation_id = str(row.get("operation_id") or "")
-        if not operation_id or operation_id in observed:
-            failures.append("PRODUCT operation identities are empty or duplicated")
-            continue
-        observed[operation_id] = row
-        if (
-            row.get("scenario_id") != expected_operations.get(operation_id)
-            or row.get("status") != "GREEN"
-            or not str(row.get("ui_entrypoint") or "")
-            or not str(row.get("semantic_control_id") or "")
-            or not isinstance(row.get("state"), dict)
-        ):
-            failures.append(f"PRODUCT operation metadata drifted:{operation_id}")
-        measurements = row.get("measurements")
-        measurements = measurements if isinstance(measurements, list) else []
-        dimensions = {
-            (str(item.get("dataset")), str(item.get("network")))
-            for item in measurements
-            if isinstance(item, dict)
-        }
-        if len(measurements) != 4 or dimensions != expected_dimensions:
-            failures.append(
-                f"PRODUCT operation performance dimensions drifted:{operation_id}"
-            )
-        max_stable = 0.0
-        for measurement in measurements:
-            if not isinstance(measurement, dict):
-                failures.append(f"PRODUCT operation measurement invalid:{operation_id}")
-                continue
-            try:
-                _validate_measurement(operation_id, measurement, contract)
-            except (EvidenceError, KeyError, TypeError, ValueError) as exc:
-                failures.append(
-                    f"PRODUCT operation measurement invalid:{operation_id}:{exc}"
-                )
-            else:
-                max_stable = max(
-                    max_stable,
-                    float(measurement.get("stable_max_ms") or 0),
-                )
-        slowest.append({"operation_id": operation_id, "stable_ms": max_stable})
-    if set(observed) != set(expected_operations):
-        failures.append("PRODUCT operation coverage does not match entry inventory")
-
-    summary = root.get("entry_operation_summary")
-    summary = summary if isinstance(summary, dict) else {}
-    slowest.sort(
-        key=lambda item: (-float(item["stable_ms"]), str(item["operation_id"]))
-    )
-    top_n = int(contract.get("top_n") or 20)
-    expected_count = len(expected_operations)
-    if (
-        summary.get("expected_count") != expected_count
-        or summary.get("observed_count") != expected_count
-        or summary.get("green_count") != expected_count
-        or summary.get("red_count") != 0
-        or summary.get("slowest_top_n") != slowest[:top_n]
-        or summary.get("performance_target") != "2.2.2_exact_h"
-        or summary.get("oracle_performance_usage")
-        != "REFERENCE_ONLY_NOT_MEASURED"
-    ):
+    try:
+        _validated, expected_summary = validate_entry_operations(
+            operations,
+            entry_inventory=inventory,
+            contract={"performance_contract": contract},
+            kind="current",
+            phase="product_operation_performance",
+        )
+    except (EvidenceError, KeyError, TypeError, ValueError) as exc:
+        failures.append(f"PRODUCT operation mapping/measurement invalid:{exc}")
+        expected_summary = {}
+    if root.get("entry_operation_summary") != expected_summary:
         failures.append("PRODUCT operation performance summary is incomplete")
+    applicable = {
+        str(row.get("resource_path") or ""): str(
+            row.get("measurement_source_operation_id") or ""
+        )
+        for row in operations
+        if isinstance(row, dict)
+        and row.get("measurement_source_operation_id") is not None
+    }
+    sources = {
+        str(row.get("operation_id") or ""): row
+        for row in operations
+        if isinstance(row, dict) and row.get("executed") is True
+    }
+    physical_count = sum(
+        int(measurement.get("sample_count") or 0)
+        for source in sources.values()
+        for measurement in source.get("measurements", [])
+        if isinstance(measurement, dict)
+    )
+    run_summary = root.get("performance_run_summary")
+    run_summary = run_summary if isinstance(run_summary, dict) else {}
+    if (
+        set(applicable.values()) != set(sources)
+        or any(
+            measurement.get("sample_count") != 3
+            or measurement.get("sample_indices") != [1, 2, 3]
+            or len(measurement.get("samples") or []) != 3
+            for source in sources.values()
+            for measurement in source.get("measurements", [])
+        )
+        or run_summary.get("run_count") != 12
+        or run_summary.get("mapped_operation_count") != len(expected_operations)
+        or run_summary.get("measured_resource_path_count") != len(applicable)
+        or run_summary.get("physical_measurement_count") != physical_count
+        or physical_count != len(applicable) * 12
+    ):
+        failures.append("PRODUCT resource-path measurement matrix is incomplete")
     return failures
 
 

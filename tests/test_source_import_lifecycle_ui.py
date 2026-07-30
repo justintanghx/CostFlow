@@ -57,6 +57,59 @@ class _Adapter:
         return self.lifecycle
 
 
+def test_source_import_worker_resolves_lifecycle_factory_off_ui_thread(qapp) -> None:
+    from costflow.workers.business_api_source_import_worker import (
+        BusinessApiSourceImportWorker,
+    )
+
+    main_thread = threading.get_ident()
+    lifecycle = _Lifecycle()
+    factory_threads: list[int] = []
+
+    def factory():
+        factory_threads.append(threading.get_ident())
+        return lifecycle
+
+    worker = BusinessApiSourceImportWorker(factory)
+    worker.preview_ready.connect(lambda _preview: worker.confirm_preview())
+    worker.start()
+    deadline = time.monotonic() + 3
+    while worker.isRunning() and time.monotonic() < deadline:
+        qapp.processEvents()
+        time.sleep(0.01)
+    worker.wait(1000)
+    qapp.processEvents()
+
+    assert factory_threads and factory_threads[0] != main_thread
+    assert [name for name, _thread_id in lifecycle.calls] == ["preview", "confirm"]
+    assert {thread_id for _name, thread_id in lifecycle.calls} == set(factory_threads)
+
+
+def test_source_import_worker_factory_failure_uses_existing_failed_signal(qapp) -> None:
+    from costflow.workers.business_api_source_import_worker import (
+        BusinessApiSourceImportWorker,
+    )
+
+    failure = RuntimeError("lifecycle factory failed")
+
+    def factory():
+        raise failure
+
+    worker = BusinessApiSourceImportWorker(factory)
+    failures: list[Exception] = []
+    worker.failed.connect(failures.append)
+    worker.start()
+    deadline = time.monotonic() + 3
+    while worker.isRunning() and time.monotonic() < deadline:
+        qapp.processEvents()
+        time.sleep(0.01)
+    worker.wait(1000)
+    qapp.processEvents()
+
+    assert failures == [failure]
+    assert worker.failure is failure
+
+
 def test_source_import_worker_requires_second_confirmation_for_resolved_ramp(
     qapp,
 ) -> None:

@@ -2699,9 +2699,11 @@ class AnalysisMixin:
         QMessageBox.information(self, "恢复", "已恢复。")
 
     def _v2_ledger_add_contract(self) -> None:
-        """合同台账新增一份**空**合同(Excel 式: 不弹窗, 直接在台账末尾插入一行空合同, 用户逐格
-        填/选 合同范围/项目名称(多选)/供应商/金额)。填好合同范围+项目名称后软件自动按
-        项目×合同范围识别码 拆分明细。"""
+        """Add a contract through the active authority's supported workflow.
+
+        Cloud authority requires one project scope plus a non-empty contract
+        name. Local mode keeps the Excel-style blank draft row for later edits.
+        """
         if self._costflow_db is None:
             return
         import json
@@ -2721,9 +2723,28 @@ class AnalysisMixin:
                 keys = []
             if len(keys) == 1:  # 仅「单项目」范围才预挂(项目类型/经办人等多项目范围不擅自指定)
                 pid = str(keys[0] or "").strip()
-        # 显式 uuid id: 每次新增都是独立新合同(空内容 stable-id 会撞号→第二次新增覆盖第一条)。
+        cloud_authority = self._v2_cloud_authority_active()
+        if cloud_authority and not pid:
+            QMessageBox.warning(
+                self,
+                "新增合同",
+                "云端新增合同只能在单个项目范围内进行。请先进入一个项目的合同台账。",
+            )
+            return
+        contract_name = ""
+        if cloud_authority:
+            contract_name, accepted = QInputDialog.getText(
+                self, "新增合同", "合同名称："
+            )
+            if not accepted:
+                return
+            contract_name = str(contract_name or "").strip()
+            if not contract_name:
+                QMessageBox.warning(self, "新增合同", "合同名称不能为空。")
+                return
+        # 显式 uuid id: 每次新增都是独立新合同, 不以可编辑内容派生 identity。
         new_cid = uuid.uuid4().hex
-        if self._v2_cloud_authority_active():
+        if cloud_authority:
             self._v2_submit_authoritative_action(
                 operation="upsert",
                 entity_type="contract_ledger",
@@ -2733,7 +2754,7 @@ class AnalysisMixin:
                     "id": new_cid,
                     "project_id": pid,
                     "contract_no": "",
-                    "contract_name": "",
+                    "contract_name": contract_name,
                     "vendor_id": "",
                     "vendor_name": "",
                     "contract_amount": None,
@@ -2871,20 +2892,19 @@ class AnalysisMixin:
     ) -> tuple[str, object]:
         from PyQt6.QtCore import QEventLoop
 
-        try:
-            lifecycle = adapter.begin_import(
+        def build_lifecycle():
+            return adapter.begin_import(
                 import_type=import_type,
                 file_path=file_path,
                 source_detail=os.path.basename(file_path),
             )
-        except Exception as exc:  # noqa: BLE001 - returned for safe UI diagnostics
-            return "failed", exc
+
         from costflow.workers.business_api_source_import_worker import (
             BusinessApiSourceImportWorker,
         )
 
         loop = QEventLoop(self)
-        worker = BusinessApiSourceImportWorker(lifecycle, parent=self)
+        worker = BusinessApiSourceImportWorker(build_lifecycle, parent=self)
         self._v2_business_import_loop = loop
         self._v2_business_import_worker = worker
         self._v2_business_import_preview_label = f"{title}: {os.path.basename(file_path)}"

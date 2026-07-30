@@ -424,27 +424,24 @@ class RefreshMixin:
                 message = f"{message}:\n{import_adapter_error}"
             QMessageBox.warning(self, "Import Data Source", message)
             return False
-        try:
-            begin_kwargs = {
-                "source_key": source_key,
-                "file_path": path,
-                "source_detail": os.path.basename(path),
-                "import_mode": import_mode,
-            }
-            if form_key:
-                begin_kwargs["form_key"] = form_key
-            lifecycle = import_adapter.begin_import(
-                **begin_kwargs,
-            )
-        except Exception as exc:  # noqa: BLE001 - show safe setup diagnostics
-            QMessageBox.warning(self, "Import Data Source", format_source_import_failure(exc))
-            return False
+        begin_kwargs = {
+            "source_key": source_key,
+            "file_path": path,
+            "source_detail": os.path.basename(path),
+            "import_mode": import_mode,
+        }
+        if form_key:
+            begin_kwargs["form_key"] = form_key
+
+        def build_lifecycle():
+            return import_adapter.begin_import(**begin_kwargs)
+
         from costflow.workers.business_api_source_import_worker import (
             BusinessApiSourceImportWorker,
         )
 
         loop = QEventLoop(self)
-        worker = BusinessApiSourceImportWorker(lifecycle, parent=self)
+        worker = BusinessApiSourceImportWorker(build_lifecycle, parent=self)
         self._manual_source_import_active = True
         self._manual_source_import_loop = loop
         self._manual_source_import_worker = worker
