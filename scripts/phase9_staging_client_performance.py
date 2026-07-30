@@ -1246,16 +1246,13 @@ class _DesktopHarness:
     def close(self) -> None:
         from unittest.mock import patch
 
-        from PyQt6.QtWidgets import QMessageBox
-
         window = self.window
         # This is the acceptance harness' own deterministic teardown, not a
         # simulated user click.  Keep the product confirmation unchanged while
         # ensuring an offscreen native modal cannot hold the evidence runner.
-        with patch.object(
-            QMessageBox,
-            "question",
-            return_value=QMessageBox.StandardButton.Yes,
+        with patch(
+            "costflow.views.close_confirmation.confirm_application_close",
+            return_value=True,
         ):
             window.close()
         self.app.processEvents()

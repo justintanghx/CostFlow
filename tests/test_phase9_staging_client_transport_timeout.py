@@ -545,14 +545,14 @@ def test_live_client_close_and_executor_shutdown_never_join_blocked_work():
 
 def test_desktop_harness_close_confirms_only_its_automation_exit(monkeypatch):
     mod = _module()
-    from PyQt6.QtWidgets import QMessageBox
+    from costflow.views import close_confirmation
 
     observed = []
 
     class Window:
         @staticmethod
         def close():
-            observed.append(QMessageBox.question(None, "close", "close"))
+            observed.append(close_confirmation.confirm_application_close(None))
 
         @staticmethod
         def deleteLater():
@@ -571,7 +571,7 @@ def test_desktop_harness_close_confirms_only_its_automation_exit(monkeypatch):
     def would_block(*_args, **_kwargs):
         raise AssertionError("the live harness must not open a native modal confirmation")
 
-    monkeypatch.setattr(QMessageBox, "question", would_block)
+    monkeypatch.setattr(close_confirmation, "confirm_application_close", would_block)
     harness = object.__new__(mod._DesktopHarness)
     harness.window = Window()
     harness.app = App()
@@ -579,8 +579,8 @@ def test_desktop_harness_close_confirms_only_its_automation_exit(monkeypatch):
 
     harness.close()
 
-    assert observed == [QMessageBox.StandardButton.Yes, "deleted"]
-    assert QMessageBox.question is would_block
+    assert observed == [True, "deleted"]
+    assert close_confirmation.confirm_application_close is would_block
 
 
 def test_live_measure_delegates_the_persisted_desktop_close_boundary():
