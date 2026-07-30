@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
+from costflow.field_catalog import maybe_field, standard_field_key_for_grid_key
 from costflow.services.cloud_financial_display import (
     CloudFinancialDisplayError,
     build_cloud_financial_display,
@@ -1525,6 +1526,17 @@ class CloudAuthorityMixin:
                         "editable_fields",
                     }
                 }
+            else:
+                values = dict(values)
+            for key in all_keys - values.keys():
+                stable_key = standard_field_key_for_grid_key(key) or key
+                definition = maybe_field(stable_key)
+                if definition is None:
+                    continue
+                for source_column in definition.source_columns:
+                    if source_column in values:
+                        values[key] = values[source_column]
+                        break
             editable = {str(key) for key in item.get("editable_fields", ()) if str(key) in all_keys}
             cells = {str(key): _display_value(value) for key, value in values.items()}
             footer_own = dict(item.get("footer_own") or {})

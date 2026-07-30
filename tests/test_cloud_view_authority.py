@@ -877,6 +877,73 @@ def test_cloud_header_filter_reuses_authoritative_footer_and_keeps_project_metri
     assert rebound.contract_hash == window._v2_cloud_financial_display.contract_hash
 
 
+def test_cloud_flow_aliases_fill_visible_stable_keys_without_overwriting_server_values(
+    loaded_window,
+    qapp,
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    payload = _payload(
+        scope,
+        rows=[
+            _row(
+                "flow-stable",
+                values={
+                    "desc_details": "Alias must not replace this",
+                    "flow_detail": "Stable details",
+                },
+            ),
+            _row(
+                "flow-alias",
+                values={
+                    "desc_details": "Alias details",
+                },
+            ),
+        ],
+    )
+    runtime = _Runtime(
+        {
+            "flow": _Envelope(
+                _Manifest(scope, "flow:projection-r1", _hash(payload), 7),
+                payload,
+            )
+        }
+    )
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(
+        qapp,
+        lambda: window._v2_dyn_grid.grid_model().rowCount() == 2,
+        timeout=8.0,
+    )
+    rows = {row.row_id: row for row in window._v2_dyn_grid.grid_model().rows()}
+    assert rows["flow-stable"].cells["flow_detail"] == "Stable details"
+    assert rows["flow-stable"].raw_cells["flow_detail"] == "Stable details"
+    assert rows["flow-alias"].cells["flow_detail"] == "Alias details"
+    assert rows["flow-alias"].raw_cells["flow_detail"] == "Alias details"
+    assert rows["flow-alias"].raw_cells["desc_details"] == "Alias details"
+
+    window._v2_grid_header_filters = {
+        "flow_detail": HeaderFilterSpec(
+            column_key="flow_detail",
+            selected_values={"Alias details"},
+        )
+    }
+    window._v2_apply_header_filters()
+
+    assert window._v2_dyn_grid.grid_model().rowCount() == 1
+    assert window._v2_dyn_grid.grid_model().rows()[0].row_id == "flow-alias"
+
+
 def test_cloud_grid_fails_closed_when_financial_contract_is_missing(
     loaded_window,
     qapp,

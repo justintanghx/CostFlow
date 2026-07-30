@@ -418,6 +418,7 @@ LEGACY_GRID_FIELD_MAP: Dict[str, str] = {
     "flow_type": "flow_type",
     "request_no": "request_no",
     "flow_status": "flow_status",
+    "flow_detail": "flow_details",
     "flow_amount": "flow_amount",
     "split_amount": "flow_sw_split_amount",
     "payer": "flow_payer",

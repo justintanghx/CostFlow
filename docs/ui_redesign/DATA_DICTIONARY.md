@@ -92,6 +92,9 @@ missing download state as `0 / —`.
 These logical fields come from PostgreSQL `source_transactions` and the
 revision-bound source read model. Legacy `flow_transactions` names below are
 compatibility field aliases, not a local authority contract.
+The visible Flow-grid key `flow_detail` bridges to stable `flow_details`; when
+that visible key is absent, the desktop may display its `desc_details` source
+alias without removing the source key or overwriting an explicit `flow_detail`.
 
 | Field Key | Label | Source Column | Editable | Audit |
 | --- | --- | --- | --- | --- |
