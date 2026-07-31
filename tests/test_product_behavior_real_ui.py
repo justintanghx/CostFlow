@@ -974,11 +974,11 @@ def test_performance_operation_loop_executes_six_representative_types(
         "product_operation_performance",
     )
     operation_ids = [
-        "view:project_info:create",
+        "view:contract_ledger:create",
         "view:project_info:edit",
         "view:project_info:delete",
         "view:project_info:restore",
-        "import:source_ramp:roundtrip",
+        "import:off_process_cost:roundtrip",
         "view:flow:edit",
     ]
     contract = _write_json(
@@ -1105,7 +1105,10 @@ def test_performance_operation_loop_executes_six_representative_types(
     assert payload["ready"] is True
     assert [row["operation_id"] for row in payload["entry_operations"]] == operation_ids
     assert all(len(row["measurements"]) == 1 for row in payload["entry_operations"])
-    assert [item for kind, item in executed if kind == "ui"] == operation_ids
+    assert [item for kind, item in executed if kind == "ui"] == [
+        "view:contract_ledger:create",
+        "import:off_process_cost:roundtrip",
+    ]
 
 
 def test_current_harness_failure_envelope_uses_allowed_outer_runner_phase(
@@ -1404,6 +1407,11 @@ def test_authoritative_runtime_operations_classify_into_exact_shared_families() 
     specs = [harness._operation_family_spec(operation) for operation in operations]
 
     mappings = harness.performance_operation_mappings(operations)
+    focused_import_mapping = harness.performance_operation_mappings([operations[6]])
+    assert set(focused_import_mapping) == {"import:off_process_cost:roundtrip"}
+    assert focused_import_mapping["import:off_process_cost:roundtrip"][
+        "measurement_source_operation_id"
+    ] == "import:off_process_cost:roundtrip"
     assert set(mappings) == {operation["operation_id"] for operation in operations}
     assert {row["resource_path"] for row in mappings.values()} == {
         "view.authoritative_projection_load",
@@ -2195,6 +2203,8 @@ def test_contract_create_performance_executes_real_ui_readback_and_cleanup(
 ) -> None:
     from scripts import phase9_full_cloud_authority_ui_driver as authority
 
+    monkeypatch.setenv("COSTFLOW_PRODUCT_BEHAVIOR_PROJECT_ID", "project-a")
+
     app = QApplication.instance()
     assert app is not None
     context = harness.HarnessContext(
@@ -2210,6 +2220,20 @@ def test_contract_create_performance_executes_real_ui_readback_and_cleanup(
     )
     lifecycle = []
     cleanup_commands = []
+
+    class FakeSignal:
+        def __init__(self) -> None:
+            self._slots = []
+
+        def connect(self, slot) -> None:
+            self._slots.append(slot)
+
+        def disconnect(self, slot) -> None:
+            self._slots.remove(slot)
+
+        def emit(self, *args) -> None:
+            for slot in list(self._slots):
+                slot(*args)
 
     class Runtime:
         def submit_mutation(self, command):
@@ -2227,9 +2251,23 @@ def test_contract_create_performance_executes_real_ui_readback_and_cleanup(
         def close(self) -> None:
             lifecycle.append("observer_close")
 
+        def receipt(self):
+            return {"paint_count": 1}
+
+    class SecondWorker:
+        def __init__(self) -> None:
+            self.changed = FakeSignal()
+
+        def isRunning(self) -> bool:
+            return True
+
     class SecondDesktop:
         def __init__(self) -> None:
-            self.window = SimpleNamespace(_v2_cloud_row_metadata={})
+            self.window = SimpleNamespace(
+                _v2_cloud_row_metadata={},
+                _nav_apply_scoped=lambda *_args: None,
+                _v2_cloud_change_worker=SecondWorker(),
+            )
 
         def load_view(self, view: str, **_kwargs) -> None:
             lifecycle.append(f"second_readback:{view}")
@@ -2252,6 +2290,7 @@ def test_contract_create_performance_executes_real_ui_readback_and_cleanup(
         "dataset": "production",
         "network": "normal",
         "sample_index": 1,
+        "_raw_output_path_sha256": "b" * 64,
     }
     probe._execute_flow_enter_observer_snapshot = (
         lambda: _complete_performance_observers()
@@ -2289,25 +2328,47 @@ def test_contract_create_performance_executes_real_ui_readback_and_cleanup(
     )
 
     class RunningWorker:
+        def __init__(self) -> None:
+            self.completed = FakeSignal()
+
         def isRunning(self) -> bool:
             return True
 
     def submit_action(**kwargs) -> bool:
         lifecycle.append("_v2_submit_authoritative_action")
         entity_id = str(kwargs["entity_id"])
-        real_main_window._v2_cloud_active_mutation = {"entity_id": entity_id}
-        real_main_window._v2_cloud_mutation_worker = RunningWorker()
+        worker = RunningWorker()
+        client_mutation_id = "c" * 32
+        real_main_window._v2_cloud_active_mutation = {
+            "entity_id": entity_id,
+            "command": SimpleNamespace(client_mutation_id=client_mutation_id),
+        }
+        real_main_window._v2_cloud_mutation_worker = worker
 
         def complete() -> None:
-            real_main_window._v2_cloud_active_mutation = None
-            real_main_window._v2_cloud_mutation_worker = None
-            real_main_window._v2_cloud_row_metadata = {
+            metadata = {
                 entity_id: {
                     "entity_type": "contract_ledger",
                     "entity_id": entity_id,
                     "row_revision": "1",
                 }
             }
+            real_main_window._v2_cloud_row_metadata = metadata
+            probe._second_desktop.window._v2_cloud_row_metadata = dict(metadata)
+            result = SimpleNamespace(event_sequence=1, revision="1")
+            worker.completed.emit(None, result)
+            probe._second_desktop.window._v2_cloud_change_worker.changed.emit(
+                None,
+                None,
+                SimpleNamespace(
+                    entity_id=entity_id,
+                    client_mutation_id=client_mutation_id,
+                    sequence=1,
+                    operation="upsert",
+                ),
+            )
+            real_main_window._v2_cloud_active_mutation = None
+            real_main_window._v2_cloud_mutation_worker = None
 
         QTimer.singleShot(0, complete)
         return True
@@ -2329,9 +2390,10 @@ def test_contract_create_performance_executes_real_ui_readback_and_cleanup(
         probe.performance_invocation,
     )
 
-    assert lifecycle[:5] == [
+    assert lifecycle[:6] == [
         "observer_init",
         "permission_ready",
+        "second_readback:contract_ledger",
         "observer_begin",
         "_v2_guard_edit",
         "_v2_submit_authoritative_action",

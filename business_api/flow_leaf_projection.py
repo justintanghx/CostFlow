@@ -8,8 +8,11 @@ import hashlib
 import json
 import multiprocessing
 import os
+import threading
+import time
 from collections.abc import Mapping
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -50,9 +53,17 @@ PROJECTION_MAX_SHARD_ROWS = FLOW_PROJECTION_MAX_SHARD_ROWS
 _PROJECTION_POOLS: tuple[ProcessPoolExecutor, ...] = ()
 _PROJECTION_POOL_WORKERS = 0
 _PROJECTION_POOL_AUTHORITY_KEY = ""
+_PROJECTION_CANCEL_EVENT: Any = None
+_PROJECTION_PROGRESS_VALUES: tuple[Any, ...] = ()
+_PROJECTION_RUN_LOCK: asyncio.Lock | None = None
+_PROJECTION_RUN_LOCK_LOOP: asyncio.AbstractEventLoop | None = None
+_PROJECTION_RUN_LOCK_GUARD = threading.Lock()
+_PROJECTION_RUN_WAITERS = 0
 _WORKER_ENGINE: SplitEngine | None = None
 _WORKER_VENDOR_RESOLVER: VendorResolver | None = None
 _WORKER_PROJECT_IDENTITIES: dict[str, dict[str, Any]] = {}
+_WORKER_CANCEL_EVENT: Any = None
+_WORKER_PROGRESS_VALUE: Any = None
 
 
 @dataclass(frozen=True)
@@ -130,24 +141,25 @@ async def rebuild_flow_leaf_projection(
     if source_records is not None:
         if not source_records:
             return 0
-        source_keys, record_keys = zip(*source_records, strict=True)
-        await cur.execute(
-            """with scoped(source_key,record_key) as (
-              select * from unnest(%s::text[], %s::text[])
-            )
-            delete from business_flow_projection_leaf_rows target
-            using scoped
-            where target.source_key=scoped.source_key
-              and target.record_key=scoped.record_key""",
-            (list(source_keys), list(record_keys)),
-        )
-    else:
-        await cur.execute(
-            """delete from business_flow_projection_leaf_rows
-            where (%s='' or source_key=%s)""",
-            (source_key, source_key),
-        )
     if not sources:
+        if source_records is not None:
+            source_keys, record_keys = zip(*source_records, strict=True)
+            await cur.execute(
+                """with scoped(source_key,record_key) as (
+                  select * from unnest(%s::text[], %s::text[])
+                )
+                delete from business_flow_projection_leaf_rows target
+                using scoped
+                where target.source_key=scoped.source_key
+                  and target.record_key=scoped.record_key""",
+                (list(source_keys), list(record_keys)),
+            )
+        else:
+            await cur.execute(
+                """delete from business_flow_projection_leaf_rows
+                where (%s='' or source_key=%s)""",
+                (source_key, source_key),
+            )
         return 0
     manual_by_key, manual_by_record_id = await _manual_rows(
         cur,
@@ -175,50 +187,145 @@ async def rebuild_flow_leaf_projection(
         else:
             automatic_sources.append((index, source))
 
-    automatic_projection_by_index, automatic_copy_batches = await _automatic_projection_batches(
-        automatic_sources,
-        project_rows=project_rows,
-        cost_code_rows=cost_code_rows,
-        vendor_rows=vendor_rows,
-        contract_rows=contract_rows,
-        project_identities=project_identities,
-        output_revision=output_revision,
-        sequential_engine=None,
-        sequential_vendor_resolver=None,
-        job=runtime_job,
-        progress_total=total_sources,
-    )
-    manual_projection_by_index: dict[int, list[FlowLeafProjectionRow]] = {}
-    manual_copy_batches: tuple[ProjectionCopyBatch, ...] = ()
-    if manual_sources:
-        automatic_manual_rows, manual_copy_batches = await _automatic_projection_batches(
-            manual_sources,
-            project_rows=project_rows,
-            cost_code_rows=cost_code_rows,
-            vendor_rows=vendor_rows,
-            contract_rows=contract_rows,
-            project_identities=project_identities,
-            output_revision=output_revision,
-            sequential_engine=None,
-            sequential_vendor_resolver=None,
-            manual_rows_by_index=manual_rows_by_index,
-            job=runtime_job,
-            progress_current_offset=len(automatic_sources),
-            progress_total=total_sources,
+    progress_state: dict[str, Any] = {
+        "stage": "flow_leaf_projection",
+        "current": 0,
+        "total": total_sources,
+    }
+
+    async def project_batches() -> tuple[
+        dict[int, list[FlowLeafProjectionRow]],
+        tuple[ProjectionCopyBatch, ...],
+        dict[int, list[FlowLeafProjectionRow]],
+        tuple[ProjectionCopyBatch, ...],
+    ]:
+        manual_projection_by_index: dict[int, list[FlowLeafProjectionRow]] = {}
+        manual_copy_batches: tuple[ProjectionCopyBatch, ...] = ()
+        if manual_sources:
+            automatic_manual_rows, manual_copy_batches = await _automatic_projection_batches(
+                manual_sources,
+                project_rows=project_rows,
+                cost_code_rows=cost_code_rows,
+                vendor_rows=vendor_rows,
+                contract_rows=contract_rows,
+                project_identities=project_identities,
+                output_revision=output_revision,
+                sequential_engine=None,
+                sequential_vendor_resolver=None,
+                manual_rows_by_index=manual_rows_by_index,
+                job=runtime_job,
+                progress_current_offset=0,
+                progress_total=total_sources,
+                progress_state=progress_state,
+            )
+            if automatic_manual_rows:
+                for index, source in manual_sources:
+                    record = _record_from_source(source)
+                    manual_rows = _manual_projection_rows(
+                        source,
+                        record_id=record.record_id,
+                        manual_rows=manual_rows_by_index[index],
+                        output_revision=output_revision,
+                    )
+                    manual_projection_by_index[index] = _merge_manual_projection_rows(
+                        automatic_manual_rows.get(index, []),
+                        manual_rows,
+                    )
+        automatic_projection_by_index, automatic_copy_batches = (
+            await _automatic_projection_batches(
+                automatic_sources,
+                project_rows=project_rows,
+                cost_code_rows=cost_code_rows,
+                vendor_rows=vendor_rows,
+                contract_rows=contract_rows,
+                project_identities=project_identities,
+                output_revision=output_revision,
+                sequential_engine=None,
+                sequential_vendor_resolver=None,
+                job=runtime_job,
+                progress_current_offset=len(manual_sources),
+                progress_total=total_sources,
+                progress_state=progress_state,
+            )
         )
-        if automatic_manual_rows:
-            for index, source in manual_sources:
-                record = _record_from_source(source)
-                manual_rows = _manual_projection_rows(
-                    source,
-                    record_id=record.record_id,
-                    manual_rows=manual_rows_by_index[index],
-                    output_revision=output_revision,
+        return (
+            automatic_projection_by_index,
+            automatic_copy_batches,
+            manual_projection_by_index,
+            manual_copy_batches,
+        )
+
+    projection_task = asyncio.create_task(project_batches())
+    if source_records is not None:
+        source_keys, record_keys = zip(*source_records, strict=True)
+        delete_task = asyncio.create_task(
+            cur.execute(
+                """with scoped(source_key,record_key) as (
+                  select * from unnest(%s::text[], %s::text[])
                 )
-                manual_projection_by_index[index] = _merge_manual_projection_rows(
-                    automatic_manual_rows.get(index, []),
-                    manual_rows,
+                delete from business_flow_projection_leaf_rows target
+                using scoped
+                where target.source_key=scoped.source_key
+                  and target.record_key=scoped.record_key""",
+                (list(source_keys), list(record_keys)),
+            )
+        )
+    else:
+        delete_task = asyncio.create_task(
+            cur.execute(
+                """delete from business_flow_projection_leaf_rows
+                where (%s='' or source_key=%s)""",
+                (source_key, source_key),
+            )
+        )
+    pipeline_tasks = {projection_task, delete_task}
+    try:
+        while pipeline_tasks:
+            if projection_task.done() and not delete_task.done():
+                await checkpoint_job(
+                    runtime_job,
+                    stage="flow_leaf_projection_delete",
+                    current=int(progress_state["current"]),
+                    total=total_sources,
                 )
+            completed, pipeline_tasks = await asyncio.wait(
+                pipeline_tasks,
+                timeout=0.15,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            for task in completed:
+                if task.cancelled():
+                    raise asyncio.CancelledError
+                if (error := task.exception()) is not None:
+                    raise error
+    except BaseException as exc:
+        for task in pipeline_tasks:
+            task.cancel()
+        cleanup_results = await asyncio.gather(
+            projection_task,
+            delete_task,
+            return_exceptions=True,
+        )
+        cleanup_error = next(
+            (
+                result
+                for result in cleanup_results
+                if isinstance(result, BaseException)
+                and not isinstance(result, asyncio.CancelledError)
+                and result is not exc
+            ),
+            None,
+        )
+        if cleanup_error is not None:
+            raise cleanup_error from exc
+        raise
+    await delete_task
+    (
+        automatic_projection_by_index,
+        automatic_copy_batches,
+        manual_projection_by_index,
+        manual_copy_batches,
+    ) = await projection_task
     projection_rows_by_index = {
         **automatic_projection_by_index,
         **manual_projection_by_index,
@@ -226,11 +333,33 @@ async def rebuild_flow_leaf_projection(
     pending_rows = [
         row for index in range(len(sources)) for row in projection_rows_by_index.get(index, ())
     ]
-    persisted = await _persist_leaf_rows(
-        cur,
-        pending_rows,
-        copy_batches=automatic_copy_batches + manual_copy_batches,
+    persist_task = asyncio.create_task(
+        _persist_leaf_rows(
+            cur,
+            pending_rows,
+            copy_batches=automatic_copy_batches + manual_copy_batches,
+        )
     )
+    try:
+        while not persist_task.done():
+            await checkpoint_job(
+                runtime_job,
+                stage="flow_leaf_projection_persist",
+                current=total_sources,
+                total=total_sources,
+            )
+            await asyncio.wait({persist_task}, timeout=0.15)
+        persisted = await persist_task
+    except BaseException as exc:
+        persist_task.cancel()
+        (cleanup_result,) = await asyncio.gather(persist_task, return_exceptions=True)
+        if (
+            isinstance(cleanup_result, BaseException)
+            and not isinstance(cleanup_result, asyncio.CancelledError)
+            and cleanup_result is not exc
+        ):
+            raise cleanup_result from exc
+        raise
     await checkpoint_job(
         runtime_job,
         stage="flow_leaf_projection",
@@ -330,6 +459,7 @@ async def _automatic_projection_batches(
     job: dict[str, Any] | None = None,
     progress_current_offset: int = 0,
     progress_total: int | None = None,
+    progress_state: dict[str, Any] | None = None,
 ) -> tuple[dict[int, list[FlowLeafProjectionRow]], tuple[ProjectionCopyBatch, ...]]:
     if not sources:
         return {}, ()
@@ -348,6 +478,12 @@ async def _automatic_projection_batches(
             )
         if sequential_vendor_resolver is None:
             raise RuntimeError("projection vendor resolver is unavailable")
+        if progress_state is not None:
+            progress_state.update(
+                stage="flow_leaf_projection",
+                current=progress_current_offset,
+                total=progress_denominator,
+            )
         await checkpoint_job(
             job or {},
             stage="flow_leaf_projection",
@@ -374,6 +510,12 @@ async def _automatic_projection_batches(
                 )
             )
             completed_sources += len(chunk)
+            if progress_state is not None:
+                progress_state.update(
+                    stage="flow_leaf_projection",
+                    current=progress_current_offset + completed_sources,
+                    total=progress_denominator,
+                )
             await checkpoint_job(
                 job or {},
                 stage="flow_leaf_projection",
@@ -381,137 +523,192 @@ async def _automatic_projection_batches(
                 total=progress_denominator,
             )
         return projected, ()
-    shards = _projection_shards(sources, worker_count)
+    lanes = _balanced_chunks(sources, worker_count)
     loop = asyncio.get_running_loop()
     worker = (
         _project_initialized_manual_copy_chunk
         if manual_rows_by_index is not None
         else _project_initialized_automatic_copy_chunk
     )
-    queued_by_lane: dict[
-        int,
-        list[tuple[tuple[int, int], list[tuple[int, dict[str, Any]]], tuple[Any, ...]]],
-    ] = {}
-    for shard_key, chunk in shards:
-        lane_index, _part_index = shard_key
-        payload: tuple[Any, ...] = (chunk, output_revision)
-        if manual_rows_by_index is not None:
-            payload += (
-                {
-                    source_index: _pack_manual_projection_rows(
-                        manual_rows_by_index[source_index]
-                    )
-                    for source_index, _source in chunk
-                },
-            )
-        queued_by_lane.setdefault(lane_index, []).append((shard_key, chunk, payload))
-    futures: dict[
-        asyncio.Future[Any],
-        tuple[int, tuple[int, int], int],
-    ] = {}
+    futures: dict[asyncio.Future[Any], int] = {}
     batches_by_key: dict[tuple[int, int], ProjectionCopyBatch] = {}
-    completed_sources = 0
     pools: tuple[ProcessPoolExecutor, ...] | None = None
-    completed_lanes: set[int] = set()
-    parallel_progress_ready = False
-    try:
-        authority_key = _projection_authority_key(
-            project_rows=project_rows,
-            cost_code_rows=cost_code_rows,
-            vendor_rows=vendor_rows,
-            contract_rows=contract_rows,
-            project_identities=project_identities,
-        )
-        pools = _get_projection_pools(
-            worker_count,
-            authority_key=authority_key,
-            initializer_payload=(
-                project_rows,
-                cost_code_rows,
-                vendor_rows,
-                contract_rows,
-                project_identities,
-            ),
-        )
-        for lane_index in range(worker_count):
-            queued = queued_by_lane.get(lane_index, [])
-            if not queued:
-                continue
-            shard_key, chunk, payload = queued.pop(0)
-            futures[
-                asyncio.wrap_future(
-                    pools[lane_index].submit(worker, payload),
-                    loop=loop,
-                )
-            ] = (lane_index, shard_key, len(chunk))
-        await checkpoint_job(
-            job or {},
-            stage="flow_leaf_projection",
-            current=progress_current_offset,
-            total=progress_denominator,
-        )
-        while futures:
-            completed, _pending = await asyncio.wait(
-                set(futures),
-                return_when=asyncio.FIRST_COMPLETED,
+    async with _projection_run_guard():
+        try:
+            authority_key = _projection_authority_key(
+                project_rows=project_rows,
+                cost_code_rows=cost_code_rows,
+                vendor_rows=vendor_rows,
+                contract_rows=contract_rows,
+                project_identities=project_identities,
             )
-            completed_futures = sorted(
-                completed,
-                key=lambda future: futures[future][0],
+            pools = _get_projection_pools(
+                worker_count,
+                authority_key=authority_key,
+                initializer_payload=(
+                    project_rows,
+                    cost_code_rows,
+                    vendor_rows,
+                    contract_rows,
+                    project_identities,
+                ),
             )
-            for completed_future in completed_futures:
-                lane_index, shard_key, source_count = futures.pop(completed_future)
-                batches_by_key[shard_key] = completed_future.result()
-                completed_sources += source_count
-                completed_lanes.add(lane_index)
-                parallel_progress_ready = parallel_progress_ready or len(completed_lanes) >= 2
-                queued = queued_by_lane[lane_index]
-                if queued:
-                    next_key, next_chunk, next_payload = queued.pop(0)
-                    futures[
-                        asyncio.wrap_future(
-                            pools[lane_index].submit(worker, next_payload),
-                            loop=loop,
-                        )
-                    ] = (
-                        lane_index,
-                        next_key,
-                        len(next_chunk),
+            _reset_projection_controls()
+            for lane_index, lane in enumerate(lanes):
+                payload: tuple[Any, ...] = (lane, output_revision)
+                if manual_rows_by_index is not None:
+                    payload += (
+                        {
+                            source_index: _pack_manual_projection_rows(
+                                manual_rows_by_index[source_index]
+                            )
+                            for source_index, _source in lane
+                        },
                     )
-                await checkpoint_job(
-                    job or {},
-                    stage=(
+                futures[
+                    asyncio.wrap_future(
+                        pools[lane_index].submit(worker, payload),
+                        loop=loop,
+                    )
+                ] = lane_index
+            if progress_state is not None:
+                progress_state.update(
+                    stage="flow_leaf_projection",
+                    current=progress_current_offset,
+                    total=progress_denominator,
+                )
+            await checkpoint_job(
+                job or {},
+                stage="flow_leaf_projection",
+                current=progress_current_offset,
+                total=progress_denominator,
+            )
+            published_sources = 0
+            last_checkpoint_at = loop.time()
+            while futures:
+                completed, _pending = await asyncio.wait(
+                    set(futures),
+                    timeout=0.05,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                for completed_future in sorted(completed, key=lambda item: futures[item]):
+                    lane_index = futures.pop(completed_future)
+                    batches_by_key[(lane_index, 0)] = completed_future.result()
+                completed_sources = min(len(sources), _projection_progress())
+                checkpoint_due = loop.time() - last_checkpoint_at >= 0.15
+                if completed_sources > published_sources or checkpoint_due:
+                    parallel_progress_ready = sum(
+                        _shared_value(progress) > 0
+                        for progress in _PROJECTION_PROGRESS_VALUES
+                    ) >= 2
+                    progress_stage = (
                         "flow_leaf_projection_parallel"
                         if parallel_progress_ready
                         else "flow_leaf_projection"
-                    ),
-                    current=progress_current_offset + completed_sources,
-                    total=progress_denominator,
+                    )
+                    if progress_state is not None:
+                        progress_state.update(
+                            stage=progress_stage,
+                            current=progress_current_offset + completed_sources,
+                            total=progress_denominator,
+                        )
+                    await checkpoint_job(
+                        job or {},
+                        stage=progress_stage,
+                        current=progress_current_offset + completed_sources,
+                        total=progress_denominator,
+                    )
+                    published_sources = completed_sources
+                    last_checkpoint_at = loop.time()
+        except BaseException as exc:
+            drain_deadline = loop.time() + 0.5
+            _request_projection_cancel()
+            if pools is None:
+                raise
+            active_work: set[asyncio.Future[Any]] = set(futures)
+            if active_work:
+                completed_work, pending_work = await asyncio.wait(
+                    active_work,
+                    timeout=max(0.0, drain_deadline - loop.time()),
                 )
-    except BaseException as exc:
-        drain_deadline = loop.time() + 0.5
-        if pools is None:
-            raise
-        active_work: set[asyncio.Future[Any]] = set(futures)
-        if active_work:
-            completed_work, pending_work = await asyncio.wait(
-                active_work,
-                timeout=max(0.0, drain_deadline - loop.time()),
-            )
-            if pending_work:
-                for future in pending_work:
-                    future.cancel()
+                if pending_work:
+                    for future in pending_work:
+                        future.cancel()
+                    termination_error: BaseException | None = None
+                    try:
+                        _terminate_projection_pools(pools)
+                    except BaseException as cleanup_exc:
+                        termination_error = cleanup_exc
+                    await asyncio.gather(*active_work, return_exceptions=True)
+                    if termination_error is not None:
+                        raise termination_error from exc
+                    raise RuntimeError(
+                        "projection cancellation drain exceeded 500 ms"
+                    ) from exc
+                await asyncio.gather(*completed_work, return_exceptions=True)
+            if not isinstance(exc, asyncio.CancelledError):
                 _discard_projection_pools(pools)
-                raise RuntimeError(
-                    "projection cancellation drain exceeded 500 ms"
-                ) from exc
-            for future in completed_work:
-                if not future.cancelled():
-                    future.exception()
-        if not isinstance(exc, asyncio.CancelledError):
-            _discard_projection_pools(pools)
-        raise
+            raise
     return {}, tuple(batches_by_key[key] for key in sorted(batches_by_key))
+
+
+@asynccontextmanager
+async def _projection_run_guard():
+    global _PROJECTION_RUN_LOCK, _PROJECTION_RUN_LOCK_LOOP, _PROJECTION_RUN_WAITERS
+    loop = asyncio.get_running_loop()
+    with _PROJECTION_RUN_LOCK_GUARD:
+        if _PROJECTION_RUN_LOCK_LOOP is None:
+            _PROJECTION_RUN_LOCK = asyncio.Lock()
+            _PROJECTION_RUN_LOCK_LOOP = loop
+        elif _PROJECTION_RUN_LOCK_LOOP is not loop:
+            raise RuntimeError("projection pools cannot be shared across event loops")
+        lock = _PROJECTION_RUN_LOCK
+        if lock is None:
+            raise RuntimeError("projection run lock is unavailable")
+        _PROJECTION_RUN_WAITERS += 1
+    try:
+        async with lock:
+            yield
+    finally:
+        with _PROJECTION_RUN_LOCK_GUARD:
+            _PROJECTION_RUN_WAITERS -= 1
+            if _PROJECTION_RUN_WAITERS == 0:
+                _PROJECTION_RUN_LOCK = None
+                _PROJECTION_RUN_LOCK_LOOP = None
+
+
+def _shared_value(shared: Any) -> int:
+    lock_getter = getattr(shared, "get_lock", None)
+    if callable(lock_getter):
+        with lock_getter():
+            return int(shared.value)
+    return int(shared.value)
+
+
+def _set_shared_value(shared: Any, value: int) -> None:
+    lock_getter = getattr(shared, "get_lock", None)
+    if callable(lock_getter):
+        with lock_getter():
+            shared.value = int(value)
+        return
+    shared.value = int(value)
+
+
+def _reset_projection_controls() -> None:
+    if _PROJECTION_CANCEL_EVENT is None:
+        raise RuntimeError("projection cancellation control is unavailable")
+    _PROJECTION_CANCEL_EVENT.clear()
+    for progress in _PROJECTION_PROGRESS_VALUES:
+        _set_shared_value(progress, 0)
+
+
+def _request_projection_cancel() -> None:
+    if _PROJECTION_CANCEL_EVENT is not None:
+        _PROJECTION_CANCEL_EVENT.set()
+
+
+def _projection_progress() -> int:
+    return sum(_shared_value(progress) for progress in _PROJECTION_PROGRESS_VALUES)
 
 
 def _projection_authority_key(
@@ -545,7 +742,9 @@ def _get_projection_pools(
     authority_key: str = "",
     initializer_payload: tuple[Any, ...] | None = None,
 ) -> tuple[ProcessPoolExecutor, ...]:
-    global _PROJECTION_POOLS, _PROJECTION_POOL_AUTHORITY_KEY, _PROJECTION_POOL_WORKERS
+    global _PROJECTION_CANCEL_EVENT, _PROJECTION_POOLS
+    global _PROJECTION_POOL_AUTHORITY_KEY, _PROJECTION_POOL_WORKERS
+    global _PROJECTION_PROGRESS_VALUES
     if (
         _PROJECTION_POOLS
         and _PROJECTION_POOL_WORKERS == worker_count
@@ -555,15 +754,18 @@ def _get_projection_pools(
     previous = _PROJECTION_POOLS
     context = multiprocessing.get_context("spawn")
     initializer = _initialize_projection_worker if initializer_payload is not None else None
+    cancel_event = context.Event()
+    progress_values = tuple(context.Value("q", 0) for _index in range(worker_count))
     created: list[ProcessPoolExecutor] = []
     try:
-        for _lane_index in range(worker_count):
+        for lane_index in range(worker_count):
             created.append(
                 ProcessPoolExecutor(
                     max_workers=1,
                     mp_context=context,
                     initializer=initializer,
-                    initargs=initializer_payload or (),
+                    initargs=(initializer_payload or ())
+                    + (cancel_event, progress_values[lane_index]),
                 )
             )
     except BaseException:
@@ -572,6 +774,8 @@ def _get_projection_pools(
     _PROJECTION_POOLS = tuple(created)
     _PROJECTION_POOL_WORKERS = worker_count
     _PROJECTION_POOL_AUTHORITY_KEY = authority_key
+    _PROJECTION_CANCEL_EVENT = cancel_event
+    _PROJECTION_PROGRESS_VALUES = progress_values
     if previous:
         _shutdown_projection_pools(previous)
     return _PROJECTION_POOLS
@@ -586,10 +790,59 @@ def _shutdown_projection_pools(pools: tuple[ProcessPoolExecutor, ...]) -> None:
             pool.shutdown(wait=False, cancel_futures=True)
 
 
+def _terminate_projection_pools(
+    pools: tuple[ProcessPoolExecutor, ...],
+    *,
+    join_timeout: float = 0.5,
+) -> None:
+    global _PROJECTION_CANCEL_EVENT, _PROJECTION_POOLS
+    global _PROJECTION_POOL_AUTHORITY_KEY, _PROJECTION_POOL_WORKERS
+    global _PROJECTION_PROGRESS_VALUES
+    processes: list[Any] = []
+    seen_process_ids: set[int] = set()
+    for pool in pools:
+        pool_processes = getattr(pool, "_processes", None)
+        if not isinstance(pool_processes, dict):
+            continue
+        for process in pool_processes.values():
+            process_id = id(process)
+            if process_id not in seen_process_ids:
+                seen_process_ids.add(process_id)
+                processes.append(process)
+    for process in processes:
+        if process.is_alive():
+            process.terminate()
+    deadline = time.monotonic() + join_timeout
+    for process in processes:
+        process.join(max(0.0, deadline - time.monotonic()))
+    for process in processes:
+        if process.is_alive():
+            process.kill()
+    deadline = time.monotonic() + join_timeout
+    for process in processes:
+        if process.is_alive():
+            process.join(max(0.0, deadline - time.monotonic()))
+    for pool in pools:
+        pool.shutdown(wait=False, cancel_futures=True)
+    alive = [str(process.pid) for process in processes if process.is_alive()]
+    if alive:
+        raise RuntimeError(
+            "projection workers remained alive after hard termination: " + ",".join(alive)
+        )
+    if pools is _PROJECTION_POOLS:
+        _PROJECTION_POOLS = ()
+        _PROJECTION_POOL_WORKERS = 0
+        _PROJECTION_POOL_AUTHORITY_KEY = ""
+        _PROJECTION_CANCEL_EVENT = None
+        _PROJECTION_PROGRESS_VALUES = ()
+
+
 def _discard_projection_pools(
     pools: tuple[ProcessPoolExecutor, ...] | None = None,
 ) -> None:
-    global _PROJECTION_POOLS, _PROJECTION_POOL_AUTHORITY_KEY, _PROJECTION_POOL_WORKERS
+    global _PROJECTION_CANCEL_EVENT, _PROJECTION_POOLS
+    global _PROJECTION_POOL_AUTHORITY_KEY, _PROJECTION_POOL_WORKERS
+    global _PROJECTION_PROGRESS_VALUES
     target = pools if pools is not None else _PROJECTION_POOLS
     if not target:
         return
@@ -598,6 +851,8 @@ def _discard_projection_pools(
         _PROJECTION_POOLS = ()
         _PROJECTION_POOL_WORKERS = 0
         _PROJECTION_POOL_AUTHORITY_KEY = ""
+        _PROJECTION_CANCEL_EVENT = None
+        _PROJECTION_PROGRESS_VALUES = ()
 
 
 atexit.register(_discard_projection_pools)
@@ -609,8 +864,11 @@ def _initialize_projection_worker(
     vendor_rows: list[dict[str, Any]],
     contract_rows: list[dict[str, Any]],
     project_identities: dict[str, dict[str, Any]],
+    cancel_event: Any = None,
+    progress_value: Any = None,
 ) -> None:
-    global _WORKER_ENGINE, _WORKER_PROJECT_IDENTITIES, _WORKER_VENDOR_RESOLVER
+    global _WORKER_CANCEL_EVENT, _WORKER_ENGINE, _WORKER_PROGRESS_VALUE
+    global _WORKER_PROJECT_IDENTITIES, _WORKER_VENDOR_RESOLVER
     _WORKER_ENGINE, _WORKER_VENDOR_RESOLVER = _projection_engine_from_rows(
         project_rows=project_rows,
         cost_code_rows=cost_code_rows,
@@ -618,6 +876,8 @@ def _initialize_projection_worker(
         contract_rows=contract_rows,
     )
     _WORKER_PROJECT_IDENTITIES = project_identities
+    _WORKER_CANCEL_EVENT = cancel_event
+    _WORKER_PROGRESS_VALUE = progress_value
 
 
 def _project_initialized_automatic_copy_chunk(
@@ -626,18 +886,10 @@ def _project_initialized_automatic_copy_chunk(
     if _WORKER_ENGINE is None or _WORKER_VENDOR_RESOLVER is None:
         raise RuntimeError("projection worker authority is unavailable")
     sources, output_revision = payload
-    return _project_automatic_copy_chunk(
-        (
-            sources,
-            [],
-            [],
-            [],
-            [],
-            _WORKER_PROJECT_IDENTITIES,
-            output_revision,
-            _WORKER_ENGINE,
-            _WORKER_VENDOR_RESOLVER,
-        )
+    return _project_initialized_copy_lane(
+        sources,
+        output_revision=output_revision,
+        manual_rows_by_index=None,
     )
 
 
@@ -651,20 +903,76 @@ def _project_initialized_manual_copy_chunk(
     if _WORKER_ENGINE is None or _WORKER_VENDOR_RESOLVER is None:
         raise RuntimeError("projection worker authority is unavailable")
     sources, output_revision, manual_rows_by_index = payload
-    return _project_manual_copy_chunk(
-        (
-            sources,
-            [],
-            [],
-            [],
-            [],
-            _WORKER_PROJECT_IDENTITIES,
-            output_revision,
-            _WORKER_ENGINE,
-            _WORKER_VENDOR_RESOLVER,
-            manual_rows_by_index,
-        )
+    return _project_initialized_copy_lane(
+        sources,
+        output_revision=output_revision,
+        manual_rows_by_index=manual_rows_by_index,
     )
+
+
+def _project_initialized_copy_lane(
+    sources: list[tuple[int, dict[str, Any]]],
+    *,
+    output_revision: int,
+    manual_rows_by_index: dict[int, tuple[PackedManualProjectionRow, ...]] | None,
+) -> ProjectionCopyBatch:
+    row_count = 0
+    chunks: list[bytes] = []
+    buffer = bytearray()
+    for offset, (source_index, source) in enumerate(sources):
+        if offset % PROJECTION_MAX_SHARD_ROWS == 0:
+            if _WORKER_CANCEL_EVENT is not None and _WORKER_CANCEL_EVENT.is_set():
+                raise RuntimeError("projection worker cancelled")
+        if manual_rows_by_index is None:
+            record = _record_from_source(source)
+            _stamp_record_vendor(record, _WORKER_VENDOR_RESOLVER)
+            completed_rows = _automatic_projection_rows(
+                source,
+                _WORKER_ENGINE.auto_split(record),
+                output_revision=output_revision,
+                project_identities=_WORKER_PROJECT_IDENTITIES,
+            )
+        else:
+            record = _record_from_source(source)
+            manual_rows = _manual_projection_rows(
+                source,
+                record_id=record.record_id,
+                manual_rows=manual_rows_by_index[source_index],
+                output_revision=output_revision,
+            )
+            if _manual_tree_needs_automatic_overlay(record.record_id, manual_rows):
+                _stamp_record_vendor(record, _WORKER_VENDOR_RESOLVER)
+                automatic_rows = _automatic_projection_rows(
+                    source,
+                    _WORKER_ENGINE.auto_split(record),
+                    output_revision=output_revision,
+                    project_identities=_WORKER_PROJECT_IDENTITIES,
+                )
+                completed_rows = _merge_manual_projection_rows(
+                    automatic_rows,
+                    manual_rows,
+                )
+            else:
+                completed_rows = manual_rows
+        for row in completed_rows:
+            encoded = _copy_line(row)
+            if buffer and len(buffer) + len(encoded) > COPY_BUFFER_BYTES:
+                chunks.append(bytes(buffer))
+                buffer.clear()
+            buffer.extend(encoded)
+            row_count += 1
+        completed_sources = offset + 1
+        if _WORKER_PROGRESS_VALUE is not None and (
+            completed_sources % PROJECTION_MAX_SHARD_ROWS == 0
+            or completed_sources == len(sources)
+        ):
+            _set_shared_value(
+                _WORKER_PROGRESS_VALUE,
+                completed_sources,
+            )
+    if buffer:
+        chunks.append(bytes(buffer))
+    return ProjectionCopyBatch(row_count=row_count, chunks=tuple(chunks))
 
 
 def _project_automatic_chunk(
@@ -1747,9 +2055,7 @@ async def _copy_leaf_rows(
 
 
 def _copy_line(row: FlowLeafProjectionRow) -> bytes:
-    return ("\t".join(_copy_text_value(value) for value in _leaf_values(row)) + "\n").encode(
-        "utf-8"
-    )
+    return ("\t".join(map(_copy_text_value, _leaf_values(row))) + "\n").encode("utf-8")
 
 
 def _copy_text_value(value: Any) -> str:
@@ -1757,13 +2063,10 @@ def _copy_text_value(value: Any) -> str:
         return r"\N"
     if isinstance(value, bool):
         return "t" if value else "f"
-    return (
-        str(value)
-        .replace("\\", r"\\")
-        .replace("\t", r"\t")
-        .replace("\n", r"\n")
-        .replace("\r", r"\r")
-    )
+    text = str(value)
+    if "\\" not in text and "\t" not in text and "\n" not in text and "\r" not in text:
+        return text
+    return text.replace("\\", r"\\").replace("\t", r"\t").replace("\n", r"\n").replace("\r", r"\r")
 
 
 def _leaf_values(row: FlowLeafProjectionRow) -> tuple[Any, ...]:

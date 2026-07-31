@@ -793,8 +793,10 @@ def test_session_unknown_reregisters_and_retries_exactly_once():
             _Response(
                 401,
                 {
-                    "code": "session_unknown",
-                    "message": "session is not active",
+                    "detail": {
+                        "code": "session_unknown",
+                        "message": "session is not active",
+                    },
                     "diagnostics_id": "d1",
                 },
             ),

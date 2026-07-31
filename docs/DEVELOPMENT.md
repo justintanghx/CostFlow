@@ -173,14 +173,18 @@ See [§7.6](#76-redesign-phase-map) for the code/test mapping per phase.
 | Crash guard | `costflow/services/error_guard.py` | Global excepthook + per-thread guard logging to `data/logs`. |
 | UI/data redesign contract | `docs/ui_redesign/` | Frozen design documents for the next CostFlow interface, Supabase data model, formulas, permissions, source versioning and rollout phases. |
 
-Flow-leaf projection performance uses deterministic lanes split into at most
-eight-source shards and submits every configured parallel lane to an initialized
-process worker; the main interpreter coordinates results and never builds
-sequential projection authority for that branch. Production job evidence
-requires numeric progress checkpoints no more than 500 ms apart and two stable
-`cancelled` reads within 1,000 ms of the cancellation request. Cancellation
-drains submitted work for at most 500 ms and then fails closed without
-publishing partial output.
+Flow-leaf projection performance uses deterministic persistent single-worker
+lanes with balanced continuous source buffers; workers publish real progress and
+observe cancellation at bounded source intervals. When reusable manual sources
+exist, their projection runs first while the original leaf-row delete is in
+flight, followed by automatic projection, while persistence retains the canonical
+automatic-then-manual COPY order and bytes. Exactly one publisher emits compute
+progress or same-current heartbeats at a time. Production job evidence requires
+numeric progress checkpoints no more than 500 ms apart and stable `cancelled`
+readback within 1,000 ms of the cancellation request. Cancellation cooperatively
+drains submitted work for at most 500 ms, then hard-terminates and joins the exact
+owned workers if needed; cleanup failures surface fail-closed and no partial COPY
+output is published.
 
 Phase 9A production cloud-client note: when the desktop is running with the
 business API read-model flag enabled, the user-facing shell no longer wires the
@@ -2005,9 +2009,11 @@ Focused projection/cancellation coverage in
 `test_leaf_flow_projection_jobs.py`, `test_compute_job_cancel_progress.py` and
 `test_phase9_staging_client_performance.py` proves that every configured
 parallel lane uses the initialized process worker without a parent CPU thread,
-COPY ordering remains deterministic, cancellation drains to zero pending work,
-and the 500 ms progress / 1,000 ms stable-cancellation budgets remain
-fail-closed.
+manual projection performs real work during the leaf delete without changing
+automatic-then-manual COPY ordering, progress has a single monotonic publisher,
+and cancellation or cleanup failure drains or terminates every owned worker
+without being hidden. The 500 ms progress / 1,000 ms stable-cancellation budgets
+remain fail-closed.
 
 Product-behavior parity keeps modal-safe QAction/button cancellation active
 through any QThread started by that interaction.  It pumps the queued GUI

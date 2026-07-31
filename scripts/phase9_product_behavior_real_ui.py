@@ -500,7 +500,17 @@ def performance_operation_mappings(
     operation_ids = {str(operation.get("operation_id") or "") for operation in operations}
     if "" in operation_ids or len(operation_ids) != len(operations):
         raise HarnessError("performance operation mapping IDs must be non-empty and unique")
-    missing_sources = set(sources.values()) - operation_ids
+    operation_specs = {
+        str(operation["operation_id"]): _operation_family_spec(operation)
+        for operation in operations
+    }
+    required_sources = {
+        source_id
+        for resource_path, source_id in sources.items()
+        if resource_path
+        in {spec.resource_path for spec in operation_specs.values()}
+    }
+    missing_sources = required_sources - operation_ids
     if missing_sources:
         raise HarnessError(
             "performance measurement sources are absent: "
@@ -509,7 +519,7 @@ def performance_operation_mappings(
     grouped: dict[str, list[str]] = {}
     for operation in operations:
         operation_id = str(operation["operation_id"])
-        spec = _operation_family_spec(operation)
+        spec = operation_specs[operation_id]
         grouped.setdefault(spec.resource_path, []).append(operation_id)
     mapped: dict[str, dict[str, Any]] = {}
     for resource_path, member_ids in grouped.items():

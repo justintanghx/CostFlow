@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import multiprocessing
 import re
-from concurrent.futures import Future
+import time
+from concurrent.futures import Future, ProcessPoolExecutor
 from dataclasses import replace
 from itertools import pairwise
 from pathlib import Path
@@ -39,12 +41,51 @@ from business_api.flow_projection_jobs import (
     complete_flow_job,
     rebuild_flow_projection,
 )
-from business_api.job_control import bind_job_runtime_control, reset_job_runtime_control
+from business_api.job_control import (
+    ComputeJobCancelled,
+    bind_job_runtime_control,
+    reset_job_runtime_control,
+)
 from costflow.constants import FLOW_PROJECTION_EXPECTED_PRODUCTION_SOURCES
 from costflow.cost_code import CostCodeEntry, CostCodeIndex
 from costflow.project_map import Project, ProjectIndex
 from costflow.schema import Record, record_id_for_key
 from costflow.split_engine import SplitEngine
+
+
+class _FakeEvent:
+    def __init__(self) -> None:
+        self._set = False
+
+    def clear(self) -> None:
+        self._set = False
+
+    def is_set(self) -> bool:
+        return self._set
+
+    def set(self) -> None:
+        self._set = True
+
+
+class _FakeSharedValue:
+    def __init__(self, value: int = 0) -> None:
+        self.value = value
+
+
+class _FakeProcessContext:
+    def __init__(self) -> None:
+        self.events: list[_FakeEvent] = []
+        self.values: list[_FakeSharedValue] = []
+
+    def Event(self) -> _FakeEvent:
+        event = _FakeEvent()
+        self.events.append(event)
+        return event
+
+    def Value(self, _typecode: str, value: int) -> _FakeSharedValue:
+        shared = _FakeSharedValue(value)
+        self.values.append(shared)
+        return shared
 
 
 class _Cursor:
@@ -230,6 +271,10 @@ def _source_row() -> dict[str, Any]:
         "desc_details": "Project One | Project Two",
         "desc_reason": "",
     }
+
+
+def _sleeping_process_worker(seconds: float) -> None:
+    time.sleep(seconds)
 
 
 def _project_rows() -> list[dict[str, Any]]:
@@ -652,12 +697,411 @@ def test_reused_manual_trees_route_recognition_overlay_through_parallel_batches(
         )
     )
 
-    assert calls == [(0, False), (1, True)]
+    assert calls == [(1, True), (0, False)]
     assert result.leaf_rows == 1
     persisted = _inserted_rows(cursor, "business_flow_projection_leaf_rows")
     assert persisted[0]["row_id"] == "manual-leaf"
     assert persisted[0]["recognized_project_id"] == "P2"
     assert persisted[0]["recognized_cost_code_state"] == "user"
+
+
+def test_manual_projection_overlaps_the_existing_delete_and_preserves_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = _source_row()
+    automatic_source = {
+        **source,
+        "source_key": "ramp",
+        "record_key": "ramp::2",
+        "source_row": 3,
+    }
+    record_id = record_id_for_key(source["record_key"])
+    manual_rows = [
+        {
+            "row_id": "manual-parent",
+            "record_id": record_id,
+            "record_key": source["record_key"],
+            "parent_row_id": None,
+            "level": 1,
+            "sort_order": 0,
+            "project_name": "Manual Project",
+            "cost_code": "01-00-0020",
+            "split_amount": 100,
+            "is_user_modified": 1,
+        },
+        {
+            "row_id": "manual-leaf",
+            "record_id": record_id,
+            "record_key": source["record_key"],
+            "parent_row_id": "manual-parent",
+            "level": 3,
+            "sort_order": 1,
+            "project_name": "Project Two",
+            "cost_code": "01-00-0020",
+            "split_amount": 100,
+            "recognized_project_id": "P2",
+            "recognized_project_state": "confirmed",
+            "recognized_project_name": "Project Two",
+            "recognized_cost_code": "01-00-0020",
+            "recognized_cost_code_state": "user",
+            "recognized_cost_code_desc": "Framing Material",
+            "is_user_modified": 1,
+        },
+    ]
+
+    async def invoke() -> tuple[_CopyCursor, list[tuple[bool, int]], list[int], int]:
+        class BlockingDeleteCursor(_CopyCursor):
+            def __init__(self) -> None:
+                super().__init__(
+                    sources=[source, automatic_source],
+                    projects=_project_rows(),
+                    cost_codes=_cost_code_rows(),
+                    manual_rows=manual_rows,
+                )
+                self.delete_started = asyncio.Event()
+                self.release_delete = asyncio.Event()
+
+            async def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
+                await super().execute(sql, params)
+                if "delete from business_flow_projection_leaf_rows" in sql.lower():
+                    self.delete_started.set()
+                    await self.release_delete.wait()
+
+        cursor = BlockingDeleteCursor()
+        calls: list[tuple[bool, int]] = []
+        durable_currents: list[int] = []
+        active_checkpoints = 0
+        max_active_checkpoints = 0
+
+        async def checkpoint(_job, *, stage, current, total):
+            nonlocal active_checkpoints, max_active_checkpoints
+            active_checkpoints += 1
+            max_active_checkpoints = max(max_active_checkpoints, active_checkpoints)
+            assert 0 <= current <= total
+            try:
+                if stage == "flow_leaf_projection_delete_compute":
+                    await asyncio.sleep(0.03)
+                else:
+                    await asyncio.sleep(0.01)
+                durable_currents.append(current)
+            finally:
+                active_checkpoints -= 1
+
+        async def project(sources, *, manual_rows_by_index=None, **kwargs):
+            is_manual = manual_rows_by_index is not None
+            offset = kwargs["progress_current_offset"]
+            calls.append((is_manual, offset))
+            if is_manual:
+                await cursor.delete_started.wait()
+                assert not cursor.release_delete.is_set()
+                kwargs["progress_state"].update(
+                    stage="flow_leaf_projection_parallel", current=1, total=2
+                )
+                await checkpoint(
+                    kwargs["job"],
+                    stage="flow_leaf_projection_parallel",
+                    current=1,
+                    total=2,
+                )
+                assert not cursor.release_delete.is_set()
+                cursor.release_delete.set()
+                return {}, (ProjectionCopyBatch(row_count=1, chunks=(b"manual\n",)),)
+            assert cursor.release_delete.is_set()
+            kwargs["progress_state"].update(
+                stage="flow_leaf_projection_parallel", current=2, total=2
+            )
+            await checkpoint(
+                kwargs["job"],
+                stage="flow_leaf_projection_parallel",
+                current=2,
+                total=2,
+            )
+            return {}, (ProjectionCopyBatch(row_count=1, chunks=(b"automatic\n",)),)
+
+        monkeypatch.setattr(leaf_projection, "checkpoint_job", checkpoint)
+        monkeypatch.setattr(leaf_projection, "_automatic_projection_batches", project)
+        result = await leaf_projection.rebuild_flow_leaf_projection(
+            cursor,
+            source_key="",
+            output_revision=5,
+            job={"job_id": "job-overlap-manual-delete"},
+        )
+        assert max_active_checkpoints == 1
+        return cursor, calls, durable_currents, result
+
+    cursor, calls, durable_currents, result = asyncio.run(invoke())
+
+    assert result == 2
+    assert calls == [(True, 0), (False, 1)]
+    assert cursor.copy_writer.chunks == [b"automatic\n", b"manual\n"]
+    assert durable_currents == sorted(durable_currents)
+
+
+@pytest.mark.parametrize("failure_source", ["delete", "compute"])
+def test_projection_delete_overlap_cancels_and_awaits_the_other_task_on_failure(
+    monkeypatch: pytest.MonkeyPatch,
+    failure_source: str,
+) -> None:
+    source = _source_row()
+
+    async def invoke() -> tuple[bool, bool]:
+        class FailingCursor(_Cursor):
+            def __init__(self) -> None:
+                super().__init__(
+                    sources=[source],
+                    projects=_project_rows(),
+                    cost_codes=_cost_code_rows(),
+                )
+                self.delete_started = asyncio.Event()
+                self.delete_finished = False
+
+            async def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
+                await super().execute(sql, params)
+                if "delete from business_flow_projection_leaf_rows" not in sql.lower():
+                    return
+                self.delete_started.set()
+                try:
+                    if failure_source == "delete":
+                        raise RuntimeError("delete failed")
+                    await asyncio.Future()
+                finally:
+                    self.delete_finished = True
+
+        cursor = FailingCursor()
+        compute_finished = False
+
+        async def project(*_args, **_kwargs):
+            nonlocal compute_finished
+            await cursor.delete_started.wait()
+            try:
+                if failure_source == "compute":
+                    raise RuntimeError("compute failed")
+                await asyncio.Future()
+            finally:
+                compute_finished = True
+
+        monkeypatch.setattr(leaf_projection, "_automatic_projection_batches", project)
+        with pytest.raises(RuntimeError, match=f"{failure_source} failed"):
+            await leaf_projection.rebuild_flow_leaf_projection(
+                cursor,
+                source_key="speed_lark",
+                output_revision=5,
+                job={"job_id": "job-overlap-failure"},
+            )
+        return cursor.delete_finished, compute_finished
+
+    delete_finished, compute_finished = asyncio.run(invoke())
+
+    assert delete_finished is True
+    assert compute_finished is True
+
+
+@pytest.mark.parametrize("cancel_source", ["delete", "compute"])
+def test_projection_delete_overlap_self_cancellation_awaits_the_other_task(
+    monkeypatch: pytest.MonkeyPatch,
+    cancel_source: str,
+) -> None:
+    source = _source_row()
+
+    async def invoke() -> tuple[bool, bool]:
+        class CancellingCursor(_Cursor):
+            def __init__(self) -> None:
+                super().__init__(
+                    sources=[source],
+                    projects=_project_rows(),
+                    cost_codes=_cost_code_rows(),
+                )
+                self.delete_started = asyncio.Event()
+                self.delete_finished = False
+
+            async def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
+                await super().execute(sql, params)
+                if "delete from business_flow_projection_leaf_rows" not in sql.lower():
+                    return
+                self.delete_started.set()
+                try:
+                    if cancel_source == "delete":
+                        raise asyncio.CancelledError
+                    await asyncio.Future()
+                finally:
+                    self.delete_finished = True
+
+        cursor = CancellingCursor()
+        compute_finished = False
+
+        async def project(*_args, **_kwargs):
+            nonlocal compute_finished
+            await cursor.delete_started.wait()
+            try:
+                if cancel_source == "compute":
+                    raise asyncio.CancelledError
+                await asyncio.Future()
+            finally:
+                compute_finished = True
+
+        monkeypatch.setattr(leaf_projection, "_automatic_projection_batches", project)
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(
+                leaf_projection.rebuild_flow_leaf_projection(
+                    cursor,
+                    source_key="speed_lark",
+                    output_revision=5,
+                    job={"job_id": "job-overlap-self-cancel"},
+                ),
+                timeout=0.5,
+            )
+        return cursor.delete_finished, compute_finished
+
+    delete_finished, compute_finished = asyncio.run(invoke())
+
+    assert delete_finished is True
+    assert compute_finished is True
+
+
+def test_projection_overlap_checkpoint_cancellation_awaits_delete_and_compute(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = _source_row()
+
+    async def invoke() -> tuple[bool, bool]:
+        class BlockingCursor(_Cursor):
+            def __init__(self) -> None:
+                super().__init__(
+                    sources=[source],
+                    projects=_project_rows(),
+                    cost_codes=_cost_code_rows(),
+                )
+                self.delete_started = asyncio.Event()
+                self.delete_finished = False
+
+            async def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
+                await super().execute(sql, params)
+                if "delete from business_flow_projection_leaf_rows" not in sql.lower():
+                    return
+                self.delete_started.set()
+                try:
+                    await asyncio.Future()
+                finally:
+                    self.delete_finished = True
+
+        cursor = BlockingCursor()
+        compute_finished = False
+        checkpoints = 0
+
+        async def project(*_args, **_kwargs):
+            nonlocal compute_finished
+            await cursor.delete_started.wait()
+            try:
+                await checkpoint({}, stage="flow_leaf_projection", current=0, total=1)
+                await checkpoint({}, stage="flow_leaf_projection", current=1, total=1)
+            finally:
+                compute_finished = True
+
+        async def checkpoint(_job, *, stage, current, total):
+            nonlocal checkpoints
+            checkpoints += 1
+            if checkpoints == 2:
+                raise ComputeJobCancelled("cancel overlap")
+
+        monkeypatch.setattr(leaf_projection, "checkpoint_job", checkpoint)
+        monkeypatch.setattr(leaf_projection, "_automatic_projection_batches", project)
+        with pytest.raises(ComputeJobCancelled, match="cancel overlap"):
+            await leaf_projection.rebuild_flow_leaf_projection(
+                cursor,
+                source_key="speed_lark",
+                output_revision=5,
+                job={"job_id": "job-overlap-cancel"},
+            )
+        return cursor.delete_finished, compute_finished
+
+    delete_finished, compute_finished = asyncio.run(invoke())
+
+    assert delete_finished is True
+    assert compute_finished is True
+
+
+def test_projection_cleanup_failure_overrides_pipeline_cancellation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = _source_row()
+
+    async def invoke() -> None:
+        class CancellingDeleteCursor(_Cursor):
+            def __init__(self) -> None:
+                super().__init__(
+                    sources=[source],
+                    projects=_project_rows(),
+                    cost_codes=_cost_code_rows(),
+                )
+                self.delete_started = asyncio.Event()
+
+            async def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
+                await super().execute(sql, params)
+                if "delete from business_flow_projection_leaf_rows" in sql.lower():
+                    self.delete_started.set()
+                    raise ComputeJobCancelled("cancel projection pipeline")
+
+        cursor = CancellingDeleteCursor()
+
+        async def project(*_args, **_kwargs):
+            await cursor.delete_started.wait()
+            try:
+                await asyncio.Future()
+            except asyncio.CancelledError as exc:
+                raise RuntimeError("projection cleanup failed") from exc
+
+        monkeypatch.setattr(leaf_projection, "_automatic_projection_batches", project)
+        with pytest.raises(RuntimeError, match="projection cleanup failed"):
+            await leaf_projection.rebuild_flow_leaf_projection(
+                cursor,
+                source_key="speed_lark",
+                output_revision=5,
+                job={"job_id": "job-projection-cleanup-failure"},
+            )
+
+    asyncio.run(invoke())
+
+
+def test_persist_cleanup_failure_overrides_checkpoint_cancellation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = _source_row()
+
+    async def invoke() -> None:
+        cursor = _Cursor(
+            sources=[source],
+            projects=_project_rows(),
+            cost_codes=_cost_code_rows(),
+        )
+        persist_started = asyncio.Event()
+
+        async def project(*_args, **_kwargs):
+            return {}, ()
+
+        async def persist(*_args, **_kwargs):
+            persist_started.set()
+            try:
+                await asyncio.Future()
+            except asyncio.CancelledError as exc:
+                raise RuntimeError("persist cleanup failed") from exc
+
+        async def checkpoint(_job, *, stage, current, total):
+            if stage == "flow_leaf_projection_persist":
+                await persist_started.wait()
+                raise ComputeJobCancelled("cancel persist")
+
+        monkeypatch.setattr(leaf_projection, "_automatic_projection_batches", project)
+        monkeypatch.setattr(leaf_projection, "_persist_leaf_rows", persist)
+        monkeypatch.setattr(leaf_projection, "checkpoint_job", checkpoint)
+        with pytest.raises(RuntimeError, match="persist cleanup failed"):
+            await leaf_projection.rebuild_flow_leaf_projection(
+                cursor,
+                source_key="speed_lark",
+                output_revision=5,
+                job={"job_id": "job-persist-cleanup-failure"},
+            )
+
+    asyncio.run(invoke())
 
 
 @pytest.mark.parametrize(
@@ -1422,6 +1866,8 @@ def test_copy_text_encoding_preserves_null_boolean_and_control_characters() -> N
     assert _copy_text_value(None) == r"\N"
     assert _copy_text_value(True) == "t"
     assert _copy_text_value(False) == "f"
+    assert _copy_text_value(42) == "42"
+    assert _copy_text_value("ordinary text") == "ordinary text"
     assert _copy_text_value("a\tb\nc\rd\\e") == r"a\tb\nc\rd\\e"
 
 
@@ -1447,6 +1893,79 @@ def test_parallel_worker_returns_compact_copy_bytes_without_row_object_ipc() -> 
     assert batch.row_count == len(copied)
     assert batch.row_count > 0
     assert {line.split("\t")[-1] for line in copied} == {"9"}
+
+
+def test_initialized_lane_coalesces_across_progress_boundaries_without_reordering(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sources = [(index, {**_source_row(), "record_key": f"speed::{index}"}) for index in range(5)]
+    cancel_event = _FakeEvent()
+    progress = _FakeSharedValue()
+    monkeypatch.setattr(leaf_projection, "PROJECTION_MAX_SHARD_ROWS", 2)
+    monkeypatch.setattr(leaf_projection, "COPY_BUFFER_BYTES", 1024 * 1024 * 1024)
+    leaf_projection._initialize_projection_worker(
+        _project_rows(),
+        _cost_code_rows(),
+        [],
+        [],
+        {},
+        cancel_event,
+        progress,
+    )
+    expected = _project_automatic_copy_chunk(
+        (
+            sources,
+            [],
+            [],
+            [],
+            [],
+            {},
+            9,
+            leaf_projection._WORKER_ENGINE,
+            leaf_projection._WORKER_VENDOR_RESOLVER,
+        )
+    )
+
+    actual = leaf_projection._project_initialized_automatic_copy_chunk((sources, 9))
+
+    assert actual.row_count == expected.row_count
+    assert actual.chunks == expected.chunks
+    assert len(actual.chunks) == 1
+    assert progress.value == len(sources)
+    assert not cancel_event.is_set()
+
+
+def test_initialized_lane_observes_cancellation_at_progress_boundary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sources = [(index, {**_source_row(), "record_key": f"speed::{index}"}) for index in range(3)]
+
+    class CancelAfterFirstBoundary(_FakeEvent):
+        def __init__(self) -> None:
+            super().__init__()
+            self.checks = 0
+
+        def is_set(self) -> bool:
+            self.checks += 1
+            return self.checks > 1
+
+    cancel_event = CancelAfterFirstBoundary()
+    progress = _FakeSharedValue()
+    monkeypatch.setattr(leaf_projection, "PROJECTION_MAX_SHARD_ROWS", 2)
+    leaf_projection._initialize_projection_worker(
+        _project_rows(),
+        _cost_code_rows(),
+        [],
+        [],
+        {},
+        cancel_event,
+        progress,
+    )
+
+    with pytest.raises(RuntimeError, match="projection worker cancelled"):
+        leaf_projection._project_initialized_automatic_copy_chunk((sources, 9))
+
+    assert progress.value == 2
 
 
 def test_parallel_manual_worker_merges_persisted_rows_before_compact_copy(
@@ -1561,12 +2080,13 @@ def test_preformatted_worker_batches_share_the_one_transactional_copy() -> None:
         projects=_project_rows(),
         cost_codes=_cost_code_rows(),
     )
-    batch = ProjectionCopyBatch(row_count=1, chunks=(b"worker-row\n",))
+    batches = (ProjectionCopyBatch(row_count=3, chunks=(b"one\n", b"two\n", b"three\n")),)
 
-    persisted = asyncio.run(_persist_leaf_rows(cursor, [], copy_batches=(batch,)))
+    persisted = asyncio.run(_persist_leaf_rows(cursor, [], copy_batches=batches))
 
-    assert persisted == 1
-    assert cursor.copy_writer.chunks == [b"worker-row\n"]
+    assert persisted == 3
+    assert cursor.copy_writer.chunks == [b"one\n", b"two\n", b"three\n"]
+    assert b"".join(cursor.copy_writer.chunks) == b"one\ntwo\nthree\n"
     assert cursor.executemany_calls == 0
 
 
@@ -1597,16 +2117,27 @@ def test_parallel_chunk_rebuild_preserves_source_and_leaf_order(
     submitted: list[tuple[Any, tuple[int, ...], Future[Any], Any]] = []
     submitted_workers: list[Any] = []
     discarded: list[Any] = []
+    cancel_event = _FakeEvent()
+    progress_values = tuple(_FakeSharedValue() for _index in range(worker_count))
 
     class FakePool:
+        def __init__(self, lane_index: int) -> None:
+            self.lane_index = lane_index
+
         def submit(self, worker: Any, payload: Any) -> Future[Any]:
             indices = tuple(index for index, _source in payload[0])
             future: Future[Any] = Future()
             submitted_workers.append(worker)
+            monkeypatch.setattr(leaf_projection, "_WORKER_CANCEL_EVENT", cancel_event)
+            monkeypatch.setattr(
+                leaf_projection,
+                "_WORKER_PROGRESS_VALUE",
+                progress_values[self.lane_index],
+            )
             submitted.append((self, indices, future, worker(payload)))
             return future
 
-    pools = (FakePool(), FakePool(), FakePool())
+    pools = (FakePool(0), FakePool(1), FakePool(2))
 
     async def invoke() -> tuple[dict[int, list[Any]], tuple[ProjectionCopyBatch, ...]]:
         return await leaf_projection._automatic_projection_batches(
@@ -1665,6 +2196,8 @@ def test_parallel_chunk_rebuild_preserves_source_and_leaf_order(
         "_get_projection_pools",
         lambda _count, **_kwargs: pools,
     )
+    monkeypatch.setattr(leaf_projection, "_PROJECTION_CANCEL_EVENT", cancel_event)
+    monkeypatch.setattr(leaf_projection, "_PROJECTION_PROGRESS_VALUES", progress_values)
     monkeypatch.setattr(
         leaf_projection,
         "_discard_projection_pools",
@@ -1675,12 +2208,9 @@ def test_parallel_chunk_rebuild_preserves_source_and_leaf_order(
 
     assert projected == {}
     assert {(pools.index(pool), indices) for pool, indices, _future, _result in submitted} == {
-        (0, (0, 3)),
-        (1, (1, 4)),
-        (2, (2, 5)),
-        (0, (6,)),
-        (1, (7,)),
-        (2, (8,)),
+        (0, (0, 3, 6)),
+        (1, (1, 4, 7)),
+        (2, (2, 5, 8)),
     }
     assert submitted_workers
     assert all(
@@ -1728,6 +2258,8 @@ def test_parallel_projection_checkpoints_true_parent_shards_while_child_pools_ar
     discarded: list[Any] = []
     checkpoints: list[tuple[str, int, int]] = []
     requested_pool_counts: list[int] = []
+    cancel_event = _FakeEvent()
+    progress_values = tuple(_FakeSharedValue() for _index in range(3))
 
     class FakePool:
         def __init__(self, lane_index: int) -> None:
@@ -1778,6 +2310,8 @@ def test_parallel_projection_checkpoints_true_parent_shards_while_child_pools_ar
         "_get_projection_pools",
         get_pools,
     )
+    monkeypatch.setattr(leaf_projection, "_PROJECTION_CANCEL_EVENT", cancel_event)
+    monkeypatch.setattr(leaf_projection, "_PROJECTION_PROGRESS_VALUES", progress_values)
     monkeypatch.setattr(
         leaf_projection,
         "_discard_projection_pools",
@@ -1813,13 +2347,11 @@ def test_parallel_projection_checkpoints_true_parent_shards_while_child_pools_ar
                 1,
                 2,
             ]
-            submitted[0][1].set_result(submitted[0][2])
-            while len(submitted) < 4 or not any(
-                current >= 2 for _stage, current, _total in checkpoints
-            ):
+            progress_values[0].value = 2
+            while not any(current >= 2 for _stage, current, _total in checkpoints):
                 await asyncio.sleep(0)
-            submitted[1][1].set_result(submitted[1][2])
-            while len(submitted) < 5 or checkpoints[-1][0] != "flow_leaf_projection_parallel":
+            progress_values[1].value = 2
+            while checkpoints[-1][0] != "flow_leaf_projection_parallel":
                 await asyncio.sleep(0)
             started = asyncio.get_running_loop().time()
             task.cancel()
@@ -1870,6 +2402,7 @@ def test_parallel_projection_checkpoints_true_parent_shards_while_child_pools_ar
         for _lane, _future, _result, _indices, worker in submitted
     )
     assert all(future.done() for _lane, future, _result, _indices, _worker in submitted)
+    assert cancel_event.is_set()
     assert discarded == []
 
 
@@ -1878,7 +2411,9 @@ def test_parallel_projection_drain_timeout_discards_exact_pools_and_fails_closed
 ) -> None:
     sources = [(index, {**_source_row(), "record_key": f"speed::{index}"}) for index in range(12)]
     submitted: list[tuple[int, Future[Any], Any]] = []
-    discarded: list[Any] = []
+    terminated: list[Any] = []
+    cancel_event = _FakeEvent()
+    progress_values = tuple(_FakeSharedValue() for _index in range(3))
 
     class FakePool:
         def __init__(self, lane_index: int) -> None:
@@ -1901,10 +2436,12 @@ def test_parallel_projection_drain_timeout_discards_exact_pools_and_fails_closed
         "_get_projection_pools",
         lambda _count, **_kwargs: pools,
     )
+    monkeypatch.setattr(leaf_projection, "_PROJECTION_CANCEL_EVENT", cancel_event)
+    monkeypatch.setattr(leaf_projection, "_PROJECTION_PROGRESS_VALUES", progress_values)
     monkeypatch.setattr(
         leaf_projection,
-        "_discard_projection_pools",
-        lambda discarded_pools: discarded.append(discarded_pools),
+        "_terminate_projection_pools",
+        lambda terminated_pools: terminated.append(terminated_pools),
     )
 
     async def invoke() -> None:
@@ -1953,8 +2490,140 @@ def test_parallel_projection_drain_timeout_discards_exact_pools_and_fails_closed
         for _lane, _future, worker in submitted
     )
     assert all(future.done() for _lane, future, _worker in submitted)
-    assert discarded == [pools]
-    assert discarded[0] is pools
+    assert terminated == [pools]
+    assert terminated[0] is pools
+    assert cancel_event.is_set()
+
+
+def test_hard_termination_joins_real_spawn_worker() -> None:
+    context = multiprocessing.get_context("spawn")
+    pool = ProcessPoolExecutor(max_workers=1, mp_context=context)
+    future = pool.submit(_sleeping_process_worker, 30.0)
+    processes: list[Any] = []
+    try:
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            processes = list(getattr(pool, "_processes", {}).values())
+            if processes and all(process.is_alive() for process in processes):
+                break
+            time.sleep(0.01)
+        assert processes
+        assert all(process.is_alive() for process in processes)
+
+        leaf_projection._terminate_projection_pools((pool,))
+
+        assert all(not process.is_alive() for process in processes)
+        deadline = time.monotonic() + 1.0
+        while not future.done() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert future.done()
+    finally:
+        for process in processes:
+            if process.is_alive():
+                process.kill()
+                process.join(1.0)
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
+def test_parallel_projection_serializes_and_resets_shared_controls_for_pool_reuse(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sources = [(index, {**_source_row(), "record_key": f"speed::{index}"}) for index in range(6)]
+    cancel_event = _FakeEvent()
+    progress_values = (_FakeSharedValue(), _FakeSharedValue())
+    submissions: list[tuple[int, Any, Future[Any], bool, tuple[int, ...]]] = []
+
+    class FakePool:
+        def __init__(self, lane_index: int) -> None:
+            self.lane_index = lane_index
+
+        def submit(self, worker: Any, _payload: Any) -> Future[Any]:
+            future: Future[Any] = Future()
+            submissions.append(
+                (
+                    self.lane_index,
+                    worker,
+                    future,
+                    cancel_event.is_set(),
+                    tuple(value.value for value in progress_values),
+                )
+            )
+            return future
+
+    pools = (FakePool(0), FakePool(1))
+    monkeypatch.setattr(leaf_projection, "_projection_worker_count", lambda _count: 2)
+    monkeypatch.setattr(
+        leaf_projection,
+        "_get_projection_pools",
+        lambda _count, **_kwargs: pools,
+    )
+    monkeypatch.setattr(leaf_projection, "_PROJECTION_CANCEL_EVENT", cancel_event)
+    monkeypatch.setattr(leaf_projection, "_PROJECTION_PROGRESS_VALUES", progress_values)
+
+    async def project(*, manual: bool = False):
+        return await leaf_projection._automatic_projection_batches(
+            sources,
+            project_rows=_project_rows(),
+            cost_code_rows=_cost_code_rows(),
+            vendor_rows=[],
+            contract_rows=[],
+            project_identities={},
+            output_revision=9,
+            sequential_engine=None,
+            sequential_vendor_resolver=None,
+            manual_rows_by_index=(
+                {index: [] for index, _source in sources} if manual else None
+            ),
+        )
+
+    async def invoke() -> None:
+        cancel_event.set()
+        progress_values[0].value = 99
+        progress_values[1].value = 99
+        first = asyncio.create_task(project())
+        while len(submissions) < 2:
+            await asyncio.sleep(0)
+        second = asyncio.create_task(project())
+        await asyncio.sleep(0)
+        assert len(submissions) == 2
+        with pytest.raises(RuntimeError, match="cannot be shared across event loops"):
+            await asyncio.to_thread(lambda: asyncio.run(project()))
+        assert len(submissions) == 2
+        assert all(not event_set and values == (0, 0) for *_head, event_set, values in submissions)
+        progress_values[0].value = 3
+        progress_values[1].value = 3
+        for _lane, _worker, future, _event_set, _values in submissions[:2]:
+            future.set_result(ProjectionCopyBatch(row_count=3, chunks=()))
+        await first
+        while len(submissions) < 4:
+            await asyncio.sleep(0)
+        assert all(
+            not event_set and values == (0, 0)
+            for *_head, event_set, values in submissions[2:4]
+        )
+        progress_values[0].value = 3
+        progress_values[1].value = 3
+        for _lane, _worker, future, _event_set, _values in submissions[2:4]:
+            future.set_result(ProjectionCopyBatch(row_count=3, chunks=()))
+        await second
+        manual = asyncio.create_task(project(manual=True))
+        while len(submissions) < 6:
+            await asyncio.sleep(0)
+        for _lane, _worker, future, _event_set, _values in submissions[4:6]:
+            future.set_result(ProjectionCopyBatch(row_count=3, chunks=()))
+        await manual
+
+    asyncio.run(invoke())
+
+    assert [lane for lane, *_rest in submissions] == [0, 1, 0, 1, 0, 1]
+    assert all(
+        worker is leaf_projection._project_initialized_automatic_copy_chunk
+        for _lane, worker, _future, _event_set, _values in submissions[:4]
+    )
+    assert all(
+        worker is leaf_projection._project_initialized_manual_copy_chunk
+        for _lane, worker, _future, _event_set, _values in submissions[4:]
+    )
 
 
 @pytest.mark.parametrize(
@@ -2084,6 +2753,7 @@ def test_projection_lane_pools_are_reused_but_replaced_with_worker_or_authority_
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     created: list[Any] = []
+    context = _FakeProcessContext()
 
     class FakePool:
         def __init__(
@@ -2107,11 +2777,13 @@ def test_projection_lane_pools_are_reused_but_replaced_with_worker_or_authority_
     monkeypatch.setattr(leaf_projection, "_PROJECTION_POOLS", ())
     monkeypatch.setattr(leaf_projection, "_PROJECTION_POOL_AUTHORITY_KEY", "")
     monkeypatch.setattr(leaf_projection, "_PROJECTION_POOL_WORKERS", 0)
+    monkeypatch.setattr(leaf_projection, "_PROJECTION_CANCEL_EVENT", None)
+    monkeypatch.setattr(leaf_projection, "_PROJECTION_PROGRESS_VALUES", ())
     monkeypatch.setattr(leaf_projection, "ProcessPoolExecutor", FakePool)
     monkeypatch.setattr(
         leaf_projection.multiprocessing,
         "get_context",
-        lambda method: f"context:{method}",
+        lambda method: context,
     )
 
     first = leaf_projection._get_projection_pools(
@@ -2145,6 +2817,9 @@ def test_projection_lane_pools_are_reused_but_replaced_with_worker_or_authority_
     assert len(third) == 2
     assert len(created) == 10
     assert all(pool.max_workers == 1 for pool in created)
+    assert all(pool.mp_context is context for pool in created)
+    assert all(pool.initargs[-2] in context.events for pool in created)
+    assert all(pool.initargs[-1] in context.values for pool in created)
     assert all(pool.shutdown_calls == [(False, True)] for pool in first)
     assert all(pool.shutdown_calls == [(False, True)] for pool in second)
     leaf_projection._discard_projection_pools(third)
@@ -2156,6 +2831,7 @@ def test_projection_pool_replacement_keeps_old_cache_when_lane_creation_fails(
 ) -> None:
     created: list[Any] = []
     attempts = 0
+    context = _FakeProcessContext()
 
     class FakePool:
         def __init__(self, **_kwargs: Any) -> None:
@@ -2173,11 +2849,15 @@ def test_projection_pool_replacement_keeps_old_cache_when_lane_creation_fails(
     monkeypatch.setattr(leaf_projection, "_PROJECTION_POOLS", old_pools)
     monkeypatch.setattr(leaf_projection, "_PROJECTION_POOL_AUTHORITY_KEY", "old")
     monkeypatch.setattr(leaf_projection, "_PROJECTION_POOL_WORKERS", 2)
+    old_cancel = _FakeEvent()
+    old_progress = (_FakeSharedValue(), _FakeSharedValue())
+    monkeypatch.setattr(leaf_projection, "_PROJECTION_CANCEL_EVENT", old_cancel)
+    monkeypatch.setattr(leaf_projection, "_PROJECTION_PROGRESS_VALUES", old_progress)
     monkeypatch.setattr(leaf_projection, "ProcessPoolExecutor", FakePool)
     monkeypatch.setattr(
         leaf_projection.multiprocessing,
         "get_context",
-        lambda method: f"context:{method}",
+        lambda method: context,
     )
 
     with pytest.raises(RuntimeError, match="lane creation failed"):
@@ -2190,6 +2870,8 @@ def test_projection_pool_replacement_keeps_old_cache_when_lane_creation_fails(
     assert leaf_projection._PROJECTION_POOLS is old_pools
     assert leaf_projection._PROJECTION_POOL_WORKERS == 2
     assert leaf_projection._PROJECTION_POOL_AUTHORITY_KEY == "old"
+    assert leaf_projection._PROJECTION_CANCEL_EVENT is old_cancel
+    assert leaf_projection._PROJECTION_PROGRESS_VALUES is old_progress
     assert all(pool.shutdown_calls == [] for pool in old_pools)
     assert created[-1].shutdown_calls == [(False, True)]
 

@@ -1595,6 +1595,11 @@ def _response_payload(response) -> dict[str, Any]:
         except Exception:
             payload = {"message": str(getattr(response, "text", "") or "")}
     result = dict(payload) if isinstance(payload, dict) else {"payload": payload}
+    detail = result.get("detail")
+    if isinstance(detail, dict):
+        for key in ("code", "message", "diagnostics_id"):
+            if detail.get(key) and not result.get(key):
+                result[key] = detail[key]
     headers = getattr(response, "headers", {}) or {}
     diagnostics_id = str(
         headers.get("X-CostFlow-Diagnostics-Id") or headers.get("x-costflow-diagnostics-id") or ""

@@ -3564,7 +3564,7 @@ _Single cloud-authority runtime used by every desktop business view.._
 | function | `_job_from_payload `(private)`` | 1520 |  |
 | function | `_validate_job_status `(private)`` | 1555 |  |
 | function | `_response_payload `(private)`` | 1589 |  |
-| function | `_iter_sse_events `(private)`` | 1607 |  |
+| function | `_iter_sse_events `(private)`` | 1612 |  |
 
 ### `costflow/services/cloud_view_authority.py`
 
