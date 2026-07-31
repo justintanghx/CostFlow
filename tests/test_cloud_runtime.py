@@ -209,6 +209,21 @@ def test_validated_cache_requires_online_manifest_and_switches_atomically(tmp_pa
     assert store.load(m2) is not None
 
 
+def test_verified_snapshot_store_closes_constructor_connection(tmp_path, monkeypatch):
+    from unittest.mock import MagicMock
+
+    from costflow.services import cloud_runtime
+    from costflow.services.cloud_runtime import VerifiedSnapshotStore
+
+    connection = MagicMock()
+    connection.__enter__.return_value = connection
+    monkeypatch.setattr(cloud_runtime.sqlite3, "connect", MagicMock(return_value=connection))
+
+    VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=_Protector())
+
+    connection.close.assert_called_once_with()
+
+
 def test_matching_online_manifest_may_publish_verified_cache_without_redownload(tmp_path):
     from costflow.services.cloud_runtime import HttpCloudRuntime, VerifiedSnapshotStore
 

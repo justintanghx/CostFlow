@@ -3464,107 +3464,107 @@ _Single cloud-authority runtime used by every desktop business view.._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| class | `CloudRuntimeError` | 56 | Base error for fail-closed cloud-runtime operations. |
-| class | `CloudRuntimeAuthError` | 60 | Structured authentication/session failure with a supportable identity. |
-| method | `CloudRuntimeAuthError.__init__ `(private)`` | 63 |  |
-| class | `CloudRuntimeConflictError` | 69 | Authoritative revision conflict that the UI must resolve explicitly. |
-| method | `CloudRuntimeConflictError.__init__ `(private)`` | 72 |  |
-| class | `SnapshotVerificationError` | 90 | A manifest, cached envelope or downloaded snapshot failed verification. |
-| class | `CloudScope` | 95 |  |
-| method | `CloudScope.canonical` | 102 |  |
-| class | `SessionReady` | 107 |  |
-| class | `SnapshotManifest` | 114 |  |
-| class | `SnapshotEnvelope` | 122 |  |
-| class | `MutationCommand` | 128 |  |
-| class | `MutationResult` | 140 |  |
-| class | `JobCommand` | 148 |  |
-| class | `JobStatus` | 157 |  |
-| class | `ChangeEvent` | 169 |  |
-| class | `CloudRuntime` | 194 | The only shared-business cloud boundary exposed to desktop UI code. |
-| method | `CloudRuntime.ensure_session_ready` | 197 |  |
-| method | `CloudRuntime.load_authoritative_snapshot` | 199 |  |
-| method | `CloudRuntime.submit_mutation` | 201 |  |
-| method | `CloudRuntime.start_job` | 203 |  |
-| method | `CloudRuntime.observe_job` | 205 |  |
-| method | `CloudRuntime.cancel_job` | 207 |  |
-| method | `CloudRuntime.subscribe_scope_changes` | 209 |  |
-| class | `CloudRuntimeAdapter` | 218 |  |
-| method | `CloudRuntimeAdapter.ensure_session_ready` | 219 |  |
-| method | `CloudRuntimeAdapter.fetch_snapshot_manifest` | 221 |  |
-| method | `CloudRuntimeAdapter.fetch_snapshot` | 223 |  |
-| method | `CloudRuntimeAdapter.submit_mutation` | 225 |  |
-| method | `CloudRuntimeAdapter.start_job` | 227 |  |
-| method | `CloudRuntimeAdapter.observe_job` | 229 |  |
-| method | `CloudRuntimeAdapter.cancel_job` | 231 |  |
-| method | `CloudRuntimeAdapter.stream_scope_changes` | 233 |  |
-| class | `VerifiedSnapshotStore` | 242 | Encrypted current-snapshot store with an atomic per-scope switch. |
-| method | `VerifiedSnapshotStore.__init__ `(private)`` | 251 |  |
-| method | `VerifiedSnapshotStore.load` | 280 |  |
-| method | `VerifiedSnapshotStore.load_current` | 310 | Return the self-verified active snapshot before consulting online metadata. |
-| method | `VerifiedSnapshotStore.activate` | 341 |  |
-| method | `VerifiedSnapshotStore.clear_scope` | 373 |  |
-| method | `VerifiedSnapshotStore._connect `(private)`` | 380 |  |
-| class | `HttpCloudRuntime` | 386 | Cloud authority coordinator over one production or test adapter. |
-| method | `HttpCloudRuntime.__init__ `(private)`` | 389 |  |
-| method | `HttpCloudRuntime.set_session_boundary_callback` | 417 |  |
-| method | `HttpCloudRuntime.ensure_session_ready` | 425 |  |
-| method | `HttpCloudRuntime.load_authoritative_snapshot` | 434 |  |
-| method | `HttpCloudRuntime.submit_mutation` | 499 |  |
-| method | `HttpCloudRuntime.start_job` | 506 |  |
-| method | `HttpCloudRuntime.observe_job` | 519 |  |
-| method | `HttpCloudRuntime.cancel_job` | 528 |  |
-| method | `HttpCloudRuntime.subscribe_scope_changes` | 537 |  |
-| class | `HttpxCloudRuntimeAdapter` | 653 | Persistent HTTP/SSE adapter for the production Business API. |
-| method | `HttpxCloudRuntimeAdapter.__init__ `(private)`` | 656 |  |
-| method | `HttpxCloudRuntimeAdapter.set_session_boundary_callback` | 693 |  |
-| method | `HttpxCloudRuntimeAdapter._notify_session_boundary `(private)`` | 699 |  |
-| method | `HttpxCloudRuntimeAdapter.close` | 704 |  |
-| method | `HttpxCloudRuntimeAdapter.ensure_session_ready` | 709 |  |
-| method | `HttpxCloudRuntimeAdapter.fetch_snapshot_manifest` | 718 |  |
-| method | `HttpxCloudRuntimeAdapter.fetch_snapshot` | 745 |  |
-| method | `HttpxCloudRuntimeAdapter.fetch_authoritative_snapshot` | 760 | Fetch one response whose embedded manifest binds its complete payload. |
-| method | `HttpxCloudRuntimeAdapter.submit_mutation` | 776 |  |
-| method | `HttpxCloudRuntimeAdapter.start_job` | 809 |  |
-| method | `HttpxCloudRuntimeAdapter.observe_job` | 824 |  |
-| method | `HttpxCloudRuntimeAdapter.cancel_job` | 832 |  |
-| method | `HttpxCloudRuntimeAdapter.stream_scope_changes` | 840 |  |
-| method | `HttpxCloudRuntimeAdapter._stream_scope_changes `(private)`` | 854 |  |
-| method | `HttpxCloudRuntimeAdapter._request `(private)`` | 916 |  |
-| method | `HttpxCloudRuntimeAdapter._headers `(private)`` | 963 |  |
-| method | `HttpxCloudRuntimeAdapter._error_from_response `(private)`` | 982 |  |
-| class | `MemoryCloudRuntime` | 1012 | In-memory implementation for UI tests; it shares the production contract. |
-| method | `MemoryCloudRuntime.__init__ `(private)`` | 1015 |  |
-| method | `MemoryCloudRuntime.ensure_session_ready` | 1043 |  |
-| method | `MemoryCloudRuntime.load_authoritative_snapshot` | 1046 |  |
-| method | `MemoryCloudRuntime.submit_mutation` | 1064 |  |
-| method | `MemoryCloudRuntime.start_job` | 1076 |  |
-| method | `MemoryCloudRuntime.observe_job` | 1082 |  |
-| method | `MemoryCloudRuntime.cancel_job` | 1088 |  |
-| method | `MemoryCloudRuntime.subscribe_scope_changes` | 1106 |  |
-| method | `MemoryCloudRuntime.append_event` | 1118 |  |
-| function | `build_cloud_runtime` | 1122 | Build production runtime; endpoint/CA overrides are explicit test/dev inputs. |
-| function | `canonical_content_hash` | 1182 |  |
-| function | `canonical_snapshot_content_hash` | 1186 | Hash only shared business snapshot content, never user preferences. |
-| function | `canonical_preferences_hash` | 1195 | Hash one account's preference envelope independently of business data. |
-| function | `_canonical_json `(private)`` | 1204 |  |
-| function | `_scope_key `(private)`` | 1208 |  |
-| function | `_cache_key `(private)`` | 1212 |  |
-| function | `_validate_manifest `(private)`` | 1218 |  |
-| function | `_verify_snapshot `(private)`` | 1236 |  |
-| function | `_validate_requested_scope `(private)`` | 1245 |  |
-| function | `_validate_authoritative_snapshot_payload `(private)`` | 1293 | Reject incomplete normalized UI snapshots before cache/UI publication. |
-| function | `_validate_cloud_ui_row `(private)`` | 1366 |  |
-| function | `_validate_presentation_project_identity `(private)`` | 1409 |  |
-| function | `_validate_mutation `(private)`` | 1451 |  |
-| function | `_validate_mutation_result `(private)`` | 1460 |  |
-| function | `_validate_change_event `(private)`` | 1471 |  |
-| function | `_scope_params `(private)`` | 1480 |  |
-| function | `_validate_snapshot_response_scope `(private)`` | 1495 |  |
-| function | `_manifest_from_payload `(private)`` | 1505 |  |
-| function | `_job_from_payload `(private)`` | 1514 |  |
-| function | `_validate_job_status `(private)`` | 1549 |  |
-| function | `_response_payload `(private)`` | 1583 |  |
-| function | `_iter_sse_events `(private)`` | 1601 |  |
+| class | `CloudRuntimeError` | 57 | Base error for fail-closed cloud-runtime operations. |
+| class | `CloudRuntimeAuthError` | 61 | Structured authentication/session failure with a supportable identity. |
+| method | `CloudRuntimeAuthError.__init__ `(private)`` | 64 |  |
+| class | `CloudRuntimeConflictError` | 70 | Authoritative revision conflict that the UI must resolve explicitly. |
+| method | `CloudRuntimeConflictError.__init__ `(private)`` | 73 |  |
+| class | `SnapshotVerificationError` | 91 | A manifest, cached envelope or downloaded snapshot failed verification. |
+| class | `CloudScope` | 96 |  |
+| method | `CloudScope.canonical` | 103 |  |
+| class | `SessionReady` | 108 |  |
+| class | `SnapshotManifest` | 115 |  |
+| class | `SnapshotEnvelope` | 123 |  |
+| class | `MutationCommand` | 129 |  |
+| class | `MutationResult` | 141 |  |
+| class | `JobCommand` | 149 |  |
+| class | `JobStatus` | 158 |  |
+| class | `ChangeEvent` | 170 |  |
+| class | `CloudRuntime` | 195 | The only shared-business cloud boundary exposed to desktop UI code. |
+| method | `CloudRuntime.ensure_session_ready` | 198 |  |
+| method | `CloudRuntime.load_authoritative_snapshot` | 200 |  |
+| method | `CloudRuntime.submit_mutation` | 202 |  |
+| method | `CloudRuntime.start_job` | 204 |  |
+| method | `CloudRuntime.observe_job` | 206 |  |
+| method | `CloudRuntime.cancel_job` | 208 |  |
+| method | `CloudRuntime.subscribe_scope_changes` | 210 |  |
+| class | `CloudRuntimeAdapter` | 219 |  |
+| method | `CloudRuntimeAdapter.ensure_session_ready` | 220 |  |
+| method | `CloudRuntimeAdapter.fetch_snapshot_manifest` | 222 |  |
+| method | `CloudRuntimeAdapter.fetch_snapshot` | 224 |  |
+| method | `CloudRuntimeAdapter.submit_mutation` | 226 |  |
+| method | `CloudRuntimeAdapter.start_job` | 228 |  |
+| method | `CloudRuntimeAdapter.observe_job` | 230 |  |
+| method | `CloudRuntimeAdapter.cancel_job` | 232 |  |
+| method | `CloudRuntimeAdapter.stream_scope_changes` | 234 |  |
+| class | `VerifiedSnapshotStore` | 243 | Encrypted current-snapshot store with an atomic per-scope switch. |
+| method | `VerifiedSnapshotStore.__init__ `(private)`` | 252 |  |
+| method | `VerifiedSnapshotStore.load` | 281 |  |
+| method | `VerifiedSnapshotStore.load_current` | 311 | Return the self-verified active snapshot before consulting online metadata. |
+| method | `VerifiedSnapshotStore.activate` | 342 |  |
+| method | `VerifiedSnapshotStore.clear_scope` | 374 |  |
+| method | `VerifiedSnapshotStore._connect `(private)`` | 382 |  |
+| class | `HttpCloudRuntime` | 392 | Cloud authority coordinator over one production or test adapter. |
+| method | `HttpCloudRuntime.__init__ `(private)`` | 395 |  |
+| method | `HttpCloudRuntime.set_session_boundary_callback` | 423 |  |
+| method | `HttpCloudRuntime.ensure_session_ready` | 431 |  |
+| method | `HttpCloudRuntime.load_authoritative_snapshot` | 440 |  |
+| method | `HttpCloudRuntime.submit_mutation` | 505 |  |
+| method | `HttpCloudRuntime.start_job` | 512 |  |
+| method | `HttpCloudRuntime.observe_job` | 525 |  |
+| method | `HttpCloudRuntime.cancel_job` | 534 |  |
+| method | `HttpCloudRuntime.subscribe_scope_changes` | 543 |  |
+| class | `HttpxCloudRuntimeAdapter` | 659 | Persistent HTTP/SSE adapter for the production Business API. |
+| method | `HttpxCloudRuntimeAdapter.__init__ `(private)`` | 662 |  |
+| method | `HttpxCloudRuntimeAdapter.set_session_boundary_callback` | 699 |  |
+| method | `HttpxCloudRuntimeAdapter._notify_session_boundary `(private)`` | 705 |  |
+| method | `HttpxCloudRuntimeAdapter.close` | 710 |  |
+| method | `HttpxCloudRuntimeAdapter.ensure_session_ready` | 715 |  |
+| method | `HttpxCloudRuntimeAdapter.fetch_snapshot_manifest` | 724 |  |
+| method | `HttpxCloudRuntimeAdapter.fetch_snapshot` | 751 |  |
+| method | `HttpxCloudRuntimeAdapter.fetch_authoritative_snapshot` | 766 | Fetch one response whose embedded manifest binds its complete payload. |
+| method | `HttpxCloudRuntimeAdapter.submit_mutation` | 782 |  |
+| method | `HttpxCloudRuntimeAdapter.start_job` | 815 |  |
+| method | `HttpxCloudRuntimeAdapter.observe_job` | 830 |  |
+| method | `HttpxCloudRuntimeAdapter.cancel_job` | 838 |  |
+| method | `HttpxCloudRuntimeAdapter.stream_scope_changes` | 846 |  |
+| method | `HttpxCloudRuntimeAdapter._stream_scope_changes `(private)`` | 860 |  |
+| method | `HttpxCloudRuntimeAdapter._request `(private)`` | 922 |  |
+| method | `HttpxCloudRuntimeAdapter._headers `(private)`` | 969 |  |
+| method | `HttpxCloudRuntimeAdapter._error_from_response `(private)`` | 988 |  |
+| class | `MemoryCloudRuntime` | 1018 | In-memory implementation for UI tests; it shares the production contract. |
+| method | `MemoryCloudRuntime.__init__ `(private)`` | 1021 |  |
+| method | `MemoryCloudRuntime.ensure_session_ready` | 1049 |  |
+| method | `MemoryCloudRuntime.load_authoritative_snapshot` | 1052 |  |
+| method | `MemoryCloudRuntime.submit_mutation` | 1070 |  |
+| method | `MemoryCloudRuntime.start_job` | 1082 |  |
+| method | `MemoryCloudRuntime.observe_job` | 1088 |  |
+| method | `MemoryCloudRuntime.cancel_job` | 1094 |  |
+| method | `MemoryCloudRuntime.subscribe_scope_changes` | 1112 |  |
+| method | `MemoryCloudRuntime.append_event` | 1124 |  |
+| function | `build_cloud_runtime` | 1128 | Build production runtime; endpoint/CA overrides are explicit test/dev inputs. |
+| function | `canonical_content_hash` | 1188 |  |
+| function | `canonical_snapshot_content_hash` | 1192 | Hash only shared business snapshot content, never user preferences. |
+| function | `canonical_preferences_hash` | 1201 | Hash one account's preference envelope independently of business data. |
+| function | `_canonical_json `(private)`` | 1210 |  |
+| function | `_scope_key `(private)`` | 1214 |  |
+| function | `_cache_key `(private)`` | 1218 |  |
+| function | `_validate_manifest `(private)`` | 1224 |  |
+| function | `_verify_snapshot `(private)`` | 1242 |  |
+| function | `_validate_requested_scope `(private)`` | 1251 |  |
+| function | `_validate_authoritative_snapshot_payload `(private)`` | 1299 | Reject incomplete normalized UI snapshots before cache/UI publication. |
+| function | `_validate_cloud_ui_row `(private)`` | 1372 |  |
+| function | `_validate_presentation_project_identity `(private)`` | 1415 |  |
+| function | `_validate_mutation `(private)`` | 1457 |  |
+| function | `_validate_mutation_result `(private)`` | 1466 |  |
+| function | `_validate_change_event `(private)`` | 1477 |  |
+| function | `_scope_params `(private)`` | 1486 |  |
+| function | `_validate_snapshot_response_scope `(private)`` | 1501 |  |
+| function | `_manifest_from_payload `(private)`` | 1511 |  |
+| function | `_job_from_payload `(private)`` | 1520 |  |
+| function | `_validate_job_status `(private)`` | 1555 |  |
+| function | `_response_payload `(private)`` | 1589 |  |
+| function | `_iter_sse_events `(private)`` | 1607 |  |
 
 ### `costflow/services/cloud_view_authority.py`
 
