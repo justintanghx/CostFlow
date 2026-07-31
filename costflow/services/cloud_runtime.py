@@ -16,6 +16,7 @@ import sqlite3
 import threading
 import time
 import uuid
+import zlib
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
@@ -52,6 +53,7 @@ CLOUD_JOB_STATUSES = frozenset(
     {"queued", "leased", "running", "failed", "succeeded", "dead", "cancelled"}
 )
 _SSE_HEARTBEAT_SAFE_READ_TIMEOUT_SECONDS = 20.0
+_SNAPSHOT_CACHE_ZLIB_PREFIX = b"costflow.snapshot.zlib.v1\0"
 
 
 class CloudRuntimeError(RuntimeError):
@@ -290,9 +292,7 @@ class VerifiedSnapshotStore:
             if row is None:
                 return None
             try:
-                payload = json.loads(
-                    self._protector.unprotect(bytes(row["payload"])).decode("utf-8")
-                )
+                payload = self._decode_payload(bytes(row["payload"]))
                 envelope = SnapshotEnvelope(
                     manifest=SnapshotManifest(
                         scope=manifest.scope,
@@ -326,9 +326,7 @@ class VerifiedSnapshotStore:
                 event_sequence=int(row["event_sequence"]),
             )
             try:
-                payload = json.loads(
-                    self._protector.unprotect(bytes(row["payload"])).decode("utf-8")
-                )
+                payload = self._decode_payload(bytes(row["payload"]))
                 envelope = SnapshotEnvelope(manifest=manifest, payload=payload)
                 _verify_snapshot(envelope, expected=manifest)
                 return envelope
@@ -341,10 +339,16 @@ class VerifiedSnapshotStore:
 
     def activate(self, envelope: SnapshotEnvelope) -> SnapshotEnvelope:
         _verify_snapshot(envelope, expected=envelope.manifest)
+        return self._activate_verified_envelope(envelope)
+
+    def _activate_verified_envelope(self, envelope: SnapshotEnvelope) -> SnapshotEnvelope:
+        """Persist an envelope already verified and validated by ``HttpCloudRuntime``."""
         manifest = envelope.manifest
         cache_key = _cache_key(manifest)
         scope_key = _scope_key(manifest.scope)
-        protected = self._protector.protect(_canonical_json(envelope.payload).encode("utf-8"))
+        canonical = _canonical_json(envelope.payload).encode("utf-8")
+        encoded = _SNAPSHOT_CACHE_ZLIB_PREFIX + zlib.compress(canonical, level=1)
+        protected = self._protector.protect(encoded)
         with self._lock, self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             conn.execute(
@@ -370,6 +374,12 @@ class VerifiedSnapshotStore:
             )
             conn.commit()
         return envelope
+
+    def _decode_payload(self, protected: bytes) -> Any:
+        encoded = self._protector.unprotect(protected)
+        if encoded.startswith(_SNAPSHOT_CACHE_ZLIB_PREFIX):
+            encoded = zlib.decompress(encoded[len(_SNAPSHOT_CACHE_ZLIB_PREFIX) :])
+        return json.loads(encoded.decode("utf-8"))
 
     def clear_scope(self, scope: CloudScope) -> None:
         with self._lock, self._connect() as conn:
@@ -471,7 +481,7 @@ class HttpCloudRuntime:
                 expected_scope=scope,
                 authorized_project_ids=self._authorized_project_ids,
             )
-            activated = self._cache.activate(downloaded)
+            activated = self._cache._activate_verified_envelope(downloaded)
             self._known_hashes[_scope_key(scope)] = manifest.content_hash
             return activated
         manifest = self._adapter.fetch_snapshot_manifest(scope)
@@ -498,7 +508,7 @@ class HttpCloudRuntime:
             expected_scope=scope,
             authorized_project_ids=self._authorized_project_ids,
         )
-        activated = self._cache.activate(downloaded)
+        activated = self._cache._activate_verified_envelope(downloaded)
         self._known_hashes[_scope_key(scope)] = manifest.content_hash
         return activated
 

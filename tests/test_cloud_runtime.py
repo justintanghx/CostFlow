@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import sqlite3
+import zlib
 from collections.abc import Iterable
 
 import pytest
@@ -207,6 +209,158 @@ def test_validated_cache_requires_online_manifest_and_switches_atomically(tmp_pa
     assert upgraded.load_authoritative_snapshot(_scope()).payload == payload_v2
     assert store.load(m1) is None
     assert store.load(m2) is not None
+
+
+def test_runtime_verified_cache_path_avoids_duplicate_verification_but_direct_activate_stays_strict(
+    tmp_path,
+    monkeypatch,
+):
+    from costflow.services import cloud_runtime
+    from costflow.services.cloud_runtime import (
+        HttpCloudRuntime,
+        SnapshotVerificationError,
+        VerifiedSnapshotStore,
+    )
+
+    payload = _ui_payload([{"id": "1", "amount": "10"}])
+    manifest = _manifest("r1", payload, 1)
+    store = VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=_Protector())
+    original_verify = cloud_runtime._verify_snapshot
+    verified: list[str] = []
+
+    def counted_verify(envelope, *, expected):
+        verified.append(envelope.manifest.revision)
+        return original_verify(envelope, expected=expected)
+
+    monkeypatch.setattr(cloud_runtime, "_verify_snapshot", counted_verify)
+
+    runtime = HttpCloudRuntime(
+        _Adapter([manifest], [_envelope(manifest, payload)]),
+        cache=store,
+    )
+    assert runtime.load_authoritative_snapshot(_scope()).payload == payload
+    assert verified == ["r1"]
+
+    tampered_payload = json.loads(json.dumps(payload))
+    tampered_payload["rows"][0]["values"]["amount"] = "999"
+    with pytest.raises(SnapshotVerificationError, match="content hash"):
+        store.activate(_envelope(manifest, tampered_payload))
+    assert verified == ["r1", "r1"]
+
+
+def test_verified_snapshot_store_compresses_protected_payload_and_roundtrips(tmp_path):
+    from costflow.services import cloud_runtime
+    from costflow.services.cloud_runtime import VerifiedSnapshotStore
+
+    payload = _ui_payload(
+        [{"id": str(index), "memo": "repeated-value" * 20} for index in range(50)]
+    )
+    manifest = _manifest("r-compressed", payload, 3)
+    protector = _Protector()
+    store = VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=protector)
+
+    store.activate(_envelope(manifest, payload))
+
+    with sqlite3.connect(store.path) as conn:
+        protected = bytes(conn.execute("SELECT payload FROM verified_snapshots").fetchone()[0])
+    encoded = protector.unprotect(protected)
+    assert encoded.startswith(cloud_runtime._SNAPSHOT_CACHE_ZLIB_PREFIX)
+    compressed = encoded[len(cloud_runtime._SNAPSHOT_CACHE_ZLIB_PREFIX) :]
+    canonical = cloud_runtime._canonical_json(payload).encode("utf-8")
+    assert zlib.decompress(compressed) == canonical
+    assert len(compressed) < len(canonical)
+    assert store.load(manifest).payload == payload
+
+
+def test_verified_snapshot_store_reads_raw_legacy_encrypted_payload(tmp_path):
+    from costflow.services import cloud_runtime
+    from costflow.services.cloud_runtime import VerifiedSnapshotStore
+
+    payload = _ui_payload([{"id": "legacy", "amount": "10"}])
+    manifest = _manifest("r-legacy", payload, 4)
+    protector = _Protector()
+    store = VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=protector)
+    protected = protector.protect(cloud_runtime._canonical_json(payload).encode("utf-8"))
+    with sqlite3.connect(store.path) as conn:
+        conn.execute(
+            """
+            INSERT INTO verified_snapshots(
+                cache_key, scope_key, revision, content_hash,
+                event_sequence, payload, activated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                cloud_runtime._cache_key(manifest),
+                cloud_runtime._scope_key(manifest.scope),
+                manifest.revision,
+                manifest.content_hash,
+                manifest.event_sequence,
+                protected,
+                1.0,
+            ),
+        )
+
+    assert store.load(manifest).payload == payload
+
+
+def test_verified_snapshot_store_rejects_and_removes_corrupt_compressed_payload(tmp_path):
+    from costflow.services import cloud_runtime
+    from costflow.services.cloud_runtime import VerifiedSnapshotStore
+
+    payload = _ui_payload([{"id": "corrupt"}])
+    manifest = _manifest("r-corrupt", payload, 5)
+    protector = _Protector()
+    store = VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=protector)
+    corrupt = protector.protect(cloud_runtime._SNAPSHOT_CACHE_ZLIB_PREFIX + b"not-zlib")
+    with sqlite3.connect(store.path) as conn:
+        conn.execute(
+            """
+            INSERT INTO verified_snapshots(
+                cache_key, scope_key, revision, content_hash,
+                event_sequence, payload, activated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                cloud_runtime._cache_key(manifest),
+                cloud_runtime._scope_key(manifest.scope),
+                manifest.revision,
+                manifest.content_hash,
+                manifest.event_sequence,
+                corrupt,
+                1.0,
+            ),
+        )
+
+    assert store.load(manifest) is None
+    with sqlite3.connect(store.path) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM verified_snapshots").fetchone()[0] == 0
+
+
+def test_verified_snapshot_store_failed_replacement_keeps_previous_revision(tmp_path):
+    from costflow.services.cloud_runtime import VerifiedSnapshotStore
+
+    payload_v1 = _ui_payload([{"id": "1", "amount": "10"}])
+    payload_v2 = _ui_payload([{"id": "1", "amount": "20"}])
+    manifest_v1 = _manifest("r1", payload_v1, 1)
+    manifest_v2 = _manifest("r2", payload_v2, 2)
+    store = VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=_Protector())
+    store.activate(_envelope(manifest_v1, payload_v1))
+    with sqlite3.connect(store.path) as conn:
+        conn.execute(
+            """
+            CREATE TRIGGER reject_r2 BEFORE INSERT ON verified_snapshots
+            WHEN NEW.revision = 'r2'
+            BEGIN
+                SELECT RAISE(ABORT, 'forced replacement failure');
+            END
+            """
+        )
+
+    with pytest.raises(sqlite3.IntegrityError, match="forced replacement failure"):
+        store.activate(_envelope(manifest_v2, payload_v2))
+
+    assert store.load(manifest_v1).payload == payload_v1
+    assert store.load(manifest_v2) is None
 
 
 def test_verified_snapshot_store_closes_constructor_connection(tmp_path, monkeypatch):
