@@ -226,17 +226,23 @@ def test_old_lease_cannot_publish_after_expired_job_is_reclaimed() -> None:
     )
 
 
-def test_running_handler_observes_cancel_within_one_second_and_never_completes() -> None:
+def test_running_handler_polls_durable_cancel_fast_enough_for_end_to_end_budget() -> None:
     from business_api.authority_jobs import SourceFingerprintResult
 
     cursor = _Cursor([_job(), {"job_id": "job-1"}, _job(status="running")])
     connection = _Connection(cursor)
     control = _PollingControl()
     started = time.monotonic()
+    handler_cancelled = False
 
     async def handler(_cursor, _job_row):
+        nonlocal handler_cancelled
         assert "_runtime_control" not in _job_row
-        await asyncio.sleep(0.8)
+        try:
+            await asyncio.sleep(5.0)
+        except asyncio.CancelledError:
+            handler_cancelled = True
+            raise
         return SourceFingerprintResult(output_revision=7, row_count=2)
 
     result = asyncio.run(
@@ -249,16 +255,45 @@ def test_running_handler_observes_cancel_within_one_second_and_never_completes()
         )
     )
 
-    assert 0 < control.observed_at - started < 1.0
+    assert 0 < control.observed_at - started < 0.25
+    assert time.monotonic() - started < 0.5
     assert len(control.tick_times) >= 3
-    assert max(later - earlier for earlier, later in pairwise(control.tick_times)) <= 0.5
+    assert max(later - earlier for earlier, later in pairwise(control.tick_times)) <= 0.1
     assert result.items[0].status == "cancelled"
+    assert handler_cancelled is True
     assert connection.rollbacks == 1
     assert control.finalized == ["job-1"]
     assert not any("status='succeeded'" in sql.lower() for sql, _params in cursor.calls)
     assert not any(
         "insert into business_change_events" in sql.lower() for sql, _params in cursor.calls
     )
+
+
+def test_handler_cancel_cleanup_failure_is_not_finalized_as_cancelled() -> None:
+    cursor = _Cursor([_job(), {"job_id": "job-1"}, _job(status="running")])
+    connection = _Connection(cursor)
+    control = _PollingControl()
+
+    async def handler(_cursor, _job_row):
+        try:
+            await asyncio.sleep(5.0)
+        except asyncio.CancelledError as exc:
+            raise RuntimeError("projection cancellation drain failed") from exc
+
+    with pytest.raises(RuntimeError, match="cancellation cleanup failed closed"):
+        asyncio.run(
+            run_compute_projection_jobs(
+                connection,
+                max_jobs=1,
+                worker_id="worker-1",
+                handlers={"fingerprint_source_rows": handler},
+                control=control,
+            )
+        )
+
+    assert connection.rollbacks == 1
+    assert control.finalized == []
+    assert not any("status='succeeded'" in sql.lower() for sql, _params in cursor.calls)
 
 
 def test_cancelled_exception_is_not_a_retryable_failure() -> None:

@@ -172,6 +172,16 @@ See [§7.6](#76-redesign-phase-map) for the code/test mapping per phase.
 | Auto update / Velopack | `CostFlow.py`, `costflow/services/update_checker.py`, `costflow/services/velopack_bridge.py`, `costflow/app/main_window.py` | Checks software versions against the remote Velopack feed, downloads full/delta packages, and applies them through `Update.exe`. Velopack lifecycle hook arguments exit in `CostFlow.py` before app bootstrap; manual and forced update apply paths stop presence, sync, caches, timers and background workers before spawning Velopack apply so old processes do not keep package files locked and prompt for the same software version again. Normal window close reuses the same bounded worker-stop discipline for download/import/refresh/grid-build QThreads before WAL checkpoint, preventing `QThread: Destroyed while thread is still running` exits. A blocked import receives only a non-blocking cancellation request on the Qt thread; server preview cleanup stays on its worker, queued terminal signals cannot reopen a modal dialog, and a cancelled multi-file batch cannot start the next worker while close retries remain pending. Installs under `Program Files` or other non-user-writable roots launch `Update.exe apply` through UAC elevation and pass the downloaded package path directly instead of first copying into protected `packages/`. |
 | Crash guard | `costflow/services/error_guard.py` | Global excepthook + per-thread guard logging to `data/logs`. |
 | UI/data redesign contract | `docs/ui_redesign/` | Frozen design documents for the next CostFlow interface, Supabase data model, formulas, permissions, source versioning and rollout phases. |
+
+Flow-leaf projection performance uses deterministic lanes split into at most
+eight-source shards and submits every configured parallel lane to an initialized
+process worker; the main interpreter coordinates results and never builds
+sequential projection authority for that branch. Production job evidence
+requires numeric progress checkpoints no more than 500 ms apart and two stable
+`cancelled` reads within 1,000 ms of the cancellation request. Cancellation
+drains submitted work for at most 500 ms and then fails closed without
+publishing partial output.
+
 Phase 9A production cloud-client note: when the desktop is running with the
 business API read-model flag enabled, the user-facing shell no longer wires the
 legacy local sync conflict inbox, sync-failed queue, local data rescue, local
@@ -1990,6 +2000,14 @@ of the superseded harness and is not an acceptable 2.2.2 release contract.
 | Retired Local Rescue | `test_local_rescue_service.py`, `test_local_rescue_dialog_i18n.py`, `test_cloud_authority_sqlite_guard.py` | **Historical coverage plus shipping exclusion** - the old rescue-to-sync-queue flow is retained only for migration/rollback tests and is not reachable in the 2.2.2 cloud runtime. |
 | Retired local save | — | **Not a 2.2.2 product operation** - shared-business writes use typed API mutations and PostgreSQL authority. |
 | Crash guard | — | **None** |
+
+Focused projection/cancellation coverage in
+`test_leaf_flow_projection_jobs.py`, `test_compute_job_cancel_progress.py` and
+`test_phase9_staging_client_performance.py` proves that every configured
+parallel lane uses the initialized process worker without a parent CPU thread,
+COPY ordering remains deterministic, cancellation drains to zero pending work,
+and the 500 ms progress / 1,000 ms stable-cancellation budgets remain
+fail-closed.
 
 Product-behavior parity keeps modal-safe QAction/button cancellation active
 through any QThread started by that interaction.  It pumps the queued GUI

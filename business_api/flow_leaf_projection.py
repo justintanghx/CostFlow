@@ -16,9 +16,9 @@ from typing import Any
 from costflow.constants import (
     FLOW_PROJECTION_COPY_BUFFER_BYTES,
     FLOW_PROJECTION_LEAF_INSERT_BATCH_SIZE,
+    FLOW_PROJECTION_MAX_SHARD_ROWS,
     FLOW_PROJECTION_PARALLEL_THRESHOLD,
     FLOW_PROJECTION_REUSED_SOURCE_KEYS,
-    FLOW_PROJECTION_SHARDS_PER_WORKER,
     FLOW_PROJECTION_WORKER_LIMIT,
 )
 from costflow.cost_code import CostCodeEntry, CostCodeIndex, classify_level
@@ -46,7 +46,7 @@ LEAF_INSERT_BATCH_SIZE = FLOW_PROJECTION_LEAF_INSERT_BATCH_SIZE
 COPY_BUFFER_BYTES = FLOW_PROJECTION_COPY_BUFFER_BYTES
 PROJECTION_PARALLEL_THRESHOLD = FLOW_PROJECTION_PARALLEL_THRESHOLD
 PROJECTION_WORKER_LIMIT = FLOW_PROJECTION_WORKER_LIMIT
-PROJECTION_SHARDS_PER_WORKER = FLOW_PROJECTION_SHARDS_PER_WORKER
+PROJECTION_MAX_SHARD_ROWS = FLOW_PROJECTION_MAX_SHARD_ROWS
 _PROJECTION_POOLS: tuple[ProcessPoolExecutor, ...] = ()
 _PROJECTION_POOL_WORKERS = 0
 _PROJECTION_POOL_AUTHORITY_KEY = ""
@@ -156,12 +156,6 @@ async def rebuild_flow_leaf_projection(
     )
     runtime_job = job or {}
     total_sources = max(1, len(sources))
-    await checkpoint_job(
-        runtime_job,
-        stage="flow_leaf_projection",
-        current=0,
-        total=total_sources,
-    )
     project_rows = await _project_authority_rows(cur)
     _project_index, project_identities = _project_recognition_authority_from_rows(project_rows)
     cost_code_rows = await _cost_code_rows(cur)
@@ -191,6 +185,8 @@ async def rebuild_flow_leaf_projection(
         output_revision=output_revision,
         sequential_engine=None,
         sequential_vendor_resolver=None,
+        job=runtime_job,
+        progress_total=total_sources,
     )
     manual_projection_by_index: dict[int, list[FlowLeafProjectionRow]] = {}
     manual_copy_batches: tuple[ProjectionCopyBatch, ...] = ()
@@ -206,6 +202,9 @@ async def rebuild_flow_leaf_projection(
             sequential_engine=None,
             sequential_vendor_resolver=None,
             manual_rows_by_index=manual_rows_by_index,
+            job=runtime_job,
+            progress_current_offset=len(automatic_sources),
+            progress_total=total_sources,
         )
         if automatic_manual_rows:
             for index, source in manual_sources:
@@ -299,6 +298,9 @@ async def stage_cost_code_projection_candidates(
         output_revision=0,
         sequential_engine=None,
         sequential_vendor_resolver=None,
+        job=job,
+        progress_current_offset=0,
+        progress_total=len(sources),
     )
     rows = [row for index in range(len(sources)) for row in projected.get(index, ())]
     await _persist_leaf_rows(
@@ -325,16 +327,41 @@ async def _automatic_projection_batches(
     sequential_engine: SplitEngine | None,
     sequential_vendor_resolver: VendorResolver | None,
     manual_rows_by_index: dict[int, list[dict[str, Any]]] | None = None,
+    job: dict[str, Any] | None = None,
+    progress_current_offset: int = 0,
+    progress_total: int | None = None,
 ) -> tuple[dict[int, list[FlowLeafProjectionRow]], tuple[ProjectionCopyBatch, ...]]:
     if not sources:
         return {}, ()
     worker_count = _projection_worker_count(len(sources))
+    progress_denominator = max(
+        1,
+        int(progress_total or (progress_current_offset + len(sources))),
+    )
     if worker_count == 1:
-        return (
-            dict(
+        if sequential_engine is None:
+            sequential_engine, sequential_vendor_resolver = _projection_engine_from_rows(
+                project_rows=project_rows,
+                cost_code_rows=cost_code_rows,
+                vendor_rows=vendor_rows,
+                contract_rows=contract_rows,
+            )
+        if sequential_vendor_resolver is None:
+            raise RuntimeError("projection vendor resolver is unavailable")
+        await checkpoint_job(
+            job or {},
+            stage="flow_leaf_projection",
+            current=progress_current_offset,
+            total=progress_denominator,
+        )
+        projected: dict[int, list[FlowLeafProjectionRow]] = {}
+        completed_sources = 0
+        for offset in range(0, len(sources), PROJECTION_MAX_SHARD_ROWS):
+            chunk = sources[offset : offset + PROJECTION_MAX_SHARD_ROWS]
+            projected.update(
                 _project_automatic_chunk(
                     (
-                        sources,
+                        chunk,
                         project_rows,
                         cost_code_rows,
                         vendor_rows,
@@ -345,64 +372,145 @@ async def _automatic_projection_batches(
                         sequential_vendor_resolver,
                     )
                 )
-            ),
-            (),
-        )
+            )
+            completed_sources += len(chunk)
+            await checkpoint_job(
+                job or {},
+                stage="flow_leaf_projection",
+                current=progress_current_offset + completed_sources,
+                total=progress_denominator,
+            )
+        return projected, ()
     shards = _projection_shards(sources, worker_count)
     loop = asyncio.get_running_loop()
-    authority_key = _projection_authority_key(
-        project_rows=project_rows,
-        cost_code_rows=cost_code_rows,
-        vendor_rows=vendor_rows,
-        contract_rows=contract_rows,
-        project_identities=project_identities,
+    worker = (
+        _project_initialized_manual_copy_chunk
+        if manual_rows_by_index is not None
+        else _project_initialized_automatic_copy_chunk
     )
-    pools = _get_projection_pools(
-        worker_count,
-        authority_key=authority_key,
-        initializer_payload=(
-            project_rows,
-            cost_code_rows,
-            vendor_rows,
-            contract_rows,
-            project_identities,
-        ),
-    )
-    futures: list[asyncio.Future[Any]] = []
-    shard_keys: list[tuple[int, int]] = []
+    queued_by_lane: dict[
+        int,
+        list[tuple[tuple[int, int], list[tuple[int, dict[str, Any]]], tuple[Any, ...]]],
+    ] = {}
+    for shard_key, chunk in shards:
+        lane_index, _part_index = shard_key
+        payload: tuple[Any, ...] = (chunk, output_revision)
+        if manual_rows_by_index is not None:
+            payload += (
+                {
+                    source_index: _pack_manual_projection_rows(
+                        manual_rows_by_index[source_index]
+                    )
+                    for source_index, _source in chunk
+                },
+            )
+        queued_by_lane.setdefault(lane_index, []).append((shard_key, chunk, payload))
+    futures: dict[
+        asyncio.Future[Any],
+        tuple[int, tuple[int, int], int],
+    ] = {}
+    batches_by_key: dict[tuple[int, int], ProjectionCopyBatch] = {}
+    completed_sources = 0
+    pools: tuple[ProcessPoolExecutor, ...] | None = None
+    completed_lanes: set[int] = set()
+    parallel_progress_ready = False
     try:
-        for shard_key, chunk in shards:
-            lane_index, _part_index = shard_key
-            shard_keys.append(shard_key)
-            worker = (
-                _project_initialized_manual_copy_chunk
-                if manual_rows_by_index is not None
-                else _project_initialized_automatic_copy_chunk
+        authority_key = _projection_authority_key(
+            project_rows=project_rows,
+            cost_code_rows=cost_code_rows,
+            vendor_rows=vendor_rows,
+            contract_rows=contract_rows,
+            project_identities=project_identities,
+        )
+        pools = _get_projection_pools(
+            worker_count,
+            authority_key=authority_key,
+            initializer_payload=(
+                project_rows,
+                cost_code_rows,
+                vendor_rows,
+                contract_rows,
+                project_identities,
+            ),
+        )
+        for lane_index in range(worker_count):
+            queued = queued_by_lane.get(lane_index, [])
+            if not queued:
+                continue
+            shard_key, chunk, payload = queued.pop(0)
+            futures[
+                asyncio.wrap_future(
+                    pools[lane_index].submit(worker, payload),
+                    loop=loop,
+                )
+            ] = (lane_index, shard_key, len(chunk))
+        await checkpoint_job(
+            job or {},
+            stage="flow_leaf_projection",
+            current=progress_current_offset,
+            total=progress_denominator,
+        )
+        while futures:
+            completed, _pending = await asyncio.wait(
+                set(futures),
+                return_when=asyncio.FIRST_COMPLETED,
             )
-            payload: tuple[Any, ...] = (chunk, output_revision)
-            if manual_rows_by_index is not None:
-                payload += (
-                    {
-                        source_index: _pack_manual_projection_rows(
-                            manual_rows_by_index[source_index]
+            completed_futures = sorted(
+                completed,
+                key=lambda future: futures[future][0],
+            )
+            for completed_future in completed_futures:
+                lane_index, shard_key, source_count = futures.pop(completed_future)
+                batches_by_key[shard_key] = completed_future.result()
+                completed_sources += source_count
+                completed_lanes.add(lane_index)
+                parallel_progress_ready = parallel_progress_ready or len(completed_lanes) >= 2
+                queued = queued_by_lane[lane_index]
+                if queued:
+                    next_key, next_chunk, next_payload = queued.pop(0)
+                    futures[
+                        asyncio.wrap_future(
+                            pools[lane_index].submit(worker, next_payload),
+                            loop=loop,
                         )
-                        for source_index, _source in chunk
-                    },
+                    ] = (
+                        lane_index,
+                        next_key,
+                        len(next_chunk),
+                    )
+                await checkpoint_job(
+                    job or {},
+                    stage=(
+                        "flow_leaf_projection_parallel"
+                        if parallel_progress_ready
+                        else "flow_leaf_projection"
+                    ),
+                    current=progress_current_offset + completed_sources,
+                    total=progress_denominator,
                 )
-            futures.append(
-                loop.run_in_executor(
-                    pools[lane_index],
-                    worker,
-                    payload,
-                )
+    except BaseException as exc:
+        drain_deadline = loop.time() + 0.5
+        if pools is None:
+            raise
+        active_work: set[asyncio.Future[Any]] = set(futures)
+        if active_work:
+            completed_work, pending_work = await asyncio.wait(
+                active_work,
+                timeout=max(0.0, drain_deadline - loop.time()),
             )
-        completed = await asyncio.gather(*futures)
-    except BaseException:
-        for future in futures:
-            future.cancel()
-        _discard_projection_pools(pools)
+            if pending_work:
+                for future in pending_work:
+                    future.cancel()
+                _discard_projection_pools(pools)
+                raise RuntimeError(
+                    "projection cancellation drain exceeded 500 ms"
+                ) from exc
+            for future in completed_work:
+                if not future.cancelled():
+                    future.exception()
+        if not isinstance(exc, asyncio.CancelledError):
+            _discard_projection_pools(pools)
         raise
-    batches_by_key = dict(zip(shard_keys, completed, strict=True))
     return {}, tuple(batches_by_key[key] for key in sorted(batches_by_key))
 
 
@@ -835,16 +943,15 @@ def _projection_shards(
     lanes = _balanced_chunks(rows, worker_count)
     parts_by_lane: list[list[list[tuple[int, dict[str, Any]]]]] = []
     for lane in lanes:
-        part_size = max(
-            1,
-            (len(lane) + PROJECTION_SHARDS_PER_WORKER - 1) // PROJECTION_SHARDS_PER_WORKER,
-        )
         parts_by_lane.append(
-            [lane[offset : offset + part_size] for offset in range(0, len(lane), part_size)]
+            [
+                lane[offset : offset + PROJECTION_MAX_SHARD_ROWS]
+                for offset in range(0, len(lane), PROJECTION_MAX_SHARD_ROWS)
+            ]
         )
     return [
         ((lane_index, part_index), parts[part_index])
-        for part_index in range(PROJECTION_SHARDS_PER_WORKER)
+        for part_index in range(max((len(parts) for parts in parts_by_lane), default=0))
         for lane_index, parts in enumerate(parts_by_lane)
         if part_index < len(parts)
     ]

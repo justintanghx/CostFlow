@@ -129,7 +129,7 @@ class PostgresJobRuntimeControl:
                 await cur.execute(
                     """
                     update business_compute_jobs
-                    set heartbeat_at=now(), progress_updated_at=now(),
+                    set heartbeat_at=now(),
                         lease_expires_at=now() + (%s * interval '1 second')
                     where job_id=%s and status in ('leased','running')
                       and lease_token=%s

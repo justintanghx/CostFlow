@@ -27,6 +27,222 @@ def _digest(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
+def test_measure_task_accepts_running_cancel_ack_and_waits_for_terminal():
+    mod = _module()
+    status_responses = iter(
+        [
+            {
+                "status": "running",
+                "progress": 0.25,
+                "progress_stage": "executing",
+                "progress_current": 1,
+                "progress_total": 4,
+                "progress_updated_at": "2026-07-31T00:59:59.900Z",
+            },
+            {
+                "status": "running",
+                "progress": 0.0,
+                "progress_stage": "flow_leaf_projection",
+                "progress_current": 0,
+                "progress_total": 8,
+                "progress_updated_at": "2026-07-31T01:00:00.000Z",
+            },
+            {
+                "status": "running",
+                "progress": 0.25,
+                "progress_stage": "flow_leaf_projection",
+                "progress_current": 2,
+                "progress_total": 8,
+                "progress_updated_at": "2026-07-31T01:00:00.250Z",
+            },
+            {
+                "status": "running",
+                "progress": 0.5,
+                "progress_stage": "flow_leaf_projection",
+                "progress_current": 4,
+                "progress_total": 8,
+                "progress_updated_at": "2026-07-31T01:00:00.500Z",
+            },
+            {
+                "status": "running",
+                "progress": 0.75,
+                "progress_stage": "flow_leaf_projection_parallel",
+                "progress_current": 6,
+                "progress_total": 8,
+                "progress_updated_at": "2026-07-31T01:00:00.650Z",
+            },
+            {
+                "status": "running",
+                "progress": 0.75,
+                "progress_stage": "flow_leaf_projection_parallel",
+                "progress_current": 6,
+                "progress_total": 8,
+                "progress_updated_at": "2026-07-31T01:00:00.650Z",
+                "cancel_requested_at": "2026-07-31T01:00:00Z",
+            },
+            {
+                "status": "cancelled",
+                "progress": 0.0,
+                "progress_stage": "cancelled",
+                "progress_current": 0,
+                "progress_total": 8,
+                "progress_updated_at": "2026-07-31T01:00:00.750Z",
+                "cancel_requested_at": "2026-07-31T01:00:00Z",
+            },
+            {
+                "status": "cancelled",
+                "progress": 0.0,
+                "progress_stage": "cancelled",
+                "progress_current": 0,
+                "progress_total": 8,
+                "progress_updated_at": "2026-07-31T01:00:00.750Z",
+                "cancel_requested_at": "2026-07-31T01:00:00Z",
+            },
+        ]
+    )
+    calls: list[str] = []
+
+    class Client:
+        @staticmethod
+        def request(spec, substitutions):
+            calls.append(spec["path"])
+            if spec["path"] == "/jobs":
+                return {"job_id": "job-1"}, 0, 0
+            if spec["path"] == "/jobs/{TASK_ID}/cancel":
+                return (
+                    {
+                        "status": "running",
+                        "cancel_requested_at": "2026-07-31T01:00:00Z",
+                    },
+                    0,
+                    0,
+                )
+            return next(status_responses), 0, 0
+
+    task = {
+        "start": {"path": "/jobs"},
+        "status": {"path": "/jobs/{TASK_ID}"},
+        "cancel": {"path": "/jobs/{TASK_ID}/cancel"},
+        "id_pointer": "/job_id",
+        "progress_pointer": "/progress",
+        "status_pointer": "/status",
+        "cancelled_value": "cancelled",
+    }
+
+    intervals, cancel_ms = mod._measure_task(
+        client=Client(),
+        task=task,
+        run_id="run-1",
+        timeout_seconds=1.0,
+    )
+
+    assert len(intervals) == 3
+    assert cancel_ms >= 0
+    assert calls == [
+        "/jobs",
+        "/jobs/{TASK_ID}",
+        "/jobs/{TASK_ID}",
+        "/jobs/{TASK_ID}",
+        "/jobs/{TASK_ID}",
+        "/jobs/{TASK_ID}",
+        "/jobs/{TASK_ID}/cancel",
+        "/jobs/{TASK_ID}",
+        "/jobs/{TASK_ID}",
+        "/jobs/{TASK_ID}",
+    ]
+
+
+def test_measure_task_rejects_heartbeat_only_progress_and_over_budget_real_gap(
+    monkeypatch,
+):
+    mod = _module()
+    status_responses = iter(
+        [
+            {
+                "status": "running",
+                "progress": 0.25,
+                "progress_stage": "executing",
+                "progress_current": 1,
+                "progress_total": 4,
+                "progress_updated_at": "2026-07-31T00:59:59.900Z",
+            },
+            {
+                "status": "running",
+                "progress": 0.0,
+                "progress_stage": "flow_leaf_projection",
+                "progress_current": 0,
+                "progress_total": 8,
+                "progress_updated_at": "2026-07-31T01:00:00.000Z",
+            },
+            {
+                "status": "running",
+                "progress": 0.0,
+                "progress_stage": "flow_leaf_projection",
+                "progress_current": 0,
+                "progress_total": 8,
+                "progress_updated_at": "2026-07-31T01:00:00.250Z",
+            },
+            {
+                "status": "running",
+                "progress": 0.25,
+                "progress_stage": "flow_leaf_projection",
+                "progress_current": 2,
+                "progress_total": 8,
+                "progress_updated_at": "2026-07-31T01:00:00.600Z",
+            },
+            {
+                "status": "running",
+                "progress": 0.5,
+                "progress_stage": "flow_leaf_projection_parallel",
+                "progress_current": 4,
+                "progress_total": 8,
+                "progress_updated_at": "2026-07-31T01:00:00.800Z",
+            },
+            {"status": "cancelled"},
+            {"status": "cancelled"},
+        ]
+    )
+
+    class Client:
+        @staticmethod
+        def request(spec, _substitutions):
+            if spec["path"] == "/jobs":
+                return {"job_id": "job-1"}, 0, 0
+            if spec["path"] == "/jobs/{TASK_ID}/cancel":
+                return (
+                    {
+                        "status": "running",
+                        "cancel_requested_at": "2026-07-31T01:00:00Z",
+                    },
+                    0,
+                    0,
+                )
+            return next(status_responses), 0, 0
+
+    perf_times = iter((0.0, 0.25, 0.6, 0.8, 0.8, 0.81))
+    monkeypatch.setattr(mod.time, "perf_counter", lambda: next(perf_times))
+    intervals, _cancel_ms = mod._measure_task(
+        client=Client(),
+        task={
+            "start": {"path": "/jobs"},
+            "status": {"path": "/jobs/{TASK_ID}"},
+            "cancel": {"path": "/jobs/{TASK_ID}/cancel"},
+            "id_pointer": "/job_id",
+            "progress_pointer": "/progress",
+            "status_pointer": "/status",
+            "cancelled_value": "cancelled",
+        },
+        run_id="run-1",
+        timeout_seconds=1.0,
+    )
+
+    assert intervals == [600.0, 200.0]
+    metrics = {name: {"p95_ms": 0.0, "max_ms": 0.0} for name in mod.REQUIRED_METRIC_NAMES}
+    metrics["task_progress_interval_ms"] = mod._summarize(intervals)
+    with pytest.raises(mod.SamplingError, match="task_progress_interval_ms.max_ms"):
+        mod._assert_metric_budgets(metrics)
+
+
 def test_main_persists_sanitized_failure_with_stage_trace(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

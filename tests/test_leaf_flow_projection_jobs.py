@@ -3,7 +3,9 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from concurrent.futures import Future
 from dataclasses import replace
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +39,8 @@ from business_api.flow_projection_jobs import (
     complete_flow_job,
     rebuild_flow_projection,
 )
+from business_api.job_control import bind_job_runtime_control, reset_job_runtime_control
+from costflow.constants import FLOW_PROJECTION_EXPECTED_PRODUCTION_SOURCES
 from costflow.cost_code import CostCodeEntry, CostCodeIndex
 from costflow.project_map import Project, ProjectIndex
 from costflow.schema import Record, record_id_for_key
@@ -820,6 +824,40 @@ def test_cost_code_scan_does_not_exclude_a_persisted_automatic_tree(
     assert len(params) == 1
 
 
+def test_cost_code_scan_propagates_job_and_existing_source_progress_interval(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = _source_row()
+    cursor = _Cursor(
+        sources=[source],
+        projects=_project_rows(),
+        cost_codes=_cost_code_rows(),
+    )
+    captured: dict[str, Any] = {}
+    job = {"job_id": "cost-code-scan", "lease_token": "lease-1"}
+
+    async def project(_sources, **kwargs):
+        captured.update(kwargs)
+        return {}, ()
+
+    async def persist(_cur, _rows, **_kwargs):
+        return 0
+
+    async def checkpoint(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(leaf_projection, "_automatic_projection_batches", project)
+    monkeypatch.setattr(leaf_projection, "_persist_leaf_rows", persist)
+    monkeypatch.setattr(leaf_projection, "checkpoint_job", checkpoint)
+
+    scanned = asyncio.run(stage_cost_code_projection_candidates(cursor, job=job))
+
+    assert scanned == 1
+    assert captured["job"] is job
+    assert captured["progress_current_offset"] == 0
+    assert captured["progress_total"] == 1
+
+
 def test_one_modified_leaf_preserves_unmodified_siblings_in_the_manual_tree() -> None:
     source = _source_row()
     record_id = record_id_for_key(source["record_key"])
@@ -1535,10 +1573,10 @@ def test_preformatted_worker_batches_share_the_one_transactional_copy() -> None:
 def test_parallel_chunk_rebuild_preserves_source_and_leaf_order(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    sources = [(index, {**_source_row(), "record_key": f"speed::{index}"}) for index in range(8)]
+    sources = [(index, {**_source_row(), "record_key": f"speed::{index}"}) for index in range(9)]
     project_rows = _project_rows()
     cost_code_rows = _cost_code_rows()
-    worker_count = 2
+    worker_count = 3
     baseline = [
         _project_automatic_copy_chunk(
             (
@@ -1556,18 +1594,19 @@ def test_parallel_chunk_rebuild_preserves_source_and_leaf_order(
         for lane in leaf_projection._balanced_chunks(sources, worker_count)
     ]
     baseline_bytes = b"".join(chunk for batch in baseline for chunk in batch.chunks)
-    real_get_running_loop = asyncio.get_running_loop
-    submitted: list[tuple[Any, tuple[int, ...], asyncio.Future[Any], Any]] = []
-    pools = (object(), object())
+    submitted: list[tuple[Any, tuple[int, ...], Future[Any], Any]] = []
+    submitted_workers: list[Any] = []
     discarded: list[Any] = []
 
-    class FakeLoop:
-        @staticmethod
-        def run_in_executor(pool: Any, _worker: Any, payload: Any):
+    class FakePool:
+        def submit(self, worker: Any, payload: Any) -> Future[Any]:
             indices = tuple(index for index, _source in payload[0])
-            future = real_get_running_loop().create_future()
-            submitted.append((pool, indices, future, _worker(payload)))
+            future: Future[Any] = Future()
+            submitted_workers.append(worker)
+            submitted.append((self, indices, future, worker(payload)))
             return future
+
+    pools = (FakePool(), FakePool(), FakePool())
 
     async def invoke() -> tuple[dict[int, list[Any]], tuple[ProjectionCopyBatch, ...]]:
         return await leaf_projection._automatic_projection_batches(
@@ -1584,12 +1623,24 @@ def test_parallel_chunk_rebuild_preserves_source_and_leaf_order(
 
     async def complete_in_reverse():
         task = asyncio.create_task(invoke())
-        await asyncio.sleep(0)
-        for _pool, _indices, future, result in reversed(submitted):
+        for _attempt in range(100):
+            if len(submitted) >= 3 or task.done():
+                break
+            await asyncio.sleep(0)
+        if task.done():
+            return await task
+        assert len(submitted) >= 3
+        for _pool, _indices, future, result in reversed(list(submitted)):
             future.set_result(result)
+        while not task.done():
+            for _pool, _indices, future, result in submitted:
+                if not future.done():
+                    future.set_result(result)
+            await asyncio.sleep(0)
         return await task
 
     monkeypatch.setattr(leaf_projection, "_projection_worker_count", lambda _count: worker_count)
+    monkeypatch.setattr(leaf_projection, "PROJECTION_MAX_SHARD_ROWS", 2)
     engine, vendor_resolver = leaf_projection._projection_engine_from_rows(
         project_rows=project_rows,
         cost_code_rows=cost_code_rows,
@@ -1602,14 +1653,18 @@ def test_parallel_chunk_rebuild_preserves_source_and_leaf_order(
     monkeypatch.setattr(
         leaf_projection,
         "_projection_engine_from_rows",
-        lambda **_kwargs: pytest.fail("parallel parent rebuilt sequential authority"),
+        lambda **_kwargs: pytest.fail("parallel path rebuilt sequential authority"),
+    )
+    monkeypatch.setattr(
+        leaf_projection.asyncio,
+        "to_thread",
+        lambda *_args, **_kwargs: pytest.fail("parallel path used parent CPU thread"),
     )
     monkeypatch.setattr(
         leaf_projection,
         "_get_projection_pools",
         lambda _count, **_kwargs: pools,
     )
-    monkeypatch.setattr(leaf_projection.asyncio, "get_running_loop", lambda: FakeLoop())
     monkeypatch.setattr(
         leaf_projection,
         "_discard_projection_pools",
@@ -1619,14 +1674,19 @@ def test_parallel_chunk_rebuild_preserves_source_and_leaf_order(
     projected, batches = asyncio.run(complete_in_reverse())
 
     assert projected == {}
-    assert [(pool, indices) for pool, indices, _future, _result in submitted] == [
-        (pools[0], (0, 2, 4, 6)),
-        (pools[1], (1, 3, 5, 7)),
-    ]
-    assert [indices for _pool, indices, _future, _result in submitted] == [
-        (0, 2, 4, 6),
-        (1, 3, 5, 7),
-    ]
+    assert {(pools.index(pool), indices) for pool, indices, _future, _result in submitted} == {
+        (0, (0, 3)),
+        (1, (1, 4)),
+        (2, (2, 5)),
+        (0, (6,)),
+        (1, (7,)),
+        (2, (8,)),
+    }
+    assert submitted_workers
+    assert all(
+        worker is leaf_projection._project_initialized_automatic_copy_chunk
+        for worker in submitted_workers
+    )
     assert b"".join(chunk for batch in batches for chunk in batch.chunks) == baseline_bytes
     assert sum(batch.row_count for batch in batches) == sum(batch.row_count for batch in baseline)
     assert sum(batch.row_count for batch in baseline) > len(sources)
@@ -1634,19 +1694,293 @@ def test_parallel_chunk_rebuild_preserves_source_and_leaf_order(
 
     submitted.clear()
 
-    async def fail_one_shard() -> list[asyncio.Future[Any]]:
+    async def fail_one_shard() -> list[Future[Any]]:
         task = asyncio.create_task(invoke())
-        await asyncio.sleep(0)
+        while len(submitted) < 2:
+            await asyncio.sleep(0)
         futures = [future for _pool, _indices, future, _result in submitted]
         futures[0].set_exception(RuntimeError("projection shard failed"))
+        for index, future in enumerate(futures[1:], start=1):
+            future.set_result(submitted[index][3])
+        resolved_count = len(submitted)
+        while not task.done():
+            for _pool, _indices, future, result in submitted[resolved_count:]:
+                future.set_result(result)
+            resolved_count = len(submitted)
+            await asyncio.sleep(0)
         with pytest.raises(RuntimeError, match="projection shard failed"):
             await task
-        return futures
+        return [future for _pool, _indices, future, _result in submitted]
 
     failed_futures = asyncio.run(fail_one_shard())
 
-    assert all(future.cancelled() for future in failed_futures[1:])
+    assert all(future.done() for future in failed_futures[1:])
     assert discarded == [pools]
+
+
+def test_parallel_projection_checkpoints_true_parent_shards_while_child_pools_are_cold(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sources = [(index, {**_source_row(), "record_key": f"speed::{index}"}) for index in range(12)]
+    project_rows = _project_rows()
+    cost_code_rows = _cost_code_rows()
+    submitted: list[tuple[int, Future[Any], Any, tuple[int, ...], Any]] = []
+    discarded: list[Any] = []
+    checkpoints: list[tuple[str, int, int]] = []
+    requested_pool_counts: list[int] = []
+
+    class FakePool:
+        def __init__(self, lane_index: int) -> None:
+            self.lane_index = lane_index
+
+        def submit(self, _worker: Any, payload: Any) -> Future[Any]:
+            future: Future[Any] = Future()
+            indices = tuple(index for index, _source in payload[0])
+            if not indices:
+                future.set_result(ProjectionCopyBatch(row_count=0, chunks=()))
+                return future
+            submitted.append(
+                (
+                    self.lane_index,
+                    future,
+                    ProjectionCopyBatch(row_count=len(indices), chunks=()),
+                    indices,
+                    _worker,
+                )
+            )
+            return future
+
+    class Control:
+        async def checkpoint(self, _job, *, stage, current, total):
+            checkpoints.append((stage, current, total))
+            return False
+
+    monkeypatch.setattr(leaf_projection, "_projection_worker_count", lambda _count: 3)
+    monkeypatch.setattr(leaf_projection, "PROJECTION_MAX_SHARD_ROWS", 2)
+    monkeypatch.setattr(
+        leaf_projection,
+        "_projection_engine_from_rows",
+        lambda **_kwargs: pytest.fail("parallel path rebuilt sequential authority"),
+    )
+    monkeypatch.setattr(
+        leaf_projection.asyncio,
+        "to_thread",
+        lambda *_args, **_kwargs: pytest.fail("parallel path used parent CPU thread"),
+    )
+    pools = (FakePool(0), FakePool(1), FakePool(2))
+
+    def get_pools(count: int, **_kwargs: Any) -> tuple[FakePool, ...]:
+        requested_pool_counts.append(count)
+        return pools
+
+    monkeypatch.setattr(
+        leaf_projection,
+        "_get_projection_pools",
+        get_pools,
+    )
+    monkeypatch.setattr(
+        leaf_projection,
+        "_discard_projection_pools",
+        lambda discarded_pools: discarded.append(discarded_pools),
+    )
+
+    async def invoke():
+        token = bind_job_runtime_control(Control())
+        task = asyncio.create_task(
+            leaf_projection._automatic_projection_batches(
+                sources,
+                project_rows=project_rows,
+                cost_code_rows=cost_code_rows,
+                vendor_rows=[],
+                contract_rows=[],
+                project_identities={},
+                output_revision=9,
+                sequential_engine=None,
+                sequential_vendor_resolver=None,
+                job={"job_id": "job-1"},
+            )
+        )
+        try:
+            for _attempt in range(100):
+                if len(submitted) >= 3 or task.done():
+                    break
+                await asyncio.sleep(0)
+            if task.done():
+                await task
+            assert len(submitted) >= 3
+            assert [lane for lane, _future, _result, _indices, _worker in submitted] == [
+                0,
+                1,
+                2,
+            ]
+            submitted[0][1].set_result(submitted[0][2])
+            while len(submitted) < 4 or not any(
+                current >= 2 for _stage, current, _total in checkpoints
+            ):
+                await asyncio.sleep(0)
+            submitted[1][1].set_result(submitted[1][2])
+            while len(submitted) < 5 or checkpoints[-1][0] != "flow_leaf_projection_parallel":
+                await asyncio.sleep(0)
+            started = asyncio.get_running_loop().time()
+            task.cancel()
+            for _lane, future, result, _indices, _worker in submitted:
+                if not future.done():
+                    future.set_result(result)
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert asyncio.get_running_loop().time() - started < 0.25
+        finally:
+            reset_job_runtime_control(token)
+
+    asyncio.run(invoke())
+
+    assert requested_pool_counts == [3]
+    assert checkpoints
+    assert checkpoints[0] == ("flow_leaf_projection", 0, 12)
+    assert checkpoints[1] == ("flow_leaf_projection", 2, 12)
+    parallel_index = next(
+        index
+        for index, (stage, _current, _total) in enumerate(checkpoints)
+        if stage == "flow_leaf_projection_parallel"
+    )
+    assert parallel_index >= 2
+    assert all(
+        stage == "flow_leaf_projection_parallel"
+        for stage, _current, _total in checkpoints[parallel_index:]
+    )
+    assert all(
+        later_current > earlier_current
+        for (
+            _earlier_stage,
+            earlier_current,
+            _earlier_total,
+        ), (
+            _later_stage,
+            later_current,
+            _later_total,
+        ) in pairwise(checkpoints)
+    )
+    assert {lane for lane, _future, _result, _indices, _worker in submitted} == {
+        0,
+        1,
+        2,
+    }
+    assert all(
+        worker is leaf_projection._project_initialized_automatic_copy_chunk
+        for _lane, _future, _result, _indices, worker in submitted
+    )
+    assert all(future.done() for _lane, future, _result, _indices, _worker in submitted)
+    assert discarded == []
+
+
+def test_parallel_projection_drain_timeout_discards_exact_pools_and_fails_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sources = [(index, {**_source_row(), "record_key": f"speed::{index}"}) for index in range(12)]
+    submitted: list[tuple[int, Future[Any], Any]] = []
+    discarded: list[Any] = []
+
+    class FakePool:
+        def __init__(self, lane_index: int) -> None:
+            self.lane_index = lane_index
+
+        def submit(self, _worker: Any, _payload: Any) -> Future[Any]:
+            future: Future[Any] = Future()
+            if not _payload[0]:
+                future.set_result(ProjectionCopyBatch(row_count=0, chunks=()))
+                return future
+            assert future.set_running_or_notify_cancel()
+            submitted.append((self.lane_index, future, _worker))
+            return future
+
+    pools = (FakePool(0), FakePool(1), FakePool(2))
+    monkeypatch.setattr(leaf_projection, "_projection_worker_count", lambda _count: 3)
+    monkeypatch.setattr(leaf_projection, "PROJECTION_MAX_SHARD_ROWS", 2)
+    monkeypatch.setattr(
+        leaf_projection,
+        "_get_projection_pools",
+        lambda _count, **_kwargs: pools,
+    )
+    monkeypatch.setattr(
+        leaf_projection,
+        "_discard_projection_pools",
+        lambda discarded_pools: discarded.append(discarded_pools),
+    )
+
+    async def invoke() -> None:
+        task = asyncio.create_task(
+            leaf_projection._automatic_projection_batches(
+                sources,
+                project_rows=_project_rows(),
+                cost_code_rows=_cost_code_rows(),
+                vendor_rows=[],
+                contract_rows=[],
+                project_identities={},
+                output_revision=9,
+                sequential_engine=None,
+                sequential_vendor_resolver=None,
+            )
+        )
+        for _attempt in range(100):
+            if len(submitted) >= 3:
+                break
+            await asyncio.sleep(0)
+        if len(submitted) < 3:
+            task.cancel()
+            for _lane, future, _worker in submitted:
+                if not future.done():
+                    future.set_result(ProjectionCopyBatch(row_count=0, chunks=()))
+            with pytest.raises((asyncio.CancelledError, RuntimeError)):
+                await task
+        assert len(submitted) == 3
+        await asyncio.sleep(0)
+        started = asyncio.get_running_loop().time()
+        task.cancel()
+        with pytest.raises(RuntimeError, match="drain exceeded 500 ms"):
+            await task
+        elapsed = asyncio.get_running_loop().time() - started
+        assert 0.45 <= elapsed < 1.0
+        for _lane, future, _worker in submitted:
+            if not future.done():
+                future.set_result(ProjectionCopyBatch(row_count=0, chunks=()))
+        await asyncio.sleep(0)
+
+    asyncio.run(invoke())
+
+    assert [lane for lane, _future, _worker in submitted] == [0, 1, 2]
+    assert all(
+        worker is leaf_projection._project_initialized_automatic_copy_chunk
+        for _lane, _future, worker in submitted
+    )
+    assert all(future.done() for _lane, future, _worker in submitted)
+    assert discarded == [pools]
+    assert discarded[0] is pools
+
+
+@pytest.mark.parametrize(
+    "source_count",
+    [
+        FLOW_PROJECTION_EXPECTED_PRODUCTION_SOURCES,
+        FLOW_PROJECTION_EXPECTED_PRODUCTION_SOURCES * 2,
+    ],
+)
+def test_projection_shards_mechanically_cap_production_and_double_rows(
+    source_count: int,
+) -> None:
+    rows = [(index, {}) for index in range(source_count)]
+
+    shards = leaf_projection._projection_shards(rows, worker_count=4)
+
+    assert max(len(chunk) for _key, chunk in shards) <= leaf_projection.PROJECTION_MAX_SHARD_ROWS
+    expected_task_count = sum(
+        (len(lane) + leaf_projection.PROJECTION_MAX_SHARD_ROWS - 1)
+        // leaf_projection.PROJECTION_MAX_SHARD_ROWS
+        for lane in leaf_projection._balanced_chunks(rows, 4)
+    )
+    assert len(shards) == expected_task_count
+    assert sorted(index for _key, chunk in shards for index, _row in chunk) == list(
+        range(source_count)
+    )
 
 
 def test_inline_projection_lazily_builds_sequential_authority(
@@ -1668,7 +2002,7 @@ def test_inline_projection_lazily_builds_sequential_authority(
 
     async def invoke() -> tuple[dict[int, list[Any]], tuple[ProjectionCopyBatch, ...]]:
         return await leaf_projection._automatic_projection_batches(
-            [(0, _source_row())],
+            [(index, {**_source_row(), "record_key": f"speed::{index}"}) for index in range(65)],
             project_rows=_project_rows(),
             cost_code_rows=_cost_code_rows(),
             vendor_rows=[],
@@ -1682,7 +2016,7 @@ def test_inline_projection_lazily_builds_sequential_authority(
     projected, batches = asyncio.run(invoke())
 
     assert len(builds) == 1
-    assert projected[0]
+    assert len(projected) == 65
     assert batches == ()
 
 

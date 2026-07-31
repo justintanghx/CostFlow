@@ -301,12 +301,12 @@ async def _monitor_compute_job_cancellation(
     job: dict[str, Any],
     observed: asyncio.Event,
 ) -> None:
-    """Observe durable requests every 250 ms without coupling projection workers."""
+    """Observe durable requests every 50 ms without coupling projection workers."""
     while not observed.is_set():
         if await control.observe_cancellation(job):
             observed.set()
             return
-        await asyncio.sleep(0.25)
+        await asyncio.sleep(0.05)
 
 
 async def _stop_cancellation_monitor(
@@ -803,6 +803,7 @@ async def run_compute_projection_jobs(
         control_token = bind_job_runtime_control(control)
         cancel_observed = asyncio.Event()
         cancel_monitor: asyncio.Task[None] | None = None
+        cancel_wait_task: asyncio.Task[bool] | None = None
         try:
             async with connection.cursor() as cur:
                 await cur.execute(
@@ -830,9 +831,35 @@ async def run_compute_projection_jobs(
                 handler = active_handlers.get(job_type)
                 if handler is None:
                     raise RuntimeError(f"no persisted-output handler for compute job type {job_type!r}")
-                result = await handler(cur, job)
-                if cancel_observed.is_set():
-                    raise ComputeJobCancelled("compute job cancellation observed")
+                if control is None:
+                    result = await handler(cur, job)
+                else:
+                    handler_task = asyncio.create_task(handler(cur, job))
+                    cancel_wait_task = asyncio.create_task(cancel_observed.wait())
+                    await asyncio.wait(
+                        {handler_task, cancel_wait_task},
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                    if cancel_observed.is_set():
+                        handler_task.cancel()
+                        try:
+                            await handler_task
+                        except asyncio.CancelledError as exc:
+                            raise ComputeJobCancelled(
+                                "compute job cancellation observed"
+                            ) from exc
+                        except Exception as exc:
+                            raise RuntimeError(
+                                "compute handler cancellation cleanup failed"
+                            ) from exc
+                        raise ComputeJobCancelled("compute job cancellation observed")
+                    result = handler_task.result()
+                    cancel_wait_task.cancel()
+                    try:
+                        await cancel_wait_task
+                    except asyncio.CancelledError:
+                        pass
+                    cancel_wait_task = None
                 monitor_to_stop = cancel_monitor
                 cancel_monitor = None
                 await _stop_cancellation_monitor(monitor_to_stop)
@@ -863,6 +890,10 @@ async def run_compute_projection_jobs(
             )
         except Exception as exc:
             await connection.rollback()
+            if cancel_observed.is_set():
+                raise RuntimeError(
+                    "compute cancellation cleanup failed closed"
+                ) from exc
             if control is not None:
                 try:
                     await checkpoint_job(job, stage="failed", current=1, total=1)
@@ -895,6 +926,12 @@ async def run_compute_projection_jobs(
             )
         finally:
             try:
+                if cancel_wait_task is not None:
+                    cancel_wait_task.cancel()
+                    try:
+                        await cancel_wait_task
+                    except asyncio.CancelledError:
+                        pass
                 await _stop_cancellation_monitor(cancel_monitor, suppress_errors=True)
             finally:
                 reset_job_runtime_control(control_token)

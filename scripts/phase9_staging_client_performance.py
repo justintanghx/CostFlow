@@ -1558,30 +1558,106 @@ def _measure_task(
     if not task_id:
         raise SamplingError("task start returned an empty identity")
     substitutions["TASK_ID"] = task_id
-    progress_times: list[float] = []
-    last_progress: Any = object()
+    progress_intervals: list[float] = []
+    last_progress_current: int | None = None
+    last_progress_total = 0
+    last_progress_updated_at = ""
+    last_progress_time = 0.0
     deadline = time.monotonic() + timeout_seconds
     cancellation_confirmed = False
+    parent_progress_observed = False
+    parallel_progress_observed = False
     try:
-        while len(progress_times) < 2:
+        while not parallel_progress_observed:
             status, _, _ = client.request(task["status"], substitutions)
-            progress = _pointer(status, str(task["progress_pointer"]))
-            if progress != last_progress:
-                progress_times.append(time.perf_counter() * 1000.0)
-                last_progress = progress
+            status_value = str(_pointer(status, str(task["status_pointer"])))
+            if status_value == "running":
+                progress_stage = str(status.get("progress_stage") or "").strip()
+                progress_current = int(status.get("progress_current"))
+                progress_total = int(status.get("progress_total"))
+                progress = float(_pointer(status, str(task["progress_pointer"])))
+                expected_progress = min(
+                    1.0,
+                    max(0.0, progress_current / progress_total),
+                )
+                if (
+                    not progress_stage
+                    or progress_current < 0
+                    or progress_total < 1
+                    or progress_current > progress_total
+                    or abs(progress - expected_progress) > 1e-9
+                ):
+                    raise SamplingError("task running progress payload is invalid")
+                progress_updated_at = str(status.get("progress_updated_at") or "").strip()
+                if not progress_updated_at:
+                    raise SamplingError("task running progress timestamp is missing")
+                if progress_stage in {
+                    "flow_leaf_projection",
+                    "flow_leaf_projection_parallel",
+                }:
+                    observed_at = time.perf_counter() * 1000.0
+                    if last_progress_current is None:
+                        if progress_stage == "flow_leaf_projection_parallel":
+                            raise SamplingError(
+                                "task parallel progress appeared before parent progress"
+                            )
+                        last_progress_current = progress_current
+                        last_progress_total = progress_total
+                        last_progress_updated_at = progress_updated_at
+                        last_progress_time = observed_at
+                        parent_progress_observed = True
+                    elif progress_total != last_progress_total:
+                        raise SamplingError("task running progress total changed")
+                    elif progress_current < last_progress_current:
+                        raise SamplingError("task running progress counter moved backwards")
+                    elif progress_current > last_progress_current:
+                        if not parent_progress_observed:
+                            raise SamplingError(
+                                "task running progress changed before parent progress"
+                            )
+                        if progress_updated_at == last_progress_updated_at:
+                            raise SamplingError(
+                                "task running progress counter changed without a new timestamp"
+                            )
+                        progress_intervals.append(observed_at - last_progress_time)
+                        last_progress_current = progress_current
+                        last_progress_updated_at = progress_updated_at
+                        last_progress_time = observed_at
+                        if progress_stage == "flow_leaf_projection_parallel":
+                            parallel_progress_observed = True
+            elif status_value not in {"queued", "leased"}:
+                raise SamplingError(f"task reached unexpected status before running: {status_value}")
             if time.monotonic() >= deadline:
-                raise SamplingError("task did not publish two progress updates")
+                raise SamplingError("task did not publish a real running progress change")
             time.sleep(0.05)
         cancel_started = time.perf_counter()
         cancelled, _, _ = client.request(task["cancel"], substitutions)
         cancel_ms = (time.perf_counter() - cancel_started) * 1000.0
-        if str(_pointer(cancelled, str(task["status_pointer"]))) != str(task["cancelled_value"]):
-            raise SamplingError("task cancel response did not confirm cancellation")
+        cancelled_value = str(task["cancelled_value"])
+        cancel_status = str(_pointer(cancelled, str(task["status_pointer"])))
+        cancelled_confirmations = int(cancel_status == cancelled_value)
+        if not cancelled_confirmations:
+            if cancel_status not in {"leased", "running"} or not str(
+                cancelled.get("cancel_requested_at") or ""
+            ):
+                raise SamplingError("task cancel response did not acknowledge cancellation")
+        cancellation_deadline = time.monotonic() + timeout_seconds
+        while cancelled_confirmations < 2:
+            status, _, _ = client.request(task["status"], substitutions)
+            status_value = str(_pointer(status, str(task["status_pointer"])))
+            if status_value == cancelled_value:
+                cancelled_confirmations += 1
+            elif status_value in {"leased", "running"} and not cancelled_confirmations:
+                pass
+            else:
+                raise SamplingError(
+                    f"task cancellation terminal state was not stable: {status_value}"
+                )
+            if time.monotonic() >= cancellation_deadline:
+                raise SamplingError("task did not remain cancelled for two observations")
+            time.sleep(0.05)
         cancellation_confirmed = True
-        intervals = [
-            right - left for left, right in zip(progress_times, progress_times[1:], strict=False)
-        ]
-        return intervals, cancel_ms
+        return progress_intervals, cancel_ms
     finally:
         if not cancellation_confirmed:
             try:
