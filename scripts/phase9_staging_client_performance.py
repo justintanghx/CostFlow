@@ -1222,20 +1222,157 @@ class _DesktopHarness:
         if not self.window._v2_request_authoritative_view(mode):
             raise SamplingError("real MainWindow authoritative view request did not start")
         feedback_ms = (time.perf_counter() - feedback_started) * 1000.0
-        started = feedback_started
+        elapsed_ms = self._wait_for_authoritative_publication(
+            view_key,
+            previous=None,
+            minimum_event_sequence=0,
+            require_content_change=False,
+            started=feedback_started,
+        )
+        return feedback_ms, elapsed_ms
+
+    def capture_authoritative_publication(self, view_key: str) -> dict[str, Any]:
+        snapshot = getattr(self.window, "_v2_cloud_snapshot", None)
+        marker = self._publication_marker(snapshot)
+        if marker is None or marker["view_key"] != str(view_key):
+            raise SamplingError("real MainWindow has no matching authoritative publication")
+        rows = self.window._v2_dyn_grid.grid_model().rows()
+        if not rows:
+            raise SamplingError("real MainWindow authoritative publication has no rows")
+        return marker
+
+    def wait_for_listener_publication(
+        self,
+        view_key: str,
+        *,
+        previous: Mapping[str, Any],
+        minimum_event_sequence: int,
+        require_content_change: bool,
+    ) -> float:
+        return self._wait_for_authoritative_publication(
+            view_key,
+            previous=previous,
+            minimum_event_sequence=minimum_event_sequence,
+            require_content_change=require_content_change,
+            started=time.perf_counter(),
+        )
+
+    def _wait_for_authoritative_publication(
+        self,
+        view_key: str,
+        *,
+        previous: Mapping[str, Any] | None,
+        minimum_event_sequence: int,
+        require_content_change: bool,
+        started: float,
+    ) -> float:
+        expected_scope = dict(previous or {}).get("scope")
         deadline = time.monotonic() + self.timeout_seconds
-        while self.window._v2_cloud_snapshot is None:
+        while True:
             self.app.processEvents()
+            snapshot = getattr(self.window, "_v2_cloud_snapshot", None)
+            marker = self._publication_marker(snapshot)
+            if self._publication_is_acceptable(
+                marker,
+                view_key=view_key,
+                expected_scope=expected_scope,
+                previous=previous,
+                minimum_event_sequence=minimum_event_sequence,
+                require_content_change=require_content_change,
+            ):
+                rows = self.window._v2_dyn_grid.grid_model().rows()
+                if not rows:
+                    raise SamplingError("real MainWindow authoritative publication has no rows")
+                return (time.perf_counter() - started) * 1000.0
             worker = getattr(self.window, "_v2_cloud_snapshot_worker", None)
             if worker is not None and not worker.isRunning():
                 self.app.processEvents()
-                if self.window._v2_cloud_snapshot is None:
-                    raise SamplingError("real MainWindow cloud snapshot failed to publish")
+                snapshot = getattr(self.window, "_v2_cloud_snapshot", None)
+                marker = self._publication_marker(snapshot)
+                if self._publication_is_acceptable(
+                    marker,
+                    view_key=view_key,
+                    expected_scope=expected_scope,
+                    previous=previous,
+                    minimum_event_sequence=minimum_event_sequence,
+                    require_content_change=require_content_change,
+                ):
+                    rows = self.window._v2_dyn_grid.grid_model().rows()
+                    if not rows:
+                        raise SamplingError(
+                            "real MainWindow authoritative publication has no rows"
+                        )
+                    return (time.perf_counter() - started) * 1000.0
+                current_worker = getattr(self.window, "_v2_cloud_snapshot_worker", None)
+                detail = str(
+                    getattr(self.window, "_v2_cloud_publication_error", "") or ""
+                ).strip()
+                loading_scope = getattr(self.window, "_v2_cloud_loading_scope", None)
+                if (
+                    current_worker is worker
+                    and detail
+                    and loading_scope is None
+                    and not self._worker_is_current(worker)
+                ):
+                    raise SamplingError(
+                        "real MainWindow current cloud snapshot failed to publish: " + detail
+                    )
             if time.monotonic() >= deadline:
-                raise SamplingError("real MainWindow cloud view load timed out")
+                raise SamplingError("real MainWindow authoritative publication timed out")
             time.sleep(0.001)
-        self.app.processEvents()
-        return feedback_ms, (time.perf_counter() - started) * 1000.0
+
+    def _worker_is_current(self, worker) -> bool:
+        state = getattr(self.window, "_v2_cloud_authority_state", None)
+        generation = getattr(worker, "_generation", None)
+        scope = getattr(worker, "_scope", None)
+        is_current = getattr(state, "is_current", None)
+        if generation is None or scope is None or not callable(is_current):
+            return True
+        return bool(is_current(scope, int(generation)))
+
+    @staticmethod
+    def _publication_marker(snapshot) -> dict[str, Any] | None:
+        if snapshot is None:
+            return None
+        scope = getattr(snapshot, "scope", None)
+        if scope is None:
+            return None
+        return {
+            "scope": (
+                str(getattr(scope, "account_id", "") or ""),
+                str(getattr(scope, "org_id", "") or ""),
+                str(getattr(scope, "project_id", "") or ""),
+                str(getattr(scope, "view_key", "") or ""),
+                tuple(str(value) for value in (getattr(scope, "project_ids", ()) or ())),
+            ),
+            "view_key": str(getattr(scope, "view_key", "") or ""),
+            "event_sequence": int(getattr(snapshot, "event_sequence", 0) or 0),
+            "revision": str(getattr(snapshot, "revision", "") or ""),
+            "content_hash": str(getattr(snapshot, "content_hash", "") or ""),
+        }
+
+    @staticmethod
+    def _publication_is_acceptable(
+        marker: Mapping[str, Any] | None,
+        *,
+        view_key: str,
+        expected_scope: Any,
+        previous: Mapping[str, Any] | None,
+        minimum_event_sequence: int,
+        require_content_change: bool,
+    ) -> bool:
+        if marker is None or marker.get("view_key") != str(view_key):
+            return False
+        if expected_scope is not None and marker.get("scope") != expected_scope:
+            return False
+        if int(marker.get("event_sequence") or 0) < int(minimum_event_sequence):
+            return False
+        if require_content_change and previous is not None:
+            if str(marker.get("content_hash") or "") == str(
+                previous.get("content_hash") or ""
+            ):
+                return False
+        return True
 
     def published_row_count(self) -> int:
         return len(self.window._v2_dyn_grid.grid_model().rows())
@@ -1280,11 +1417,9 @@ class _DesktopHarness:
         return elapsed
 
     def repaint_authoritative(self, view_key: str) -> float:
-        _, elapsed = self.load_view(view_key)
-        rows = self.window._v2_dyn_grid.grid_model().rows()
-        if not rows:
-            raise SamplingError("authoritative mutation repaint published no rows")
-        return elapsed
+        raise SamplingError(
+            "manual authoritative repaint is forbidden; wait for the product listener"
+        )
 
     def close(self) -> None:
         from unittest.mock import patch
@@ -1392,8 +1527,12 @@ def _run_profile_mutation(
     allowed_job_types: set[str],
     full_job_types: set[str],
     expected_project_id: str,
-    repaint: Callable[[], float] | None = None,
+    capture_publication: Callable[[], Mapping[str, Any]] | None = None,
+    wait_for_publication: Callable[..., float] | None = None,
 ) -> dict[str, Any]:
+    if (capture_publication is None) != (wait_for_publication is None):
+        raise SamplingError("publication capture and wait callbacks must be paired")
+    publication_before = capture_publication() if capture_publication is not None else None
     substitutions: dict[str, Any] = {"RUN_ID": run_id}
     expected_event = _mutation_event_identity(spec, substitutions)
     ready = threading.Event()
@@ -1420,6 +1559,20 @@ def _run_profile_mutation(
                 "ENTITY_ID": response.get("entity_id") or response.get("entity_key") or "",
             }
         )
+        response_event_sequence = int(response.get("event_sequence") or 0)
+        if response_event_sequence <= 0:
+            raise SamplingError(f"{profile} mutation response omitted its event sequence")
+        repaint_ms = (
+            float(
+                wait_for_publication(
+                    previous=publication_before,
+                    minimum_event_sequence=response_event_sequence,
+                    require_content_change=True,
+                )
+            )
+            if wait_for_publication is not None
+            else 0.0
+        )
         event_deadline = time.monotonic() + timeout_seconds
         while not event_future.done():
             app.processEvents()
@@ -1431,7 +1584,14 @@ def _run_profile_mutation(
         authoritative = response.get("authoritative")
         if not isinstance(authoritative, dict):
             raise SamplingError("mutation response omitted authoritative readback")
-        repaint_ms = float(repaint()) if repaint is not None else 0.0
+        event_sequence = int(event.get("event_sequence") or event.get("sequence") or 0)
+        if event_sequence <= 0:
+            raise SamplingError(f"{profile} exact SSE mutation event omitted its sequence")
+        if event_sequence != response_event_sequence:
+            raise SamplingError(
+                f"{profile} mutation response/SSE sequence mismatch: "
+                f"{response_event_sequence} != {event_sequence}"
+            )
         queued = response.get("queued_jobs")
         if not isinstance(queued, list) or not queued:
             raise SamplingError("incremental mutation did not return a queued projection job")
@@ -1483,7 +1643,7 @@ def _run_profile_mutation(
             "propagation_ms": propagation_ms,
             "stream_elapsed_ms": stream_elapsed_ms,
             "incremental_projection_ms": incremental_ms,
-            "event_sequence": int(event.get("event_sequence") or event.get("sequence") or 0),
+            "event_sequence": event_sequence,
             "queued_job_count": len(validated_jobs),
             "output_revisions": output_revisions,
             "job_poll_samples_ms": progress_samples,
@@ -1493,11 +1653,25 @@ def _run_profile_mutation(
         }
     finally:
         try:
-            _measure_nonblocking(
+            restore_before = (
+                capture_publication() if capture_publication is not None else None
+            )
+            (restore_response, _, _), _, _ = _measure_nonblocking(
                 executor,
                 app,
                 lambda: primary.request(restore_spec, substitutions),
             )
+            if wait_for_publication is not None:
+                restore_event_sequence = int(restore_response.get("event_sequence") or 0)
+                if restore_event_sequence <= 0:
+                    raise SamplingError(
+                        f"{profile} staging mutation restore omitted its event sequence"
+                    )
+                wait_for_publication(
+                    previous=restore_before,
+                    minimum_event_sequence=restore_event_sequence,
+                    require_content_change=True,
+                )
         except Exception as exc:
             raise SamplingError(f"{profile} staging mutation restore failed: {exc}") from exc
 
@@ -1510,8 +1684,10 @@ def _run_unrelated_mutation(
     executor: ThreadPoolExecutor,
     app,
     run_id: str,
-    repaint: Callable[[], float],
+    capture_publication: Callable[[], Mapping[str, Any]],
+    wait_for_publication: Callable[..., float],
 ) -> dict[str, float]:
+    publication_before = capture_publication()
     substitutions: dict[str, Any] = {"RUN_ID": run_id}
     try:
         (response, _request_ms, _), pending_ms, confirm_ms = _measure_nonblocking(
@@ -1528,19 +1704,36 @@ def _run_unrelated_mutation(
                 "ENTITY_ID": response.get("entity_id") or response.get("entity_key") or "",
             }
         )
+        event_sequence = int(response.get("event_sequence") or 0)
+        if event_sequence <= 0:
+            raise SamplingError("unrelated mutation omitted its event sequence")
         return {
             "pending_ms": pending_ms,
             "confirm_ms": confirm_ms,
-            "repaint_ms": float(repaint()),
+            "repaint_ms": float(
+                wait_for_publication(
+                    previous=publication_before,
+                    minimum_event_sequence=event_sequence,
+                    require_content_change=False,
+                )
+            ),
         }
     finally:
         try:
-            _measure_nonblocking(
+            restore_before = capture_publication()
+            (restore_response, _, _), _, _ = _measure_nonblocking(
                 executor,
                 app,
                 lambda: primary.request(restore_spec, substitutions),
             )
-            repaint()
+            restore_event_sequence = int(restore_response.get("event_sequence") or 0)
+            if restore_event_sequence <= 0:
+                raise SamplingError("unrelated mutation restore omitted its event sequence")
+            wait_for_publication(
+                previous=restore_before,
+                minimum_event_sequence=restore_event_sequence,
+                require_content_change=False,
+            )
         except Exception as exc:
             raise SamplingError(f"unrelated staging mutation restore failed: {exc}") from exc
 
@@ -1936,8 +2129,13 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
                 executor=executor,
                 app=app,
                 run_id=f"{run_id}-unrelated-{sample_index}",
-                repaint=lambda d=current_desktop, key=str(view["view_key"]): (
-                    d.repaint_authoritative(key)
+                capture_publication=lambda d=current_desktop, key=str(
+                    view["view_key"]
+                ): d.capture_authoritative_publication(key),
+                wait_for_publication=lambda d=current_desktop, key=str(
+                    view["view_key"]
+                ), **kwargs: (
+                    d.wait_for_listener_publication(key, **kwargs)
                 ),
             )
             observations["unrelated_edit"] = _assert_no_full_recompute(
@@ -1963,8 +2161,13 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
                 allowed_job_types=incremental_types,
                 full_job_types=full_types,
                 expected_project_id=str(view["scope_key"]),
-                repaint=lambda d=current_desktop, key=str(view["view_key"]): (
-                    d.repaint_authoritative(key)
+                capture_publication=lambda d=current_desktop, key=str(
+                    view["view_key"]
+                ): d.capture_authoritative_publication(key),
+                wait_for_publication=lambda d=current_desktop, key=str(
+                    view["view_key"]
+                ), **kwargs: (
+                    d.wait_for_listener_publication(key, **kwargs)
                 ),
             )
             samples["cell_pending_ms"].append(normal_result["pending_ms"])

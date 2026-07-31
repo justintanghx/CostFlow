@@ -3181,6 +3181,89 @@ def test_scope_change_listener_reloads_verified_authority_and_ignores_event_payl
     assert "untrusted-event-payload" not in published_markers
 
 
+def test_listener_disconnect_does_not_stale_current_mutation_refresh(
+    loaded_window, qapp, monkeypatch
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "S0014", "flow")
+    runtime = _StreamingRuntime({"flow": _envelope(scope, marker="initial")})
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="S0014",
+        authorized_project_ids=("S0014",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: len(runtime.subscriptions) == 1)
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+
+    refresh_started = threading.Event()
+    release_refresh = threading.Event()
+    original_load = runtime.load_authoritative_snapshot
+
+    def block_mutation_refresh(requested_scope):
+        refresh_started.set()
+        if not release_refresh.wait(5.0):
+            raise RuntimeError("timed out waiting to release mutation refresh")
+        return original_load(requested_scope)
+
+    monkeypatch.setattr(runtime, "load_authoritative_snapshot", block_mutation_refresh)
+    fresh = _envelope(scope, marker="verified-S0014-mutation")
+    runtime.envelopes["flow"] = _Envelope(
+        _Manifest(scope, "flow:r2", _hash(fresh.payload), 8),
+        fresh.payload,
+    )
+    subscription = runtime.subscriptions[0]
+    subscription.events.put(
+        SimpleNamespace(
+            sequence=8,
+            scope=scope,
+            revision="flow:r2",
+            content_hash=_hash(fresh.payload),
+            event_type="row_changed",
+            payload={"entity_id": "phase7-normal-S0014"},
+        )
+    )
+
+    try:
+        assert _wait_until(qapp, refresh_started.is_set)
+        current_worker = window._v2_cloud_snapshot_worker
+        current_generation = current_worker._generation
+        old_epoch = window._v2_cloud_transport_epoch
+        subscription.events.put(
+            SimpleNamespace(
+                sequence=8,
+                scope=scope,
+                revision="",
+                content_hash="",
+                event_type="stream_disconnected",
+                payload={"reconnect_attempt": 1},
+            )
+        )
+
+        assert _wait_until(qapp, lambda: window._v2_cloud_transport_epoch > old_epoch)
+        assert window._v2_cloud_snapshot_worker is current_worker
+        assert window._v2_cloud_authority_state.is_current(
+            scope,
+            current_generation,
+        )
+    finally:
+        release_refresh.set()
+
+    assert _wait_until(
+        qapp,
+        lambda: (
+            window._v2_cloud_snapshot is not None
+            and window._v2_cloud_snapshot.event_sequence == 8
+            and window._v2_dyn_grid.grid_model().rows()[0].raw_cells["marker"]
+            == "verified-S0014-mutation"
+        ),
+    )
+
+
 def test_automatic_session_registration_clears_every_qt_authority_before_reload(
     loaded_window,
     qapp,

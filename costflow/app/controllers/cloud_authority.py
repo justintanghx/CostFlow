@@ -939,7 +939,16 @@ class CloudAuthorityMixin:
     def _v2_on_cloud_transport_disconnected(self, scope) -> None:
         """Hide stale authority immediately while the runtime reconnects."""
         state = self.__dict__.get("_v2_cloud_authority_state")
-        if state is not None:
+        loading_scope = self.__dict__.get("_v2_cloud_loading_scope")
+        worker = self.__dict__.get("_v2_cloud_snapshot_worker")
+        generation = int(getattr(worker, "_generation", 0) or 0)
+        current_refresh = (
+            state is not None
+            and generation > 0
+            and _cloud_scope_identity(loading_scope) == _cloud_scope_identity(scope)
+            and state.is_current(scope, generation)
+        )
+        if state is not None and not current_refresh:
             state.invalidate(scope)
         self._v2_cloud_transport_epoch = (
             int(self.__dict__.get("_v2_cloud_transport_epoch") or 0) + 1

@@ -580,6 +580,97 @@ def test_desktop_filter_uses_first_non_empty_value_in_current_row_order():
         desktop.apply_filter("payee")
 
 
+def test_desktop_listener_publication_follows_generation_two_without_second_reload():
+    mod = _module()
+    scope = SimpleNamespace(
+        account_id="account-a",
+        org_id="local",
+        project_id="S0014",
+        view_key="flow",
+        project_ids=("S0014",),
+    )
+    initial = SimpleNamespace(
+        scope=scope,
+        event_sequence=10,
+        revision="flow:10",
+        content_hash="a" * 64,
+    )
+    published = SimpleNamespace(
+        scope=scope,
+        event_sequence=11,
+        revision="flow:11",
+        content_hash="b" * 64,
+    )
+
+    class Worker:
+        def __init__(self, generation, running):
+            self._generation = generation
+            self._scope = scope
+            self.running = running
+
+        def isRunning(self):
+            return self.running
+
+    generation_one = Worker(1, False)
+    generation_two = Worker(2, True)
+
+    class AuthorityState:
+        current_generation = 1
+
+        def is_current(self, _scope, generation):
+            return generation == self.current_generation
+
+    class GridModel:
+        @staticmethod
+        def rows():
+            return [SimpleNamespace(cells={"row_id": "row-1"})]
+
+    class Grid:
+        @staticmethod
+        def grid_model():
+            return GridModel()
+
+    class Window:
+        _v2_cloud_snapshot = initial
+        _v2_cloud_snapshot_worker = generation_one
+        _v2_cloud_authority_state = AuthorityState()
+        _v2_cloud_publication_error = ""
+        _v2_dyn_grid = Grid()
+
+        @staticmethod
+        def _v2_request_authoritative_view(_mode=None):
+            raise AssertionError("listener-driven repaint must not request a second reload")
+
+    class App:
+        calls = 0
+
+        def processEvents(self):
+            self.calls += 1
+            if self.calls == 3:
+                Window._v2_cloud_authority_state.current_generation = 2
+                Window._v2_cloud_snapshot_worker = generation_two
+            elif self.calls == 4:
+                generation_two.running = False
+                Window._v2_cloud_snapshot = published
+
+    desktop = mod._DesktopHarness.__new__(mod._DesktopHarness)
+    desktop.window = Window()
+    desktop.app = App()
+    desktop.timeout_seconds = 0.2
+
+    previous = desktop.capture_authoritative_publication("flow")
+    elapsed_ms = desktop.wait_for_listener_publication(
+        "flow",
+        previous=previous,
+        minimum_event_sequence=11,
+        require_content_change=True,
+    )
+
+    assert elapsed_ms >= 0
+    assert desktop.app.calls == 4
+    assert desktop.window._v2_cloud_snapshot is published
+
+
 def test_desktop_cache_cleanup_waits_for_runtime_qt_executor_and_clients():
     mod = _module()
     lifecycle = []
