@@ -9,6 +9,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tomllib
 import zipfile
 from pathlib import Path
 
@@ -773,6 +774,34 @@ def _write_local_dump_restore_receipt(
     return receipt
 
 
+def _phase7s_event_loop_contract() -> dict[str, object]:
+    classes = {}
+    for sample_class, stage in (
+        ("cold_async_publication", "cold_publication"),
+        ("direct_user_operation", "filter"),
+        ("startup", "desktop_construct"),
+        ("login", "authenticate_and_register"),
+        ("main_interactive", "desktop_configure"),
+    ):
+        classes[sample_class] = {
+            "sample_class": sample_class,
+            "samples_ms": [1.0],
+            "sample_stages": [stage],
+            "sample_classes": [sample_class],
+            "p95_ms": 1.0,
+            "p99_ms": 1.0,
+            "max_ms": 1.0,
+            "max_sample_stage": stage,
+            "max_sample_class": sample_class,
+            "within_budget": True,
+        }
+    return {
+        "schema": "costflow.phase7s.event_loop_contract.v1",
+        "classes": classes,
+        "within_budget": True,
+    }
+
+
 def _write_pre_sign_evidence(
     tmp_path: Path,
     *,
@@ -782,17 +811,23 @@ def _write_pre_sign_evidence(
 ) -> dict[str, Path]:
     def raw_performance_receipt(label: str) -> dict[str, object]:
         path = tmp_path / f"raw-performance-{label}.json"
+        payload = {"schema": f"test.{label}.v1", "ready": True}
+        if label == "qt-client":
+            payload["ui_event_loop_gap"] = _phase7s_event_loop_contract()
         path.write_text(
-            json.dumps({"schema": f"test.{label}.v1", "ready": True}),
+            json.dumps(payload),
             encoding="utf-8",
         )
-        return {
+        descriptor = {
             "path": str(path.resolve()),
             "bytes": path.stat().st_size,
             "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
             "ready": True,
             "blocking_failures": [],
         }
+        if label == "qt-client":
+            descriptor["event_loop_contract"] = payload["ui_event_loop_gap"]
+        return descriptor
 
     formal = load_business_performance_binding(scenario, gate)
     candidate = tmp_path / "candidate-behavior.json"
@@ -1570,16 +1605,122 @@ def _prepared_evidence(tmp_path: Path) -> dict[str, Path]:
     return evidence
 
 
-def test_check_ps1_runs_one_no_maxfail_eight_worker_suite() -> None:
+def test_phase7s_identity_policy_separates_shipping_and_tooling_roles() -> None:
+    from scripts.phase7s_identity import classify_tracked_paths
+
+    tracked = [
+        "CostFlow.py",
+        "business_api/app.py",
+        "business_api/sql/043_phase7_read_plan_indexes.sql",
+        "business_api/performance_evidence_binding.py",
+        "scripts/check.ps1",
+        "tests/test_release_222_contract.py",
+        "velopack_poc/InstallCert.ps1",
+        "velopack_poc/hello_world.py",
+    ]
+
+    product, tooling = classify_tracked_paths(tracked)
+
+    assert product == [
+        "CostFlow.py",
+        "business_api/app.py",
+        "business_api/sql/043_phase7_read_plan_indexes.sql",
+        "velopack_poc/InstallCert.ps1",
+    ]
+    assert tooling == [
+        "business_api/performance_evidence_binding.py",
+        "scripts/check.ps1",
+        "tests/test_release_222_contract.py",
+        "velopack_poc/hello_world.py",
+    ]
+    assert set(product).isdisjoint(tooling)
+    assert sorted(product + tooling) == sorted(tracked)
+
+
+def test_phase7s_lane_contract_is_shared_by_local_and_ci() -> None:
+    from scripts.phase7s_pytest_lanes import (
+        LANE_PYTEST_ARGS,
+        LaneConfigurationError,
+        collected_lane_modules,
+        identity_hashes_match,
+        postgres_binding_mode,
+    )
+
+    assert LANE_PYTEST_ARGS == {
+        "a": ("--strict-markers", "-n", "8", "--dist", "loadfile", "-m", "gate_a"),
+        "b": ("--strict-markers", "-m", "gate_b"),
+        "c": ("--strict-markers", "-m", "gate_c"),
+    }
+    assert postgres_binding_mode(runtime_dsn="", admin_dsn="") == "missing_dsn"
+    assert (
+        postgres_binding_mode(
+            runtime_dsn="postgresql://runtime/db", admin_dsn="postgresql://admin/db"
+        )
+        == "explicit_dsn"
+    )
+    with pytest.raises(LaneConfigurationError, match="both.*DSN"):
+        postgres_binding_mode(runtime_dsn="postgresql://runtime/db", admin_dsn="")
+    before = {
+        "P": {"identity_sha256": "a" * 64, "manifest": {"path": "before/P.json"}},
+        "T": {"identity_sha256": "b" * 64, "manifest": {"path": "before/T.json"}},
+    }
+    after = {
+        "P": {"identity_sha256": "a" * 64, "manifest": {"path": "after/P.json"}},
+        "T": {"identity_sha256": "b" * 64, "manifest": {"path": "after/T.json"}},
+    }
+    assert identity_hashes_match(before, after)
+    after["T"]["identity_sha256"] = "c" * 64
+    assert not identity_hashes_match(before, after)
+    assert collected_lane_modules(
+        """
+        tests/test_tls.py::test_handshake
+        tests/test_qt.py::test_first
+        tests/test_qt.py::test_second[param]
+        3/3 tests collected (2 deselected) in 0.10s
+        """
+    ) == ("tests/test_tls.py", "tests/test_qt.py")
+
+    markers = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["tool"][
+        "pytest"
+    ]["ini_options"]["markers"]
+    assert any(marker.startswith("gate_a:") for marker in markers)
+    assert any(marker.startswith("gate_b:") for marker in markers)
+    assert any(marker.startswith("gate_c:") for marker in markers)
+    runner_call = "python scripts/phase7s_pytest_lanes.py --lane all --evidence-dir"
+    assert runner_call in (ROOT / "scripts/check.ps1").read_text(encoding="utf-8-sig")
+    assert runner_call in (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+
+
+def test_phase7s_lane_runner_supports_the_documented_script_entrypoint() -> None:
+    completed = subprocess.run(
+        [sys.executable, "scripts/phase7s_pytest_lanes.py", "--help"],
+        cwd=ROOT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        capture_output=True,
+        check=False,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert "--lane" in completed.stdout
+
+
+def test_check_ps1_runs_one_shared_three_lane_suite() -> None:
     text = (ROOT / "scripts" / "check.ps1").read_text(encoding="utf-8-sig")
 
-    pytest_lines = [line.strip() for line in text.splitlines() if "python -m pytest" in line]
+    lane_lines = [
+        line.strip()
+        for line in text.splitlines()
+        if "python scripts/phase7s_pytest_lanes.py" in line
+    ]
 
     assert "python -m compileall -q business_api costflow scripts tests CostFlow.py" in text
-    assert pytest_lines == ["python -m pytest -n 8 --dist loadfile -q --junit-xml=$pytestReport"]
+    assert lane_lines == [
+        "python scripts/phase7s_pytest_lanes.py --lane all --evidence-dir $pytestEvidenceRoot"
+    ]
     assert "maxfail" not in text.lower()
-    assert 'Write-Host "pytest process exited $pytestExit" -ForegroundColor Red' in text
-    assert "pytest process exited $pytestExit after all tests passed; continuing" not in text
+    assert 'Write-Host "pytest lanes exited $pytestExit" -ForegroundColor Red' in text
     assert "$pytestExit -ne 0" in text
     assert "exit 1" not in text
     assert "exit $aggregateExit" in text
@@ -1602,7 +1743,8 @@ def test_check_ps1_writes_formal_quality_evidence_outside_repo() -> None:
     ):
         assert parameter in text
     assert "quality evidence directory must be outside the repository" in text
-    assert 'Join-Path $evidenceRoot "pytest.junit.xml"' in text
+    assert 'Join-Path $evidenceRoot "pytest-lanes"' in text
+    assert 'Join-Path $pytestEvidenceRoot "phase7s-pytest-lanes.json"' in text
     assert 'Join-Path $evidenceRoot "quality-gate.stdout.txt"' in text
     assert 'schema = "costflow.full_quality_gate.v1"' in text
     assert "commands = @($commandReceipts)" in text
@@ -1681,17 +1823,34 @@ if args and args[0].endswith("business-binding-preflight.py"):
         encoding="utf-8",
     )
     raise SystemExit(0)
-if args[:2] == ["-m", "pytest"]:
-    report_arg = next(item for item in args if item.startswith("--junit-xml="))
-    Path(report_arg.split("=", 1)[1]).write_text(
-        '<testsuites tests="1" failures="1" errors="0" skipped="0"></testsuites>\\n',
+if args and args[0] == "scripts/phase7s_pytest_lanes.py":
+    evidence_root = Path(args[args.index("--evidence-dir") + 1])
+    exit_code = int(os.environ["COSTFLOW_FAKE_PYTEST_EXIT"])
+    for lane in ("a", "b", "c"):
+        lane_root = evidence_root / f"lane-{lane}"
+        lane_root.mkdir(parents=True, exist_ok=True)
+        lane_root.joinpath("pytest.junit.xml").write_text(
+            (
+                f'<testsuites tests="1" failures="{int(exit_code != 0)}" '
+                'errors="0" skipped="0"></testsuites>\\n'
+            ),
+            encoding="utf-8",
+        )
+    evidence_root.joinpath("phase7s-pytest-lanes.json").write_text(
+        __import__("json").dumps(
+            {
+                "schema": "costflow.phase7s.pytest_lanes.v1",
+                "ready": exit_code == 0,
+                "canonical_plan": {"canonical_sha256": "c" * 64},
+                "P": {"identity_sha256": "d" * 64},
+                "T": {"identity_sha256": "e" * 64},
+            }
+        ),
         encoding="utf-8",
     )
-    raise SystemExit(int(os.environ["COSTFLOW_FAKE_PYTEST_EXIT"]))
+    raise SystemExit(exit_code)
 if args[:2] == ["-m", "compileall"]:
     raise SystemExit(int(os.environ["COSTFLOW_FAKE_COMPILE_EXIT"]))
-if args and args[0] == "scripts/ci_check_pytest.py":
-    raise SystemExit(int(os.environ["COSTFLOW_FAKE_JUNIT_EXIT"]))
 if args[:3] == ["-m", "ruff", "format"]:
     raise SystemExit(int(os.environ["COSTFLOW_FAKE_RUFF_FORMAT_EXIT"]))
 if args[:4] == ["-m", "ruff", "check", "tests"]:
@@ -1742,7 +1901,6 @@ raise SystemExit(98)
             "COSTFLOW_FAKE_QUALITY_LOG": str(log_path),
             "COSTFLOW_FAKE_COMPILE_EXIT": "11",
             "COSTFLOW_FAKE_PYTEST_EXIT": "12",
-            "COSTFLOW_FAKE_JUNIT_EXIT": "13",
             "COSTFLOW_FAKE_RUFF_CHECK_EXIT": "14",
             "COSTFLOW_FAKE_RUFF_FORMAT_EXIT": "15",
             "COSTFLOW_FAKE_DOCS_EXIT": "16",
@@ -1766,8 +1924,7 @@ raise SystemExit(98)
     commands = log_path.read_text(encoding="utf-8")
     for expected in (
         "-m compileall",
-        "-m pytest",
-        "scripts/ci_check_pytest.py",
+        "scripts/phase7s_pytest_lanes.py --lane all --evidence-dir",
         "-m ruff check tests",
         "-m ruff format --check tests",
         "scripts/gen_docs.py --check",
@@ -1785,12 +1942,19 @@ raise SystemExit(98)
     assert receipt["aggregate_exit_code"] == 1
     sections = {item["name"]: item for item in receipt["sections"]}
     assert sections["compile"]["exit_codes"] == {"compileall": 11}
-    assert sections["pytest"]["exit_codes"] == {"pytest": 12, "junit_validation": 13}
+    assert sections["pytest"]["exit_codes"] == {
+        "lanes": 12,
+        "receipt_validation": 0,
+    }
     assert sections["ruff"]["exit_codes"] == {"check": 14, "format_check": 15}
     assert sections["generated_docs"]["exit_codes"] == {"gen_docs_check": 16}
     assert sections["advisory_lint"]["exit_codes"] == {"ruff_statistics": 17}
     assert receipt["stdout"]["sha256"]
-    assert receipt["junit"]["sha256"]
+    assert receipt["pytest_lanes"]["sha256"]
+    assert receipt["phase7s_identity"]["P"]["identity_sha256"] == "d" * 64
+    assert receipt["phase7s_identity"]["T"]["identity_sha256"] == "e" * 64
+    assert len(receipt["junit"]) == 3
+    assert all(item["sha256"] for item in receipt["junit"])
 
     artifacts = {
         "COSTFLOW_QUALITY_SOURCE_ARCHIVE": tmp_path / "source.zip",
@@ -1842,7 +2006,6 @@ raise SystemExit(98)
             ),
             "COSTFLOW_FAKE_COMPILE_EXIT": "0",
             "COSTFLOW_FAKE_PYTEST_EXIT": "0",
-            "COSTFLOW_FAKE_JUNIT_EXIT": "0",
             "COSTFLOW_FAKE_RUFF_CHECK_EXIT": "0",
             "COSTFLOW_FAKE_RUFF_FORMAT_EXIT": "0",
             "COSTFLOW_FAKE_DOCS_EXIT": "0",
@@ -2241,6 +2404,10 @@ def test_prepared_manifest_accepts_each_explicit_raw_terminal_only_when_same_bin
         "costflow.current_source_performance.v1"
     )
     assert (
+        manifest["evidence"]["current_source_performance"]["event_loop_contract"]
+        == _phase7s_event_loop_contract()
+    )
+    assert (
         Path(manifest["evidence"]["signed_build_manifest"]["path"])
         == evidence["signed_build_manifest"].resolve()
     )
@@ -2290,6 +2457,47 @@ def test_prepared_manifest_reopens_all_raw_performance_receipts(
     else:
         raw_path.unlink()
     signed_build = json.loads(evidence["signed_build_manifest"].read_text(encoding="utf-8"))
+
+    with pytest.raises(ValueError, match="raw receipts are missing, tampered, or RED"):
+        module.build_promotion_manifest(
+            release_dir,
+            version="2.2.2",
+            source_commit=signed_build["binding"]["commit"],
+            source_tree=signed_build["binding"]["tree"],
+            source_archive_sha256=signed_build["binding"]["source_archive_sha256"],
+            signer_thumbprint="B" * 40,
+            evidence_paths=evidence,
+        )
+
+
+def test_prepared_manifest_recalculates_qt_event_loop_contract_after_rehash(
+    tmp_path: Path,
+) -> None:
+    module = _load_promotion_module()
+    release_dir = tmp_path / "release"
+    _write_release_assets(release_dir)
+    evidence = _prepared_evidence(tmp_path)
+    performance_path = evidence["current_source_performance"]
+    performance = json.loads(performance_path.read_text(encoding="utf-8"))
+    qt_receipt = performance["receipts"]["qt_client"]
+    raw_path = Path(qt_receipt["path"])
+    raw = json.loads(raw_path.read_text(encoding="utf-8"))
+    raw["ui_event_loop_gap"]["classes"]["cold_async_publication"]["p99_ms"] = 999.0
+    raw_path.write_text(json.dumps(raw), encoding="utf-8")
+    qt_receipt["bytes"] = raw_path.stat().st_size
+    qt_receipt["sha256"] = hashlib.sha256(raw_path.read_bytes()).hexdigest()
+    performance_path.write_text(json.dumps(performance), encoding="utf-8")
+    signed_build = json.loads(evidence["signed_build_manifest"].read_text(encoding="utf-8"))
+    declared = signed_build["required_pre_sign_evidence"]["current_source_performance"]
+    aggregate_sha = hashlib.sha256(performance_path.read_bytes()).hexdigest()
+    declared["size"] = performance_path.stat().st_size
+    declared["sha256"] = aggregate_sha
+    declared["artifacts"][0]["size"] = performance_path.stat().st_size
+    declared["artifacts"][0]["sha256"] = aggregate_sha
+    evidence["signed_build_manifest"].write_text(
+        json.dumps(signed_build),
+        encoding="utf-8",
+    )
 
     with pytest.raises(ValueError, match="raw receipts are missing, tampered, or RED"):
         module.build_promotion_manifest(

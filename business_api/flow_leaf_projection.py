@@ -642,9 +642,7 @@ async def _automatic_projection_batches(
                     await asyncio.gather(*active_work, return_exceptions=True)
                     if termination_error is not None:
                         raise termination_error from exc
-                    raise RuntimeError(
-                        "projection cancellation drain exceeded 500 ms"
-                    ) from exc
+                    raise
                 await asyncio.gather(*completed_work, return_exceptions=True)
             if not isinstance(exc, asyncio.CancelledError):
                 _discard_projection_pools(pools)

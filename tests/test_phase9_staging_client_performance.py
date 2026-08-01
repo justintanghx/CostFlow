@@ -6,6 +6,7 @@ import json
 import sys
 import threading
 from argparse import Namespace
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -152,6 +153,310 @@ def test_measure_task_accepts_running_cancel_ack_and_waits_for_terminal():
     ]
 
 
+def test_measure_task_accepts_parallel_baseline_then_requires_real_increment(
+    monkeypatch,
+):
+    mod = _module()
+    monkeypatch.setattr(mod.time, "sleep", lambda _seconds: None)
+    statuses = iter(
+        [
+            {"status": "queued"},
+            {
+                "status": "running",
+                "progress": 0.25,
+                "progress_stage": "flow_leaf_projection_parallel",
+                "progress_current": 2,
+                "progress_total": 8,
+                "progress_updated_at": "2026-08-01T04:29:32.000Z",
+            },
+            {
+                "status": "running",
+                "progress": 0.375,
+                "progress_stage": "flow_leaf_projection_parallel",
+                "progress_current": 3,
+                "progress_total": 8,
+                "progress_updated_at": "2026-08-01T04:29:32.100Z",
+            },
+            {"status": "cancelled"},
+            {"status": "cancelled"},
+        ]
+    )
+
+    class Client:
+        @staticmethod
+        def request(spec, _substitutions):
+            if spec["path"] == "/jobs":
+                return {"job_id": "job-1"}, 0, 0
+            if spec["path"] == "/jobs/{TASK_ID}/cancel":
+                return (
+                    {
+                        "status": "running",
+                        "cancel_requested_at": "2026-08-01T04:29:32.200Z",
+                    },
+                    0,
+                    0,
+                )
+            return next(statuses), 0, 0
+
+    intervals, cancel_ms = mod._measure_task(
+        client=Client(),
+        task={
+            "start": {"path": "/jobs"},
+            "status": {"path": "/jobs/{TASK_ID}"},
+            "cancel": {"path": "/jobs/{TASK_ID}/cancel"},
+            "id_pointer": "/job_id",
+            "progress_pointer": "/progress",
+            "status_pointer": "/status",
+            "cancelled_value": "cancelled",
+        },
+        run_id="run-1",
+        timeout_seconds=1.0,
+    )
+
+    assert len(intervals) == 1
+    assert intervals[0] >= 0
+    assert cancel_ms >= 0
+
+
+def test_measure_task_starts_cancellation_deadline_after_tail_progress_proof(
+    monkeypatch,
+):
+    mod = _module()
+    monkeypatch.setattr(mod.time, "sleep", lambda _seconds: None)
+    monotonic_values = iter((0.0, 0.0, 0.99, 1.01, 1.5, 1.6))
+    monkeypatch.setattr(mod.time, "monotonic", lambda: next(monotonic_values))
+    perf_values = iter((0.0, 0.9, 1.0, 1.123))
+    monkeypatch.setattr(mod.time, "perf_counter", lambda: next(perf_values))
+    statuses = iter(
+        [
+            {
+                "status": "running",
+                "progress": 0.25,
+                "progress_stage": "flow_leaf_projection_parallel",
+                "progress_current": 2,
+                "progress_total": 8,
+                "progress_updated_at": "2026-08-01T05:10:42.900Z",
+            },
+            {
+                "status": "running",
+                "progress": 0.375,
+                "progress_stage": "flow_leaf_projection_parallel",
+                "progress_current": 3,
+                "progress_total": 8,
+                "progress_updated_at": "2026-08-01T05:10:43.000Z",
+            },
+            {"status": "cancelled"},
+            {"status": "cancelled"},
+        ]
+    )
+
+    class Client:
+        @staticmethod
+        def request(spec, _substitutions):
+            if spec["path"] == "/jobs":
+                return {"job_id": "job-1"}, 0, 0
+            if spec["path"] == "/jobs/{TASK_ID}/cancel":
+                return (
+                    {
+                        "status": "running",
+                        "cancel_requested_at": "2026-08-01T05:10:43.100Z",
+                    },
+                    0,
+                    0,
+                )
+            return next(statuses), 0, 0
+
+    intervals, cancel_ms = mod._measure_task(
+        client=Client(),
+        task={
+            "start": {"path": "/jobs"},
+            "status": {"path": "/jobs/{TASK_ID}"},
+            "cancel": {"path": "/jobs/{TASK_ID}/cancel"},
+            "id_pointer": "/job_id",
+            "progress_pointer": "/progress",
+            "status_pointer": "/status",
+            "cancelled_value": "cancelled",
+        },
+        run_id="run-1",
+        timeout_seconds=1.0,
+    )
+
+    assert intervals == [900.0]
+    assert cancel_ms == pytest.approx(123.0)
+
+
+def test_measure_task_rejects_cancellation_that_exceeds_its_own_deadline(
+    monkeypatch,
+):
+    mod = _module()
+    monkeypatch.setattr(mod.time, "sleep", lambda _seconds: None)
+    monotonic_values = iter((0.0, 0.0, 0.1, 0.2, 1.21))
+    monkeypatch.setattr(mod.time, "monotonic", lambda: next(monotonic_values))
+    perf_values = iter((0.0, 0.1, 0.2, 0.3))
+    monkeypatch.setattr(mod.time, "perf_counter", lambda: next(perf_values))
+    statuses = iter(
+        [
+            {
+                "status": "running",
+                "progress": 0.25,
+                "progress_stage": "flow_leaf_projection_parallel",
+                "progress_current": 2,
+                "progress_total": 8,
+                "progress_updated_at": "2026-08-01T05:10:42.900Z",
+            },
+            {
+                "status": "running",
+                "progress": 0.375,
+                "progress_stage": "flow_leaf_projection_parallel",
+                "progress_current": 3,
+                "progress_total": 8,
+                "progress_updated_at": "2026-08-01T05:10:43.000Z",
+            },
+            {
+                "status": "running",
+                "cancel_requested_at": "2026-08-01T05:10:43.100Z",
+            },
+        ]
+    )
+
+    class Client:
+        @staticmethod
+        def request(spec, _substitutions):
+            if spec["path"] == "/jobs":
+                return {"job_id": "job-1"}, 0, 0
+            if spec["path"] == "/jobs/{TASK_ID}/cancel":
+                return (
+                    {
+                        "status": "running",
+                        "cancel_requested_at": "2026-08-01T05:10:43.100Z",
+                    },
+                    0,
+                    0,
+                )
+            return next(statuses), 0, 0
+
+    with pytest.raises(
+        mod.SamplingError,
+        match="did not remain cancelled for two observations",
+    ):
+        mod._measure_task(
+            client=Client(),
+            task={
+                "start": {"path": "/jobs"},
+                "status": {"path": "/jobs/{TASK_ID}"},
+                "cancel": {"path": "/jobs/{TASK_ID}/cancel"},
+                "id_pointer": "/job_id",
+                "progress_pointer": "/progress",
+                "status_pointer": "/status",
+                "cancelled_value": "cancelled",
+            },
+            run_id="run-1",
+            timeout_seconds=1.0,
+        )
+
+
+def test_measure_task_retries_fast_terminal_without_counting_it_as_progress_or_cancel(
+    monkeypatch,
+):
+    mod = _module()
+    monkeypatch.setattr(mod.time, "sleep", lambda _seconds: None)
+    statuses = iter(
+        [
+            {"status": "succeeded"},
+            {
+                "status": "running",
+                "progress": 0.0,
+                "progress_stage": "flow_leaf_projection",
+                "progress_current": 0,
+                "progress_total": 4,
+                "progress_updated_at": "2026-08-01T01:00:00.000Z",
+            },
+            {
+                "status": "running",
+                "progress": 0.25,
+                "progress_stage": "flow_leaf_projection",
+                "progress_current": 1,
+                "progress_total": 4,
+                "progress_updated_at": "2026-08-01T01:00:00.100Z",
+            },
+            {
+                "status": "running",
+                "progress": 0.5,
+                "progress_stage": "flow_leaf_projection_parallel",
+                "progress_current": 2,
+                "progress_total": 4,
+                "progress_updated_at": "2026-08-01T01:00:00.200Z",
+            },
+            {"status": "cancelled"},
+        ]
+    )
+    starts = []
+    cancelled_task_ids = []
+
+    class Client:
+        @staticmethod
+        def request(spec, substitutions):
+            if spec["path"] == "/jobs":
+                starts.append(substitutions["RUN_ID"])
+                return {"job_id": f"job-{len(starts)}"}, 0, 0
+            if spec["path"] == "/jobs/{TASK_ID}/cancel":
+                cancelled_task_ids.append(substitutions["TASK_ID"])
+                return {"status": "cancelled"}, 0, 0
+            return next(statuses), 0, 0
+
+    intervals, cancel_ms = mod._measure_task(
+        client=Client(),
+        task={
+            "start": {"path": "/jobs"},
+            "status": {"path": "/jobs/{TASK_ID}"},
+            "cancel": {"path": "/jobs/{TASK_ID}/cancel"},
+            "id_pointer": "/job_id",
+            "progress_pointer": "/progress",
+            "status_pointer": "/status",
+            "cancelled_value": "cancelled",
+        },
+        run_id="run-1",
+        timeout_seconds=1.0,
+    )
+
+    assert len(intervals) == 2
+    assert cancel_ms >= 0
+    assert starts == ["run-1-proof-1", "run-1-proof-2"]
+    assert cancelled_task_ids == ["job-2"]
+
+
+def test_measure_task_limits_fast_terminal_to_one_independent_proof_retry(monkeypatch):
+    mod = _module()
+    monkeypatch.setattr(mod.time, "sleep", lambda _seconds: None)
+    starts = []
+
+    class Client:
+        @staticmethod
+        def request(spec, substitutions):
+            if spec["path"] == "/jobs":
+                starts.append(substitutions["RUN_ID"])
+                return {"job_id": f"job-{len(starts)}"}, 0, 0
+            return {"status": "succeeded"}, 0, 0
+
+    with pytest.raises(mod.SamplingError, match="independent progress/cancel proof"):
+        mod._measure_task(
+            client=Client(),
+            task={
+                "start": {"path": "/jobs"},
+                "status": {"path": "/jobs/{TASK_ID}"},
+                "cancel": {"path": "/jobs/{TASK_ID}/cancel"},
+                "id_pointer": "/job_id",
+                "progress_pointer": "/progress",
+                "status_pointer": "/status",
+                "cancelled_value": "cancelled",
+            },
+            run_id="run-1",
+            timeout_seconds=0.02,
+        )
+
+    assert starts == ["run-1-proof-1", "run-1-proof-2"]
+
+
 def test_measure_task_rejects_heartbeat_only_progress_and_over_budget_real_gap(
     monkeypatch,
 ):
@@ -243,6 +548,327 @@ def test_measure_task_rejects_heartbeat_only_progress_and_over_budget_real_gap(
         mod._assert_metric_budgets(metrics)
 
 
+def test_measure_task_preserves_primary_failure_and_records_cleanup_failure():
+    mod = _module()
+    secret = "cleanup-secret-never-persist"
+
+    class Client:
+        calls = 0
+
+        @classmethod
+        def request(cls, spec, _substitutions):
+            cls.calls += 1
+            if spec["path"] == "/jobs":
+                return {"job_id": "job-1"}, 0, 0
+            if spec["path"] == "/jobs/{TASK_ID}/cancel":
+                raise mod.SamplingError(f"cleanup failed with Bearer {secret}")
+            raise mod.SamplingError("primary status request failed")
+
+    with pytest.raises(mod.SamplingError, match="primary status request failed") as captured:
+        mod._measure_task(
+            client=Client(),
+            task={
+                "start": {"path": "/jobs"},
+                "status": {"path": "/jobs/{TASK_ID}"},
+                "cancel": {"path": "/jobs/{TASK_ID}/cancel"},
+                "id_pointer": "/job_id",
+                "progress_pointer": "/progress",
+                "status_pointer": "/status",
+                "cancelled_value": "cancelled",
+            },
+            run_id="run-1",
+            timeout_seconds=1.0,
+        )
+
+    [cleanup] = captured.value.cleanup_failures
+    assert cleanup["id"] == "task_cleanup"
+    assert cleanup["error_type"] == "SamplingError"
+    assert secret not in json.dumps(cleanup)
+    assert Client.calls == 3
+
+
+def test_unrelated_mutation_preserves_primary_and_records_restore_failure():
+    mod = _module()
+    secret = "restore-secret-never-persist"
+
+    class Client:
+        @staticmethod
+        def request(spec, _substitutions):
+            if spec["path"] == "/restore":
+                raise mod.SamplingError(f"restore failed with Bearer {secret}")
+            raise mod.SamplingError("primary mutation failed")
+
+    executor = ThreadPoolExecutor(max_workers=1)
+    try:
+        with pytest.raises(mod.SamplingError, match="primary mutation failed") as captured:
+            mod._run_unrelated_mutation(
+                primary=Client(),
+                spec={"path": "/mutation"},
+                restore_spec={"path": "/restore"},
+                executor=executor,
+                app=SimpleNamespace(processEvents=lambda: None),
+                run_id="run-1",
+                capture_publication=lambda: {"revision": 1},
+                wait_for_publication=lambda **_kwargs: 0.0,
+            )
+    finally:
+        mod._shutdown_executor(executor, timeout_seconds=1.0)
+
+    [cleanup] = captured.value.cleanup_failures
+    assert cleanup["id"] == "unrelated_mutation_restore"
+    assert secret not in json.dumps(cleanup)
+
+
+def test_profile_mutation_uses_mainwindow_dispatch_and_persisted_job_duration():
+    mod = _module()
+    call_order = []
+    publication = {
+        "event_sequence": 6,
+        "content_hash": "before",
+        "published_row_count": 0,
+    }
+    queued_job = {
+        "job_id": "job-1",
+        "job_type": "recalculate_project_rollups",
+        "project_ids": ["project-1"],
+    }
+
+    class Primary:
+        job_inventories = iter(([], [queued_job]))
+        jobs_calls = 0
+        calls = []
+        after_jobs_started = 0.0
+        after_jobs_finished = 0.0
+        slow_after_jobs = True
+        created_at = "2026-08-01T01:00:00.000Z"
+        finished_at = "2026-08-01T01:00:00.025Z"
+        restore_error = ""
+
+        @classmethod
+        def jobs(cls):
+            is_after_inventory = cls.jobs_calls % 2 == 1
+            cls.jobs_calls += 1
+            if is_after_inventory:
+                call_order.append("after_jobs_inventory_start")
+                cls.after_jobs_started = mod.time.perf_counter()
+                if cls.slow_after_jobs:
+                    threading.Event().wait(0.2)
+                    cls.slow_after_jobs = False
+                cls.after_jobs_finished = mod.time.perf_counter()
+                call_order.append("after_jobs_inventory_end")
+            else:
+                call_order.append("before_jobs_inventory")
+            return next(cls.job_inventories)
+
+        @classmethod
+        def request(cls, spec, _substitutions):
+            cls.calls.append(spec["path"])
+            if spec["path"] == "/mutations":
+                raise AssertionError("measured mutation bypassed MainWindow")
+            if spec["path"] == "/jobs/job-1":
+                call_order.append("job_get")
+                threading.Event().wait(0.04)
+                return (
+                    {
+                        **queued_job,
+                        "status": "succeeded",
+                        "output_revision": 3,
+                        "created_at": cls.created_at,
+                        "finished_at": cls.finished_at,
+                    },
+                    40.0,
+                    {},
+                )
+            assert spec["path"] == "/restore"
+            call_order.append("restore_get")
+            if cls.restore_error:
+                raise mod.SamplingError(cls.restore_error)
+            return ({"event_sequence": 8}, 1.0, {})
+
+    class Secondary:
+        @staticmethod
+        def wait_for_event(*, ready, expected, **_kwargs):
+            ready.set()
+            return ({**expected, "event_sequence": 7}, 12.5)
+
+    dispatch = {}
+
+    class Window:
+        _v2_cloud_active_mutation = None
+        _v2_cloud_mutation_worker = None
+        _v2_cloud_mutation_queue = []
+        _v2_cloud_last_mutation_error = ""
+
+        def _v2_on_authoritative_mutation_completed(self, generation, result):
+            call_order.append("confirm")
+            dispatch["shipping_completion"] = (generation, result)
+            publication.update(
+                event_sequence=result.event_sequence,
+                content_hash="after",
+                published_row_count=1,
+            )
+            self._v2_cloud_active_mutation = None
+            self._v2_cloud_mutation_worker = None
+
+        def _v2_dispatch_authoritative_mutation(self, command):
+            call_order.append("dispatch")
+            dispatch["command"] = command
+            dispatch["started"] = mod.time.perf_counter()
+            self._v2_cloud_active_mutation = {"command": command}
+            self._v2_cloud_mutation_worker = object()
+            result = SimpleNamespace(
+                revision="2",
+                content_hash="result-hash",
+                event_sequence=7,
+                payload={"entity_id": "entity-1"},
+            )
+            # Complete before dispatch returns to prove the capture covers a
+            # quick QThread terminal signal.
+            self._v2_on_authoritative_mutation_completed(1, result)
+            threading.Event().wait(0.01)
+            return True
+
+    class Desktop:
+        window = Window()
+        waits = []
+
+        @staticmethod
+        def capture_authoritative_publication(view_key):
+            assert view_key == "off_process_cost"
+            if publication["event_sequence"] == 7:
+                call_order.append("publication_capture")
+            return dict(publication)
+
+        @classmethod
+        def wait_for_listener_publication(cls, view_key, **kwargs):
+            call_order.append("publication_wait")
+            cls.waits.append((view_key, dict(kwargs)))
+            return (mod.time.perf_counter() - kwargs.get("started", mod.time.perf_counter())) * 1000
+
+    class App:
+        @staticmethod
+        def processEvents():
+            return None
+
+    class GapSampler:
+        @staticmethod
+        def record_duration(*, sample_class, stage, duration_ms):
+            assert duration_ms >= 0
+            call_order.append(f"gap_sample:{sample_class}:{stage}")
+
+    executor = ThreadPoolExecutor(max_workers=2)
+    executor._costflow_owned_futures = set()
+    mutation_kwargs = {
+        "profile": "normal",
+        "primary": Primary(),
+        "secondary": Secondary(),
+        "desktop": Desktop(),
+        "view_key": "off_process_cost",
+        "spec": {
+            "service": "business",
+            "method": "POST",
+            "path": "/mutations",
+            "json": {
+                "operation": "update",
+                "entity_type": "flow_detail",
+                "entity_id": "entity-1",
+                "field_key": "amount",
+                "expected_revision": 1,
+                "payload": {"new_value": 2},
+                "idempotency_key": "mutation-{RUN_ID}",
+                "client_mutation_id": "mutation-{RUN_ID}",
+            },
+        },
+        "restore_spec": {"path": "/restore"},
+        "scope_key": "project-1",
+        "manifest_event_sequence": 6,
+        "executor": executor,
+        "app": App(),
+        "run_id": "run-1",
+        "timeout_seconds": 1.0,
+        "allowed_job_types": {"recalculate_project_rollups"},
+        "full_job_types": {"rebuild_all_projections"},
+        "expected_project_id": "project-1",
+        "gap_sampler": GapSampler(),
+    }
+    try:
+        result = mod._run_profile_mutation(**mutation_kwargs)
+        success_calls = list(Primary.calls)
+        success_order = list(call_order)
+        success_after_jobs_inventory_ms = (
+            Primary.after_jobs_finished - Primary.after_jobs_started
+        ) * 1000.0
+
+        for created_at, finished_at, expected_error in (
+            ("", "2026-08-01T01:00:00.025Z", "timestamps are invalid"),
+            (
+                "2026-08-01T01:00:00.050Z",
+                "2026-08-01T01:00:00.025Z",
+                "timestamps are missing or reversed",
+            ),
+        ):
+            publication.update(
+                event_sequence=6,
+                content_hash="before",
+                published_row_count=0,
+            )
+            Primary.job_inventories = iter(([], [queued_job]))
+            Primary.created_at = created_at
+            Primary.finished_at = finished_at
+            Primary.restore_error = "restore also failed"
+            with pytest.raises(mod.SamplingError, match=expected_error) as captured:
+                mod._run_profile_mutation(**mutation_kwargs)
+            [cleanup] = captured.value.cleanup_failures
+            assert cleanup["id"] == "profile_mutation_restore"
+            assert "restore also failed" not in str(captured.value)
+    finally:
+        mod._shutdown_executor(executor, timeout_seconds=1.0)
+
+    command = dispatch["command"]
+    assert command.operation == "update"
+    assert command.entity_type == "flow_detail"
+    assert command.entity_id == "entity-1"
+    assert command.field_key == "amount"
+    assert command.expected_revision == "1"
+    assert command.payload == {"new_value": 2}
+    assert command.idempotency_key == "mutation-run-1"
+    assert command.client_mutation_id == "mutation-run-1"
+    assert dispatch["shipping_completion"][1].event_sequence == 7
+    assert result["confirm_ms"] <= result["pending_ms"]
+    assert success_order.index("dispatch") < success_order.index("confirm")
+    assert success_order.index("confirm") < success_order.index("publication_wait")
+    assert success_order.index("publication_wait") < success_order.index("publication_capture")
+    assert success_order.index("before_jobs_inventory") < success_order.index("dispatch")
+    assert success_order.index("confirm") < success_order.index(
+        "gap_sample:direct_user_operation:normal_mutation_dispatch"
+    )
+    assert success_order.index(
+        "gap_sample:direct_user_operation:normal_mutation_dispatch"
+    ) < success_order.index("publication_wait")
+    assert success_order.index("publication_capture") < success_order.index(
+        "after_jobs_inventory_start"
+    )
+    assert success_order.index("publication_capture") < success_order.index(
+        "after_jobs_inventory_start"
+    )
+    assert success_order.index("after_jobs_inventory_end") < success_order.index("job_get")
+    assert success_after_jobs_inventory_ms >= 190.0
+    assert result["repaint_ms"] < success_after_jobs_inventory_ms
+    assert Desktop.waits[0][0] == "off_process_cost"
+    assert Desktop.waits[0][1]["started"] <= dispatch["started"]
+    assert result["stream_elapsed_ms"] == 12.5
+    assert result["second_client_sse_ms"] == 12.5
+    assert result["publication_after"] == {
+        "event_sequence": 7,
+        "content_hash": "after",
+        "published_row_count": 1,
+    }
+    assert success_calls == ["/jobs/job-1", "/restore"]
+    assert result["incremental_projection_ms"] == 25.0
+    assert result["job_poll_samples_ms"][0] >= 35.0
+    assert result["incremental_projection_ms"] < result["job_poll_samples_ms"][0]
+
+
 def test_main_persists_sanitized_failure_with_stage_trace(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -270,6 +896,213 @@ def test_main_persists_sanitized_failure_with_stage_trace(
     assert trace["exists"] is True
     assert trace["bytes"] == stages.stat().st_size
     assert secret not in json.dumps(payload)
+
+
+def _valid_event_loop_contract(mod):
+    return mod.build_event_loop_contract(
+        {
+            "cold_async_publication": [
+                ("normal_view_publication", 10.0),
+                ("weak_view_publication", 20.0),
+            ],
+            "direct_user_operation": [("filter", 25.0)],
+            "startup": [("desktop_construct", 30.0)],
+            "login": [("authenticate_and_register", 40.0)],
+            "main_interactive": [("desktop_configure", 50.0)],
+        }
+    )
+
+
+def test_interactive_gap_sampler_rebases_after_desktop_reconstruction():
+    mod = _module()
+    clock_values = iter((1.0, 1.010, 3.157, 3.177))
+
+    class Timer:
+        def __init__(self):
+            self.active = False
+
+        def start(self):
+            self.active = True
+
+        def stop(self):
+            self.active = False
+
+    class Probe:
+        def __init__(self):
+            self.records = []
+            self.reset_count = 0
+
+        def record(self, observed):
+            self.records.append(observed)
+
+        def reset(self):
+            self.records = []
+            self.reset_count += 1
+
+    timer = Timer()
+    probe = Probe()
+    sampler = mod._InteractiveGapSampler(
+        timer=timer,
+        probe=probe,
+        clock=lambda: next(clock_values),
+    )
+
+    sampler.resume(
+        sample_class="cold_async_publication",
+        stage="normal_view_publication",
+    )
+    sampler.record()
+    sampler.pause()
+    sampler.resume(
+        sample_class="cold_async_publication",
+        stage="weak_view_publication",
+    )
+    sampler.record()
+    sampler.record_duration(
+        sample_class="direct_user_operation",
+        stage="filter",
+        duration_ms=25.0,
+    )
+    sampler.record_duration(
+        sample_class="startup",
+        stage="desktop_construct",
+        duration_ms=30.0,
+    )
+    sampler.record_duration(
+        sample_class="login",
+        stage="authenticate_and_register",
+        duration_ms=40.0,
+    )
+    sampler.record_duration(
+        sample_class="main_interactive",
+        stage="desktop_configure",
+        duration_ms=50.0,
+    )
+
+    evidence = sampler.evidence()
+    assert set(evidence["classes"]) == set(mod.EVENT_LOOP_SAMPLE_CLASSES)
+    cold = evidence["classes"]["cold_async_publication"]
+    assert cold["samples_ms"] == pytest.approx([10.0, 20.0])
+    assert cold["p95_ms"] == pytest.approx(20.0)
+    assert cold["p99_ms"] == pytest.approx(20.0)
+    assert cold["max_ms"] == pytest.approx(20.0)
+    assert cold["max_sample_stage"] == "weak_view_publication"
+    assert cold["max_sample_class"] == "cold_async_publication"
+    assert max(cold["samples_ms"]) < 150.0
+    assert evidence["within_budget"] is True
+    assert probe.reset_count == 2
+
+
+def test_no_recompute_observer_samples_only_the_real_ui_call(monkeypatch):
+    mod = _module()
+    events = []
+
+    class Client:
+        @staticmethod
+        def jobs():
+            events.append("jobs_inventory")
+            return []
+
+    class GapSampler:
+        @staticmethod
+        def record_duration(*, sample_class, stage, duration_ms):
+            events.append(("sample", sample_class, stage, duration_ms >= 0))
+
+    monkeypatch.setattr(
+        mod,
+        "_measure_nonblocking",
+        lambda _executor, _app, call: (call(), 0.0, 0.0),
+    )
+
+    result, observation = mod._observe_no_recompute(
+        event_name="filter",
+        client=Client(),
+        full_types={"rebuild_all_projections"},
+        call=lambda: events.append("real_ui_call") or 7,
+        executor=None,
+        app=None,
+        gap_sampler=GapSampler(),
+        gap_sample_class="direct_user_operation",
+        gap_stage="filter",
+    )
+
+    assert result == 7
+    assert observation["full_recompute_jobs_created"] == 0
+    assert observation["full_recompute_jobs_transitioned"] == 0
+    assert events == [
+        "jobs_inventory",
+        "real_ui_call",
+        ("sample", "direct_user_operation", "filter", True),
+        "jobs_inventory",
+    ]
+
+
+def test_main_persists_event_loop_gap_summary_on_red(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mod = _module()
+    output = tmp_path / "client-red.json"
+    stages = tmp_path / "client-red.stages.jsonl"
+    args = Namespace(output=output, stage_evidence=stages)
+    gap = _valid_event_loop_contract(mod)
+    direct = gap["classes"]["direct_user_operation"]
+    direct["samples_ms"] = [150.001]
+    direct["p95_ms"] = 150.001
+    direct["p99_ms"] = 150.001
+    direct["max_ms"] = 150.001
+    direct["within_budget"] = False
+    gap["within_budget"] = False
+
+    def fail_with_gap(call_args):
+        call_args.ui_event_loop_gap_descriptor = gap
+        raise mod.SamplingError("Qt event-loop gap exceeded the staging hard gate")
+
+    monkeypatch.setattr(
+        mod,
+        "_parser",
+        lambda: type("Parser", (), {"parse_args": lambda self, _argv=None: args})(),
+    )
+    monkeypatch.setattr(mod, "_live_measure", fail_with_gap)
+
+    assert mod.main([]) == 2
+    failure = json.loads(output.read_text(encoding="utf-8"))["execution_failure"]
+    assert failure["ui_event_loop_gap"] == gap
+
+
+def test_main_persists_cleanup_failure_separately_from_primary(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mod = _module()
+    output = tmp_path / "client-red.json"
+    stages = tmp_path / "client-red.stages.jsonl"
+    args = Namespace(output=output, stage_evidence=stages)
+    monkeypatch.setattr(
+        mod,
+        "_parser",
+        lambda: type("Parser", (), {"parse_args": lambda self, _argv=None: args})(),
+    )
+    primary = mod.SamplingError("primary request failed")
+    primary.cleanup_failures = [
+        {
+            "id": "task_cleanup",
+            "stable_error_code": "cleanup_failed",
+            "error_type": "SamplingError",
+            "sanitized_error_message": "cleanup failed",
+            "message_redacted": False,
+        }
+    ]
+    monkeypatch.setattr(
+        mod,
+        "_live_measure",
+        lambda _args: (_ for _ in ()).throw(primary),
+    )
+
+    assert mod.main([]) == 2
+    failure = json.loads(output.read_text(encoding="utf-8"))["execution_failure"]
+    assert failure["exception"]["sanitized_error_message"] == "primary request failed"
+    assert failure["cleanup_failures"] == primary.cleanup_failures
 
 
 def _network_evidence(
@@ -368,20 +1201,29 @@ def test_login_measurement_runs_authentication_then_active_heartbeat():
 
     class Response:
         status_code = 200
+        headers = {}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
 
         @staticmethod
-        def json():
-            return {
-                "access_token": "fresh-token",
-                "user_id": "account-a",
-                "org_id": "org-a",
-                "project_ids": ["project-a"],
-            }
+        def iter_bytes():
+            yield json.dumps(
+                {
+                    "access_token": "fresh-token",
+                    "user_id": "account-a",
+                    "org_id": "org-a",
+                    "project_ids": ["project-a"],
+                }
+            ).encode("utf-8")
 
     class Client:
         @staticmethod
-        def post(url, *, json, headers):
-            calls.append((url, dict(json), dict(headers)))
+        def stream(method, url, *, json, headers, params, timeout):
+            calls.append((method, url, dict(json), dict(headers), dict(params), timeout))
             return Response()
 
         @staticmethod
@@ -411,9 +1253,9 @@ def test_login_measurement_runs_authentication_then_active_heartbeat():
     assert heartbeat == {"active": True}
     assert elapsed >= 0
     assert session.token == "fresh-token"
-    assert calls[0][0].endswith("/auth/login")
-    assert calls[0][2]["Accept"] == "application/json"
-    assert calls[0][2]["X-CostFlow-Client-Version"] == "2.2.2"
+    assert calls[0][1].endswith("/auth/login")
+    assert calls[0][3]["Accept"] == "application/json"
+    assert calls[0][3]["X-CostFlow-Client-Version"] == "2.2.2"
 
 
 def test_live_http_uses_explicit_ca_without_inheriting_proxy_env(
@@ -580,7 +1422,7 @@ def test_desktop_filter_uses_first_non_empty_value_in_current_row_order():
         desktop.apply_filter("payee")
 
 
-def test_desktop_listener_publication_follows_generation_two_without_second_reload():
+def test_desktop_empty_capture_does_not_relax_listener_publication_rows():
     mod = _module()
     scope = SimpleNamespace(
         account_id="account-a",
@@ -601,6 +1443,12 @@ def test_desktop_listener_publication_follows_generation_two_without_second_relo
         revision="flow:11",
         content_hash="b" * 64,
     )
+    restored = SimpleNamespace(
+        scope=scope,
+        event_sequence=12,
+        revision="flow:12",
+        content_hash="c" * 64,
+    )
 
     class Worker:
         def __init__(self, generation, running):
@@ -613,6 +1461,9 @@ def test_desktop_listener_publication_follows_generation_two_without_second_relo
 
     generation_one = Worker(1, False)
     generation_two = Worker(2, True)
+    listener = Worker(1, True)
+    listener.admission_event = threading.Event()
+    listener.admission_event.set()
 
     class AuthorityState:
         current_generation = 1
@@ -621,9 +1472,11 @@ def test_desktop_listener_publication_follows_generation_two_without_second_relo
             return generation == self.current_generation
 
     class GridModel:
+        current_rows = []
+
         @staticmethod
         def rows():
-            return [SimpleNamespace(cells={"row_id": "row-1"})]
+            return GridModel.current_rows
 
     class Grid:
         @staticmethod
@@ -633,13 +1486,16 @@ def test_desktop_listener_publication_follows_generation_two_without_second_relo
     class Window:
         _v2_cloud_snapshot = initial
         _v2_cloud_snapshot_worker = generation_one
+        _v2_cloud_change_worker = listener
+        _v2_cloud_change_scope = scope
+        _v2_cloud_change_generation = 1
         _v2_cloud_authority_state = AuthorityState()
         _v2_cloud_publication_error = ""
         _v2_dyn_grid = Grid()
 
         @staticmethod
         def _v2_request_authoritative_view(_mode=None):
-            raise AssertionError("listener-driven repaint must not request a second reload")
+            return True
 
     class App:
         calls = 0
@@ -652,12 +1508,17 @@ def test_desktop_listener_publication_follows_generation_two_without_second_relo
             elif self.calls == 4:
                 generation_two.running = False
                 Window._v2_cloud_snapshot = published
+                GridModel.current_rows = [SimpleNamespace(cells={"row_id": "row-1"})]
+            elif self.calls == 5:
+                Window._v2_cloud_snapshot = restored
+                GridModel.current_rows = []
 
     desktop = mod._DesktopHarness.__new__(mod._DesktopHarness)
     desktop.window = Window()
     desktop.app = App()
     desktop.timeout_seconds = 0.2
 
+    feedback_ms, empty_elapsed_ms = desktop.load_view("flow")
     previous = desktop.capture_authoritative_publication("flow")
     elapsed_ms = desktop.wait_for_listener_publication(
         "flow",
@@ -665,10 +1526,179 @@ def test_desktop_listener_publication_follows_generation_two_without_second_relo
         minimum_event_sequence=11,
         require_content_change=True,
     )
+    after_main = desktop.capture_authoritative_publication("flow")
+    with pytest.raises(
+        mod.SamplingError,
+        match="authoritative publication has no rows",
+    ):
+        desktop.wait_for_listener_publication(
+            "flow",
+            previous=after_main,
+            minimum_event_sequence=12,
+            require_content_change=True,
+        )
+    restore_ms = desktop.wait_for_listener_publication(
+        "flow",
+        previous=after_main,
+        minimum_event_sequence=12,
+        require_content_change=True,
+        allow_empty=True,
+    )
+
+    assert previous["event_sequence"] == 10
+    assert previous["content_hash"] == "a" * 64
+    assert previous["published_row_count"] == 0
+    assert feedback_ms >= 0
+    assert empty_elapsed_ms >= 0
+    assert elapsed_ms >= 0
+    assert after_main["published_row_count"] == 1
+    assert restore_ms >= 0
+    assert desktop.app.calls >= 6
+    assert desktop.window._v2_cloud_snapshot is restored
+
+
+def test_desktop_load_view_waits_for_current_listener_http_admission():
+    mod = _module()
+    scope = SimpleNamespace(
+        account_id="account-a",
+        org_id="local",
+        project_id="S0014",
+        view_key="flow",
+        project_ids=(),
+    )
+    snapshot = SimpleNamespace(
+        scope=scope,
+        event_sequence=10,
+        revision="flow:10",
+        content_hash="a" * 64,
+    )
+
+    class Worker:
+        def __init__(self, generation, *, admitted, running=True):
+            self._generation = generation
+            self._scope = scope
+            self.admission_event = threading.Event()
+            if admitted:
+                self.admission_event.set()
+            self.running = running
+
+        def isRunning(self):
+            return self.running
+
+    stale = Worker(1, admitted=True)
+    current = Worker(2, admitted=False)
+
+    class GridModel:
+        @staticmethod
+        def rows():
+            return []
+
+    class Grid:
+        @staticmethod
+        def grid_model():
+            return GridModel()
+
+    class Window:
+        _v2_cloud_snapshot = snapshot
+        _v2_cloud_snapshot_worker = Worker(1, admitted=False, running=False)
+        _v2_cloud_change_worker = stale
+        _v2_cloud_change_scope = scope
+        _v2_cloud_change_generation = 2
+        _v2_dyn_grid = Grid()
+
+        @staticmethod
+        def _v2_request_authoritative_view(_mode=None):
+            return True
+
+    class App:
+        calls = 0
+        events = []
+
+        def processEvents(self):
+            self.calls += 1
+            self.events.append("publication_wait_event")
+            if self.calls == 2:
+                Window._v2_cloud_change_worker = current
+            elif self.calls == 4:
+                current.admission_event.set()
+
+    class GapSampler:
+        events = App.events
+
+        @classmethod
+        def record_duration(cls, *, sample_class, stage, duration_ms):
+            assert duration_ms >= 0
+            cls.events.append(f"sample:{sample_class}:{stage}")
+
+        @classmethod
+        def resume(cls, *, sample_class, stage):
+            cls.events.append(f"resume:{sample_class}:{stage}")
+
+        @classmethod
+        def pause(cls):
+            cls.events.append("pause")
+
+    desktop = mod._DesktopHarness.__new__(mod._DesktopHarness)
+    desktop.window = Window()
+    desktop.app = App()
+    desktop.timeout_seconds = 0.2
+
+    _feedback_ms, elapsed_ms = desktop.load_view(
+        "flow",
+        gap_sampler=GapSampler(),
+        direct_stage="flow_request_feedback",
+        publication_stage="flow_publication",
+    )
 
     assert elapsed_ms >= 0
-    assert desktop.app.calls == 4
-    assert desktop.window._v2_cloud_snapshot is published
+    assert desktop.app.calls >= 4
+    assert Window._v2_cloud_change_worker is current
+    assert current.admission_event.is_set()
+    assert App.events[0:2] == [
+        "sample:direct_user_operation:flow_request_feedback",
+        "resume:cold_async_publication:flow_publication",
+    ]
+    assert "publication_wait_event" in App.events[2:-1]
+    assert App.events[-1] == "pause"
+
+
+def test_desktop_listener_admission_failure_is_bounded():
+    mod = _module()
+    scope = SimpleNamespace(
+        account_id="account-a",
+        org_id="local",
+        project_id="S0014",
+        view_key="flow",
+        project_ids=(),
+    )
+    snapshot = SimpleNamespace(
+        scope=scope,
+        event_sequence=10,
+        revision="flow:10",
+        content_hash="a" * 64,
+    )
+    listener = SimpleNamespace(
+        _generation=1,
+        _scope=scope,
+        admission_event=threading.Event(),
+        isRunning=lambda: False,
+    )
+    window = SimpleNamespace(
+        _v2_cloud_snapshot=snapshot,
+        _v2_cloud_snapshot_worker=SimpleNamespace(isRunning=lambda: False),
+        _v2_cloud_change_worker=listener,
+        _v2_cloud_change_scope=scope,
+        _v2_cloud_change_generation=1,
+        _v2_dyn_grid=SimpleNamespace(grid_model=lambda: SimpleNamespace(rows=lambda: [])),
+        _v2_request_authoritative_view=lambda _mode=None: True,
+    )
+    desktop = mod._DesktopHarness.__new__(mod._DesktopHarness)
+    desktop.window = window
+    desktop.app = SimpleNamespace(processEvents=lambda: None)
+    desktop.timeout_seconds = 0.05
+
+    with pytest.raises(mod.SamplingError, match="listener stopped before HTTP admission"):
+        desktop.load_view("flow")
 
 
 def test_desktop_cache_cleanup_waits_for_runtime_qt_executor_and_clients():
@@ -818,7 +1848,7 @@ def test_live_teardown_preserves_markers_and_cleans_caches_last(monkeypatch):
     monkeypatch.setattr(
         mod,
         "_shutdown_executor",
-        lambda _executor: (
+        lambda _executor, **_kwargs: (
             lifecycle.append("executor.shutdown"),
             released.__setitem__("executor", True),
         ),
@@ -837,12 +1867,12 @@ def test_live_teardown_preserves_markers_and_cleans_caches_last(monkeypatch):
 
     assert markers == [
         "close_start",
+        "executor_shutdown_start",
+        "executor_shutdown_end",
         "desktop_close_start",
         "desktop_close_end",
         "qt_shutdown_start",
         "qt_shutdown_end",
-        "executor_shutdown_start",
-        "executor_shutdown_end",
         "clients_close_start",
         "clients_close_end",
         "desktop_close_retry_start",
@@ -855,16 +1885,141 @@ def test_live_teardown_preserves_markers_and_cleans_caches_last(monkeypatch):
     assert lifecycle[-2:] == ["previous.cleanup", "current.cleanup"]
 
 
+def test_live_teardown_records_cleanup_failure_without_replacing_primary(monkeypatch):
+    mod = _module()
+    primary = mod.SamplingError("primary live measurement failed")
+    secret = "teardown-secret-never-persist"
+    monkeypatch.setattr(
+        mod,
+        "_shutdown_executor",
+        lambda _executor, **_kwargs: (_ for _ in ()).throw(
+            mod.SamplingError(f"executor cleanup failed with Bearer {secret}")
+        ),
+    )
+
+    mod._teardown_live_measure(
+        stages=SimpleNamespace(mark=lambda _stage: None),
+        timer=SimpleNamespace(stop=lambda: None),
+        desktop=None,
+        desktops=[],
+        app=SimpleNamespace(
+            processEvents=lambda: None,
+            closeAllWindows=lambda: None,
+            quit=lambda: None,
+        ),
+        executor=object(),
+        clients={},
+        primary_error=primary,
+    )
+
+    [cleanup] = primary.cleanup_failures
+    assert cleanup["id"] == "live_measure_cleanup"
+    assert cleanup["error_type"] == "SamplingError"
+    assert secret not in json.dumps(cleanup)
+
+
 def test_summarize_samples_uses_nearest_rank_p95_and_preserves_raw_values():
     mod = _module()
-    summary = mod._summarize([float(value) for value in range(1, 21)])
+    summary = mod._summarize([float(value) for value in range(1, 101)])
 
     assert summary == {
-        "samples_ms": [float(value) for value in range(1, 21)],
-        "median_ms": 10.5,
-        "p95_ms": 19.0,
-        "max_ms": 20.0,
+        "samples_ms": [float(value) for value in range(1, 101)],
+        "median_ms": 50.5,
+        "p95_ms": 95.0,
+        "p99_ms": 99.0,
+        "max_ms": 100.0,
     }
+
+
+def test_phase7s_event_loop_contract_enforces_classes_statistics_and_boundaries():
+    mod = _module()
+    cold_boundary = [("cold_publication", 50.0)] * 98 + [
+        ("cold_publication", 150.0),
+        ("cold_publication", 500.0),
+    ]
+    class_samples = {
+        "cold_async_publication": cold_boundary,
+        "direct_user_operation": [("filter", 150.0)],
+        "startup": [("desktop_construct", 1.0)],
+        "login": [("authenticate_and_register", 1.0)],
+        "main_interactive": [("desktop_configure", 1.0)],
+    }
+    boundary = mod.build_event_loop_contract(class_samples)
+
+    assert mod.validate_event_loop_contract(boundary) == []
+    assert set(boundary["classes"]) == set(mod.EVENT_LOOP_SAMPLE_CLASSES)
+    cold = boundary["classes"]["cold_async_publication"]
+    assert (cold["p95_ms"], cold["p99_ms"], cold["max_ms"]) == (
+        50.0,
+        150.0,
+        500.0,
+    )
+    assert cold["max_sample_stage"] == "cold_publication"
+    assert cold["max_sample_class"] == "cold_async_publication"
+
+    for replacement, expected in (
+        (
+            [("cold_publication", 50.0)] * 94
+            + [("cold_publication", 50.001)] * 4
+            + [("cold_publication", 150.0), ("cold_publication", 500.0)],
+            "p95_ms",
+        ),
+        (
+            [("cold_publication", 50.0)] * 98
+            + [("cold_publication", 150.001), ("cold_publication", 500.0)],
+            "p99_ms",
+        ),
+        (
+            [("cold_publication", 50.0)] * 98
+            + [("cold_publication", 150.0), ("cold_publication", 500.001)],
+            "max_ms",
+        ),
+    ):
+        drifted = mod.build_event_loop_contract(
+            {**class_samples, "cold_async_publication": replacement}
+        )
+        assert any(expected in failure for failure in mod.validate_event_loop_contract(drifted))
+
+    direct_drifted = mod.build_event_loop_contract(
+        {
+            **class_samples,
+            "direct_user_operation": [("filter", 150.001)],
+        }
+    )
+    assert any(
+        "direct_user_operation.max_ms" in failure
+        for failure in mod.validate_event_loop_contract(direct_drifted)
+    )
+
+
+def test_phase7s_event_loop_contract_fails_closed_on_shape_or_stage_drift():
+    mod = _module()
+    contract = _valid_event_loop_contract(mod)
+
+    missing = json.loads(json.dumps(contract))
+    missing["classes"].pop("login")
+    assert mod.validate_event_loop_contract(missing)
+
+    extra = json.loads(json.dumps(contract))
+    extra["classes"]["collector"] = extra["classes"]["login"]
+    assert mod.validate_event_loop_contract(extra)
+
+    for field, value in (
+        ("p99_ms", 999.0),
+        ("max_ms", 999.0),
+        ("max_sample_stage", "wrong-stage"),
+        ("max_sample_class", "wrong-class"),
+    ):
+        drifted = json.loads(json.dumps(contract))
+        drifted["classes"]["cold_async_publication"][field] = value
+        assert mod.validate_event_loop_contract(drifted)
+
+    forbidden = json.loads(json.dumps(contract))
+    forbidden["classes"]["direct_user_operation"]["sample_stages"] = ["direct_http"]
+    assert any(
+        "non-interactive stage" in failure
+        for failure in mod.validate_event_loop_contract(forbidden)
+    )
 
 
 def test_metric_budgets_fail_closed_on_server_confirmation_regression():
@@ -873,6 +2028,25 @@ def test_metric_budgets_fail_closed_on_server_confirmation_regression():
     metrics["cell_confirm_ms"] = mod._summarize([900.0])
 
     with pytest.raises(mod.SamplingError, match="cell_confirm_ms"):
+        mod._assert_metric_budgets(metrics)
+
+
+def test_incremental_projection_budget_matches_fixed_plan_contract():
+    mod = _module()
+    metrics = {name: mod._summarize([1.0] * 20) for name in mod.REQUIRED_METRIC_NAMES}
+
+    metrics["incremental_projection_ms"] = mod._summarize([501.0] * 20)
+    with pytest.raises(
+        mod.SamplingError,
+        match="incremental_projection_ms.p95_ms",
+    ):
+        mod._assert_metric_budgets(metrics)
+
+    metrics["incremental_projection_ms"] = mod._summarize([1.0] * 19 + [1_001.0])
+    with pytest.raises(
+        mod.SamplingError,
+        match="incremental_projection_ms.max_ms",
+    ):
         mod._assert_metric_budgets(metrics)
 
 
@@ -937,6 +2111,8 @@ def test_binding_rehashes_business_evidence_and_verifies_git_identity(
         Namespace(
             business_scenario=tmp_path / "scenario.json",
             business_gate=tmp_path / "gate.json",
+            qualification_admission=None,
+            samples=1,
         )
     )
 
@@ -977,6 +2153,193 @@ def test_binding_rejects_dirty_checkout_even_when_head_and_tree_match(
             Namespace(
                 business_scenario=tmp_path / "scenario.json",
                 business_gate=tmp_path / "gate.json",
+                qualification_admission=None,
+                samples=1,
+            )
+        )
+
+
+def test_binding_accepts_exact_repo_off_qualification_admission(
+    tmp_path,
+    monkeypatch,
+):
+    mod = _module()
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    tracked = repo / "scripts" / "runner.py"
+    tracked.parent.mkdir()
+    tracked.write_bytes(b"tracked mutable bytes\n")
+    diff_bytes = b"diff --git a/scripts/runner.py b/scripts/runner.py\n"
+    commit = "1" * 40
+    tree = "2" * 40
+    admission = tmp_path / "admission.json"
+    admission.write_text(
+        json.dumps(
+            {
+                "schema": "costflow.phase7.mutable_admission.v1",
+                "ready": True,
+                "base_commit": commit,
+                "base_tree": tree,
+                "files": [
+                    {
+                        "path": "scripts/runner.py",
+                        "bytes": tracked.stat().st_size,
+                        "sha256": hashlib.sha256(tracked.read_bytes()).hexdigest(),
+                    }
+                ],
+                "diff_bytes": len(diff_bytes),
+                "diff_sha256": hashlib.sha256(diff_bytes).hexdigest(),
+            },
+            sort_keys=True,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(mod, "ROOT", repo)
+    monkeypatch.setattr(
+        mod,
+        "load_business_performance_binding",
+        lambda _scenario, _gate: {
+            "binding": {"commit": commit, "tree": tree},
+            "business_evidence": {},
+            "host_validation": {},
+        },
+    )
+
+    def fake_check_output(command, **kwargs):
+        if command[-1] == "HEAD":
+            return commit + "\n"
+        if command[-1] == "HEAD^{tree}":
+            return tree + "\n"
+        if command[1:3] == ["status", "--porcelain"]:
+            return " M scripts/runner.py\n"
+        if command[1:4] == ["diff", "--binary", "--no-ext-diff"]:
+            assert kwargs.get("text") is not True
+            return diff_bytes
+        raise AssertionError(f"unexpected git command: {command}")
+
+    monkeypatch.setattr(mod.subprocess, "check_output", fake_check_output)
+
+    verified = mod._verify_binding(
+        Namespace(
+            business_scenario=tmp_path / "scenario.json",
+            business_gate=tmp_path / "gate.json",
+            qualification_admission=admission,
+            samples=1,
+        )
+    )
+
+    descriptor = verified["qualification_admission"]
+    assert descriptor["schema"] == "costflow.phase7.mutable_admission.v1"
+    assert descriptor["manifest_sha256"] == hashlib.sha256(admission.read_bytes()).hexdigest()
+    assert descriptor["diff_sha256"] == hashlib.sha256(diff_bytes).hexdigest()
+
+
+def test_binding_rejects_qualification_admission_after_file_drift(
+    tmp_path,
+    monkeypatch,
+):
+    mod = _module()
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    tracked = repo / "scripts" / "runner.py"
+    tracked.parent.mkdir()
+    tracked.write_bytes(b"admitted bytes\n")
+    diff_bytes = b"diff --git a/scripts/runner.py b/scripts/runner.py\n"
+    commit = "1" * 40
+    tree = "2" * 40
+    admission = tmp_path / "admission.json"
+    admission.write_text(
+        json.dumps(
+            {
+                "schema": "costflow.phase7.mutable_admission.v1",
+                "ready": True,
+                "base_commit": commit,
+                "base_tree": tree,
+                "files": [
+                    {
+                        "path": "scripts/runner.py",
+                        "bytes": tracked.stat().st_size,
+                        "sha256": hashlib.sha256(tracked.read_bytes()).hexdigest(),
+                    }
+                ],
+                "diff_bytes": len(diff_bytes),
+                "diff_sha256": hashlib.sha256(diff_bytes).hexdigest(),
+            },
+            sort_keys=True,
+        ),
+        encoding="utf-8",
+    )
+    tracked.write_bytes(b"drifted bytes\n")
+    monkeypatch.setattr(mod, "ROOT", repo)
+    monkeypatch.setattr(
+        mod,
+        "load_business_performance_binding",
+        lambda _scenario, _gate: {
+            "binding": {"commit": commit, "tree": tree},
+            "business_evidence": {},
+            "host_validation": {},
+        },
+    )
+
+    def fake_check_output(command, **_kwargs):
+        if command[-1] == "HEAD":
+            return commit + "\n"
+        if command[-1] == "HEAD^{tree}":
+            return tree + "\n"
+        if command[1:3] == ["status", "--porcelain"]:
+            return " M scripts/runner.py\n"
+        if command[1:4] == ["diff", "--binary", "--no-ext-diff"]:
+            return diff_bytes
+        raise AssertionError(f"unexpected git command: {command}")
+
+    monkeypatch.setattr(mod.subprocess, "check_output", fake_check_output)
+
+    with pytest.raises(mod.SamplingError, match="file mismatch"):
+        mod._verify_binding(
+            Namespace(
+                business_scenario=tmp_path / "scenario.json",
+                business_gate=tmp_path / "gate.json",
+                qualification_admission=admission,
+                samples=1,
+            )
+        )
+
+
+def test_binding_rejects_qualification_admission_for_multiple_samples(
+    tmp_path,
+    monkeypatch,
+):
+    mod = _module()
+    commit = "1" * 40
+    tree = "2" * 40
+    monkeypatch.setattr(
+        mod,
+        "load_business_performance_binding",
+        lambda _scenario, _gate: {
+            "binding": {"commit": commit, "tree": tree},
+            "business_evidence": {},
+            "host_validation": {},
+        },
+    )
+
+    def fake_check_output(command, **_kwargs):
+        if command[-1] == "HEAD":
+            return commit + "\n"
+        if command[-1] == "HEAD^{tree}":
+            return tree + "\n"
+        if command[1:3] == ["status", "--porcelain"]:
+            return " M scripts/runner.py\n"
+        raise AssertionError(f"unexpected git command: {command}")
+
+    monkeypatch.setattr(mod.subprocess, "check_output", fake_check_output)
+
+    with pytest.raises(mod.SamplingError, match="exactly one sample"):
+        mod._verify_binding(
+            Namespace(
+                business_scenario=tmp_path / "scenario.json",
+                business_gate=tmp_path / "gate.json",
+                qualification_admission=tmp_path / "admission.json",
+                samples=2,
             )
         )
 
@@ -1089,8 +2452,13 @@ def test_machine_payload_binds_external_identity_and_contains_required_event_met
             for name in mod.ZERO_RECOMPUTE_EVENTS
         },
         metrics=metrics,
-        ui_gap={"samples_ms": [1.0], "p95_ms": 1.0, "max_ms": 1.0},
+        ui_gap=_valid_event_loop_contract(mod),
         tool_identity={"script_sha256": "7" * 64},
+        qualification_admission={
+            "schema": "costflow.phase7.mutable_admission.v1",
+            "manifest_sha256": "8" * 64,
+            "diff_sha256": "9" * 64,
+        },
     )
 
     assert payload["ready"] is True
@@ -1098,6 +2466,8 @@ def test_machine_payload_binds_external_identity_and_contains_required_event_met
     assert payload["business_evidence"] == business_evidence
     assert set(payload["metrics"]) == set(mod.REQUIRED_METRIC_NAMES)
     assert set(payload["observations"]) == set(mod.ZERO_RECOMPUTE_EVENTS)
+    assert set(payload["ui_event_loop_gap"]["classes"]) == set(mod.EVENT_LOOP_SAMPLE_CLASSES)
+    assert payload["qualification_admission"]["diff_sha256"] == "9" * 64
     assert "token" not in json.dumps(payload).lower()
 
 
@@ -1174,12 +2544,7 @@ def test_raw_qt_client_validator_rechecks_metrics_networks_and_zero_recompute():
             for name in mod.ZERO_RECOMPUTE_EVENTS
         },
         "metrics": metrics,
-        "ui_event_loop_gap": {
-            "samples_ms": [1.0, 2.0, 3.0],
-            "p95_ms": 3.0,
-            "max_ms": 3.0,
-            "within_budget": True,
-        },
+        "ui_event_loop_gap": _valid_event_loop_contract(mod),
         "tool_identity": {
             "script_sha256": "9" * 64,
             "python_executable_sha256": "a" * 64,
@@ -1214,3 +2579,12 @@ def test_raw_qt_client_validator_rechecks_metrics_networks_and_zero_recompute():
         expected_business_evidence=business_evidence,
     )
     assert "Qt client includes a forbidden full recompute" in failures
+
+    payload["observations"]["sort"]["full_recompute_jobs_created"] = 0
+    payload["ui_event_loop_gap"]["classes"]["cold_async_publication"]["p99_ms"] = 999.0
+    failures = mod.validate_client_performance_evidence(
+        payload,
+        expected_binding=binding,
+        expected_business_evidence=business_evidence,
+    )
+    assert any("event-loop" in failure for failure in failures)

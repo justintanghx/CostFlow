@@ -496,6 +496,54 @@ def test_exact_target_runner_uses_persisted_dependency_order() -> None:
     ]
 
 
+def test_cancellation_monitor_stop_is_cooperative_and_leaves_no_task() -> None:
+    from business_api.compute_projection_jobs import (
+        _monitor_compute_job_cancellation,
+        _stop_cancellation_monitor,
+    )
+
+    class Control:
+        def __init__(self) -> None:
+            self.started = asyncio.Event()
+            self.release = asyncio.Event()
+            self.cancelled = False
+            self.finished = False
+
+        async def observe_cancellation(self, _job_row) -> bool:
+            self.started.set()
+            try:
+                await self.release.wait()
+            except asyncio.CancelledError:
+                self.cancelled = True
+                raise
+            self.finished = True
+            return False
+
+    async def exercise() -> tuple[Control, set[asyncio.Task]]:
+        control = Control()
+        cancel_observed = asyncio.Event()
+        stop_requested = asyncio.Event()
+        monitor = asyncio.create_task(
+            _monitor_compute_job_cancellation(
+                control,
+                _job("recalculate_project_rollups"),
+                cancel_observed,
+                stop_requested,
+            )
+        )
+        await control.started.wait()
+        asyncio.get_running_loop().call_later(0.01, control.release.set)
+        await _stop_cancellation_monitor(monitor, stop_requested=stop_requested)
+        residual = {task for task in asyncio.all_tasks() if task is not asyncio.current_task()}
+        return control, residual
+
+    control, residual = asyncio.run(exercise())
+
+    assert control.cancelled is False
+    assert control.finished is True
+    assert residual == set()
+
+
 def test_contract_rollup_persists_allocated_and_unallocated_amounts() -> None:
     cursor = _Cursor(
         fetchones=[None, {"revision": 4}],
@@ -848,6 +896,8 @@ def test_project_rollup_persists_exact_cost_summary_values_and_revision() -> Non
     assert values["financial_by_cost_code"]
     sql = "\n".join(statement.lower() for statement, _params in cursor.calls)
     assert "business_projection_revisions" in sql
+    assert "scoped_flow as materialized" in sql
+    assert "scoped_leaf as materialized" in sql
     assert "from business_flow_projection_leaf_rows" in sql
     assert "from cloud_off_process_cost" in sql
     assert "from cloud_off_process_payments" in sql
@@ -1438,7 +1488,7 @@ def test_project_rollup_persists_source_tokens_from_authoritative_flow_rows() ->
         "Project Token",
     ]
     source_query = next(
-        sql for sql, _params in cursor.calls if "business_flow_projection_rows flow" in sql.lower()
+        sql for sql, _params in cursor.calls if "scoped_flow as materialized" in sql.lower()
     )
     assert "join source_transactions source" in source_query.lower()
 
@@ -1460,13 +1510,65 @@ def test_scoped_project_rollup_copies_forward_unchanged_projects_into_one_revisi
     assert "insert into business_project_rollup_snapshot_rows" in sql
     assert "output_revision,org_id,project_id,values" in sql
     assert "project_id<>all" in sql
-    assert "delete from business_project_rollup_rows where org_id=%s" in sql
+    current_delete = next(
+        call
+        for call in cursor.calls
+        if call[0].lower().startswith("delete from business_project_rollup_rows")
+    )
+    assert "project_id=any(%s::text[])" in current_delete[0].lower()
+    assert current_delete[1] == ("local", ["project-1"])
+    current_insert = next(
+        call
+        for call in cursor.calls
+        if "insert into business_project_rollup_rows" in call[0].lower()
+    )
+    assert "project_id=any(%s::text[])" in current_insert[0].lower()
+    assert current_insert[1] == (5, "local", ["project-1"])
     assert "select org_id,project_id,values,output_revision" in sql
     output_insert = next(
         call
         for call in cursor.calls
         if "insert into business_project_rollup_outputs" in call[0].lower()
     )
+    assert len(str(output_insert[1][5])) == 64
+
+
+def test_full_project_rollup_replaces_all_current_rows_and_preserves_snapshot_identity() -> None:
+    cursor = _Cursor(
+        fetchones=[None, {"revision": 4}],
+        fetchalls=_project_rollup_fetchalls(),
+    )
+
+    result = asyncio.run(
+        rebuild_project_rollup(
+            cursor,
+            _job("recalculate_project_rollups", project_ids=[]),
+        )
+    )
+
+    assert result == ProjectRollupResult(output_revision=5, row_count=1)
+    current_delete = next(
+        call
+        for call in cursor.calls
+        if call[0].lower().startswith("delete from business_project_rollup_rows")
+    )
+    assert current_delete == (
+        "delete from business_project_rollup_rows where org_id=%s",
+        ("local",),
+    )
+    current_insert = next(
+        call
+        for call in cursor.calls
+        if "insert into business_project_rollup_rows" in call[0].lower()
+    )
+    assert "project_id=any" not in current_insert[0].lower()
+    assert current_insert[1] == (5, "local")
+    output_insert = next(
+        call
+        for call in cursor.calls
+        if "insert into business_project_rollup_outputs" in call[0].lower()
+    )
+    assert output_insert[1][4] == 1
     assert len(str(output_insert[1][5])) == 64
 
 

@@ -220,9 +220,11 @@ class CloudChangeListenerWorker(QThread):
         self._generation = int(generation)
         self._last_event_id = max(0, int(last_event_id or 0))
         self._cancelled = threading.Event()
+        self.admission_event = threading.Event()
 
     def cancel(self) -> None:
         self._cancelled.set()
+        self.admission_event.clear()
 
     def run(self) -> None:
         try:
@@ -230,6 +232,7 @@ class CloudChangeListenerWorker(QThread):
                 self._scope,
                 last_event_id=self._last_event_id,
                 stop_event=self._cancelled,
+                admission_event=self.admission_event,
             )
             for event in events:
                 if self._cancelled.is_set():
@@ -239,6 +242,8 @@ class CloudChangeListenerWorker(QThread):
             if not self._cancelled.is_set():
                 self.failed.emit(self._generation, self._scope, exc)
                 _mark_perf("CLOUD-CHANGE-LISTENER-FAILED", error=str(exc)[:160])
+        finally:
+            self.admission_event.clear()
 
 
 class CloudJobWorker(QThread):

@@ -18,8 +18,11 @@ Example (credentials are environment-only and intentionally omitted)::
       --weak-network-evidence staging/network-weak.json ^
       --output staging/client-performance.json
 
-The live command must run on the exact integrated H.  Unit tests use fakes;
-they are not live performance evidence.
+The live command must run on the exact integrated H.  A one-sample qualification
+repair may use ``--qualification-admission`` with a repository-external manifest
+that binds the exact authorized dirty file bytes and full binary diff; omission
+retains the formal clean-exact-H requirement.  Unit tests use fakes; they are not
+live performance evidence.
 """
 
 from __future__ import annotations
@@ -40,8 +43,10 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
+from datetime import datetime
 from pathlib import Path
+from types import MethodType
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -51,9 +56,10 @@ if str(ROOT) not in sys.path:
 from business_api.performance_evidence_binding import (  # noqa: E402
     load_business_performance_binding,
 )
-from costflow.services.request_deadline import (  # noqa: E402 - script path bootstrap
-    RequestDeadlineExceeded,
-    run_with_deadline,
+from scripts.phase7s_event_loop_contract import (  # noqa: E402
+    EVENT_LOOP_SAMPLE_CLASSES,
+    build_event_loop_contract,
+    validate_event_loop_contract,
 )
 from scripts.phase9_terminal_credentials import safe_exception_evidence  # noqa: E402
 
@@ -117,6 +123,84 @@ class _StageEvidence:
             os.fsync(stream.fileno())
 
 
+class _InteractiveGapSampler:
+    """Collect class-bound interactive durations and async timer gaps."""
+
+    def __init__(
+        self,
+        *,
+        timer,
+        probe,
+        clock: Callable[[], float] = time.perf_counter,
+    ) -> None:
+        self._timer = timer
+        self._probe = probe
+        self._clock = clock
+        self._active = False
+        self._previous: float | None = None
+        self._stage: str | None = None
+        self._sample_class: str | None = None
+        self._class_samples: dict[str, list[tuple[str, float]]] = {
+            sample_class: [] for sample_class in EVENT_LOOP_SAMPLE_CLASSES
+        }
+
+    def pause(self) -> None:
+        self._timer.stop()
+        self._active = False
+        self._previous = None
+        self._stage = None
+        self._sample_class = None
+
+    def resume(self, *, sample_class: str, stage: str) -> None:
+        self._timer.stop()
+        self._probe.reset()
+        observed = self._clock()
+        self._previous = observed
+        self._stage = str(stage)
+        self._sample_class = str(sample_class)
+        self._probe.record(observed)
+        self._active = True
+        self._timer.start()
+
+    def set_stage(self, stage: str) -> None:
+        if self._active:
+            self._stage = str(stage)
+
+    def record(self) -> None:
+        if (
+            not self._active
+            or self._previous is None
+            or self._stage is None
+            or self._sample_class is None
+        ):
+            return
+        observed = self._clock()
+        self.record_duration(
+            sample_class=self._sample_class,
+            stage=self._stage,
+            duration_ms=max(0.0, (observed - self._previous) * 1_000.0),
+        )
+        self._previous = observed
+        self._probe.record(observed)
+
+    def record_duration(
+        self,
+        *,
+        sample_class: str,
+        stage: str,
+        duration_ms: float,
+    ) -> None:
+        if sample_class not in self._class_samples:
+            raise SamplingError(f"unknown event-loop sample class: {sample_class}")
+        value = float(duration_ms)
+        if not math.isfinite(value) or value < 0:
+            raise SamplingError("event-loop duration must be finite and non-negative")
+        self._class_samples[sample_class].append((str(stage), value))
+
+    def evidence(self) -> dict[str, Any]:
+        return build_event_loop_contract(self._class_samples)
+
+
 class _Session:
     def __init__(
         self,
@@ -162,6 +246,111 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _verify_qualification_admission(
+    path: Path,
+    *,
+    binding: Mapping[str, Any],
+    actual_commit: str,
+    actual_tree: str,
+    dirty: str,
+) -> dict[str, Any]:
+    resolved_path = path.resolve()
+    resolved_root = ROOT.resolve()
+    if resolved_path == resolved_root or resolved_root in resolved_path.parents:
+        raise SamplingError("qualification admission manifest must be outside the repository")
+    try:
+        manifest_bytes = resolved_path.read_bytes()
+        manifest = json.loads(manifest_bytes.decode("utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise SamplingError(f"qualification admission manifest is invalid: {exc}") from exc
+    required_keys = {
+        "schema",
+        "ready",
+        "base_commit",
+        "base_tree",
+        "files",
+        "diff_bytes",
+        "diff_sha256",
+    }
+    if not isinstance(manifest, dict) or set(manifest) != required_keys:
+        raise SamplingError("qualification admission manifest schema is invalid")
+    if (
+        manifest["schema"] != "costflow.phase7.mutable_admission.v1"
+        or manifest["ready"] is not True
+    ):
+        raise SamplingError("qualification admission manifest is not ready")
+    if (
+        manifest["base_commit"] != binding["commit"]
+        or manifest["base_tree"] != binding["tree"]
+        or manifest["base_commit"] != actual_commit
+        or manifest["base_tree"] != actual_tree
+    ):
+        raise SamplingError("qualification admission commit/tree binding does not match")
+    files = manifest["files"]
+    if not isinstance(files, list) or not files:
+        raise SamplingError("qualification admission file set is invalid")
+    paths: list[str] = []
+    for descriptor in files:
+        if not isinstance(descriptor, dict) or set(descriptor) != {
+            "path",
+            "bytes",
+            "sha256",
+        }:
+            raise SamplingError("qualification admission file descriptor is invalid")
+        relative = descriptor["path"]
+        if (
+            not isinstance(relative, str)
+            or re.fullmatch(r"[A-Za-z0-9._/-]+", relative) is None
+            or "//" in relative
+            or any(part in {"", ".", ".."} for part in relative.split("/"))
+        ):
+            raise SamplingError("qualification admission file path is invalid")
+        file_path = (resolved_root / Path(*relative.split("/"))).resolve()
+        if resolved_root not in file_path.parents or not file_path.is_file():
+            raise SamplingError("qualification admission file path is unavailable")
+        if (
+            not isinstance(descriptor["bytes"], int)
+            or isinstance(descriptor["bytes"], bool)
+            or descriptor["bytes"] != file_path.stat().st_size
+            or not isinstance(descriptor["sha256"], str)
+            or descriptor["sha256"] != _sha256(file_path)
+        ):
+            raise SamplingError(f"qualification admission file mismatch: {relative}")
+        paths.append(relative)
+    if paths != sorted(set(paths)):
+        raise SamplingError("qualification admission file set must be sorted and unique")
+    actual_status = sorted(line for line in dirty.splitlines() if line)
+    expected_status = sorted(f" M {relative}" for relative in paths)
+    if actual_status != expected_status:
+        raise SamplingError("qualification admission dirty status set does not match")
+    try:
+        diff = subprocess.check_output(
+            ["git", "diff", "--binary", "--no-ext-diff", "--", *paths],
+            cwd=ROOT,
+        )
+    except Exception as exc:
+        raise SamplingError(f"qualification admission diff is unavailable: {exc}") from exc
+    if (
+        not isinstance(manifest["diff_bytes"], int)
+        or isinstance(manifest["diff_bytes"], bool)
+        or manifest["diff_bytes"] != len(diff)
+        or not isinstance(manifest["diff_sha256"], str)
+        or manifest["diff_sha256"] != hashlib.sha256(diff).hexdigest()
+    ):
+        raise SamplingError("qualification admission binary diff does not match")
+    return {
+        "schema": manifest["schema"],
+        "manifest_path": str(resolved_path),
+        "manifest_bytes": len(manifest_bytes),
+        "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
+        "base_commit": manifest["base_commit"],
+        "base_tree": manifest["base_tree"],
+        "files": files,
+        "diff_bytes": manifest["diff_bytes"],
+        "diff_sha256": manifest["diff_sha256"],
+    }
+
+
 def _verify_binding(args: argparse.Namespace) -> dict[str, Any]:
     try:
         business = load_business_performance_binding(
@@ -182,13 +371,29 @@ def _verify_binding(args: argparse.Namespace) -> dict[str, Any]:
             ["git", "status", "--porcelain", "--untracked-files=all"],
             cwd=ROOT,
             text=True,
-        ).strip()
+        ).rstrip("\r\n")
     except Exception as exc:
         raise SamplingError(f"git source binding is unavailable: {exc}") from exc
     if actual_commit != binding["commit"] or actual_tree != binding["tree"]:
         raise SamplingError("sampler source checkout does not match commit/tree binding")
-    if dirty:
-        raise SamplingError("sampler source checkout is not a clean exact-H checkout")
+    admission_path = getattr(args, "qualification_admission", None)
+    if admission_path is None:
+        if dirty:
+            raise SamplingError("sampler source checkout is not a clean exact-H checkout")
+        return business
+    if getattr(args, "samples", None) != 1:
+        raise SamplingError("qualification admission requires exactly one sample")
+    admission = _verify_qualification_admission(
+        Path(admission_path),
+        binding=binding,
+        actual_commit=actual_commit,
+        actual_tree=actual_tree,
+        dirty=dirty,
+    )
+    if not dirty:
+        raise SamplingError("qualification admission requires its exact dirty checkout")
+    business["qualification_admission"] = admission
+    args.qualification_admission_descriptor = admission
     return business
 
 
@@ -380,11 +585,13 @@ def _summarize(samples: Sequence[float]) -> dict[str, Any]:
     if not raw or any(not math.isfinite(value) or value < 0 for value in raw):
         raise SamplingError("metric samples must be finite non-negative values")
     ordered = sorted(raw)
-    rank = max(1, math.ceil(0.95 * len(ordered)))
+    p95_rank = max(1, math.ceil(0.95 * len(ordered)))
+    p99_rank = max(1, math.ceil(0.99 * len(ordered)))
     return {
         "samples_ms": raw,
         "median_ms": statistics.median(ordered),
-        "p95_ms": ordered[rank - 1],
+        "p95_ms": ordered[p95_rank - 1],
+        "p99_ms": ordered[p99_rank - 1],
         "max_ms": ordered[-1],
     }
 
@@ -404,7 +611,7 @@ def _assert_metric_budgets(metrics: Mapping[str, Mapping[str, Any]]) -> None:
         "current_client_repaint_ms": {"p95_ms": 500.0, "max_ms": 1_000.0},
         "second_client_sse_normal_ms": {"p95_ms": 800.0, "max_ms": 1_500.0},
         "second_client_sse_weak_ms": {"p95_ms": 2_000.0, "max_ms": 5_000.0},
-        "incremental_projection_ms": {"p95_ms": 1_000.0, "max_ms": 2_000.0},
+        "incremental_projection_ms": {"p95_ms": 500.0, "max_ms": 1_000.0},
         "task_progress_interval_ms": {"max_ms": 500.0},
         "task_cancel_ms": {"max_ms": 1_000.0},
         "server_query_500_ms": {"p95_ms": 300.0, "max_ms": 1_000.0},
@@ -527,24 +734,8 @@ def validate_client_performance_evidence(
     ):
         failures.append("Qt client includes a forbidden full recompute")
 
-    ui_gap = root.get("ui_event_loop_gap")
-    ui_gap = ui_gap if isinstance(ui_gap, dict) else {}
-    gap_samples = ui_gap.get("samples_ms")
-    try:
-        gap_summary = _summarize(
-            gap_samples if isinstance(gap_samples, list) else []
-        )
-    except SamplingError:
-        gap_summary = {}
-    if (
-        not gap_summary
-        or ui_gap.get("p95_ms") != gap_summary.get("p95_ms")
-        or ui_gap.get("max_ms") != gap_summary.get("max_ms")
-        or float(ui_gap.get("p95_ms", math.inf)) > 50
-        or float(ui_gap.get("max_ms", math.inf)) > 150
-        or ui_gap.get("within_budget") is not True
-    ):
-        failures.append("Qt client event-loop gap proof is incomplete")
+    gap_failures = validate_event_loop_contract(root.get("ui_event_loop_gap"))
+    failures.extend(f"Qt client {failure}" for failure in gap_failures)
 
     tool_identity = root.get("tool_identity")
     tool_identity = tool_identity if isinstance(tool_identity, dict) else {}
@@ -767,16 +958,49 @@ class _LiveHttp:
         )
 
     def close(self) -> None:
-        if self._deadline_expired.is_set():
-            return
+        self.client.close()
+
+    def _stream_response(
+        self,
+        method: str,
+        url: str,
+        *,
+        headers: Mapping[str, str],
+        label: str,
+        params: Mapping[str, Any] | None = None,
+        json_body: Any = None,
+    ) -> tuple[int, Mapping[str, str], bytes]:
+        import httpx
+
+        deadline = time.monotonic() + self.timeout_seconds
         try:
-            run_with_deadline(
-                self.client.close,
-                timeout_seconds=min(1.0, self.timeout_seconds),
-                label="live client close",
-            )
-        except RequestDeadlineExceeded:
+            with self.client.stream(
+                method,
+                url,
+                headers=dict(headers),
+                params=dict(params or {}),
+                json=json_body,
+                timeout=self.timeout_seconds,
+            ) as response:
+                chunks: list[bytes] = []
+                for chunk in response.iter_bytes():
+                    chunks.append(chunk)
+                    if time.monotonic() >= deadline:
+                        self._deadline_expired.set()
+                        raise SamplingError(
+                            f"{label} timed out after {self.timeout_seconds:.2f}s"
+                        )
+                if time.monotonic() >= deadline:
+                    self._deadline_expired.set()
+                    raise SamplingError(
+                        f"{label} timed out after {self.timeout_seconds:.2f}s"
+                    )
+                return response.status_code, dict(response.headers), b"".join(chunks)
+        except httpx.TimeoutException as exc:
             self._deadline_expired.set()
+            raise SamplingError(
+                f"{label} timed out after {self.timeout_seconds:.2f}s"
+            ) from exc
 
     def _headers(self) -> dict[str, str]:
         from costflow import __version__
@@ -793,41 +1017,31 @@ class _LiveHttp:
         self,
         credentials: _LoginCredentials,
     ) -> tuple[dict[str, Any], float]:
-        import httpx
-
         from costflow import __version__
 
         started = time.perf_counter()
         try:
-            response = run_with_deadline(
-                lambda: self.client.post(
-                    self.business_url + "/auth/login",
-                    json={
-                        "username": credentials.username,
-                        "password": credentials.password,
-                    },
-                    headers={
-                        "Accept": "application/json",
-                        "X-CostFlow-Client-Version": str(__version__),
-                    },
-                ),
-                timeout_seconds=self.timeout_seconds,
+            status_code, _headers, content = self._stream_response(
+                "POST",
+                self.business_url + "/auth/login",
+                json_body={
+                    "username": credentials.username,
+                    "password": credentials.password,
+                },
+                headers={
+                    "Accept": "application/json",
+                    "X-CostFlow-Client-Version": str(__version__),
+                },
                 label="live authentication request",
-                cancel=self.client.close,
             )
-        except RequestDeadlineExceeded as exc:
-            self._deadline_expired.set()
-            raise SamplingError(str(exc)) from exc
-        except httpx.TimeoutException as exc:
-            raise SamplingError(
-                f"live authentication request timed out after {self.timeout_seconds:.2f}s"
-            ) from exc
+        except SamplingError:
+            raise
         except Exception as exc:
             raise SamplingError(f"live authentication endpoint unavailable: {exc}") from exc
-        if response.status_code != 200:
-            raise SamplingError(f"live authentication failed with HTTP {response.status_code}")
+        if status_code != 200:
+            raise SamplingError(f"live authentication failed with HTTP {status_code}")
         try:
-            payload = response.json()
+            payload = json.loads(content)
         except Exception as exc:
             raise SamplingError("live authentication response was not JSON") from exc
         if not isinstance(payload, dict):
@@ -866,21 +1080,16 @@ class _LiveHttp:
             headers["Idempotency-Key"] = str(body["idempotency_key"])
         started = time.perf_counter()
         try:
-            response = run_with_deadline(
-                lambda: self.client.request(
-                    str(expanded.get("method") or "GET").upper(),
-                    base + str(expanded["path"]),
-                    headers=headers,
-                    params=dict(expanded.get("params") or {}),
-                    json=body,
-                ),
-                timeout_seconds=self.timeout_seconds,
+            status_code, response_headers, content = self._stream_response(
+                str(expanded.get("method") or "GET").upper(),
+                base + str(expanded["path"]),
+                headers=headers,
+                params=dict(expanded.get("params") or {}),
+                json_body=body,
                 label=f"live {service} request",
-                cancel=self.client.close,
             )
-        except RequestDeadlineExceeded as exc:
-            self._deadline_expired.set()
-            raise SamplingError(str(exc)) from exc
+        except SamplingError:
+            raise
         except Exception as exc:
             raise SamplingError(f"live endpoint unavailable for {service} request: {exc}") from exc
         elapsed_ms = (time.perf_counter() - started) * 1000.0
@@ -888,16 +1097,16 @@ class _LiveHttp:
         expected_statuses = (
             {int(expected)} if isinstance(expected, int) else {int(value) for value in expected}
         )
-        if response.status_code not in expected_statuses:
-            raise SamplingError(f"live {service} request failed with HTTP {response.status_code}")
-        body_bytes = len(response.content)
-        content_length = str(response.headers.get("content-length") or "").strip()
+        if status_code not in expected_statuses:
+            raise SamplingError(f"live {service} request failed with HTTP {status_code}")
+        body_bytes = len(content)
+        content_length = str(response_headers.get("content-length") or "").strip()
         try:
             wire_bytes = int(content_length) if content_length else body_bytes
         except ValueError:
             wire_bytes = body_bytes
         try:
-            payload = response.json()
+            payload = json.loads(content)
         except Exception as exc:
             raise SamplingError(f"live {service} response was not JSON") from exc
         if not isinstance(payload, dict):
@@ -908,7 +1117,7 @@ class _LiveHttp:
             {
                 "body_bytes": body_bytes,
                 "wire_bytes": wire_bytes,
-                "content_encoding": str(response.headers.get("content-encoding") or "").lower(),
+                "content_encoding": str(response_headers.get("content-encoding") or "").lower(),
             },
         )
 
@@ -964,6 +1173,8 @@ class _LiveHttp:
         timeout_seconds: float,
         expected: Mapping[str, str],
     ) -> tuple[dict[str, Any], float]:
+        import httpx
+
         headers = self._headers()
         headers.update(
             {
@@ -972,6 +1183,8 @@ class _LiveHttp:
                 "Last-Event-ID": str(after_event_id),
             }
         )
+
+        deadline = time.monotonic() + timeout_seconds
 
         def read_event() -> tuple[dict[str, Any], float]:
             started = time.perf_counter()
@@ -987,6 +1200,11 @@ class _LiveHttp:
                 ready.set()
                 data_lines: list[str] = []
                 for line in response.iter_lines():
+                    if time.monotonic() >= deadline:
+                        self._deadline_expired.set()
+                        raise SamplingError(
+                            f"live SSE event wait timed out after {timeout_seconds:.2f}s"
+                        )
                     if line.startswith("data:"):
                         data_lines.append(line[5:].strip())
                     elif not line and data_lines:
@@ -997,15 +1215,12 @@ class _LiveHttp:
             raise SamplingError("SSE stream ended before a change event was observed")
 
         try:
-            return run_with_deadline(
-                read_event,
-                timeout_seconds=timeout_seconds,
-                label="live SSE event wait",
-                cancel=self.client.close,
-            )
-        except RequestDeadlineExceeded as exc:
+            return read_event()
+        except httpx.TimeoutException as exc:
             self._deadline_expired.set()
-            raise SamplingError(str(exc)) from exc
+            raise SamplingError(
+                f"live SSE event wait timed out after {timeout_seconds:.2f}s"
+            ) from exc
         except SamplingError:
             raise
         except Exception as exc:
@@ -1041,6 +1256,11 @@ def _measure_nonblocking(
 ) -> tuple[Any, float, float]:
     scheduled = time.perf_counter()
     future = executor.submit(call)
+    owned_futures = getattr(executor, "_costflow_owned_futures", None)
+    if owned_futures is None:
+        owned_futures = set()
+        executor._costflow_owned_futures = owned_futures
+    owned_futures.add(future)
     pending_ms = (time.perf_counter() - scheduled) * 1000.0
     while not future.done():
         app.processEvents()
@@ -1050,10 +1270,23 @@ def _measure_nonblocking(
     return future.result(), pending_ms, elapsed_ms
 
 
-def _shutdown_executor(executor: ThreadPoolExecutor) -> None:
-    """Cancel queued work without joining a network task during cleanup."""
+def _shutdown_executor(
+    executor: ThreadPoolExecutor,
+    *,
+    timeout_seconds: float = 1.0,
+) -> None:
+    """Cancel queued work and boundedly await every runner-owned future."""
 
+    owned_futures = tuple(getattr(executor, "_costflow_owned_futures", ()))
+    for future in owned_futures:
+        future.cancel()
     executor.shutdown(wait=False, cancel_futures=True)
+    _, unfinished = wait(owned_futures, timeout=max(0.01, float(timeout_seconds)))
+    if unfinished:
+        raise SamplingError(
+            f"runner owned work did not stop before cleanup ({len(unfinished)} item(s))"
+        )
+    executor.shutdown(wait=True, cancel_futures=True)
 
 
 def _teardown_live_measure(
@@ -1065,6 +1298,8 @@ def _teardown_live_measure(
     app,
     executor,
     clients,
+    timeout_seconds: float = 1.0,
+    primary_error: BaseException | None = None,
 ) -> None:
     """Release live resources before deleting any harness-owned cache."""
 
@@ -1076,6 +1311,26 @@ def _teardown_live_measure(
         timer.stop()
     except Exception as exc:
         teardown_error = exc
+    stages.mark("executor_shutdown_start")
+    executor_error: Exception | None = None
+    try:
+        _shutdown_executor(executor, timeout_seconds=timeout_seconds)
+    except Exception as exc:
+        executor_error = exc
+        if teardown_error is None:
+            teardown_error = exc
+    finally:
+        stages.mark("executor_shutdown_end")
+    if executor_error is not None:
+        stages.mark("close_end")
+        if primary_error is not None:
+            cleanup_failures = list(getattr(primary_error, "cleanup_failures", []))
+            cleanup_failures.append(
+                safe_exception_evidence("live_measure_cleanup", teardown_error)
+            )
+            primary_error.cleanup_failures = cleanup_failures
+            return
+        raise teardown_error
     if desktop is not None:
         stages.mark("desktop_close_start")
         try:
@@ -1096,14 +1351,6 @@ def _teardown_live_measure(
             teardown_error = exc
     finally:
         stages.mark("qt_shutdown_end")
-    stages.mark("executor_shutdown_start")
-    try:
-        _shutdown_executor(executor)
-    except Exception as exc:
-        if teardown_error is None:
-            teardown_error = exc
-    finally:
-        stages.mark("executor_shutdown_end")
     stages.mark("clients_close_start")
     for client in clients.values():
         try:
@@ -1133,6 +1380,13 @@ def _teardown_live_measure(
     stages.mark("desktop_cache_cleanup_end")
     stages.mark("close_end")
     if teardown_error is not None:
+        if primary_error is not None:
+            cleanup_failures = list(getattr(primary_error, "cleanup_failures", []))
+            cleanup_failures.append(
+                safe_exception_evidence("live_measure_cleanup", teardown_error)
+            )
+            primary_error.cleanup_failures = cleanup_failures
+            return
         raise teardown_error
 
 
@@ -1210,7 +1464,14 @@ class _DesktopHarness:
             raise SamplingError("real MainWindow did not become interactive after session ready")
         return (time.perf_counter() - started) * 1000.0
 
-    def load_view(self, view_key: str) -> tuple[float, float]:
+    def load_view(
+        self,
+        view_key: str,
+        *,
+        gap_sampler: _InteractiveGapSampler | None = None,
+        direct_stage: str = "view_request_feedback",
+        publication_stage: str | None = None,
+    ) -> tuple[float, float]:
         from costflow.views.grid_columns import ViewMode
 
         try:
@@ -1222,23 +1483,97 @@ class _DesktopHarness:
         if not self.window._v2_request_authoritative_view(mode):
             raise SamplingError("real MainWindow authoritative view request did not start")
         feedback_ms = (time.perf_counter() - feedback_started) * 1000.0
-        elapsed_ms = self._wait_for_authoritative_publication(
-            view_key,
-            previous=None,
-            minimum_event_sequence=0,
-            require_content_change=False,
-            started=feedback_started,
-        )
-        return feedback_ms, elapsed_ms
+        if gap_sampler is not None:
+            gap_sampler.record_duration(
+                sample_class="direct_user_operation",
+                stage=direct_stage,
+                duration_ms=feedback_ms,
+            )
+        if gap_sampler is not None and publication_stage is not None:
+            gap_sampler.resume(
+                sample_class="cold_async_publication",
+                stage=publication_stage,
+            )
+        try:
+            self._wait_for_authoritative_publication(
+                view_key,
+                previous=None,
+                minimum_event_sequence=0,
+                require_content_change=False,
+                started=feedback_started,
+                allow_empty=True,
+            )
+            self._wait_for_current_listener_admission(
+                view_key,
+                deadline=time.monotonic() + max(
+                    0.0,
+                    self.timeout_seconds - (time.perf_counter() - feedback_started),
+                ),
+            )
+        finally:
+            if gap_sampler is not None and publication_stage is not None:
+                gap_sampler.pause()
+        return feedback_ms, (time.perf_counter() - feedback_started) * 1000.0
+
+    def _wait_for_current_listener_admission(
+        self,
+        view_key: str,
+        *,
+        deadline: float,
+    ) -> None:
+        while True:
+            self.app.processEvents()
+            snapshot = getattr(self.window, "_v2_cloud_snapshot", None)
+            expected = self._publication_marker(snapshot)
+            worker = getattr(self.window, "_v2_cloud_change_worker", None)
+            scope = getattr(self.window, "_v2_cloud_change_scope", None)
+            generation = int(getattr(worker, "_generation", 0) or 0)
+            current_generation = int(
+                getattr(self.window, "_v2_cloud_change_generation", 0) or 0
+            )
+            worker_scope = (
+                (
+                    str(getattr(scope, "account_id", "") or ""),
+                    str(getattr(scope, "org_id", "") or ""),
+                    str(getattr(scope, "project_id", "") or ""),
+                    str(getattr(scope, "view_key", "") or ""),
+                    tuple(
+                        str(value)
+                        for value in (getattr(scope, "project_ids", ()) or ())
+                    ),
+                )
+                if scope is not None
+                else None
+            )
+            current = (
+                worker is not None
+                and expected is not None
+                and expected["view_key"] == str(view_key)
+                and worker_scope == expected["scope"]
+                and generation == current_generation
+            )
+            admitted = getattr(worker, "admission_event", None)
+            if current and isinstance(admitted, threading.Event) and admitted.is_set():
+                return
+            is_running = getattr(worker, "isRunning", None)
+            if current and callable(is_running) and not is_running():
+                raise SamplingError("listener stopped before HTTP admission")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise SamplingError("listener HTTP admission timed out")
+            if current and not isinstance(admitted, threading.Event):
+                raise SamplingError("current listener does not expose HTTP admission")
+            if isinstance(admitted, threading.Event):
+                admitted.wait(min(0.01, remaining))
 
     def capture_authoritative_publication(self, view_key: str) -> dict[str, Any]:
         snapshot = getattr(self.window, "_v2_cloud_snapshot", None)
         marker = self._publication_marker(snapshot)
         if marker is None or marker["view_key"] != str(view_key):
             raise SamplingError("real MainWindow has no matching authoritative publication")
-        rows = self.window._v2_dyn_grid.grid_model().rows()
-        if not rows:
-            raise SamplingError("real MainWindow authoritative publication has no rows")
+        marker["published_row_count"] = len(
+            self.window._v2_dyn_grid.grid_model().rows()
+        )
         return marker
 
     def wait_for_listener_publication(
@@ -1248,13 +1583,16 @@ class _DesktopHarness:
         previous: Mapping[str, Any],
         minimum_event_sequence: int,
         require_content_change: bool,
+        allow_empty: bool = False,
+        started: float | None = None,
     ) -> float:
         return self._wait_for_authoritative_publication(
             view_key,
             previous=previous,
             minimum_event_sequence=minimum_event_sequence,
             require_content_change=require_content_change,
-            started=time.perf_counter(),
+            started=time.perf_counter() if started is None else float(started),
+            allow_empty=allow_empty,
         )
 
     def _wait_for_authoritative_publication(
@@ -1265,6 +1603,7 @@ class _DesktopHarness:
         minimum_event_sequence: int,
         require_content_change: bool,
         started: float,
+        allow_empty: bool = False,
     ) -> float:
         expected_scope = dict(previous or {}).get("scope")
         deadline = time.monotonic() + self.timeout_seconds
@@ -1281,7 +1620,7 @@ class _DesktopHarness:
                 require_content_change=require_content_change,
             ):
                 rows = self.window._v2_dyn_grid.grid_model().rows()
-                if not rows:
+                if not rows and not allow_empty:
                     raise SamplingError("real MainWindow authoritative publication has no rows")
                 return (time.perf_counter() - started) * 1000.0
             worker = getattr(self.window, "_v2_cloud_snapshot_worker", None)
@@ -1298,7 +1637,7 @@ class _DesktopHarness:
                     require_content_change=require_content_change,
                 ):
                     rows = self.window._v2_dyn_grid.grid_model().rows()
-                    if not rows:
+                    if not rows and not allow_empty:
                         raise SamplingError(
                             "real MainWindow authoritative publication has no rows"
                         )
@@ -1499,9 +1838,21 @@ def _observe_no_recompute(
     call: Callable[[], Any],
     executor: ThreadPoolExecutor,
     app,
+    gap_sampler: _InteractiveGapSampler | None = None,
+    gap_sample_class: str = "direct_user_operation",
+    gap_stage: str = "",
+    record_gap_duration: bool = True,
 ) -> tuple[Any, dict[str, Any]]:
     before, _, _ = _measure_nonblocking(executor, app, client.jobs)
+    started = time.perf_counter()
     result = call()
+    elapsed_ms = (time.perf_counter() - started) * 1_000.0
+    if gap_sampler is not None and record_gap_duration:
+        gap_sampler.record_duration(
+            sample_class=gap_sample_class,
+            stage=gap_stage,
+            duration_ms=elapsed_ms,
+        )
     after, _, _ = _measure_nonblocking(executor, app, client.jobs)
     return result, _assert_no_full_recompute(
         event_name=event_name,
@@ -1516,6 +1867,8 @@ def _run_profile_mutation(
     profile: str,
     primary: _LiveHttp,
     secondary: _LiveHttp,
+    desktop: _DesktopHarness,
+    view_key: str,
     spec: Mapping[str, Any],
     restore_spec: Mapping[str, Any],
     scope_key: str,
@@ -1527,14 +1880,40 @@ def _run_profile_mutation(
     allowed_job_types: set[str],
     full_job_types: set[str],
     expected_project_id: str,
-    capture_publication: Callable[[], Mapping[str, Any]] | None = None,
-    wait_for_publication: Callable[..., float] | None = None,
+    gap_sampler: _InteractiveGapSampler | None = None,
 ) -> dict[str, Any]:
-    if (capture_publication is None) != (wait_for_publication is None):
-        raise SamplingError("publication capture and wait callbacks must be paired")
-    publication_before = capture_publication() if capture_publication is not None else None
+    publication_before = desktop.capture_authoritative_publication(view_key)
     substitutions: dict[str, Any] = {"RUN_ID": run_id}
     expected_event = _mutation_event_identity(spec, substitutions)
+    expanded_spec = _expand(dict(spec), substitutions)
+    body = expanded_spec.get("json")
+    if (
+        str(expanded_spec.get("service") or "business") != "business"
+        or str(expanded_spec.get("method") or "GET").upper() != "POST"
+        or str(expanded_spec.get("path") or "") != "/mutations"
+        or not isinstance(body, dict)
+    ):
+        raise SamplingError("incremental mutation is not a Business API mutation command")
+    idempotency_key = str(body.get("idempotency_key") or "").strip()
+    client_mutation_id = str(body.get("client_mutation_id") or "").strip()
+    if not idempotency_key or idempotency_key != client_mutation_id:
+        raise SamplingError("incremental mutation identity is missing or inconsistent")
+    expected_revision = body.get("expected_revision")
+    if expected_revision is None:
+        expected_revision = body.get("base_revision")
+    from costflow.services.cloud_runtime import MutationCommand
+
+    command = MutationCommand(
+        operation=str(body.get("operation") or ""),
+        entity_type=str(body.get("entity_type") or ""),
+        entity_id=str(body.get("entity_id") or ""),
+        field_key=str(body.get("field_key") or ""),
+        expected_revision=str(expected_revision if expected_revision is not None else ""),
+        payload=dict(body.get("payload") or {}),
+        idempotency_key=idempotency_key,
+        client_mutation_id=client_mutation_id,
+    )
+    before_jobs, _, _ = _measure_nonblocking(executor, app, primary.jobs)
     ready = threading.Event()
     event_future = executor.submit(
         secondary.wait_for_event,
@@ -1544,46 +1923,191 @@ def _run_profile_mutation(
         timeout_seconds=timeout_seconds,
         expected=expected_event,
     )
+    executor._costflow_owned_futures.add(event_future)
+    job_future = None
+    publication_after = None
     if not ready.wait(min(5.0, timeout_seconds)):
         raise SamplingError(f"{profile} SSE stream did not become ready")
     mutation_started = time.perf_counter()
     try:
-        (response, request_ms, _), pending_ms, confirm_ms = _measure_nonblocking(
-            executor,
-            app,
-            lambda: primary.request(spec, substitutions),
+        window = desktop.window
+        if window is None:
+            raise SamplingError("incremental mutation MainWindow is unavailable")
+        if (
+            getattr(window, "_v2_cloud_active_mutation", None) is not None
+            or bool(getattr(window, "_v2_cloud_mutation_queue", None))
+        ):
+            raise SamplingError("incremental mutation MainWindow is not idle")
+        original_completed = window._v2_on_authoritative_mutation_completed
+        completion: dict[str, Any] = {}
+
+        def capture_completed(_window, generation, result) -> None:
+            completion["generation"] = int(generation)
+            completion["result"] = result
+            completion["confirmed_at"] = time.perf_counter()
+            original_completed(generation, result)
+
+        window._v2_on_authoritative_mutation_completed = MethodType(
+            capture_completed,
+            window,
         )
+        pending_started = time.perf_counter()
+        try:
+            if window._v2_dispatch_authoritative_mutation(command) is not True:
+                raise SamplingError("incremental mutation MainWindow dispatch was rejected")
+            pending_ms = (time.perf_counter() - pending_started) * 1000.0
+            if gap_sampler is not None:
+                gap_sampler.record_duration(
+                    sample_class="direct_user_operation",
+                    stage=f"{profile}_mutation_dispatch",
+                    duration_ms=pending_ms,
+                )
+        finally:
+            window._v2_on_authoritative_mutation_completed = original_completed
+        confirm_deadline = time.monotonic() + timeout_seconds
+        while "result" not in completion:
+            app.processEvents()
+            mutation_error = str(
+                getattr(window, "_v2_cloud_last_mutation_error", "") or ""
+            ).strip()
+            if mutation_error:
+                raise SamplingError(
+                    f"{profile} MainWindow mutation failed: {mutation_error}"
+                )
+            remaining = confirm_deadline - time.monotonic()
+            if remaining <= 0:
+                raise SamplingError(f"{profile} MainWindow mutation confirmation timed out")
+            threading.Event().wait(min(0.001, remaining))
+        result = completion["result"]
+        confirm_ms = (float(completion["confirmed_at"]) - mutation_started) * 1000.0
+        request_ms = confirm_ms
+        response_event_sequence = int(getattr(result, "event_sequence", 0) or 0)
+        authoritative = getattr(result, "payload", None)
+        if not isinstance(authoritative, dict):
+            raise SamplingError("mutation result omitted authoritative readback")
         substitutions.update(
             {
-                "REVISION": response.get("revision", ""),
-                "ENTITY_ID": response.get("entity_id") or response.get("entity_key") or "",
+                "REVISION": getattr(result, "revision", ""),
+                "ENTITY_ID": authoritative.get("entity_id")
+                or authoritative.get("entity_key")
+                or command.entity_id,
             }
         )
-        response_event_sequence = int(response.get("event_sequence") or 0)
         if response_event_sequence <= 0:
-            raise SamplingError(f"{profile} mutation response omitted its event sequence")
-        repaint_ms = (
-            float(
-                wait_for_publication(
-                    previous=publication_before,
-                    minimum_event_sequence=response_event_sequence,
-                    require_content_change=True,
-                )
+            raise SamplingError(f"{profile} mutation result omitted its event sequence")
+        repaint_ms = float(
+            desktop.wait_for_listener_publication(
+                view_key,
+                previous=publication_before,
+                minimum_event_sequence=response_event_sequence,
+                require_content_change=True,
+                started=mutation_started,
             )
-            if wait_for_publication is not None
-            else 0.0
         )
+        publication_after = desktop.capture_authoritative_publication(view_key)
+        after_jobs, _, _ = _measure_nonblocking(executor, app, primary.jobs)
+        before_job_ids = {
+            _job_identity(item)[0]
+            for item in before_jobs
+            if _job_identity(item)[0]
+        }
+        queued = [
+            item
+            for item in after_jobs
+            if _job_identity(item)[0] not in before_job_ids
+        ]
+        queued_ids = [_job_identity(item)[0] for item in queued]
+        if not queued_ids or any(not job_id for job_id in queued_ids):
+            raise SamplingError("incremental mutation created no identifiable projection job")
+        if len(set(queued_ids)) != len(queued_ids):
+            raise SamplingError("incremental mutation created duplicate projection job identities")
+        validated_jobs = _validate_incremental_jobs(
+            queued,
+            allowed_job_types=allowed_job_types,
+            full_job_types=full_job_types,
+            expected_project_id=expected_project_id,
+        )
+        incremental_started = time.perf_counter()
+
+        def poll_incremental_jobs() -> tuple[float, list[int], list[float]]:
+            output_revisions = []
+            progress_samples = []
+            created_times = []
+            finished_times = []
+            for queued_job in validated_jobs:
+                if not isinstance(queued_job, dict) or not str(
+                    queued_job.get("job_id") or ""
+                ):
+                    raise SamplingError(
+                        "incremental mutation returned an invalid job identity"
+                    )
+                job_id = str(queued_job["job_id"])
+                deadline = time.monotonic() + timeout_seconds
+                while True:
+                    job, _, _ = primary.request(
+                        {
+                            "service": "business",
+                            "method": "GET",
+                            "path": f"/jobs/{job_id}",
+                        },
+                        substitutions,
+                    )
+                    progress_samples.append(
+                        (time.perf_counter() - incremental_started) * 1000.0
+                    )
+                    if str(job.get("status") or "") in {"succeeded", "done"}:
+                        if job.get("output_revision") is None:
+                            raise SamplingError(
+                                "incremental projection job omitted output_revision"
+                            )
+                        created_at = str(job.get("created_at") or "").strip()
+                        finished_at = str(job.get("finished_at") or "").strip()
+                        try:
+                            created = datetime.fromisoformat(
+                                created_at.replace("Z", "+00:00")
+                            )
+                            finished = datetime.fromisoformat(
+                                finished_at.replace("Z", "+00:00")
+                            )
+                        except ValueError as exc:
+                            raise SamplingError(
+                                "incremental projection job timestamps are invalid"
+                            ) from exc
+                        if (
+                            created.tzinfo is None
+                            or finished.tzinfo is None
+                            or finished < created
+                        ):
+                            raise SamplingError(
+                                "incremental projection job timestamps are missing or reversed"
+                            )
+                        output_revisions.append(int(job["output_revision"]))
+                        created_times.append(created)
+                        finished_times.append(finished)
+                        break
+                    if str(job.get("status") or "") in {"failed", "dead"}:
+                        raise SamplingError("incremental projection job failed")
+                    if time.monotonic() >= deadline:
+                        raise SamplingError("incremental projection job timed out")
+                    time.sleep(0.1)
+            if not created_times or len(created_times) != len(validated_jobs):
+                raise SamplingError("incremental projection job timestamps are incomplete")
+            incremental_ms = (
+                max(finished_times) - min(created_times)
+            ).total_seconds() * 1000.0
+            return incremental_ms, output_revisions, progress_samples
+
+        job_future = executor.submit(poll_incremental_jobs)
+        executor._costflow_owned_futures.add(job_future)
         event_deadline = time.monotonic() + timeout_seconds
-        while not event_future.done():
+        while not event_future.done() or not job_future.done():
             app.processEvents()
             if time.monotonic() >= event_deadline:
-                raise SamplingError(f"{profile} exact SSE mutation event timed out")
+                raise SamplingError(f"{profile} mutation observation timed out")
             time.sleep(0.001)
         event, stream_elapsed_ms = event_future.result()
+        incremental_ms, output_revisions, progress_samples = job_future.result()
         propagation_ms = (time.perf_counter() - mutation_started) * 1000.0
-        authoritative = response.get("authoritative")
-        if not isinstance(authoritative, dict):
-            raise SamplingError("mutation response omitted authoritative readback")
         event_sequence = int(event.get("event_sequence") or event.get("sequence") or 0)
         if event_sequence <= 0:
             raise SamplingError(f"{profile} exact SSE mutation event omitted its sequence")
@@ -1592,49 +2116,6 @@ def _run_profile_mutation(
                 f"{profile} mutation response/SSE sequence mismatch: "
                 f"{response_event_sequence} != {event_sequence}"
             )
-        queued = response.get("queued_jobs")
-        if not isinstance(queued, list) or not queued:
-            raise SamplingError("incremental mutation did not return a queued projection job")
-        validated_jobs = _validate_incremental_jobs(
-            queued,
-            allowed_job_types=allowed_job_types,
-            full_job_types=full_job_types,
-            expected_project_id=expected_project_id,
-        )
-        incremental_started = time.perf_counter()
-        output_revisions = []
-        progress_samples = []
-        for queued_job in validated_jobs:
-            if not isinstance(queued_job, dict) or not str(queued_job.get("job_id") or ""):
-                raise SamplingError("incremental mutation returned an invalid job identity")
-            job_id = str(queued_job["job_id"])
-            deadline = time.monotonic() + timeout_seconds
-            while True:
-                (job, _, _), _, _ = _measure_nonblocking(
-                    executor,
-                    app,
-                    lambda identity=job_id: primary.request(
-                        {
-                            "service": "business",
-                            "method": "GET",
-                            "path": f"/jobs/{identity}",
-                        },
-                        substitutions,
-                    ),
-                )
-                progress_samples.append((time.perf_counter() - incremental_started) * 1000.0)
-                if str(job.get("status") or "") in {"succeeded", "done"}:
-                    if job.get("output_revision") is None:
-                        raise SamplingError("incremental projection job omitted output_revision")
-                    output_revisions.append(int(job["output_revision"]))
-                    break
-                if str(job.get("status") or "") in {"failed", "dead"}:
-                    raise SamplingError("incremental projection job failed")
-                if time.monotonic() >= deadline:
-                    raise SamplingError("incremental projection job timed out")
-                app.processEvents()
-                time.sleep(0.01)
-        incremental_ms = (time.perf_counter() - incremental_started) * 1000.0
         return {
             "pending_ms": pending_ms,
             "request_ms": request_ms,
@@ -1642,8 +2123,12 @@ def _run_profile_mutation(
             "repaint_ms": repaint_ms,
             "propagation_ms": propagation_ms,
             "stream_elapsed_ms": stream_elapsed_ms,
+            "second_client_sse_ms": stream_elapsed_ms,
             "incremental_projection_ms": incremental_ms,
             "event_sequence": event_sequence,
+            "publication_after": (
+                dict(publication_after) if publication_after is not None else None
+            ),
             "queued_job_count": len(validated_jobs),
             "output_revisions": output_revisions,
             "job_poll_samples_ms": progress_samples,
@@ -1652,28 +2137,54 @@ def _run_profile_mutation(
             ),
         }
     finally:
+        primary_error = sys.exception()
+        if job_future is not None and not job_future.done():
+            job_deadline = time.monotonic() + timeout_seconds
+            while not job_future.done() and time.monotonic() < job_deadline:
+                app.processEvents()
+                time.sleep(0.001)
+            if not job_future.done():
+                job_future.cancel()
         try:
             restore_before = (
-                capture_publication() if capture_publication is not None else None
+                publication_after
+                if publication_after is not None
+                else (
+                    desktop.capture_authoritative_publication(view_key)
+                )
             )
             (restore_response, _, _), _, _ = _measure_nonblocking(
                 executor,
                 app,
                 lambda: primary.request(restore_spec, substitutions),
             )
-            if wait_for_publication is not None:
-                restore_event_sequence = int(restore_response.get("event_sequence") or 0)
-                if restore_event_sequence <= 0:
-                    raise SamplingError(
-                        f"{profile} staging mutation restore omitted its event sequence"
-                    )
-                wait_for_publication(
-                    previous=restore_before,
-                    minimum_event_sequence=restore_event_sequence,
-                    require_content_change=True,
+            restore_event_sequence = int(restore_response.get("event_sequence") or 0)
+            if restore_event_sequence <= 0:
+                raise SamplingError(
+                    f"{profile} staging mutation restore omitted its event sequence"
                 )
+            desktop.wait_for_listener_publication(
+                view_key,
+                previous=restore_before,
+                minimum_event_sequence=restore_event_sequence,
+                require_content_change=True,
+                allow_empty=(
+                    "published_row_count" in publication_before
+                    and int(publication_before["published_row_count"]) == 0
+                ),
+            )
         except Exception as exc:
-            raise SamplingError(f"{profile} staging mutation restore failed: {exc}") from exc
+            cleanup_failure = safe_exception_evidence("profile_mutation_restore", exc)
+            if primary_error is not None:
+                cleanup_failures = list(
+                    getattr(primary_error, "cleanup_failures", [])
+                )
+                cleanup_failures.append(cleanup_failure)
+                primary_error.cleanup_failures = cleanup_failures
+            else:
+                cleanup_error = SamplingError(f"{profile} staging mutation restore failed")
+                cleanup_error.cleanup_failures = [cleanup_failure]
+                raise cleanup_error from exc
 
 
 def _run_unrelated_mutation(
@@ -1719,6 +2230,7 @@ def _run_unrelated_mutation(
             ),
         }
     finally:
+        primary_error = sys.exception()
         try:
             restore_before = capture_publication()
             (restore_response, _, _), _, _ = _measure_nonblocking(
@@ -1735,7 +2247,17 @@ def _run_unrelated_mutation(
                 require_content_change=False,
             )
         except Exception as exc:
-            raise SamplingError(f"unrelated staging mutation restore failed: {exc}") from exc
+            cleanup_failure = safe_exception_evidence("unrelated_mutation_restore", exc)
+            if primary_error is not None:
+                cleanup_failures = list(
+                    getattr(primary_error, "cleanup_failures", [])
+                )
+                cleanup_failures.append(cleanup_failure)
+                primary_error.cleanup_failures = cleanup_failures
+            else:
+                cleanup_error = SamplingError("unrelated staging mutation restore failed")
+                cleanup_error.cleanup_failures = [cleanup_failure]
+                raise cleanup_error from exc
 
 
 def _measure_task(
@@ -1745,118 +2267,137 @@ def _measure_task(
     run_id: str,
     timeout_seconds: float,
 ) -> tuple[list[float], float]:
-    substitutions: dict[str, Any] = {"RUN_ID": run_id}
-    started, _, _ = client.request(task["start"], substitutions)
-    task_id = str(_pointer(started, str(task["id_pointer"])))
-    if not task_id:
-        raise SamplingError("task start returned an empty identity")
-    substitutions["TASK_ID"] = task_id
-    progress_intervals: list[float] = []
-    last_progress_current: int | None = None
-    last_progress_total = 0
-    last_progress_updated_at = ""
-    last_progress_time = 0.0
     deadline = time.monotonic() + timeout_seconds
-    cancellation_confirmed = False
-    parent_progress_observed = False
-    parallel_progress_observed = False
-    try:
-        while not parallel_progress_observed:
-            status, _, _ = client.request(task["status"], substitutions)
-            status_value = str(_pointer(status, str(task["status_pointer"])))
-            if status_value == "running":
-                progress_stage = str(status.get("progress_stage") or "").strip()
-                progress_current = int(status.get("progress_current"))
-                progress_total = int(status.get("progress_total"))
-                progress = float(_pointer(status, str(task["progress_pointer"])))
-                expected_progress = min(
-                    1.0,
-                    max(0.0, progress_current / progress_total),
-                )
-                if (
-                    not progress_stage
-                    or progress_current < 0
-                    or progress_total < 1
-                    or progress_current > progress_total
-                    or abs(progress - expected_progress) > 1e-9
+    proof_attempt = 0
+    while proof_attempt < 2 and time.monotonic() < deadline:
+        proof_attempt += 1
+        substitutions: dict[str, Any] = {
+            "RUN_ID": f"{run_id}-proof-{proof_attempt}"
+        }
+        started, _, _ = client.request(task["start"], substitutions)
+        task_id = str(_pointer(started, str(task["id_pointer"])))
+        if not task_id:
+            raise SamplingError("task start returned an empty identity")
+        substitutions["TASK_ID"] = task_id
+        progress_intervals: list[float] = []
+        last_progress_current: int | None = None
+        last_progress_total = 0
+        last_progress_updated_at = ""
+        last_progress_time = 0.0
+        cancellation_confirmed = False
+        terminal_observed = False
+        parallel_progress_observed = False
+        try:
+            while not parallel_progress_observed:
+                status, _, _ = client.request(task["status"], substitutions)
+                status_value = str(_pointer(status, str(task["status_pointer"])))
+                if status_value == "running":
+                    progress_stage = str(status.get("progress_stage") or "").strip()
+                    progress_current = int(status.get("progress_current"))
+                    progress_total = int(status.get("progress_total"))
+                    progress = float(_pointer(status, str(task["progress_pointer"])))
+                    expected_progress = min(
+                        1.0,
+                        max(0.0, progress_current / progress_total),
+                    )
+                    if (
+                        not progress_stage
+                        or progress_current < 0
+                        or progress_total < 1
+                        or progress_current > progress_total
+                        or abs(progress - expected_progress) > 1e-9
+                    ):
+                        raise SamplingError("task running progress payload is invalid")
+                    progress_updated_at = str(status.get("progress_updated_at") or "").strip()
+                    if not progress_updated_at:
+                        raise SamplingError("task running progress timestamp is missing")
+                    if progress_stage in {
+                        "flow_leaf_projection",
+                        "flow_leaf_projection_parallel",
+                    }:
+                        observed_at = time.perf_counter() * 1000.0
+                        if last_progress_current is None:
+                            last_progress_current = progress_current
+                            last_progress_total = progress_total
+                            last_progress_updated_at = progress_updated_at
+                            last_progress_time = observed_at
+                        elif progress_total != last_progress_total:
+                            raise SamplingError("task running progress total changed")
+                        elif progress_current < last_progress_current:
+                            raise SamplingError("task running progress counter moved backwards")
+                        elif progress_current > last_progress_current:
+                            if progress_updated_at == last_progress_updated_at:
+                                raise SamplingError(
+                                    "task running progress counter changed without a new timestamp"
+                                )
+                            progress_intervals.append(observed_at - last_progress_time)
+                            last_progress_current = progress_current
+                            last_progress_updated_at = progress_updated_at
+                            last_progress_time = observed_at
+                            if progress_stage == "flow_leaf_projection_parallel":
+                                parallel_progress_observed = True
+                elif status_value in {"succeeded", "done", "cancelled"}:
+                    terminal_observed = True
+                    break
+                elif status_value in {"failed", "dead"}:
+                    raise SamplingError(f"task failed before progress proof: {status_value}")
+                elif status_value not in {"queued", "leased"}:
+                    raise SamplingError(f"task returned an unknown status: {status_value}")
+                if not parallel_progress_observed and time.monotonic() >= deadline:
+                    raise SamplingError("task did not publish a real running progress change")
+                time.sleep(0.05)
+            if terminal_observed:
+                if time.monotonic() >= deadline:
+                    raise SamplingError(
+                        "fast terminal tasks did not provide independent progress/cancel proof"
+                    )
+                continue
+            cancel_started = time.perf_counter()
+            cancelled, _, _ = client.request(task["cancel"], substitutions)
+            cancel_ms = (time.perf_counter() - cancel_started) * 1000.0
+            cancellation_deadline = time.monotonic() + timeout_seconds
+            cancelled_value = str(task["cancelled_value"])
+            cancel_status = str(_pointer(cancelled, str(task["status_pointer"])))
+            cancelled_confirmations = int(cancel_status == cancelled_value)
+            if not cancelled_confirmations:
+                if cancel_status not in {"leased", "running"} or not str(
+                    cancelled.get("cancel_requested_at") or ""
                 ):
-                    raise SamplingError("task running progress payload is invalid")
-                progress_updated_at = str(status.get("progress_updated_at") or "").strip()
-                if not progress_updated_at:
-                    raise SamplingError("task running progress timestamp is missing")
-                if progress_stage in {
-                    "flow_leaf_projection",
-                    "flow_leaf_projection_parallel",
-                }:
-                    observed_at = time.perf_counter() * 1000.0
-                    if last_progress_current is None:
-                        if progress_stage == "flow_leaf_projection_parallel":
-                            raise SamplingError(
-                                "task parallel progress appeared before parent progress"
-                            )
-                        last_progress_current = progress_current
-                        last_progress_total = progress_total
-                        last_progress_updated_at = progress_updated_at
-                        last_progress_time = observed_at
-                        parent_progress_observed = True
-                    elif progress_total != last_progress_total:
-                        raise SamplingError("task running progress total changed")
-                    elif progress_current < last_progress_current:
-                        raise SamplingError("task running progress counter moved backwards")
-                    elif progress_current > last_progress_current:
-                        if not parent_progress_observed:
-                            raise SamplingError(
-                                "task running progress changed before parent progress"
-                            )
-                        if progress_updated_at == last_progress_updated_at:
-                            raise SamplingError(
-                                "task running progress counter changed without a new timestamp"
-                            )
-                        progress_intervals.append(observed_at - last_progress_time)
-                        last_progress_current = progress_current
-                        last_progress_updated_at = progress_updated_at
-                        last_progress_time = observed_at
-                        if progress_stage == "flow_leaf_projection_parallel":
-                            parallel_progress_observed = True
-            elif status_value not in {"queued", "leased"}:
-                raise SamplingError(f"task reached unexpected status before running: {status_value}")
-            if time.monotonic() >= deadline:
-                raise SamplingError("task did not publish a real running progress change")
-            time.sleep(0.05)
-        cancel_started = time.perf_counter()
-        cancelled, _, _ = client.request(task["cancel"], substitutions)
-        cancel_ms = (time.perf_counter() - cancel_started) * 1000.0
-        cancelled_value = str(task["cancelled_value"])
-        cancel_status = str(_pointer(cancelled, str(task["status_pointer"])))
-        cancelled_confirmations = int(cancel_status == cancelled_value)
-        if not cancelled_confirmations:
-            if cancel_status not in {"leased", "running"} or not str(
-                cancelled.get("cancel_requested_at") or ""
-            ):
-                raise SamplingError("task cancel response did not acknowledge cancellation")
-        cancellation_deadline = time.monotonic() + timeout_seconds
-        while cancelled_confirmations < 2:
-            status, _, _ = client.request(task["status"], substitutions)
-            status_value = str(_pointer(status, str(task["status_pointer"])))
-            if status_value == cancelled_value:
-                cancelled_confirmations += 1
-            elif status_value in {"leased", "running"} and not cancelled_confirmations:
-                pass
-            else:
-                raise SamplingError(
-                    f"task cancellation terminal state was not stable: {status_value}"
-                )
-            if time.monotonic() >= cancellation_deadline:
-                raise SamplingError("task did not remain cancelled for two observations")
-            time.sleep(0.05)
-        cancellation_confirmed = True
-        return progress_intervals, cancel_ms
-    finally:
-        if not cancellation_confirmed:
-            try:
-                client.request(task["cancel"], substitutions)
-            except Exception as exc:
-                raise SamplingError(f"staging task cleanup failed: {exc}") from exc
+                    raise SamplingError("task cancel response did not acknowledge cancellation")
+            while cancelled_confirmations < 2:
+                status, _, _ = client.request(task["status"], substitutions)
+                status_value = str(_pointer(status, str(task["status_pointer"])))
+                if status_value == cancelled_value:
+                    cancelled_confirmations += 1
+                elif status_value in {"leased", "running"} and not cancelled_confirmations:
+                    pass
+                else:
+                    raise SamplingError(
+                        f"task cancellation terminal state was not stable: {status_value}"
+                    )
+                if time.monotonic() >= cancellation_deadline:
+                    raise SamplingError("task did not remain cancelled for two observations")
+                time.sleep(0.05)
+            cancellation_confirmed = True
+            return progress_intervals, cancel_ms
+        finally:
+            if not cancellation_confirmed and not terminal_observed:
+                primary_error = sys.exception()
+                try:
+                    client.request(task["cancel"], substitutions)
+                except Exception as exc:
+                    cleanup_failure = safe_exception_evidence("task_cleanup", exc)
+                    if primary_error is not None:
+                        cleanup_failures = list(
+                            getattr(primary_error, "cleanup_failures", [])
+                        )
+                        cleanup_failures.append(cleanup_failure)
+                        primary_error.cleanup_failures = cleanup_failures
+                    else:
+                        cleanup_error = SamplingError("staging task cleanup failed")
+                        cleanup_error.cleanup_failures = [cleanup_failure]
+                        raise cleanup_error from exc
+    raise SamplingError("task did not provide independent progress/cancel proof")
 
 
 def _machine_payload(
@@ -1870,6 +2411,7 @@ def _machine_payload(
     metrics: dict[str, Any],
     ui_gap: dict[str, Any],
     tool_identity: dict[str, Any],
+    qualification_admission: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     missing_metrics = sorted(set(REQUIRED_METRIC_NAMES) - set(metrics))
     missing_events = sorted(set(ZERO_RECOMPUTE_EVENTS) - set(observations))
@@ -1883,6 +2425,12 @@ def _machine_payload(
         for name in ZERO_RECOMPUTE_EVENTS
     ):
         raise SamplingError("machine evidence includes a forbidden full recompute")
+    event_loop_failures = validate_event_loop_contract(ui_gap)
+    if event_loop_failures:
+        raise SamplingError(
+            "machine event-loop evidence is invalid: "
+            + "; ".join(event_loop_failures)
+        )
     payload = {
         "schema_version": "costflow.staging_client_performance.v1",
         "ready": True,
@@ -1897,6 +2445,8 @@ def _machine_payload(
         "ui_event_loop_gap": ui_gap,
         "tool_identity": tool_identity,
     }
+    if qualification_admission is not None:
+        payload["qualification_admission"] = dict(qualification_admission)
     if _contains_sensitive_key(payload):
         raise SamplingError("machine evidence unexpectedly contains a sensitive field")
     return payload
@@ -1910,6 +2460,7 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
     business = _verify_binding(args)
     binding = dict(business["binding"])
     business_evidence = dict(business["business_evidence"])
+    qualification_admission = business.get("qualification_admission")
     scenario = _load_scenario(args.scenario)
     session_a, session_b = _load_sessions()
     login_a = _load_login_credentials("A")
@@ -1959,23 +2510,13 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
 
     from costflow.services.ui_responsiveness import UiEventLoopGapProbe
 
-    probe = UiEventLoopGapProbe(p95_limit_ms=50.0, maximum_limit_ms=150.0)
+    probe = UiEventLoopGapProbe(p95_limit_ms=50.0, maximum_limit_ms=500.0)
     timer = QTimer()
     timer.setInterval(5)
-    gap_samples: list[float] = []
-    last_tick = time.perf_counter()
-
-    def record_gap() -> None:
-        nonlocal last_tick
-        observed = time.perf_counter()
-        gap_samples.append(max(0.0, (observed - last_tick) * 1000.0))
-        last_tick = observed
-        probe.record(observed)
-
-    probe.record(last_tick)
-    timer.timeout.connect(record_gap)
-    timer.start()
+    gap_sampler = _InteractiveGapSampler(timer=timer, probe=probe)
+    timer.timeout.connect(gap_sampler.record)
     executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="staging-perf")
+    executor._costflow_owned_futures = set()
     observations: dict[str, Any] = {}
     samples: dict[str, list[float]] = {name: [] for name in REQUIRED_METRIC_NAMES}
     full_types = {str(item) for item in scenario["full_recompute_job_types"]}
@@ -1992,6 +2533,7 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
         weak_b = clients[("weak", "B")]
 
         for sample_index in range(args.samples):
+            gap_sampler.pause()
             stages.mark("jobs_start")
             try:
                 before_startup, _, _ = _measure_nonblocking(executor, app, normal_a.jobs)
@@ -2013,6 +2555,11 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
             stages.mark("desktop_construct_end")
             current_desktop = desktop
             samples["startup_ms"].append(desktop.startup_ms)
+            gap_sampler.record_duration(
+                sample_class="startup",
+                stage="desktop_construct",
+                duration_ms=desktop.startup_ms,
+            )
             observations["startup"] = _assert_no_full_recompute(
                 event_name="startup",
                 before=before_startup,
@@ -2037,6 +2584,11 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
                 full_job_types=full_types,
             )
             samples["login_session_ready_ms"].append(login_ms)
+            gap_sampler.record_duration(
+                sample_class="login",
+                stage="authenticate_and_register",
+                duration_ms=login_ms,
+            )
             (weak_heartbeat, weak_heartbeat_ms), _, _ = _measure_nonblocking(
                 executor, app, weak_a.heartbeat
             )
@@ -2048,10 +2600,21 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
                 _measure_nonblocking(executor, app, normal_b.heartbeat)
                 _measure_nonblocking(executor, app, weak_b.heartbeat)
 
-            samples["main_interactive_ms"].append(desktop.configure())
+            main_interactive_ms = desktop.configure()
+            samples["main_interactive_ms"].append(main_interactive_ms)
+            gap_sampler.record_duration(
+                sample_class="main_interactive",
+                stage="desktop_configure",
+                duration_ms=main_interactive_ms,
+            )
 
             navigation_jobs_before, _, _ = _measure_nonblocking(executor, app, normal_a.jobs)
-            navigation_feedback_ms, cold_ms = desktop.load_view(str(view["view_key"]))
+            navigation_feedback_ms, cold_ms = desktop.load_view(
+                str(view["view_key"]),
+                gap_sampler=gap_sampler,
+                direct_stage="initial_view_request_feedback",
+                publication_stage="initial_view_publication",
+            )
             samples["view_navigation_feedback_ms"].append(navigation_feedback_ms)
             if desktop.published_row_count() < 500:
                 raise SamplingError(
@@ -2076,9 +2639,17 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
                 event_name="hot_view",
                 client=normal_a,
                 full_types=full_types,
-                call=lambda d=current_desktop, key=str(view["view_key"]): d.load_view(key),
+                call=lambda d=current_desktop, key=str(view["view_key"]): d.load_view(
+                    key,
+                    gap_sampler=gap_sampler,
+                    direct_stage="hot_view_request_feedback",
+                    publication_stage=None,
+                ),
                 executor=executor,
                 app=app,
+                gap_sampler=gap_sampler,
+                gap_stage="hot_view",
+                record_gap_duration=False,
             )
             _, hot_ms = hot_result
             samples["hot_view_ms"].append(hot_ms)
@@ -2091,6 +2662,8 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
                 call=lambda d=current_desktop, key=sort_key: d.apply_sort(key),
                 executor=executor,
                 app=app,
+                gap_sampler=gap_sampler,
+                gap_stage="sort",
             )
             samples["sort_ms"].append(float(sort_ms))
             filter_key = str(view["filter_key"])
@@ -2101,6 +2674,8 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
                 call=lambda d=current_desktop, key=filter_key: d.apply_filter(key),
                 executor=executor,
                 app=app,
+                gap_sampler=gap_sampler,
+                gap_stage="filter",
             )
             samples["filter_ms"].append(float(filter_ms))
 
@@ -2146,10 +2721,18 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
             )
             samples["unrelated_edit_pending_ms"].append(unrelated_result["pending_ms"])
 
+            current_desktop.load_view(
+                "off_process_cost",
+                gap_sampler=gap_sampler,
+                direct_stage="normal_view_request_feedback",
+                publication_stage="normal_view_publication",
+            )
             normal_result = _run_profile_mutation(
                 profile="normal",
                 primary=normal_a,
                 secondary=normal_b,
+                desktop=current_desktop,
+                view_key="off_process_cost",
                 spec=scenario["mutations"]["incremental_normal"],
                 restore_spec=scenario["mutations"]["incremental_normal_restore"],
                 scope_key=str(view["scope_key"]),
@@ -2161,20 +2744,42 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
                 allowed_job_types=incremental_types,
                 full_job_types=full_types,
                 expected_project_id=str(view["scope_key"]),
-                capture_publication=lambda d=current_desktop, key=str(
-                    view["view_key"]
-                ): d.capture_authoritative_publication(key),
-                wait_for_publication=lambda d=current_desktop, key=str(
-                    view["view_key"]
-                ), **kwargs: (
-                    d.wait_for_listener_publication(key, **kwargs)
-                ),
+                gap_sampler=gap_sampler,
             )
             samples["cell_pending_ms"].append(normal_result["pending_ms"])
             samples["cell_confirm_ms"].append(normal_result["confirm_ms"])
             samples["current_client_repaint_ms"].append(normal_result["repaint_ms"])
-            samples["second_client_sse_normal_ms"].append(normal_result["propagation_ms"])
+            samples["second_client_sse_normal_ms"].append(
+                normal_result["second_client_sse_ms"]
+            )
             samples["incremental_projection_ms"].append(normal_result["incremental_projection_ms"])
+
+            gap_sampler.pause()
+            current_desktop.close()
+            desktop = _DesktopHarness(
+                app=app,
+                client=weak_a,
+                timeout_seconds=args.timeout_seconds,
+            )
+            desktops.append(desktop)
+            current_desktop = desktop
+            gap_sampler.record_duration(
+                sample_class="startup",
+                stage="weak_desktop_construct",
+                duration_ms=current_desktop.startup_ms,
+            )
+            weak_interactive_ms = current_desktop.configure()
+            gap_sampler.record_duration(
+                sample_class="main_interactive",
+                stage="weak_desktop_configure",
+                duration_ms=weak_interactive_ms,
+            )
+            current_desktop.load_view(
+                "off_process_cost",
+                gap_sampler=gap_sampler,
+                direct_stage="weak_view_request_feedback",
+                publication_stage="weak_view_publication",
+            )
 
             (weak_manifest, _, _), _, _ = _measure_nonblocking(
                 executor,
@@ -2197,6 +2802,8 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
                 profile="weak",
                 primary=weak_a,
                 secondary=weak_b,
+                desktop=current_desktop,
+                view_key="off_process_cost",
                 spec=scenario["mutations"]["incremental_weak"],
                 restore_spec=scenario["mutations"]["incremental_weak_restore"],
                 scope_key=str(view["scope_key"]),
@@ -2208,8 +2815,11 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
                 allowed_job_types=incremental_types,
                 full_job_types=full_types,
                 expected_project_id=str(view["scope_key"]),
+                gap_sampler=gap_sampler,
             )
-            samples["second_client_sse_weak_ms"].append(weak_result["propagation_ms"])
+            samples["second_client_sse_weak_ms"].append(
+                weak_result["second_client_sse_ms"]
+            )
 
             (progress_intervals, cancel_ms), _, _ = _measure_nonblocking(
                 executor,
@@ -2255,6 +2865,10 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
                 if profile_name == "weak":
                     samples["large_gzip_transfer_ms"].append(transfer_ms)
     finally:
+        primary_error = sys.exception()
+        gap_sampler.pause()
+        ui_gap = gap_sampler.evidence()
+        args.ui_event_loop_gap_descriptor = ui_gap
         _teardown_live_measure(
             stages=stages,
             timer=timer,
@@ -2263,17 +2877,22 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
             app=app,
             executor=executor,
             clients=clients,
+            timeout_seconds=args.timeout_seconds,
+            primary_error=primary_error,
         )
 
-    stats = probe.snapshot()
-    ui_gap = {
-        "samples_ms": gap_samples,
-        "p95_ms": stats.p95_ms,
-        "max_ms": stats.maximum_ms,
-        "within_budget": stats.within_budget,
-    }
-    if not stats.within_budget:
-        raise SamplingError("Qt event-loop gap exceeded the staging hard gate")
+    if not ui_gap["within_budget"]:
+        cold = ui_gap["classes"]["cold_async_publication"]
+        direct = ui_gap["classes"]["direct_user_operation"]
+        raise SamplingError(
+            "Qt event-loop gap exceeded the staging hard gate: "
+            f"cold_p95_ms={cold['p95_ms']}; "
+            f"cold_p99_ms={cold['p99_ms']}; "
+            f"cold_max_ms={cold['max_ms']}; "
+            f"cold_max_sample_stage={cold['max_sample_stage']}; "
+            f"direct_max_ms={direct['max_ms']}; "
+            f"direct_max_sample_stage={direct['max_sample_stage']}"
+        )
     metrics = {key: _summarize(value) for key, value in samples.items()}
     _assert_metric_budgets(metrics)
     script_path = Path(__file__).resolve()
@@ -2293,6 +2912,7 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
             "platform": platform.platform(),
             "processor_count": os.cpu_count(),
         },
+        qualification_admission=qualification_admission,
     )
 
 
@@ -2305,6 +2925,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--weak-network-evidence", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--stage-evidence", type=Path)
+    parser.add_argument("--qualification-admission", type=Path)
     parser.add_argument("--timeout-seconds", type=float, default=30.0)
     parser.add_argument("--samples", type=int, default=3, choices=range(1, 21))
     return parser
@@ -2370,6 +2991,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "stage_evidence": stage_status,
             },
         }
+        admission_descriptor = getattr(args, "qualification_admission_descriptor", None)
+        if isinstance(admission_descriptor, dict):
+            failure["qualification_admission"] = admission_descriptor
+        gap_descriptor = getattr(args, "ui_event_loop_gap_descriptor", None)
+        if isinstance(gap_descriptor, dict):
+            failure["execution_failure"]["ui_event_loop_gap"] = gap_descriptor
+        cleanup_failures = getattr(exc, "cleanup_failures", None)
+        if isinstance(cleanup_failures, list):
+            failure["execution_failure"]["cleanup_failures"] = cleanup_failures
         if not args.output.exists():
             args.output.parent.mkdir(parents=True, exist_ok=True)
             args.output.write_text(

@@ -109,6 +109,12 @@ class _PollingControl(_CancellingControl):
             self.finalized.append(str(job["job_id"]))
 
 
+class _FailingMonitorControl(_PollingControl):
+    async def observe_cancellation(self, job: dict[str, Any]) -> bool:
+        del job
+        raise RuntimeError("cancellation monitor failed")
+
+
 def _job(**overrides: Any) -> dict[str, Any]:
     return {
         "job_id": "job-1",
@@ -292,6 +298,34 @@ def test_handler_cancel_cleanup_failure_is_not_finalized_as_cancelled() -> None:
         )
 
     assert connection.rollbacks == 1
+    assert control.finalized == []
+    assert not any("status='succeeded'" in sql.lower() for sql, _params in cursor.calls)
+
+
+def test_cancellation_monitor_failure_wins_over_normal_handler_result() -> None:
+    from business_api.authority_jobs import SourceFingerprintResult
+
+    cursor = _Cursor([_job(), {"job_id": "job-1"}, _job(status="running")])
+    connection = _Connection(cursor)
+    control = _FailingMonitorControl()
+
+    async def handler(_cursor, _job_row):
+        await asyncio.sleep(0)
+        return SourceFingerprintResult(output_revision=7, row_count=2)
+
+    result = asyncio.run(
+        run_compute_projection_jobs(
+            connection,
+            max_jobs=1,
+            worker_id="worker-1",
+            handlers={"fingerprint_source_rows": handler},
+            control=control,
+        )
+    )
+
+    assert connection.rollbacks == 1
+    assert result.items[0].status == "failed"
+    assert "cancellation monitor failed" in result.items[0].detail
     assert control.finalized == []
     assert not any("status='succeeded'" in sql.lower() for sql, _params in cursor.calls)
 

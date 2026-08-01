@@ -38,23 +38,22 @@ jobs:
             libxcb-xinerama0
 
       - name: Install dependencies
-        run: pip install -r requirements-dev.txt
+        run: pip install -r requirements-dev.txt -r business_api/requirements.txt
 
       - name: Byte-compile
         run: python -m compileall -q costflow tests CostFlow.py
 
-      - name: Pytest
-        # headless Linux(及本机)在测试**全部跑完之后**, 解释器 / Qt / C 扩展(pymupdf 等)在关闭阶段
-        # 段错误("Current thread (most recent call first):" 后无 Python 帧 = 空栈 = 崩在 C 层 teardown,
-        # 非任何测试内): 把进程退出码污染成 139, 还可能因 stdout 块缓冲未 flush 丢掉 "N passed" 汇总行。
-        # 故用 pytest 结构化报告 report.xml(session 结束即写、早于 teardown 崩溃、不受缓冲影响)判绿,
-        # 见 scripts/ci_check_pytest.py: 有 failures / errors 或报告缺失(没跑完)→ 红; 真失败绝不掩盖。
-        run: |
-          set +e
-          python -m pytest -q --junit-xml=report.xml > pytest_out.txt 2>&1
-          set -e
-          tail -25 pytest_out.txt
-          python scripts/ci_check_pytest.py report.xml
+      - name: Pytest Phase 7S lanes
+        run: >-
+          python scripts/phase7s_pytest_lanes.py --lane all --evidence-dir
+          "$RUNNER_TEMP/costflow-phase7s-lanes"
+
+      - name: Upload pytest lane evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: phase7s-pytest-lanes
+          path: ${{ runner.temp }}/costflow-phase7s-lanes
 
       - name: Ruff (tests/)
         run: |

@@ -2406,7 +2406,7 @@ def test_parallel_projection_checkpoints_true_parent_shards_while_child_pools_ar
     assert discarded == []
 
 
-def test_parallel_projection_drain_timeout_discards_exact_pools_and_fails_closed(
+def test_parallel_projection_drain_timeout_preserves_primary_cancellation_after_termination(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     sources = [(index, {**_source_row(), "record_key": f"speed::{index}"}) for index in range(12)]
@@ -2473,8 +2473,9 @@ def test_parallel_projection_drain_timeout_discards_exact_pools_and_fails_closed
         await asyncio.sleep(0)
         started = asyncio.get_running_loop().time()
         task.cancel()
-        with pytest.raises(RuntimeError, match="drain exceeded 500 ms"):
+        with pytest.raises(asyncio.CancelledError):
             await task
+        assert task.cancelled() is True
         elapsed = asyncio.get_running_loop().time() - started
         assert 0.45 <= elapsed < 1.0
         for _lane, future, _worker in submitted:
@@ -2571,9 +2572,7 @@ def test_parallel_projection_serializes_and_resets_shared_controls_for_pool_reus
             output_revision=9,
             sequential_engine=None,
             sequential_vendor_resolver=None,
-            manual_rows_by_index=(
-                {index: [] for index, _source in sources} if manual else None
-            ),
+            manual_rows_by_index=({index: [] for index, _source in sources} if manual else None),
         )
 
     async def invoke() -> None:
@@ -2598,8 +2597,7 @@ def test_parallel_projection_serializes_and_resets_shared_controls_for_pool_reus
         while len(submissions) < 4:
             await asyncio.sleep(0)
         assert all(
-            not event_set and values == (0, 0)
-            for *_head, event_set, values in submissions[2:4]
+            not event_set and values == (0, 0) for *_head, event_set, values in submissions[2:4]
         )
         progress_values[0].value = 3
         progress_values[1].value = 3

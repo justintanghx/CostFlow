@@ -85,7 +85,7 @@ def test_deadline_transport_modules_parse_as_python311(relative_path):
     ast.parse(path.read_text(encoding="utf-8"), filename=str(path), feature_version=(3, 11))
 
 
-def test_live_http_request_uses_stably_bound_deadline_exception():
+def test_live_http_deadlines_do_not_spawn_unowned_request_threads():
     path = ROOT / "scripts" / "phase9_staging_client_performance.py"
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     module_imports = [
@@ -96,20 +96,13 @@ def test_live_http_request_uses_stably_bound_deadline_exception():
     live_http = next(
         node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "_LiveHttp"
     )
-    request = next(
-        node
-        for node in live_http.body
-        if isinstance(node, ast.FunctionDef) and node.name == "request"
-    )
 
-    assert len(module_imports) == 1
-    assert {alias.name for alias in module_imports[0].names} == {
-        "RequestDeadlineExceeded",
-        "run_with_deadline",
-    }
+    assert module_imports == []
     assert not any(
-        isinstance(node, ast.ImportFrom) and node.module == "costflow.services.request_deadline"
-        for node in ast.walk(request)
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "run_with_deadline"
+        for node in ast.walk(live_http)
     )
 
 
@@ -302,35 +295,16 @@ def test_httpx_operation_timeout_covers_a_stalled_tls_handshake():
 def test_connect_tls_complete_response_and_close_finish_promptly(tmp_path, monkeypatch):
     mod = _module()
     real_client = httpx.Client
-    real_run_with_deadline = mod.run_with_deadline
-    requested_deadlines = []
-
-    def contention_tolerant_deadline(
-        operation,
-        *,
-        timeout_seconds,
-        label,
-        cancel=None,
-    ):
-        requested_deadlines.append(timeout_seconds)
-        return real_run_with_deadline(
-            operation,
-            timeout_seconds=0.6,
-            label=label,
-            cancel=cancel,
-        )
-
-    monkeypatch.setattr(mod, "run_with_deadline", contention_tolerant_deadline)
 
     with _connect_tls_drip_server(tmp_path, delay_seconds=0.0) as (
         cert_path,
         origin_port,
         proxy_port,
     ):
+        monkeypatch.setenv("SSL_CERT_FILE", str(cert_path.resolve()))
 
         def client_factory(**kwargs):
-            context = ssl.create_default_context(cafile=str(cert_path))
-            return real_client(**{**kwargs, "verify": context})
+            return real_client(**kwargs)
 
         monkeypatch.setattr(httpx, "Client", client_factory)
         live = mod._LiveHttp(
@@ -354,8 +328,6 @@ def test_connect_tls_complete_response_and_close_finish_promptly(tmp_path, monke
             assert elapsed < 0.7
         finally:
             live.close()
-    assert requested_deadlines
-    assert all(deadline == 0.2 for deadline in requested_deadlines)
 
 
 def test_jobs_request_has_total_deadline_across_connect_tls_and_drip_response(
@@ -365,12 +337,12 @@ def test_jobs_request_has_total_deadline_across_connect_tls_and_drip_response(
     real_client = httpx.Client
 
     with _connect_tls_drip_server(tmp_path) as (cert_path, origin_port, proxy_port):
+        monkeypatch.setenv("SSL_CERT_FILE", str(cert_path.resolve()))
 
         def client_factory(**kwargs):
-            assert kwargs["verify"] is True
+            assert isinstance(kwargs["verify"], ssl.SSLContext)
             assert kwargs["proxy"] == f"http://127.0.0.1:{proxy_port}"
-            context = ssl.create_default_context(cafile=str(cert_path))
-            return real_client(**{**kwargs, "verify": context})
+            return real_client(**kwargs)
 
         monkeypatch.setattr(httpx, "Client", client_factory)
         live = mod._LiveHttp(
@@ -417,10 +389,10 @@ def test_authentication_has_total_deadline_across_connect_tls_and_drip_response(
         delay_seconds=0.01,
         response_body=login_body,
     ) as (cert_path, origin_port, proxy_port):
+        monkeypatch.setenv("SSL_CERT_FILE", str(cert_path.resolve()))
 
         def client_factory(**kwargs):
-            context = ssl.create_default_context(cafile=str(cert_path))
-            return real_client(**{**kwargs, "verify": context})
+            return real_client(**kwargs)
 
         monkeypatch.setattr(httpx, "Client", client_factory)
         live = mod._LiveHttp(
@@ -511,36 +483,23 @@ def test_sse_wait_and_blocking_cancel_have_a_total_deadline():
         release.set()
 
 
-def test_live_client_close_and_executor_shutdown_never_join_blocked_work():
+def test_executor_shutdown_cancels_then_boundedly_awaits_owned_work():
     mod = _module()
     release = threading.Event()
-
-    class Client:
-        @staticmethod
-        def close():
-            release.wait(5.0)
-
-    live = object.__new__(mod._LiveHttp)
-    live.client = Client()
-    live.timeout_seconds = 0.05
-    live._deadline_expired = threading.Event()
+    finished = threading.Event()
+    executor = ThreadPoolExecutor(max_workers=1)
+    future = executor.submit(lambda: (release.wait(), finished.set()))
+    executor._costflow_owned_futures = {future}
     started = time.perf_counter()
     try:
-        live.close()
+        with pytest.raises(mod.SamplingError, match="owned work did not stop"):
+            mod._shutdown_executor(executor, timeout_seconds=0.05)
         assert time.perf_counter() - started < 0.3
-        assert live._deadline_expired.is_set()
+        assert not finished.is_set()
     finally:
         release.set()
-
-    executor_release = threading.Event()
-    executor = ThreadPoolExecutor(max_workers=1)
-    executor.submit(executor_release.wait)
-    started = time.perf_counter()
-    try:
-        mod._shutdown_executor(executor)
-        assert time.perf_counter() - started < 0.3
-    finally:
-        executor_release.set()
+    assert finished.wait(0.5)
+    mod._shutdown_executor(executor, timeout_seconds=0.5)
 
 
 def test_desktop_harness_close_confirms_only_its_automation_exit(monkeypatch):

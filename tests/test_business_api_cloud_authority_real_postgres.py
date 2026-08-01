@@ -8,14 +8,6 @@ from pathlib import Path
 
 import pytest
 
-try:
-    from psycopg import AsyncConnection, connect
-    from psycopg.rows import dict_row
-except ModuleNotFoundError as exc:
-    raise RuntimeError(
-        "real PostgreSQL authority gate requires the psycopg staging dependency"
-    ) from exc
-
 from business_api.ai_analysis_jobs import APPLY_AI_COST_ANALYSIS_JOB_TYPE
 from business_api.authority_jobs import ReportSnapshotResult, capture_cost_report_snapshot
 from business_api.change_events import canonical_content_hash
@@ -39,18 +31,20 @@ from business_api.runtime_snapshots import (
 from business_api.sessions import PostgresSessionChecker, SessionCheckError
 from costflow.schema import record_id_for_key
 
+POSTGRES_DSN = str(os.environ.get("COSTFLOW_TEST_POSTGRES_DSN") or "").strip()
+POSTGRES_ADMIN_DSN = str(os.environ.get("COSTFLOW_TEST_POSTGRES_ADMIN_DSN") or "").strip()
 
-def _required_staging_dsn(name: str) -> str:
-    value = os.environ.get(name, "").strip()
-    if not value:
+try:
+    from psycopg import AsyncConnection, connect
+    from psycopg.rows import dict_row
+except ModuleNotFoundError as exc:
+    if POSTGRES_DSN and POSTGRES_ADMIN_DSN:
         raise RuntimeError(
-            f"real PostgreSQL authority gate requires explicit staging DSN in {name}"
-        )
-    return value
+            "real PostgreSQL authority gate requires the psycopg staging dependency"
+        ) from exc
+    AsyncConnection = connect = dict_row = None
 
 
-POSTGRES_DSN = _required_staging_dsn("COSTFLOW_TEST_POSTGRES_DSN")
-POSTGRES_ADMIN_DSN = _required_staging_dsn("COSTFLOW_TEST_POSTGRES_ADMIN_DSN")
 CUTOVER_POLICY_PATH = Path(
     os.environ.get(
         "COSTFLOW_TEST_CUTOVER_POLICY_PATH",

@@ -1134,10 +1134,40 @@ class PostgresReadModelProvider:
         limit: int = 200,
         cursor: str = "",
     ) -> dict[str, Any]:
+        return self._flow_projection(
+            project_ids=project_ids,
+            limit=limit,
+            cursor=cursor,
+            max_limit=500,
+        )
+
+    def complete_flow_projection(
+        self,
+        *,
+        project_ids: tuple[str, ...],
+        cursor: str = "",
+    ) -> dict[str, Any]:
+        """Read one large internal page for the complete runtime snapshot."""
+
+        return self._flow_projection(
+            project_ids=project_ids,
+            limit=5_000,
+            cursor=cursor,
+            max_limit=5_000,
+        )
+
+    def _flow_projection(
+        self,
+        *,
+        project_ids: tuple[str, ...],
+        limit: int,
+        cursor: str,
+        max_limit: int,
+    ) -> dict[str, Any]:
         clean_project_ids = tuple(
             sorted({_text(project_id) for project_id in project_ids if _text(project_id)})
         )
-        clean_limit = max(1, min(int(limit or 200), 500))
+        clean_limit = max(1, min(int(limit or 200), int(max_limit)))
 
         def fetch(query: str, params: tuple[Any, ...]) -> list[dict[str, Any]]:
             try:

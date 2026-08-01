@@ -2501,12 +2501,21 @@ def _load_prepared_gate_evidence(
         schema = str(payload["schema"])
     else:
         raise ValueError(f"{evidence_type} evidence schema must equal {RELEASE_EVIDENCE_SCHEMA}")
-    return _direct_evidence_descriptor(
+    descriptor = _direct_evidence_descriptor(
         resolved,
         evidence_type=evidence_type,
         schema=schema,
         release_binding=release_binding,
     )
+    if evidence_type == "current_source_performance":
+        receipts = payload.get("receipts")
+        receipts = receipts if isinstance(receipts, dict) else {}
+        qt_client = receipts.get("qt_client")
+        qt_client = qt_client if isinstance(qt_client, dict) else {}
+        descriptor["event_loop_contract"] = qt_client.get(
+            "event_loop_contract"
+        )
+    return descriptor
 
 
 def build_promotion_manifest(

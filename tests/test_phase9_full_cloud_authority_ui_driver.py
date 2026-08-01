@@ -3159,6 +3159,7 @@ def test_live_desktop_close_stops_transport_before_snapshot_worker_join() -> Non
         _v2_cloud_runtime=object(),
         _v2_cancel_cloud_change_listener=lambda: order.append("listener.cancel"),
         close=lambda: order.append("window.close"),
+        deleteLater=lambda: order.append("window.deleteLater"),
     )
     desktop = SimpleNamespace(
         window=window,
@@ -3178,6 +3179,7 @@ def test_live_desktop_close_stops_transport_before_snapshot_worker_join() -> Non
         ("snapshot.wait", 100),
     ]
     assert order.count("http.close") == 1
+    assert order[-2:] == ["window.deleteLater", "events"]
     assert window._v2_cloud_runtime is None
 
 

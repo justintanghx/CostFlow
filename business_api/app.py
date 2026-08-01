@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
+import time
 import uuid
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -755,6 +758,14 @@ async def _runtime_snapshot_payload(
             )
         )
     if clean_view in {"flow", "flow_projection"}:
+        complete_reader = getattr(provider, "complete_flow_projection", None)
+        if callable(complete_reader):
+            return await run_in_threadpool(
+                lambda: complete_reader(
+                    project_ids=project_ids,
+                    cursor=cursor,
+                )
+            )
         return await run_in_threadpool(
             lambda: provider.flow_projection(
                 project_ids=project_ids,
@@ -1044,6 +1055,66 @@ async def _runtime_complete_snapshot_payload(
     return normalize_runtime_snapshot(view_key, merged, preferences=preferences)
 
 
+_RUNTIME_SNAPSHOT_CACHE_LIMIT = 8
+
+
+async def _runtime_materialized_snapshot(
+    cache: OrderedDict,
+    provider: ReadModelProvider,
+    *,
+    view_key: str,
+    scope_key: str,
+    user: UserContext,
+    event_sequence: int,
+    event_scope_keys: tuple[str, ...] = (),
+    cursor: str = "",
+    limit: int = 1000,
+    source_keys: tuple[str, ...] = (),
+    project_ids: tuple[str, ...] = (),
+) -> tuple[dict[str, Any], str, str, str]:
+    """Reuse one exact-hash snapshot while its durable event cursor is unchanged."""
+
+    cache_key = (
+        user.user_id,
+        user.role,
+        user.org_id,
+        tuple(user.project_ids),
+        view_key,
+        scope_key,
+        cursor,
+        int(limit),
+        source_keys,
+        project_ids,
+        event_scope_keys,
+        int(event_sequence),
+    )
+    cached = cache.get(cache_key)
+    if cached is not None:
+        cache.move_to_end(cache_key)
+        return cached
+    payload = await _runtime_complete_snapshot_payload(
+        provider,
+        view_key=view_key,
+        scope_key=scope_key,
+        user=user,
+        cursor=cursor,
+        limit=limit,
+        source_keys=source_keys,
+        project_ids=project_ids,
+    )
+    content_hash = canonical_snapshot_content_hash(payload)
+    revision = str(
+        payload.get("projection_revision") if isinstance(payload, dict) else ""
+    ).strip() or f"{view_key}:{event_sequence}:{content_hash[:16]}"
+    generated_at = str(payload.get("generated_at") if isinstance(payload, dict) else "")
+    materialized = (payload, content_hash, revision, generated_at)
+    cache[cache_key] = materialized
+    cache.move_to_end(cache_key)
+    while len(cache) > _RUNTIME_SNAPSHOT_CACHE_LIMIT:
+        cache.popitem(last=False)
+    return materialized
+
+
 async def _require_user(
     request: Request,
     authorization: str = Header(default=""),
@@ -1114,6 +1185,7 @@ def create_app(
     )
     app.state.settings = settings
     app.state.auth_backend = auth_backend or SupabaseAuthBackend(settings)
+    app.state.owns_auth_backend = auth_backend is None
     app.state.impact_graph = graph
     supplied_pool = getattr(repository, "_pool", None) if repository is not None else None
     app.state.async_postgres_pool = supplied_pool or (
@@ -1147,6 +1219,7 @@ def create_app(
         if settings.business_db_dsn
         else InMemoryChangeEventStore()
     )
+    app.state.runtime_snapshot_cache = OrderedDict()
     if app.state.async_postgres_pool is not None:
         for component in (
             app.state.repository,
@@ -1163,9 +1236,17 @@ def create_app(
             if callable(close):
                 await run_in_threadpool(close)
         finally:
-            async_pool = app.state.async_postgres_pool
-            if async_pool is not None:
-                await async_pool.close()
+            try:
+                auth_close = getattr(app.state.auth_backend, "close", None)
+                if app.state.owns_auth_backend and callable(auth_close):
+                    await asyncio.wait_for(
+                        auth_close(),
+                        timeout=settings.request_timeout_seconds,
+                    )
+            finally:
+                async_pool = app.state.async_postgres_pool
+                if async_pool is not None:
+                    await async_pool.close()
 
     app.router.add_event_handler("shutdown", close_postgres_pools)
     app.state.import_lifecycle_store = import_lifecycle_store
@@ -1546,15 +1627,20 @@ def create_app(
                 scope_key=scope,
                 scope_keys=event_scope_keys,
             )
-            payload = await _runtime_complete_snapshot_payload(
-                provider,
-                view_key=view_key,
-                scope_key=scope,
-                user=user,
-                cursor=cursor,
-                limit=limit,
-                source_keys=tuple(source_keys),
-                project_ids=tuple(project_ids),
+            payload, content_hash, projection_revision, generated_at = (
+                await _runtime_materialized_snapshot(
+                    app.state.runtime_snapshot_cache,
+                    provider,
+                    view_key=view_key,
+                    scope_key=scope,
+                    user=user,
+                    event_sequence=event_sequence,
+                    event_scope_keys=tuple(event_scope_keys),
+                    cursor=cursor,
+                    limit=limit,
+                    source_keys=tuple(source_keys),
+                    project_ids=tuple(project_ids),
+                )
             )
         except (ReadModelUnavailable, InvalidReadModelCursor) as exc:
             raise HTTPException(
@@ -1566,13 +1652,6 @@ def create_app(
                 status_code=400,
                 detail={"code": "invalid_runtime_snapshot", "message": str(exc)},
             ) from exc
-        content_hash = canonical_snapshot_content_hash(payload)
-        projection_revision = str(
-            payload.get("projection_revision")
-            if isinstance(payload, dict)
-            else ""
-        ).strip() or f"{view_key}:{event_sequence}:{content_hash[:16]}"
-        generated_at = str(payload.get("generated_at") if isinstance(payload, dict) else "")
         return RuntimeSnapshotManifest(
             scope_key=scope,
             revision=projection_revision,
@@ -1615,15 +1694,20 @@ def create_app(
                 scope_key=scope,
                 scope_keys=event_scope_keys,
             )
-            payload = await _runtime_complete_snapshot_payload(
-                provider,
-                view_key=view_key,
-                scope_key=scope,
-                user=user,
-                cursor=cursor,
-                limit=limit,
-                source_keys=tuple(source_keys),
-                project_ids=tuple(project_ids),
+            payload, content_hash, revision, generated_at = (
+                await _runtime_materialized_snapshot(
+                    app.state.runtime_snapshot_cache,
+                    provider,
+                    view_key=view_key,
+                    scope_key=scope,
+                    user=user,
+                    event_sequence=event_sequence,
+                    event_scope_keys=tuple(event_scope_keys),
+                    cursor=cursor,
+                    limit=limit,
+                    source_keys=tuple(source_keys),
+                    project_ids=tuple(project_ids),
+                )
             )
         except (ReadModelUnavailable, InvalidReadModelCursor) as exc:
             raise HTTPException(
@@ -1635,13 +1719,6 @@ def create_app(
                 status_code=400,
                 detail={"code": "invalid_runtime_snapshot", "message": str(exc)},
             ) from exc
-        content_hash = canonical_snapshot_content_hash(payload)
-        revision = str(
-            payload.get("projection_revision")
-            if isinstance(payload, dict)
-            else ""
-        ).strip() or f"{view_key}:{event_sequence}:{content_hash[:16]}"
-        generated_at = str(payload.get("generated_at") if isinstance(payload, dict) else "")
         return RuntimeSnapshotEnvelope(
             view_key=str(view_key),
             scope_key=scope,
@@ -2508,6 +2585,7 @@ def create_app(
         user: UserContext = Depends(_require_user),
         max_jobs: int = Query(default=50, ge=1, le=200),
         job_ids: list[str] | None = Query(default=None),
+        wait_ms: int = Query(default=0, ge=0, le=30_000),
     ) -> ComputeJobRunResponse:
         _require_admin_access(user, feature="compute job runner")
         clean_job_ids = tuple(
@@ -2528,10 +2606,18 @@ def create_app(
                 },
             )
         repository: BusinessRepository = app.state.repository
-        return await repository.run_queued_compute_jobs(
-            max_jobs=max_jobs,
-            target_job_ids=clean_job_ids,
-        )
+        deadline = time.monotonic() + (wait_ms / 1000)
+        while True:
+            result = await repository.run_queued_compute_jobs(
+                max_jobs=max_jobs,
+                target_job_ids=clean_job_ids,
+            )
+            if result.attempted or wait_ms == 0:
+                return result
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return result
+            await asyncio.sleep(min(0.1, remaining))
 
     @app.get("/jobs/{job_id}", response_model=ComputeJobResponse)
     async def read_compute_job(

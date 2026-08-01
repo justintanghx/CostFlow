@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 import zlib
 from collections.abc import Iterable
 
@@ -76,8 +77,17 @@ class _Adapter:
     def observe_job(self, job_id):
         raise AssertionError("unused")
 
-    def stream_scope_changes(self, scope, *, last_event_id, stop_event=None) -> Iterable:
+    def stream_scope_changes(
+        self,
+        scope,
+        *,
+        last_event_id,
+        stop_event=None,
+        admission_event=None,
+    ) -> Iterable:
         self.subscribe_after.append(last_event_id)
+        if admission_event is not None:
+            admission_event.set()
         stream = self.event_streams.pop(0)
         if isinstance(stream, Exception):
             raise stream
@@ -173,7 +183,7 @@ def _envelope(manifest, payload):
     return SnapshotEnvelope(manifest=manifest, payload=payload)
 
 
-def test_validated_cache_requires_online_manifest_and_switches_atomically(tmp_path):
+def test_verified_warm_cache_is_usable_until_runtime_scope_invalidation(tmp_path):
     from costflow.services.cloud_runtime import (
         CloudRuntimeError,
         HttpCloudRuntime,
@@ -189,23 +199,22 @@ def test_validated_cache_requires_online_manifest_and_switches_atomically(tmp_pa
     first = HttpCloudRuntime(_Adapter([m1], [_envelope(m1, payload_v1)]), cache=store)
     assert first.load_authoritative_snapshot(_scope()).payload == payload_v1
 
-    offline = HttpCloudRuntime(
-        _Adapter([CloudRuntimeError("manifest unavailable")], []),
-        cache=store,
-    )
-    with pytest.raises(CloudRuntimeError, match="manifest unavailable"):
-        offline.load_authoritative_snapshot(_scope())
+    offline_adapter = _Adapter([CloudRuntimeError("manifest unavailable")], [])
+    offline = HttpCloudRuntime(offline_adapter, cache=store)
+    assert offline.load_authoritative_snapshot(_scope()).payload == payload_v1
+    assert offline_adapter.manifest_calls == 0
 
     failed_upgrade = HttpCloudRuntime(
-        _Adapter([m2], [CloudRuntimeError("download interrupted")]),
-        cache=store,
+        _Adapter([m2], [CloudRuntimeError("download interrupted")]), cache=store
     )
+    failed_upgrade._mark_scope_invalidated(_scope())
     with pytest.raises(CloudRuntimeError, match="download interrupted"):
         failed_upgrade.load_authoritative_snapshot(_scope())
     assert store.load(m1) is not None
     assert store.load(m2) is None
 
     upgraded = HttpCloudRuntime(_Adapter([m2], [_envelope(m2, payload_v2)]), cache=store)
+    upgraded._mark_scope_invalidated(_scope())
     assert upgraded.load_authoritative_snapshot(_scope()).payload == payload_v2
     assert store.load(m1) is None
     assert store.load(m2) is not None
@@ -378,7 +387,7 @@ def test_verified_snapshot_store_closes_constructor_connection(tmp_path, monkeyp
     connection.close.assert_called_once_with()
 
 
-def test_matching_online_manifest_may_publish_verified_cache_without_redownload(tmp_path):
+def test_matching_verified_cache_publishes_without_http_observer_or_redownload(tmp_path):
     from costflow.services.cloud_runtime import HttpCloudRuntime, VerifiedSnapshotStore
 
     payload = _ui_payload([{"id": "1"}])
@@ -390,7 +399,7 @@ def test_matching_online_manifest_may_publish_verified_cache_without_redownload(
     result = HttpCloudRuntime(adapter, cache=store).load_authoritative_snapshot(_scope())
 
     assert result.payload == payload
-    assert adapter.manifest_calls == 1
+    assert adapter.manifest_calls == 0
     assert adapter.snapshot_calls == 0
 
 
@@ -776,6 +785,165 @@ def test_sse_previous_hash_mismatch_reloads_even_without_sequence_gap(tmp_path):
     assert adapter.manifest_calls == 2
 
 
+def test_sse_event_invalidates_verified_warm_cache_before_next_load(tmp_path):
+    from costflow.services.cloud_runtime import ChangeEvent, HttpCloudRuntime, VerifiedSnapshotStore
+
+    payload_v1 = _ui_payload([{"id": "1", "amount": "1"}])
+    payload_v2 = _ui_payload([{"id": "1", "amount": "2"}])
+    m1 = _manifest("r1", payload_v1, 1)
+    m2 = _manifest("r2", payload_v2, 2)
+    event = ChangeEvent(
+        sequence=2,
+        scope=_scope(),
+        revision="r2",
+        content_hash=m2.content_hash,
+        previous_content_hash=m1.content_hash,
+        event_type="mutation",
+        payload={},
+    )
+    adapter = _Adapter(
+        [m1, m2],
+        [_envelope(m1, payload_v1), _envelope(m2, payload_v2)],
+        [[event]],
+    )
+    runtime = HttpCloudRuntime(
+        adapter,
+        cache=VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=_Protector()),
+    )
+
+    assert runtime.load_authoritative_snapshot(_scope()).payload == payload_v1
+    assert next(runtime.subscribe_scope_changes(_scope(), last_event_id=1)) == event
+    assert runtime.load_authoritative_snapshot(_scope()).payload == payload_v2
+    assert adapter.manifest_calls == 2
+
+
+def test_one_view_event_invalidates_warm_cache_for_other_views(tmp_path):
+    from costflow.services.cloud_runtime import ChangeEvent, HttpCloudRuntime, VerifiedSnapshotStore
+
+    flow_scope = _scope(view_key="flow")
+    cost_scope = _scope(view_key="cost_summary")
+    flow_payload = _ui_payload([{"id": "flow-1"}], view_key="flow")
+    cost_v1 = _ui_payload([{"id": "cost-1"}], view_key="cost_summary")
+    cost_v2 = _ui_payload([{"id": "cost-2"}], view_key="cost_summary")
+    flow_manifest = _manifest("flow-r1", flow_payload, 1, scope=flow_scope)
+    cost_m1 = _manifest("cost-r1", cost_v1, 1, scope=cost_scope)
+    cost_m2 = _manifest("cost-r2", cost_v2, 2, scope=cost_scope)
+    store = VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=_Protector())
+    store.activate(_envelope(flow_manifest, flow_payload))
+    store.activate(_envelope(cost_m1, cost_v1))
+    event = ChangeEvent(
+        sequence=2,
+        scope=flow_scope,
+        revision="flow-r2",
+        content_hash="flow-h2",
+        previous_content_hash=flow_manifest.content_hash,
+        event_type="mutation",
+        payload={},
+    )
+    adapter = _Adapter([cost_m2], [_envelope(cost_m2, cost_v2)], [[event]])
+    runtime = HttpCloudRuntime(adapter, cache=store)
+
+    assert runtime.load_authoritative_snapshot(cost_scope).payload == cost_v1
+    assert next(runtime.subscribe_scope_changes(flow_scope, last_event_id=1)) == event
+    assert runtime.load_authoritative_snapshot(cost_scope).payload == cost_v2
+    assert adapter.manifest_calls == 1
+
+
+def test_mutation_job_and_session_boundary_invalidate_before_refresh(tmp_path):
+    from costflow.services.cloud_runtime import (
+        HttpCloudRuntime,
+        JobStatus,
+        MutationCommand,
+        MutationResult,
+        SessionReady,
+        VerifiedSnapshotStore,
+    )
+
+    payloads = [_ui_payload([{"id": "1", "amount": str(value)}]) for value in range(1, 5)]
+    manifests = [
+        _manifest(f"r{index}", payload, index) for index, payload in enumerate(payloads, 1)
+    ]
+    store = VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=_Protector())
+    store.activate(_envelope(manifests[0], payloads[0]))
+
+    class Adapter(_Adapter):
+        boundary = None
+
+        def set_session_boundary_callback(self, callback):
+            self.boundary = callback
+
+        def submit_mutation(self, command):
+            del command
+            return MutationResult("mutation-r2", "mutation-h2", 2, {})
+
+        def observe_job(self, job_id):
+            return JobStatus(
+                job_id=job_id,
+                status="succeeded",
+                progress=1.0,
+                output_revision="job-r3",
+                progress_stage="succeeded",
+            )
+
+    adapter = Adapter(
+        manifests[1:],
+        [
+            _envelope(manifest, payload)
+            for manifest, payload in zip(manifests[1:], payloads[1:], strict=True)
+        ],
+    )
+    runtime = HttpCloudRuntime(adapter, cache=store)
+    boundaries = []
+    runtime.set_session_boundary_callback(boundaries.append)
+
+    assert runtime.load_authoritative_snapshot(_scope()).payload == payloads[0]
+    runtime.submit_mutation(
+        MutationCommand(
+            operation="update",
+            entity_type="flow",
+            entity_id="1",
+            expected_revision="r1",
+            payload={},
+            idempotency_key="mutation-1",
+            client_mutation_id="client-1",
+        )
+    )
+    assert runtime.load_authoritative_snapshot(_scope()).payload == payloads[1]
+    assert runtime.observe_job("job-1").status == "succeeded"
+    assert runtime.load_authoritative_snapshot(_scope()).payload == payloads[2]
+    adapter.boundary(SessionReady(user_id="u1", session_id="s2", active=True))
+    assert runtime.load_authoritative_snapshot(_scope()).payload == payloads[3]
+    assert [ready.session_id for ready in boundaries] == ["s2"]
+
+
+def test_invalidation_during_load_rejects_candidate_before_cache_or_publication(tmp_path):
+    from costflow.services.cloud_runtime import (
+        HttpCloudRuntime,
+        SnapshotVerificationError,
+        VerifiedSnapshotStore,
+    )
+
+    payload = _ui_payload([{"id": "1"}])
+    manifest = _manifest("r1", payload, 1)
+
+    class RacingAdapter(_Adapter):
+        runtime = None
+
+        def fetch_authoritative_snapshot(self, scope):
+            self.runtime._mark_scope_invalidated(scope)
+            return _envelope(manifest, payload)
+
+    adapter = RacingAdapter([], [])
+    store = VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=_Protector())
+    runtime = HttpCloudRuntime(adapter, cache=store)
+    adapter.runtime = runtime
+
+    with pytest.raises(SnapshotVerificationError, match="changed while"):
+        runtime.load_authoritative_snapshot(_scope())
+
+    assert store.load(manifest) is None
+
+
 def test_sse_disconnect_reconnects_from_last_event_id(tmp_path):
     from costflow.services.cloud_runtime import (
         ChangeEvent,
@@ -1069,7 +1237,7 @@ def test_http_runtime_fetches_embedded_manifest_and_payload_in_one_request(tmp_p
     assert client.calls[0][2]["params"] == {"scope_key": "p1", "view_key": "flow"}
 
 
-def test_http_runtime_revalidates_warm_verified_cache_without_refetching_payload(tmp_path):
+def test_http_runtime_uses_warm_verified_cache_without_an_http_observer(tmp_path):
     from costflow.services.cloud_runtime import (
         HttpCloudRuntime,
         HttpxCloudRuntimeAdapter,
@@ -1092,20 +1260,6 @@ def test_http_runtime_revalidates_warm_verified_cache_without_refetching_payload
                     "payload": payload,
                 },
             ),
-            _Response(
-                200,
-                {
-                    "scope_key": "p1",
-                    "projections": [
-                        {
-                            "view_key": "flow",
-                            "revision": manifest.revision,
-                            "content_hash": manifest.content_hash,
-                            "event_sequence": manifest.event_sequence,
-                        }
-                    ],
-                },
-            ),
         ]
     )
     adapter = HttpxCloudRuntimeAdapter(
@@ -1119,13 +1273,20 @@ def test_http_runtime_revalidates_warm_verified_cache_without_refetching_payload
         adapter,
         cache=VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=_Protector()),
     )
+    cache_loads = 0
+    original_load_current = runtime._cache.load_current
+
+    def counted_load_current(scope):
+        nonlocal cache_loads
+        cache_loads += 1
+        return original_load_current(scope)
+
+    runtime._cache.load_current = counted_load_current
 
     assert runtime.load_authoritative_snapshot(_scope()).payload == payload
     assert runtime.load_authoritative_snapshot(_scope()).payload == payload
-    assert [url.rsplit("/", 1)[-1] for _method, url, _kwargs in client.calls] == [
-        "snapshots",
-        "manifest",
-    ]
+    assert [url.rsplit("/", 1)[-1] for _method, url, _kwargs in client.calls] == ["snapshots"]
+    assert cache_loads == 1
 
 
 @pytest.mark.parametrize(
@@ -1423,6 +1584,124 @@ def test_http_sse_sends_last_event_id_and_parses_sequence():
 
     assert event.sequence == 9
     assert client.stream_calls[0][2]["headers"]["Last-Event-ID"] == "8"
+
+
+def test_http_sse_admission_requires_successful_stream_response():
+    from costflow.services.cloud_runtime import (
+        CloudRuntimeAuthError,
+        HttpxCloudRuntimeAdapter,
+        SessionReady,
+    )
+
+    admitted = threading.Event()
+    client = _SequencedStreamingHttpClient(
+        [
+            _StreamResponse(
+                [],
+                status=401,
+                payload={"code": "invalid_token", "message": "denied"},
+            ),
+            _StreamResponse(
+                [
+                    "id: 9",
+                    "event: mutation",
+                    'data: {"sequence":9,"revision":"r9","content_hash":"h9","payload":{}}',
+                    "",
+                ]
+            ),
+        ]
+    )
+    adapter = HttpxCloudRuntimeAdapter(
+        base_url="https://api.costflowx.com/business-api",
+        token_provider=lambda: "token",
+        session_id_provider=lambda: "s1",
+        session_registrar=lambda: SessionReady(user_id="u1", session_id="s1", active=True),
+        client=client,
+    )
+
+    with pytest.raises(CloudRuntimeAuthError):
+        next(
+            adapter.stream_scope_changes(
+                _scope(),
+                last_event_id=8,
+                admission_event=admitted,
+            )
+        )
+    assert admitted.is_set() is False
+
+    changes = adapter.stream_scope_changes(
+        _scope(),
+        last_event_id=8,
+        admission_event=admitted,
+    )
+    event = next(changes)
+    assert event.sequence == 9
+    assert admitted.is_set() is True
+    changes.close()
+    assert admitted.is_set() is False
+
+
+def test_runtime_reconnect_requires_new_stream_admission(tmp_path):
+    from costflow.services.cloud_runtime import (
+        ChangeEvent,
+        CloudRuntimeError,
+        HttpCloudRuntime,
+        VerifiedSnapshotStore,
+    )
+
+    scope = _scope()
+    payload = _ui_payload([{"id": "1"}])
+    manifest = _manifest("r1", payload, 1)
+    event = ChangeEvent(
+        sequence=2,
+        scope=scope,
+        revision="r2",
+        content_hash="h2",
+        event_type="mutation",
+        payload={},
+    )
+
+    class ReconnectingAdapter(_Adapter):
+        def __init__(self):
+            super().__init__([manifest], [_envelope(manifest, payload)])
+            self.admission_states = []
+
+        def stream_scope_changes(
+            self,
+            scope,
+            *,
+            last_event_id,
+            stop_event=None,
+            admission_event=None,
+        ):
+            del scope, last_event_id, stop_event
+            assert admission_event is not None
+            self.admission_states.append(admission_event.is_set())
+            admission_event.set()
+            if len(self.admission_states) == 1:
+                raise CloudRuntimeError("stream disconnected")
+            yield event
+
+    adapter = ReconnectingAdapter()
+    runtime = HttpCloudRuntime(
+        adapter,
+        cache=VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=_Protector()),
+        reconnect_delay_seconds=0,
+    )
+    admitted = threading.Event()
+    changes = runtime.subscribe_scope_changes(
+        scope,
+        last_event_id=1,
+        admission_event=admitted,
+    )
+
+    assert next(changes).event_type == "stream_disconnected"
+    assert admitted.is_set() is False
+    assert next(changes).event_type == "snapshot_reloaded"
+    assert admitted.is_set() is False
+    assert next(changes) == event
+    assert admitted.is_set() is True
+    assert adapter.admission_states == [False, False]
 
 
 def test_http_sse_session_unknown_announces_boundary_before_outer_reconnect():

@@ -327,25 +327,43 @@ if ($compileExit -ne 0) {
 }
 
 Write-Host "==> [2/5] pytest" -ForegroundColor Cyan
-$pytestReport = Join-Path $evidenceRoot "pytest.junit.xml"
-python -m pytest -n 8 --dist loadfile -q --junit-xml=$pytestReport
+$pytestEvidenceRoot = Join-Path $evidenceRoot "pytest-lanes"
+$pytestLaneReceipt = Join-Path $pytestEvidenceRoot "phase7s-pytest-lanes.json"
+python scripts/phase7s_pytest_lanes.py --lane all --evidence-dir $pytestEvidenceRoot
 $pytestExit = $LASTEXITCODE
 Record-Command "python" @(
-  "-m", "pytest", "-n", "8", "--dist", "loadfile", "-q",
-  "--junit-xml=$pytestReport"
+  "scripts/phase7s_pytest_lanes.py", "--lane", "all",
+  "--evidence-dir", $pytestEvidenceRoot
 ) $pytestExit
-python scripts/ci_check_pytest.py $pytestReport
-$pytestReportExit = $LASTEXITCODE
-Record-Command "python" @("scripts/ci_check_pytest.py", $pytestReport) $pytestReportExit
+$pytestLanePayload = $null
+$pytestReportExit = 0
+try {
+  if (-not (Test-Path -LiteralPath $pytestLaneReceipt -PathType Leaf)) {
+    throw "Phase 7S pytest lane receipt is missing"
+  }
+  $pytestLanePayload = Get-Content -LiteralPath $pytestLaneReceipt -Raw | ConvertFrom-Json
+  if (
+    $pytestLanePayload.schema -ne "costflow.phase7s.pytest_lanes.v1" -or
+    $null -eq $pytestLanePayload.P -or
+    $null -eq $pytestLanePayload.T
+  ) {
+    throw "Phase 7S pytest lane receipt identity binding is invalid"
+  }
+}
+catch {
+  $pytestReportExit = 1
+  Write-Host $_.Exception.Message -ForegroundColor Red
+}
+Record-Command "internal" @("validate Phase 7S pytest lane receipt") $pytestReportExit
 Record-Section "pytest" ([ordered]@{
-  pytest = $pytestExit
-  junit_validation = $pytestReportExit
+  lanes = $pytestExit
+  receipt_validation = $pytestReportExit
 })
 if ($pytestReportExit -ne 0) {
-  Write-Host "pytest JUnit validation FAILED; continuing remaining gate sections" -ForegroundColor Red
+  Write-Host "pytest lane receipt validation FAILED; continuing remaining gate sections" -ForegroundColor Red
 }
 if ($pytestExit -ne 0) {
-  Write-Host "pytest process exited $pytestExit" -ForegroundColor Red
+  Write-Host "pytest lanes exited $pytestExit" -ForegroundColor Red
 }
 
 Write-Host "==> [3/5] ruff (enforced on tests/)" -ForegroundColor Cyan
@@ -474,7 +492,19 @@ $receipt = [ordered]@{
   worktree_clean = $worktreeClean
   commands = @($commandReceipts)
   sections = @($sectionResults)
-  junit = Observed-File $pytestReport
+  phase7s_identity = if ($null -ne $pytestLanePayload) {
+    [ordered]@{
+      canonical_plan = $pytestLanePayload.canonical_plan
+      P = $pytestLanePayload.P
+      T = $pytestLanePayload.T
+    }
+  } else { $null }
+  pytest_lanes = Observed-File $pytestLaneReceipt
+  junit = @(
+    Observed-File (Join-Path $pytestEvidenceRoot "lane-a\pytest.junit.xml")
+    Observed-File (Join-Path $pytestEvidenceRoot "lane-b\pytest.junit.xml")
+    Observed-File (Join-Path $pytestEvidenceRoot "lane-c\pytest.junit.xml")
+  )
   stdout = Observed-File $transcriptPath
 }
 $receiptPath = Join-Path $evidenceRoot "full-quality-gate.json"

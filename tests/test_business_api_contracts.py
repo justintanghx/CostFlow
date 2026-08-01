@@ -1,15 +1,19 @@
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import json
+import time
 from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 from openpyxl import Workbook
 
 from business_api import create_app
+from business_api.auth import AuthError, SupabaseAuthBackend
 from business_api.config import Settings
 from business_api.models import ComputeJobStartRequest, QueuedJob, TokenResponse, UserContext
 from business_api.permissions import PermissionRule, check_business_permission
@@ -72,6 +76,119 @@ class FakeSessionChecker:
         self.calls.append((user.user_id, session_id))
         if self.revoked:
             raise SessionCheckError("session_revoked", "session was revoked")
+
+
+class _RecordingAuthHttpClient:
+    instances = []
+
+    def __init__(self, **kwargs) -> None:
+        self.kwargs = kwargs
+        self.get_tokens = []
+        self.post_calls = 0
+        self.put_calls = 0
+        self.closed = False
+        self.instances.append(self)
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, traceback):
+        await self.aclose()
+
+    async def get(self, _url, *, headers):
+        token = str(headers["Authorization"]).removeprefix("Bearer ")
+        self.get_tokens.append(token)
+        status_code = {"bad-401": 401, "bad-403": 403}.get(token, 200)
+        payload = {
+            "id": f"user-{token}",
+            "app_metadata": {
+                "role": "editor",
+                "org_id": "local",
+                "project_ids": ["project-1"],
+            },
+            "user_metadata": {"display_name": token},
+        }
+        return SimpleNamespace(status_code=status_code, json=lambda: payload)
+
+    async def post(self, _url, *, headers, json):
+        del headers, json
+        self.post_calls += 1
+        payload = {
+            "access_token": "signed-in-token",
+            "refresh_token": "refresh-token",
+            "expires_in": 3600,
+            "user": {
+                "id": "user-login",
+                "app_metadata": {
+                    "role": "editor",
+                    "org_id": "local",
+                    "project_ids": ["project-1"],
+                },
+                "user_metadata": {"display_name": "Login"},
+            },
+        }
+        return SimpleNamespace(status_code=200, json=lambda: payload)
+
+    async def put(self, _url, *, headers, json):
+        del headers, json
+        self.put_calls += 1
+        return SimpleNamespace(status_code=200)
+
+    async def aclose(self):
+        self.closed = True
+
+
+def test_supabase_auth_reuses_transport_without_caching_introspection(monkeypatch):
+    _RecordingAuthHttpClient.instances = []
+    monkeypatch.setattr(
+        "business_api.auth.httpx.AsyncClient",
+        _RecordingAuthHttpClient,
+    )
+    backend = SupabaseAuthBackend(_settings())
+
+    async def exercise():
+        await backend.user_from_bearer("token-1")
+        await backend.user_from_bearer("token-1")
+        await asyncio.gather(
+            backend.user_from_bearer("token-2"),
+            backend.user_from_bearer("token-2"),
+        )
+        for token in ("bad-401", "bad-403"):
+            with pytest.raises(AuthError, match=f"token rejected \\({token[-3:]}\\)"):
+                await backend.user_from_bearer(token)
+        await backend.sign_in("tester", "password")
+        await backend.change_password("token-1", "new-password")
+        await backend.close()
+
+    asyncio.run(exercise())
+
+    [client] = _RecordingAuthHttpClient.instances
+    assert client.get_tokens == [
+        "token-1",
+        "token-1",
+        "token-2",
+        "token-2",
+        "bad-401",
+        "bad-403",
+    ]
+    assert client.post_calls == 1
+    assert client.put_calls == 1
+    assert client.closed is True
+
+
+def test_business_api_shutdown_closes_owned_auth_transport(monkeypatch):
+    _RecordingAuthHttpClient.instances = []
+    monkeypatch.setattr(
+        "business_api.auth.httpx.AsyncClient",
+        _RecordingAuthHttpClient,
+    )
+    app = create_app(_settings())
+
+    with TestClient(app) as client:
+        assert client.get("/health").status_code == 200
+
+    [auth_client] = _RecordingAuthHttpClient.instances
+    assert auth_client.closed is True
 
 
 def test_mutation_queued_job_contract_preserves_live_worker_status() -> None:
@@ -542,6 +659,38 @@ def test_business_api_compute_job_run_once_requires_admin() -> None:
 
     assert response.status_code == 403
     assert response.json()["code"] == "admin_access_required"
+
+
+def test_business_api_compute_job_run_once_waits_for_new_work() -> None:
+    client = _client()
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+        pending_run = executor.submit(
+            client.post,
+            "/jobs/run-once?max_jobs=1&wait_ms=1000",
+            headers=_admin_headers(),
+        )
+        time.sleep(0.15)
+        assert not pending_run.done()
+
+        created = client.post(
+            "/mutations",
+            headers=_admin_headers(),
+            json={
+                "operation": "upsert",
+                "entity_type": "project_profile",
+                "entity_id": "project-1",
+                "base_revision": 0,
+                "payload": {"latest_progress": "framing"},
+                "client_mutation_id": "client-long-poll-job-1",
+            },
+        )
+        run = pending_run.result(timeout=2)
+
+    assert created.status_code == 200
+    assert run.status_code == 200
+    assert run.json()["attempted"] == 1
+    assert run.json()["items"][0]["job_id"] == created.json()["queued_jobs"][0]["job_id"]
 
 
 def test_business_api_compute_job_run_once_marks_known_jobs_done_only_with_output() -> None:

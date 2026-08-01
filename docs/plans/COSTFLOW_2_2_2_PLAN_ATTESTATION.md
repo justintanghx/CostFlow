@@ -3,12 +3,19 @@
 ## Authority
 
 - Plan: `docs/plans/COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md`
-- Plan SHA-256: `4716A2A18D15C91AD3C36BDD1395629324F4BF2D5809D70ADDD6E9878F8D4F0C`
+- Plan SHA-256: `D36FFFF67986DCE42A3CD64512F27F9F70F5544556AFC63D12EE7D345C5EF749`
 - User approval: explicit `PLEASE IMPLEMENT THIS PLAN` on 2026-07-19.
-- Stabilization HEAD: `dbfb03e875f38b5d9d9e514a8f41f212db2d3ec0`
-- Stabilization tree: `f94359b49a50edb543d3138a7011c5338751765c`
-- Current state: `PHASE_2_DIRTY_IMPLEMENTATION`
-- Planned exact H: not yet created.
+- Phase 7S approval: explicit `PHASE 7S — RELEASE GATE AND CERTIFICATION STABILIZATION` on 2026-08-02.
+- Stabilization intake HEAD: `aeb06a37e026b982473b822e19fbe518bae5aa58`
+- Stabilization intake tree: `ee612fbdcdcb7c44758a63f6650f2a1e2ad3d762`
+- Current state: `PHASE_7S_STABILIZATION`
+- P/T identity: both manifests are mandatory for every Phase 7S evidence item;
+  evaluator-only files in `business_api/` and non-shipping `velopack_poc/`
+  files belong to T and are excluded from P by the canonical path-level policy.
+- Current checkpoint:
+  `C:\tmp\costflow-phase7s-stabilization-aeb06a37-20260802-01\CURRENT_EXECUTION_CHECKPOINT.json`.
+- Stabilization commit/tree: recorded after commit in the external CURRENT
+  checkpoint; not self-embedded here (see Release binding rule).
 - Parity-candidate/release-final status: not yet reached.
 
 The plan hash is the canonical UTF-8 logical-text SHA-256 used by the release
@@ -213,15 +220,18 @@ or release ordering requires renewed user approval.
 
 ## Current phase binding
 
-Phase 0 and Phase 1 are complete and must not be rerun. The dirty standalone Gate was a
-stabilization diagnostic only; it is not a BUSINESS terminal, exact-H PASS,
-parity candidate, release-final H or release artifact.
+Phase 7, Phase 7R and the old exact-H campaign are closed. Phase 7R ended in
+`PHASE7R_TERMINAL_RED`; its evidence is retained but cannot be rerun or treated
+as GREEN. The only current authority is `PHASE_7S_STABILIZATION` in the exact
+workspace and intake identity above.
 
-Phase 2 remains one dirty implementation batch. It must not stage or commit.
-The one planned exact H may be created only after Phase 3 real Ramp focused
-staging is GREEN. Existing dirty changes must not be restored, stashed, reset,
-cleaned or replaced. Focused/static/mock/loopback feedback creates neither
-formal evidence nor an intermediate H, source archive or installer.
+Phase 7S stabilizes tests, runners, evaluators, plan and quality gates. It uses
+independent P (shipping product/source/migration payload) and T
+(tests/runner/evaluator/plan/gate) manifests. Git commit/tree remain recorded,
+but are not the sole product identity. Tool-only changes must preserve P.
+Focused tests and the three local/CI lanes are non-formal. This phase does not
+run root05, formal performance, Phase 8/9, production, source-archive creation
+or release-H freezing. A clean stabilization commit is not release-final.
 
 ## Release binding rule
 

@@ -180,6 +180,23 @@ class CloudAuthorityState:
         if not bool(getattr(ready, "active", False)):
             raise SnapshotValidationError("active cloud session is required")
         envelope = runtime.load_authoritative_snapshot(scope)
+        manifest = getattr(envelope, "manifest", None)
+        current = self.current(scope)
+        if (
+            manifest is not None
+            and current is not None
+            and current.revision == str(getattr(manifest, "revision", "") or "")
+            and current.content_hash == str(getattr(manifest, "content_hash", "") or "")
+            and current.event_sequence == int(getattr(manifest, "event_sequence", 0) or 0)
+        ):
+            with self._lock:
+                if (
+                    int(generation) != self._generation
+                    or _scope_signature(scope) != self._active_scope_signature
+                ):
+                    raise SnapshotValidationError("stale generation cannot publish cloud view")
+                self._snapshots[_scope_signature(scope)] = current
+            return current
         snapshot = validate_view_snapshot(envelope, expected_scope=scope)
         with self._lock:
             if (

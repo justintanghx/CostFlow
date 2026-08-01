@@ -429,6 +429,14 @@ def _operation_family_spec(operation: Mapping[str, Any]) -> _OperationFamilySpec
             family = "static.stable_button"
             strategy = "static.exact_button"
             interaction = "modal_cancel_click"
+        elif category == "button" and object_name:
+            family = "static.stable_button_object_name"
+            strategy = "static.exact_button_object_name"
+            interaction = "modal_cancel_click"
+        elif category == "context_menu" and owner and str(attributes.get("path") or "").strip():
+            family = "static.source_hierarchy_context_menu"
+            strategy = "static.source_hierarchy"
+            interaction = "inspect"
         elif (
             not action_id
             and not object_name
@@ -820,7 +828,8 @@ def execute_direct_create_ui_entry(
     """Invoke the representative contract UUID create through its shipping Qt entry."""
     from unittest.mock import Mock, patch
 
-    from PyQt6.QtWidgets import QInputDialog
+    from PyQt6.QtCore import QTimer
+    from PyQt6.QtWidgets import QApplication, QDialog, QInputDialog
 
     toolbar = getattr(window, "_v2_top_toolbar", None)
     button = getattr(toolbar, "btn_master_add_row", None)
@@ -832,15 +841,30 @@ def execute_direct_create_ui_entry(
     answers = tuple(str(value) for value in dialog_answers)
     if strategy != "uuid" or len(answers) != 1:
         raise HarnessError("performance create requires one contract UUID dialog answer")
-    with (
-        patch.object(
-            QInputDialog,
-            "getText",
-            return_value=(answers[0], True),
-        ),
-        patch.object(uuid, "uuid4", return_value=Mock(hex=clean_entity_id)),
-    ):
+    application = QApplication.instance()
+    if application is None:
+        raise HarnessError("performance create requires an active QApplication")
+    dialog_state = {"answered": False, "attempts": 0, "cancelled": False}
+
+    def answer_input_dialog() -> None:
+        if dialog_state["cancelled"]:
+            return
+        dialog_state["attempts"] += 1
+        modal = application.activeModalWidget()
+        if isinstance(modal, QInputDialog):
+            modal.setTextValue(answers[0])
+            modal.done(QDialog.DialogCode.Accepted)
+            dialog_state["answered"] = True
+            return
+        if dialog_state["attempts"] < 100:
+            QTimer.singleShot(1, answer_input_dialog)
+
+    QTimer.singleShot(0, answer_input_dialog)
+    with patch.object(uuid, "uuid4", return_value=Mock(hex=clean_entity_id)):
         button.click()
+    dialog_answered = bool(dialog_state["answered"])
+    if not dialog_answered:
+        dialog_state["cancelled"] = True
     completion = await_complete()
     failure = str(getattr(window, "_v2_cloud_last_mutation_error", "") or "")
     if failure:
@@ -848,7 +872,7 @@ def execute_direct_create_ui_entry(
     return {
         "control_id": "toolbar.create",
         "strategy": "uuid",
-        "dialog_answer_count": 1,
+        "dialog_answer_count": int(dialog_answered),
         "completion": completion,
     }
 
@@ -3401,6 +3425,8 @@ class _TrackedCostFlowProbe:
                 raise HarnessError("contract create edit guard was not called")
             if trace["guard_decision"] is not True:
                 raise HarnessError("contract create edit guard returned false")
+            if ui_receipt.get("dialog_answer_count") != 1:
+                raise HarnessError("contract create dialog answer was not admitted")
             if trace["submit_called"] is not True:
                 raise HarnessError("contract create authoritative submit was not called")
             if trace["submit_return"] is not True:

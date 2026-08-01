@@ -133,9 +133,7 @@ def test_ledger_add_contract_global_no_prefill(loaded_window):
     assert str(new[0]["project_id"] or "") == ""  # 全局新增不预挂项目
 
 
-def test_cloud_ledger_add_contract_requires_exact_single_project_scope(
-    loaded_window, monkeypatch
-):
+def test_cloud_ledger_add_contract_requires_exact_single_project_scope(loaded_window, monkeypatch):
     from PyQt6.QtWidgets import QMessageBox
 
     window = loaded_window
@@ -174,15 +172,11 @@ def test_cloud_ledger_add_contract_requires_exact_single_project_scope(
     ]
 
 
-def test_cloud_ledger_add_contract_cancel_or_blank_name_does_not_submit(
-    loaded_window, monkeypatch
-):
+def test_cloud_ledger_add_contract_cancel_or_blank_name_does_not_submit(loaded_window, monkeypatch):
     from PyQt6.QtWidgets import QInputDialog, QMessageBox
 
     window = loaded_window
-    window._nav_scope = SimpleNamespace(
-        scope_type="project_id", keys=lambda: ("P-A",)
-    )
+    window._nav_scope = SimpleNamespace(scope_type="project_id", keys=lambda: ("P-A",))
     monkeypatch.setattr(window, "_v2_cloud_authority_active", lambda: True)
     answers = iter([("ignored", False), ("   ", True)])
     monkeypatch.setattr(
@@ -216,9 +210,7 @@ def test_cloud_ledger_add_contract_submits_scoped_project_and_trimmed_name(
     from PyQt6.QtWidgets import QInputDialog
 
     window = loaded_window
-    window._nav_scope = SimpleNamespace(
-        scope_type="project_id", keys=lambda: ("P-A",)
-    )
+    window._nav_scope = SimpleNamespace(scope_type="project_id", keys=lambda: ("P-A",))
     monkeypatch.setattr(window, "_v2_cloud_authority_active", lambda: True)
     monkeypatch.setattr(window, "_v2_cloud_runtime_instance", lambda: object())
     monkeypatch.setattr(

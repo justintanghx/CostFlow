@@ -2618,6 +2618,34 @@ def _source_performance_binding() -> dict[str, str]:
     }
 
 
+def _source_performance_event_loop_contract() -> dict[str, object]:
+    classes = {}
+    for sample_class, stage in (
+        ("cold_async_publication", "cold_publication"),
+        ("direct_user_operation", "filter"),
+        ("startup", "desktop_construct"),
+        ("login", "authenticate_and_register"),
+        ("main_interactive", "desktop_configure"),
+    ):
+        classes[sample_class] = {
+            "sample_class": sample_class,
+            "samples_ms": [1.0],
+            "sample_stages": [stage],
+            "sample_classes": [sample_class],
+            "p95_ms": 1.0,
+            "p99_ms": 1.0,
+            "max_ms": 1.0,
+            "max_sample_stage": stage,
+            "max_sample_class": sample_class,
+            "within_budget": True,
+        }
+    return {
+        "schema": "costflow.phase7s.event_loop_contract.v1",
+        "classes": classes,
+        "within_budget": True,
+    }
+
+
 def _source_performance_descriptor(path: Path) -> dict[str, object]:
     return {
         "path": str(path.resolve()),
@@ -2820,9 +2848,7 @@ def _source_performance_product_receipt(
                 "release_database_fingerprint": binding["database_fingerprint"],
                 "python_runtime": {
                     **product_runner.PORTABLE_PYTHON_IDENTITY,
-                    "path": str(
-                        Path(product_runner.PORTABLE_PYTHON_IDENTITY["path"]).resolve()
-                    ),
+                    "path": str(Path(product_runner.PORTABLE_PYTHON_IDENTITY["path"]).resolve()),
                     "business_worker_count": product_runner.BUSINESS_WORKER_COUNT,
                 },
                 "business_endpoint": product_runner.BUSINESS_ENDPOINT,
@@ -2992,6 +3018,7 @@ def test_current_source_performance_fans_in_sha_bound_raw_receipts(
         "qt_client": {
             "binding": binding,
             "business_evidence": business_evidence,
+            "ui_event_loop_gap": _source_performance_event_loop_contract(),
         },
         "query_plan_production": _source_performance_query_receipt(
             "production",
@@ -3030,6 +3057,10 @@ def test_current_source_performance_fans_in_sha_bound_raw_receipts(
     assert result["ready"] is True
     assert result["blocking_failures"] == []
     assert result["receipts"]["projection_server"]["sha256"] == _sha256(paths["projection_server"])
+    assert (
+        result["receipts"]["qt_client"]["event_loop_contract"]
+        == (payloads["qt_client"]["ui_event_loop_gap"])
+    )
     assert all(
         receipt["ready"] is True
         for receipt in (
@@ -3063,6 +3094,26 @@ def test_current_source_performance_fans_in_sha_bound_raw_receipts(
         "projection_server:receipt validator failed closed:ValueError" in item
         for item in red["blocking_failures"]
     )
+
+    qt_payload = json.loads(paths["qt_client"].read_text(encoding="utf-8"))
+    qt_payload["ui_event_loop_gap"]["classes"]["cold_async_publication"]["p99_ms"] = 999.0
+    paths["qt_client"].write_text(json.dumps(qt_payload), encoding="utf-8")
+    monkeypatch.setattr(
+        mod,
+        "validate_projection_performance_evidence",
+        lambda *_args, **_kwargs: [],
+    )
+    drifted = mod.collect_current_source_performance_evidence(
+        business_scenario=tmp_path / "scenario.json",
+        business_gate=tmp_path / "gate.json",
+        projection_server_evidence=paths["projection_server"],
+        qt_client_evidence=paths["qt_client"],
+        production_query_plan_evidence=paths["query_plan_production"],
+        synthetic_2x_query_plan_evidence=paths["query_plan_synthetic_2x"],
+        product_operation_evidence=paths["product_operations"],
+    )
+    assert drifted["ready"] is False
+    assert any("qt_client:event-loop" in failure for failure in drifted["blocking_failures"])
 
 
 def test_current_source_performance_rejects_query_and_product_matrix_gaps(
@@ -3170,10 +3221,7 @@ def test_product_performance_rejects_runtime_lifecycle_drift(
             expected_binding=binding,
             expected_business_evidence=business_evidence,
         )
-        assert any(
-            item.endswith(":1") and "Business runtime" in item
-            for item in failures
-        )
+        assert any(item.endswith(":1") and "Business runtime" in item for item in failures)
 
 
 def test_cli_current_source_performance_writes_only_a_new_artifact(

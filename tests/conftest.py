@@ -20,14 +20,68 @@ from __future__ import annotations
 import os
 from types import SimpleNamespace
 
-# Must be set before the first QApplication is instantiated anywhere.
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-
 import pytest
 from openpyxl import Workbook
 
 from costflow.db import FlowTransactionDAO
 from costflow.schema import COLUMN_HEADERS, COLUMN_KEYS
+
+# Must be set before the first QApplication is instantiated anywhere.
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+
+_PHASE7S_GATE_MARKERS = ("gate_a", "gate_b", "gate_c")
+_PHASE7S_GATE_B_MODULES = {
+    "test_phase9_staging_client_transport_timeout.py",
+    "test_signed_gui_acceptance.py",
+}
+_PHASE7S_GATE_C_MODULES = {"test_business_api_cloud_authority_real_postgres.py"}
+_PHASE7S_POSTGRES_FIXTURES = {
+    "postgres_dsn",
+    "shared_postgres_dsn",
+    "shadow_dsn",
+    "shadow_admin_dsn",
+}
+
+
+def _phase7s_default_gate_marker(item: pytest.Item) -> str:
+    module_name = item.path.name
+    if module_name in _PHASE7S_GATE_B_MODULES:
+        return "gate_b"
+    if module_name in _PHASE7S_GATE_C_MODULES or _PHASE7S_POSTGRES_FIXTURES.intersection(
+        item.fixturenames
+    ):
+        return "gate_c"
+    return "gate_a"
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    del config
+    runtime_dsn = str(os.environ.get("COSTFLOW_TEST_POSTGRES_DSN") or "").strip()
+    admin_dsn = str(os.environ.get("COSTFLOW_TEST_POSTGRES_ADMIN_DSN") or "").strip()
+    if bool(runtime_dsn) != bool(admin_dsn):
+        raise pytest.UsageError("Phase 7S gate C requires both runtime and admin PostgreSQL DSNs")
+    missing_postgres = not runtime_dsn
+    for item in items:
+        existing = [name for name in _PHASE7S_GATE_MARKERS if item.get_closest_marker(name)]
+        if not existing:
+            marker_name = _phase7s_default_gate_marker(item)
+            item.add_marker(getattr(pytest.mark, marker_name))
+            existing = [marker_name]
+        if len(existing) != 1:
+            raise pytest.UsageError(
+                f"{item.nodeid} must belong to exactly one Phase 7S gate lane: {existing}"
+            )
+        if existing[0] == "gate_c" and missing_postgres:
+            item.add_marker(
+                pytest.mark.skip(
+                    reason=(
+                        "Phase 7S gate C requires explicit disposable PostgreSQL runtime "
+                        "and admin DSNs"
+                    )
+                )
+            )
 
 
 def _replace_source_test_seed(
@@ -218,7 +272,7 @@ def sample_workbook(tmp_path_factory) -> str:
 
 
 @pytest.fixture(autouse=True)
-def _silence_dialogs(monkeypatch):
+def _silence_dialogs(monkeypatch, request):
     """Make every modal dialog non-blocking so tests never hang."""
     from PyQt6.QtWidgets import (
         QDialog,
@@ -230,14 +284,25 @@ def _silence_dialogs(monkeypatch):
 
     ok = QMessageBox.StandardButton.Ok
     no = QMessageBox.StandardButton.No
+    real_input_dialog = request.node.get_closest_marker("real_qt_input_dialog")
     for name in ("information", "warning", "critical", "about"):
         monkeypatch.setattr(QMessageBox, name, staticmethod(lambda *a, **k: ok))
     monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: no))
-    monkeypatch.setattr(QDialog, "exec", lambda self, *a, **k: QDialog.DialogCode.Rejected)
+    if real_input_dialog is None:
+        monkeypatch.setattr(
+            QDialog,
+            "exec",
+            lambda self, *a, **k: QDialog.DialogCode.Rejected,
+        )
     monkeypatch.setattr(QProgressDialog, "exec", lambda self, *a, **k: 0)
     monkeypatch.setattr(QProgressDialog, "show", lambda self, *a, **k: None)
     monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: ("", "")))
-    monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("", False)))
+    if real_input_dialog is None:
+        monkeypatch.setattr(
+            QInputDialog,
+            "getText",
+            staticmethod(lambda *a, **k: ("", False)),
+        )
 
 
 @pytest.fixture

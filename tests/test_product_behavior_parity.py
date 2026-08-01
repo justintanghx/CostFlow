@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from scripts import phase9_product_behavior_parity as gate
+from scripts import phase9_product_behavior_real_ui as real_ui
 from scripts import phase9_product_behavior_runner as product_runner
 from scripts.product_behavior_runtime_required import canonical_sha256
 
@@ -60,6 +61,7 @@ def history_repo(tmp_path: Path) -> tuple[Path, str, str, str, str]:
         "    COST_CODE = 'cost_code'\n"
         "def build_menu():\n"
         "    open_action = QAction('Open')\n"
+        "    open_action.setProperty('costflow_action_id', 'shell.open')\n"
         "    run_button = QPushButton('Run')\n"
         "    tabs.addTab(widget, 'Details')\n"
         "    return open_action\n"
@@ -81,11 +83,12 @@ def history_repo(tmp_path: Path) -> tuple[Path, str, str, str, str]:
         "    PAYMENT = 'payment'\n"
         "def build_menu():\n"
         "    open_action = QAction('Open Cloud')\n"
+        "    open_action.setProperty('costflow_action_id', 'shell.open')\n"
         "    run_button = QPushButton('Run')\n"
         "    tabs.addTab(widget, 'Details')\n"
         "    return open_action\n"
         "COLUMNS = [GridColumn('amount', 'Amount', 'finance', width=140)]\n"
-        "EXPORT_COLUMNS = ('amount',)\n",
+        "EXPORT_COLUMNS = ('amount', 'vendor')\n",
         encoding="utf-8",
     )
     current_commit, current_tree = _commit(repo, "current")
@@ -139,7 +142,7 @@ def _mini_contract(repo: Path | None = None, ref: str | None = None) -> dict:
             "ui_test",
         ],
         "required_views": ["flow"],
-        "required_imports": ["source_speed_lark"],
+        "required_imports": ["source_speed_lark", "off_process_cost"],
         "entry_operation_templates": ["enter", "filter"],
         "performance_contract": {
             "datasets": ["production", "synthetic_2x"],
@@ -745,7 +748,7 @@ def _runner_evidence(
             "fixture_reset": True,
         },
         "views": ["flow"],
-        "imports": ["source_speed_lark"],
+        "imports": list(contract["required_imports"]),
         "scenarios": [
             _scenario(
                 "view.flow.structure",
@@ -781,6 +784,15 @@ def _runner_evidence(
             ),
             _scenario(
                 "import.source_speed_lark.roundtrip",
+                {
+                    "preview": {"rows": 1},
+                    "confirm": {"revision": 7},
+                    "visible_record_ids": ["row-1"],
+                    "exported_record_ids": ["row-1"],
+                },
+            ),
+            _scenario(
+                "import.off_process_cost.roundtrip",
                 {
                     "preview": {"rows": 1},
                     "confirm": {"revision": 7},
@@ -856,36 +868,81 @@ def _runner_evidence(
         "sha256": hashlib.sha256(inventory_path.read_bytes()).hexdigest(),
         "binding": inventory["binding"],
     }
-    evidence["entry_operations"] = [
-        {
-            "operation_id": row["operation_id"],
-            "scenario_id": row["scenario_id"],
-            "status": "GREEN",
-            "ui_entrypoint": row["operation_id"],
-            "semantic_control_id": row["operation_id"],
-            "state": {"visible_record_ids": ["row-1"]},
-            **({"measurements": measurements} if kind == "current" else {}),
-        }
-        for row in inventory["operations"]
-    ]
-    evidence["entry_operation_summary"] = {
-        "expected_count": len(inventory["operations"]),
-        "observed_count": len(inventory["operations"]),
-        "green_count": len(inventory["operations"]),
-        "red_count": 0,
-        "slowest_top_n": (
-            [
-                {"operation_id": row["operation_id"], "stable_ms": 100.0}
-                for row in inventory["operations"]
+    if kind == "current":
+        mappings = real_ui.performance_operation_mappings(inventory["operations"])
+        source_measurements = {
+            operation_id: [
+                {**measurement, **mapping, "executed": True} for measurement in measurements
             ]
-            if kind == "current"
-            else []
-        ),
-        "performance_target": (
-            "2.2.2_exact_h" if kind == "current" else "REFERENCE_ONLY_NOT_MEASURED"
-        ),
-        "oracle_performance_usage": "REFERENCE_ONLY_NOT_MEASURED",
-    }
+            for operation_id, mapping in mappings.items()
+            if mapping["measurement_source_operation_id"] == operation_id
+        }
+        entry_operations = []
+        for row in inventory["operations"]:
+            operation_id = row["operation_id"]
+            mapping = mappings[operation_id]
+            source_id = mapping["measurement_source_operation_id"]
+            executed = source_id == operation_id
+            if source_id is None:
+                status = "NOT_PERFORMANCE_APPLICABLE"
+                mapped_measurements = []
+            elif executed:
+                status = "GREEN"
+                mapped_measurements = source_measurements[operation_id]
+            else:
+                status = "MAPPED"
+                mapped_measurements = [
+                    {
+                        "dataset": source_measurement["dataset"],
+                        "network": source_measurement["network"],
+                        **mapping,
+                        "executed": False,
+                        "source_measurement_sha256": canonical_sha256(source_measurement),
+                    }
+                    for source_measurement in source_measurements[str(source_id)]
+                ]
+            entry_operations.append(
+                {
+                    "operation_id": operation_id,
+                    "scenario_id": row["scenario_id"],
+                    "status": status,
+                    "ui_entrypoint": operation_id,
+                    "semantic_control_id": operation_id,
+                    "state": {"visible_record_ids": ["row-1"]},
+                    **mapping,
+                    "executed": executed,
+                    "measurements": mapped_measurements,
+                }
+            )
+        evidence["entry_operations"] = entry_operations
+        _validated, summary = product_runner.validate_entry_operations(
+            entry_operations,
+            entry_inventory=inventory,
+            contract=contract,
+            kind=kind,
+            phase="terminal",
+        )
+        evidence["entry_operation_summary"] = summary
+    else:
+        evidence["entry_operations"] = [
+            {
+                "operation_id": row["operation_id"],
+                "scenario_id": row["scenario_id"],
+                "status": "GREEN",
+                "ui_entrypoint": row["operation_id"],
+                "semantic_control_id": row["operation_id"],
+                "state": {"visible_record_ids": ["row-1"]},
+            }
+            for row in inventory["operations"]
+        ]
+        _validated, summary = product_runner.validate_entry_operations(
+            evidence["entry_operations"],
+            entry_inventory=inventory,
+            contract=contract,
+            kind=kind,
+            phase="behavior",
+        )
+        evidence["entry_operation_summary"] = summary
     if kind == "old":
         with zipfile.ZipFile(runtime_asset) as archive:
             executable = archive.read("lib/app/CostFlow.exe")
@@ -960,7 +1017,6 @@ def test_gate_classifies_static_and_runtime_differences_fail_closed(
         decisions={"approved_changes": [], "known_bug_fixes": []},
         contract=_mini_contract(repo, old_commit),
     )
-
     assert preview["ready"] is False
     assert preview["counts"]["MISSING_OR_DRIFTED"] >= 3
     assert any(
@@ -978,9 +1034,9 @@ def test_gate_classifies_static_and_runtime_differences_fail_closed(
                 "user_instruction_ref": "cloud-plan-view-coverage",
             },
             {
-                "pattern": "static:qaction:*build_menu*",
-                "reason": "Public cloud action wording",
-                "user_instruction_ref": "public-domain-cutover",
+                "pattern": "static:export_definition:*export_columns*",
+                "reason": "Cloud export adds the vendor field",
+                "user_instruction_ref": "cloud-export-contract",
             },
         ],
         "known_bug_fixes": [
@@ -1794,15 +1850,24 @@ def test_candidate_behavior_is_independently_green_without_old_runtime_signed_or
     current_evidence["release_binding"] = release_binding
     current_evidence["business_evidence"] = business_evidence
     for operation in current_evidence["entry_operations"]:
-        operation.pop("measurements", None)
-    count = len(current_evidence["entry_operations"])
-    current_evidence["entry_operation_summary"] = {
-        "expected_count": count,
-        "observed_count": count,
-        "green_count": count,
-        "red_count": 0,
-        "coverage_percent": 100,
-    }
+        for field in (
+            "measurements",
+            "resource_path",
+            "measurement_source_operation_id",
+            "equivalence_basis",
+            "equivalence_basis_sha256",
+            "executed",
+        ):
+            operation.pop(field, None)
+        operation["status"] = "GREEN"
+    _validated, candidate_summary = gate.validate_entry_operations(
+        current_evidence["entry_operations"],
+        entry_inventory=_load_entry_inventory(current_evidence),
+        contract=contract,
+        kind="current",
+        phase="candidate_behavior",
+    )
+    current_evidence["entry_operation_summary"] = candidate_summary
     decisions = {
         "approved_changes": [
             {
@@ -1811,9 +1876,14 @@ def test_candidate_behavior_is_independently_green_without_old_runtime_signed_or
                 "user_instruction_ref": "cloud-plan-view-coverage",
             },
             {
-                "pattern": "static:qaction:*build_menu*",
+                "pattern": "static:qaction:stable:shell.open:*",
                 "reason": "Public cloud action wording",
                 "user_instruction_ref": "public-domain-cutover",
+            },
+            {
+                "pattern": "static:export_definition:*export_columns*",
+                "reason": "Cloud export adds the vendor field",
+                "user_instruction_ref": "cloud-export-contract",
             },
         ],
         "known_bug_fixes": [
@@ -1839,7 +1909,18 @@ def test_candidate_behavior_is_independently_green_without_old_runtime_signed_or
         contract=contract,
     )
 
-    assert report["counts"]["MISSING_OR_DRIFTED"] == 0
+    assert report["counts"]["MISSING_OR_DRIFTED"] == 0, json.dumps(
+        {
+            "runtime_evidence_errors": report.get("runtime_evidence_errors"),
+            "classifications": [
+                row
+                for row in report.get("classifications", [])
+                if row.get("status") == "MISSING_OR_DRIFTED"
+            ],
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+    )
     assert report["counts"]["UNRESOLVED"] == 0
     assert report["schema"] == "costflow.product_candidate_behavior.report.v1"
     assert report["gate_name"] == "PRODUCT_CANDIDATE_BEHAVIOR_GATE"

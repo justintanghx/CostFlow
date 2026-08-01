@@ -37,6 +37,9 @@ from costflow.constants import (  # noqa: E402
     FLOW_PROJECTION_EXPECTED_PRODUCTION_SOURCE_COUNTS,
     FLOW_PROJECTION_MEASUREMENT_MEMORY_BYTES,
 )
+from scripts.phase7s_event_loop_contract import (  # noqa: E402
+    validate_event_loop_contract,
+)
 from scripts.phase9_capture_business_restore_expected import (  # noqa: E402
     EXPECTED_BUSINESS_TABLE_MANIFEST,
     EXPECTED_BUSINESS_TABLES,
@@ -1265,6 +1268,21 @@ def collect_current_source_performance_evidence(
             for failure in receipt_status[label]["blocking_failures"]
         )
 
+    event_loop_contract = loaded["qt_client"].get("ui_event_loop_gap")
+    event_loop_failures = validate_event_loop_contract(event_loop_contract)
+    if event_loop_failures:
+        receipt_status["qt_client"]["blocking_failures"].extend(
+            event_loop_failures
+        )
+        receipt_status["qt_client"]["ready"] = False
+        blocking_failures.extend(
+            f"qt_client:{failure}" for failure in event_loop_failures
+        )
+    else:
+        receipt_status["qt_client"]["event_loop_contract"] = json.loads(
+            json.dumps(event_loop_contract)
+        )
+
     return {
         "schema": CURRENT_SOURCE_PERFORMANCE_SCHEMA,
         "evidence_type": "current_source_performance",
@@ -1318,6 +1336,13 @@ def revalidate_current_source_performance_receipts(
         failures.extend(descriptor_failures)
         if not receipt_payload:
             failures.append(f"{label} raw performance receipt is empty")
+        if label == "qt_client" and receipt_payload:
+            event_loop_contract = receipt_payload.get("ui_event_loop_gap")
+            failures.extend(validate_event_loop_contract(event_loop_contract))
+            if ref.get("event_loop_contract") != event_loop_contract:
+                failures.append(
+                    "qt_client fan-in event-loop contract does not match raw receipt"
+                )
     return failures
 
 

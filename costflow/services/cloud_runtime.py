@@ -215,6 +215,7 @@ class CloudRuntime(Protocol):
         *,
         last_event_id: int = 0,
         stop_event: threading.Event | None = None,
+        admission_event: threading.Event | None = None,
     ) -> Iterator[ChangeEvent]: ...
 
 
@@ -239,6 +240,7 @@ class CloudRuntimeAdapter(Protocol):
         *,
         last_event_id: int,
         stop_event: threading.Event | None = None,
+        admission_event: threading.Event | None = None,
     ) -> Iterable[ChangeEvent]: ...
 
 
@@ -429,6 +431,44 @@ class HttpCloudRuntime:
             None if max_reconnect_attempts is None else max(0, int(max_reconnect_attempts))
         )
         self._known_hashes: dict[str, str] = {}
+        self._authority_lock = threading.RLock()
+        self._authority_epoch = 0
+        self._scope_validation_versions: dict[str, int] = {}
+        self._memory_snapshots: dict[str, SnapshotEnvelope] = {}
+
+    def _mark_scope_invalidated(self, scope: CloudScope) -> int:
+        """Invalidate every dependent view before the next publication."""
+
+        del scope
+        with self._authority_lock:
+            self._authority_epoch += 1
+            return self._authority_epoch
+
+    def _mark_all_scopes_invalidated(self) -> int:
+        with self._authority_lock:
+            self._authority_epoch += 1
+            return self._authority_epoch
+
+    def _scope_versions(self, scope: CloudScope) -> tuple[int, int]:
+        key = _scope_key(scope)
+        with self._authority_lock:
+            return (
+                self._authority_epoch,
+                self._scope_validation_versions.get(key, 0),
+            )
+
+    def _mark_scope_validated(self, scope: CloudScope, invalidation_version: int) -> None:
+        key = _scope_key(scope)
+        with self._authority_lock:
+            if self._authority_epoch == int(invalidation_version):
+                self._scope_validation_versions[key] = int(invalidation_version)
+
+    def _require_authority_epoch(self, expected: int) -> None:
+        with self._authority_lock:
+            if self._authority_epoch != int(expected):
+                raise SnapshotVerificationError(
+                    "cloud authority changed while the snapshot was loading"
+                )
 
     def set_session_boundary_callback(
         self,
@@ -436,7 +476,12 @@ class HttpCloudRuntime:
     ) -> None:
         setter = getattr(self._adapter, "set_session_boundary_callback", None)
         if callable(setter):
-            setter(callback)
+            def publish_boundary(ready: SessionReady) -> None:
+                self._mark_all_scopes_invalidated()
+                if callable(callback):
+                    callback(ready)
+
+            setter(publish_boundary)
 
     def ensure_session_ready(self) -> SessionReady:
         ready = self._adapter.ensure_session_ready()
@@ -454,22 +499,30 @@ class HttpCloudRuntime:
             ready_user_id=ready.user_id,
             authorized_project_ids=self._authorized_project_ids,
         )
-        fetch_complete = getattr(self._adapter, "fetch_authoritative_snapshot", None)
-        if callable(fetch_complete):
+        invalidation_version, validation_version = self._scope_versions(scope)
+        if invalidation_version == validation_version:
+            scope_key = _scope_key(scope)
+            cached = self._memory_snapshots.get(scope_key)
+            if cached is not None:
+                self._known_hashes[scope_key] = cached.manifest.content_hash
+                return cached
             cached = self._cache.load_current(scope)
             if cached is not None:
-                manifest = self._adapter.fetch_snapshot_manifest(scope)
-                _validate_manifest(manifest)
-                if manifest.scope != scope:
-                    raise SnapshotVerificationError("snapshot manifest scope mismatch")
-                if cached.manifest == manifest:
+                try:
                     _validate_authoritative_snapshot_payload(
                         cached,
                         expected_scope=scope,
                         authorized_project_ids=self._authorized_project_ids,
                     )
-                    self._known_hashes[_scope_key(scope)] = manifest.content_hash
-                    return cached
+                except SnapshotVerificationError:
+                    self._cache.clear_scope(scope)
+                    self._memory_snapshots.pop(scope_key, None)
+                    raise
+                self._memory_snapshots[scope_key] = cached
+                self._known_hashes[scope_key] = cached.manifest.content_hash
+                return cached
+        fetch_complete = getattr(self._adapter, "fetch_authoritative_snapshot", None)
+        if callable(fetch_complete):
             downloaded = fetch_complete(scope)
             manifest = downloaded.manifest
             _validate_manifest(manifest)
@@ -481,8 +534,11 @@ class HttpCloudRuntime:
                 expected_scope=scope,
                 authorized_project_ids=self._authorized_project_ids,
             )
+            self._require_authority_epoch(invalidation_version)
             activated = self._cache._activate_verified_envelope(downloaded)
+            self._memory_snapshots[_scope_key(scope)] = activated
             self._known_hashes[_scope_key(scope)] = manifest.content_hash
+            self._mark_scope_validated(scope, invalidation_version)
             return activated
         manifest = self._adapter.fetch_snapshot_manifest(scope)
         _validate_manifest(manifest)
@@ -499,7 +555,10 @@ class HttpCloudRuntime:
             except SnapshotVerificationError:
                 self._cache.clear_scope(scope)
                 raise
+            self._require_authority_epoch(invalidation_version)
+            self._memory_snapshots[_scope_key(scope)] = cached
             self._known_hashes[_scope_key(scope)] = manifest.content_hash
+            self._mark_scope_validated(scope, invalidation_version)
             return cached
         downloaded = self._adapter.fetch_snapshot(manifest)
         _verify_snapshot(downloaded, expected=manifest)
@@ -508,8 +567,11 @@ class HttpCloudRuntime:
             expected_scope=scope,
             authorized_project_ids=self._authorized_project_ids,
         )
+        self._require_authority_epoch(invalidation_version)
         activated = self._cache._activate_verified_envelope(downloaded)
+        self._memory_snapshots[_scope_key(scope)] = activated
         self._known_hashes[_scope_key(scope)] = manifest.content_hash
+        self._mark_scope_validated(scope, invalidation_version)
         return activated
 
     def submit_mutation(self, command: MutationCommand) -> MutationResult:
@@ -517,6 +579,7 @@ class HttpCloudRuntime:
         _validate_mutation(command)
         result = self._adapter.submit_mutation(command)
         _validate_mutation_result(result)
+        self._mark_all_scopes_invalidated()
         return result
 
     def start_job(self, command: JobCommand) -> JobStatus:
@@ -539,6 +602,8 @@ class HttpCloudRuntime:
             raise ValueError("job_id is required")
         status = self._adapter.observe_job(clean_job_id)
         _validate_job_status(status, expected_job_id=clean_job_id)
+        if status.status in {"succeeded", "failed", "cancelled"}:
+            self._mark_all_scopes_invalidated()
         return status
 
     def cancel_job(self, job_id: str) -> JobStatus:
@@ -548,6 +613,7 @@ class HttpCloudRuntime:
             raise ValueError("job_id is required")
         status = self._adapter.cancel_job(clean_job_id)
         _validate_job_status(status, expected_job_id=clean_job_id)
+        self._mark_all_scopes_invalidated()
         return status
 
     def subscribe_scope_changes(
@@ -556,6 +622,7 @@ class HttpCloudRuntime:
         *,
         last_event_id: int = 0,
         stop_event: threading.Event | None = None,
+        admission_event: threading.Event | None = None,
     ) -> Iterator[ChangeEvent]:
         ready = self.ensure_session_ready()
         _validate_requested_scope(
@@ -586,11 +653,15 @@ class HttpCloudRuntime:
                         previous_content_hash=known_hash,
                     )
                     continue
-                for event in self._adapter.stream_scope_changes(
-                    scope,
-                    last_event_id=last_sequence,
-                    stop_event=stop_event,
-                ):
+                if admission_event is not None:
+                    admission_event.clear()
+                stream_kwargs = {
+                    "last_event_id": last_sequence,
+                    "stop_event": stop_event,
+                }
+                if admission_event is not None:
+                    stream_kwargs["admission_event"] = admission_event
+                for event in self._adapter.stream_scope_changes(scope, **stream_kwargs):
                     reconnect_attempts = 0
                     _validate_change_event(event)
                     if event.scope != scope:
@@ -605,6 +676,7 @@ class HttpCloudRuntime:
                         and event.previous_content_hash != known_hash
                     )
                     if gap or hash_mismatch:
+                        self._mark_scope_invalidated(scope)
                         snapshot = self.load_authoritative_snapshot(scope)
                         last_sequence = snapshot.manifest.event_sequence
                         yield ChangeEvent(
@@ -618,13 +690,17 @@ class HttpCloudRuntime:
                         )
                         continue
                     last_sequence = event.sequence
+                    self._mark_scope_invalidated(scope)
                     self._known_hashes[_scope_key(scope)] = event.content_hash
                     yield event
                 if stop_event is not None and stop_event.is_set():
                     return
                 raise CloudRuntimeError("SSE stream closed before cancellation")
             except SnapshotVerificationError:
+                if admission_event is not None:
+                    admission_event.clear()
                 known_hash = self._known_hashes.get(_scope_key(scope), "")
+                self._mark_scope_invalidated(scope)
                 snapshot = self.load_authoritative_snapshot(scope)
                 last_sequence = snapshot.manifest.event_sequence
                 reconnect_attempts = 0
@@ -638,13 +714,18 @@ class HttpCloudRuntime:
                     previous_content_hash=known_hash,
                 )
             except CloudRuntimeAuthError:
+                if admission_event is not None:
+                    admission_event.clear()
                 raise
             except CloudRuntimeError:
+                if admission_event is not None:
+                    admission_event.clear()
                 reconnect_attempts += 1
                 revalidate_after_reconnect = True
                 if not disconnection_announced:
                     known_hash = self._known_hashes.get(_scope_key(scope), "")
                     disconnection_announced = True
+                    self._mark_scope_invalidated(scope)
                     yield ChangeEvent(
                         sequence=last_sequence,
                         scope=scope,
@@ -859,11 +940,13 @@ class HttpxCloudRuntimeAdapter:
         *,
         last_event_id: int,
         stop_event: threading.Event | None = None,
+        admission_event: threading.Event | None = None,
     ) -> Iterable[ChangeEvent]:
         yield from self._stream_scope_changes(
             scope,
             last_event_id=last_event_id,
             stop_event=stop_event,
+            admission_event=admission_event,
             session_retry=True,
         )
 
@@ -873,9 +956,12 @@ class HttpxCloudRuntimeAdapter:
         *,
         last_event_id: int,
         stop_event: threading.Event | None,
+        admission_event: threading.Event | None,
         session_retry: bool,
     ) -> Iterable[ChangeEvent]:
         if stop_event is not None and stop_event.is_set():
+            if admission_event is not None:
+                admission_event.clear()
             return
         headers = self._headers()
         headers["Accept"] = "text/event-stream"
@@ -919,6 +1005,8 @@ class HttpxCloudRuntimeAdapter:
                     self._sse_session_retry_pending = False
                     raise self._error_from_response(status, payload)
                 self._sse_session_retry_pending = False
+                if admission_event is not None:
+                    admission_event.set()
                 yield from _iter_sse_events(
                     response.iter_lines(),
                     scope,
@@ -928,6 +1016,9 @@ class HttpxCloudRuntimeAdapter:
             raise
         except Exception as exc:
             raise CloudRuntimeError(f"SSE stream unavailable: {exc}") from exc
+        finally:
+            if admission_event is not None:
+                admission_event.clear()
 
     def _request(
         self,

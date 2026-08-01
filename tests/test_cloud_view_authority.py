@@ -179,6 +179,7 @@ class _Subscription:
     scope: _Scope
     last_event_id: int
     stop_event: threading.Event
+    admission_event: threading.Event
     events: queue.Queue
 
 
@@ -193,12 +194,16 @@ class _StreamingRuntime(_Runtime):
         *,
         last_event_id=0,
         stop_event=None,
+        admission_event=None,
     ):
         assert stop_event is not None
+        assert admission_event is not None
+        admission_event.set()
         subscription = _Subscription(
             scope=scope,
             last_event_id=int(last_event_id),
             stop_event=stop_event,
+            admission_event=admission_event,
             events=queue.Queue(),
         )
         self.subscriptions.append(subscription)
@@ -223,12 +228,15 @@ class _FailingOnceStreamingRuntime(_Runtime):
         *,
         last_event_id=0,
         stop_event=None,
+        admission_event=None,
     ):
         del scope, last_event_id
         self.subscription_calls += 1
         if self.subscription_calls == 1:
             raise RuntimeError("deterministic listener gap")
         assert stop_event is not None
+        assert admission_event is not None
+        admission_event.set()
         while not stop_event.wait(0.02):
             pass
         return ()
@@ -1202,6 +1210,24 @@ def test_every_view_loads_only_an_active_validated_cloud_snapshot(view_key) -> N
     else:
         assert snapshot.rows[0]["values"]["marker"] == "cloud"
     assert state.current(scope) == snapshot
+
+
+def test_exact_in_memory_envelope_reuses_current_validated_snapshot(monkeypatch) -> None:
+    from costflow.services import cloud_view_authority
+
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _envelope(scope)})
+    state = CloudAuthorityState()
+    first = state.load(runtime, scope, generation=state.begin(scope))
+
+    monkeypatch.setattr(
+        cloud_view_authority,
+        "validate_view_snapshot",
+        lambda *_args, **_kwargs: pytest.fail("exact warm envelope must not be revalidated"),
+    )
+    second = state.load(runtime, scope, generation=state.begin(scope))
+
+    assert second is first
 
 
 def test_org_subset_and_full_org_are_distinct_authority_scopes() -> None:
@@ -3143,6 +3169,7 @@ def test_scope_change_listener_reloads_verified_authority_and_ignores_event_payl
     assert _wait_until(qapp, lambda: len(runtime.subscriptions) == 1)
     subscription = runtime.subscriptions[0]
     assert subscription.last_event_id == 7
+    assert subscription.admission_event.is_set()
     published_markers = []
     original_publish = window._v2_dyn_grid.apply_authoritative_rows
 
@@ -3179,6 +3206,35 @@ def test_scope_change_listener_reloads_verified_authority_and_ignores_event_payl
     )
     assert "verified-refresh" in published_markers
     assert "untrusted-event-payload" not in published_markers
+
+
+def test_listener_admission_clears_on_cancel_and_failure(qapp) -> None:
+    from costflow.workers.cloud_runtime_worker import CloudChangeListenerWorker
+
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _StreamingRuntime({"flow": _envelope(scope)})
+    worker = CloudChangeListenerWorker(
+        runtime=runtime,
+        scope=scope,
+        generation=1,
+        last_event_id=7,
+    )
+    worker.start()
+    assert _wait_until(qapp, worker.admission_event.is_set)
+    worker.cancel()
+    assert worker.wait(1000)
+    assert worker.admission_event.is_set() is False
+
+    failing = _FailingOnceStreamingRuntime({"flow": _envelope(scope)})
+    failed_worker = CloudChangeListenerWorker(
+        runtime=failing,
+        scope=scope,
+        generation=2,
+        last_event_id=7,
+    )
+    failed_worker.start()
+    assert failed_worker.wait(1000)
+    assert failed_worker.admission_event.is_set() is False
 
 
 def test_listener_disconnect_does_not_stale_current_mutation_refresh(

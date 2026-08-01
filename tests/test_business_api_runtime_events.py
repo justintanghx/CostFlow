@@ -254,6 +254,119 @@ def test_runtime_manifest_and_snapshot_hash_exact_payload_json() -> None:
     ]
 
 
+def test_runtime_snapshot_materialization_is_reused_for_the_same_durable_cursor() -> None:
+    class CountingProvider(_Provider):
+        def __init__(self) -> None:
+            super().__init__()
+            self.flow_calls = 0
+
+        def flow_projection(self, *args, **kwargs):
+            self.flow_calls += 1
+            return super().flow_projection(*args, **kwargs)
+
+    provider = CountingProvider()
+    client = _client(InMemoryChangeEventStore([_event()]), provider=provider)
+    params = {"scope_key": "p1", "view_key": "flow"}
+
+    snapshot = client.get("/runtime/snapshots", params=params, headers=_headers())
+    manifest = client.get("/runtime/snapshots/manifest", params=params, headers=_headers())
+
+    assert snapshot.status_code == 200
+    assert manifest.status_code == 200
+    assert provider.flow_calls == 1
+    assert manifest.json()["content_hash"] == snapshot.json()["content_hash"]
+
+
+def test_complete_runtime_flow_uses_the_internal_large_page_reader() -> None:
+    class CompleteProvider(_Provider):
+        complete_calls = 0
+
+        def complete_flow_projection(self, *, project_ids, cursor=""):
+            self.complete_calls += 1
+            return super().flow_projection(project_ids=project_ids, limit=5_000, cursor=cursor)
+
+        def flow_projection(self, *args, **kwargs):
+            raise AssertionError("complete runtime flow must not use the external 500-row reader")
+
+    provider = CompleteProvider()
+    client = _client(InMemoryChangeEventStore([_event()]), provider=provider)
+
+    response = client.get(
+        "/runtime/snapshots",
+        params={"scope_key": "p1", "view_key": "flow"},
+        headers=_headers(),
+    )
+
+    assert response.status_code == 200
+    assert provider.complete_calls == 1
+
+
+def test_runtime_snapshot_cache_key_includes_resolved_org_project_membership() -> None:
+    class MembershipProvider(_Provider):
+        def __init__(self) -> None:
+            self.project_ids = ["p1"]
+            self.flow_calls = 0
+
+        def project_master(self) -> list[dict]:
+            return [{"project_uid": value, "revision": 1} for value in self.project_ids]
+
+        def flow_projection(self, *args, **kwargs):
+            self.flow_calls += 1
+            return super().flow_projection(*args, **kwargs)
+
+    provider = MembershipProvider()
+    client = _client(
+        InMemoryChangeEventStore([_event(scope_key="__org__")]),
+        provider=provider,
+    )
+    params = {"scope_key": "__org__", "view_key": "flow"}
+
+    first = client.get("/runtime/snapshots", params=params, headers=_headers())
+    provider.project_ids.append("p2")
+    second = client.get("/runtime/snapshots", params=params, headers=_headers())
+
+    assert first.status_code == second.status_code == 200
+    assert provider.flow_calls == 2
+    assert first.json()["payload"]["presentation"]["metadata"]["project_ids"] == ["p1"]
+    assert second.json()["payload"]["presentation"]["metadata"]["project_ids"] == [
+        "p1",
+        "p2",
+    ]
+
+
+def test_durable_event_recomputes_preferences_and_financial_snapshot_contract() -> None:
+    class ContractProvider(_Provider):
+        preference_revision = 1
+        financial_revision = 1
+
+        def user_column_preferences(self, *, user_id: str, view_key: str) -> dict:
+            del user_id, view_key
+            return {
+                "preferences": {"marker": self.preference_revision},
+                "revision": self.preference_revision,
+            }
+
+        def financial_summary(self, *, project_ids: tuple[str, ...], scope_key: str) -> dict:
+            contract = super().financial_summary(project_ids=project_ids, scope_key=scope_key)
+            contract["output_revision"] = self.financial_revision
+            return contract
+
+    store = InMemoryChangeEventStore([_event(41)])
+    provider = ContractProvider()
+    client = _client(store, provider=provider)
+    params = {"scope_key": "p1", "view_key": "flow"}
+
+    first = client.get("/runtime/snapshots", params=params, headers=_headers())
+    provider.preference_revision = 2
+    provider.financial_revision = 2
+    store.items.append(_event(42, scope_key="__org__"))
+    second = client.get("/runtime/snapshots", params=params, headers=_headers())
+
+    assert first.status_code == second.status_code == 200
+    assert first.json()["content_hash"] != second.json()["content_hash"]
+    assert second.json()["payload"]["preferences"]["revision"] == 2
+
+
 @pytest.mark.parametrize(
     "path",
     ["/runtime/snapshots/manifest", "/runtime/snapshots"],

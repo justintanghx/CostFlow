@@ -92,6 +92,7 @@ source 导出。
 | 真实 RED | 先收齐共同根因；代码变化产生新 H 后，旧 H 的正式证据全部失效 |
 | Semantic inventory 数量纠错 | record fields 以权威常量和 matrix 的14项为完整全集；leaf fields 以权威常量和 evidence 合同的20项为完整全集；原15/21为无对应ID的计划计数错误，不新增业务字段 |
 | Recovery execution 勘误 | `D221-019`、`D221-021` 的唯一 `protection_basis=CONFLICTS_WITH_CONFIRMED_ORACLE`；conflict 集仍为4项，pure superseded 集由7项纠正为5项；此项仅消除 superseded/conflict 数量交叠，不改变 superseded 历史、2.2.0 P1 财务 Oracle、权限、金额、人工保护范围或 retirement；Phase 4–7 历史失败终局分类为 `EXECUTION_METHOD_FAILED` 及其派生 Gate blocked，新增业务 RED 数量为0；当前 `REAL_PATH_SIMPLIFICATION` diff 是唯一且已经消费的 recovery implementation batch；下一合法动作是唯一 Phase 2G full diagnostic recheck；replacement H 和 source archive 各剩1次 |
+| Phase 7S stabilization | Phase 7、Phase 7R 和旧 exact-H campaign 已关闭；当前唯一授权是质量门与验收工具稳定化。证据改用 P/T 双身份，tool-only 修复不得改变 P；本阶段不运行 root05、正式性能、release H/source archive、Phase 8/9 或生产动作。 |
 
 ## 公共接口、数据模型与证据合同
 
@@ -2022,3 +2023,156 @@ ready = true
 - 中断恢复只从相同输入 hash 的 checkpoint 继续；
 - readiness 方法再次失败时熔断；
 - 新业务 RED 只 fan-in 并停止，不自动创建新的 H 循环。
+
+# Phase 7R — Release Candidate Closeout（授权修订附录）
+
+本附录替代原 Phase 7 的继续执行方式；Phase 3–6 结论不重新调查。原 Phase 7
+证据活动归档为 `METHOD_CAMPAIGN_ABORTED`，全部历史证据保留，但不得继续其
+exact-H 重跑循环。本次 Phase 7R 由
+`C:\tmp\CostFlow-parity-53377312` 的唯一 writer 在 60 分钟内形成一个真实
+GREEN 或 RED terminal。
+
+固定执行规则：
+
+1. 保留 intake 时的完整 dirty diff；核验 workspace、HEAD、dirty 文件和零其他
+   writer，并将本附录纳入最终提交。
+2. 先运行 `python scripts/gen_docs.py --check`；只有机械必要时才重新生成文档。
+3. 对完整 diff 运行一次 `powershell -File scripts/check.ps1`。若首个失败具有唯一
+   直接原因且可在 10 分钟内完成一个原子修复，最多允许一次修复和一次完整 gate
+   重跑；否则立即形成 Phase 7R RED。
+4. gate GREEN 后冻结唯一 commit、tree、source archive 和 binding，不创建第二个 H。
+5. 复用现有 Auth、Business API、Admin、worker、TLS shaper 和 disposable
+   PostgreSQL；直接 validator 只运行一次，必须核验身份、health、DB fingerprint、
+   job consumer 和零残留。
+6. 在准确的 4 CPU / 4 GiB 约束下，对 `production`、`synthetic-2x` 与
+   `normal`、`3Mbps` 的四个组合各运行一个真实代表样本，覆盖最坏视图、搜索、
+   筛选、排序、mutation/SSE、CSV、import/job，以及精确 count/revision/hash。
+7. 数据、权限、业务、冷/热加载、confirm、repaint、SSE 和 projection 阈值不变。
+   仅冷异步视图 publication 的事件循环门改为 `p95 <= 50 ms`、
+   `p99 <= 150 ms`、`max <= 500 ms`；直接用户操作仍为 `max <= 150 ms`。
+8. evaluator 只运行一次，并在 T+60 前返回 Phase 7R GREEN 或 RED。GREEN 后进入
+   Phase 8；RED 后另开独立修复阶段，Phase 7R 内不得继续循环。
+9. 原三样本正式 soak 移至冻结 H 的发布前 canary，可与 Phase 8/9 排队执行；真实
+   产品 RED 仍阻止生产发布，但执行环境或证据工具问题不得再次推动产品 H 循环。
+
+# Phase 7S — Release Gate and Certification Stabilization（授权修订附录）
+
+本附录接续 `PHASE7R_TERMINAL_RED`，替代 Phase 7R 的 next action。Phase 7、Phase 7R
+和旧 exact-H campaign 均已关闭；Phase 3–6 不重新调查。本阶段只有
+`C:\tmp\CostFlow-parity-53377312` 的当前主窗口可以写入，子任务只读。
+
+## Phase 7S 禁止边界
+
+- 不运行 root05 qualification；
+- 不运行正式性能或正式 acceptance；
+- 不冻结或宣称 release H / release-final；
+- 不生成 source archive、安装包或签名资产；
+- 不运行 Phase 8、Phase 9 或重新调查 Phase 3–6；
+- 不访问或改变生产环境；
+- 不把本阶段的 focused、lane 或 composite 结果冒充正式发布证据。
+
+## P/T 双身份合同
+
+后续证据同时直接绑定两个独立身份，Git commit/tree 继续记录但不再单独充当产品身份：
+
+- `P` 是 shipping product/source/migration payload identity。P manifest 的产品集合由
+  固定 role-selection policy 产生：根文件 `CostFlow.py`、`CostFlow.spec`、
+  `CostFlow.iss`、`requirements.txt`、`velopack_poc/InstallCert.ps1`，以及
+  `admin_service/`、`ai_gateway/`、`business_api/`、`config/`、`costflow/`、
+  `installer/`、`runtime_hooks/` 下的全部 tracked 文件，但明确排除仅由
+  tests/scripts 调用的 evaluator 文件：
+  `business_api/authority_mutation_scenarios.py`、
+  `business_api/full_cloud_cutover_policy_v1.json`、
+  `business_api/performance_evidence_binding.py`、
+  `business_api/runtime_security.py`、
+  `business_api/semantic_parity.py`、
+  `business_api/semantic_parity_matrix_v1.json`、
+  `business_api/semantic_parity_producers.py` 和
+  `business_api/semantic_view_surface.py`。migration SQL 因位于 `business_api/sql/`
+  且不命中排除项而必然进入 P。`velopack_poc/` 的其他文件没有产品构建引用，属于 T。
+- `T` 是 tests/runner/evaluator/plan/gate identity，按独立 role-selection policy
+  产生：它包含同一 checkout 中不属于 P 的全部 tracked 文件，并显式包含上述
+  evaluator-only 排除项。因此测试、
+  scripts、CI、pytest 配置、计划、attestation、质量门、文档与开发治理变化都进入 T。
+  P/T 在当前 policy 下不重叠，但不能用目录互补关系推断 evaluator 的角色；只有此处
+  固定的 path-level 例外可以跨越产品目录边界。
+- manifest 条目按规范化 `/` 路径排序，逐项记录 path、bytes 和工作树原始字节
+  SHA-256；manifest 使用无 BOM UTF-8、稳定 key 顺序和紧凑 JSON。identity 是 manifest
+  canonical payload 的 SHA-256。policy version 和产品集合规则进入 P 的 canonical
+  payload，改变分类规则本身也会改变 P。
+- 每份 runner、lane、quality 和 terminal evidence 必须直接记录 P/T manifest 的 path、
+  bytes、SHA-256 及各自 identity SHA-256，并重哈希验证，禁止 wrapper 后贴。
+- 纯测试、runner、evaluator、plan 或 gate 修复必须保持 intake P identity 不变；只有
+  明确分类为真实产品修复且相应 focused user-path test 证明 RED→GREEN 时才允许改变 P。
+  任一未分类 P 变化立即 RED。
+
+## 原子控制绑定
+
+canonical plan、`docs/plans/COSTFLOW_2_2_2_PLAN_ATTESTATION.md` 和 repo 外唯一
+`C:\tmp\costflow-phase7s-stabilization-aeb06a37-20260802-01\CURRENT_EXECUTION_CHECKPOINT.json`
+必须在任何测试 gate 前同步到同一个 canonical
+logical-text plan SHA-256 和 `PHASE_7S_STABILIZATION`。checkpoint 直接绑定 intake
+status/binary diff、P/T manifests、当前 HEAD/tree、dirty manifest 和唯一下一动作。
+
+计划或 attestation 改变后，在二者和 checkpoint 重新同步前禁止运行任何 focused、lane
+或 composite gate。每次状态迁移都更新 checkpoint；计划正文不嵌入自身 SHA，计划文件
+本身是被哈希对象，attestation/checkpoint 是外部绑定者。
+
+## 三个确定性测试 lane
+
+本地和 CI 使用同一组 pytest markers 与同一 lane 命令：
+
+1. Lane A：`gate_a`，offline、headless、xdist-safe，使用 8 workers 和 `loadfile`；
+2. Lane B：`gate_b`，Qt modal、watchdog 与 TLS timing，单进程串行；
+3. Lane C：`gate_c`，显式 disposable PostgreSQL integration，单进程串行。
+
+每个 collected test 必须且只能属于一个 lane。真实 PostgreSQL 模块缺少任一明确 DSN 时
+必须安全 skip，不得在 import/collection 抛异常；两个 DSN 均明确提供时 C lane 必须真实
+执行且零 skip。CI 与本地 composite 不得使用不同分组表达式。
+
+## Phase 7R gate 债 RED→GREEN
+
+只修复 Phase 7R JUnit 已知确定性根因：
+
+- Qt teardown `deleteLater` 测试替身；
+- direct CRUD SHA-256 run identity fixtures；
+- flow filter、static inventory 与 mapping hash fixtures；
+- parity gate fixture drift；
+- Qt modal/watchdog 与 TLS timing 串行化；
+- Phase 7R JUnit 中其他可确定复现的失败；
+- `ruff format --check` 报告的全部文件。
+
+每个根因先串行运行原失败 node 并保存 RED，再做最小修复并运行同一 node 得到 GREEN。
+不得删除测试、降低断言或放宽业务合同。
+
+## Event-loop 合同
+
+现有 focused performance runner、receipt 和 evaluator 必须分别保存并校验 samples、p95、
+p99、max、max-sample stage 与 sample class：
+
+- `cold_async_publication`：p95 <= 50 ms、p99 <= 150 ms、max <= 500 ms；
+- `direct_user_operation`：max <= 150 ms；
+- `startup`、`login`、`main_interactive` 保持独立 sample class，不能互相替代；
+- construction、configure、直接 HTTP、collector orchestration 与 cleanup 样本不得进入
+  `cold_async_publication` 或 `direct_user_operation` 交互分布。
+
+只扩展现有 focused tests；本阶段不启动真实正式性能。
+
+## 固定验证顺序与 terminal
+
+顺序不可改变：
+
+1. 全部受影响 focused tests；
+2. Lane A；
+3. Lane B；
+4. Lane C；
+5. Ruff check、Ruff format、compile、`gen_docs.py --check`；
+6. 前述全部 GREEN 后，恰好一次 composite `scripts/check.ps1`。
+
+禁止每修一个失败就重跑完整 gate。GREEN 需要三 lane、一次 composite、plan/
+attestation/checkpoint、P/T manifests 全部一致，并形成一个 clean stabilization commit/tree。
+该 commit/tree 只表示 Phase 7S 工具稳定化，不标记 release-final，不进入正式性能。
+
+若唯一 composite RED，不得运行第二次 composite。必须保存全部失败、分类、focused
+reproduction、P/T identity 和精确工件，形成 `PHASE7S_TERMINAL_RED` 后停止；否则形成
+`PHASE7S_GATE_GREEN`。两种 terminal 都保持 Phase 8/9、生产和正式性能未启动。

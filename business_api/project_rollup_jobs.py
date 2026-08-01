@@ -261,21 +261,42 @@ async def rebuild_project_rollup(cur: Any, job: dict[str, Any]) -> ProjectRollup
     content_hash = canonical_content_hash(snapshot_identity)
     snapshot_project_ids = tuple(item["project_id"] for item in snapshot_identity)
 
-    await cur.execute(
-        "delete from business_project_rollup_rows where org_id=%s",
-        (ORG_ID,),
-    )
-    await cur.execute(
-        """
-        insert into business_project_rollup_rows(
-          org_id,project_id,values,output_revision,updated_at
+    if project_ids:
+        await cur.execute(
+            """
+            delete from business_project_rollup_rows
+            where org_id=%s and project_id=any(%s::text[])
+            """,
+            (ORG_ID, list(project_ids)),
         )
-        select org_id,project_id,values,output_revision,now()
-        from business_project_rollup_snapshot_rows
-        where output_revision=%s and org_id=%s
-        """,
-        (output_revision, ORG_ID),
-    )
+        await cur.execute(
+            """
+            insert into business_project_rollup_rows(
+              org_id,project_id,values,output_revision,updated_at
+            )
+            select org_id,project_id,values,output_revision,now()
+            from business_project_rollup_snapshot_rows
+            where output_revision=%s and org_id=%s
+              and project_id=any(%s::text[])
+            """,
+            (output_revision, ORG_ID, list(project_ids)),
+        )
+    else:
+        await cur.execute(
+            "delete from business_project_rollup_rows where org_id=%s",
+            (ORG_ID,),
+        )
+        await cur.execute(
+            """
+            insert into business_project_rollup_rows(
+              org_id,project_id,values,output_revision,updated_at
+            )
+            select org_id,project_id,values,output_revision,now()
+            from business_project_rollup_snapshot_rows
+            where output_revision=%s and org_id=%s
+            """,
+            (output_revision, ORG_ID),
+        )
 
     await cur.execute(
         """
@@ -313,17 +334,20 @@ async def _load_summary_source_project_tokens(
         return {}
     await cur.execute(
         """
+        with scoped_flow as materialized (
+          select org_id,source_key,record_key,recognized_project_id
+          from business_flow_projection_rows
+          where org_id=%s and recognized_project_id=any(%s::text[])
+        )
         select flow.recognized_project_id as project_id,
           source.desc_project,source.desc_project_addr,source.sw_project_addr,
           source.raw_json
-        from business_flow_projection_rows flow
+        from scoped_flow flow
         join source_transactions source
           on source.org_id=flow.org_id
          and source.source_key=flow.source_key
          and source.record_key=flow.record_key
-        where flow.org_id=%s
-          and flow.recognized_project_id=any(%s::text[])
-          and coalesce(source.is_deleted,0)=0
+        where coalesce(source.is_deleted,0)=0
         order by flow.recognized_project_id,flow.source_key,flow.record_key
         """,
         (ORG_ID, list(project_ids)),
@@ -379,11 +403,20 @@ async def _load_p1_project_financial_facts(
 
     await cur.execute(
         f"""
+        with scoped_leaf as materialized (
+          select org_id,source_key,record_key,record_id,
+                 recognized_project_id,recognized_cost_code,cost_code,split_amount
+          from business_flow_projection_leaf_rows
+          where org_id=%s and is_leaf=true
+            and recognized_project_id=any(%s::text[])
+            and recognized_project_state in
+                ('confirmed','suggested','manual_override','user')
+        )
         select leaf.recognized_project_id as project_id,
                coalesce(nullif(leaf.recognized_cost_code,''),
                         nullif(leaf.cost_code,''),'(unrecognized)') as cost_code,
                sum(leaf.split_amount) as paid_amount,count(*) as row_count
-        from business_flow_projection_leaf_rows leaf
+        from scoped_leaf leaf
         join source_transactions source
           on source.source_key=leaf.source_key
          and source.record_key=leaf.record_key
@@ -392,11 +425,7 @@ async def _load_p1_project_financial_facts(
           on cell.org_id=leaf.org_id and cell.record_id=leaf.record_id
          and cell.column='include_in_dynamic'
          and coalesce(cell.is_deleted,0)=0
-        where leaf.org_id=%s and leaf.is_leaf=true
-          and leaf.recognized_project_id=any(%s::text[])
-          and leaf.recognized_project_state in
-              ('confirmed','suggested','manual_override','user')
-          and {p1_effective_in_dynamic_sql()}
+        where {p1_effective_in_dynamic_sql()}
         group by leaf.recognized_project_id,
                  coalesce(nullif(leaf.recognized_cost_code,''),
                           nullif(leaf.cost_code,''),'(unrecognized)')

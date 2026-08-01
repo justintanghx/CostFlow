@@ -300,27 +300,33 @@ async def _monitor_compute_job_cancellation(
     control: JobRuntimeControl,
     job: dict[str, Any],
     observed: asyncio.Event,
+    stop_requested: asyncio.Event,
 ) -> None:
     """Observe durable requests every 50 ms without coupling projection workers."""
-    while not observed.is_set():
+    while not observed.is_set() and not stop_requested.is_set():
         if await control.observe_cancellation(job):
             observed.set()
             return
-        await asyncio.sleep(0.05)
+        try:
+            await asyncio.wait_for(stop_requested.wait(), timeout=0.05)
+        except TimeoutError:
+            pass
 
 
 async def _stop_cancellation_monitor(
     task: asyncio.Task[None] | None,
     *,
+    stop_requested: asyncio.Event,
     suppress_errors: bool = False,
 ) -> None:
     if task is None:
         return
-    task.cancel()
+    stop_requested.set()
     try:
-        await task
-    except asyncio.CancelledError:
-        pass
+        await asyncio.wait_for(task, timeout=1.0)
+    except TimeoutError as exc:
+        if not suppress_errors:
+            raise RuntimeError("cancellation monitor did not stop within 1 second") from exc
     except Exception:
         if not suppress_errors:
             raise
@@ -802,6 +808,7 @@ async def run_compute_projection_jobs(
         job_type = str(job.get("job_type") or "").strip()
         control_token = bind_job_runtime_control(control)
         cancel_observed = asyncio.Event()
+        cancel_monitor_stop = asyncio.Event()
         cancel_monitor: asyncio.Task[None] | None = None
         cancel_wait_task: asyncio.Task[bool] | None = None
         try:
@@ -824,7 +831,12 @@ async def run_compute_projection_jobs(
             await checkpoint_job(job, stage="executing", current=1, total=4)
             if control is not None:
                 cancel_monitor = asyncio.create_task(
-                    _monitor_compute_job_cancellation(control, job, cancel_observed)
+                    _monitor_compute_job_cancellation(
+                        control,
+                        job,
+                        cancel_observed,
+                        cancel_monitor_stop,
+                    )
                 )
             async with connection.cursor() as cur:
                 await lock_running_flow_job(cur, job)
@@ -862,7 +874,10 @@ async def run_compute_projection_jobs(
                     cancel_wait_task = None
                 monitor_to_stop = cancel_monitor
                 cancel_monitor = None
-                await _stop_cancellation_monitor(monitor_to_stop)
+                await _stop_cancellation_monitor(
+                    monitor_to_stop,
+                    stop_requested=cancel_monitor_stop,
+                )
                 await checkpoint_job(job, stage="validating_output", current=3, total=4)
                 await complete_compute_job(cur, job, result)
             await connection.commit()
@@ -932,7 +947,11 @@ async def run_compute_projection_jobs(
                         await cancel_wait_task
                     except asyncio.CancelledError:
                         pass
-                await _stop_cancellation_monitor(cancel_monitor, suppress_errors=True)
+                await _stop_cancellation_monitor(
+                    cancel_monitor,
+                    stop_requested=cancel_monitor_stop,
+                    suppress_errors=True,
+                )
             finally:
                 reset_job_runtime_control(control_token)
     return ComputeJobRunResponse(

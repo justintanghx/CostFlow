@@ -37,6 +37,13 @@ def username_to_email(username: str, domain: str) -> str:
 class SupabaseAuthBackend:
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
+        self._client = httpx.AsyncClient(
+            timeout=self._settings.request_timeout_seconds,
+            verify=self._settings.verify_tls,
+        )
+
+    async def close(self) -> None:
+        await self._client.aclose()
 
     async def sign_in(self, username: str, password: str) -> TokenResponse:
         if not self._settings.supabase_anon_key:
@@ -45,15 +52,11 @@ class SupabaseAuthBackend:
         payload = {"email": email, "password": password}
         headers = {"apikey": self._settings.supabase_anon_key}
         try:
-            async with httpx.AsyncClient(
-                timeout=self._settings.request_timeout_seconds,
-                verify=self._settings.verify_tls,
-            ) as client:
-                response = await client.post(
-                    f"{self._settings.gotrue_url}/token?grant_type=password",
-                    headers=headers,
-                    json=payload,
-                )
+            response = await self._client.post(
+                f"{self._settings.gotrue_url}/token?grant_type=password",
+                headers=headers,
+                json=payload,
+            )
         except httpx.HTTPError as exc:
             raise AuthError(f"auth backend unreachable: {exc}") from exc
         if response.status_code != 200:
@@ -90,17 +93,13 @@ class SupabaseAuthBackend:
         if not self._settings.supabase_anon_key:
             raise AuthError("SUPABASE_ANON_KEY is not configured")
         try:
-            async with httpx.AsyncClient(
-                timeout=self._settings.request_timeout_seconds,
-                verify=self._settings.verify_tls,
-            ) as client:
-                response = await client.get(
-                    f"{self._settings.gotrue_url}/user",
-                    headers={
-                        "Authorization": f"Bearer {token}",
-                        "apikey": self._settings.supabase_anon_key,
-                    },
-                )
+            response = await self._client.get(
+                f"{self._settings.gotrue_url}/user",
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "apikey": self._settings.supabase_anon_key,
+                },
+            )
         except httpx.HTTPError as exc:
             raise AuthError(f"auth backend unreachable: {exc}") from exc
         if response.status_code != 200:
@@ -129,21 +128,17 @@ class SupabaseAuthBackend:
         if not clean_token:
             raise AuthError("missing bearer token")
         try:
-            async with httpx.AsyncClient(
-                timeout=self._settings.request_timeout_seconds,
-                verify=self._settings.verify_tls,
-            ) as client:
-                response = await client.put(
-                    f"{self._settings.gotrue_url}/user",
-                    headers={
-                        "Authorization": f"Bearer {clean_token}",
-                        "apikey": self._settings.supabase_anon_key,
-                    },
-                    json={
-                        "password": new_password,
-                        "data": {"force_password_change": False},
-                    },
-                )
+            response = await self._client.put(
+                f"{self._settings.gotrue_url}/user",
+                headers={
+                    "Authorization": f"Bearer {clean_token}",
+                    "apikey": self._settings.supabase_anon_key,
+                },
+                json={
+                    "password": new_password,
+                    "data": {"force_password_change": False},
+                },
+            )
         except httpx.HTTPError as exc:
             raise AuthError(f"password change backend unreachable: {exc}") from exc
         if response.status_code not in {200, 204}:
