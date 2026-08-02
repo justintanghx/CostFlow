@@ -2848,3 +2848,797 @@ authorized_head_ahead_of_local_main_commits =
 若工作区不再位于该 exact H/tree，必须停止并报告 identity mismatch；不得通过 checkout、reset、merge 或 refresh 自行修复。
 
 后续 successor commits 必须是该授权 HEAD 的直接后继链。Phase 9 的远端 main 仍只在最终发布步骤作为 ff-only 目标，不因此成为候选基线。
+
+# R1 EXECUTION ORDER ERRATA
+
+本节追加在 `FINAL EXECUTION ERRATA` 之后；前文未涉及内容全部保持不变。本节与前文发生冲突时，仅在本节明确列出的 R1 execution-order、tool/environment recovery、T freeze 和 R0 revalidation 范围内以本节为准。
+
+本节仍为 planning-only：
+
+- 不授权修改 canonical plan 或 attestation；
+- 不授权修改 runner、test 或文档；
+- 不授权创建 checkpoint、receipt 或 artifact；
+- 不授权运行 readiness、R0、R1、cheap static、性能或环境操作；
+- 不授权派发 TASK；
+- 不授权进入 R2–R4。
+
+## R1E1 — 当前机械锚点与不可变失败证据
+
+本修订的 planning anchor 为：
+
+```text
+workspace =
+C:\tmp\CostFlow-parity-53377312
+
+H =
+3b81b248c6f25500f565d4bdedfad1c4b5c0039e
+
+tree =
+c1edf447e350d069b4c22930743c0b82e298491d
+
+clean =
+true
+
+detached =
+true
+
+P =
+63571feecc46eb21e7fd4aa94e862a49e74b99d6bb738097537369cc18f4b1c1
+
+current_predecessor_T_at_R1_R2 =
+f0723041237dec07e9d08ad65c7a24304ee976d074d2adf7b45b68c40fbdc08d
+```
+
+当前 canonical control identity 为：
+
+```text
+canonical_plan.path =
+C:\tmp\CostFlow-parity-53377312\docs\plans\COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md
+
+canonical_plan.bytes =
+120968
+
+canonical_plan.sha256 =
+0788b1691ba0dba8a65eb44b4c83e64a41f4630a9f3e98c371545f0bfff37d63
+
+attestation.path =
+C:\tmp\CostFlow-parity-53377312\docs\plans\COSTFLOW_2_2_2_PLAN_ATTESTATION.md
+
+attestation.bytes =
+17320
+
+attestation.sha256 =
+00380ebaefa09ae299a988965f2ace40f33d8a5b84fd68ad3acb348c03748913
+
+attestation.embedded_plan_sha256 =
+0788b1691ba0dba8a65eb44b4c83e64a41f4630a9f3e98c371545f0bfff37d63
+```
+
+当前 authority checkpoint 保持不可变：
+
+```text
+path =
+C:\tmp\costflow-remaining-release-supersession-2c2d1d41-01\checkpoint-0016.json
+
+bytes =
+3140
+
+sha256 =
+74b8b2c7f2f7fe7fb090ddd50d0294f244f946c3f7d9692382799cc10560aea2
+
+state =
+CERTIFICATION_TOOL_BLOCKED
+
+reason =
+R1_FROZEN_ENTRYPOINT_MISSING_REQUIRED_CONTROL_ARGUMENTS
+
+formal_R1_started =
+false
+```
+
+两份最新 R1 terminal evidence 均保留原字节、原 verdict，不得覆盖或改写：
+
+| Receipt | Bytes | SHA-256 | Reason | 裁决边界 |
+|---|---:|---|---|---|
+| `C:\tmp\costflow-r1-product-qualification-terminal-3b81b248-20260802-02\CERTIFICATION_TOOL_BLOCKED.json` | 5176 | `f670ccb618ec75d9dabff3cc05b552189135c89665ab07663edc038d66b45215` | `R1_REAL_AUTH_TLS_SHAPER_SESSION_ENVIRONMENT_NOT_PROVISIONED` | 工具/环境失败；没有可信产品 verdict |
+| `C:\tmp\costflow-r1-product-qualification-terminal-3b81b248-20260802-03\CERTIFICATION_TOOL_BLOCKED.json` | 5217 | `5948a45bcc3b6b9f43e8d6bbeaeac88a4159b7f66824c4c4d95cf071d5160d68` | `R1_FROZEN_ENTRYPOINT_MISSING_REQUIRED_CONTROL_ARGUMENTS` | 正式 CLI 未接入必需 control 参数；`formal_R1_started=false` |
+
+以上失败不能被删除或冲销，但可作为 canonical“R1 工具/环境失败”恢复条款的直接前驱证据。
+
+任何后续落盘或执行窗口都必须重新读取实际身份。若实际 H/tree/P、clean、detached、checkpoint bytes/SHA 或 predecessor chain 与本锚点不一致，立即：
+
+```text
+STOP_R1_EXECUTION_ORDER_ANCHOR_MISMATCH
+```
+
+不得 checkout、reset、merge、refresh 或从 local main 修复。
+
+## R1E2 — 阶段边界与恢复授权来源
+
+正式 release stage 仍然只有：
+
+```text
+R0_QT_RELIABILITY
+R1_PRODUCT_QUALIFICATION
+R2_FORMAL_RELEASE
+R3_PACKAGE
+R4_DEPLOYMENT
+```
+
+不得新增 `E0`、pre-R1 stage、readiness stage 或任何其他 release stage。
+
+本节新增的“R1资格前工具/环境就绪活动”：
+
+- 只是 `R1_PRODUCT_QUALIFICATION` 内部的恢复活动；
+- 由 canonical plan 第 7 节“R1 工具/环境失败”恢复条款授权；
+- 只用于证明正式 R1 runner 和真实环境已经具备可执行能力；
+- 不是正式 R1；
+- 不产生 `PRODUCT_RED`；
+- 不产生 `R1_PRODUCT_QUALIFICATION_GREEN`；
+- 不消费正式 168-operation qualification；
+- 不改变 R0、R1、R2 的 stage 名称；
+- 不授权 R2–R4。
+
+后续实际执行仍必须由用户单独、hash-bound、单阶段授权。Remaining Release Controller 继续只读，且同一时刻最多一个 writer。
+
+## R1E3 — R1资格前工具/环境就绪活动的 tracked scope
+
+该恢复活动只允许修改以下既有 tracked 文件：
+
+```text
+scripts/phase9_staging_client_performance.py
+tests/test_phase9_staging_client_performance.py
+tests/test_phase9_staging_client_transport_timeout.py
+docs/DEVELOPMENT.md
+```
+
+其中：
+
+- `tests/test_phase9_staging_client_transport_timeout.py` 只在 TLS、total-deadline 或 transport-agnostic shaping 接线确实需要同步时修改；
+- `docs/DEVELOPMENT.md` 只做 runner CLI、真实登录/session、network-profile 和 R1 execution order 的必要最小同步；
+- 不得修改 canonical plan 或 attestation 作为 tooling commit 的一部分；
+- 不得修改 `scripts/phase7s_event_loop_contract.py`、P/T policy、identity validator、R0 modal tooling、产品代码或任何 P path；
+- 不得新增 tracked script、test file、framework、scaffold、general identity engine、component digest 或 dependency engine；
+- 不得新增通用 environment orchestrator；
+- 不得把临时诊断 artifact 加入 Git。
+
+若需要修改上述四个路径之外的任何 tracked path，立即：
+
+```text
+STOP_R1_READINESS_SCOPE_EXPANSION_REQUIRED
+```
+
+并报告精确路径，不得自行扩大范围。
+
+### 快速 RED-capable focused loop
+
+在真实 canary 前，必须先在既有 focused test 文件内建立快速、确定性的 RED-capable contract loop，至少覆盖：
+
+1. 真实 subprocess CLI 接受并传递 R1 必需的 plan/checkpoint/P/T control 参数；当前缺失参数必须先形成 RED。
+2. `--r1-readiness-canary` 与 `--r1-product-qualification` 互斥。
+3. readiness 模式允许由既有 exact-dirty admission 绑定已授权 dirty bytes/diff；formal 模式继续要求 clean exact-H。
+4. primary client 在真实 login 前没有可用 authenticated token。
+5. login 响应产生的 token、account、org/project scope 被绑定并用于后续 heartbeat/session registration。
+6. 相同用户账号可以建立多个不同 session；session identity 必须唯一。
+7. HTTPS CONNECT 与 external shaper 两类 transport 均可满足同一 network-profile evidence contract。
+8. canary 只形成四个 primary operations，并保持 `formal_R1_started=false`。
+9. 正式 168-operation invocation 真正开始前，`formal_R1_started` 不能变为 `true`。
+10. teardown、deadline、secret redaction 和失败 evidence 保持 fail-closed。
+
+focused unit test 可以隔离外部依赖，但不得被当作真实 readiness evidence。真实 readiness 必须另外经过下节定义的 subprocess CLI 和真实环境。
+
+## R1E4 — 真实 CLI 与有界 dirty-readiness 证明
+
+### 公开 CLI 接线
+
+现有 runner 增加内部模式参数：
+
+```text
+--r1-readiness-canary
+```
+
+该参数只是现有 runner 的非正式诊断模式，不是新 stage。
+
+`--r1-readiness-canary` 与现有：
+
+```text
+--r1-product-qualification
+```
+
+必须互斥。
+
+两个 R1 模式都必须通过真实 argparse 入口接收并绑定：
+
+```text
+--r1-control-evidence
+--snapshot-dump
+--product-fixture
+--import-fixture-manifest
+--runtime-manifest
+--canonical-plan
+--checkpoint
+--p-manifest
+--t-manifest
+```
+
+并继续接收既有：
+
+```text
+--business-scenario
+--business-gate
+--scenario
+--normal-network-evidence
+--weak-network-evidence
+--output
+--stage-evidence
+--timeout-seconds
+```
+
+readiness dirty attempt 额外复用既有：
+
+```text
+--qualification-admission
+--samples 1
+```
+
+不得新增第二个 runner 或 wrapper script。
+
+### 唯一有效 readiness 入口
+
+每次 readiness 证明必须通过真实 subprocess 命令：
+
+```text
+python scripts/phase9_staging_client_performance.py ...
+```
+
+并显式传入上述全部适用参数。
+
+禁止：
+
+- monkeypatch `_parser`；
+- monkeypatch `_live_measure_r1`；
+- 直接调用 `_load_r1_control`、`_run_r1_navigation_matrix` 或其他内部函数充当 readiness；
+- 通过 pytest fake client、stub service、mock PostgreSQL 或 lower-layer direct call 替代 CLI；
+- 仅凭 `--help` 或 parser unit test 宣称 ready；
+- 把 focused test GREEN 当作真实 canary GREEN。
+
+### Dirty bytes/diff admission
+
+readiness 模式允许在 final T freeze 前对已授权 dirty tooling 进行非正式诊断，但每次 attempt 必须复用既有 exact-dirty admission 机制，机械绑定：
+
+- base H/tree；
+- dirty status 的完整 literal path list；
+- 每个 dirty tracked file 的 path、bytes、SHA-256；
+- `git diff --binary --no-ext-diff` 的 bytes 和 SHA-256；
+- runner bytes/SHA；
+- CLI argv 的 secret-free hash；
+- environment descriptor 的 secret-free hash；
+- 唯一 output/stage-log path；
+- `formal_R1_started=false`。
+
+不得修改或扩展为通用 identity engine。admission manifest 必须位于仓库外，不得成为 tracked file。
+
+### 有界诊断预算
+
+readiness attempt 最多三次：
+
+```text
+maximum_readiness_attempts = 3
+```
+
+每次必须使用唯一、不覆盖的 output 和 stage log。
+
+仅允许围绕以下工具能力修复：
+
+- CLI 参数和 control binding；
+- collector 接线；
+- runtime/admin DSN；
+- authentication；
+- Business API 与 worker/SSE readiness；
+- fresh login/session；
+- network-profile shaping；
+- TLS route；
+- teardown、deadline 与 residual cleanup。
+
+禁止：
+
+- 使用完整 R0 或正式 R1 作为开发循环；
+- 重复正式资格；
+- 为了继续尝试而新增框架、runner 或环境 scaffold；
+- 在三次失败后继续第四次；
+- 把 canary 观察到的性能数值升级为产品裁决。
+
+三次内仍无法建立有效 readiness 时，形成新的不可变：
+
+```text
+verdict = CERTIFICATION_TOOL_BLOCKED
+product_verdict = null
+formal_R1_started = false
+only_allowed_next_action = STOP_R1_READINESS_BUDGET_EXHAUSTED
+```
+
+并停止，不得冻结 T、重验 R0 或运行正式 R1。
+
+## R1E5 — 最小真实 canary
+
+### 固定矩阵
+
+readiness canary 固定为：
+
+- profile：`normal`、`3Mbps`；
+- 每个 profile 一个 primary fresh session；
+- 固定真实 view：`cost_summary`；
+- 每个 profile：
+  - 一次 cold Qt home-view button navigation；
+  - 一次 hot Qt home-view button navigation；
+- primary operation 总数恰好：
+
+```text
+2 profiles × 1 session × 1 view × 2 temperatures = 4
+```
+
+- 每个 profile 另有一个独立 readback client；
+- 每个 profile 在 hot 完成后，对最终 UI publication 做一次第二客户端：
+  - `row_count`
+  - `revision`
+  - `canonical_hash`
+  回读和一致性比较。
+
+readback 不计入四个 primary operations。
+
+### 真实路径要求
+
+canary 必须使用：
+
+- task-owned disposable real PostgreSQL；
+- 显式 runtime/admin 双 DSN；
+- 绑定的 30,685 snapshot、migration、fixture 和 expected manifest；
+- exact-H Business API；
+- exact-H worker/SSE；
+- 真实 Qt `MainWindow`；
+- 真实 login endpoint；
+- `QTest.mouseClick` 触发真实 `cost_summary` home-view button；
+- 真实 cold publication；
+- 真实 hot navigation；
+- 真实第二客户端 runtime snapshot readback；
+- 正常 TLS hostname/CA 验证；
+- 实际启用并可机械回读的 normal/3Mbps network profile；
+- 完整 teardown。
+
+不得用 lower-layer `_v2_request_authoritative_view`、direct service call、mock、SQLite 或预制 payload 替代 Qt button 路径。
+
+### Canary GREEN 的含义
+
+canary 只有在以下全部满足时才称工具/环境 ready：
+
+- CLI control 参数全部被真实入口接收并绑定；
+- 两个 profile 都经过真实 TLS 与实际 network route；
+- 两个 primary client 都完成真实登录；
+- 两个 primary session identity 不同；
+- 两个 readback client 都形成独立 session；
+- 四个 primary operations 完整、唯一、无丢失；
+- cold/hot 分类完整且没有 generic `view_navigation`；
+- 两个 profile 均完成 row_count/revision/canonical_hash readback；
+- UI 与 readback evidence 可机械比较且一致；
+- 零 skip；
+- 零 deadline；
+- 零丢弃或 missing sample；
+- 零残留 Qt/Python thread；
+- 零残留 task-owned process；
+- 零可见 modal；
+- cleanup complete；
+- output、stage log 和 dirty-admission bytes/SHA 闭合。
+
+canary 采集的耗时只作为工具诊断信息，不按正式 R1 阈值形成 `PRODUCT_RED`。canary GREEN 只表示：
+
+```text
+r1_prequalification_tool_environment_ready = true
+formal_R1_started = false
+product_verdict = null
+```
+
+canary 的四个 operations、readback 和耗时不得进入正式 R1 的 168-operation corpus，也不得与正式 percentile 混合。
+
+## R1E6 — 真实登录、session 与 network-profile 语义
+
+### Primary login
+
+primary client 在调用真实 `/auth/login` 前：
+
+- authenticated token 必须为空或不可用；
+- 不得依赖预置 bearer token 通过任何 preflight；
+- session ID 必须由当前 fresh session 创建，不能复用旧 session；
+- username/password 只从环境读取，不写入 receipt；
+- login request 不带旧 Authorization header；
+- login response 返回的 access token 才能用于后续 heartbeat、API、SSE 和 Qt runtime；
+- login response 的 account/org/project scope 必须与非秘密 control scope 机械一致。
+
+### Fresh session
+
+`fresh session` 的含义固定为：
+
+- 新 client instance；
+- 新 session ID；
+- 新 login invocation；
+- 新 token；
+- 独立 lifecycle 和 teardown；
+- 不复用前一 session 的 runtime/cache/client object。
+
+`fresh session` 不代表必须使用不同用户账号：
+
+- 同一账号可以建立多个独立 session；
+- 不得仅因 account hash 相同而拒绝；
+- 可以使用不同账号，但不是准入条件；
+- primary 与 readback 可以使用同一账号，但 session ID 和 token 必须独立；
+- 所有 formal primary/readback session ID 必须唯一。
+
+### Network shaping
+
+HTTPS CONNECT proxy 只是允许的 shaping implementation 之一，不是唯一实现。
+
+允许的最小 transport kinds 为：
+
+```text
+https_connect_proxy
+external_network_shaper
+```
+
+其中 `external_network_shaper` 可以是 task-owned OS、container 或 loopback route shaper，但必须有明确、可回读的 tool/config identity。
+
+两种实现共享同一 evidence 要求：
+
+- endpoint 仍为真实 HTTPS；
+- hostname verification 与显式 CA 验证保持开启；
+- `trust_env=false`，禁止无证据继承环境代理；
+- profile 名固定为 `normal`、`3Mbps`；
+- shaper tool name/version/binary SHA；
+- active configuration SHA；
+- effective transport kind；
+- effective route/transport identity SHA；
+- Business/Admin endpoint SHA；
+- TLS peer/certificate identity；
+- 实际测量的 bandwidth/RTT；
+- 3Mbps profile 必须机械证明有效带宽不超过 3 Mbps；
+- normal 与 3Mbps 必须分别执行、分别报告；
+- 缺少 route、TLS 或 shaper readback 时为工具未就绪。
+
+`https_connect_proxy` 可以继续记录 `proxy_identity_sha256`；`external_network_shaper` 不得被迫伪造 proxy 字段，但必须记录等价的 transport/config identity。不得用 direct unshaped request 冒充 3Mbps。
+
+## R1E7 — 最终冻结与唯一正式 R1 顺序
+
+R1 内部顺序固定为：
+
+1. 机械核验当前 H/tree/P/T、canonical plan、attestation、checkpoint、receipt chain 和唯一 writer。
+2. 在允许路径内建立快速 focused RED-capable tests。
+3. 实施最小 CLI、collector、login/session、network-profile 和 teardown tooling。
+4. 通过真实 CLI 运行最多三次 bounded readiness/canary。
+5. 只有真实 CLI 与 canary 全部 GREEN 后，才完成剩余 tracked tooling/test/docs 同步。
+6. 运行最终 focused tests；RED 时不得继续。
+7. 运行一次 final-tooling cheap static。
+8. cheap static GREEN 后形成一个 clean direct-successor T-only commit。
+9. 从 post-commit checkout 重新计算 H/tree/P/T。
+10. P 必须仍为：
+
+```text
+63571feecc46eb21e7fd4aa94e862a49e74b99d6bb738097537369cc18f4b1c1
+```
+
+11. 冻结新的 `T@R1_R2`。
+12. 将 final changed-path list 与冻结的 R0/R1_R2 required-path set 做 literal intersection。
+13. 由于本恢复必然修改 `scripts/phase9_staging_client_performance.py`，而该路径位于冻结 R0 required-path set，R0 intersection 必然非空；因此在最终 T 上完整重验一次且仅一次 R0：
+    - exact node `300/300`；
+    - signed-GUI module `30/30`；
+    - Gate B normal `20/20`；
+    - Gate B controlled-load `20/20`；
+    - 零 deadline、残留 thread/process、discard/missing。
+14. R0 RED 或 tool blocked 时形成 terminal 并停止，不得进入 R1。
+15. 只有最终 tuple 的 R0 revalidation GREEN 后，运行一次唯一正式 R1 168-operation qualification。
+16. 形成 R1 terminal receipt/checkpoint 后停止；不得进入 R2。
+
+禁止在 readiness GREEN 前：
+
+- 运行 final-tooling cheap static；
+- 形成最终 tooling commit；
+- 冻结 `T@R1_R2`；
+- 启动昂贵 R0 revalidation；
+- 启动正式 R1。
+
+禁止在 `T@R1_R2` 冻结后发生任何 tracked change。若发生，当前 tuple 关闭，必须重新执行本顺序，不得继续正式 R1。
+
+### formal_R1_started
+
+`formal_R1_started=true` 只能在以下条件全部满足后记录：
+
+- clean final H/tree；
+- P 和 `T@R1_R2` 已冻结；
+- plan/checkpoint/P/T control binding 全部通过；
+- required-path intersection 已裁决；
+- R0 revalidation GREEN；
+- disposable PostgreSQL、双 DSN、API、worker/SSE、Qt、TLS、network profiles 和 session matrix preflight 全部 ready；
+- runner 即将开始最终冻结 tuple 的第一个正式 primary operation。
+
+runner 必须在第一项正式 operation 开始前原子记录：
+
+```text
+formal_R1_started = true
+formal_primary_operation_target = 168
+```
+
+以下活动必须保持：
+
+```text
+formal_R1_started = false
+```
+
+- parser/focused tests；
+- dirty readiness；
+- 四操作 canary；
+- cheap static；
+- commit/T freeze；
+- R0 revalidation；
+- 任何正式矩阵开始前的 preflight failure。
+
+正式 invocation 开始后发生工具失败时，terminal receipt 必须保留 `formal_R1_started=true` 并关闭该 tuple；不得在同一 tuple 运行第二次 formal R1。
+
+## R1E8 — 正式 R1 合同完整保留
+
+唯一正式 R1 不得减少原有任何要求：
+
+- task-owned disposable real PostgreSQL；
+- runtime/admin 显式双 DSN；
+- runtime role 非特权、admin role 具备所需管理能力；
+- 30,685 snapshot；
+- migration、fixture、expected-view manifest binding；
+- exact-H Business API；
+- exact-H worker/SSE；
+- 真实 Qt client；
+- 真实 login；
+- 登录后的真实 home-view button 路径；
+- `normal`、`3Mbps` 两个 profile；
+- 每个 profile 3 个 fresh primary sessions；
+- 14 个 canonical views；
+- 每个 view cold/hot；
+- 恰好 168 个 primary operations；
+- 每个 profile/session/view 的第二客户端 row_count/revision/canonical_hash 一致性；
+- startup、login、main_interactive 独立采集；
+- cold：
+  - `direct_user_operation`
+  - `cold_async_publication`
+  - cold end-to-end
+- hot：
+  - `direct_user_operation`
+  - hot end-to-end
+- generic `view_navigation` 零出现；
+- profile 指标分别计算；
+- 同时输出 overall；
+- overall 不得掩盖 profile RED；
+- 零 skip、deadline、discard、missing、residual thread/process、visible modal；
+- cleanup complete；
+- 不允许 full recompute、hidden fallback、SQLite authority 或 silent stale-row no-op。
+
+正式产品阈值保持：
+
+```text
+direct feedback max <= 150 ms
+
+cold event loop:
+p95 <= 50 ms
+p99 <= 150 ms
+max <= 500 ms
+
+cold end-to-end:
+p95 <= 3 s
+max <= 5 s
+
+hot end-to-end:
+p95 <= 1 s
+```
+
+正式 verdict 保持：
+
+- 工具、环境、分类、identity、collector、session、TLS、DSN、process、teardown 或 evidence 不完整：`CERTIFICATION_TOOL_BLOCKED`；
+- 工具资格有效且产品阈值、数据一致性或业务不变量失败：`PRODUCT_RED`；
+- 全部要求满足：`R1_PRODUCT_QUALIFICATION_GREEN`。
+
+readiness/canary 的观察不得覆盖或预判该正式 verdict。
+
+## R1E9 — Plan/attestation control change 的身份影响
+
+本 errata 若在用户另行批准后落盘，只允许以单独的 control-only change 修改：
+
+```text
+docs/plans/COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md
+docs/plans/COSTFLOW_2_2_2_PLAN_ATTESTATION.md
+```
+
+影响固定为：
+
+- H 改变；
+- tree 改变；
+- canonical plan bytes/SHA 改变；
+- attestation bytes/SHA 及 embedded plan SHA 改变；
+- 全局 T 改变；
+- P 必须逐路径、bytes、SHA 和 identity 完全不变；
+- 当前 `T@R1_R2=f0723041...08d` 成为历史 predecessor identity，不能作为后续正式 R1/R2 的最终 T。
+
+不得把 plan/attestation control commit 与 runner tooling commit 合并。
+
+### Required-path impact
+
+冻结 required-path set 保持原字节、原顺序、原 hash，不得回写：
+
+```text
+R0:
+count = 19
+canonical_sorted_json_sha256 =
+dc174ee4e16b727e015e4ba5f68c02ab49b84fb46a4db5cb7b93cfa27c954844
+
+R1_R2:
+count = 109
+canonical_sorted_json_sha256 =
+1c8165bdc3b30265ea8be918f5d7af706a6bee78d2ec08372e7f98cb77e848e6
+```
+
+canonical plan 与 attestation 已属于 E3 全局 control required paths，且位于冻结 R0/R1_R2 required-path set。因此 control-only changed paths 与 R0、R1_R2 的 intersection 均非空。
+
+裁决为：
+
+- 旧 R0/R1 evidence 继续保留为不可变历史证据；
+- 不在 control commit 后立即重复昂贵资格；
+- 等 runner tooling、真实 canary、cheap static 和最终 T freeze 全部完成后，在最终 tuple 上统一重验一次 R0；
+- R0 GREEN 后运行唯一正式 R1；
+- 不得把 plan control change 当作重开 Phase 2–6 的理由。
+
+### Phase 2–6
+
+只要 P equality 成立：
+
+- Phase 2–6 保持冻结；
+- 不重跑 producer；
+- 不生成 compatibility receipt；
+- 不重新调查 Oracle/inventory；
+- 不改写历史 source archive；
+- T-only control/tooling changes 不得重开 Phase 2–6。
+
+若 P 发生任何变化，立即停止，按既有 P 变化矩阵处理；本 errata 不授权 P change。
+
+### Successor checkpoint chain
+
+`checkpoint-0016.json` 保持原地、原字节、原 SHA 不变。
+
+若 control errata 获批落盘，新的 immutable successor checkpoint 必须：
+
+- 直接 `supersedes` checkpoint-0016；
+- 保留原 `root_predecessor`；
+- 绑定 post-control-commit H/tree/P/T；
+- 绑定 plan path/bytes/SHA；
+- 绑定 attestation path/bytes/SHA；
+- 绑定 attestation embedded plan SHA；
+- 满足三方 plan SHA equality；
+- 绑定 changed paths 和 R0/R1_R2 intersection；
+- `state=CERTIFICATION_TOOL_BLOCKED`；
+- `reason=R1_EXECUTION_ORDER_SUPERSESSION_RECORDED`；
+- `formal_R1_started=false`；
+- `production_started=false`；
+- `only_allowed_next_action=STOP_AWAIT_R1_EXECUTABILITY_RECOVERY_AUTHORIZATION`。
+
+后续顺序为：
+
+```text
+checkpoint-0016
+→ control-only successor checkpoint
+→ final-tooling/T@R1_R2-freeze checkpoint
+→ R0 revalidation terminal checkpoint
+→ R1 terminal checkpoint
+```
+
+readiness attempt 本身只生成仓库外、不覆盖的 diagnostic output/stage log/admission manifest，不为每次非 terminal attempt 创建 release-stage checkpoint。若三次预算耗尽，则创建一个不可变 `CERTIFICATION_TOOL_BLOCKED` terminal checkpoint。
+
+任何 checkpoint 不得覆盖原 checkpoint 或原 receipt。
+
+## R1E10 — 失败恢复和 stop 条件
+
+| 失败位置 | 允许恢复 | 必须停止 |
+|---|---|---|
+| Control landing identity | 只读复核一次 | H/tree/P、plan/attestation 三方 SHA、clean/detached 或 predecessor 不一致 |
+| Focused RED loop | 仅在允许的既有 runner/test/docs 中修复 | 需要新增文件、框架、产品路径或 P change |
+| Readiness CLI | 在三次总预算内修复 CLI/control/collector 接线 | monkeypatch/internal-call 结果不得算 readiness |
+| Real PostgreSQL/DSN | 修复 task-owned disposable environment | SQLite/mock/production DB、缺双 DSN、secret 泄露 |
+| Login/session | 修复真实 login/session 接线 | primary 依赖预置 token、复用 session、跳过 login |
+| Network profile | 修复真实 TLS/shaper/route evidence | 无真实 shaping、TLS identity 不明、把 CONNECT 当唯一实现 |
+| Canary | 在剩余 attempt 内修复工具/环境 | 不得形成 PRODUCT_RED 或 R1 GREEN；第三次失败后 CTB |
+| Cheap static | 修复仍在允许 tracked scope 内的 T | canary 未 GREEN 前不得运行；P change 立即停止 |
+| Final tooling commit | 重新读取 identity | 非 direct successor、dirty、P 不同或 changed path 越界 |
+| Required-path intersection | literal set intersection | 无法分类时 `STOP_UNCLASSIFIED_T_IMPACT` |
+| R0 revalidation | 一次正式 revalidation | RED/tool blocked 后不得进入 R1，不得重复昂贵 R0 |
+| Formal R1 preflight | 保存 CTB evidence | `formal_R1_started=false`，不得宣称产品 verdict |
+| Formal R1 after first operation | 保存完整 terminal evidence并关闭 tuple | 同 tuple 不得第二次正式 R1 |
+| Formal product breach | 保存 `PRODUCT_RED` | 不得进入 R2，不得用 canary/重跑覆盖 |
+| R1 GREEN | 形成 immutable terminal checkpoint | 未获用户授权不得进入 R2 |
+
+任何环节不得启动 R2 restore/performance、formal composite、source archive、R3 package、R4 deployment 或生产操作。
+
+## R1E11 — 精确 supersession matrix
+
+`复用`表示原条款继续生效；`修改`只替换明确冲突部分；`废止`只取消未来控制力，不删除历史文本或 receipt。
+
+| 原条款/现有实现 | 处理 | 新控制规则 |
+|---|---|---|
+| `Cheap static 与最终 T 冻结`：R1 tooling 完成后直接 final-tooling cheap static/freeze | 修改 | 在 R1 recovery 中，先完成最多三次真实 CLI dirty-readiness 和四操作 canary；只有 canary GREEN 后才允许一次 cheap static、clean T-only commit 和最终 `T@R1_R2` freeze |
+| R1 入口：`R0 GREEN；相同最终 P/T；cheap-static receipt 仍有效` | 修改 | 拆分为内部 recovery entry 与 formal entry：recovery 可从 checkpoint-0016 的 tool-blocked 状态进入 readiness；formal R1 仍要求最终 clean tuple、cheap static、冻结 T、required-path 裁决和该 tuple 上 R0 revalidation GREEN |
+| 第 7 节“R1 工具/环境失败”：`修复受影响 T/DSN/collector；重新 cheap static、冻结 T、从 R0 资格开始` | 细化 | 该条款明确授权在 cheap static/T freeze/R0 前运行最多三次 exact-dirty、真实 CLI readiness；只修 CLI、collector、DSN、auth、service、session、network-profile、teardown |
+| `PRODUCT_QUALIFICATION_TOOLING` 最小重验 | 修改并保留核心 | tooling 仍须 cheap static、新 T、R0/R1；但昂贵 R0 不再作为开发循环，只在 canary GREEN、最终 tooling commit 和 `T@R1_R2` freeze 后重验一次 |
+| E3 `R0→R1_R2` required-path intersection | 复用并精确应用 | 最终 changed paths 包含 R0 required path 中的 R1 runner，因此 R0 intersection 非空；最终 tuple 必须完整重验一次 R0 |
+| `R0-Qualify 开始后 tracked T 变化关闭 tuple` | 复用 | readiness dirty changes 全部发生在 freeze 前；最终 T freeze 后禁止 tracked change |
+| `R1 最终资格后至 formal composite 之间 T 不变` | 复用 | 正式 R1 开始后 `T@R1_R2` 完全不变；R1 GREEN 后继续锁定到 formal composite |
+| 现有 runner 只在 parser monkeypatch test 中证明 dispatch | 废止其资格证明能力 | focused test 可保留隔离测试，但 readiness 必须经真实 subprocess CLI；monkeypatch parser/internal collector 不构成 readiness |
+| 现有 runner 缺 `--canonical-plan/--checkpoint/--p-manifest/--t-manifest` CLI 参数 | 修改 | 参数必须由真实 argparse 公开接收并进入 control binding |
+| 现有 runner 强制 HTTPS CONNECT proxy | 修改 | CONNECT 只是允许实现之一；也允许有机械 tool/config/route evidence 的 external shaper，真实 TLS 和 profile 证明不降低 |
+| 现有 runner 在 primary login 前要求预置 authenticated token | 废止 | primary token 必须由当前真实 login 返回；登录前 token 不可用 |
+| 把 fresh sessions 解释为不同用户账号 | 废止 | fresh 只要求独立 login/client/session/token/lifecycle；同一账号允许建立多个唯一 session |
+| 正式 R1 real PostgreSQL、双 DSN、API、worker/SSE、Qt | 复用 | 原要求全部保留 |
+| 正式 R1 normal/3Mbps、3 sessions/profile、14 views cold/hot、168 operations | 复用 | 不减少、不以 canary 样本替代 |
+| 正式 R1 第二客户端一致性、分类、profile/overall、全部阈值 | 复用 | 不减少；canary 不进入正式分布 |
+| `PRODUCT_RED` / `CERTIFICATION_TOOL_BLOCKED` / `R1 GREEN` 定义 | 复用并明确边界 | readiness 只能证明工具 ready 或最终形成 CTB；只有正式 168-operation qualification 可形成产品 RED 或 R1 GREEN |
+| `formal_R1_started` 旧记录时点不明确 | 修改 | 仅在最终冻结 tuple 的第一个正式 primary operation 即将开始时原子写 true；所有 readiness、canary、static、R0 均为 false |
+| checkpoint-0016 与两份 R1 CTB receipts | 复用为不可变历史 | 新 checkpoint 只能通过 supersedes 引用；不得覆盖、删除或改写 |
+| Plan/attestation 属于全局 control required paths | 复用 | 落盘会改变 H/tree/T并命中 R0/R1_R2；P 必须不变，最终 T 后统一重验 R0/R1 |
+| Phase 2–6 冻结边界 | 完全复用 | T-only control/tooling change 不得重开 Phase 2–6 |
+| R2–R4 边界 | 完全复用 | 本 errata 不授权或提前进入任何后续阶段 |
+
+## R1E12 — 推荐落盘与后续执行顺序
+
+### A. Control errata 落盘窗口
+
+仅在用户另行明确授权后：
+
+1. 重新核验当前 H/tree/P、clean/detached、checkpoint-0016 bytes/SHA 和唯一 writer。
+2. 以 UTF-8 安全编辑，只在 canonical plan 末尾完整追加本 `R1 EXECUTION ORDER ERRATA`；不得改写前文。
+3. 同步 attestation，使其 embedded plan SHA 指向新的实际 canonical plan SHA。
+4. 只运行获批的 encoding guard；不得运行 R0、R1、pytest、cheap static 或 gate。
+5. 证明 tracked diff 恰好只有 canonical plan 与 attestation。
+6. 使用现有 P/T v3 证明 P 逐路径、bytes、SHA、identity 不变。
+7. 形成一个 clean direct-successor control-only T commit。
+8. 从 post-commit checkout 重新计算 H/tree/P/T。
+9. 创建绑定 post-commit plan/attestation/H/tree/P/T、required-path intersections 和 checkpoint-0016 predecessor 的 immutable successor checkpoint。
+10. 停止并等待单独的 R1 executability-recovery 授权。
+
+### B. R1 executability-recovery 窗口
+
+仅在用户随后明确授权后，由一个 fresh、packet-only、无 nested writer 的 R1 TASK：
+
+1. 机械核验 control successor checkpoint 和唯一 writer。
+2. 只在 R1E3 的允许路径中工作。
+3. 建立 focused RED-capable tests。
+4. 实施最小 runner 接线。
+5. 运行最多三次真实 CLI readiness/canary。
+6. canary GREEN 后完成 tooling/test/docs。
+7. 运行最终 focused tests。
+8. 运行一次 cheap static。
+9. 形成 clean direct-successor T-only commit。
+10. 重新计算 H/tree/P/T，证明 P 不变。
+11. 冻结 `T@R1_R2`。
+12. 记录 changed paths 和 required-path intersections。
+13. 完整重验一次 R0。
+14. R0 GREEN 后运行一次正式 R1 168-operation qualification。
+15. 创建实际 terminal receipt 和 immutable checkpoint。
+16. 停止；不得自动进入 R2。
+
+### C. Controller 独立裁决
+
+TASK 结束后，Remaining Release Controller 必须独立读取并重哈希：
+
+- actual H/tree/P/T；
+- clean/detached；
+- plan/attestation identity；
+- final changed-path list；
+- R0/R1_R2 required-path set descriptors；
+- literal intersections；
+- cheap-static receipt；
+- R0 revalidation receipt；
+- R1 terminal receipt；
+- checkpoint predecessor/supersedes chain；
+- `formal_R1_started`；
+- terminal verdict。
+
+只有机械核验为 `R1_PRODUCT_QUALIFICATION_GREEN` 后，Controller 才可提出下一份 R2 Freeze/Restore/Performance authorization packet；未获用户明确批准前继续只读等待。
