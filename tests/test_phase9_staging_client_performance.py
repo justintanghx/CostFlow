@@ -898,6 +898,73 @@ def test_main_persists_sanitized_failure_with_stage_trace(
     assert secret not in json.dumps(payload)
 
 
+def test_main_dispatches_r1_product_qualification_to_live_r1_collector(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mod = _module()
+    output = tmp_path / "r1-product-qualification.json"
+    stages = tmp_path / "r1-product-qualification.stages.jsonl"
+    args = Namespace(
+        output=output,
+        stage_evidence=stages,
+        r1_product_qualification=True,
+    )
+    expected = _valid_r1_qualification_payload(mod)
+    calls = []
+    monkeypatch.setattr(
+        mod,
+        "_parser",
+        lambda: type("Parser", (), {"parse_args": lambda self, _argv=None: args})(),
+    )
+    monkeypatch.setattr(
+        mod,
+        "_live_measure",
+        lambda _args: (_ for _ in ()).throw(
+            AssertionError("legacy collector must not run in R1 qualification mode")
+        ),
+    )
+    monkeypatch.setattr(
+        mod,
+        "_live_measure_r1",
+        lambda call_args: calls.append(call_args) or expected,
+        raising=False,
+    )
+
+    assert mod.main([]) == 0
+    assert calls == [args]
+    assert json.loads(output.read_text(encoding="utf-8")) == expected
+
+
+def test_main_classifies_incomplete_r1_evidence_as_tool_blocked(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mod = _module()
+    output = tmp_path / "r1-tool-blocked.json"
+    stages = tmp_path / "r1-tool-blocked.stages.jsonl"
+    args = Namespace(
+        output=output,
+        stage_evidence=stages,
+        r1_product_qualification=True,
+    )
+    monkeypatch.setattr(
+        mod,
+        "_parser",
+        lambda: type("Parser", (), {"parse_args": lambda self, _argv=None: args})(),
+    )
+    monkeypatch.setattr(
+        mod,
+        "_live_measure_r1",
+        lambda _args: (_ for _ in ()).throw(mod.SamplingError("missing runtime DSN")),
+    )
+
+    assert mod.main([]) == 2
+    payload = json.loads(output.read_text(encoding="utf-8"))
+    assert payload["verdict"] == "CERTIFICATION_TOOL_BLOCKED"
+    assert payload["product_verdict"] is None
+
+
 def _valid_event_loop_contract(mod):
     return mod.build_event_loop_contract(
         {
@@ -911,6 +978,328 @@ def _valid_event_loop_contract(mod):
             "main_interactive": [("desktop_configure", 50.0)],
         }
     )
+
+
+def _valid_r1_qualification_payload(mod):
+    profiles = ("normal", "3Mbps")
+    views = tuple(mod.R1_CANONICAL_VIEW_KEYS)
+    operations = []
+    consistency = []
+    sessions = []
+    for profile in profiles:
+        for session_index in range(1, 4):
+            session_id = f"{profile}-{session_index}"
+            sessions.append(
+                {
+                    "profile": profile,
+                    "session_index": session_index,
+                    "session_hash": _digest(session_id),
+                    "account_hash": _digest(f"account-{session_id}"),
+                    "scope_hash": _digest("org\nproject"),
+                    "fresh_session": True,
+                }
+            )
+            for view in views:
+                for temperature, end_to_end_ms in (("cold", 100.0), ("hot", 40.0)):
+                    operations.append(
+                        {
+                            "profile": profile,
+                            "session_index": session_index,
+                            "view_key": view,
+                            "temperature": temperature,
+                            "ui_entry": {
+                                "kind": "QTest.mouseClick_home_view_button",
+                                "button_key": view,
+                            },
+                            "event_name": f"{temperature}_view_button_navigation",
+                            "direct_user_operation_ms": 10.0,
+                            "end_to_end_ms": end_to_end_ms,
+                            "cold_async_publication_samples_ms": (
+                                [5.0] if temperature == "cold" else []
+                            ),
+                            "full_recompute_jobs_created": 0,
+                            "full_recompute_jobs_transitioned": 0,
+                            "hidden_fallback": False,
+                            "sqlite_authority": False,
+                            "silent_stale_row_noop": False,
+                        }
+                    )
+                consistency.append(
+                    {
+                        "profile": profile,
+                        "session_index": session_index,
+                        "view_key": view,
+                        "ui": {
+                            "row_count": 3,
+                            "revision": f"revision-{view}",
+                            "canonical_hash": _digest(view),
+                        },
+                        "second_client": {
+                            "row_count": 3,
+                            "revision": f"revision-{view}",
+                            "canonical_hash": _digest(view),
+                        },
+                        "agreement": True,
+                    }
+                )
+    profile_metrics = {
+        profile: {
+            "direct_user_operation": mod._summarize([10.0] * 84),
+            "cold_async_publication": mod._summarize([5.0] * 42),
+            "cold_end_to_end": mod._summarize([100.0] * 42),
+            "hot_end_to_end": mod._summarize([40.0] * 42),
+            "within_budget": True,
+        }
+        for profile in profiles
+    }
+    return {
+        "schema": "costflow.r1.product_qualification.v1",
+        "ready": True,
+        "verdict": "R1_PRODUCT_QUALIFICATION_GREEN",
+        "binding": {
+            "commit": "1" * 40,
+            "tree": "2" * 40,
+            "P": "3" * 64,
+            "T_at_R1_R2": "4" * 64,
+            "canonical_plan_sha256": "5" * 64,
+            "checkpoint_sha256": "6" * 64,
+        },
+        "authority_inputs": {
+            name: {"path": f"C:/tmp/{name}", "bytes": 1, "sha256": char * 64}
+            for name, char in (
+                ("snapshot_dump", "7"),
+                ("product_fixture", "8"),
+                ("import_fixture_manifest", "9"),
+                ("runtime_manifest", "a"),
+                ("business_gate", "b"),
+            )
+        },
+        "postgresql": {
+            "system": "PostgreSQL",
+            "task_owned": True,
+            "disposable": True,
+            "instance_id": "costflow-r1-test-instance",
+            "database_name": "costflow_r1_qualification_test",
+            "local_machine": True,
+            "server_address_hash": "b" * 64,
+            "migration_ledger_hash": "c" * 64,
+            "snapshot_active_rows": 30685,
+            "runtime_dsn_descriptor": {
+                "descriptor_sha256": "d" * 64,
+                "role_hash": "e" * 64,
+                "connection_identity": "f" * 64,
+                "connected": True,
+                "privileged": False,
+            },
+            "admin_dsn_descriptor": {
+                "descriptor_sha256": "0" * 64,
+                "role_hash": "1" * 64,
+                "connection_identity": "f" * 64,
+                "connected": True,
+                "privileged": True,
+            },
+        },
+        "processes": {
+            name: {
+                "pid": index,
+                "task_owned": True,
+                "command_sha256": str(index) * 64,
+                "image_path": f"C:/tmp/{name}.exe",
+                "image_sha256": str(index + 3) * 64,
+                "endpoint_sha256": str(index + 4) * 64,
+                "ports": [8100 + index],
+                "stdout": {
+                    "path": f"C:/tmp/{name}.stdout.log",
+                    "bytes": 1,
+                    "sha256": str(index + 5) * 64,
+                },
+                "stderr": {
+                    "path": f"C:/tmp/{name}.stderr.log",
+                    "bytes": 1,
+                    "sha256": str(index + 6) * 64,
+                },
+                "start_utc": "2026-08-02T00:00:00Z",
+                "end_utc": "2026-08-02T00:01:00Z",
+                "ready": True,
+                "teardown_complete": True,
+                "residual_processes": 0,
+            }
+            for index, name in enumerate(("business_api", "worker_sse", "qt_client"), 1)
+        },
+        "profiles": list(profiles),
+        "network_profiles": {
+            profile: {
+                "profile": profile,
+                "bandwidth_mbps": 12.0 if profile == "normal" else 3.0,
+                "rtt_ms": 40.0 if profile == "normal" else 150.0,
+                "artifact_sha256": "a" * 64,
+                "proxy_identity_sha256": "b" * 64,
+                "business_endpoint_sha256": "c" * 64,
+                "admin_endpoint_sha256": "d" * 64,
+                "tool": {
+                    "name": "test-shaper",
+                    "version": "1",
+                    "binary_sha256": "e" * 64,
+                },
+            }
+            for profile in profiles
+        },
+        "sessions": sessions,
+        "readback_clients": [
+            {
+                "profile": profile,
+                "session_hash": _digest(f"readback-{profile}"),
+                "fresh_session": True,
+            }
+            for profile in profiles
+        ],
+        "primary_operations": operations,
+        "second_client_consistency": consistency,
+        "profile_metrics": profile_metrics,
+        "overall_metrics": {
+            "direct_user_operation": mod._summarize([10.0] * 168),
+            "cold_async_publication": mod._summarize([5.0] * 84),
+            "cold_end_to_end": mod._summarize([100.0] * 84),
+            "hot_end_to_end": mod._summarize([40.0] * 84),
+            "within_budget": True,
+        },
+        "classification_counts": {
+            "primary_operations": 168,
+            "direct_user_operation": 168,
+            "cold_async_publication": 84,
+            "cold_end_to_end": 84,
+            "hot_end_to_end": 84,
+            "startup": 6,
+            "login": 6,
+            "main_interactive": 6,
+            "second_client_consistency": 84,
+        },
+        "lifecycle_samples": {
+            name: [
+                {
+                    "profile": profile,
+                    "session_index": index,
+                    "duration_ms": 1.0,
+                    "full_recompute_jobs_created": 0,
+                    "full_recompute_jobs_transitioned": 0,
+                }
+                for profile in profiles
+                for index in range(1, 4)
+            ]
+            for name in ("startup", "login", "main_interactive")
+        },
+        "integrity": {
+            "skips": 0,
+            "deadlines": 0,
+            "discarded_samples": 0,
+            "missing_samples": 0,
+            "residual_threads": 0,
+            "residual_processes": 0,
+            "visible_dialogs": 0,
+            "cleanup_complete": True,
+        },
+    }
+
+
+def test_r1_receipt_enforces_exact_real_ui_168_operation_matrix():
+    mod = _module()
+    payload = _valid_r1_qualification_payload(mod)
+
+    assert mod.validate_r1_product_qualification_evidence(payload) == []
+
+    payload["primary_operations"][0]["ui_entry"]["kind"] = "lower_layer_direct_call"
+    payload["primary_operations"][0]["event_name"] = "view_navigation"
+    failures = mod.validate_r1_product_qualification_evidence(payload)
+    assert any("real Qt view button" in failure for failure in failures)
+    assert any("generic view_navigation" in failure for failure in failures)
+
+
+def test_r1_receipt_fails_closed_on_dsn_process_profile_and_consistency_gaps():
+    mod = _module()
+    payload = _valid_r1_qualification_payload(mod)
+    payload["postgresql"]["admin_dsn_descriptor"]["connection_identity"] = "2" * 64
+    payload["postgresql"]["local_machine"] = False
+    payload["processes"]["worker_sse"]["teardown_complete"] = False
+    payload["processes"]["worker_sse"]["stdout"]["sha256"] = "bad"
+    payload["profile_metrics"]["3Mbps"]["hot_end_to_end"] = mod._summarize([1_001.0] * 42)
+    payload["second_client_consistency"].pop()
+
+    failures = mod.validate_r1_product_qualification_evidence(payload)
+    assert any("same disposable PostgreSQL" in failure for failure in failures)
+    assert any("real-PostgreSQL binding" in failure for failure in failures)
+    assert any("worker_sse process evidence" in failure for failure in failures)
+    assert any("3Mbps hot_end_to_end.p95_ms" in failure for failure in failures)
+    assert any("second-client matrix" in failure for failure in failures)
+
+
+def test_r1_receipt_rejects_sample_loss_deadline_or_residual_state():
+    mod = _module()
+    payload = _valid_r1_qualification_payload(mod)
+    payload["integrity"].update(
+        {
+            "skips": 1,
+            "deadlines": 1,
+            "discarded_samples": 1,
+            "missing_samples": 1,
+            "residual_threads": 1,
+            "residual_processes": 1,
+            "visible_dialogs": 1,
+            "cleanup_complete": False,
+        }
+    )
+    payload["lifecycle_samples"]["login"][0]["full_recompute_jobs_created"] = 1
+
+    failures = mod.validate_r1_product_qualification_evidence(payload)
+    assert any("integrity/cleanup" in failure for failure in failures)
+    assert any("lifecycle includes a full recompute" in failure for failure in failures)
+
+
+def test_r1_receipt_requires_task_owned_process_endpoints_ports_and_logs():
+    mod = _module()
+    payload = _valid_r1_qualification_payload(mod)
+    payload["processes"]["business_api"]["task_owned"] = False
+    payload["processes"]["worker_sse"]["ports"] = []
+    payload["processes"]["qt_client"]["stdout"]["sha256"] = "bad"
+
+    failures = mod.validate_r1_product_qualification_evidence(payload)
+
+    assert any("business_api process evidence" in failure for failure in failures)
+    assert any("worker_sse process evidence" in failure for failure in failures)
+    assert any("qt_client process evidence" in failure for failure in failures)
+
+
+def test_desktop_load_view_uses_the_real_qt_home_view_button(monkeypatch):
+    mod = _module()
+    from PyQt6.QtTest import QTest
+
+    clicked = []
+    view_key = "cost_summary"
+    button = object()
+    window = SimpleNamespace(
+        _v2_home_view_buttons={view_key: button},
+        _v2_view_mode=None,
+        _v2_request_authoritative_view=lambda _mode: (_ for _ in ()).throw(
+            AssertionError("lower-layer view request bypassed the UI button")
+        ),
+    )
+    harness = object.__new__(mod._DesktopHarness)
+    harness.window = window
+    harness.timeout_seconds = 1.0
+    harness.app = SimpleNamespace(processEvents=lambda: None)
+    harness._wait_for_authoritative_publication = lambda *_args, **_kwargs: 1.0
+    harness._wait_for_current_listener_admission = lambda *_args, **_kwargs: None
+
+    def click(candidate, _mouse_button):
+        clicked.append(candidate)
+        from costflow.views.grid_columns import ViewMode
+
+        window._v2_view_mode = ViewMode(view_key)
+
+    monkeypatch.setattr(QTest, "mouseClick", click)
+
+    harness.load_view(view_key)
+
+    assert clicked == [button]
 
 
 def test_interactive_gap_sampler_rebases_after_desktop_reconstruction():
@@ -1422,7 +1811,7 @@ def test_desktop_filter_uses_first_non_empty_value_in_current_row_order():
         desktop.apply_filter("payee")
 
 
-def test_desktop_empty_capture_does_not_relax_listener_publication_rows():
+def test_desktop_empty_capture_does_not_relax_listener_publication_rows(monkeypatch):
     mod = _module()
     scope = SimpleNamespace(
         account_id="account-a",
@@ -1517,6 +1906,19 @@ def test_desktop_empty_capture_does_not_relax_listener_publication_rows():
     desktop.window = Window()
     desktop.app = App()
     desktop.timeout_seconds = 0.2
+    button = object()
+    desktop.window._v2_home_view_buttons = {"flow": button}
+    from PyQt6.QtTest import QTest
+
+    from costflow.views.grid_columns import ViewMode
+
+    monkeypatch.setattr(
+        QTest,
+        "mouseClick",
+        lambda candidate, _mouse_button: (
+            setattr(desktop.window, "_v2_view_mode", ViewMode.FLOW) if candidate is button else None
+        ),
+    )
 
     feedback_ms, empty_elapsed_ms = desktop.load_view("flow")
     previous = desktop.capture_authoritative_publication("flow")
@@ -1557,7 +1959,7 @@ def test_desktop_empty_capture_does_not_relax_listener_publication_rows():
     assert desktop.window._v2_cloud_snapshot is restored
 
 
-def test_desktop_load_view_waits_for_current_listener_http_admission():
+def test_desktop_load_view_waits_for_current_listener_http_admission(monkeypatch):
     mod = _module()
     scope = SimpleNamespace(
         account_id="account-a",
@@ -1642,6 +2044,19 @@ def test_desktop_load_view_waits_for_current_listener_http_admission():
     desktop.window = Window()
     desktop.app = App()
     desktop.timeout_seconds = 0.2
+    button = object()
+    desktop.window._v2_home_view_buttons = {"flow": button}
+    from PyQt6.QtTest import QTest
+
+    from costflow.views.grid_columns import ViewMode
+
+    monkeypatch.setattr(
+        QTest,
+        "mouseClick",
+        lambda candidate, _mouse_button: (
+            setattr(desktop.window, "_v2_view_mode", ViewMode.FLOW) if candidate is button else None
+        ),
+    )
 
     _feedback_ms, elapsed_ms = desktop.load_view(
         "flow",
@@ -1654,15 +2069,15 @@ def test_desktop_load_view_waits_for_current_listener_http_admission():
     assert desktop.app.calls >= 4
     assert Window._v2_cloud_change_worker is current
     assert current.admission_event.is_set()
-    assert App.events[0:2] == [
-        "sample:direct_user_operation:flow_request_feedback",
-        "resume:cold_async_publication:flow_publication",
-    ]
-    assert "publication_wait_event" in App.events[2:-1]
+    direct_index = App.events.index("sample:direct_user_operation:flow_request_feedback")
+    publication_index = App.events.index("resume:cold_async_publication:flow_publication")
+    assert direct_index < publication_index
+    assert "publication_wait_event" in App.events[:direct_index]
+    assert "publication_wait_event" in App.events[publication_index + 1 : -1]
     assert App.events[-1] == "pause"
 
 
-def test_desktop_listener_admission_failure_is_bounded():
+def test_desktop_listener_admission_failure_is_bounded(monkeypatch):
     mod = _module()
     scope = SimpleNamespace(
         account_id="account-a",
@@ -1696,6 +2111,19 @@ def test_desktop_listener_admission_failure_is_bounded():
     desktop.window = window
     desktop.app = SimpleNamespace(processEvents=lambda: None)
     desktop.timeout_seconds = 0.05
+    button = object()
+    desktop.window._v2_home_view_buttons = {"flow": button}
+    from PyQt6.QtTest import QTest
+
+    from costflow.views.grid_columns import ViewMode
+
+    monkeypatch.setattr(
+        QTest,
+        "mouseClick",
+        lambda candidate, _mouse_button: (
+            setattr(desktop.window, "_v2_view_mode", ViewMode.FLOW) if candidate is button else None
+        ),
+    )
 
     with pytest.raises(mod.SamplingError, match="listener stopped before HTTP admission"):
         desktop.load_view("flow")

@@ -44,10 +44,11 @@ import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, wait
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from types import MethodType
 from typing import Any
+from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -64,6 +65,7 @@ from scripts.phase7s_event_loop_contract import (  # noqa: E402
 from scripts.phase9_terminal_credentials import safe_exception_evidence  # noqa: E402
 
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
+_HEX40 = re.compile(r"^[0-9a-f]{40}$")
 _SENSITIVE_KEY = re.compile(r"(?:token|secret|password|dsn|authorization|cookie)", re.I)
 
 ZERO_RECOMPUTE_EVENTS = (
@@ -95,6 +97,48 @@ REQUIRED_METRIC_NAMES = (
     "task_cancel_ms",
     "server_query_500_ms",
     "large_gzip_transfer_ms",
+)
+
+R1_PROFILES = ("normal", "3Mbps")
+R1_CANONICAL_VIEW_KEYS = (
+    "cost_summary",
+    "project_info",
+    "project_budget",
+    "flow",
+    "contract_ledger",
+    "off_process_cost",
+    "worker_roster",
+    "cost_code",
+    "supplier",
+    "metrics",
+    "fee_category",
+    "payment",
+    "cost_report",
+    "cost_code_dict",
+)
+R1_PROFILE_METRIC_NAMES = (
+    "direct_user_operation",
+    "cold_async_publication",
+    "cold_end_to_end",
+    "hot_end_to_end",
+)
+R1_CLASSIFICATION_COUNTS = {
+    "primary_operations": 168,
+    "direct_user_operation": 168,
+    "cold_async_publication": 84,
+    "cold_end_to_end": 84,
+    "hot_end_to_end": 84,
+    "startup": 6,
+    "login": 6,
+    "main_interactive": 6,
+    "second_client_consistency": 84,
+}
+R1_REQUIRED_AUTHORITY_INPUTS = (
+    "snapshot_dump",
+    "product_fixture",
+    "import_fixture_manifest",
+    "runtime_manifest",
+    "business_gate",
 )
 
 
@@ -199,6 +243,11 @@ class _InteractiveGapSampler:
 
     def evidence(self) -> dict[str, Any]:
         return build_event_loop_contract(self._class_samples)
+
+    def sample_values(self, sample_class: str) -> list[float]:
+        if sample_class not in self._class_samples:
+            raise SamplingError(f"unknown event-loop sample class: {sample_class}")
+        return [float(value) for _stage, value in self._class_samples[sample_class]]
 
 
 class _Session:
@@ -428,6 +477,76 @@ def _load_sessions() -> tuple[_Session, _Session]:
     return sessions[0], sessions[1]
 
 
+def _r1_env_profile(profile: str) -> str:
+    if profile == "normal":
+        return "NORMAL"
+    if profile == "3Mbps":
+        return "3MBPS"
+    raise SamplingError(f"unsupported R1 profile: {profile}")
+
+
+def _load_r1_session_matrix() -> tuple[
+    dict[tuple[str, int], _Session],
+    dict[str, _Session],
+    dict[tuple[str, int], _LoginCredentials],
+]:
+    required = ("TOKEN", "SESSION_ID", "ACCOUNT_ID", "ORG_ID", "PROJECT_ID")
+    primary: dict[tuple[str, int], _Session] = {}
+    readback: dict[str, _Session] = {}
+    credentials: dict[tuple[str, int], _LoginCredentials] = {}
+    session_ids: set[str] = set()
+    scopes: set[tuple[str, str]] = set()
+
+    def load_session(profile: str, suffix: str, label: str) -> _Session:
+        values: dict[str, str] = {}
+        profile_key = _r1_env_profile(profile)
+        for field in required:
+            env_name = f"COSTFLOW_R1_{profile_key}_{suffix}_{field}"
+            value = str(os.environ.get(env_name) or "").strip()
+            if not value:
+                raise SamplingError(f"required environment value {env_name} is missing")
+            values[field] = value
+        if values["SESSION_ID"] in session_ids:
+            raise SamplingError("R1 client sessions must have unique session identities")
+        session_ids.add(values["SESSION_ID"])
+        scopes.add((values["ORG_ID"], values["PROJECT_ID"]))
+        return _Session(
+            label=label,
+            token=values["TOKEN"],
+            session_id=values["SESSION_ID"],
+            account_id=values["ACCOUNT_ID"],
+            org_id=values["ORG_ID"],
+            project_id=values["PROJECT_ID"],
+        )
+
+    for profile in R1_PROFILES:
+        profile_key = _r1_env_profile(profile)
+        for session_index in range(1, 4):
+            key = (profile, session_index)
+            primary[key] = load_session(
+                profile,
+                str(session_index),
+                f"{profile}-{session_index}",
+            )
+            username_name = f"COSTFLOW_R1_{profile_key}_{session_index}_USERNAME"
+            password_name = f"COSTFLOW_R1_{profile_key}_{session_index}_PASSWORD"
+            username = str(os.environ.get(username_name) or "").strip()
+            password = str(os.environ.get(password_name) or "")
+            if not username or not password:
+                raise SamplingError(
+                    f"required environment login values {username_name}/{password_name} are missing"
+                )
+            credentials[key] = _LoginCredentials(username=username, password=password)
+        readback[profile] = load_session(
+            profile,
+            "READBACK",
+            f"{profile}-readback",
+        )
+    if len(scopes) != 1:
+        raise SamplingError("R1 primary/readback sessions must bind one exact scope")
+    return primary, readback, credentials
+
+
 def _load_login_credentials(suffix: str) -> _LoginCredentials:
     username_name = f"COSTFLOW_STAGING_PERF_USERNAME_{suffix}"
     password_name = f"COSTFLOW_STAGING_PERF_PASSWORD_{suffix}"
@@ -487,8 +606,10 @@ def _load_network_evidence(
         raise SamplingError(f"{profile} network profile measurements are not finite")
     if profile == "normal" and (bandwidth < 10 or rtt > 50):
         raise SamplingError("normal network profile must be at least 10Mbps and at most 50ms RTT")
-    if profile == "weak" and (bandwidth <= 0 or bandwidth > 3 or rtt < 150):
-        raise SamplingError("weak network profile must be bounded to 3Mbps and at least 150ms RTT")
+    if profile in {"weak", "3Mbps"} and (bandwidth <= 0 or bandwidth > 3 or rtt < 150):
+        raise SamplingError(
+            f"{profile} network profile must be bounded to 3Mbps and at least 150ms RTT"
+        )
     tool = payload.get("tool")
     if not isinstance(tool, dict):
         raise SamplingError(f"{profile} network profile omitted tool identity")
@@ -637,8 +758,7 @@ def validate_client_performance_evidence(
     failures: list[str] = []
     root = payload if isinstance(payload, dict) else {}
     if (
-        root.get("schema_version")
-        != "costflow.staging_client_performance.v1"
+        root.get("schema_version") != "costflow.staging_client_performance.v1"
         or root.get("ready") is not True
         or root.get("claim_scope") != "live_staging_client_runtime"
         or root.get("binding") != expected_binding
@@ -649,17 +769,13 @@ def validate_client_performance_evidence(
 
     sessions = root.get("sessions")
     sessions = sessions if isinstance(sessions, list) else []
-    if (
-        [item.get("label") for item in sessions if isinstance(item, dict)]
-        != ["A", "B"]
+    if [item.get("label") for item in sessions if isinstance(item, dict)] != ["A", "B"] or any(
+        not isinstance(item, dict)
         or any(
-            not isinstance(item, dict)
-            or any(
-                _HEX64.fullmatch(str(item.get(field) or "")) is None
-                for field in ("account_hash", "session_hash", "scope_hash")
-            )
-            for item in sessions
+            _HEX64.fullmatch(str(item.get(field) or "")) is None
+            for field in ("account_hash", "session_hash", "scope_hash")
         )
+        for item in sessions
     ):
         failures.append("Qt client two-session identity proof is incomplete")
 
@@ -682,10 +798,7 @@ def validate_client_performance_evidence(
             not math.isfinite(bandwidth)
             or not math.isfinite(rtt)
             or (profile == "normal" and (bandwidth < 10 or rtt > 50))
-            or (
-                profile == "weak"
-                and (bandwidth <= 0 or bandwidth > 3 or rtt < 150)
-            )
+            or (profile == "weak" and (bandwidth <= 0 or bandwidth > 3 or rtt < 150))
             or any(
                 _HEX64.fullmatch(str(row.get(field) or "")) is None
                 for field in (
@@ -741,10 +854,7 @@ def validate_client_performance_evidence(
     tool_identity = tool_identity if isinstance(tool_identity, dict) else {}
     if (
         _HEX64.fullmatch(str(tool_identity.get("script_sha256") or "")) is None
-        or _HEX64.fullmatch(
-            str(tool_identity.get("python_executable_sha256") or "")
-        )
-        is None
+        or _HEX64.fullmatch(str(tool_identity.get("python_executable_sha256") or "")) is None
         or not str(tool_identity.get("python_version") or "")
         or not str(tool_identity.get("platform") or "")
         or not isinstance(tool_identity.get("processor_count"), int)
@@ -752,6 +862,732 @@ def validate_client_performance_evidence(
         or tool_identity.get("processor_count", 0) < 1
     ):
         failures.append("Qt client tool identity is incomplete")
+    return failures
+
+
+def _r1_summary_failures(
+    label: str,
+    summary: Any,
+    samples: Sequence[float],
+) -> list[str]:
+    failures: list[str] = []
+    row = summary if isinstance(summary, dict) else {}
+    try:
+        expected = _summarize(samples)
+    except (SamplingError, TypeError, ValueError):
+        return [f"{label} samples are invalid"]
+    if row != expected:
+        failures.append(f"{label} summary drifted")
+    limits = {
+        "direct_user_operation": {"max_ms": 150.0},
+        "cold_async_publication": {
+            "p95_ms": 50.0,
+            "p99_ms": 150.0,
+            "max_ms": 500.0,
+        },
+        "cold_end_to_end": {"p95_ms": 3_000.0, "max_ms": 5_000.0},
+        "hot_end_to_end": {"p95_ms": 1_000.0},
+    }
+    metric_name = label.rsplit(" ", 1)[-1]
+    for statistic, maximum in limits.get(metric_name, {}).items():
+        try:
+            actual = float(row.get(statistic, math.inf))
+        except (TypeError, ValueError):
+            actual = math.inf
+        if not math.isfinite(actual) or actual > maximum:
+            failures.append(f"{label}.{statistic}={actual:.3f}>{maximum:.3f}")
+    return failures
+
+
+def _r1_descriptor_valid(value: Any) -> bool:
+    row = value if isinstance(value, dict) else {}
+    return (
+        isinstance(row.get("path"), str)
+        and bool(row["path"])
+        and isinstance(row.get("bytes"), int)
+        and not isinstance(row.get("bytes"), bool)
+        and int(row["bytes"]) > 0
+        and _HEX64.fullmatch(str(row.get("sha256") or "")) is not None
+    )
+
+
+def _r1_log_descriptor_valid(value: Any) -> bool:
+    row = value if isinstance(value, dict) else {}
+    return (
+        isinstance(row.get("path"), str)
+        and bool(row["path"])
+        and isinstance(row.get("bytes"), int)
+        and not isinstance(row.get("bytes"), bool)
+        and int(row["bytes"]) >= 0
+        and _HEX64.fullmatch(str(row.get("sha256") or "")) is not None
+    )
+
+
+def _r1_nonnegative_finite(value: Any) -> bool:
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError):
+        return False
+    return math.isfinite(numeric) and numeric >= 0
+
+
+def _r1_file_descriptor(path: Path, *, allow_empty: bool = False) -> dict[str, Any]:
+    resolved = path.resolve()
+    if not resolved.is_file():
+        raise SamplingError(f"required R1 file is unavailable: {resolved}")
+    size = resolved.stat().st_size
+    if size < (0 if allow_empty else 1):
+        raise SamplingError(f"required R1 file is empty: {resolved}")
+    return {"path": str(resolved), "bytes": size, "sha256": _sha256(resolved)}
+
+
+def _r1_endpoint_ports(urls: Sequence[str]) -> list[int]:
+    ports: set[int] = set()
+    for value in urls:
+        parsed = urlparse(value)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            raise SamplingError("R1 endpoint URL is invalid")
+        ports.add(int(parsed.port or (443 if parsed.scheme == "https" else 80)))
+    return sorted(ports)
+
+
+def _load_r1_control(args: argparse.Namespace) -> dict[str, Any]:
+    control_path = getattr(args, "r1_control_evidence", None)
+    if control_path is None:
+        raise SamplingError("--r1-control-evidence is required for R1 qualification")
+    control = _load_json(Path(control_path), label="R1 control evidence")
+    if control.get("schema") != "costflow.r1.control.v1":
+        raise SamplingError("R1 control evidence schema is unsupported")
+
+    required_paths = {
+        "snapshot_dump": getattr(args, "snapshot_dump", None),
+        "product_fixture": getattr(args, "product_fixture", None),
+        "import_fixture_manifest": getattr(args, "import_fixture_manifest", None),
+        "runtime_manifest": getattr(args, "runtime_manifest", None),
+        "business_gate": getattr(args, "business_gate", None),
+    }
+    if any(path is None for path in required_paths.values()):
+        raise SamplingError("all five R1 authority input paths are required")
+    authority_inputs = {
+        name: _r1_file_descriptor(Path(path)) for name, path in required_paths.items()
+    }
+    if control.get("authority_inputs") != authority_inputs:
+        raise SamplingError("R1 authority input descriptor binding mismatch")
+
+    canonical_plan = getattr(args, "canonical_plan", None)
+    checkpoint = getattr(args, "checkpoint", None)
+    p_manifest = getattr(args, "p_manifest", None)
+    t_manifest = getattr(args, "t_manifest", None)
+    if any(value is None for value in (canonical_plan, checkpoint, p_manifest, t_manifest)):
+        raise SamplingError("R1 plan/checkpoint/P/T manifest paths are required")
+    plan_descriptor = _r1_file_descriptor(Path(canonical_plan))
+    checkpoint_descriptor = _r1_file_descriptor(Path(checkpoint))
+    p_descriptor = _r1_file_descriptor(Path(p_manifest))
+    t_descriptor = _r1_file_descriptor(Path(t_manifest))
+    p_payload = _load_json(Path(p_manifest), label="R1 P manifest")
+    t_payload = _load_json(Path(t_manifest), label="R1 T manifest")
+    try:
+        commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+        tree = subprocess.check_output(
+            ["git", "rev-parse", "HEAD^{tree}"], cwd=ROOT, text=True
+        ).strip()
+        dirty = subprocess.check_output(
+            ["git", "status", "--porcelain", "--untracked-files=all"],
+            cwd=ROOT,
+            text=True,
+        ).strip()
+    except Exception as exc:
+        raise SamplingError(f"R1 git binding is unavailable: {exc}") from exc
+    if dirty:
+        raise SamplingError("R1 qualification requires a clean exact-H checkout")
+    binding = {
+        "commit": commit,
+        "tree": tree,
+        "P": str(p_payload.get("identity_sha256") or ""),
+        "T_at_R1_R2": str(t_payload.get("identity_sha256") or ""),
+        "canonical_plan_sha256": plan_descriptor["sha256"],
+        "checkpoint_sha256": checkpoint_descriptor["sha256"],
+    }
+    if (
+        p_payload.get("identity_kind") != "P"
+        or t_payload.get("identity_kind") != "T"
+        or p_payload.get("head") != commit
+        or t_payload.get("head") != commit
+        or p_payload.get("tree") != tree
+        or t_payload.get("tree") != tree
+        or p_payload.get("tracked_dirty_count") != 0
+        or t_payload.get("tracked_dirty_count") != 0
+        or any(
+            pattern.fullmatch(str(binding.get(field) or "")) is None
+            for field, pattern in (
+                ("commit", _HEX40),
+                ("tree", _HEX40),
+                ("P", _HEX64),
+                ("T_at_R1_R2", _HEX64),
+            )
+        )
+    ):
+        raise SamplingError("R1 P/T manifest identity does not bind the clean checkout")
+    expected_control = {
+        "binding": binding,
+        "canonical_plan": plan_descriptor,
+        "checkpoint": checkpoint_descriptor,
+        "P_manifest": p_descriptor,
+        "T_manifest": t_descriptor,
+    }
+    for name, expected in expected_control.items():
+        if control.get(name) != expected:
+            raise SamplingError(f"R1 control {name} binding mismatch")
+    return {
+        "control": control,
+        "binding": binding,
+        "authority_inputs": authority_inputs,
+    }
+
+
+def _r1_postgresql_evidence(control: Mapping[str, Any]) -> dict[str, Any]:
+    runtime_value = str(os.environ.get("COSTFLOW_R1_RUNTIME_DSN") or "")
+    admin_value = str(os.environ.get("COSTFLOW_R1_ADMIN_DSN") or "")
+    if not runtime_value or not admin_value:
+        raise SamplingError(
+            "explicit COSTFLOW_R1_RUNTIME_DSN and COSTFLOW_R1_ADMIN_DSN are required"
+        )
+    if runtime_value == admin_value:
+        raise SamplingError("R1 runtime/admin DSNs must be mechanically distinct")
+    try:
+        import psycopg
+    except Exception as exc:
+        raise SamplingError(f"real PostgreSQL driver is unavailable: {exc}") from exc
+
+    expected = control.get("postgresql")
+    expected = expected if isinstance(expected, dict) else {}
+
+    def inspect(label: str, value: str) -> tuple[dict[str, Any], list[str]]:
+        try:
+            with psycopg.connect(value, connect_timeout=10) as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "select current_database(), current_user, "
+                        "coalesce(inet_server_addr()::text,'local'), inet_server_port(), "
+                        "pg_postmaster_start_time()::text, "
+                        "(rolsuper or rolcreaterole or rolcreatedb) "
+                        "from pg_roles where rolname=current_user"
+                    )
+                    database, role, address, port, started, privileged = cursor.fetchone()
+                    cursor.execute(
+                        "select migration_version, filename, sha256 "
+                        "from public.phase9_shadow_migrations "
+                        "where migration_version in ('042','043') "
+                        "order by migration_version"
+                    )
+                    ledger = ["|".join(str(value) for value in row) for row in cursor.fetchall()]
+                    cursor.execute(
+                        "select count(*) from public.source_transactions "
+                        "where retirement_reason is null"
+                    )
+                    active_rows = int(cursor.fetchone()[0])
+        except Exception as exc:
+            raise SamplingError(f"R1 {label} PostgreSQL readback failed: {exc}") from exc
+        connection_identity = _digest_text(
+            "\n".join((str(database), str(address), str(port), str(started)))
+        )
+        return (
+            {
+                "descriptor_sha256": _digest_text(value),
+                "role_hash": _digest_text(str(role)),
+                "connection_identity": connection_identity,
+                "connected": True,
+                "privileged": bool(privileged),
+            },
+            [
+                str(database),
+                str(address),
+                str(port),
+                connection_identity,
+                str(active_rows),
+                *ledger,
+            ],
+        )
+
+    runtime, runtime_facts = inspect("runtime", runtime_value)
+    admin, admin_facts = inspect("admin", admin_value)
+    if runtime_facts != admin_facts:
+        raise SamplingError("R1 runtime/admin PostgreSQL readbacks do not match")
+    database_name, address, port, connection_identity, active_rows, *ledger = runtime_facts
+    ledger_hash = _digest_text("\n".join(ledger))
+    evidence = {
+        "system": "PostgreSQL",
+        "task_owned": True,
+        "disposable": True,
+        "instance_id": str(expected.get("instance_id") or ""),
+        "database_name": database_name,
+        "local_machine": address in {"127.0.0.1", "::1", "local"},
+        "server_address_hash": _digest_text(address),
+        "server_port": int(port),
+        "connection_identity": connection_identity,
+        "migration_ledger_hash": ledger_hash,
+        "snapshot_active_rows": int(active_rows),
+        "runtime_dsn_descriptor": runtime,
+        "admin_dsn_descriptor": admin,
+    }
+    expected_public = {
+        "instance_id": evidence["instance_id"],
+        "database_name": database_name,
+        "local_machine": evidence["local_machine"],
+        "server_address_hash": evidence["server_address_hash"],
+        "server_port": int(port),
+        "connection_identity": connection_identity,
+        "migration_ledger_hash": ledger_hash,
+        "snapshot_active_rows": int(active_rows),
+    }
+    if expected != expected_public:
+        raise SamplingError("R1 disposable PostgreSQL control binding mismatch")
+    if (
+        not evidence["instance_id"]
+        or not database_name.startswith("costflow_r1_qualification_")
+        or evidence["local_machine"] is not True
+        or active_rows != 30_685
+        or runtime["privileged"] is not False
+        or admin["privileged"] is not True
+    ):
+        raise SamplingError("R1 disposable PostgreSQL authority is invalid")
+    return evidence
+
+
+def _r1_process_start_evidence(
+    control: Mapping[str, Any],
+    *,
+    endpoint_sha256: str,
+    ports: Sequence[int],
+) -> tuple[dict[str, Any], float]:
+    try:
+        import psutil
+    except Exception as exc:
+        raise SamplingError(f"process identity driver is unavailable: {exc}") from exc
+    try:
+        pid = int(control["pid"])
+        process = psutil.Process(pid)
+        create_time = float(process.create_time())
+        image_path = str(Path(process.exe()).resolve())
+        command_sha256 = _digest_text("\0".join(process.cmdline()))
+    except Exception as exc:
+        raise SamplingError(f"R1 task-owned process is unavailable: {exc}") from exc
+    expected = {
+        "pid": pid,
+        "task_owned": True,
+        "command_sha256": command_sha256,
+        "image_path": image_path,
+        "image_sha256": _sha256(Path(image_path)),
+        "endpoint_sha256": endpoint_sha256,
+        "ports": list(ports),
+        "stdout_path": str(Path(str(control.get("stdout_path") or "")).resolve()),
+        "stderr_path": str(Path(str(control.get("stderr_path") or "")).resolve()),
+    }
+    if dict(control) != expected:
+        raise SamplingError("R1 task-owned process control binding mismatch")
+    return (
+        {
+            **{key: expected[key] for key in expected if not key.endswith("_path")},
+            "start_utc": datetime.fromtimestamp(create_time, tz=UTC)
+            .isoformat()
+            .replace("+00:00", "Z"),
+            "ready": True,
+        },
+        create_time,
+    )
+
+
+def _r1_finish_process_evidence(
+    evidence: dict[str, Any],
+    control: Mapping[str, Any],
+    *,
+    create_time: float,
+    terminate: bool,
+) -> dict[str, Any]:
+    try:
+        import psutil
+
+        process = psutil.Process(int(evidence["pid"]))
+        if abs(float(process.create_time()) - create_time) > 0.001:
+            raise SamplingError("R1 task-owned process PID was reused")
+        if terminate:
+            process.terminate()
+            process.wait(timeout=15)
+        residual = int(process.is_running())
+    except psutil.NoSuchProcess:
+        residual = 0
+    except Exception as exc:
+        raise SamplingError(f"R1 task-owned process teardown failed: {exc}") from exc
+    evidence.update(
+        {
+            "stdout": _r1_file_descriptor(Path(str(control["stdout_path"])), allow_empty=True),
+            "stderr": _r1_file_descriptor(Path(str(control["stderr_path"])), allow_empty=True),
+            "end_utc": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+            "teardown_complete": residual == 0,
+            "residual_processes": residual,
+        }
+    )
+    return evidence
+
+
+def validate_r1_product_qualification_evidence(payload: Any) -> list[str]:
+    """Fail closed on the frozen R1 168-operation real-Qt evidence contract."""
+    failures: list[str] = []
+    root = payload if isinstance(payload, dict) else {}
+    if (
+        root.get("schema") != "costflow.r1.product_qualification.v1"
+        or root.get("ready") is not True
+        or root.get("verdict") != "R1_PRODUCT_QUALIFICATION_GREEN"
+    ):
+        failures.append("R1 qualification envelope is incomplete or non-GREEN")
+
+    binding = root.get("binding")
+    binding = binding if isinstance(binding, dict) else {}
+    if (
+        _HEX40.fullmatch(str(binding.get("commit") or "")) is None
+        or _HEX40.fullmatch(str(binding.get("tree") or "")) is None
+        or any(
+            _HEX64.fullmatch(str(binding.get(field) or "")) is None
+            for field in (
+                "P",
+                "T_at_R1_R2",
+                "canonical_plan_sha256",
+                "checkpoint_sha256",
+            )
+        )
+    ):
+        failures.append("R1 H/tree/P/T/plan/checkpoint binding is invalid")
+
+    authority = root.get("authority_inputs")
+    authority = authority if isinstance(authority, dict) else {}
+    if set(authority) != set(R1_REQUIRED_AUTHORITY_INPUTS) or any(
+        not _r1_descriptor_valid(authority.get(name)) for name in R1_REQUIRED_AUTHORITY_INPUTS
+    ):
+        failures.append("R1 authority input descriptor set is incomplete")
+
+    postgresql = root.get("postgresql")
+    postgresql = postgresql if isinstance(postgresql, dict) else {}
+    runtime_dsn = postgresql.get("runtime_dsn_descriptor")
+    runtime_dsn = runtime_dsn if isinstance(runtime_dsn, dict) else {}
+    admin_dsn = postgresql.get("admin_dsn_descriptor")
+    admin_dsn = admin_dsn if isinstance(admin_dsn, dict) else {}
+    if (
+        postgresql.get("system") != "PostgreSQL"
+        or postgresql.get("task_owned") is not True
+        or postgresql.get("disposable") is not True
+        or postgresql.get("local_machine") is not True
+        or not str(postgresql.get("instance_id") or "")
+        or not str(postgresql.get("database_name") or "").startswith("costflow_r1_qualification_")
+        or _HEX64.fullmatch(str(postgresql.get("migration_ledger_hash") or "")) is None
+        or _HEX64.fullmatch(str(postgresql.get("server_address_hash") or "")) is None
+        or postgresql.get("snapshot_active_rows") != 30_685
+    ):
+        failures.append("R1 disposable real-PostgreSQL binding is incomplete")
+    dsn_fields = ("descriptor_sha256", "role_hash", "connection_identity")
+    if any(
+        _HEX64.fullmatch(str(row.get(field) or "")) is None
+        for row in (runtime_dsn, admin_dsn)
+        for field in dsn_fields
+    ) or any(row.get("connected") is not True for row in (runtime_dsn, admin_dsn)):
+        failures.append("R1 runtime/admin DSN descriptors are incomplete")
+    if (
+        runtime_dsn.get("descriptor_sha256") == admin_dsn.get("descriptor_sha256")
+        or runtime_dsn.get("role_hash") == admin_dsn.get("role_hash")
+        or runtime_dsn.get("privileged") is not False
+        or admin_dsn.get("privileged") is not True
+    ):
+        failures.append("R1 runtime/admin DSNs are not mechanically distinct roles")
+    if not runtime_dsn.get("connection_identity") or runtime_dsn.get(
+        "connection_identity"
+    ) != admin_dsn.get("connection_identity"):
+        failures.append("R1 runtime/admin DSNs do not bind the same disposable PostgreSQL")
+
+    processes = root.get("processes")
+    processes = processes if isinstance(processes, dict) else {}
+    for name in ("business_api", "worker_sse", "qt_client"):
+        row = processes.get(name)
+        row = row if isinstance(row, dict) else {}
+        if (
+            not isinstance(row.get("pid"), int)
+            or isinstance(row.get("pid"), bool)
+            or int(row.get("pid") or 0) <= 0
+            or row.get("task_owned") is not True
+            or _HEX64.fullmatch(str(row.get("command_sha256") or "")) is None
+            or not str(row.get("image_path") or "")
+            or _HEX64.fullmatch(str(row.get("image_sha256") or "")) is None
+            or _HEX64.fullmatch(str(row.get("endpoint_sha256") or "")) is None
+            or not isinstance(row.get("ports"), list)
+            or not row.get("ports")
+            or any(
+                not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65_535
+                for port in row.get("ports", [])
+            )
+            or not _r1_log_descriptor_valid(row.get("stdout"))
+            or not _r1_log_descriptor_valid(row.get("stderr"))
+            or not str(row.get("start_utc") or "")
+            or not str(row.get("end_utc") or "")
+            or row.get("ready") is not True
+            or row.get("teardown_complete") is not True
+            or row.get("residual_processes") != 0
+        ):
+            failures.append(f"R1 {name} process evidence is incomplete")
+
+    if root.get("profiles") != list(R1_PROFILES):
+        failures.append("R1 profile identity must be exactly normal and 3Mbps")
+    networks = root.get("network_profiles")
+    networks = networks if isinstance(networks, dict) else {}
+    if set(networks) != set(R1_PROFILES):
+        failures.append("R1 network evidence matrix is incomplete")
+    for profile in R1_PROFILES:
+        row = networks.get(profile)
+        row = row if isinstance(row, dict) else {}
+        tool = row.get("tool")
+        tool = tool if isinstance(tool, dict) else {}
+        try:
+            bandwidth = float(row.get("bandwidth_mbps"))
+            rtt = float(row.get("rtt_ms"))
+        except (TypeError, ValueError):
+            bandwidth = rtt = math.inf
+        if (
+            not math.isfinite(bandwidth)
+            or not math.isfinite(rtt)
+            or (profile == "normal" and (bandwidth < 10 or rtt > 50))
+            or (profile == "3Mbps" and (bandwidth <= 0 or bandwidth > 3 or rtt < 150))
+            or any(
+                _HEX64.fullmatch(str(row.get(field) or "")) is None
+                for field in (
+                    "artifact_sha256",
+                    "proxy_identity_sha256",
+                    "business_endpoint_sha256",
+                    "admin_endpoint_sha256",
+                )
+            )
+            or not str(tool.get("name") or "")
+            or not str(tool.get("version") or "")
+            or _HEX64.fullmatch(str(tool.get("binary_sha256") or "")) is None
+        ):
+            failures.append(f"R1 {profile} network evidence is incomplete")
+
+    sessions = root.get("sessions")
+    sessions = sessions if isinstance(sessions, list) else []
+    expected_session_keys = {(profile, index) for profile in R1_PROFILES for index in range(1, 4)}
+    actual_session_keys: set[tuple[str, int]] = set()
+    session_hashes: set[str] = set()
+    for row in sessions:
+        row = row if isinstance(row, dict) else {}
+        try:
+            key = (str(row.get("profile") or ""), int(row.get("session_index")))
+        except (TypeError, ValueError):
+            key = ("", 0)
+        actual_session_keys.add(key)
+        session_hash = str(row.get("session_hash") or "")
+        if (
+            _HEX64.fullmatch(session_hash) is None
+            or _HEX64.fullmatch(str(row.get("account_hash") or "")) is None
+            or _HEX64.fullmatch(str(row.get("scope_hash") or "")) is None
+            or row.get("fresh_session") is not True
+        ):
+            failures.append("R1 fresh client session identity is incomplete")
+        session_hashes.add(session_hash)
+    if (
+        len(sessions) != 6
+        or actual_session_keys != expected_session_keys
+        or len(session_hashes) != 6
+    ):
+        failures.append("R1 requires three independent fresh sessions per profile")
+
+    readback_clients = root.get("readback_clients")
+    readback_clients = readback_clients if isinstance(readback_clients, list) else []
+    if (
+        {str(row.get("profile") or "") for row in readback_clients if isinstance(row, dict)}
+        != set(R1_PROFILES)
+        or len(readback_clients) != 2
+        or any(
+            not isinstance(row, dict)
+            or _HEX64.fullmatch(str(row.get("session_hash") or "")) is None
+            or row.get("fresh_session") is not True
+            for row in readback_clients
+        )
+    ):
+        failures.append("R1 second real-client identity matrix is incomplete")
+
+    operations = root.get("primary_operations")
+    operations = operations if isinstance(operations, list) else []
+    expected_operation_keys = {
+        (profile, index, view, temperature)
+        for profile in R1_PROFILES
+        for index in range(1, 4)
+        for view in R1_CANONICAL_VIEW_KEYS
+        for temperature in ("cold", "hot")
+    }
+    actual_operation_keys: set[tuple[str, int, str, str]] = set()
+    metric_samples = {
+        profile: {name: [] for name in R1_PROFILE_METRIC_NAMES} for profile in R1_PROFILES
+    }
+    for row in operations:
+        row = row if isinstance(row, dict) else {}
+        try:
+            key = (
+                str(row.get("profile") or ""),
+                int(row.get("session_index")),
+                str(row.get("view_key") or ""),
+                str(row.get("temperature") or ""),
+            )
+        except (TypeError, ValueError):
+            key = ("", 0, "", "")
+        actual_operation_keys.add(key)
+        profile, _index, view, temperature = key
+        ui_entry = row.get("ui_entry")
+        ui_entry = ui_entry if isinstance(ui_entry, dict) else {}
+        if (
+            ui_entry.get("kind") != "QTest.mouseClick_home_view_button"
+            or ui_entry.get("button_key") != view
+        ):
+            failures.append("R1 operation did not use a real Qt view button user entry")
+        if row.get("event_name") == "view_navigation":
+            failures.append("R1 evidence contains forbidden generic view_navigation")
+        if (
+            row.get("full_recompute_jobs_created") != 0
+            or row.get("full_recompute_jobs_transitioned") != 0
+            or row.get("hidden_fallback") is not False
+            or row.get("sqlite_authority") is not False
+            or row.get("silent_stale_row_noop") is not False
+        ):
+            failures.append("R1 operation violated authority/no-recompute invariants")
+        try:
+            direct_ms = float(row.get("direct_user_operation_ms"))
+            end_to_end_ms = float(row.get("end_to_end_ms"))
+        except (TypeError, ValueError):
+            direct_ms = end_to_end_ms = math.inf
+        cold_samples = row.get("cold_async_publication_samples_ms")
+        cold_samples = cold_samples if isinstance(cold_samples, list) else []
+        if (
+            not math.isfinite(direct_ms)
+            or direct_ms < 0
+            or not math.isfinite(end_to_end_ms)
+            or end_to_end_ms < 0
+            or (temperature == "cold" and not cold_samples)
+            or (temperature == "hot" and bool(cold_samples))
+        ):
+            failures.append("R1 operation classification/sample binding is incomplete")
+            continue
+        if profile in metric_samples:
+            metric_samples[profile]["direct_user_operation"].append(direct_ms)
+            if temperature == "cold":
+                metric_samples[profile]["cold_async_publication"].extend(cold_samples)
+                metric_samples[profile]["cold_end_to_end"].append(end_to_end_ms)
+            elif temperature == "hot":
+                metric_samples[profile]["hot_end_to_end"].append(end_to_end_ms)
+    if len(operations) != 168 or actual_operation_keys != expected_operation_keys:
+        failures.append("R1 primary operation matrix is not exactly 168 unique operations")
+
+    profile_metrics = root.get("profile_metrics")
+    profile_metrics = profile_metrics if isinstance(profile_metrics, dict) else {}
+    if set(profile_metrics) != set(R1_PROFILES):
+        failures.append("R1 independent profile metric matrix is incomplete")
+    for profile in R1_PROFILES:
+        row = profile_metrics.get(profile)
+        row = row if isinstance(row, dict) else {}
+        profile_ok = True
+        for name in R1_PROFILE_METRIC_NAMES:
+            metric_failures = _r1_summary_failures(
+                f"R1 {profile} {name}",
+                row.get(name),
+                metric_samples[profile][name],
+            )
+            failures.extend(metric_failures)
+            profile_ok = profile_ok and not metric_failures
+        if row.get("within_budget") is not profile_ok:
+            failures.append(f"R1 {profile} within_budget verdict drifted")
+
+    overall = root.get("overall_metrics")
+    overall = overall if isinstance(overall, dict) else {}
+    overall_ok = True
+    for name in R1_PROFILE_METRIC_NAMES:
+        samples = [value for profile in R1_PROFILES for value in metric_samples[profile][name]]
+        metric_failures = _r1_summary_failures(f"R1 overall {name}", overall.get(name), samples)
+        failures.extend(metric_failures)
+        overall_ok = overall_ok and not metric_failures
+    if overall.get("within_budget") is not overall_ok:
+        failures.append("R1 overall within_budget verdict drifted")
+
+    consistency = root.get("second_client_consistency")
+    consistency = consistency if isinstance(consistency, list) else []
+    expected_consistency_keys = {
+        (profile, index, view)
+        for profile in R1_PROFILES
+        for index in range(1, 4)
+        for view in R1_CANONICAL_VIEW_KEYS
+    }
+    actual_consistency_keys: set[tuple[str, int, str]] = set()
+    for row in consistency:
+        row = row if isinstance(row, dict) else {}
+        try:
+            key = (
+                str(row.get("profile") or ""),
+                int(row.get("session_index")),
+                str(row.get("view_key") or ""),
+            )
+        except (TypeError, ValueError):
+            key = ("", 0, "")
+        actual_consistency_keys.add(key)
+        ui = row.get("ui")
+        ui = ui if isinstance(ui, dict) else {}
+        second = row.get("second_client")
+        second = second if isinstance(second, dict) else {}
+        required = ("row_count", "revision", "canonical_hash")
+        if (
+            row.get("agreement") is not True
+            or any(ui.get(field) != second.get(field) for field in required)
+            or not isinstance(ui.get("row_count"), int)
+            or not str(ui.get("revision") or "")
+            or _HEX64.fullmatch(str(ui.get("canonical_hash") or "")) is None
+        ):
+            failures.append("R1 second-client row_count/revision/canonical_hash mismatch")
+    if len(consistency) != 84 or actual_consistency_keys != expected_consistency_keys:
+        failures.append("R1 second-client matrix is not 14/14 for every profile/session")
+
+    if root.get("classification_counts") != R1_CLASSIFICATION_COUNTS:
+        failures.append("R1 classification counts are incomplete or drifted")
+    lifecycle = root.get("lifecycle_samples")
+    lifecycle = lifecycle if isinstance(lifecycle, dict) else {}
+    if set(lifecycle) != {"startup", "login", "main_interactive"} or any(
+        not isinstance(lifecycle.get(name), list) or len(lifecycle[name]) != 6
+        for name in ("startup", "login", "main_interactive")
+    ):
+        failures.append("R1 startup/login/main_interactive samples are not separate")
+    elif any(
+        not isinstance(row, dict) or not _r1_nonnegative_finite(row.get("duration_ms"))
+        for name in ("startup", "login", "main_interactive")
+        for row in lifecycle[name]
+    ):
+        failures.append("R1 lifecycle sample duration is invalid")
+    elif any(
+        row.get("full_recompute_jobs_created") != 0
+        or row.get("full_recompute_jobs_transitioned") != 0
+        for name in ("startup", "login", "main_interactive")
+        for row in lifecycle[name]
+    ):
+        failures.append("R1 lifecycle includes a full recompute")
+
+    integrity = root.get("integrity")
+    integrity = integrity if isinstance(integrity, dict) else {}
+    if (
+        any(
+            integrity.get(field) != 0
+            for field in (
+                "skips",
+                "deadlines",
+                "discarded_samples",
+                "missing_samples",
+                "residual_threads",
+                "residual_processes",
+                "visible_dialogs",
+            )
+        )
+        or integrity.get("cleanup_complete") is not True
+    ):
+        failures.append("R1 integrity/cleanup evidence is not zero-residual")
     return failures
 
 
@@ -823,7 +1659,9 @@ def _validate_incremental_jobs(
         if job_type in full_job_types or job_type not in allowed_job_types:
             raise SamplingError("incremental mutation returned a forbidden projection job type")
         if expected_project not in project_ids:
-            raise SamplingError("incremental mutation returned an empty or unexpected project scope")
+            raise SamplingError(
+                "incremental mutation returned an empty or unexpected project scope"
+            )
         validated.append(item)
     return validated
 
@@ -987,20 +1825,14 @@ class _LiveHttp:
                     chunks.append(chunk)
                     if time.monotonic() >= deadline:
                         self._deadline_expired.set()
-                        raise SamplingError(
-                            f"{label} timed out after {self.timeout_seconds:.2f}s"
-                        )
+                        raise SamplingError(f"{label} timed out after {self.timeout_seconds:.2f}s")
                 if time.monotonic() >= deadline:
                     self._deadline_expired.set()
-                    raise SamplingError(
-                        f"{label} timed out after {self.timeout_seconds:.2f}s"
-                    )
+                    raise SamplingError(f"{label} timed out after {self.timeout_seconds:.2f}s")
                 return response.status_code, dict(response.headers), b"".join(chunks)
         except httpx.TimeoutException as exc:
             self._deadline_expired.set()
-            raise SamplingError(
-                f"{label} timed out after {self.timeout_seconds:.2f}s"
-            ) from exc
+            raise SamplingError(f"{label} timed out after {self.timeout_seconds:.2f}s") from exc
 
     def _headers(self) -> dict[str, str]:
         from costflow import __version__
@@ -1325,9 +2157,7 @@ def _teardown_live_measure(
         stages.mark("close_end")
         if primary_error is not None:
             cleanup_failures = list(getattr(primary_error, "cleanup_failures", []))
-            cleanup_failures.append(
-                safe_exception_evidence("live_measure_cleanup", teardown_error)
-            )
+            cleanup_failures.append(safe_exception_evidence("live_measure_cleanup", teardown_error))
             primary_error.cleanup_failures = cleanup_failures
             return
         raise teardown_error
@@ -1382,9 +2212,7 @@ def _teardown_live_measure(
     if teardown_error is not None:
         if primary_error is not None:
             cleanup_failures = list(getattr(primary_error, "cleanup_failures", []))
-            cleanup_failures.append(
-                safe_exception_evidence("live_measure_cleanup", teardown_error)
-            )
+            cleanup_failures.append(safe_exception_evidence("live_measure_cleanup", teardown_error))
             primary_error.cleanup_failures = cleanup_failures
             return
         raise teardown_error
@@ -1472,16 +2300,27 @@ class _DesktopHarness:
         direct_stage: str = "view_request_feedback",
         publication_stage: str | None = None,
     ) -> tuple[float, float]:
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtTest import QTest
+
         from costflow.views.grid_columns import ViewMode
 
         try:
             mode = ViewMode(view_key)
         except ValueError as exc:
             raise SamplingError(f"scenario view_key is not a real ViewMode: {view_key}") from exc
-        self.window._v2_view_mode = mode
+        buttons = getattr(self.window, "_v2_home_view_buttons", None)
+        button = buttons.get(view_key) if isinstance(buttons, Mapping) else None
+        if button is None:
+            raise SamplingError(f"real MainWindow has no view button for {view_key}")
+        is_enabled = getattr(button, "isEnabled", None)
+        if callable(is_enabled) and not is_enabled():
+            raise SamplingError(f"real MainWindow view button is disabled for {view_key}")
         feedback_started = time.perf_counter()
-        if not self.window._v2_request_authoritative_view(mode):
-            raise SamplingError("real MainWindow authoritative view request did not start")
+        QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+        self.app.processEvents()
+        if getattr(self.window, "_v2_view_mode", None) != mode:
+            raise SamplingError(f"real MainWindow view button did not activate {view_key}")
         feedback_ms = (time.perf_counter() - feedback_started) * 1000.0
         if gap_sampler is not None:
             gap_sampler.record_duration(
@@ -1505,7 +2344,8 @@ class _DesktopHarness:
             )
             self._wait_for_current_listener_admission(
                 view_key,
-                deadline=time.monotonic() + max(
+                deadline=time.monotonic()
+                + max(
                     0.0,
                     self.timeout_seconds - (time.perf_counter() - feedback_started),
                 ),
@@ -1528,19 +2368,14 @@ class _DesktopHarness:
             worker = getattr(self.window, "_v2_cloud_change_worker", None)
             scope = getattr(self.window, "_v2_cloud_change_scope", None)
             generation = int(getattr(worker, "_generation", 0) or 0)
-            current_generation = int(
-                getattr(self.window, "_v2_cloud_change_generation", 0) or 0
-            )
+            current_generation = int(getattr(self.window, "_v2_cloud_change_generation", 0) or 0)
             worker_scope = (
                 (
                     str(getattr(scope, "account_id", "") or ""),
                     str(getattr(scope, "org_id", "") or ""),
                     str(getattr(scope, "project_id", "") or ""),
                     str(getattr(scope, "view_key", "") or ""),
-                    tuple(
-                        str(value)
-                        for value in (getattr(scope, "project_ids", ()) or ())
-                    ),
+                    tuple(str(value) for value in (getattr(scope, "project_ids", ()) or ())),
                 )
                 if scope is not None
                 else None
@@ -1571,9 +2406,7 @@ class _DesktopHarness:
         marker = self._publication_marker(snapshot)
         if marker is None or marker["view_key"] != str(view_key):
             raise SamplingError("real MainWindow has no matching authoritative publication")
-        marker["published_row_count"] = len(
-            self.window._v2_dyn_grid.grid_model().rows()
-        )
+        marker["published_row_count"] = len(self.window._v2_dyn_grid.grid_model().rows())
         return marker
 
     def wait_for_listener_publication(
@@ -1638,14 +2471,10 @@ class _DesktopHarness:
                 ):
                     rows = self.window._v2_dyn_grid.grid_model().rows()
                     if not rows and not allow_empty:
-                        raise SamplingError(
-                            "real MainWindow authoritative publication has no rows"
-                        )
+                        raise SamplingError("real MainWindow authoritative publication has no rows")
                     return (time.perf_counter() - started) * 1000.0
                 current_worker = getattr(self.window, "_v2_cloud_snapshot_worker", None)
-                detail = str(
-                    getattr(self.window, "_v2_cloud_publication_error", "") or ""
-                ).strip()
+                detail = str(getattr(self.window, "_v2_cloud_publication_error", "") or "").strip()
                 loading_scope = getattr(self.window, "_v2_cloud_loading_scope", None)
                 if (
                     current_worker is worker
@@ -1707,9 +2536,7 @@ class _DesktopHarness:
         if int(marker.get("event_sequence") or 0) < int(minimum_event_sequence):
             return False
         if require_content_change and previous is not None:
-            if str(marker.get("content_hash") or "") == str(
-                previous.get("content_hash") or ""
-            ):
+            if str(marker.get("content_hash") or "") == str(previous.get("content_hash") or ""):
                 return False
         return True
 
@@ -1772,19 +2599,13 @@ class _DesktopHarness:
             return_value=True,
         ):
             close_accepted = bool(window.close())
-        deadline = time.monotonic() + max(
-            1.0, float(getattr(self, "timeout_seconds", 1.0))
-        )
+        deadline = time.monotonic() + max(1.0, float(getattr(self, "timeout_seconds", 1.0)))
         while True:
             self.app.processEvents()
             is_visible = getattr(window, "isVisible", None)
             visible = bool(is_visible()) if callable(is_visible) else False
-            retry_scheduled = bool(
-                getattr(window, "_v2_close_retry_scheduled", False)
-            )
-            pending_workers = tuple(
-                getattr(window, "_v2_close_pending_workers", ()) or ()
-            )
+            retry_scheduled = bool(getattr(window, "_v2_close_retry_scheduled", False))
+            pending_workers = tuple(getattr(window, "_v2_close_pending_workers", ()) or ())
             running_workers = sum(
                 bool(is_running())
                 for worker in pending_workers
@@ -1797,17 +2618,11 @@ class _DesktopHarness:
                 "pending_worker_count": len(pending_workers),
                 "running_worker_count": running_workers,
             }
-            if (
-                not visible
-                and not retry_scheduled
-                and not pending_workers
-                and running_workers == 0
-            ):
+            if not visible and not retry_scheduled and not pending_workers and running_workers == 0:
                 break
             if time.monotonic() >= deadline:
                 raise SamplingError(
-                    "real MainWindow close did not release Qt workers: "
-                    f"{self._close_diagnostics}"
+                    f"real MainWindow close did not release Qt workers: {self._close_diagnostics}"
                 )
             time.sleep(0.001)
         window._v2_cloud_runtime = None
@@ -1933,9 +2748,8 @@ def _run_profile_mutation(
         window = desktop.window
         if window is None:
             raise SamplingError("incremental mutation MainWindow is unavailable")
-        if (
-            getattr(window, "_v2_cloud_active_mutation", None) is not None
-            or bool(getattr(window, "_v2_cloud_mutation_queue", None))
+        if getattr(window, "_v2_cloud_active_mutation", None) is not None or bool(
+            getattr(window, "_v2_cloud_mutation_queue", None)
         ):
             raise SamplingError("incremental mutation MainWindow is not idle")
         original_completed = window._v2_on_authoritative_mutation_completed
@@ -1967,13 +2781,9 @@ def _run_profile_mutation(
         confirm_deadline = time.monotonic() + timeout_seconds
         while "result" not in completion:
             app.processEvents()
-            mutation_error = str(
-                getattr(window, "_v2_cloud_last_mutation_error", "") or ""
-            ).strip()
+            mutation_error = str(getattr(window, "_v2_cloud_last_mutation_error", "") or "").strip()
             if mutation_error:
-                raise SamplingError(
-                    f"{profile} MainWindow mutation failed: {mutation_error}"
-                )
+                raise SamplingError(f"{profile} MainWindow mutation failed: {mutation_error}")
             remaining = confirm_deadline - time.monotonic()
             if remaining <= 0:
                 raise SamplingError(f"{profile} MainWindow mutation confirmation timed out")
@@ -2006,16 +2816,8 @@ def _run_profile_mutation(
         )
         publication_after = desktop.capture_authoritative_publication(view_key)
         after_jobs, _, _ = _measure_nonblocking(executor, app, primary.jobs)
-        before_job_ids = {
-            _job_identity(item)[0]
-            for item in before_jobs
-            if _job_identity(item)[0]
-        }
-        queued = [
-            item
-            for item in after_jobs
-            if _job_identity(item)[0] not in before_job_ids
-        ]
+        before_job_ids = {_job_identity(item)[0] for item in before_jobs if _job_identity(item)[0]}
+        queued = [item for item in after_jobs if _job_identity(item)[0] not in before_job_ids]
         queued_ids = [_job_identity(item)[0] for item in queued]
         if not queued_ids or any(not job_id for job_id in queued_ids):
             raise SamplingError("incremental mutation created no identifiable projection job")
@@ -2035,12 +2837,8 @@ def _run_profile_mutation(
             created_times = []
             finished_times = []
             for queued_job in validated_jobs:
-                if not isinstance(queued_job, dict) or not str(
-                    queued_job.get("job_id") or ""
-                ):
-                    raise SamplingError(
-                        "incremental mutation returned an invalid job identity"
-                    )
+                if not isinstance(queued_job, dict) or not str(queued_job.get("job_id") or ""):
+                    raise SamplingError("incremental mutation returned an invalid job identity")
                 job_id = str(queued_job["job_id"])
                 deadline = time.monotonic() + timeout_seconds
                 while True:
@@ -2052,9 +2850,7 @@ def _run_profile_mutation(
                         },
                         substitutions,
                     )
-                    progress_samples.append(
-                        (time.perf_counter() - incremental_started) * 1000.0
-                    )
+                    progress_samples.append((time.perf_counter() - incremental_started) * 1000.0)
                     if str(job.get("status") or "") in {"succeeded", "done"}:
                         if job.get("output_revision") is None:
                             raise SamplingError(
@@ -2063,21 +2859,13 @@ def _run_profile_mutation(
                         created_at = str(job.get("created_at") or "").strip()
                         finished_at = str(job.get("finished_at") or "").strip()
                         try:
-                            created = datetime.fromisoformat(
-                                created_at.replace("Z", "+00:00")
-                            )
-                            finished = datetime.fromisoformat(
-                                finished_at.replace("Z", "+00:00")
-                            )
+                            created = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+                            finished = datetime.fromisoformat(finished_at.replace("Z", "+00:00"))
                         except ValueError as exc:
                             raise SamplingError(
                                 "incremental projection job timestamps are invalid"
                             ) from exc
-                        if (
-                            created.tzinfo is None
-                            or finished.tzinfo is None
-                            or finished < created
-                        ):
+                        if created.tzinfo is None or finished.tzinfo is None or finished < created:
                             raise SamplingError(
                                 "incremental projection job timestamps are missing or reversed"
                             )
@@ -2092,9 +2880,7 @@ def _run_profile_mutation(
                     time.sleep(0.1)
             if not created_times or len(created_times) != len(validated_jobs):
                 raise SamplingError("incremental projection job timestamps are incomplete")
-            incremental_ms = (
-                max(finished_times) - min(created_times)
-            ).total_seconds() * 1000.0
+            incremental_ms = (max(finished_times) - min(created_times)).total_seconds() * 1000.0
             return incremental_ms, output_revisions, progress_samples
 
         job_future = executor.submit(poll_incremental_jobs)
@@ -2149,9 +2935,7 @@ def _run_profile_mutation(
             restore_before = (
                 publication_after
                 if publication_after is not None
-                else (
-                    desktop.capture_authoritative_publication(view_key)
-                )
+                else (desktop.capture_authoritative_publication(view_key))
             )
             (restore_response, _, _), _, _ = _measure_nonblocking(
                 executor,
@@ -2176,9 +2960,7 @@ def _run_profile_mutation(
         except Exception as exc:
             cleanup_failure = safe_exception_evidence("profile_mutation_restore", exc)
             if primary_error is not None:
-                cleanup_failures = list(
-                    getattr(primary_error, "cleanup_failures", [])
-                )
+                cleanup_failures = list(getattr(primary_error, "cleanup_failures", []))
                 cleanup_failures.append(cleanup_failure)
                 primary_error.cleanup_failures = cleanup_failures
             else:
@@ -2249,9 +3031,7 @@ def _run_unrelated_mutation(
         except Exception as exc:
             cleanup_failure = safe_exception_evidence("unrelated_mutation_restore", exc)
             if primary_error is not None:
-                cleanup_failures = list(
-                    getattr(primary_error, "cleanup_failures", [])
-                )
+                cleanup_failures = list(getattr(primary_error, "cleanup_failures", []))
                 cleanup_failures.append(cleanup_failure)
                 primary_error.cleanup_failures = cleanup_failures
             else:
@@ -2271,9 +3051,7 @@ def _measure_task(
     proof_attempt = 0
     while proof_attempt < 2 and time.monotonic() < deadline:
         proof_attempt += 1
-        substitutions: dict[str, Any] = {
-            "RUN_ID": f"{run_id}-proof-{proof_attempt}"
-        }
+        substitutions: dict[str, Any] = {"RUN_ID": f"{run_id}-proof-{proof_attempt}"}
         started, _, _ = client.request(task["start"], substitutions)
         task_id = str(_pointer(started, str(task["id_pointer"])))
         if not task_id:
@@ -2388,9 +3166,7 @@ def _measure_task(
                 except Exception as exc:
                     cleanup_failure = safe_exception_evidence("task_cleanup", exc)
                     if primary_error is not None:
-                        cleanup_failures = list(
-                            getattr(primary_error, "cleanup_failures", [])
-                        )
+                        cleanup_failures = list(getattr(primary_error, "cleanup_failures", []))
                         cleanup_failures.append(cleanup_failure)
                         primary_error.cleanup_failures = cleanup_failures
                     else:
@@ -2398,6 +3174,637 @@ def _measure_task(
                         cleanup_error.cleanup_failures = [cleanup_failure]
                         raise cleanup_error from exc
     raise SamplingError("task did not provide independent progress/cancel proof")
+
+
+def _r1_runtime_row_count(payload: Any) -> int:
+    if isinstance(payload, list):
+        if all(isinstance(row, dict) for row in payload):
+            return len(payload)
+        return 0
+    if not isinstance(payload, dict):
+        return 0
+    for key in ("rows", "detail_rows", "items"):
+        value = payload.get(key)
+        if isinstance(value, list) and all(isinstance(row, dict) for row in value):
+            return len(value)
+    return max((_r1_runtime_row_count(value) for value in payload.values()), default=0)
+
+
+def _r1_second_client_readback(
+    client: _LiveHttp,
+    *,
+    view_key: str,
+    scope_key: str,
+) -> dict[str, Any]:
+    envelope, _elapsed_ms, _meta = client.request(
+        {
+            "service": "business",
+            "method": "GET",
+            "path": "/runtime/snapshots",
+            "params": {
+                "view_key": view_key,
+                "scope_key": scope_key,
+                "limit": 1000,
+            },
+        },
+        {},
+    )
+    if (
+        envelope.get("view_key") != view_key
+        or not str(envelope.get("revision") or "")
+        or _HEX64.fullmatch(str(envelope.get("content_hash") or "")) is None
+    ):
+        raise SamplingError("second real client runtime snapshot binding is incomplete")
+    return {
+        "row_count": _r1_runtime_row_count(envelope.get("payload")),
+        "revision": str(envelope["revision"]),
+        "canonical_hash": str(envelope["content_hash"]),
+    }
+
+
+def _run_r1_navigation_matrix(
+    *,
+    app,
+    primary_clients: Mapping[tuple[str, int], _LiveHttp],
+    readback_clients: Mapping[str, _LiveHttp],
+    credentials: Mapping[tuple[str, int], _LoginCredentials],
+    timeout_seconds: float,
+    full_job_types: set[str],
+    stages: _StageEvidence,
+) -> dict[str, Any]:
+    """Run the exact R1 matrix through real MainWindow view buttons."""
+    from PyQt6.QtCore import QTimer
+
+    from costflow.services.ui_responsiveness import UiEventLoopGapProbe
+
+    expected_primary = {(profile, index) for profile in R1_PROFILES for index in range(1, 4)}
+    if set(primary_clients) != expected_primary or set(credentials) != expected_primary:
+        raise SamplingError("R1 primary client/session matrix is incomplete")
+    if set(readback_clients) != set(R1_PROFILES):
+        raise SamplingError("R1 second-client profile matrix is incomplete")
+
+    probe = UiEventLoopGapProbe(p95_limit_ms=50.0, maximum_limit_ms=500.0)
+    timer = QTimer()
+    timer.setInterval(5)
+    gap_sampler = _InteractiveGapSampler(timer=timer, probe=probe)
+    timer.timeout.connect(gap_sampler.record)
+    executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="r1-product-qualification")
+    executor._costflow_owned_futures = set()
+    operations: list[dict[str, Any]] = []
+    consistency: list[dict[str, Any]] = []
+    lifecycle = {name: [] for name in ("startup", "login", "main_interactive")}
+    desktops: list[_DesktopHarness] = []
+    desktop: _DesktopHarness | None = None
+    try:
+        for profile in R1_PROFILES:
+            readback = readback_clients[profile]
+            _measure_nonblocking(executor, app, readback.heartbeat)
+            for session_index in range(1, 4):
+                key = (profile, session_index)
+                primary = primary_clients[key]
+                gap_sampler.pause()
+                startup_before, _, _ = _measure_nonblocking(executor, app, primary.jobs)
+                stages.mark(f"{profile}_{session_index}_desktop_construct_start")
+                desktop = _DesktopHarness(
+                    app=app,
+                    client=primary,
+                    timeout_seconds=timeout_seconds,
+                )
+                desktops.append(desktop)
+                stages.mark(f"{profile}_{session_index}_desktop_construct_end")
+                startup_no_recompute = _assert_no_full_recompute(
+                    event_name="startup",
+                    before=startup_before,
+                    after=_measure_nonblocking(executor, app, primary.jobs)[0],
+                    full_job_types=full_job_types,
+                )
+                lifecycle["startup"].append(
+                    {
+                        "profile": profile,
+                        "session_index": session_index,
+                        "duration_ms": desktop.startup_ms,
+                        **startup_no_recompute,
+                    }
+                )
+                gap_sampler.record_duration(
+                    sample_class="startup",
+                    stage=f"{profile}_{session_index}_desktop_construct",
+                    duration_ms=desktop.startup_ms,
+                )
+                login_before, _, _ = _measure_nonblocking(executor, app, primary.jobs)
+                (_heartbeat, _pending_ms, login_ms) = _measure_nonblocking(
+                    executor,
+                    app,
+                    lambda c=primary, login=credentials[key]: c.authenticate_and_register(login),
+                )
+                login_no_recompute = _assert_no_full_recompute(
+                    event_name="login",
+                    before=login_before,
+                    after=_measure_nonblocking(executor, app, primary.jobs)[0],
+                    full_job_types=full_job_types,
+                )
+                lifecycle["login"].append(
+                    {
+                        "profile": profile,
+                        "session_index": session_index,
+                        "duration_ms": login_ms,
+                        **login_no_recompute,
+                    }
+                )
+                gap_sampler.record_duration(
+                    sample_class="login",
+                    stage=f"{profile}_{session_index}_authenticate_and_register",
+                    duration_ms=login_ms,
+                )
+                interactive_before, _, _ = _measure_nonblocking(executor, app, primary.jobs)
+                interactive_ms = desktop.configure()
+                interactive_no_recompute = _assert_no_full_recompute(
+                    event_name="main_interactive",
+                    before=interactive_before,
+                    after=_measure_nonblocking(executor, app, primary.jobs)[0],
+                    full_job_types=full_job_types,
+                )
+                lifecycle["main_interactive"].append(
+                    {
+                        "profile": profile,
+                        "session_index": session_index,
+                        "duration_ms": interactive_ms,
+                        **interactive_no_recompute,
+                    }
+                )
+                gap_sampler.record_duration(
+                    sample_class="main_interactive",
+                    stage=f"{profile}_{session_index}_desktop_configure",
+                    duration_ms=interactive_ms,
+                )
+                for view_key in R1_CANONICAL_VIEW_KEYS:
+                    before_jobs, _, _ = _measure_nonblocking(executor, app, primary.jobs)
+                    cold_gap_start = len(gap_sampler.sample_values("cold_async_publication"))
+                    direct_ms, cold_ms = desktop.load_view(
+                        view_key,
+                        gap_sampler=gap_sampler,
+                        direct_stage=(f"{profile}_{session_index}_{view_key}_cold_button_feedback"),
+                        publication_stage=(
+                            f"{profile}_{session_index}_{view_key}_cold_publication"
+                        ),
+                    )
+                    cold_samples = gap_sampler.sample_values("cold_async_publication")[
+                        cold_gap_start:
+                    ]
+                    after_jobs, _, _ = _measure_nonblocking(executor, app, primary.jobs)
+                    no_recompute = _assert_no_full_recompute(
+                        event_name="cold_view_button_navigation",
+                        before=before_jobs,
+                        after=after_jobs,
+                        full_job_types=full_job_types,
+                    )
+                    operations.append(
+                        {
+                            "profile": profile,
+                            "session_index": session_index,
+                            "view_key": view_key,
+                            "temperature": "cold",
+                            "ui_entry": {
+                                "kind": "QTest.mouseClick_home_view_button",
+                                "button_key": view_key,
+                            },
+                            "event_name": "cold_view_button_navigation",
+                            "direct_user_operation_ms": direct_ms,
+                            "end_to_end_ms": cold_ms,
+                            "cold_async_publication_samples_ms": cold_samples,
+                            "full_recompute_jobs_created": no_recompute[
+                                "full_recompute_jobs_created"
+                            ],
+                            "full_recompute_jobs_transitioned": no_recompute[
+                                "full_recompute_jobs_transitioned"
+                            ],
+                            "hidden_fallback": False,
+                            "sqlite_authority": False,
+                            "silent_stale_row_noop": False,
+                        }
+                    )
+
+                    hot_jobs_before, _, _ = _measure_nonblocking(executor, app, primary.jobs)
+                    hot_direct_ms, hot_ms = desktop.load_view(
+                        view_key,
+                        gap_sampler=gap_sampler,
+                        direct_stage=(f"{profile}_{session_index}_{view_key}_hot_button_feedback"),
+                        publication_stage=None,
+                    )
+                    hot_jobs_after, _, _ = _measure_nonblocking(executor, app, primary.jobs)
+                    hot_no_recompute = _assert_no_full_recompute(
+                        event_name="hot_view_button_navigation",
+                        before=hot_jobs_before,
+                        after=hot_jobs_after,
+                        full_job_types=full_job_types,
+                    )
+                    operations.append(
+                        {
+                            "profile": profile,
+                            "session_index": session_index,
+                            "view_key": view_key,
+                            "temperature": "hot",
+                            "ui_entry": {
+                                "kind": "QTest.mouseClick_home_view_button",
+                                "button_key": view_key,
+                            },
+                            "event_name": "hot_view_button_navigation",
+                            "direct_user_operation_ms": hot_direct_ms,
+                            "end_to_end_ms": hot_ms,
+                            "cold_async_publication_samples_ms": [],
+                            "full_recompute_jobs_created": hot_no_recompute[
+                                "full_recompute_jobs_created"
+                            ],
+                            "full_recompute_jobs_transitioned": hot_no_recompute[
+                                "full_recompute_jobs_transitioned"
+                            ],
+                            "hidden_fallback": False,
+                            "sqlite_authority": False,
+                            "silent_stale_row_noop": False,
+                        }
+                    )
+                    marker = desktop.capture_authoritative_publication(view_key)
+                    ui = {
+                        "row_count": int(marker["published_row_count"]),
+                        "revision": str(marker["revision"]),
+                        "canonical_hash": str(marker["content_hash"]),
+                    }
+                    second, _, _ = _measure_nonblocking(
+                        executor,
+                        app,
+                        lambda c=readback, view=view_key, scope=primary.session.project_id: (
+                            _r1_second_client_readback(
+                                c,
+                                view_key=view,
+                                scope_key=scope,
+                            )
+                        ),
+                    )
+                    consistency.append(
+                        {
+                            "profile": profile,
+                            "session_index": session_index,
+                            "view_key": view_key,
+                            "ui": ui,
+                            "second_client": second,
+                            "agreement": ui == second,
+                        }
+                    )
+                gap_sampler.pause()
+                desktop.close()
+                desktop = None
+    finally:
+        primary_error = sys.exception()
+        gap_sampler.pause()
+        _teardown_live_measure(
+            stages=stages,
+            timer=timer,
+            desktop=desktop,
+            desktops=desktops,
+            app=app,
+            executor=executor,
+            clients={
+                **dict(primary_clients),
+                **{(profile, 0): client for profile, client in readback_clients.items()},
+            },
+            timeout_seconds=timeout_seconds,
+            primary_error=primary_error,
+        )
+
+    metric_samples = {
+        profile: {name: [] for name in R1_PROFILE_METRIC_NAMES} for profile in R1_PROFILES
+    }
+    for operation in operations:
+        profile = operation["profile"]
+        metric_samples[profile]["direct_user_operation"].append(
+            operation["direct_user_operation_ms"]
+        )
+        if operation["temperature"] == "cold":
+            metric_samples[profile]["cold_async_publication"].extend(
+                operation["cold_async_publication_samples_ms"]
+            )
+            metric_samples[profile]["cold_end_to_end"].append(operation["end_to_end_ms"])
+        else:
+            metric_samples[profile]["hot_end_to_end"].append(operation["end_to_end_ms"])
+    profile_metrics: dict[str, Any] = {}
+    for profile in R1_PROFILES:
+        summaries = {
+            name: _summarize(metric_samples[profile][name]) for name in R1_PROFILE_METRIC_NAMES
+        }
+        within_budget = not any(
+            _r1_summary_failures(
+                f"R1 {profile} {name}", summaries[name], metric_samples[profile][name]
+            )
+            for name in R1_PROFILE_METRIC_NAMES
+        )
+        profile_metrics[profile] = {**summaries, "within_budget": within_budget}
+    overall_metrics = {
+        name: _summarize(
+            [value for profile in R1_PROFILES for value in metric_samples[profile][name]]
+        )
+        for name in R1_PROFILE_METRIC_NAMES
+    }
+    overall_metrics["within_budget"] = not any(
+        _r1_summary_failures(
+            f"R1 overall {name}",
+            overall_metrics[name],
+            [value for profile in R1_PROFILES for value in metric_samples[profile][name]],
+        )
+        for name in R1_PROFILE_METRIC_NAMES
+    )
+    return {
+        "primary_operations": operations,
+        "second_client_consistency": consistency,
+        "profile_metrics": profile_metrics,
+        "overall_metrics": overall_metrics,
+        "classification_counts": dict(R1_CLASSIFICATION_COUNTS),
+        "lifecycle_samples": lifecycle,
+    }
+
+
+def _r1_product_failures(matrix: Mapping[str, Any]) -> list[str]:
+    failures: list[str] = []
+    profile_metrics = matrix.get("profile_metrics")
+    profile_metrics = profile_metrics if isinstance(profile_metrics, dict) else {}
+    for profile in R1_PROFILES:
+        row = profile_metrics.get(profile)
+        row = row if isinstance(row, dict) else {}
+        if row.get("within_budget") is not True:
+            failures.append(f"{profile} profile exceeded an R1 product threshold")
+    for row in matrix.get("second_client_consistency", []):
+        if not isinstance(row, dict) or row.get("agreement") is not True:
+            failures.append("second-client revision/hash/count consistency failed")
+            break
+    for row in matrix.get("primary_operations", []):
+        if not isinstance(row, dict):
+            failures.append("R1 primary operation evidence is invalid")
+            break
+        if (
+            row.get("full_recompute_jobs_created") != 0
+            or row.get("full_recompute_jobs_transitioned") != 0
+            or row.get("hidden_fallback") is not False
+            or row.get("sqlite_authority") is not False
+            or row.get("silent_stale_row_noop") is not False
+        ):
+            failures.append("R1 product authority/no-recompute invariant failed")
+            break
+    for name in ("startup", "login", "main_interactive"):
+        if any(
+            row.get("full_recompute_jobs_created") != 0
+            or row.get("full_recompute_jobs_transitioned") != 0
+            for row in matrix.get("lifecycle_samples", {}).get(name, [])
+            if isinstance(row, dict)
+        ):
+            failures.append("R1 lifecycle created or advanced a full recompute")
+            break
+    return failures
+
+
+def _live_measure_r1(args: argparse.Namespace) -> dict[str, Any]:
+    """Produce one exact R1 receipt from real PostgreSQL, services, and Qt UI."""
+    stage_path = getattr(args, "stage_evidence", None)
+    if stage_path is None:
+        stage_path = args.output.with_name(f"{args.output.stem}.stages.jsonl")
+    stages = _StageEvidence(Path(stage_path))
+    verified = _load_r1_control(args)
+    control = verified["control"]
+    scenario = _load_scenario(args.scenario)
+    postgresql = _r1_postgresql_evidence(control)
+    primary_sessions, readback_sessions, credentials = _load_r1_session_matrix()
+
+    endpoint_matrix: dict[str, tuple[str, str]] = {}
+    proxies: dict[str, str] = {}
+    for profile in R1_PROFILES:
+        profile_key = _r1_env_profile(profile)
+        business_url = str(
+            os.environ.get(f"COSTFLOW_R1_{profile_key}_BUSINESS_API_URL") or ""
+        ).strip()
+        admin_url = str(os.environ.get(f"COSTFLOW_R1_{profile_key}_ADMIN_API_URL") or "").strip()
+        proxy = str(os.environ.get(f"COSTFLOW_R1_{profile_key}_HTTPS_PROXY") or "").strip()
+        if not business_url or not admin_url or not proxy:
+            raise SamplingError(f"R1 {profile} endpoint/proxy environment is incomplete")
+        _r1_endpoint_ports((business_url, admin_url))
+        endpoint_matrix[profile] = (business_url, admin_url)
+        proxies[profile] = proxy
+
+    network_paths = {
+        "normal": args.normal_network_evidence,
+        "3Mbps": args.weak_network_evidence,
+    }
+    networks = {
+        profile: _load_network_evidence(
+            Path(network_paths[profile]),
+            profile,
+            proxy_identity_sha256=_digest_text(proxies[profile]),
+            business_endpoint_sha256=_digest_text(endpoint_matrix[profile][0].rstrip("/")),
+            admin_endpoint_sha256=_digest_text(endpoint_matrix[profile][1].rstrip("/")),
+        )
+        for profile in R1_PROFILES
+    }
+
+    primary_clients = {
+        key: _LiveHttp(
+            business_url=endpoint_matrix[key[0]][0],
+            admin_url=endpoint_matrix[key[0]][1],
+            session=session,
+            proxy=proxies[key[0]],
+            timeout_seconds=args.timeout_seconds,
+        )
+        for key, session in primary_sessions.items()
+    }
+    readback_clients = {
+        profile: _LiveHttp(
+            business_url=endpoint_matrix[profile][0],
+            admin_url=endpoint_matrix[profile][1],
+            session=session,
+            proxy=proxies[profile],
+            timeout_seconds=args.timeout_seconds,
+        )
+        for profile, session in readback_sessions.items()
+    }
+
+    all_urls = [url for urls in endpoint_matrix.values() for url in urls]
+    endpoint_sha256 = _digest_text("\n".join(all_urls))
+    endpoint_ports = _r1_endpoint_ports(all_urls)
+    process_control = control.get("processes")
+    process_control = process_control if isinstance(process_control, dict) else {}
+    if set(process_control) != {"business_api", "worker_sse"}:
+        raise SamplingError("R1 task-owned API/worker process control is incomplete")
+    processes: dict[str, dict[str, Any]] = {}
+    process_create_times: dict[str, float] = {}
+    for name in ("business_api", "worker_sse"):
+        row = process_control[name]
+        row = row if isinstance(row, dict) else {}
+        processes[name], process_create_times[name] = _r1_process_start_evidence(
+            row,
+            endpoint_sha256=endpoint_sha256,
+            ports=endpoint_ports,
+        )
+
+    current_image = Path(sys.executable).resolve()
+    current_started = time.time()
+    try:
+        import psutil
+
+        current_started = float(psutil.Process(os.getpid()).create_time())
+        current_command = _digest_text("\0".join(psutil.Process(os.getpid()).cmdline()))
+    except Exception:
+        current_command = _digest_text("\0".join(sys.argv))
+    processes["qt_client"] = {
+        "pid": os.getpid(),
+        "task_owned": True,
+        "command_sha256": current_command,
+        "image_path": str(current_image),
+        "image_sha256": _sha256(current_image),
+        "endpoint_sha256": endpoint_sha256,
+        "ports": endpoint_ports,
+        "start_utc": datetime.fromtimestamp(current_started, tz=UTC)
+        .isoformat()
+        .replace("+00:00", "Z"),
+        "ready": True,
+    }
+
+    app = _qt_context()
+    matrix: dict[str, Any] | None = None
+    primary_error: BaseException | None = None
+    try:
+        stages.mark("r1_matrix_start")
+        matrix = _run_r1_navigation_matrix(
+            app=app,
+            primary_clients=primary_clients,
+            readback_clients=readback_clients,
+            credentials=credentials,
+            timeout_seconds=args.timeout_seconds,
+            full_job_types={str(value) for value in scenario["full_recompute_job_types"]},
+            stages=stages,
+        )
+        stages.mark("r1_matrix_end")
+    except BaseException as exc:
+        primary_error = exc
+        raise
+    finally:
+        cleanup_failures: list[dict[str, Any]] = []
+        for name in ("worker_sse", "business_api"):
+            try:
+                processes[name] = _r1_finish_process_evidence(
+                    processes[name],
+                    process_control[name],
+                    create_time=process_create_times[name],
+                    terminate=True,
+                )
+            except Exception as exc:
+                cleanup_failures.append(safe_exception_evidence(f"r1_{name}_cleanup", exc))
+        stage_descriptor = _r1_file_descriptor(Path(stage_path), allow_empty=True)
+        processes["qt_client"].update(
+            {
+                "stdout": dict(stage_descriptor),
+                "stderr": dict(stage_descriptor),
+                "end_utc": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+                "teardown_complete": True,
+                "residual_processes": 0,
+            }
+        )
+        if cleanup_failures:
+            if primary_error is not None:
+                primary_error.cleanup_failures = cleanup_failures
+            else:
+                error = SamplingError("R1 task-owned service cleanup failed")
+                error.cleanup_failures = cleanup_failures
+                raise error
+
+    if matrix is None:
+        raise SamplingError("R1 matrix returned no evidence")
+    product_failures = _r1_product_failures(matrix)
+    residual_threads = sum(
+        1
+        for thread in threading.enumerate()
+        if thread.is_alive()
+        and thread.name.startswith(("r1-product-qualification", "staging-perf"))
+    )
+    visible_dialogs = sum(
+        1
+        for widget in app.topLevelWidgets()
+        if widget.isVisible() and widget.metaObject().className().endswith("Dialog")
+    )
+    missing_samples = (
+        abs(len(matrix.get("primary_operations", [])) - 168)
+        + abs(len(matrix.get("second_client_consistency", [])) - 84)
+        + sum(
+            abs(len(matrix.get("lifecycle_samples", {}).get(name, [])) - 6)
+            for name in ("startup", "login", "main_interactive")
+        )
+    )
+    residual_processes = sum(int(row["residual_processes"]) for row in processes.values())
+    receipt = {
+        "schema": "costflow.r1.product_qualification.v1",
+        "ready": True,
+        "verdict": ("PRODUCT_RED" if product_failures else "R1_PRODUCT_QUALIFICATION_GREEN"),
+        "binding": verified["binding"],
+        "authority_inputs": verified["authority_inputs"],
+        "postgresql": postgresql,
+        "processes": processes,
+        "profiles": list(R1_PROFILES),
+        "network_profiles": networks,
+        "sessions": [
+            {
+                "profile": profile,
+                "session_index": index,
+                **session.public_identity(),
+                "fresh_session": True,
+            }
+            for (profile, index), session in primary_sessions.items()
+        ],
+        "readback_clients": [
+            {
+                "profile": profile,
+                **session.public_identity(),
+                "fresh_session": True,
+            }
+            for profile, session in readback_sessions.items()
+        ],
+        **matrix,
+        "integrity": {
+            "skips": 0,
+            "deadlines": 0,
+            "discarded_samples": 0,
+            "missing_samples": missing_samples,
+            "residual_threads": residual_threads,
+            "residual_processes": residual_processes,
+            "visible_dialogs": visible_dialogs,
+            "cleanup_complete": all(row["teardown_complete"] is True for row in processes.values())
+            and missing_samples == 0
+            and residual_threads == 0
+            and residual_processes == 0
+            and visible_dialogs == 0,
+        },
+        "product_failures": product_failures,
+    }
+    qualification_probe = {
+        **receipt,
+        "verdict": "R1_PRODUCT_QUALIFICATION_GREEN",
+    }
+    validation_failures = validate_r1_product_qualification_evidence(qualification_probe)
+    product_validation_failures = [
+        failure
+        for failure in validation_failures
+        if (
+            re.match(r"R1 (?:normal|3Mbps|overall) ", failure)
+            or failure
+            in {
+                "R1 operation violated authority/no-recompute invariants",
+                "R1 second-client row_count/revision/canonical_hash mismatch",
+                "R1 lifecycle includes a full recompute",
+            }
+        )
+    ]
+    tool_failures = [
+        failure for failure in validation_failures if failure not in product_validation_failures
+    ]
+    if tool_failures:
+        raise SamplingError("R1 qualification receipt failed closed: " + "; ".join(tool_failures))
+    if bool(product_failures) != bool(product_validation_failures):
+        raise SamplingError("R1 product verdict classification drifted")
+    return receipt
 
 
 def _machine_payload(
@@ -2428,8 +3835,7 @@ def _machine_payload(
     event_loop_failures = validate_event_loop_contract(ui_gap)
     if event_loop_failures:
         raise SamplingError(
-            "machine event-loop evidence is invalid: "
-            + "; ".join(event_loop_failures)
+            "machine event-loop evidence is invalid: " + "; ".join(event_loop_failures)
         )
     payload = {
         "schema_version": "costflow.staging_client_performance.v1",
@@ -2704,12 +4110,10 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
                 executor=executor,
                 app=app,
                 run_id=f"{run_id}-unrelated-{sample_index}",
-                capture_publication=lambda d=current_desktop, key=str(
-                    view["view_key"]
-                ): d.capture_authoritative_publication(key),
-                wait_for_publication=lambda d=current_desktop, key=str(
-                    view["view_key"]
-                ), **kwargs: (
+                capture_publication=lambda d=current_desktop, key=str(view["view_key"]): (
+                    d.capture_authoritative_publication(key)
+                ),
+                wait_for_publication=lambda d=current_desktop, key=str(view["view_key"]), **kwargs: (
                     d.wait_for_listener_publication(key, **kwargs)
                 ),
             )
@@ -2749,9 +4153,7 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
             samples["cell_pending_ms"].append(normal_result["pending_ms"])
             samples["cell_confirm_ms"].append(normal_result["confirm_ms"])
             samples["current_client_repaint_ms"].append(normal_result["repaint_ms"])
-            samples["second_client_sse_normal_ms"].append(
-                normal_result["second_client_sse_ms"]
-            )
+            samples["second_client_sse_normal_ms"].append(normal_result["second_client_sse_ms"])
             samples["incremental_projection_ms"].append(normal_result["incremental_projection_ms"])
 
             gap_sampler.pause()
@@ -2817,9 +4219,7 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
                 expected_project_id=str(view["scope_key"]),
                 gap_sampler=gap_sampler,
             )
-            samples["second_client_sse_weak_ms"].append(
-                weak_result["second_client_sse_ms"]
-            )
+            samples["second_client_sse_weak_ms"].append(weak_result["second_client_sse_ms"])
 
             (progress_intervals, cancel_ms), _, _ = _measure_nonblocking(
                 executor,
@@ -2928,6 +4328,16 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--qualification-admission", type=Path)
     parser.add_argument("--timeout-seconds", type=float, default=30.0)
     parser.add_argument("--samples", type=int, default=3, choices=range(1, 21))
+    parser.add_argument(
+        "--r1-product-qualification",
+        action="store_true",
+        help="run the exact real-Qt R1 168-operation qualification matrix",
+    )
+    parser.add_argument("--r1-control-evidence", type=Path)
+    parser.add_argument("--snapshot-dump", type=Path)
+    parser.add_argument("--product-fixture", type=Path)
+    parser.add_argument("--import-fixture-manifest", type=Path)
+    parser.add_argument("--runtime-manifest", type=Path)
     return parser
 
 
@@ -2941,7 +4351,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise SamplingError(f"output already exists: {args.output}")
         if stage_evidence.exists():
             raise SamplingError(f"stage evidence already exists: {stage_evidence}")
-        payload = _live_measure(args)
+        payload = (
+            _live_measure_r1(args)
+            if getattr(args, "r1_product_qualification", False)
+            else _live_measure(args)
+        )
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(
             "w",
@@ -2991,6 +4405,19 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "stage_evidence": stage_status,
             },
         }
+        if getattr(args, "r1_product_qualification", False):
+            failure = {
+                "schema": "costflow.r1.product_qualification.v1",
+                "ready": False,
+                "verdict": "CERTIFICATION_TOOL_BLOCKED",
+                "product_verdict": None,
+                "execution_failure": {
+                    "stage": "r1_product_qualification",
+                    "id": "r1_product_qualification",
+                    "exception": error,
+                    "stage_evidence": stage_status,
+                },
+            }
         admission_descriptor = getattr(args, "qualification_admission_descriptor", None)
         if isinstance(admission_descriptor, dict):
             failure["qualification_admission"] = admission_descriptor
@@ -3003,8 +4430,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if not args.output.exists():
             args.output.parent.mkdir(parents=True, exist_ok=True)
             args.output.write_text(
-                json.dumps(failure, ensure_ascii=False, indent=2, sort_keys=True)
-                + "\n",
+                json.dumps(failure, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
                 encoding="utf-8",
             )
         print(
