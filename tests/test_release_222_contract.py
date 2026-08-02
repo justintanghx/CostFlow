@@ -1605,6 +1605,38 @@ def _prepared_evidence(tmp_path: Path) -> dict[str, Path]:
     return evidence
 
 
+def test_r0_qt_reliability_runner_freezes_exact_sample_contract() -> None:
+    from scripts import r0_qt_reliability as r0
+
+    assert r0.TARGET_NODE.endswith(
+        "test_perform_qt_action_drives_ramp_form_file_and_preview_cancel"
+    )
+    assert r0.FIXED_SAMPLE_COUNTS == {
+        "diagnose-causal": 10,
+        "verify-causal": 10,
+        "qualify-exact": 300,
+        "qualify-module": 30,
+        "qualify-gate-b-normal": 20,
+        "qualify-gate-b-load": 20,
+    }
+    assert r0.DIAGNOSTIC_PROBE_SECONDS == 5.0
+    assert r0.SAMPLE_HARD_CAP_SECONDS > 120.0
+
+
+def test_r0_qt_reliability_runner_uses_real_pytest_and_gate_b_paths(tmp_path: Path) -> None:
+    from scripts import r0_qt_reliability as r0
+
+    exact, junit = r0._command_for("qualify-exact", tmp_path)
+    gate_b, gate_junit = r0._command_for("qualify-gate-b-normal", tmp_path)
+
+    assert exact[:4] == [sys.executable, "-m", "pytest", "-q"]
+    assert r0.TARGET_NODE in exact
+    assert junit == tmp_path / "pytest.junit.xml"
+    assert gate_b[:2] == [sys.executable, "scripts/phase7s_pytest_lanes.py"]
+    assert gate_b[gate_b.index("--lane") + 1] == "b"
+    assert gate_junit is None
+
+
 def test_phase7s_identity_policy_separates_shipping_and_tooling_roles() -> None:
     from scripts.phase7s_identity import classify_tracked_paths
 

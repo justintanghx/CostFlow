@@ -1918,6 +1918,14 @@ order:
 `powershell -File scripts/check.ps1` remains the only composite full-repo gate;
 the same marker partition and runner are used by `.github/workflows/ci.yml`.
 
+R0 Qt reliability uses `scripts/r0_qt_reliability.py` as a separate,
+non-composite fresh-process sampler. It binds the exact signed-GUI Ramp modal
+node, the complete signed-GUI module, and Gate B normal/controlled-load loops
+to P/T plus an immutable checkpoint. The diagnostic-only queued-scheduler
+injection preserves the real nested modal path and unchanged formal timeout;
+the target test records modal parentage, Qt/Python threads, watchdog state,
+child-process state, and teardown before the sampler accepts a sample.
+
 ### V1 focused feedback lanes
 The repository also retains narrower lanes for faster local feedback.
 - Registered pytest markers: `unit`, `db`, `ui`, `sync`, `io`, `slow`,

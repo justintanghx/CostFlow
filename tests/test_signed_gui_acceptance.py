@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -615,8 +617,10 @@ def test_perform_qt_action_drives_ramp_form_file_and_preview_cancel(
     # This acceptance test intentionally exercises real nested Qt dialogs.
     # Undo the suite-wide non-blocking dialog stubs installed by conftest.
     monkeypatch.undo()
+    from PyQt6.QtCore import QEvent, QObject, QThread, QTimer
     from PyQt6.QtGui import QAction
-    from PyQt6.QtWidgets import QFileDialog, QInputDialog, QMainWindow, QMessageBox
+    from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import QDialog, QFileDialog, QInputDialog, QMainWindow, QMessageBox
 
     from costflow.views.startup_dialog import StartupDialog
 
@@ -662,6 +666,54 @@ def test_perform_qt_action_drives_ramp_form_file_and_preview_cancel(
     window.addAction(entry)
     window.show()
     qapp.processEvents()
+    diagnostic_path = str(os.environ.get("COSTFLOW_R0_SAMPLE_RECEIPT") or "").strip()
+    causal_injection = str(os.environ.get("COSTFLOW_R0_CAUSAL_INJECTION") or "").strip()
+    modal_lifecycle: list[dict[str, object]] = []
+
+    class _R0ModalTrace(QObject):
+        def eventFilter(self, watched, event):  # noqa: N802
+            if isinstance(watched, QDialog) and event.type() in {
+                QEvent.Type.Show,
+                QEvent.Type.Hide,
+                QEvent.Type.Close,
+            }:
+                parent = watched.parentWidget()
+                qt_thread = QThread.currentThread()
+                modal_lifecycle.append(
+                    {
+                        "event": event.type().name,
+                        "class_name": type(watched).__name__,
+                        "object_name": str(watched.objectName() or ""),
+                        "window_title": str(watched.windowTitle() or ""),
+                        "parent_class_name": type(parent).__name__ if parent is not None else "",
+                        "parent_object_name": (
+                            str(parent.objectName() or "") if parent is not None else ""
+                        ),
+                        "python_thread_id": threading.get_ident(),
+                        "qt_thread_object_name": str(qt_thread.objectName() or ""),
+                    }
+                )
+            return False
+
+    trace = _R0ModalTrace(window)
+    qapp.installEventFilter(trace)
+    if causal_injection:
+        if causal_injection != "queued_clock_jump_after_entry":
+            raise AssertionError(f"unsupported R0 causal injection: {causal_injection}")
+        original_time = signed_gui.time
+        clock_offset = {"seconds": 0.0}
+        injected_time = SimpleNamespace(
+            monotonic=lambda: original_time.monotonic() + clock_offset["seconds"],
+            perf_counter=original_time.perf_counter,
+            sleep=original_time.sleep,
+        )
+        monkeypatch.setattr(signed_gui, "time", injected_time)
+        QTimer.singleShot(
+            35,
+            lambda: clock_offset.__setitem__(
+                "seconds", signed_gui._IMPORT_MODAL_TIMEOUT_SECONDS + 1.0
+            ),
+        )
     action = {
         "receipt_id": "ramp-other",
         "category": "ramp_forms_2_preview",
@@ -679,17 +731,88 @@ def test_perform_qt_action_drives_ramp_form_file_and_preview_cancel(
         "interaction": {"kind": "import_preview_cancel"},
     }
 
-    receipt = signed_gui._perform_qt_action(
-        window,
-        action,
-        import_fixture={
-            "import_type": "source_ramp",
-            "form_key": "other_ramp",
-            "path": str(fixture),
-            "size": fixture.stat().st_size,
-            "sha256": _sha256(fixture),
-        },
-    )
+    receipt = None
+    caught = None
+    # Keep queued work from earlier Qt checks outside this action's formal
+    # modal-driver deadline and watchdog accounting.
+    QTest.qWait(50)
+    try:
+        receipt = signed_gui._perform_qt_action(
+            window,
+            action,
+            import_fixture={
+                "import_type": "source_ramp",
+                "form_key": "other_ramp",
+                "path": str(fixture),
+                "size": fixture.stat().st_size,
+                "sha256": _sha256(fixture),
+            },
+        )
+    except Exception as exc:  # diagnostic receipt must survive the RED path
+        caught = exc
+    finally:
+        qapp.removeEventFilter(trace)
+        if diagnostic_path:
+            try:
+                import psutil
+
+                child_processes = [
+                    {"pid": child.pid, "name": child.name()}
+                    for child in psutil.Process().children(recursive=True)
+                    if child.is_running()
+                ]
+            except (ImportError, OSError):
+                child_processes = []
+            python_threads = [
+                {
+                    "name": thread.name,
+                    "ident": thread.ident,
+                    "daemon": thread.daemon,
+                    "alive": thread.is_alive(),
+                }
+                for thread in threading.enumerate()
+            ]
+            visible_dialogs = [
+                {
+                    "class_name": type(widget).__name__,
+                    "object_name": str(widget.objectName() or ""),
+                    "window_title": str(widget.windowTitle() or ""),
+                    "visible": bool(widget.isVisible()),
+                }
+                for widget in qapp.topLevelWidgets()
+                if isinstance(widget, QDialog) and widget.isVisible()
+            ]
+            diagnostic = {
+                "schema": "costflow.r0.qt_sample.v1",
+                "node": (
+                    "tests/test_signed_gui_acceptance.py::"
+                    "test_perform_qt_action_drives_ramp_form_file_and_preview_cancel"
+                ),
+                "causal_injection": causal_injection or None,
+                "formal_timeout_seconds": signed_gui._IMPORT_MODAL_TIMEOUT_SECONDS,
+                "formal_timeout_changed": False,
+                "result": "PASS" if caught is None else "RED",
+                "error_type": type(caught).__name__ if caught is not None else None,
+                "error": str(caught) if caught is not None else None,
+                "modal_lifecycle": modal_lifecycle,
+                "modal_sequence": list(receipt["modal_sequence"]) if receipt else [],
+                "python_threads_after": python_threads,
+                "watchdog_threads_after": [
+                    row
+                    for row in python_threads
+                    if row["name"] == "costflow-signed-gui-modal-watchdog" and row["alive"]
+                ],
+                "visible_qt_dialogs_after": visible_dialogs,
+                "child_processes_at_teardown": child_processes,
+            }
+            Path(diagnostic_path).write_text(
+                json.dumps(diagnostic, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+    if caught is not None:
+        raise caught
+    assert receipt is not None
 
     assert receipt["result"] == "PASS"
     assert receipt["preview_cancelled"] is True
