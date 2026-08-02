@@ -2176,3 +2176,675 @@ attestation/checkpoint、P/T manifests 全部一致，并形成一个 clean stab
 若唯一 composite RED，不得运行第二次 composite。必须保存全部失败、分类、focused
 reproduction、P/T identity 和精确工件，形成 `PHASE7S_TERMINAL_RED` 后停止；否则形成
 `PHASE7S_GATE_GREEN`。两种 terminal 都保持 Phase 8/9、生产和正式性能未启动。
+
+# REMAINING RELEASE PATH SUPERSESSION — REVISED
+
+## 摘要
+
+本 supersession 仅定义后续发布路径，不授权落盘、执行、测试、gate、性能、构建、部署或生产操作，也不修改当前 canonical plan。
+
+只认以下 intake 身份：
+
+- 工作区：`C:\tmp\CostFlow-parity-53377312`
+- HEAD：`2c2d1d4143ce4afa35a1938da4e049e542764159`
+- tree：`58c96cdb9e0cce3406b304092e15a25c311a26e0`
+- clean：`true`
+- detached：`true`
+- canonical plan SHA-256：`d36ffff67986dce42a3cd64512f27f9f70f5544556afc63d12ee7d345c5ef749`
+- intake P：`026f77cbd5d19c90d849e2b065e9ec074c9f0026c88bf906ade1be80d27f9f39`
+- intake T：`f96d83102a1e0632ec8083887b4a51122d39fff2c3581bdab1ae5b0cd9b22fb1`
+
+候选后续身份只能从该 HEAD 派生；`local main` 不作为基线。Phase 9 的 main 只作为最终 ff-only 发布目标。
+
+新执行阶段固定命名为：
+
+- `R0_QT_RELIABILITY`
+- `R1_PRODUCT_QUALIFICATION`
+- `R2_FORMAL_RELEASE`
+- `R3_PACKAGE`
+- `R4_DEPLOYMENT`
+
+pytest 分组继续只称 Lane A/B/C；不得以 R0/R1/R2 与 pytest lane 混称。
+
+## 1. 冻结历史与裁决定义
+
+### 冻结边界
+
+- Phase 2–6 保持为冻结历史成果；不重新调查、不重跑，也不改写其 Oracle、inventory、receipt 或既有结论。
+- Phase 7、7R、7S 均已关闭。其 RED、失败样本、focused reproduction 和 terminal 状态不得被后续 GREEN 冲销。
+- 旧 Phase 8/9 尚未启动，因此不存在可复用的当前候选构建、签名、部署或发布证据。
+- Phase 2–6 只允许对既有、明确列出的 receipt/manifest/path set 做存在性、bytes、SHA 和既有状态字段校验；不生成新的 compatibility producer，不重新执行其 producer。
+- 若当前 P 与 intake P 不相等，或既有冻结 path set 任一项缺失、bytes/SHA 不同，立即停止；不得重开 Phase 2–6。
+
+### 强制裁决
+
+| 裁决 | 精确定义 | 后果 |
+|---|---|---|
+| `CERTIFICATION_TOOL_BLOCKED` | 身份、checkpoint、DSN、collector、JUnit、事件分类、modal driver、watchdog、receipt 或环境绑定不足以产生可信产品裁决；包括 PostgreSQL skip、未分类 `view_navigation`、deadline、残留线程/进程或样本丢失 | 不得宣称产品 RED/GREEN；只允许修复相应 T/环境并重做受影响资格认证 |
+| `PRODUCT_RED` | 工具资格已经成立，且绑定当前 P 的有效真实产品路径违反业务不变量、导航一致性、数据/权限规则或既定性能阈值 | 当前 P 关闭；不得用重跑覆盖。只能形成兼容冻结语义的 P 修复或停止请求新范围 |
+| `GATE_GREEN` | 同一最终 H/tree/P/T/checkpoint 下：R0 资格 GREEN、R1 产品资格 GREEN、正式 restore 和 performance GREEN、唯一 formal composite GREEN、Lane C 使用显式双 DSN 且零 skip、tree clean、所有身份与证据闭合 | 仅授权进入 source archive 和 R3 签名构建入口；不等于 package、deployment 或最终 release GREEN |
+
+若工具问题与产品异常同时出现，只有独立、完整、可信的产品证据才能形成 `PRODUCT_RED`；否则主裁决为 `CERTIFICATION_TOOL_BLOCKED`。
+
+### Phase 2–6 既有权威 path set
+
+现有 path set 由两个既有索引封闭，不新增第三个 compatibility manifest：
+
+1. Phase 2G–5 权威索引：
+
+   `C:\tmp\CostFlow-2.2.2-control-b755a291\release-final-controller-20260726-02\PHASE5_TO_PHASE6_NIGHT_SUCCESSOR_HANDOFF_20260728_01.json`
+
+   SHA-256：`61f508e9fe2d5689315c013fb3d9a9054494f0484ee7389aa0acd2359ae4f828`
+
+   只遍历以下固定字段：
+
+   - `phase_authority_chain.phase2G.handoff`
+   - `phase_authority_chain.phase3.{result,source_archive,candidate_dump,construction_ramp_formal_receipt,other_ramp_formal_receipt}`
+   - `phase_authority_chain.phase4.{result,business_gate,runtime}`
+   - `phase_authority_chain.phase5.{result,result_hash_receipt,complete_exact_h_product_gate}`
+   - `current_release_artifacts.{source_archive,current_operation_scenario_manifest,runtime_required_manifest,formal_business_consumer_projection,phase4_nonimpact_reuse_receipt,formal_business_rebind_receipt,formal_business_binder_preflight,runtime_projection_prep_receipt,product_fixture}`
+
+2. Phase 6 权威索引：
+
+   `C:\tmp\CostFlow-2.2.2-control-b755a291\release-final-controller-20260726-02\execution-phase6-full-formal-recovery-20260728-01\PHASE6_TASK_RESULT_STRICT_GREEN_RECOVERY.json`
+
+   SHA-256：`36671670e7300f8b60f7135e79757f98209630e656eb84694200c4c5981038f6`
+
+   只遍历以下固定字段：
+
+   - `binding_chain.{scenario,nonimpact_reuse,new_h_rebind,new_h_binder,affected_job_proof,affected_authority_trace}`
+   - `formal_terminal.manifest`
+
+   其中 formal terminal 固定为：
+
+   `C:\tmp\CostFlow-2.2.2-control-b755a291\release-final-controller-20260726-02\execution-phase6-full-formal-recovery-20260728-01\formal-full-cloud-terminal-recovery-20260728-01\full-cloud-authority-terminal.json`
+
+   SHA-256：`2a9b60e836c797a5a0c9eab100a9c68e69f16ca9a775efbd68fd8993142c315e`
+
+比较算法固定为：
+
+1. 使用 literal path；禁止 glob、目录最新项选择或扫描后猜测。
+2. 先验证两个外层索引自身的 bytes/SHA。
+3. 对上述固定字段中的每个 descriptor 验证 path 存在、实际 bytes 与 SHA-256 完全相等。
+4. 验证既有状态字段：Phase 2G=`GREEN_FROZEN`、Phase 3=`GREEN`、Phase 4=`GREEN`、Phase 5=`GREEN/strict_green`、Phase 6=`ready=true/terminal_status=GREEN`。
+5. 不重新计算业务结果、不重新执行 producer、不生成新的兼容 verdict。
+6. 既有 source archive 仅是历史 receipt 的组成部分，不得作为当前 successor 的 release source archive。
+
+## 2. 统一剩余路径
+
+### S0 — Supersession 落盘
+
+S0 只在用户明确批准后执行，且只能：
+
+1. 在 canonical plan 末尾追加本 supersession，不改写 Phase 2–7 历史正文。
+2. 同步 `COSTFLOW_2_2_2_PLAN_ATTESTATION.md`。
+3. 建立新的 immutable successor checkpoint。
+4. 形成一个 clean T-only commit。
+
+S0 的 tracked diff 仅允许 canonical plan 与 plan attestation。不得在 S0：
+
+- 实现 R0 runner；
+- 修改测试、gate、performance、package 或 deployment tooling；
+- 运行 R0、R1、R2；
+- 运行 cheap static、pytest、gate 或性能；
+- 生成 source archive；
+- 创建通用 P/T v4、component digest、dependency closure 或 compatibility engine。
+
+S0 继续使用现有全局 P/T 算法和 `costflow.phase7s.pt.v3` policy。P equality 基线为：
+
+- manifest：`C:\tmp\costflow-phase7s-stabilization-aeb06a37-20260802-01\identity\P-control-sync.json`
+- manifest SHA：`03ec8dfd686de940ac4f324f348c78f1de3a4aa143932a2206241d04923b3c27`
+- policy SHA：`3f022501f168849e958f3452d23873aa59b3d9c89a45cbcf4e42cd590bc57ae9`
+- file count：`413`
+- P identity：`026f77cbd5d19c90d849e2b065e9ec074c9f0026c88bf906ade1be80d27f9f39`
+
+S0 的 P equality 必须证明：
+
+- policy/version/hash 相同；
+- 排序后的 P path set 完全相同；
+- 413 个 entry 的 `path`、`bytes`、`sha256` 逐项相同；
+- 无新增、删除、missing P path；
+- canonical payload hash 仍为 intake P。
+
+S0 不验证或生产 Phase 2–6 compatibility；只证明 P equality。T 因计划与 attestation 变化产生新的全局 T。
+
+批准本计划只允许 S0 落盘；R0–R4 仍需分别明确授权。
+
+### R0_QT_RELIABILITY
+
+#### R0-Diagnose
+
+目标是先建立高复现率、RED-capable 的 Qt/modal 诊断闭环。
+
+- 使用约 5 秒的诊断 watchdog；该 watchdog 是附加诊断探针，不替换、不延长正式 timeout/deadline。
+- 注入固定、可重放的受控调度压力。
+- 完整记录每个 modal 的创建、进入、action、退出、父子关系、Qt thread、Python thread、watchdog、子进程和最终 teardown。
+- 对当前已知失败节点运行 20 个受控 fresh-process 诊断样本。
+- 高复现率门定义为：至少 16/20 出现同一 modal liveness 根签名。
+- 无法达到该复现率时为 `CERTIFICATION_TOOL_BLOCKED`；禁止依据低复现噪声猜测修复。
+
+精确节点为：
+
+`tests/test_signed_gui_acceptance.py::test_perform_qt_action_drives_ramp_form_file_and_preview_cancel`
+
+#### R0-Fix
+
+- 必须先保留 R0-Diagnose 的高复现 RED。
+- 再实施最小 Qt gate/tooling 修复；不得改变产品业务语义。
+- 不得通过增大正式 timeout、降低断言、忽略残留线程或丢弃失败样本取得 GREEN。
+- 使用同一受控压力、同一约 5 秒诊断 watchdog 证明修复后 20/20 不再出现原根签名。
+- R0/R1 及 R2/R3/R4 所需的全部已知 tracked tooling 变化必须在最终 T 冻结前完成。
+
+#### Cheap static 与最终 T 冻结
+
+R0-Fix 和 R1 tooling 实现完成、且所有计划中的 gate/package/deployment tooling 变化完成后：
+
+1. 运行一次 final-tooling cheap static：
+   - P/T、plan、attestation、checkpoint identity；
+   - encoding；
+   - Ruff check；
+   - Ruff format check；
+   - compile；
+   - docs/symbols check。
+2. cheap static RED 时不得运行资格认证。
+3. cheap static GREEN 后冻结最终 T。
+4. 从最终 T 冻结起，任何 tracked T 变化都必须发生在资格之前；已经开始资格后不得偷偷修改 T。
+
+#### R0-Qualify
+
+所有资格均绑定同一最终 H/tree/P/T/checkpoint：
+
+- 精确失败节点：`300/300` fresh process；最低合同仍为 `200/200`，本计划采用建议值 `300/300`。
+- 整个 `tests/test_signed_gui_acceptance.py`：`30/30` fresh process。
+- 完整 Gate B：
+  - 正常调度：`20/20` fresh process；
+  - 固定受控负载：`20/20` fresh process。
+
+所有样本必须：
+
+- 零 deadline；
+- 零残留 Qt/Python/watchdog thread；
+- 零残留子进程；
+- 零丢弃样本；
+- 零缺失日志/receipt；
+- modal 序列完整；
+- formal timeout/deadline 保持原合同，不得放宽。
+
+失败 attempt 可以继续完成仍安全的样本以收集模式，但已经关闭为 `CERTIFICATION_TOOL_BLOCKED`。诊断性复现不能充当资格证据。
+
+出口：`R0_QT_RELIABILITY_GREEN`。这不是产品 GREEN，也不消费 formal composite。
+
+### R1_PRODUCT_QUALIFICATION
+
+入口：R0 GREEN；相同最终 P/T；cheap-static receipt 仍有效。
+
+环境和路径：
+
+- 仅使用本机一次性真实 PostgreSQL；同时显式提供 runtime/admin DSN。
+- SQLite、mock、生产 PostgreSQL、缺 DSN 和任何 skip 均不合格。
+- 启动真实 Business API、worker/SSE 和 Qt 客户端，从登录后实际视图入口导航，不允许直接调用 lower-layer 函数代替 UI。
+- 绑定既有 30,685 snapshot、migration、fixture 和 expected-view manifest。
+
+固定矩阵：
+
+- 网络：normal、3 Mbps，共 2 个 profile。
+- 每个 profile：3 个独立全新客户端 session。
+- 每个 session：14 个视图分别执行 cold 与 hot 导航。
+- 总计：`2 × 3 × 14 × 2 = 168` 个主导航操作；另由第二客户端回读 revision/hash/count 一致性。
+
+导航分类固定为：
+
+- cold：
+  - `direct_user_operation`
+  - `cold_async_publication`
+  - cold end-to-end
+- hot：
+  - `direct_user_operation`
+  - hot end-to-end
+- `startup`、`login`、`main_interactive` 独立采集、独立报告，不混入 cold/hot view-navigation 分布。
+- generic `view_navigation` 禁止出现；出现一次即 `CERTIFICATION_TOOL_BLOCKED`。
+
+指标必须分别计算并输出：
+
+- normal profile；
+- 3 Mbps profile；
+- overall。
+
+两个 profile 必须分别通过；overall 只能作总览，不得用 pooled percentile 掩盖任一 profile RED。
+
+产品阈值：
+
+- direct feedback：`max ≤ 150 ms`
+- cold event loop：`p95 ≤ 50 ms`、`p99 ≤ 150 ms`、`max ≤ 500 ms`
+- cold end-to-end：`p95 ≤ 3 s`、`max ≤ 5 s`
+- hot end-to-end：`p95 ≤ 1 s`
+- 14/14 view 的 row count、revision、canonical hash 与第二客户端一致
+- 不允许 full recompute、隐藏 fallback、SQLite authority 或静默 stale-row no-op
+
+有效阈值或一致性失败形成 `PRODUCT_RED`；工具、环境、分类或证据不完整形成 `CERTIFICATION_TOOL_BLOCKED`。同一失败 P 的诊断复现不能覆盖 terminal verdict。
+
+R1 最终资格开始后不得再修改 tracked tooling。R1 GREEN 到 formal composite 之间任何 tracked T 变化都是硬停止条件。
+
+出口：`R1_PRODUCT_QUALIFICATION_GREEN`。
+
+### R2_FORMAL_RELEASE
+
+#### R2-Freeze
+
+在 R0/R1 GREEN 后冻结：
+
+- H；
+- tree；
+- P；
+- T；
+- canonical plan；
+- checkpoint。
+
+此处不生成 source archive。
+
+#### R2-Restore 与 R2-Performance
+
+按旧合同复用：
+
+- 一次应用级 restore，业务表集合由 migration 042 和 expected manifest 动态生成。
+- 一次正式性能矩阵：30,685 生产规模与 synthetic 2×，分别运行 normal 和 3 Mbps。
+- 覆盖 server confirm、repaint、第二客户端、incremental projection、cold/hot navigation 和五类 event-loop 合同。
+- profile 指标分别计算并同时给出 overall；禁止混池掩盖 RED。
+- 有效产品阈值失败为 `PRODUCT_RED`；工具/环境失效为 `CERTIFICATION_TOOL_BLOCKED`。
+- 不得进入 composite，直到 restore 和 performance 都绑定最终 tuple 且 GREEN。
+
+R2 receipt 此时只绑定 H/tree/P/T/plan/checkpoint；不得伪造尚不存在的 source archive binding。
+
+#### R2 唯一 formal composite
+
+- `scripts/check.ps1 -FormalReceipt` 是唯一执行完整 pytest corpus 的入口。
+- 入口必须验证：
+  - R0 GREEN；
+  - R1 GREEN；
+  - restore/performance GREEN；
+  - final-tooling cheap-static receipt；
+  - H/tree/P/T/plan/checkpoint 未变化；
+  - Phase 2–6 固定 path set 仍满足 literal path/bytes/SHA readback。
+- 执行顺序固定为：
+  1. identity/preflight；
+  2. 引用并重哈希 final-tooling cheap-static receipt；
+  3. Lane A，一次；
+  4. Lane B，一次；
+  5. Lane C，一次，必须显式双 DSN、真实执行、零 skip；
+  6. JUnit/receipt/postflight/hash。
+- 不在 composite 前单独运行完整 Lane A 或 Lane C。
+- R0 中 Gate B 的 20/20 + 20/20 是明确的可靠性资格，不是旧式预跑；formal composite 中 Lane B 的一次执行是正式 release gate evidence。
+- 每个冻结 tuple 只有一次 formal composite。失败关闭该 tuple；不得对同一 tuple 运行第二次。
+
+全部 GREEN 后形成 `GATE_GREEN`。
+
+#### R2 Source archive
+
+仅在以下全部 GREEN 后生成一次：
+
+- restore；
+- formal performance；
+- formal composite；
+- `GATE_GREEN` identity postflight。
+
+source archive 必须：
+
+- 从同一 clean exact H/tree 生成；
+- 绑定 P/T、canonical plan、checkpoint 和 GATE receipt；
+- 生成一次且不可覆盖；
+- 由独立 readback 验证 archive 中的 commit/tree 与冻结 tuple 相同。
+
+archive 生成失败属于 release-evidence/tool blocker；不得进入 R3。旧 Phase 2–6 source archive 不得复用为本 archive。
+
+### R3_PACKAGE
+
+- 一次 no-cache build invocation，使用全新 build/dist/release 目录。
+- 同一 invocation 生成 executable、portable、Setup、Full Setup；Full Setup 缺失即 RED。
+- 验证 Authenticode，冻结一个不可覆盖的 signed asset set 和 manifest。
+- 实际安装并启动签名字节，验证 PID、映像绝对路径/SHA、签名、登录、14 views、菜单/工具栏/右键、编辑/删除/恢复、11 imports/exports、Ramp preview、中英文、revision/hash/SSE、错误诊断及 Full Setup 新装路径。
+- 最终 evaluator 同时绑定：
+  - Phase 2–6 固定历史 path set；
+  - R0、R1、restore、performance、formal composite；
+  - R2 source archive；
+  - signed manifest、actual image、signed GUI。
+- 构建或签名工具失败不得盲重试。若尚未形成不可变正式 asset set，可在新 T、新 checkpoint 和批准后按固定影响矩阵进入新 tuple；asset set 一旦冻结，任何 P/T 变化均停止并请求 release-line 决策。
+
+出口：`R3_PACKAGE_GREEN`。
+
+### R4_DEPLOYMENT
+
+只有 R3 全 GREEN 且另有明确生产批准后：
+
+1. 保存并回读 DB、服务镜像/源码、env、compose、Kong、feed、防火墙备份。
+2. 部署同一 release tuple 的 migration、API、worker、SSE，并回读 migration ledger、schema、image、commit 和 health。
+3. 运行 Auth、Business API、Admin API、AI Gateway 四入口 smoke，禁止 skip。
+4. 严格执行一次 8443 `关闭 → 站外不可达 → 重开并回读 → 再关闭 → 最终不可达`；身份不明立即停止。
+5. Prepared 绑定所有正式证据；先上传并无缓存回读版本资产，最后一次上传 `releases.win.json`。
+6. feed 可读后提升 `MIN_CLIENT_VERSION=2.2.2`；宿主机与 Windows Sandbox 从真实 feed 更新，只重验签名、安装、启动、登录、14 views、四入口，不重跑完整 gate/performance。
+7. 最后才把远端 main 作为发布目标做 ff-only 到 exact release H；候选从未以 local main 为基线。远端 ancestry/readback 不匹配即停止。
+8. 创建 annotated `v2.2.2`、GitHub Release 和资产 readback。中断后只允许同 identity 的只读回读续跑，禁止覆盖或替换。
+9. 生成不可覆盖 terminal manifest；只有全部身份一致且 `ready=true` 才称 Phase 8/9 完成。
+
+## 3. 旧证据复用矩阵
+
+| 旧证据 | 当前事实 | 允许复用 | 明确禁止 |
+|---|---|---|---|
+| Phase 2–6 outcomes | 已冻结 | 业务语义、Oracle、inventory、历史接受结论；直接引用固定既有 path set | 重跑 producer、重新调查、新建 compatibility producer、把旧 H receipt 冒充当前 release evidence |
+| Phase 7 | 已关闭的 method campaign | 根因和方法历史 | 重新进入或把后续结果改写为 Phase 7 GREEN |
+| Phase 7R terminal | `PHASE7R_TERMINAL_RED.json`, SHA `62280f9fd0cbcaa13b8b6c349d1ca0dc44afa4b3740bf9fad8759e4bb51bfde7` | 13 failures、8 errors、format RED、未冻结 candidate 的历史事实 | 修改、删除、重跑 7R 或改变 terminal verdict |
+| Phase 7S pre-composite | Lane A 5504 tests/1 skip；Lane B 33/33；Lane C 24/24 skip；旧 static GREEN | 仅作工具诊断与测试拓扑参考 | 作为 real PostgreSQL、formal gate 或当前 T 的 GREEN |
+| Phase 7S composite/terminal | Lane B 1 modal liveness failure；focused reproduction GREEN_NON_REPRODUCED；terminal SHA `b31738265f292b5c96e26286eb77126b6032f6f945e1ca3d58e17ce0dd5be561` | 证明旧 T 的不可靠模式及一次 composite 已消费 | 第二次 Phase 7S composite、以 focused GREEN 冲销 terminal RED |
+| 旧 CURRENT checkpoint | SHA `78540927498d9d87b7a98d03a09803477ccf0d1070f887812125d08fed507f6e`，state=`PHASE_7S_TERMINAL_RED` | 新 successor 链的不可变 root predecessor | 覆盖、移动、重命名、删除或把其 state 改为 GREEN |
+| 旧 `client-performance.json` | SHA `d051d9e833b711509034844d8982fe5c355238a46842c057d833a3fc6f1ddab7`；`ready=false`；1686 样本；旧 generic `view_navigation` max `284.3831 ms`；9 个 admitted P 路径与当前相同，12 个 T 路径不同 | 导航风险假设、R1 矩阵设计和旧分类缺口 | 当前 `PRODUCT_RED`、当前 GREEN、正式性能或当前 P/T 证据 |
+| 当前 intake P | `026f77…f9f39` | S0 逐路径、逐字节 equality 成立时作为 successor P | 仅因 commit/T 变化就猜测 P 未变 |
+| 当前 intake T | `f96d83…2fb1` | 历史工具基线和 diff 起点 | R0/R1/R2 的资格证明；supersession/tooling 变化后必须产生新 T |
+| 旧 Phase 8/9 evidence | 未启动 | 无 | 宣称已有 package、signed GUI、deployment 或 release evidence |
+
+## 4. 旧 Phase 8/9 条款 supersession matrix
+
+`复用`表示语义不变；`修改`表示旧正文保留但由本节替代其入口或绑定；`废止`只废止未来控制力，不删除历史文字。
+
+| 旧条款 | 处理 | 新控制规则 |
+|---|---|---|
+| Phase 8 入口“Phase 7 performance GREEN” | 修改 | 改为 R0 GREEN + R1 GREEN + R2 restore/performance/composite GREEN |
+| Phase 8A 唯一完整质量门 | 修改 | 移入 R2；保留一次 formal gate；Lane A/B/C 只由 composite 完整执行一次，R0 明确要求的 Gate B 可靠性循环除外；Lane C 双 DSN、零 skip |
+| 旧 7S“先完整 A/B/C，再由 composite 重跑” | 废止 | 禁止 standalone 完整 Lane A/C；R0 Gate B 循环仅用于 reliability qualification |
+| Phase 8B no-cache signed build | 复用并修改入口 | 移入 R3；source archive 改为 R2 全 GREEN 后、build 前生成一次 |
+| Phase 8C signed-byte GUI | 复用 | 移入 R3；仍验证实际签名资产，不能被 R0 source/harness qualification 替代 |
+| Phase 8D evaluator | 修改 | 新增全局 P/T、R0、R1、successor checkpoint 和固定 Phase 2–6 path set |
+| Phase 9.1 backup/deploy/migration | 复用 | 移入 R4；保持首个生产写前完整备份与 readback |
+| Phase 9.2 四入口 smoke | 复用 | 仍不可 skip |
+| Phase 9.3 8443 固定序列 | 复用 | 仍只执行一次 close/reopen/close，失败不盲重试 |
+| Phase 9.4 Prepared/feed-last | 修改 | Prepared 增加全局 P/T、R0/R1/GATE 和 successor 链；feed 仍最后上传 |
+| Phase 9.5 post-promote | 复用 | 仍只重验宿主机/Sandbox 路径，不重复 gate/performance |
+| Phase 9.6 main/tag/GitHub Release | 修改 | main 仅为最后的远端 ff-only 目标，明确禁止把 local main 当候选基线 |
+| Phase 9.7 terminal manifest | 修改 | 增加 predecessor checkpoint、完整 supersedes 链、全局 P/T、R0/R1/GATE receipts |
+| 旧 Phase 7R/7S next action | 废止 | terminal state 保留；未来 next action 由新 successor checkpoint 独占 |
+| 旧“tracked change 后 Phase 2–6 全失效” | 修改 | T-only 永不重开 Phase 2–6；P 不相等时直接停止，不自动重跑历史阶段 |
+| 旧 Phase 3/C0 提前 source archive | 修改 | 历史 archive 保留；当前 successor archive 只在 R2 全 GREEN 后生成一次 |
+
+## 5. 全局 P/T 与固定影响矩阵
+
+不新增 P/T v4、component digest、dependency closure 或通用 identity engine。继续使用现有全局 P/T。
+
+每次 tracked change 必须输出可人工审核的：
+
+- before H/tree/P/T；
+- after H/tree/P/T；
+- 精确 changed-path list；
+- 下表唯一 `impact_class`；
+- 对应最小重验范围。
+
+| `impact_class` | 固定路径/变化类型 | 最小重验 | 禁止 |
+|---|---|---|---|
+| `S0_CONTROL_ONLY` | 仅 canonical plan 与 attestation | S0 P equality；尚无资格证据 | 实现 runner、运行 R0/R1/R2 |
+| `QT_RELIABILITY_TOOLING` | signed-GUI runner/test、modal/watchdog、Gate B 调度或 lane mapping | cheap static、冻结新 T、完整 R0、R1、R2 | 重开 Phase 2–6 |
+| `PRODUCT_QUALIFICATION_TOOLING` | staging performance runner、event-loop classifier、real-PG/navigation collector | cheap static、冻结新 T、完整 R0、R1、R2 | 只重跑 R1 后沿用旧 R0 的不同 T receipt |
+| `FORMAL_GATE_TOOLING` | `check.ps1`、Lane A/B/C orchestrator、formal receipt validator、CI gate order | cheap static、冻结新 T、完整 R0、R1、R2 | 在 R1 GREEN 后修改并直接 composite |
+| `PACKAGE_TOOLING` | build/sign/asset-manifest tooling | 若发生在资格前则纳入最终 T；若发生在 GATE_GREEN 后则原 tuple 关闭，重新 R0–R2 | 用旧 T 的 GATE_GREEN 构建新 T package |
+| `DEPLOYMENT_TOOLING` | deploy/smoke/8443/feed/tag/release tooling | 若发生在资格前则纳入最终 T；若发生在 R3 后则停止并请求新 tuple/release 批准 | 生产中临时改脚本后继续 |
+| `ENVIRONMENT_ONLY` | 无 tracked change 的 DSN、进程、机器或临时服务修复 | 只重做受影响资格；旧失败仍保留 | 创建新 P/T 或冲销旧 terminal |
+| `P_COMPATIBLE_REPAIR` | P 变化但不改变冻结语义 | 受影响 focused user path、R0、R1、R2 及之后全部证据 | 重开 Phase 2–6、复用旧 package/deploy |
+| `P_FROZEN_BOUNDARY_CHANGE` | P 触碰冻结 Oracle/inventory/authority | 无 | 立即 `STOP_OUT_OF_SCOPE` |
+| `UNCLASSIFIED` | 无法唯一归类 | 无 | 运行任何昂贵 lane |
+
+强制时间边界：
+
+- 所有已知 tracked T 变化必须在 final-tooling cheap static 和最终 T freeze 前完成。
+- R0-Qualify 开始后发生 tracked T 变化，当前资格 tuple 关闭。
+- R1 最终资格后至 formal composite 之间禁止任何 tracked tooling 变化。
+- formal composite 后发生任何 tracked T 变化，原 `GATE_GREEN` 失效；不得只重跑 package/deployment。
+- 任一 T-only 变化都不得重开 Phase 2–6。
+
+## 6. Checkpoint 不可变归档与 supersedes 链
+
+1. 旧文件保持原地、原字节不变：
+
+   `C:\tmp\costflow-phase7s-stabilization-aeb06a37-20260802-01\CURRENT_EXECUTION_CHECKPOINT.json`
+
+2. “归档”通过新 successor 对其绝对路径、字节数、SHA、state、terminal receipt 路径/SHA 进行引用实现；不移动、复制覆盖或改名旧文件。
+3. 明确批准后，在 `C:\tmp\costflow-remaining-release-supersession-2c2d1d41-<monotonic-sequence>\` 建立新链；suffix 只通过只读碰撞检查选择首个未使用编号。
+4. 首个不可变 `checkpoint-0000.json` 必须包含：
+   - `schema=costflow.remaining_release_checkpoint.v1`
+   - `state=S0_PLAN_SUPERSESSION_RECORDED`
+   - intake W/H/tree/P/T
+   - old/new canonical plan SHA
+   - approval reference
+   - predecessor path/SHA/state
+   - Phase 7R/7S terminal path/SHA
+   - S0 P equality 结果
+   - `supersession_reason`
+   - `production_started=false`
+   - `only_allowed_next_action=STOP_AWAIT_R0_AUTHORIZATION`
+5. `checkpoint-NNNN.json` 永不覆盖；每个记录以 `supersedes.path` 和 `supersedes.sha256` 指向直接前驱，并保留 `root_predecessor` 指向旧 Phase 7S CURRENT。
+6. 新目录可有一个原子更新的 `CURRENT.json` 指针，但它只指向最新不可变 checkpoint；旧 Phase 7S CURRENT 永远不变。
+7. 每次 P/T 变化记录全局 before/after identity、literal changed paths 和固定 `impact_class`；不记录 component digest。
+8. 状态链至少为：
+
+   `S0_PLAN_SUPERSESSION_RECORDED → R0_QT_RELIABILITY_PENDING → R0_QT_RELIABILITY_GREEN → R1_PRODUCT_QUALIFICATION_GREEN → R2_RELEASE_TUPLE_FROZEN → R2_FORMAL_PERFORMANCE_GREEN → GATE_GREEN → R2_SOURCE_ARCHIVE_FROZEN → R3_PACKAGE_GREEN → R4_DEPLOYMENT_GREEN → RELEASE_TERMINAL_READY`
+
+9. `CERTIFICATION_TOOL_BLOCKED` 或 `PRODUCT_RED` 均生成新的不可变 terminal checkpoint，并停止后续转换。
+
+## 7. 失败恢复与硬 stop
+
+| 失败点 | 允许的恢复范围 | Stop 条件 |
+|---|---|---|
+| Intake/历史 hash 不一致 | 只读复核一次 | 任一 W/H/tree/P/T、receipt 或旧 checkpoint 不一致 |
+| S0 P equality | 无自动恢复 | P path/bytes/SHA/identity 任一不同 |
+| R0-Diagnose | 改进受控诊断压力或日志，但不得修产品语义 | 无法达到同根签名至少 16/20 |
+| R0-Fix | 在同一 RED-capable loop 上最小修复 | 未先证明 RED、放宽 timeout、删除断言或丢弃样本 |
+| R0-Qualify | T/环境工具修复、非正式诊断和新 qualification attempt | 不得进入 R1/R2；不得把 focused 单次 GREEN 当资格 |
+| R1 工具/环境失败 | 修复受影响 T/DSN/collector；重新 cheap static、冻结 T、从 R0 资格开始 | 无可信产品 verdict |
+| R1 有效产品失败 | 仅允许兼容冻结语义的 P 修复计划 | `PRODUCT_RED` 后不得进入 R2 |
+| Restore/performance | 收齐仍安全的 artifacts 后分类 | RED 或 tool blocked 均不得进入 composite |
+| Formal composite | 保存完整 receipt；关闭 tuple | 同一 tuple 不得第二次 composite |
+| R2 source archive | 保留 GATE_GREEN receipt，修复前停止 | 不得进入 R3；不得用旧历史 archive 替代 |
+| R3 build/sign | 保留或隔离部分输出；先分类和新 checkpoint | 不得上传；已冻结 asset set 后禁止覆盖 |
+| 生产首写前 | 修复备份、secret、identity 或 readback | 任一备份缺失、secret 泄露、identity mismatch |
+| 生产首写后 | 先只读 readback；仅同 identity 幂等续跑或按既定 rollback | 状态不明、不可逆删除、安全 P0/P1、8443 identity 不明 |
+| Feed/tag/GitHub 中断 | 只读核对现有 H、annotation、size、SHA，继续缺失步骤 | 任一远端对象不一致，禁止覆盖 |
+| 发布后 P/T 变化 | 无自动恢复 | 请求新版本/发布线批准 |
+
+## 8. 未来工具测试与验收场景
+
+- 现有 P/T：覆盖路径唯一分类、全局 P equality、未知路径 fail-closed；不新增通用 identity engine。
+- R0-Diagnose：受控压力下同根 RED 至少 16/20；完整 modal 状态日志；约 5 秒诊断 watchdog 不改变正式 timeout。
+- R0-Fix：同一 RED-capable loop 先 RED 后 20/20 GREEN。
+- R0-Qualify：精确节点 300/300、signed-GUI module 30/30、Gate B normal 20/20、Gate B controlled-load 20/20。
+- Qt teardown：modal deadline、残留 watchdog、Qt/Python thread、进程异常退出和样本缺失均 fail-closed。
+- PostgreSQL qualification：缺任一 DSN 必须形成 `CERTIFICATION_TOOL_BLOCKED`；显式双 DSN 时零 skip。
+- Event-loop classifier：cold、hot、startup/login/main_interactive 分类完整且互斥；generic `view_navigation` 必须拒绝。
+- Profile aggregation：normal、3 Mbps 分别计算并裁决，同时输出 overall；任一 profile RED 不得被 overall 覆盖。
+- Verdict precedence：无效工具证据不能产生产品结论；有效产品 breach 不能被后续 rerun 覆盖。
+- Composite guard：R0/R1/restore/performance 未 GREEN 时拒绝启动；同 tuple 第二次 invocation 拒绝；T 变化时拒绝。
+- Frozen-history guard：只遍历固定 path set，逐项 bytes/SHA；不得目录扫描、执行 producer 或输出新 compatibility artifact。
+- Archive guard：R2 全 GREEN 前拒绝生成；生成后不可覆盖；archive commit/tree 必须等于冻结 tuple。
+- Checkpoint chain：旧 CURRENT 字节不变；每个 supersedes SHA 可从 terminal 反向验证到 Phase 7S predecessor。
+- Phase 9 resume：partial feed/tag/GitHub 状态只能通过 exact-identity readback 续跑。
+
+## 假设与默认值
+
+- 发布版本保持 `2.2.2`；任何版本变化需要单独批准。
+- R0-Diagnose 默认 20 个受控 fresh-process 样本，高复现门为同根 RED 至少 16/20。
+- R0-Qualify 采用建议上限：精确节点 300/300；其余固定为 module 30/30、Gate B normal 20/20、controlled-load 20/20。
+- 约 5 秒 watchdog 只用于诊断；正式 timeout/deadline 保持原合同，不得放宽。
+- R1 固定为 2 个网络 profile、每个 3 个 session、14 views cold/hot，共 168 个主导航操作。
+- Phase 9 前的 PostgreSQL 始终是本机 disposable real PostgreSQL，绝不使用生产库。
+- 本 supersession 不计划改变产品 API、schema、Oracle 或权限语义；若修复需要这些变化，立即越界停止。
+- canonical plan 中旧条款和所有历史 receipt 保留原文；“修改/废止”只通过追加的 supersession authority 生效。
+
+# FINAL EXECUTION ERRATA
+
+本节只追加在最新版 revised supersession 末尾；未涉及的原文保持不变。本节与前文冲突时，以本节为准。本节仍为 planning-only，不授权落盘或执行。
+
+## E1 — S0 post-commit checkpoint binding
+
+S0 顺序固定为：
+
+1. 追加 canonical plan。
+2. 同步 attestation。
+3. 形成 clean T-only commit。
+4. 从 post-commit 工作区重新读取身份。
+5. 最后创建 immutable S0 checkpoint。
+
+S0 checkpoint 必须绑定：
+
+- 授权起点 HEAD；
+- post-commit H/tree；
+- post-commit 全局 P/T v3 identity 及 manifest descriptor；
+- canonical plan 的绝对 path、bytes、SHA-256；
+- attestation 的绝对 path、bytes、SHA-256；
+- attestation 内嵌的 canonical plan SHA-256；
+- `git status --short --untracked-files=no` 为空；
+- `clean=true`；
+- detached 状态。
+
+必须满足三方 plan identity 完全相等：
+
+```text
+checkpoint.canonical_plan.sha256
+=
+actual canonical plan file SHA-256
+=
+attestation embedded canonical plan SHA-256
+```
+
+同时，checkpoint 中 attestation path/bytes/SHA 必须与实际文件相等，checkpoint H/tree/P/T 必须与 post-commit 重新计算值相等。任一不一致时：
+
+```text
+S0_GREEN = false
+only_allowed_next_action = STOP_S0_BINDING_MISMATCH
+```
+
+不得创建 GREEN checkpoint、不得进入 R0。
+
+## E2 — R0-Diagnose 因果证明二选一
+
+R0-Diagnose 的有效 causal proof 满足以下任一条即可：
+
+### A. 高复现统计路径
+
+- 20 个受控 fresh-process 样本；
+- 至少 16/20 出现同一 modal-liveness 根签名；
+- 完整记录 modal、watchdog、thread、process 和 teardown 状态。
+
+### B. 确定性 causal-harness 路径
+
+- 必须经过真实 production runner 路径，不得使用 toy runner、stub modal 或 lower-layer 直接调用替代；
+- 固定 causal injection 下达到 10/10 fresh-process 重现；
+- 重现的 invariant 必须与 Phase 7S 归档失败一致：
+  - 同一 pytest node/user action；
+  - modal 序列未完成；
+  - modal-driver deadline/liveness invariant 触发；
+  - 对应 watchdog、thread/process 和 teardown 状态可机械对照；
+- 不要求 wall-clock 文本完全相同，但 invariant、失败位置和因果注入必须稳定一致。
+
+A 或 B 任一成立，即允许进入 R0-Fix。只有 A、B 都不能成立时，才形成：
+
+```text
+CERTIFICATION_TOOL_BLOCKED
+```
+
+R0-Fix 后必须用实际成立的同一 causal proof 证明原 invariant 消失，再进入 R0-Qualify。约 5 秒诊断 watchdog 仍不得放宽正式 timeout/deadline。
+
+## E3 — 固定 T stage snapshots
+
+删除以下旧规则：
+
+- R3/R4 的全部 tooling 必须在 R0 前冻结；
+- 任一后期 T 变化自动废止并重跑 R0–R2；
+- release terminal 必须绑定单一全程不变 T。
+
+继续使用现有全局 P/T v3，不新增 component digest、dependency closure、通用 compatibility 或 identity engine。
+
+固定四个 stage snapshots：
+
+```text
+T@R0
+T@R1_R2
+T@R3
+T@R4
+```
+
+规则如下：
+
+- R0 receipt 绑定当时的 P 与 `T@R0`。
+- R1、restore、performance、formal composite 和 `GATE_GREEN` 绑定 P 与 `T@R1_R2`。
+- R1 最终资格至 formal composite 之间，`T@R1_R2` 必须完全不变。
+- R3 build/sign/evaluator receipt 绑定 P 与 `T@R3`。
+- R4 deploy/promote/tag/release receipt 绑定 P 与 `T@R4`。
+- 相邻阶段没有 T 变化时，相邻 snapshot identity 可以相等。
+- P 必须在整条 release chain 中保持相同；P 变化继续执行原 P 变化矩阵。
+
+每个 snapshot 必须记录：
+
+- 全局 P/T v3 identity；
+- manifest path/bytes/SHA；
+- H/tree；
+- canonical plan/checkpoint；
+- 与前一 snapshot 比较的 literal changed-path list；
+- 本阶段人工审核并冻结的 literal `required_path_set`；
+- changed-path 与各上游 required-path set 的交集结果。
+
+影响算法固定为：
+
+```text
+affected(stage) =
+changed_paths ∩ stage.required_path_set != empty
+```
+
+- 禁止自动推断 transitive dependency。
+- 禁止使用 component hash。
+- required-path set 必须在阶段运行前显式列出并人工审核，运行后不得改写。
+- canonical plan、attestation、P/T policy、`scripts/phase7s_identity.py` 或 checkpoint identity validator 属于全局控制 required-path set；改变其中任一项视为影响全部阶段。
+- 无法唯一归类的 shared path 必须 fail-closed，不得假定 package-only 或 deployment-only。
+
+最小重验规则：
+
+| T 变化 | 上游 required-path 交集 | 重验范围 |
+|---|---:|---|
+| R0→R1_R2 | 命中 R0 | 重验 R0，再运行 R1/R2 |
+| R0→R1_R2 | 未命中 R0 | 保留 R0 receipt；运行 R1/R2 |
+| R1_R2→R3 | 仅命中 R3 package set | 保留 R0–R2；只运行 R3 |
+| R1_R2→R3 | 命中 R0 或 R1_R2 | 从最早受影响阶段重验 |
+| R3→R4 | 仅命中 R4 deployment set | 保留 R0–R3；只运行 R4 |
+| R3→R4 | 命中任一上游 set | 从最早受影响阶段重验 |
+| changed path 无法分类 | 不确定 | `STOP_UNCLASSIFIED_T_IMPACT` |
+
+因此，严格 package-only 或 deployment-only 的 T 变化不得自动废止 R0–R2。最终 terminal manifest 绑定有序 successor chain：
+
+```text
+T@R0 → T@R1_R2 → T@R3 → T@R4
+```
+
+并直接绑定每次 transition 的 before/after T、changed paths、required-path intersection 和复用/重验裁决；不得重写任何原始 receipt。
+
+## E4 — 授权 detached baseline
+
+记录以下用户明确授权：
+
+```text
+authorized_workspace =
+C:\tmp\CostFlow-parity-53377312
+
+authorized_detached_head =
+2c2d1d4143ce4afa35a1938da4e049e542764159
+
+authorized_tree =
+58c96cdb9e0cce3406b304092e15a25c311a26e0
+
+authorized_head_ahead_of_local_main_commits =
+501
+```
+
+该 exact detached HEAD 是 successor 唯一授权起点。用户明确禁止：
+
+- refresh 到 local main；
+- checkout local main；
+- 从 local main 重建候选；
+- 因 handoff freshness 规则替换该授权基线；
+- 用 local main 的 tree、commit 或工作区生成 S0。
+
+若工作区不再位于该 exact H/tree，必须停止并报告 identity mismatch；不得通过 checkout、reset、merge 或 refresh 自行修复。
+
+后续 successor commits 必须是该授权 HEAD 的直接后继链。Phase 9 的远端 main 仍只在最终发布步骤作为 ff-only 目标，不因此成为候选基线。

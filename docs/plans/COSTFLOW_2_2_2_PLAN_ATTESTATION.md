@@ -3,19 +3,30 @@
 ## Authority
 
 - Plan: `docs/plans/COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md`
-- Plan SHA-256: `D36FFFF67986DCE42A3CD64512F27F9F70F5544556AFC63D12EE7D345C5EF749`
+- Plan SHA-256: `0788B1691BA0DBA8A65EB44B4C83E64A41F4630A9F3E98C371545F0BFFF37D63`
 - User approval: explicit `PLEASE IMPLEMENT THIS PLAN` on 2026-07-19.
 - Phase 7S approval: explicit `PHASE 7S — RELEASE GATE AND CERTIFICATION STABILIZATION` on 2026-08-02.
+- Remaining-release supersession approval: explicit S0-only authorization on
+  2026-08-02 for
+  `C:\Users\thuai\.codex\attachments\ef965fb5-3117-4f03-b816-7e3808a5bc3b\pasted-text.txt`,
+  bytes `37752`, SHA-256
+  `312E5BEA2E2F5D728D12FFF2453CD773B889402247DC35BF6F4FACE2CA6F2A24`.
+- Authorized S0 workspace: `C:\tmp\CostFlow-parity-53377312`.
+- Authorized detached HEAD: `2c2d1d4143ce4afa35a1938da4e049e542764159`.
+- Authorized tree: `58c96cdb9e0cce3406b304092e15a25c311a26e0`.
+- Authorized HEAD ahead of local main: `501` commits. This explicit authority
+  forbids refresh, checkout, merge, reset or reconstruction from local main.
 - Stabilization intake HEAD: `aeb06a37e026b982473b822e19fbe518bae5aa58`
 - Stabilization intake tree: `ee612fbdcdcb7c44758a63f6650f2a1e2ad3d762`
-- Current state: `PHASE_7S_STABILIZATION`
+- Current state: `S0_PLAN_SUPERSESSION_RECORDED`
 - P/T identity: both manifests are mandatory for every Phase 7S evidence item;
   evaluator-only files in `business_api/` and non-shipping `velopack_poc/`
   files belong to T and are excluded from P by the canonical path-level policy.
-- Current checkpoint:
+- Immutable predecessor checkpoint:
   `C:\tmp\costflow-phase7s-stabilization-aeb06a37-20260802-01\CURRENT_EXECUTION_CHECKPOINT.json`.
-- Stabilization commit/tree: recorded after commit in the external CURRENT
-  checkpoint; not self-embedded here (see Release binding rule).
+- The immutable S0 successor checkpoint is created only after this attestation
+  and the canonical plan form a clean T-only commit; its post-commit H/tree/P/T
+  and file descriptors are not self-embedded here.
 - Parity-candidate/release-final status: not yet reached.
 
 The plan hash is the canonical UTF-8 logical-text SHA-256 used by the release
@@ -220,18 +231,26 @@ or release ordering requires renewed user approval.
 
 ## Current phase binding
 
-Phase 7, Phase 7R and the old exact-H campaign are closed. Phase 7R ended in
-`PHASE7R_TERMINAL_RED`; its evidence is retained but cannot be rerun or treated
-as GREEN. The only current authority is `PHASE_7S_STABILIZATION` in the exact
-workspace and intake identity above.
+Phase 2–6 are frozen historical outcomes. Phase 7, Phase 7R, Phase 7S and the
+old exact-H campaign are closed. Their receipts and terminal verdicts remain
+immutable and cannot be rerun, rewritten or treated as GREEN by a successor.
+The current authority is the appended
+`REMAINING RELEASE PATH SUPERSESSION — REVISED`, including its
+`FINAL EXECUTION ERRATA`, at the canonical plan SHA above.
 
-Phase 7S stabilizes tests, runners, evaluators, plan and quality gates. It uses
-independent P (shipping product/source/migration payload) and T
-(tests/runner/evaluator/plan/gate) manifests. Git commit/tree remain recorded,
-but are not the sole product identity. Tool-only changes must preserve P.
-Focused tests and the three local/CI lanes are non-formal. This phase does not
-run root05, formal performance, Phase 8/9, production, source-archive creation
-or release-H freezing. A clean stabilization commit is not release-final.
+The present authorization is limited to S0: append the approved supersession,
+synchronize this attestation, form one clean T-only successor commit, re-read
+post-commit H/tree/P/T and finally create the immutable E1-bound S0 checkpoint.
+It does not authorize R0–R4, pytest, cheap static, `check.ps1`, performance,
+source-archive generation, package, deployment or production operations.
+
+S0 starts only from the exact authorized detached HEAD/tree above. Local main
+is not a candidate baseline and the general handoff freshness path is expressly
+overridden for this authorization. Existing global P/T policy
+`costflow.phase7s.pt.v3` remains authoritative; S0 must preserve P exactly and
+produce a new T. The successor checkpoint, created after the commit, becomes
+the only current next-action authority and must stop at
+`STOP_AWAIT_R0_AUTHORIZATION`.
 
 ## Release binding rule
 
