@@ -3642,3 +3642,16 @@ TASK 结束后，Remaining Release Controller 必须独立读取并重哈希：
 - terminal verdict。
 
 只有机械核验为 `R1_PRODUCT_QUALIFICATION_GREEN` 后，Controller 才可提出下一份 R2 Freeze/Restore/Performance authorization packet；未获用户明确批准前继续只读等待。
+
+# R1 CONTINUOUS EXECUTION AUTHORITY
+
+1. checkpoint-0018 及其三个 dirty paths 是唯一恢复起点，禁止 reset、重建或丢弃。
+2. formal_R1_started=false 时属于工具工程循环；preflight、matrix 前失败及 primary_operations=0 不计正式或固定次数预算。
+3. 只要 changed paths 仍在 R1E3 范围、P 不变且每轮出现新的机械进展，同一个 R1 TASK 必须继续修复和验证，不得返回 Controller。
+4. 只有相同 bytes/environment 下同一根签名连续三次、越界、P 变化、writer/identity 冲突或安全风险才停止。
+5. 相同候选真实四操作 canary 连续 2/2 GREEN 后，依次执行 cheap static、tooling commit、T freeze、一次 R0 revalidation、一次正式 R1。
+6. focused GREEN、canary、commit、T freeze 和 R0 GREEN 都不是暂停点。
+7. R1 terminal 后停止；本节不授权 R2。
+8. 本节覆盖 R1E4 的 maximum_readiness_attempts=3 和 STOP_R1_READINESS_BUDGET_EXHAUSTED。
+
+授权语义：本 authority 已由用户正式批准；从 checkpoint-0018 的现有 dirty diff 连续执行 R1 至 terminal；禁止 reset、丢弃补丁或进入 R2。

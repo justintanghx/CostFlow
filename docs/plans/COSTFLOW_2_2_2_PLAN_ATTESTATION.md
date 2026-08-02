@@ -3,7 +3,7 @@
 ## Authority
 
 - Plan: `docs/plans/COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md`
-- Plan SHA-256: `14E26C0F7E8EAE1514A4A1B5C9D98D06C14E0AC8CD3CA45616F3D3F30D0B25C8`
+- Plan SHA-256: `CB1AB9B41246E02A5715E58EEC45CAEBFBF1EE295A4D06D52D2893080D5DEAD5`
 - User approval: explicit `PLEASE IMPLEMENT THIS PLAN` on 2026-07-19.
 - Phase 7S approval: explicit `PHASE 7S — RELEASE GATE AND CERTIFICATION STABILIZATION` on 2026-08-02.
 - Remaining-release supersession approval: explicit S0-only authorization on
@@ -14,6 +14,12 @@
 - R1 execution-order supersession approval: explicit `PLEASE IMPLEMENT THIS
   PLAN` on 2026-08-02, limited to the control-only landing window defined by
   `R1E12.A`; it does not authorize R1 executability recovery or qualification.
+- R1 continuous-execution authority: explicit user approval on 2026-08-02 to
+  supersede checkpoint-0018's readiness-attempt ceiling and stop action, land
+  one separate control-only direct-successor commit, and then continue the
+  existing R1 dirty tooling patch in this same sole-writer TASK through one R1
+  terminal. Focused GREEN, canary GREEN, either commit, T freeze and R0 GREEN
+  are not pause points. This authority does not authorize R2.
 - Authorized S0 workspace: `C:\tmp\CostFlow-parity-53377312`.
 - Authorized detached HEAD: `2c2d1d4143ce4afa35a1938da4e049e542764159`.
 - Authorized tree: `58c96cdb9e0cce3406b304092e15a25c311a26e0`.
@@ -27,11 +33,20 @@
   files belong to T and are excluded from P by the canonical path-level policy.
 - Immutable predecessor checkpoint:
   `C:\tmp\costflow-phase7s-stabilization-aeb06a37-20260802-01\CURRENT_EXECUTION_CHECKPOINT.json`.
-- The immutable R1 execution-order control successor checkpoint is created only
-  after this attestation and the canonical plan form a clean control-only
-  T commit directly succeeding
-  `3b81b248c6f25500f565d4bdedfad1c4b5c0039e`; its post-commit H/tree/P/T and
-  file descriptors are not self-embedded here.
+- The immutable recovery checkpoint is
+  `C:\tmp\costflow-remaining-release-supersession-2c2d1d41-01\checkpoint-0018.json`,
+  bytes `6054`, SHA-256
+  `F8F03CEAC5ACAA6F16D9959267D11833CE0113236232A0CBD24B6C6114E64F4B`.
+  Its terminal receipt is
+  `C:\tmp\costflow-r1-executability-recovery-2d2f807c-20260802-01\CERTIFICATION_TOOL_BLOCKED.json`,
+  bytes `13539`, SHA-256
+  `E42C20247D2AF7C75BA118346C10AD95EF941378B4CECC93BAFC3B9FC0A3EDF4`.
+- The checkpoint-0018 recovery patch is exactly the three existing dirty paths
+  `scripts/phase9_staging_client_performance.py`,
+  `tests/test_phase9_staging_client_performance.py`, and
+  `tests/test_phase9_staging_client_transport_timeout.py`; its exact
+  `git diff --binary --no-ext-diff` is `68516` bytes, SHA-256
+  `87F675A158F848D03368F866645DC68FADAB697B4F3DD56D936A036C05D6C5A6`.
 - Parity-candidate/release-final status: not yet reached.
 
 The plan hash is the canonical UTF-8 logical-text SHA-256 used by the release
@@ -241,26 +256,31 @@ old exact-H campaign are closed. Their receipts and terminal verdicts remain
 immutable and cannot be rerun, rewritten or treated as GREEN by a successor.
 The current authority is the appended
 `REMAINING RELEASE PATH SUPERSESSION — REVISED`, including its
-`FINAL EXECUTION ERRATA` and `R1 EXECUTION ORDER ERRATA`, at the canonical plan
-SHA above.
+`FINAL EXECUTION ERRATA`, `R1 EXECUTION ORDER ERRATA`, and
+`R1 CONTINUOUS EXECUTION AUTHORITY`, at the canonical plan SHA above.
 
-The present authorization is limited to the `R1E12.A` control-only landing:
-append the approved R1 errata, synchronize this attestation, run the single
-encoding guard, prove P equality, form one clean direct-successor control-only
-T commit, re-read post-commit H/tree/P/T and finally create its immutable
-checkpoint. It does not authorize readiness, R0–R4, pytest, cheap static,
-`check.ps1`, performance, source-archive generation, package, deployment or
-production operations.
+The present authorization first requires a control-only direct-successor commit
+containing only the canonical plan and this attestation while preserving the
+three checkpoint-0018 recovery paths byte-for-byte and unstaged. After its
+immutable successor checkpoint is written, the same TASK must continue the
+existing R1E3 tooling patch through focused verification, two consecutive
+same-candidate real four-operation canary GREEN runs, final tooling commit and
+T freeze, one R0 revalidation, one formal R1 and one R1 terminal. It does not
+authorize R2, formal composite, source-archive generation, package, deployment
+or production operations.
 
-This control landing starts only from exact detached HEAD
-`3b81b248c6f25500f565d4bdedfad1c4b5c0039e`, tree
-`c1edf447e350d069b4c22930743c0b82e298491d`, and immutable checkpoint-0016
-SHA-256 `74B8B2C7F2F7FE7FB090DDD50D0294F244F946C3F7D9692382799CC10560AEA2`.
-Local main is not a candidate baseline. Existing global P/T policy
-`costflow.phase7s.pt.v3` remains authoritative; the control landing must
-preserve P exactly and produce a new T. The successor checkpoint, created after
-the commit, becomes the only current next-action authority and must stop at
-`STOP_AWAIT_R1_EXECUTABILITY_RECOVERY_AUTHORIZATION`.
+This continuous execution starts only from exact dirty detached HEAD
+`2d2f807cbff63a76bbcab6446ab218d67734d388`, tree
+`867c0511db0b4d74f7b5a1e92173019a35940373`, P
+`63571feecc46eb21e7fd4aa94e862a49e74b99d6bb738097537369cc18f4b1c1`,
+working T `51c4ecc0d8320f184aebb2a8d8173a408415120d38aec04a1018384bad31af07`
+and immutable checkpoint-0018 above. Local main is not a candidate baseline.
+Existing global P/T policy `costflow.phase7s.pt.v3` remains authoritative; both
+the control and tooling commits must preserve P exactly. While
+`formal_R1_started=false`, preflight failures, failures before the matrix and
+`primary_operations=0` remain tooling engineering and do not consume a fixed
+formal budget. Execution stops only at the R1 terminal or an explicitly listed
+continuous-execution hard stop, and never enters R2 under this authority.
 
 ## Release binding rule
 
