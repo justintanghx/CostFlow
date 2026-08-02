@@ -617,10 +617,20 @@ def test_perform_qt_action_drives_ramp_form_file_and_preview_cancel(
     # This acceptance test intentionally exercises real nested Qt dialogs.
     # Undo the suite-wide non-blocking dialog stubs installed by conftest.
     monkeypatch.undo()
-    from PyQt6.QtCore import QEvent, QObject, QThread, QTimer
+    from PyQt6 import QtCore
+    from PyQt6.QtCore import QEvent, QObject, Qt, QThread, QTimer
     from PyQt6.QtGui import QAction
     from PyQt6.QtTest import QTest
-    from PyQt6.QtWidgets import QDialog, QFileDialog, QInputDialog, QMainWindow, QMessageBox
+    from PyQt6.QtWidgets import (
+        QDialog,
+        QFileDialog,
+        QInputDialog,
+        QMainWindow,
+        QMenu,
+        QMessageBox,
+        QTableWidget,
+        QTableWidgetItem,
+    )
 
     from costflow.views.startup_dialog import StartupDialog
 
@@ -668,7 +678,42 @@ def test_perform_qt_action_drives_ramp_form_file_and_preview_cancel(
     qapp.processEvents()
     diagnostic_path = str(os.environ.get("COSTFLOW_R0_SAMPLE_RECEIPT") or "").strip()
     causal_injection = str(os.environ.get("COSTFLOW_R0_CAUSAL_INJECTION") or "").strip()
+    ownership_injection = str(
+        os.environ.get("COSTFLOW_R0_CALLBACK_OWNERSHIP_INJECTION") or ""
+    ).strip()
     modal_lifecycle: list[dict[str, object]] = []
+    callback_ownership: list[dict[str, object]] = []
+    stale_callbacks: list[object] = []
+    action_phase = {"owner": "SETUP"}
+    original_qtimer = QTimer
+    original_time = signed_gui.time
+    clock_offset = {"seconds": 0.0}
+
+    def execute_stale_callback() -> None:
+        modal = qapp.activeModalWidget()
+        callback = stale_callbacks.pop(0)
+        callback_ownership.append(
+            {
+                "event": "callback_executed",
+                "callback_owner": "A",
+                "current_action_owner": action_phase["owner"],
+                "modal_class_name": type(modal).__name__ if modal is not None else "",
+                "modal_title": str(modal.windowTitle() or "") if modal is not None else "",
+                "modal_visible_before": bool(modal.isVisible()) if modal is not None else False,
+            }
+        )
+        callback()
+        modal_visible_after = bool(modal.isVisible()) if modal is not None else False
+        callback_ownership.append(
+            {
+                "event": "callback_returned",
+                "callback_owner": "A",
+                "current_action_owner": action_phase["owner"],
+                "modal_visible_after": modal_visible_after,
+            }
+        )
+        if not modal_visible_after:
+            clock_offset["seconds"] = signed_gui._IMPORT_MODAL_TIMEOUT_SECONDS + 1.0
 
     class _R0ModalTrace(QObject):
         def eventFilter(self, watched, event):  # noqa: N802
@@ -693,10 +738,104 @@ def test_perform_qt_action_drives_ramp_form_file_and_preview_cancel(
                         "qt_thread_object_name": str(qt_thread.objectName() or ""),
                     }
                 )
+                if (
+                    ownership_injection
+                    and event.type() == QEvent.Type.Show
+                    and str(watched.windowTitle() or "") == "Import Cancelled"
+                ):
+                    callback_ownership.append(
+                        {
+                            "event": "modal_shown",
+                            "action_owner": action_phase["owner"],
+                            "modal_class_name": type(watched).__name__,
+                            "modal_title": str(watched.windowTitle() or ""),
+                            "modal_visible": bool(watched.isVisible()),
+                        }
+                    )
+                    original_qtimer.singleShot(0, execute_stale_callback)
             return False
 
     trace = _R0ModalTrace(window)
     qapp.installEventFilter(trace)
+    if ownership_injection:
+        if ownership_injection != "release_A_callback_during_B_cancelled_modal":
+            raise AssertionError(
+                f"unsupported R0 callback ownership injection: {ownership_injection}"
+            )
+        if causal_injection:
+            raise AssertionError("R0 causal injections must be mutually exclusive")
+
+        class _OwnershipTracingTimer:
+            def __new__(cls, *args, **kwargs):
+                return original_qtimer(*args, **kwargs)
+
+            @staticmethod
+            def singleShot(milliseconds: int, callback) -> None:  # noqa: N802
+                if getattr(callback, "__name__", "") == "close_followup_modal":
+                    callback_ownership.append(
+                        {
+                            "event": "callback_registered",
+                            "callback_owner": action_phase["owner"],
+                            "callback_name": callback.__name__,
+                            "callback_id": id(callback),
+                            "delay_ms": milliseconds,
+                        }
+                    )
+                    stale_callbacks.append(callback)
+                    return
+                original_qtimer.singleShot(milliseconds, callback)
+
+        monkeypatch.setattr(QtCore, "QTimer", _OwnershipTracingTimer)
+        grid = QTableWidget(1, 1, window)
+        grid.setItem(0, 0, QTableWidgetItem("copy me"))
+        grid.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        window._v2_dyn_grid = grid
+
+        def show_context_menu(pos) -> None:
+            menu = QMenu(grid)
+            copy = menu.addAction("Copy")
+            copy.setProperty("costflow_action_id", "clipboard.copy_cell")
+            menu.exec(grid.viewport().mapToGlobal(pos))
+
+        grid.customContextMenuRequested.connect(show_context_menu)
+        window.setCentralWidget(grid)
+        qapp.processEvents()
+        action_phase["owner"] = "A"
+        context_receipt = signed_gui._perform_qt_action(
+            window,
+            {
+                "receipt_id": "ownership-action-A",
+                "category": "link_copy",
+                "operation_id": "inventory:grid.copy",
+                "semantic_control_id": "grid.copy",
+                "target": {
+                    "kind": "grid_context_action",
+                    "action_id": "clipboard.copy_cell",
+                },
+                "interaction": {"kind": "context_trigger"},
+            },
+        )
+        callback_ownership.append(
+            {
+                "event": "action_finished",
+                "action_owner": "A",
+                "result": context_receipt["result"],
+                "pending_callback_count": len(stale_callbacks),
+            }
+        )
+        if len(stale_callbacks) != 1:
+            raise AssertionError(
+                f"expected one pending action-A callback, found {len(stale_callbacks)}"
+            )
+        monkeypatch.setattr(
+            signed_gui,
+            "time",
+            SimpleNamespace(
+                monotonic=lambda: original_time.monotonic() + clock_offset["seconds"],
+                perf_counter=original_time.perf_counter,
+                sleep=original_time.sleep,
+            ),
+        )
     if causal_injection:
         if causal_injection != "queued_clock_jump_after_entry":
             raise AssertionError(f"unsupported R0 causal injection: {causal_injection}")
@@ -735,7 +874,11 @@ def test_perform_qt_action_drives_ramp_form_file_and_preview_cancel(
     caught = None
     # Keep queued work from earlier Qt checks outside this action's formal
     # modal-driver deadline and watchdog accounting.
-    QTest.qWait(50)
+    if not ownership_injection:
+        QTest.qWait(50)
+    action_phase["owner"] = "B"
+    if ownership_injection:
+        callback_ownership.append({"event": "action_started", "action_owner": "B"})
     try:
         receipt = signed_gui._perform_qt_action(
             window,
@@ -804,6 +947,7 @@ def test_perform_qt_action_drives_ramp_form_file_and_preview_cancel(
                 ],
                 "visible_qt_dialogs_after": visible_dialogs,
                 "child_processes_at_teardown": child_processes,
+                "callback_ownership": callback_ownership,
             }
             Path(diagnostic_path).write_text(
                 json.dumps(diagnostic, ensure_ascii=False, indent=2, sort_keys=True) + "\n",

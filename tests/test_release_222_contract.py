@@ -1612,6 +1612,8 @@ def test_r0_qt_reliability_runner_freezes_exact_sample_contract() -> None:
         "test_perform_qt_action_drives_ramp_form_file_and_preview_cancel"
     )
     assert r0.FIXED_SAMPLE_COUNTS == {
+        "diagnose-ownership": 10,
+        "verify-ownership": 10,
         "diagnose-causal": 10,
         "verify-causal": 10,
         "qualify-exact": 300,
@@ -1626,9 +1628,13 @@ def test_r0_qt_reliability_runner_freezes_exact_sample_contract() -> None:
 def test_r0_qt_reliability_runner_uses_real_pytest_and_gate_b_paths(tmp_path: Path) -> None:
     from scripts import r0_qt_reliability as r0
 
+    ownership, ownership_junit = r0._command_for("verify-ownership", tmp_path)
     exact, junit = r0._command_for("qualify-exact", tmp_path)
     gate_b, gate_junit = r0._command_for("qualify-gate-b-normal", tmp_path)
 
+    assert ownership[:4] == [sys.executable, "-m", "pytest", "-q"]
+    assert r0.TARGET_NODE in ownership
+    assert ownership_junit == tmp_path / "pytest.junit.xml"
     assert exact[:4] == [sys.executable, "-m", "pytest", "-q"]
     assert r0.TARGET_NODE in exact
     assert junit == tmp_path / "pytest.junit.xml"

@@ -1245,6 +1245,7 @@ def _perform_grid_context_action(
         "action_triggered": False,
         "followup_modal": None,
     }
+    followup_modal_active = True
     attempts = 0
 
     def select_action() -> None:
@@ -1301,6 +1302,8 @@ def _perform_grid_context_action(
 
     def close_followup_modal() -> None:
         nonlocal modal_attempts
+        if not followup_modal_active:
+            return
         modal_attempts += 1
         modal = QApplication.activeModalWidget()
         if state["action_triggered"] and isinstance(modal, QMessageBox):
@@ -1320,25 +1323,28 @@ def _perform_grid_context_action(
             QTimer.singleShot(10, close_followup_modal)
 
     started = time.perf_counter()
-    QTimer.singleShot(0, select_action)
-    QTimer.singleShot(0, close_followup_modal)
-    grid.setCurrentIndex(index)
-    grid.setFocus()
-    QTest.mouseClick(
-        grid.viewport(),
-        Qt.MouseButton.RightButton,
-        pos=rect.center(),
-    )
-    deadline = time.monotonic() + 2.5
-    while time.monotonic() < deadline and not state["action_triggered"]:
-        QApplication.processEvents()
-        time.sleep(0.002)
-    if state["menu_observed"] is not True or state["action_triggered"] is not True:
-        raise SignedGuiAcceptanceError(
-            f"qt_context_action_not_observed:{action['receipt_id']}:"
-            f"{state.get('identity_count', -1)}"
+    try:
+        QTimer.singleShot(0, select_action)
+        QTimer.singleShot(0, close_followup_modal)
+        grid.setCurrentIndex(index)
+        grid.setFocus()
+        QTest.mouseClick(
+            grid.viewport(),
+            Qt.MouseButton.RightButton,
+            pos=rect.center(),
         )
-    QApplication.processEvents()
+        deadline = time.monotonic() + 2.5
+        while time.monotonic() < deadline and not state["action_triggered"]:
+            QApplication.processEvents()
+            time.sleep(0.002)
+        if state["menu_observed"] is not True or state["action_triggered"] is not True:
+            raise SignedGuiAcceptanceError(
+                f"qt_context_action_not_observed:{action['receipt_id']}:"
+                f"{state.get('identity_count', -1)}"
+            )
+        QApplication.processEvents()
+    finally:
+        followup_modal_active = False
     return {
         "receipt_id": action["receipt_id"],
         "category": action["category"],

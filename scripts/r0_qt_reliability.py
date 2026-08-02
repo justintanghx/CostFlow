@@ -26,8 +26,9 @@ TARGET_NODE = (
     "test_perform_qt_action_drives_ramp_form_file_and_preview_cancel"
 )
 SIGNED_GUI_MODULE = "tests/test_signed_gui_acceptance.py"
-EXPECTED_P = "026f77cbd5d19c90d849e2b065e9ec074c9f0026c88bf906ade1be80d27f9f39"
+EXPECTED_P = "63571feecc46eb21e7fd4aa94e862a49e74b99d6bb738097537369cc18f4b1c1"
 CAUSAL_INJECTION = "queued_clock_jump_after_entry"
+CALLBACK_OWNERSHIP_INJECTION = "release_A_callback_during_B_cancelled_modal"
 DIAGNOSTIC_PROBE_SECONDS = 5.0
 SAMPLE_HARD_CAP_SECONDS = 180.0
 REQUIRED_MODAL_OPERATIONS = {
@@ -39,6 +40,8 @@ REQUIRED_MODAL_OPERATIONS = {
     "close_after_cancel",
 }
 FIXED_SAMPLE_COUNTS = {
+    "diagnose-ownership": 10,
+    "verify-ownership": 10,
     "diagnose-causal": 10,
     "verify-causal": 10,
     "qualify-exact": 300,
@@ -71,7 +74,13 @@ def _junit_counts(path: Path) -> dict[str, int] | None:
 
 
 def _command_for(kind: str, sample_root: Path) -> tuple[list[str], Path | None]:
-    if kind in {"diagnose-causal", "verify-causal", "qualify-exact"}:
+    if kind in {
+        "diagnose-ownership",
+        "verify-ownership",
+        "diagnose-causal",
+        "verify-causal",
+        "qualify-exact",
+    }:
         junit = sample_root / "pytest.junit.xml"
         return [
             sys.executable,
@@ -145,6 +154,10 @@ def _run_sample(repo: Path, root: Path, kind: str, index: int) -> dict[str, Any]
         env["COSTFLOW_R0_CAUSAL_INJECTION"] = CAUSAL_INJECTION
     else:
         env.pop("COSTFLOW_R0_CAUSAL_INJECTION", None)
+    if kind in {"diagnose-ownership", "verify-ownership"}:
+        env["COSTFLOW_R0_CALLBACK_OWNERSHIP_INJECTION"] = CALLBACK_OWNERSHIP_INJECTION
+    else:
+        env.pop("COSTFLOW_R0_CALLBACK_OWNERSHIP_INJECTION", None)
     controlled_load = kind == "qualify-gate-b-load"
     load_processes: list[subprocess.Popen[Any]] = []
     if controlled_load:
@@ -229,7 +242,96 @@ def _run_sample(repo: Path, root: Path, kind: str, index: int) -> dict[str, Any]
         and not diagnostic.get("visible_qt_dialogs_after")
         and not residual_children
     )
-    if kind == "diagnose-causal":
+    callback_ownership = list((diagnostic or {}).get("callback_ownership") or [])
+    ownership_events = {str(row.get("event") or "") for row in callback_ownership}
+    ownership_crossing_observed = bool(
+        {
+            "callback_registered",
+            "action_finished",
+            "action_started",
+            "modal_shown",
+            "callback_executed",
+            "callback_returned",
+        }.issubset(ownership_events)
+        and any(
+            row.get("event") == "callback_registered" and row.get("callback_owner") == "A"
+            for row in callback_ownership
+        )
+        and any(
+            row.get("event") == "action_finished"
+            and row.get("action_owner") == "A"
+            and row.get("pending_callback_count") == 1
+            for row in callback_ownership
+        )
+        and any(
+            row.get("event") == "modal_shown"
+            and row.get("action_owner") == "B"
+            and row.get("modal_title") == "Import Cancelled"
+            for row in callback_ownership
+        )
+        and any(
+            row.get("event") == "callback_executed"
+            and row.get("callback_owner") == "A"
+            and row.get("current_action_owner") == "B"
+            and row.get("modal_title") == "Import Cancelled"
+            and row.get("modal_visible_before") is True
+            for row in callback_ownership
+        )
+    )
+    stale_callback_effect = bool(
+        ownership_crossing_observed
+        and any(
+            row.get("event") == "callback_returned"
+            and row.get("callback_owner") == "A"
+            and row.get("current_action_owner") == "B"
+            and row.get("modal_visible_after") is False
+            for row in callback_ownership
+        )
+    )
+    stale_callback_rendered_inert = bool(
+        ownership_crossing_observed
+        and any(
+            row.get("event") == "callback_returned"
+            and row.get("callback_owner") == "A"
+            and row.get("current_action_owner") == "B"
+            and row.get("modal_visible_after") is True
+            for row in callback_ownership
+        )
+    )
+    archived_incomplete_sequence = bool(
+        {
+            "click_source_import:ramp",
+            "select_form:other_ramp",
+            "select_bound_fixture",
+            "cancel_preview",
+        }.issubset(modal_operations)
+        and "acknowledge_cancelled" not in modal_operations
+        and "close_after_cancel" not in modal_operations
+    )
+    if kind == "diagnose-ownership":
+        accepted = bool(
+            exit_code != 0
+            and deadline
+            and not target_pass
+            and ownership_crossing_observed
+            and stale_callback_effect
+            and archived_incomplete_sequence
+            and not hard_cap_expired
+            and not residual_children
+        )
+    elif kind == "verify-ownership":
+        accepted = bool(
+            exit_code == 0
+            and target_pass
+            and not deadline
+            and ownership_crossing_observed
+            and stale_callback_rendered_inert
+            and not stale_callback_effect
+            and clean_teardown
+            and not hard_cap_expired
+            and REQUIRED_MODAL_OPERATIONS.issubset(modal_operations)
+        )
+    elif kind == "diagnose-causal":
         accepted = bool(
             exit_code != 0
             and deadline
@@ -266,6 +368,11 @@ def _run_sample(repo: Path, root: Path, kind: str, index: int) -> dict[str, Any]
         "missing_sample_receipt": diagnostic is None,
         "modal_operations": sorted(modal_operations),
         "clean_teardown": clean_teardown,
+        "callback_ownership": callback_ownership,
+        "ownership_crossing_observed": ownership_crossing_observed,
+        "stale_callback_effect": stale_callback_effect,
+        "stale_callback_rendered_inert": stale_callback_rendered_inert,
+        "archived_incomplete_sequence": archived_incomplete_sequence,
         "accepted": accepted,
         "junit_counts": _junit_counts(junit_path) if junit_path else None,
         "stdout": file_descriptor(stdout_path),
@@ -320,6 +427,11 @@ def main() -> int:
         "controlled_load": args.kind == "qualify-gate-b-load",
         "causal_injection": (
             CAUSAL_INJECTION if args.kind in {"diagnose-causal", "verify-causal"} else None
+        ),
+        "callback_ownership_injection": (
+            CALLBACK_OWNERSHIP_INJECTION
+            if args.kind in {"diagnose-ownership", "verify-ownership"}
+            else None
         ),
         "checkpoint": file_descriptor(checkpoint),
         "P": identity_after["P"],

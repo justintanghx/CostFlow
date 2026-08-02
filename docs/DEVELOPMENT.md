@@ -1924,7 +1924,10 @@ node, the complete signed-GUI module, and Gate B normal/controlled-load loops
 to P/T plus an immutable checkpoint. The diagnostic-only queued-scheduler
 injection preserves the real nested modal path and unchanged formal timeout;
 the target test records modal parentage, Qt/Python threads, watchdog state,
-child-process state, and teardown before the sampler accepts a sample.
+child-process state, and teardown before the sampler accepts a sample. The
+same real-runner test also releases a queued grid-context modal callback from
+action A while action B owns the real Ramp cancellation dialog; R0 accepts the
+repair only when that callback is inert and B completes its full modal sequence.
 
 ### V1 focused feedback lanes
 The repository also retains narrower lanes for faster local feedback.
