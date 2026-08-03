@@ -6,6 +6,7 @@ import base64
 import binascii
 import hashlib
 import json
+import re
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -107,6 +108,9 @@ class PostgresReadModelProvider:
         self._payment_widget_cache_lock = threading.Lock()
         self._payment_widget_cache_key: tuple[str, tuple[str, ...], str] | None = None
         self._payment_widget_cache_payload: dict[str, Any] | None = None
+        self._flow_base_cache_lock = threading.Lock()
+        self._flow_base_cache_key: tuple[int, str] | None = None
+        self._flow_base_cache_payload: tuple[tuple[dict[str, Any], ...], int] | None = None
 
     def metrics_snapshot(self) -> PostgresReadMetrics:
         with self._metrics_lock:
@@ -119,8 +123,17 @@ class PostgresReadModelProvider:
                 query_seconds_max=self._query_seconds_max,
             )
 
+    def open(self) -> None:
+        """Make the production read pool ready before the first business view."""
+
+        if self._query_runner is None:
+            self._connection_pool()
+
     def close(self) -> None:
         self._analysis_rows_cache.clear()
+        with self._flow_base_cache_lock:
+            self._flow_base_cache_key = None
+            self._flow_base_cache_payload = None
         with self._pool_lock:
             pool = self._pool
             self._pool = None
@@ -1138,22 +1151,23 @@ class PostgresReadModelProvider:
             project_ids=project_ids,
             limit=limit,
             cursor=cursor,
-            max_limit=500,
+            max_limit=1_000,
         )
 
     def complete_flow_projection(
         self,
         *,
         project_ids: tuple[str, ...],
+        limit: int = 1_000,
         cursor: str = "",
     ) -> dict[str, Any]:
-        """Read one large internal page for the complete runtime snapshot."""
+        """Compatibility wrapper over the revision-bound flow page reader."""
 
         return self._flow_projection(
             project_ids=project_ids,
-            limit=5_000,
+            limit=limit,
             cursor=cursor,
-            max_limit=5_000,
+            max_limit=1_000,
         )
 
     def _flow_projection(
@@ -1197,13 +1211,24 @@ class PostgresReadModelProvider:
         if not generated_at:
             raise ReadModelUnavailable("flow projection output timestamp is unavailable")
         scope_hash = _flow_scope_hash(clean_project_ids)
-        cursor_key = _decode_flow_cursor(
+        flow_query, query_offset = _decode_flow_query_cursor(
             cursor,
             output_revision=output_revision,
             scope_hash=scope_hash,
         )
+        cursor_key = (
+            None
+            if flow_query is not None
+            else _decode_flow_cursor(
+                cursor,
+                output_revision=output_revision,
+                scope_hash=scope_hash,
+            )
+        )
         details: list[dict[str, Any]] = []
         rollups: list[dict[str, Any]] = []
+        total_count = 0
+        base_total_count = 0
         has_more = False
         next_cursor = ""
         if clean_project_ids:
@@ -1267,7 +1292,24 @@ class PostgresReadModelProvider:
                 where leaf.org_id=%s
             """
             params: tuple[Any, ...]
-            if cursor_key is not None:
+            if flow_query is not None:
+                where_sql, query_params, order_sql = _flow_query_sql(flow_query)
+                detail_query = detail_query.replace(
+                    "select scope.project_id as recognized_project_id,",
+                    "select count(*) over() as query_total_count, "
+                    "scope.project_id as recognized_project_id,",
+                    1,
+                )
+                detail_query += where_sql
+                params = (
+                    self._org_id,
+                    list(clean_project_ids),
+                    self._org_id,
+                    *query_params,
+                    clean_limit,
+                    query_offset,
+                )
+            elif cursor_key is not None:
                 detail_query += """
                   and (scope.project_id, leaf.source_key,
                        leaf.record_key, leaf.row_id) > (%s,%s,%s,%s)
@@ -1289,15 +1331,30 @@ class PostgresReadModelProvider:
                     self._org_id,
                     clean_limit + 1,
                 )
-            detail_query += """
-                order by scope.project_id, leaf.source_key,
-                         leaf.record_key, leaf.row_id
-                limit %s
-            """
+            if flow_query is not None:
+                detail_query += order_sql + " limit %s offset %s"
+            else:
+                detail_query += """
+                    order by scope.project_id, leaf.source_key,
+                             leaf.record_key, leaf.row_id
+                    limit %s
+                """
             fetched = fetch(detail_query, params)
-            has_more = len(fetched) > clean_limit
-            details = [_flow_detail(row) for row in fetched[:clean_limit]]
-            if has_more and details:
+            if flow_query is not None:
+                total_count = _int(fetched[0].get("query_total_count")) if fetched else 0
+                details = [_flow_detail(row) for row in fetched]
+                has_more = query_offset + len(details) < total_count
+                if has_more:
+                    next_cursor = _encode_flow_query_cursor(
+                        output_revision=output_revision,
+                        scope_hash=scope_hash,
+                        query=flow_query,
+                        offset=query_offset + len(details),
+                    )
+            else:
+                has_more = len(fetched) > clean_limit
+                details = [_flow_detail(row) for row in fetched[:clean_limit]]
+            if flow_query is None and has_more and details:
                 last = details[-1]
                 next_cursor = _encode_flow_cursor(
                     output_revision=output_revision,
@@ -1309,18 +1366,88 @@ class PostgresReadModelProvider:
                         last["row_id"],
                     ),
                 )
-            rollups = [
-                _flow_rollup(row)
-                for row in fetch(
-                    """select recognized_project_id, sum(split_amount) as split_amount,
-                              count(*) as row_count, max(output_revision) as output_revision
+            base_cache_key = (output_revision, scope_hash)
+            with self._flow_base_cache_lock:
+                cached_base = (
+                    self._flow_base_cache_payload
+                    if self._flow_base_cache_key == base_cache_key
+                    else None
+                )
+            if flow_query is not None and cached_base is not None:
+                cached_rollups, base_total_count = cached_base
+                rollups = [deepcopy(row) for row in cached_rollups]
+            else:
+                raw_rollups = fetch(
+                    """with scoped_records as materialized (
+                      select scoped.org_id,scoped.source_key,scoped.record_key
+                      from business_flow_projection_leaf_rows scoped
+                      where scoped.org_id=%s
+                        and scoped.is_leaf=true
+                        and scoped.recognized_project_id=any(%s)
+                      group by scoped.org_id,scoped.source_key,scoped.record_key
+                    ), exact_count as (
+                      select count(*) as row_count
+                      from scoped_records scope
+                      join business_flow_projection_leaf_rows leaf
+                        on leaf.org_id=scope.org_id
+                       and leaf.source_key=scope.source_key
+                       and leaf.record_key=scope.record_key
+                      join source_transactions source
+                        on source.source_key=leaf.source_key
+                       and source.record_key=leaf.record_key
+                       and coalesce(source.is_deleted,0)=0
+                      where leaf.org_id=%s
+                    )
+                    select recognized_project_id, sum(split_amount) as split_amount,
+                           count(*) as row_count, max(output_revision) as output_revision,
+                           (select row_count from exact_count) as total_count
                     from business_flow_projection_leaf_rows
                     where org_id=%s and recognized_project_id=any(%s) and is_leaf=true
                     group by recognized_project_id
                     order by recognized_project_id""",
-                    (self._org_id, list(clean_project_ids)),
+                    (
+                        self._org_id,
+                        list(clean_project_ids),
+                        self._org_id,
+                        self._org_id,
+                        list(clean_project_ids),
+                    ),
                 )
-            ]
+                rollups = [_flow_rollup(row) for row in raw_rollups]
+                base_total_count = (
+                    _int(raw_rollups[0].get("total_count"))
+                    if raw_rollups and "total_count" in raw_rollups[0]
+                    else sum(_int(row.get("row_count")) for row in rollups)
+                )
+                with self._flow_base_cache_lock:
+                    self._flow_base_cache_key = base_cache_key
+                    self._flow_base_cache_payload = (
+                        tuple(deepcopy(row) for row in rollups),
+                        base_total_count,
+                    )
+            if flow_query is None:
+                total_count = base_total_count
+        base_logical_hash = _a8_canonical_hash(
+            {
+                "schema_version": "flow_projection.logical.v1",
+                "output_revision": output_revision,
+                "scope_hash": scope_hash,
+                "total_count": base_total_count,
+            }
+        )
+        query_hash = _flow_query_hash(flow_query) if flow_query is not None else ""
+        logical_hash = (
+            _a8_canonical_hash(
+                {
+                    "schema_version": "flow_projection.query.logical.v1",
+                    "base_logical_hash": base_logical_hash,
+                    "query_hash": query_hash,
+                    "total_count": total_count,
+                }
+            )
+            if flow_query is not None
+            else base_logical_hash
+        )
         payload = {
             "schema_version": "flow_projection.v1",
             "output_revision": output_revision,
@@ -1329,6 +1456,11 @@ class PostgresReadModelProvider:
             "project_ids": list(clean_project_ids),
             "details": details,
             "rollups": rollups,
+            "total_count": total_count,
+            "logical_hash": logical_hash,
+            "base_total_count": base_total_count,
+            "base_logical_hash": base_logical_hash,
+            "query_hash": query_hash,
             "has_more": has_more,
             "next_cursor": next_cursor,
         }
@@ -1580,6 +1712,7 @@ class PostgresReadModelProvider:
         cursor: str = "",
         granularity: str = "month",
         record_keys: tuple[str, ...] = (),
+        max_limit: int = 250,
     ) -> dict[str, Any]:
         try:
             payload = read_analysis_projection(
@@ -1592,6 +1725,7 @@ class PostgresReadModelProvider:
                 granularity=granularity,
                 record_keys=record_keys,
                 derived_rows_cache=self._analysis_rows_cache,
+                max_limit=max_limit,
             )
             if view_key == "cost_code":
                 contract_links = self._contract_links(project_ids=project_ids)
@@ -1648,6 +1782,24 @@ class PostgresReadModelProvider:
                 ) from exc
             raise
 
+    def complete_analysis_projection(
+        self,
+        *,
+        view_key: str,
+        project_ids: tuple[str, ...],
+        limit: int = 1_000,
+        cursor: str = "",
+    ) -> dict[str, Any]:
+        """Read one larger internal page for a complete runtime snapshot."""
+
+        return self.analysis_projection(
+            view_key=view_key,
+            project_ids=project_ids,
+            limit=limit,
+            cursor=cursor,
+            max_limit=1_000,
+        )
+
     def _revision_bound_payment_widget(
         self,
         *,
@@ -1661,7 +1813,7 @@ class PostgresReadModelProvider:
                 self._payment_widget_cache_key == key
                 and self._payment_widget_cache_payload is not None
             ):
-                return deepcopy(self._payment_widget_cache_payload)
+                return dict(self._payment_widget_cache_payload)
             payload = payment_widget_payload(
                 self._fetchall,
                 org_id=self._org_id,
@@ -1669,7 +1821,7 @@ class PostgresReadModelProvider:
             )
             self._payment_widget_cache_key = key
             self._payment_widget_cache_payload = deepcopy(payload)
-            return deepcopy(payload)
+            return dict(self._payment_widget_cache_payload)
 
     def _contract_links(self, *, project_ids: tuple[str, ...]) -> dict[str, Any]:
         project_scope = tuple(
@@ -2519,6 +2671,455 @@ def _decode_flow_cursor(
     ):
         raise InvalidReadModelCursor("flow projection cursor does not match this revision or scope")
     return _text(value[2]), _text(value[3]), _text(value[4]), _text(value[5])
+
+
+_FLOW_QUERY_COLUMNS = (
+    "attributed_contract",
+    "sw_cost_code",
+    "recognized_cost_code",
+    "flow_detail",
+    "flow_amount",
+    "split_amount",
+    "include_in_dynamic",
+    "payer",
+    "payee",
+    "recognized_vendor_name",
+    "project_name",
+    "recognized_project_name",
+    "flow_type",
+    "request_no",
+    "flow_status",
+    "attachment",
+    "split_row_type",
+    "split_basis",
+    "remark",
+    "adjustment_log",
+    "download_info",
+)
+_FLOW_QUERY_COLUMN_SET = frozenset(_FLOW_QUERY_COLUMNS)
+
+
+def _decode_flow_query_cursor(
+    cursor: str,
+    *,
+    output_revision: int,
+    scope_hash: str,
+) -> tuple[dict[str, Any] | None, int]:
+    clean = _text(cursor)
+    if not clean or not clean.startswith(("fq1.", "fq2.")):
+        return None, 0
+    prefix, encoded = clean.split(".", 1)
+    try:
+        padded = encoded + "=" * (-len(encoded) % 4)
+        value = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+    except (ValueError, UnicodeError, binascii.Error, json.JSONDecodeError) as exc:
+        raise InvalidReadModelCursor("flow query cursor is invalid") from exc
+    if prefix == "fq1":
+        query = _normalize_flow_query(value)
+        return query, 0
+    if (
+        not isinstance(value, list)
+        or len(value) != 4
+        or _int(value[0]) != output_revision
+        or _text(value[1]) != scope_hash
+        or isinstance(value[3], bool)
+    ):
+        raise InvalidReadModelCursor(
+            "flow query cursor does not match this revision or scope"
+        )
+    try:
+        offset = int(value[3])
+    except (TypeError, ValueError) as exc:
+        raise InvalidReadModelCursor("flow query cursor offset is invalid") from exc
+    if offset <= 0:
+        raise InvalidReadModelCursor("flow query cursor offset is invalid")
+    return _normalize_flow_query(value[2]), offset
+
+
+def _encode_flow_query_cursor(
+    *,
+    output_revision: int,
+    scope_hash: str,
+    query: Mapping[str, Any],
+    offset: int,
+) -> str:
+    raw = json.dumps(
+        [output_revision, scope_hash, dict(query), int(offset)],
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return "fq2." + base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _normalize_flow_query(value: Any) -> dict[str, Any]:
+    if not isinstance(value, Mapping):
+        raise InvalidReadModelCursor("flow query cursor payload is invalid")
+    raw_filters = value.get("filters") or {}
+    raw_sorts = value.get("sorts") or []
+    if not isinstance(raw_filters, Mapping) or len(raw_filters) > len(_FLOW_QUERY_COLUMNS):
+        raise InvalidReadModelCursor("flow query filters are invalid")
+    filters: dict[str, dict[str, Any]] = {}
+    for raw_key, raw_spec in raw_filters.items():
+        key = _text(raw_key)
+        if key not in _FLOW_QUERY_COLUMN_SET or not isinstance(raw_spec, Mapping):
+            raise InvalidReadModelCursor("flow query filter column is invalid")
+        spec = dict(raw_spec)
+        selected_values = spec.get("selected_values")
+        selected_colors = spec.get("selected_colors")
+        if selected_values is not None and (
+            not isinstance(selected_values, list)
+            or len(selected_values) > 2_000
+            or any(not isinstance(item, str) for item in selected_values)
+        ):
+            raise InvalidReadModelCursor("flow query selected values are invalid")
+        if selected_colors is not None and (
+            not isinstance(selected_colors, list)
+            or any(not isinstance(item, str) for item in selected_colors)
+        ):
+            raise InvalidReadModelCursor("flow query selected colors are invalid")
+        normalized = {
+            "text_mode": _text(spec.get("text_mode")) or "包含",
+            "text_query": str(spec.get("text_query") or ""),
+            "text_mode2": _text(spec.get("text_mode2")) or "包含",
+            "text_query2": str(spec.get("text_query2") or ""),
+            "text_join": _text(spec.get("text_join")) or "与",
+        }
+        if selected_values is not None:
+            normalized["selected_values"] = sorted(set(selected_values))
+        if selected_colors is not None:
+            normalized["selected_colors"] = sorted(set(selected_colors))
+        for bound in ("num_min", "num_max"):
+            raw_bound = spec.get(bound)
+            if raw_bound is not None:
+                try:
+                    normalized[bound] = float(raw_bound)
+                except (TypeError, ValueError) as exc:
+                    raise InvalidReadModelCursor(
+                        f"flow query {bound} is invalid"
+                    ) from exc
+        filters[key] = normalized
+    if not isinstance(raw_sorts, list) or len(raw_sorts) > len(_FLOW_QUERY_COLUMNS):
+        raise InvalidReadModelCursor("flow query sorts are invalid")
+    sorts: list[list[str]] = []
+    seen_sorts: set[str] = set()
+    for entry in raw_sorts:
+        if not isinstance(entry, list) or len(entry) != 2:
+            raise InvalidReadModelCursor("flow query sort is invalid")
+        key, direction = _text(entry[0]), _text(entry[1])
+        if key not in _FLOW_QUERY_COLUMN_SET or direction not in {"asc", "desc"}:
+            raise InvalidReadModelCursor("flow query sort is invalid")
+        if key not in seen_sorts:
+            sorts.append([key, direction])
+            seen_sorts.add(key)
+    search = re.sub(
+        r"[^a-z0-9\u4e00-\u9fff]+",
+        "",
+        str(value.get("search") or "").lower(),
+    )
+    if len(search) > 200:
+        raise InvalidReadModelCursor("flow query search is too long")
+    if not filters and not sorts and not search:
+        raise InvalidReadModelCursor("flow query is empty")
+    return {"filters": filters, "sorts": sorts, "search": search}
+
+
+def _flow_query_hash(query: Mapping[str, Any]) -> str:
+    canonical = json.dumps(
+        dict(query),
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+_FLOW_SQL_NUMBER_PATTERN = (
+    r"^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][+-]?[0-9]+)?$"
+)
+
+
+def _flow_query_sql(
+    query: Mapping[str, Any],
+) -> tuple[str, tuple[Any, ...], str]:
+    """Compile a validated flow query onto the complete PostgreSQL projection."""
+
+    conditions: list[str] = []
+    params: list[Any] = []
+    for key, spec in dict(query.get("filters") or {}).items():
+        cell = _flow_query_cell_sql(str(key))
+        selected_colors = spec.get("selected_colors")
+        if selected_colors is not None and "" not in selected_colors:
+            conditions.append("false")
+        selected_values = spec.get("selected_values")
+        if selected_values is not None:
+            conditions.append(f"({cell}) = any(%s)")
+            params.append(list(selected_values))
+        text_conditions: list[str] = []
+        for mode_key, query_key in (
+            ("text_mode", "text_query"),
+            ("text_mode2", "text_query2"),
+        ):
+            text_query = str(spec.get(query_key) or "")
+            if text_query:
+                text_conditions.append(
+                    _flow_text_condition_sql(
+                        cell,
+                        str(spec.get(mode_key) or "包含"),
+                    )
+                )
+                params.append(text_query.lower())
+        if text_conditions:
+            joiner = " or " if spec.get("text_join") == "或" else " and "
+            conditions.append("(" + joiner.join(text_conditions) + ")")
+        numeric = _flow_numeric_cell_sql(cell)
+        if spec.get("num_min") is not None:
+            conditions.append(f"({numeric}) >= %s")
+            params.append(float(spec["num_min"]))
+        if spec.get("num_max") is not None:
+            conditions.append(f"({numeric}) <= %s")
+            params.append(float(spec["num_max"]))
+
+    search = str(query.get("search") or "")
+    if search:
+        searchable = {
+            _flow_query_cell_sql(key)
+            for key in _FLOW_QUERY_COLUMNS
+            if _flow_query_cell_sql(key) != "''"
+        }
+        search_conditions = []
+        for cell in sorted(searchable):
+            search_conditions.append(
+                "position(%s in regexp_replace(lower("
+                f"{cell}), '[^a-z0-9\u4e00-\u9fff]+', '', 'g')) > 0"
+            )
+            params.append(search)
+        conditions.append("(" + " or ".join(search_conditions) + ")")
+
+    order_parts: list[str] = []
+    for key, direction in list(query.get("sorts") or []):
+        clean_direction = "desc" if direction == "desc" else "asc"
+        if key == "flow_amount":
+            order_parts.append(f"{_flow_amount_numeric_sql()} {clean_direction}")
+            continue
+        if key == "split_amount":
+            order_parts.append(
+                "round(coalesce(leaf.split_amount, 0)::numeric, 2) "
+                + clean_direction
+            )
+            continue
+        cell = _flow_query_cell_sql(str(key))
+        if cell == "''":
+            continue
+        numeric = _flow_numeric_cell_sql(cell)
+        order_parts.extend(
+            (
+                f"case when {numeric} is not null then 0 else 1 end {clean_direction}",
+                f"{numeric} {clean_direction}",
+                f"lower({cell}) collate \"C\" {clean_direction}",
+            )
+        )
+    order_parts.extend(
+        (
+            "scope.project_id asc",
+            "leaf.source_key asc",
+            "leaf.record_key asc",
+            "leaf.row_id asc",
+        )
+    )
+    where_sql = "" if not conditions else " and " + " and ".join(conditions)
+    return where_sql, tuple(params), " order by " + ", ".join(order_parts)
+
+
+def _flow_query_cell_sql(key: str) -> str:
+    if key == "attributed_contract":
+        raw = (
+            "coalesce(nullif(override.contract_ids_json, ''), "
+            "nullif(attribution.contract_ids_json, ''), '[]')"
+        )
+        return f"replace(({raw})::jsonb::text, chr(34), chr(39))"
+    if key == "recognized_cost_code":
+        return "coalesce(leaf.recognized_cost_code, '')"
+    if key == "flow_detail":
+        return "coalesce(source.desc_details, '')"
+    if key == "flow_amount":
+        return _flow_float_text_sql(_flow_amount_numeric_sql())
+    if key == "split_amount":
+        return _flow_float_text_sql(
+            "round(coalesce(leaf.split_amount, 0)::numeric, 2)::double precision"
+        )
+    if key == "include_in_dynamic":
+        return "coalesce(cell.value, '')"
+    if key == "project_name":
+        return "coalesce(leaf.project_name, '')"
+    if key == "recognized_project_name":
+        return "coalesce(leaf.recognized_project_name, '')"
+    if key == "split_basis":
+        return "coalesce(manual.split_basis, '')"
+    return "''"
+
+
+def _flow_float_text_sql(numeric: str) -> str:
+    return (
+        "(case when ("
+        + numeric
+        + ") = trunc(("
+        + numeric
+        + ")) then trunc(("
+        + numeric
+        + "))::numeric::text || '.0' else ("
+        + numeric
+        + ")::text end)"
+    )
+
+
+def _flow_amount_numeric_sql() -> str:
+    raw = "regexp_replace(trim(coalesce(source.amount::text, '')), '[,$]', '', 'g')"
+    return (
+        f"(case when ({raw}) ~ '{_FLOW_SQL_NUMBER_PATTERN}' "
+        f"then ({raw})::double precision "
+        f"when ({raw}) ~ '^\\([+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)"
+        "([eE][+-]?[0-9]+)?\\)$' "
+        f"then -(trim(both '()' from ({raw})))::double precision "
+        "else 0::double precision end)"
+    )
+
+
+def _flow_numeric_cell_sql(cell: str) -> str:
+    return (
+        f"case when ({cell}) ~ '{_FLOW_SQL_NUMBER_PATTERN}' "
+        f"then ({cell})::double precision else null end"
+    )
+
+
+def _flow_text_condition_sql(cell: str, mode: str) -> str:
+    if mode == "包含":
+        return f"position(%s in lower({cell})) > 0"
+    if mode == "不包含":
+        return f"position(%s in lower({cell})) = 0"
+    if mode == "等于":
+        return f"lower({cell}) = %s"
+    if mode == "不等于":
+        return f"lower({cell}) <> %s"
+    if mode == "开头是":
+        return f"lower({cell}) like %s || '%%'"
+    if mode == "结尾是":
+        return f"lower({cell}) like '%%' || %s"
+    return "%s is not null"
+
+
+def _apply_flow_query(
+    rows: list[dict[str, Any]],
+    query: Mapping[str, Any],
+) -> list[dict[str, Any]]:
+    filters = dict(query.get("filters") or {})
+    search = str(query.get("search") or "")
+    filtered: list[dict[str, Any]] = []
+    for row in rows:
+        cells = {key: _flow_query_cell(row, key) for key in _FLOW_QUERY_COLUMNS}
+        if search and not any(_normalize_flow_search(value).find(search) >= 0 for value in cells.values()):
+            continue
+        if any(not _flow_filter_matches(cells[key], spec) for key, spec in filters.items()):
+            continue
+        filtered.append(row)
+
+    def sort_key(row: Mapping[str, Any], key: str) -> tuple[int, float | str]:
+        value = _flow_query_cell(row, key)
+        try:
+            return 0, float(value.replace(",", "").replace("$", ""))
+        except (TypeError, ValueError):
+            return 1, value.lower()
+
+    for key, direction in reversed(list(query.get("sorts") or [])):
+        filtered.sort(
+            key=lambda row, key=key: sort_key(row, key),
+            reverse=direction == "desc",
+        )
+    return filtered
+
+
+def _flow_query_cell(row: Mapping[str, Any], key: str) -> str:
+    if key == "attributed_contract":
+        value = row.get("contract_ids")
+    elif key == "flow_detail":
+        value = row.get("desc_details")
+    elif key in {
+        "recognized_cost_code",
+        "flow_amount",
+        "split_amount",
+        "include_in_dynamic",
+        "project_name",
+        "recognized_project_name",
+        "split_basis",
+    }:
+        value = row.get(key)
+    else:
+        value = ""
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
+    return str(value)
+
+
+def _normalize_flow_search(value: Any) -> str:
+    return re.sub(
+        r"[^a-z0-9\u4e00-\u9fff]+",
+        "",
+        str(value or "").lower(),
+    )
+
+
+def _flow_filter_matches(value: str, spec: Mapping[str, Any]) -> bool:
+    selected_colors = spec.get("selected_colors")
+    if selected_colors is not None and "" not in selected_colors:
+        return False
+    selected_values = spec.get("selected_values")
+    if selected_values is not None and value not in selected_values:
+        return False
+    query1 = str(spec.get("text_query") or "")
+    query2 = str(spec.get("text_query2") or "")
+    if query1 or query2:
+        result1 = _flow_text_condition(str(spec.get("text_mode") or "包含"), query1, value)
+        result2 = _flow_text_condition(str(spec.get("text_mode2") or "包含"), query2, value)
+        if query1 and query2:
+            matched = result1 or result2 if spec.get("text_join") == "或" else result1 and result2
+        else:
+            matched = result1 if query1 else result2
+        if not matched:
+            return False
+    num_min = spec.get("num_min")
+    num_max = spec.get("num_max")
+    if num_min is not None or num_max is not None:
+        try:
+            numeric = float(value.replace(",", "").replace("$", "").strip())
+        except (TypeError, ValueError):
+            return False
+        if num_min is not None and numeric < float(num_min):
+            return False
+        if num_max is not None and numeric > float(num_max):
+            return False
+    return True
+
+
+def _flow_text_condition(mode: str, query: str, value: str) -> bool:
+    if not query:
+        return True
+    query = query.lower()
+    value = value.lower()
+    if mode == "包含":
+        return query in value
+    if mode == "不包含":
+        return query not in value
+    if mode == "等于":
+        return value == query
+    if mode == "不等于":
+        return value != query
+    if mode == "开头是":
+        return value.startswith(query)
+    if mode == "结尾是":
+        return value.endswith(query)
+    return True
 
 
 def _flow_canonical_hash(payload: Mapping[str, Any]) -> str:

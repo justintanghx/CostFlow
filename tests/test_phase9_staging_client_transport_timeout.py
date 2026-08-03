@@ -400,7 +400,7 @@ def test_authentication_has_total_deadline_across_connect_tls_and_drip_response(
             admin_url=f"https://localhost:{origin_port}/admin-api",
             session=mod._Session(
                 label="A",
-                token="token",
+                token="",
                 session_id="session",
                 account_id="account",
                 org_id="org",

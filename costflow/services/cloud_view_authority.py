@@ -100,6 +100,14 @@ class ValidatedViewSnapshot:
     presentation: dict[str, Any]
     preferences: dict[str, Any]
     preferences_revision: str
+    page_cursor: str = ""
+    next_cursor: str = ""
+    has_more: bool = False
+    total_count: int = 0
+    logical_hash: str = ""
+    base_total_count: int = 0
+    base_logical_hash: str = ""
+    query_hash: str = ""
 
 
 class CloudAuthorityState:
@@ -166,6 +174,16 @@ class CloudAuthorityState:
                 self._active_scope_signature = None
             return removed
 
+    def restore(self, scope: Any, snapshot: ValidatedViewSnapshot, *, generation: int) -> None:
+        """Restore an already verified page inside the unchanged authority generation."""
+        signature = _scope_signature(scope)
+        if _scope_signature(snapshot.scope) != signature:
+            raise SnapshotValidationError("cloud snapshot restore scope mismatch")
+        with self._lock:
+            if int(generation) != self._generation or signature != self._active_scope_signature:
+                raise SnapshotValidationError("stale generation cannot restore cloud view")
+            self._snapshots[signature] = snapshot
+
     def load(
         self,
         runtime: Any,
@@ -206,6 +224,86 @@ class CloudAuthorityState:
                 raise SnapshotValidationError("stale generation cannot publish cloud view")
             self._snapshots[_scope_signature(scope)] = snapshot
         return snapshot
+
+    def load_page(
+        self,
+        runtime: Any,
+        scope: Any,
+        *,
+        generation: int,
+        cursor: str,
+        expected_revision: str,
+        expected_logical_hash: str,
+    ) -> ValidatedViewSnapshot:
+        """Validate one continuation page without replacing the published revision."""
+        if not self.is_current(scope, generation):
+            raise SnapshotValidationError("stale generation cannot load cloud view page")
+        current = self.current(scope)
+        if current is None:
+            raise SnapshotValidationError("cloud view page has no published first page")
+        envelope = runtime.load_authoritative_page(
+            scope,
+            cursor=cursor,
+            expected_revision=expected_revision,
+            expected_logical_hash=expected_logical_hash,
+            expected_event_sequence=current.event_sequence,
+        )
+        page = validate_view_snapshot(envelope, expected_scope=scope)
+        if (
+            page.revision != current.revision
+            or page.projection_revision != current.projection_revision
+            or page.event_sequence != current.event_sequence
+            or page.preferences_revision != current.preferences_revision
+            or page.logical_hash != expected_logical_hash
+            or page.total_count != current.total_count
+            or page.base_total_count != current.base_total_count
+            or page.base_logical_hash != current.base_logical_hash
+            or page.query_hash != current.query_hash
+            or page.page_cursor != str(cursor or "")
+        ):
+            raise SnapshotValidationError("cloud view page changed logical revision")
+        if not self.is_current(scope, generation):
+            raise SnapshotValidationError("stale generation cannot publish cloud view page")
+        return page
+
+    def load_query(
+        self,
+        runtime: Any,
+        scope: Any,
+        *,
+        generation: int,
+        cursor: str,
+        expected_revision: str,
+        expected_base_logical_hash: str,
+        expected_event_sequence: int,
+    ) -> ValidatedViewSnapshot:
+        """Publish the first server-evaluated page for one base flow revision."""
+        if not self.is_current(scope, generation):
+            raise SnapshotValidationError("stale generation cannot load cloud flow query")
+        envelope = runtime.load_authoritative_page(
+            scope,
+            cursor=cursor,
+            expected_revision=expected_revision,
+            expected_logical_hash=expected_base_logical_hash,
+            expected_event_sequence=expected_event_sequence,
+        )
+        page = validate_view_snapshot(envelope, expected_scope=scope)
+        if (
+            page.revision != str(expected_revision or "")
+            or page.event_sequence != int(expected_event_sequence)
+            or page.base_logical_hash != str(expected_base_logical_hash or "")
+            or not page.query_hash
+            or page.page_cursor != str(cursor or "")
+        ):
+            raise SnapshotValidationError("cloud flow query changed base logical revision")
+        with self._lock:
+            if (
+                int(generation) != self._generation
+                or _scope_signature(scope) != self._active_scope_signature
+            ):
+                raise SnapshotValidationError("stale generation cannot publish cloud flow query")
+            self._snapshots[_scope_signature(scope)] = page
+        return page
 
 
 def validate_view_snapshot(
@@ -296,6 +394,44 @@ def validate_view_snapshot(
         preferences.get("revision") if "revision" in preferences else None,
         "cloud snapshot preference revision is missing",
     )
+    paging = payload.get("paging")
+    page_cursor = ""
+    next_cursor = ""
+    has_more = False
+    total_count = len(validated_rows)
+    logical_hash = content_hash
+    base_total_count = total_count
+    base_logical_hash = logical_hash
+    query_hash = ""
+    if paging is not None:
+        if expected_view_key != ViewMode.FLOW.value or not isinstance(paging, dict):
+            raise SnapshotValidationError("cloud snapshot paging contract is invalid")
+        try:
+            page_count = int(paging.get("page_count"))
+            total_count = int(paging.get("total_count"))
+            base_total_count = int(paging.get("base_total_count", total_count))
+        except (TypeError, ValueError) as exc:
+            raise SnapshotValidationError("cloud snapshot paging counts are invalid") from exc
+        page_cursor = str(paging.get("cursor") or "")
+        next_cursor = str(paging.get("next_cursor") or "")
+        has_more = bool(paging.get("has_more"))
+        logical_hash = str(paging.get("logical_hash") or "").strip()
+        base_logical_hash = str(
+            paging.get("base_logical_hash") or logical_hash
+        ).strip()
+        query_hash = str(paging.get("query_hash") or "").strip()
+        if (
+            page_count != len(validated_rows)
+            or total_count < page_count
+            or base_total_count < total_count
+            or not logical_hash
+            or not base_logical_hash
+            or has_more != bool(next_cursor)
+            or (query_hash and not page_cursor.startswith("fq"))
+            or (not query_hash and base_logical_hash != logical_hash)
+            or (not query_hash and base_total_count != total_count)
+        ):
+            raise SnapshotValidationError("cloud snapshot paging identity is invalid")
     return ValidatedViewSnapshot(
         scope=scope,
         revision=revision,
@@ -307,6 +443,14 @@ def validate_view_snapshot(
         presentation=dict(presentation),
         preferences=dict(preference_values),
         preferences_revision=preferences_revision,
+        page_cursor=page_cursor,
+        next_cursor=next_cursor,
+        has_more=has_more,
+        total_count=total_count,
+        logical_hash=logical_hash,
+        base_total_count=base_total_count,
+        base_logical_hash=base_logical_hash,
+        query_hash=query_hash,
     )
 
 

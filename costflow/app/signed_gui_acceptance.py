@@ -2098,7 +2098,7 @@ def _drive_real_signed_window(
             QTest.mouseClick(form.btn_login, Qt.MouseButton.LeftButton)
 
         QTimer.singleShot(0, automate_login_with_qt_enum)
-        admitted = run_cloud_startup_gate(window, login_parent=None)
+        admitted = run_cloud_startup_gate(window)
         if not admitted:
             raise SignedGuiAcceptanceError("real_login_gate_rejected")
         if (

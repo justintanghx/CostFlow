@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import base64
+import json
 import uuid
+from dataclasses import replace
 from typing import Any
 
 from costflow.field_catalog import maybe_field, standard_field_key_for_grid_key
@@ -135,6 +138,13 @@ class CloudAuthorityMixin:
         self._v2_cloud_row_metadata = {}
         self._v2_cloud_snapshot = None
         self._v2_cloud_financial_display = None
+        self._v2_reset_flow_paging()
+        grid = getattr(self, "_v2_dyn_grid", None)
+        if grid is not None and not self.__dict__.get("_v2_flow_scroll_connected"):
+            grid.verticalScrollBar().valueChanged.connect(
+                self._v2_maybe_request_flow_page
+            )
+            self._v2_flow_scroll_connected = True
         boundary_setter = getattr(runtime, "set_session_boundary_callback", None)
         if callable(boundary_setter):
             boundary_setter(self._v2_queue_cloud_session_boundary)
@@ -568,6 +578,212 @@ class CloudAuthorityMixin:
             **kwargs,
         )
 
+    def _v2_reset_flow_paging(self) -> None:
+        self._v2_cloud_flow_scope = None
+        self._v2_cloud_flow_generation = 0
+        self._v2_cloud_flow_next_cursor = ""
+        self._v2_cloud_flow_logical_hash = ""
+        self._v2_cloud_flow_total_count = 0
+        self._v2_cloud_flow_pending_cursor = ""
+        self._v2_cloud_flow_load_all = False
+        self._v2_cloud_flow_pending_action = None
+        self._v2_cloud_flow_resume_load_all = False
+        self._v2_cloud_flow_resume_action = None
+        self._v2_cloud_flow_base_snapshot = None
+        self._v2_cloud_flow_base_rows = []
+        self._v2_cloud_flow_base_next_cursor = ""
+        self._v2_cloud_flow_base_total_count = 0
+        self._v2_cloud_flow_base_logical_hash = ""
+        self._v2_cloud_flow_query_hash = ""
+        self._v2_cloud_flow_pending_query_cursor = ""
+        self._v2_cloud_flow_search_dialog = None
+        self._v2_cloud_flow_search_query = ""
+
+    def _v2_maybe_request_flow_page(self, value: int) -> None:
+        if getattr(self, "_v2_view_mode", None) != ViewMode.FLOW:
+            return
+        grid = getattr(self, "_v2_dyn_grid", None)
+        if grid is None:
+            return
+        bar = grid.verticalScrollBar()
+        if bar.maximum() - int(value) <= max(1, bar.pageStep()):
+            self._v2_request_next_flow_page()
+
+    def _v2_request_next_flow_page(self, *, load_all: bool = False) -> bool:
+        if getattr(self, "_v2_view_mode", None) != ViewMode.FLOW:
+            return False
+        cursor = str(self.__dict__.get("_v2_cloud_flow_next_cursor") or "")
+        if not cursor:
+            return False
+        worker = self.__dict__.get("_v2_cloud_snapshot_worker")
+        if worker is not None and worker.isRunning():
+            if load_all:
+                self._v2_cloud_flow_load_all = True
+            return False
+        state = self.__dict__.get("_v2_cloud_authority_state")
+        runtime = self._v2_cloud_runtime_instance()
+        scope = self.__dict__.get("_v2_cloud_flow_scope")
+        generation = int(self.__dict__.get("_v2_cloud_flow_generation") or 0)
+        snapshot = self.__dict__.get("_v2_cloud_snapshot")
+        if (
+            state is None
+            or runtime is None
+            or scope is None
+            or snapshot is None
+            or not state.is_current(scope, generation)
+        ):
+            return False
+        self._v2_cloud_flow_load_all = bool(
+            load_all or self.__dict__.get("_v2_cloud_flow_load_all")
+        )
+        self._v2_cloud_flow_pending_cursor = cursor
+        worker = CloudSnapshotWorker(
+            state=state,
+            runtime=runtime,
+            scope=scope,
+            generation=generation,
+            cursor=cursor,
+            expected_revision=str(getattr(snapshot, "revision", "") or ""),
+            expected_logical_hash=str(
+                self.__dict__.get("_v2_cloud_flow_logical_hash") or ""
+            ),
+            parent=self,
+        )
+        worker.loaded.connect(self._v2_on_authoritative_view_loaded)
+        worker.failed.connect(self._v2_on_authoritative_view_failed)
+        self._v2_retain_cloud_worker(worker)
+        self._v2_cloud_snapshot_worker = worker
+        worker.start()
+        return True
+
+    def _v2_require_complete_flow(self, action) -> bool:
+        del action
+        return False
+
+    def _v2_show_grid_header_menu(self, *args, **kwargs) -> None:
+        super()._v2_show_grid_header_menu(*args, **kwargs)
+
+    def show_search_dialog(self) -> None:
+        super().show_search_dialog()
+
+    def _v2_flow_base_is_complete(self) -> bool:
+        rows = list(self.__dict__.get("_v2_cloud_flow_base_rows") or ())
+        total = int(self.__dict__.get("_v2_cloud_flow_base_total_count") or 0)
+        return (
+            getattr(self, "_v2_view_mode", None) == ViewMode.FLOW
+            and self.__dict__.get("_v2_cloud_flow_base_snapshot") is not None
+            and not self.__dict__.get("_v2_cloud_flow_base_next_cursor")
+            and len(rows) == total
+        )
+
+    def _v2_request_flow_query(self, *, search: str = "", search_dialog=None) -> bool:
+        if getattr(self, "_v2_view_mode", None) != ViewMode.FLOW:
+            return False
+        if self._v2_flow_base_is_complete():
+            return False
+        from costflow.services.grid_filter_sort import (
+            serialize_header_filters,
+            serialize_header_sorts,
+        )
+
+        query = {
+            "filters": serialize_header_filters(
+                getattr(self, "_v2_grid_header_filters", {}) or {}
+            ),
+            "sorts": serialize_header_sorts(
+                getattr(self, "_v2_grid_header_sorts", {}) or {}
+            ),
+            "search": str(search or ""),
+        }
+        if not query["filters"] and not query["sorts"] and not query["search"]:
+            return self._v2_restore_flow_base_page()
+        base = self.__dict__.get("_v2_cloud_flow_base_snapshot")
+        state = self.__dict__.get("_v2_cloud_authority_state")
+        runtime = self._v2_cloud_runtime_instance()
+        scope = self.__dict__.get("_v2_cloud_flow_scope")
+        generation = int(self.__dict__.get("_v2_cloud_flow_generation") or 0)
+        if base is None or state is None or runtime is None or scope is None:
+            return False
+        token = _flow_query_request_cursor(query)
+        prior = self.__dict__.get("_v2_cloud_snapshot_worker")
+        if prior is not None and prior.isRunning():
+            prior.cancel()
+        self._v2_cloud_flow_pending_query_cursor = token
+        self._v2_cloud_flow_pending_cursor = ""
+        self._v2_cloud_flow_search_dialog = search_dialog
+        self._v2_cloud_flow_search_query = str(search or "")
+        worker = CloudSnapshotWorker(
+            state=state,
+            runtime=runtime,
+            scope=scope,
+            generation=generation,
+            cursor=token,
+            expected_revision=str(getattr(base, "revision", "") or ""),
+            expected_logical_hash=str(
+                self.__dict__.get("_v2_cloud_flow_base_logical_hash") or ""
+            ),
+            query_first_page=True,
+            expected_event_sequence=int(getattr(base, "event_sequence", 0) or 0),
+            parent=self,
+        )
+        worker.loaded.connect(self._v2_on_authoritative_view_loaded)
+        worker.failed.connect(self._v2_on_authoritative_view_failed)
+        self._v2_retain_cloud_worker(worker)
+        self._v2_cloud_snapshot_worker = worker
+        worker.start()
+        hint = getattr(self, "lbl_table_hint", None)
+        if hint is not None:
+            hint.setText("Querying the complete authoritative flow revision…")
+            hint.setStyleSheet("color: #b06000; font-weight: bold;")
+        return True
+
+    def _v2_prepare_search_rows(self, query: str, dialog) -> bool:
+        if not self._v2_cloud_authority_active() or self._v2_flow_base_is_complete():
+            return False
+        return self._v2_request_flow_query(search=str(query or ""), search_dialog=dialog)
+
+    def _v2_restore_flow_base_page(self) -> bool:
+        base = self.__dict__.get("_v2_cloud_flow_base_snapshot")
+        scope = self.__dict__.get("_v2_cloud_flow_scope")
+        state = self.__dict__.get("_v2_cloud_authority_state")
+        generation = int(self.__dict__.get("_v2_cloud_flow_generation") or 0)
+        if base is None or scope is None or state is None:
+            return False
+        state.restore(scope, base, generation=generation)
+        rows, flat_layout = self._v2_cloud_grid_rows(base, ViewMode.FLOW)
+        display, footer = self._v2_cloud_financial_binding(base, ViewMode.FLOW, rows)
+        self._v2_dyn_grid.apply_authoritative_rows(
+            rows=rows,
+            mode=ViewMode.FLOW,
+            hidden_keys=getattr(self, "_v2_hidden_keys", set()),
+            flat_layout=flat_layout,
+            footer=footer,
+        )
+        self._v2_cloud_snapshot = base
+        self._v2_base_grid_rows = list(rows)
+        self._v2_cloud_financial_display = display
+        self._v2_cloud_flow_query_hash = ""
+        self._v2_cloud_flow_next_cursor = str(
+            self.__dict__.get("_v2_cloud_flow_base_next_cursor") or ""
+        )
+        self._v2_cloud_flow_logical_hash = str(
+            self.__dict__.get("_v2_cloud_flow_base_logical_hash") or ""
+        )
+        self._v2_cloud_flow_total_count = int(
+            self.__dict__.get("_v2_cloud_flow_base_total_count") or len(rows)
+        )
+        self._v2_publish_cloud_financial_surfaces(display)
+        self._v2_update_header_markers()
+        self._v2_update_filter_status_label()
+        hint = getattr(self, "lbl_table_hint", None)
+        if hint is not None:
+            hint.setText(
+                f"Cloud authoritative flow: {len(rows):,}/"
+                f"{self._v2_cloud_flow_total_count:,} rows / revision {base.revision}"
+            )
+            hint.setStyleSheet("color: #107c41; font-weight: bold;")
+        return True
+
     def _v2_request_authoritative_view(self, mode: ViewMode | None = None) -> bool:
         runtime = self._v2_cloud_runtime_instance()
         grid = getattr(self, "_v2_dyn_grid", None)
@@ -617,10 +833,20 @@ class CloudAuthorityMixin:
         # revision is no longer current evidence, so hide every business
         # surface until the replacement manifest/content hash is verified.
         self._v2_cloud_loading_scope = scope
+        resume_load_all = bool(
+            mode == ViewMode.FLOW
+            and self.__dict__.get("_v2_cloud_flow_resume_load_all")
+        )
+        resume_action = self.__dict__.get("_v2_cloud_flow_resume_action")
         self._v2_publish_cloud_empty_state(
             mode,
             "Loading authoritative cloud snapshot (read-only).",
         )
+        if mode == ViewMode.FLOW:
+            self._v2_cloud_flow_scope = scope
+            self._v2_cloud_flow_generation = generation
+            self._v2_cloud_flow_resume_load_all = resume_load_all
+            self._v2_cloud_flow_resume_action = resume_action
         hint = getattr(self, "lbl_table_hint", None)
         if hint is not None:
             hint.setText("Loading authoritative cloud snapshot (read-only).")
@@ -643,9 +869,37 @@ class CloudAuthorityMixin:
         state = self.__dict__.get("_v2_cloud_authority_state")
         if state is None or not state.is_current(scope, generation):
             return
+        self._v2_cloud_snapshot_worker = None
         mode = ViewMode(str(getattr(scope, "view_key", "")))
         if mode != getattr(self, "_v2_view_mode", None):
             return
+        pending_cursor = str(
+            self.__dict__.get("_v2_cloud_flow_pending_cursor") or ""
+        )
+        pending_query_cursor = str(
+            self.__dict__.get("_v2_cloud_flow_pending_query_cursor") or ""
+        )
+        if (
+            mode == ViewMode.FLOW
+            and pending_query_cursor
+            and str(getattr(snapshot, "page_cursor", "") or "")
+            == pending_query_cursor
+        ):
+            self._v2_on_authoritative_flow_query_loaded(snapshot)
+            return
+        if mode == ViewMode.FLOW and str(getattr(snapshot, "page_cursor", "") or ""):
+            if str(getattr(snapshot, "page_cursor", "") or "") != pending_cursor:
+                state.invalidate(scope)
+                self._v2_publish_cloud_candidate_error(
+                    mode,
+                    "Cloud flow page cursor mismatch; stale rows were discarded.",
+                )
+                return
+            self._v2_on_authoritative_flow_page_loaded(snapshot)
+            return
+        update_master_buttons = getattr(self, "_v2_update_master_edit_buttons", None)
+        if callable(update_master_buttons):
+            update_master_buttons()
         self._v2_cloud_loading_scope = None
         self._v2_hidden_keys = self._v2_cloud_hidden_keys(snapshot, mode)
         if mode in {
@@ -744,16 +998,63 @@ class CloudAuthorityMixin:
         self._v2_cloud_publication_error = ""
         self._v2_base_grid_rows = list(rows)
         self._v2_cloud_financial_display = display
+        if mode == ViewMode.FLOW:
+            self._v2_cloud_flow_next_cursor = str(
+                getattr(snapshot, "next_cursor", "") or ""
+            )
+            self._v2_cloud_flow_logical_hash = str(
+                getattr(snapshot, "logical_hash", "") or snapshot.content_hash
+            )
+            self._v2_cloud_flow_total_count = int(
+                getattr(snapshot, "total_count", len(rows)) or len(rows)
+            )
+            if self._v2_cloud_flow_total_count < len(rows):
+                state.invalidate(scope)
+                self._v2_publish_cloud_candidate_error(
+                    mode,
+                    "Cloud flow count is smaller than the verified first page.",
+                )
+                return
+            self._v2_cloud_flow_base_snapshot = snapshot
+            self._v2_cloud_flow_base_rows = list(rows)
+            self._v2_cloud_flow_base_next_cursor = self._v2_cloud_flow_next_cursor
+            self._v2_cloud_flow_base_total_count = int(
+                getattr(snapshot, "base_total_count", self._v2_cloud_flow_total_count)
+                or self._v2_cloud_flow_total_count
+            )
+            self._v2_cloud_flow_base_logical_hash = str(
+                getattr(snapshot, "base_logical_hash", self._v2_cloud_flow_logical_hash)
+                or self._v2_cloud_flow_logical_hash
+            )
+            self._v2_cloud_flow_query_hash = ""
         self._v2_publish_cloud_financial_surfaces(display)
         hint = getattr(self, "lbl_table_hint", None)
         if hint is not None:
             hint.setText(
-                f"Cloud authoritative {mode.value}: {len(rows):,} rows / "
+                f"Cloud authoritative {mode.value}: {len(rows):,}"
+                f"/{int(getattr(snapshot, 'total_count', len(rows)) or len(rows)):,} rows / "
                 f"revision {snapshot.revision}"
             )
             hint.setStyleSheet("color: #107c41; font-weight: bold;")
         self._v2_ensure_cloud_change_listener(scope, snapshot)
         self._v2_restore_cloud_mutation_failure_hint()
+        if mode == ViewMode.FLOW and self._v2_cloud_flow_next_cursor and (
+            bool(getattr(self, "_v2_grid_header_filters", {}) or {})
+            or bool(getattr(self, "_v2_grid_header_sorts", {}) or {})
+        ):
+            self._v2_apply_header_filters()
+        elif mode == ViewMode.FLOW and self.__dict__.pop(
+            "_v2_cloud_flow_resume_load_all",
+            False,
+        ):
+            action = self.__dict__.pop("_v2_cloud_flow_resume_action", None)
+            self._v2_cloud_flow_pending_action = action
+            if self._v2_cloud_flow_next_cursor:
+                self._v2_request_next_flow_page(load_all=True)
+            elif callable(action):
+                from PyQt6.QtCore import QTimer
+
+                QTimer.singleShot(0, action)
         if mode == ViewMode.COST_SUMMARY:
             complete_branch = getattr(
                 self,
@@ -762,6 +1063,188 @@ class CloudAuthorityMixin:
             )
             if callable(complete_branch):
                 complete_branch()
+
+    def _v2_on_authoritative_flow_query_loaded(self, snapshot) -> None:
+        """Replace only the displayed page with a server-evaluated flow query."""
+        base = self.__dict__.get("_v2_cloud_flow_base_snapshot")
+        if base is None or (
+            snapshot.revision != base.revision
+            or snapshot.projection_revision != base.projection_revision
+            or snapshot.event_sequence != base.event_sequence
+            or snapshot.preferences_revision != base.preferences_revision
+            or snapshot.base_logical_hash
+            != self.__dict__.get("_v2_cloud_flow_base_logical_hash")
+            or snapshot.base_total_count
+            != int(self.__dict__.get("_v2_cloud_flow_base_total_count") or 0)
+            or not snapshot.query_hash
+        ):
+            self._v2_publish_cloud_candidate_error(
+                ViewMode.FLOW,
+                "Cloud flow query changed its verified base revision.",
+            )
+            return
+        rows, flat_layout = self._v2_cloud_grid_rows(snapshot, ViewMode.FLOW)
+        try:
+            display, footer = self._v2_cloud_financial_binding(
+                snapshot,
+                ViewMode.FLOW,
+                rows,
+            )
+            self._v2_dyn_grid.apply_authoritative_rows(
+                rows=rows,
+                mode=ViewMode.FLOW,
+                hidden_keys=getattr(self, "_v2_hidden_keys", set()),
+                flat_layout=flat_layout,
+                footer=footer,
+            )
+        except (CloudFinancialDisplayError, ValueError) as exc:
+            self._v2_publish_cloud_candidate_error(
+                ViewMode.FLOW,
+                f"Cloud flow query cannot be published: {exc}",
+            )
+            return
+        self._v2_cloud_snapshot = snapshot
+        self._v2_base_grid_rows = list(rows)
+        self._v2_cloud_financial_display = display
+        self._v2_cloud_flow_query_hash = snapshot.query_hash
+        self._v2_cloud_flow_logical_hash = snapshot.logical_hash
+        self._v2_cloud_flow_total_count = snapshot.total_count
+        self._v2_cloud_flow_next_cursor = snapshot.next_cursor
+        self._v2_cloud_flow_pending_query_cursor = ""
+        self._v2_publish_cloud_financial_surfaces(display)
+        self._v2_update_header_markers()
+        self._v2_update_filter_status_label()
+        hint = getattr(self, "lbl_table_hint", None)
+        if hint is not None:
+            hint.setText(
+                f"Cloud authoritative flow query: {len(rows):,}/"
+                f"{snapshot.total_count:,} rows / revision {snapshot.revision}"
+            )
+            hint.setStyleSheet("color: #107c41; font-weight: bold;")
+        dialog = self.__dict__.get("_v2_cloud_flow_search_dialog")
+        search = str(self.__dict__.get("_v2_cloud_flow_search_query") or "")
+        self._v2_cloud_flow_search_dialog = None
+        self._v2_cloud_flow_search_query = ""
+        if dialog is not None and search:
+            from PyQt6.QtCore import QTimer
+
+            dialog.btn_replace_all.setEnabled(not snapshot.has_more)
+            dialog.btn_replace_all.setToolTip(
+                ""
+                if not snapshot.has_more
+                else "Load every authoritative search-result page before replacing all."
+            )
+            dialog._authoritative_search_ready_query = search
+            QTimer.singleShot(0, dialog.search_all)
+
+    def _v2_on_authoritative_flow_page_loaded(self, page) -> None:
+        """Append one verified same-revision flow page without recomputing prior rows."""
+        mode = ViewMode.FLOW
+        current = self.__dict__.get("_v2_cloud_snapshot")
+        if current is None:
+            self._v2_publish_cloud_candidate_error(
+                mode,
+                "Cloud flow continuation arrived without a verified first page.",
+            )
+            return
+        expected_total = int(self.__dict__.get("_v2_cloud_flow_total_count") or 0)
+        expected_hash = str(self.__dict__.get("_v2_cloud_flow_logical_hash") or "")
+        if (
+            page.revision != current.revision
+            or page.projection_revision != current.projection_revision
+            or page.event_sequence != current.event_sequence
+            or page.total_count != expected_total
+            or page.logical_hash != expected_hash
+        ):
+            self._v2_publish_cloud_candidate_error(
+                mode,
+                "Cloud flow continuation changed revision, count, or logical hash.",
+            )
+            return
+        current_keys = {str(row.get("row_key") or "") for row in current.rows}
+        page_keys = [str(row.get("row_key") or "") for row in page.rows]
+        if len(set(page_keys)) != len(page_keys) or current_keys.intersection(page_keys):
+            self._v2_publish_cloud_candidate_error(
+                mode,
+                "Cloud flow continuation contains duplicate row identities.",
+            )
+            return
+        combined_rows = (*current.rows, *page.rows)
+        if len(combined_rows) > expected_total or (
+            not page.has_more and len(combined_rows) != expected_total
+        ):
+            self._v2_publish_cloud_candidate_error(
+                mode,
+                "Cloud flow continuation row count does not match its logical snapshot.",
+            )
+            return
+        page_grid_rows, flat_layout, metadata = self._v2_cloud_grid_rows_with_metadata(
+            page,
+            mode,
+        )
+        if not flat_layout:
+            self._v2_publish_cloud_candidate_error(
+                mode,
+                "Cloud flow continuation is not a flat appendable page.",
+            )
+            return
+        assembled = replace(
+            current,
+            rows=tuple(combined_rows),
+            next_cursor=page.next_cursor,
+            has_more=page.has_more,
+            total_count=page.total_count,
+            logical_hash=page.logical_hash,
+        )
+        base_rows = list(self.__dict__.get("_v2_base_grid_rows") or ())
+        base_rows.extend(page_grid_rows)
+        try:
+            display, footer = self._v2_cloud_financial_binding(
+                assembled,
+                mode,
+                base_rows,
+            )
+            self._v2_dyn_grid.append_authoritative_rows(
+                rows=page_grid_rows,
+                footer=footer,
+            )
+        except (CloudFinancialDisplayError, ValueError) as exc:
+            self._v2_publish_cloud_candidate_error(
+                mode,
+                f"Cloud flow continuation cannot be published: {exc}",
+            )
+            return
+        self._v2_cloud_snapshot = assembled
+        self._v2_base_grid_rows = base_rows
+        self._v2_cloud_row_metadata.update(metadata)
+        self._v2_cloud_financial_display = display
+        self._v2_publish_cloud_financial_surfaces(display)
+        self._v2_cloud_flow_pending_cursor = ""
+        self._v2_cloud_flow_next_cursor = page.next_cursor
+        if not str(getattr(assembled, "query_hash", "") or ""):
+            self._v2_cloud_flow_base_snapshot = assembled
+            self._v2_cloud_flow_base_rows = list(base_rows)
+            self._v2_cloud_flow_base_next_cursor = page.next_cursor
+            self._v2_cloud_flow_base_total_count = expected_total
+            self._v2_cloud_flow_base_logical_hash = expected_hash
+        hint = getattr(self, "lbl_table_hint", None)
+        if hint is not None:
+            hint.setText(
+                f"Cloud authoritative flow: {len(base_rows):,}/{expected_total:,} rows / "
+                f"revision {assembled.revision}"
+            )
+            hint.setStyleSheet("color: #107c41; font-weight: bold;")
+        from PyQt6.QtCore import QTimer
+
+        if page.has_more and self.__dict__.get("_v2_cloud_flow_load_all"):
+            QTimer.singleShot(0, lambda: self._v2_request_next_flow_page(load_all=True))
+            return
+        if not page.has_more:
+            self._v2_cloud_flow_load_all = False
+            action = self.__dict__.get("_v2_cloud_flow_pending_action")
+            self._v2_cloud_flow_pending_action = None
+            if callable(action):
+                QTimer.singleShot(0, action)
 
     def _v2_cloud_financial_binding(self, snapshot, mode: ViewMode, rows):
         """Bind one verified snapshot to footer/status/cards/export surfaces."""
@@ -821,19 +1304,27 @@ class CloudAuthorityMixin:
 
     def _v2_apply_header_filters(self) -> None:
         """Filter verified cloud rows without re-entering legacy presenters/DAO."""
+        mode = getattr(self, "_v2_view_mode", None)
+        if mode == ViewMode.FLOW and not self._v2_flow_base_is_complete():
+            self._v2_request_flow_query()
+            return
+        if mode == ViewMode.FLOW and self.__dict__.get("_v2_cloud_flow_query_hash"):
+            self._v2_restore_flow_base_page()
         snapshot = self.__dict__.get("_v2_cloud_snapshot")
         if not self._v2_cloud_authority_active():
             super()._v2_apply_header_filters()
             return
         if snapshot is None:
             return
-        mode = getattr(self, "_v2_view_mode", None)
         grid = getattr(self, "_v2_dyn_grid", None)
         if not isinstance(mode, ViewMode) or grid is None:
             return
-        rows = self._v2_apply_header_filters_to_rows(
-            list(self.__dict__.get("_v2_base_grid_rows") or ())
+        source_rows = (
+            list(self.__dict__.get("_v2_cloud_flow_base_rows") or ())
+            if mode == ViewMode.FLOW
+            else list(self.__dict__.get("_v2_base_grid_rows") or ())
         )
+        rows = self._v2_apply_header_filters_to_rows(source_rows)
         try:
             display, footer = self._v2_cloud_financial_binding(snapshot, mode, rows)
         except CloudFinancialDisplayError as exc:
@@ -976,11 +1467,20 @@ class CloudAuthorityMixin:
                 "Cloud connection interrupted; scoped business data is hidden."
             )
         mode = ViewMode(str(getattr(scope, "view_key", "")))
+        resume_load_all = bool(
+            mode == ViewMode.FLOW
+            and self.__dict__.get("_v2_cloud_flow_load_all")
+            and self.__dict__.get("_v2_cloud_flow_next_cursor")
+        )
+        resume_action = self.__dict__.get("_v2_cloud_flow_pending_action")
         self._v2_publish_cloud_empty_state(
             mode,
             "Cloud connection interrupted; stale business data is hidden "
             "until online authority is revalidated.",
         )
+        if resume_load_all:
+            self._v2_cloud_flow_resume_load_all = True
+            self._v2_cloud_flow_resume_action = resume_action
 
     def _v2_on_cloud_change_listener_failed(self, generation, scope, error) -> None:
         if int(generation) != int(self.__dict__.get("_v2_cloud_change_generation") or 0):
@@ -1469,6 +1969,8 @@ class CloudAuthorityMixin:
 
     def _v2_clear_cloud_publication_state(self, mode: ViewMode) -> None:
         """Remove every UI-side reference to the rejected or stale revision."""
+        if mode == ViewMode.FLOW:
+            self._v2_reset_flow_paging()
         self._v2_cloud_snapshot = None
         self._v2_cloud_row_metadata = {}
         self._v2_cloud_financial_display = None
@@ -2219,6 +2721,16 @@ def _display_value(value: Any) -> str:
     if isinstance(value, bool):
         return "Yes" if value else "No"
     return str(value)
+
+
+def _flow_query_request_cursor(query: dict[str, Any]) -> str:
+    raw = json.dumps(
+        query,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return "fq1." + base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
 
 
 def _cloud_scope_identity(scope: Any) -> tuple[str, str, str, str, tuple[str, ...]]:

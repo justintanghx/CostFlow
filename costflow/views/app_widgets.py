@@ -488,6 +488,18 @@ class SearchDialog(QDialog):
         self.match_index = -1
         if not query:
             return
+        ready_query = str(
+            getattr(self, "_authoritative_search_ready_query", "") or ""
+        )
+        if ready_query == query:
+            self._authoritative_search_ready_query = ""
+        elif self._target_grid is None:
+            self.btn_replace_all.setEnabled(True)
+            self.btn_replace_all.setToolTip("")
+            prepare = getattr(self.parent_window, "_v2_prepare_search_rows", None)
+            if callable(prepare) and prepare(query, self):
+                self.lst_results.addItem("正在权威云端完整集合中检索…")
+                return
         grid = self._resolve_target_grid()
         if grid is not None:
             model = grid.grid_model()

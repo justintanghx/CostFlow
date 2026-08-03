@@ -19,6 +19,11 @@ class CloudSnapshotWorker(QThread):
         runtime,
         scope,
         generation: int,
+        cursor: str = "",
+        expected_revision: str = "",
+        expected_logical_hash: str = "",
+        query_first_page: bool = False,
+        expected_event_sequence: int = 0,
         parent=None,
     ) -> None:
         super().__init__(parent)
@@ -26,6 +31,11 @@ class CloudSnapshotWorker(QThread):
         self._runtime = runtime
         self._scope = scope
         self._generation = int(generation)
+        self._cursor = str(cursor or "")
+        self._expected_revision = str(expected_revision or "")
+        self._expected_logical_hash = str(expected_logical_hash or "")
+        self._query_first_page = bool(query_first_page)
+        self._expected_event_sequence = int(expected_event_sequence)
         self._cancelled = threading.Event()
 
     def cancel(self) -> None:
@@ -35,11 +45,31 @@ class CloudSnapshotWorker(QThread):
         if self._cancelled.is_set():
             return
         try:
-            snapshot = self._state.load(
-                self._runtime,
-                self._scope,
-                generation=self._generation,
-            )
+            if self._query_first_page:
+                snapshot = self._state.load_query(
+                    self._runtime,
+                    self._scope,
+                    generation=self._generation,
+                    cursor=self._cursor,
+                    expected_revision=self._expected_revision,
+                    expected_base_logical_hash=self._expected_logical_hash,
+                    expected_event_sequence=self._expected_event_sequence,
+                )
+            elif self._cursor:
+                snapshot = self._state.load_page(
+                    self._runtime,
+                    self._scope,
+                    generation=self._generation,
+                    cursor=self._cursor,
+                    expected_revision=self._expected_revision,
+                    expected_logical_hash=self._expected_logical_hash,
+                )
+            else:
+                snapshot = self._state.load(
+                    self._runtime,
+                    self._scope,
+                    generation=self._generation,
+                )
         except Exception as exc:  # noqa: BLE001 - surface every authority failure
             if not self._cancelled.is_set():
                 self.failed.emit(self._generation, self._scope, exc)

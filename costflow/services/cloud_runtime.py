@@ -54,6 +54,7 @@ CLOUD_JOB_STATUSES = frozenset(
 )
 _SSE_HEARTBEAT_SAFE_READ_TIMEOUT_SECONDS = 20.0
 _SNAPSHOT_CACHE_ZLIB_PREFIX = b"costflow.snapshot.zlib.v1\0"
+_FLOW_PAGE_LIMIT = 200
 
 
 class CloudRuntimeError(RuntimeError):
@@ -435,6 +436,9 @@ class HttpCloudRuntime:
         self._authority_epoch = 0
         self._scope_validation_versions: dict[str, int] = {}
         self._memory_snapshots: dict[str, SnapshotEnvelope] = {}
+        self._memory_snapshot_pages: dict[
+            tuple[str, str, str, str, int], SnapshotEnvelope
+        ] = {}
 
     def _mark_scope_invalidated(self, scope: CloudScope) -> int:
         """Invalidate every dependent view before the next publication."""
@@ -573,6 +577,83 @@ class HttpCloudRuntime:
         self._known_hashes[_scope_key(scope)] = manifest.content_hash
         self._mark_scope_validated(scope, invalidation_version)
         return activated
+
+    def load_authoritative_page(
+        self,
+        scope: CloudScope,
+        *,
+        cursor: str,
+        expected_revision: str,
+        expected_logical_hash: str,
+        expected_event_sequence: int,
+    ) -> SnapshotEnvelope:
+        """Load one verified continuation page from the same logical revision."""
+        ready = self.ensure_session_ready()
+        _validate_requested_scope(
+            scope,
+            ready_user_id=ready.user_id,
+            authorized_project_ids=self._authorized_project_ids,
+        )
+        clean_cursor = str(cursor or "").strip()
+        clean_revision = str(expected_revision or "").strip()
+        clean_logical_hash = str(expected_logical_hash or "").strip()
+        clean_event_sequence = int(expected_event_sequence)
+        if (
+            not clean_cursor
+            or not clean_revision
+            or not clean_logical_hash
+            or clean_event_sequence < 0
+        ):
+            raise SnapshotVerificationError("flow continuation identity is incomplete")
+        invalidation_version, _validation_version = self._scope_versions(scope)
+        cache_key = (
+            _scope_key(scope),
+            clean_cursor,
+            clean_revision,
+            clean_logical_hash,
+            clean_event_sequence,
+        )
+        cached = self._memory_snapshot_pages.get(cache_key)
+        if cached is not None:
+            self._require_authority_epoch(invalidation_version)
+            return cached
+        fetch_page = getattr(self._adapter, "fetch_authoritative_page", None)
+        if not callable(fetch_page):
+            raise CloudRuntimeError("cloud runtime does not support snapshot continuation pages")
+        downloaded = fetch_page(scope, cursor=clean_cursor)
+        manifest = downloaded.manifest
+        _validate_manifest(manifest)
+        if manifest.scope != scope:
+            raise SnapshotVerificationError("snapshot page scope mismatch")
+        if manifest.revision != clean_revision:
+            raise SnapshotVerificationError("snapshot page revision changed during pagination")
+        if manifest.event_sequence != clean_event_sequence:
+            raise SnapshotVerificationError(
+                "snapshot page event sequence changed during pagination"
+            )
+        _verify_snapshot(downloaded, expected=manifest)
+        _validate_authoritative_snapshot_payload(
+            downloaded,
+            expected_scope=scope,
+            authorized_project_ids=self._authorized_project_ids,
+        )
+        paging = downloaded.payload.get("paging")
+        page_logical_hash = (
+            str(paging.get("base_logical_hash") or "")
+            if clean_cursor.startswith("fq1.") and isinstance(paging, dict)
+            else str(paging.get("logical_hash") or "")
+            if isinstance(paging, dict)
+            else ""
+        )
+        if (
+            not isinstance(paging, dict)
+            or str(paging.get("cursor") or "") != clean_cursor
+            or page_logical_hash != clean_logical_hash
+        ):
+            raise SnapshotVerificationError("snapshot page logical identity mismatch")
+        self._require_authority_epoch(invalidation_version)
+        self._memory_snapshot_pages[cache_key] = downloaded
+        return downloaded
 
     def submit_mutation(self, command: MutationCommand) -> MutationResult:
         self.ensure_session_ready()
@@ -843,7 +924,7 @@ class HttpxCloudRuntimeAdapter:
         payload = self._request(
             "GET",
             "/runtime/snapshots",
-            params=_scope_params(manifest.scope),
+            params=_snapshot_scope_params(manifest.scope),
         )
         _validate_snapshot_response_scope(payload, manifest.scope)
         server_manifest = _manifest_from_payload(
@@ -859,7 +940,7 @@ class HttpxCloudRuntimeAdapter:
         payload = self._request(
             "GET",
             "/runtime/snapshots",
-            params=_scope_params(scope),
+            params=_snapshot_scope_params(scope),
         )
         _validate_snapshot_response_scope(payload, scope)
         server_manifest = _manifest_from_payload(
@@ -868,6 +949,22 @@ class HttpxCloudRuntimeAdapter:
         )
         if "payload" not in payload:
             raise SnapshotVerificationError("snapshot response omitted payload")
+        return SnapshotEnvelope(manifest=server_manifest, payload=payload.get("payload"))
+
+    def fetch_authoritative_page(self, scope: CloudScope, *, cursor: str) -> SnapshotEnvelope:
+        """Fetch one revision-bound continuation page for a large flow view."""
+        payload = self._request(
+            "GET",
+            "/runtime/snapshots",
+            params=_page_scope_params(scope, cursor=cursor),
+        )
+        _validate_snapshot_response_scope(payload, scope)
+        server_manifest = _manifest_from_payload(
+            scope,
+            dict(payload.get("manifest") or payload),
+        )
+        if "payload" not in payload:
+            raise SnapshotVerificationError("snapshot page response omitted payload")
         return SnapshotEnvelope(manifest=server_manifest, payload=payload.get("payload"))
 
     def submit_mutation(self, command: MutationCommand) -> MutationResult:
@@ -1235,8 +1332,7 @@ def build_cloud_runtime(
     verify: bool | Any | None = None,
 ) -> HttpCloudRuntime:
     """Build production runtime; endpoint/CA overrides are explicit test/dev inputs."""
-    del db  # retained in the factory signature for existing desktop composition
-    from .business_api_client import DEFAULT_BUSINESS_API_URL
+    from .business_api_client import load_business_api_url
     from .cloud import _httpx_verify_value
 
     def current_ready() -> SessionReady:
@@ -1269,7 +1365,7 @@ def build_cloud_runtime(
         )
 
     adapter = HttpxCloudRuntimeAdapter(
-        base_url=base_url or DEFAULT_BUSINESS_API_URL,
+        base_url=base_url or load_business_api_url(db),
         token_provider=lambda: str(cloud._access_token() if cloud is not None else ""),
         session_id_provider=lambda: str(cloud.session_id() if cloud is not None else ""),
         session_registrar=reregister,
@@ -1457,6 +1553,24 @@ def _validate_authoritative_snapshot_payload(
         raise SnapshotVerificationError("cloud UI snapshot preference view key mismatch")
     if not isinstance(preferences.get("preferences"), dict):
         raise SnapshotVerificationError("cloud UI snapshot preference values are malformed")
+    paging = payload.get("paging")
+    if paging is not None:
+        if view_key != "flow" or not isinstance(paging, dict):
+            raise SnapshotVerificationError("cloud UI snapshot paging contract is invalid")
+        try:
+            page_count = int(paging.get("page_count"))
+            total_count = int(paging.get("total_count"))
+        except (TypeError, ValueError) as exc:
+            raise SnapshotVerificationError("cloud UI snapshot paging counts are invalid") from exc
+        has_more = bool(paging.get("has_more"))
+        next_cursor = str(paging.get("next_cursor") or "")
+        if (
+            page_count != len(rows)
+            or total_count < page_count
+            or not str(paging.get("logical_hash") or "").strip()
+            or has_more != bool(next_cursor)
+        ):
+            raise SnapshotVerificationError("cloud UI snapshot paging identity is invalid")
     preference_hash = str(preferences.get("content_hash") or "").strip()
     if not preference_hash or preference_hash != canonical_preferences_hash(preferences):
         raise SnapshotVerificationError("cloud UI snapshot preference hash is invalid")
@@ -1597,6 +1711,25 @@ def _scope_params(scope: CloudScope) -> dict[str, str] | list[tuple[str, str]]:
         if str(project_id or "").strip()
     )
     return params
+
+
+def _page_scope_params(scope: CloudScope, *, cursor: str) -> list[tuple[str, str]]:
+    params = _snapshot_scope_params(scope)
+    if isinstance(params, dict):
+        pairs = list(params.items())
+    else:
+        pairs = list(params)
+    pairs.append(("cursor", str(cursor or "")))
+    return pairs
+
+
+def _snapshot_scope_params(scope: CloudScope) -> dict[str, str] | list[tuple[str, str]]:
+    params = _scope_params(scope)
+    if scope.view_key != "flow":
+        return params
+    if isinstance(params, dict):
+        return params | {"limit": str(_FLOW_PAGE_LIMIT)}
+    return [*params, ("limit", str(_FLOW_PAGE_LIMIT))]
 
 
 def _validate_snapshot_response_scope(

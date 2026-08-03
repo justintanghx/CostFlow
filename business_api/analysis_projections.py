@@ -335,12 +335,13 @@ def read_analysis_projection(
     granularity: str = "month",
     record_keys: tuple[str, ...] = (),
     derived_rows_cache: RevisionBoundAnalysisRowsCache | None = None,
+    max_limit: int = 250,
 ) -> dict[str, Any]:
     """Return one authorized, revision-bound keyset page."""
     if view_key not in ANALYSIS_VIEW_KEYS:
         raise ReadModelUnavailable(f"unknown analysis projection {view_key!r}")
     clean_projects = tuple(sorted({_text(item) for item in project_ids if _text(item)}))
-    clean_limit = max(1, min(int(limit or 100), 250))
+    clean_limit = max(1, min(int(limit or 100), max(1, int(max_limit))))
     clean_granularity = _payment_granularity(granularity)
     clean_record_keys = tuple(sorted({_text(item) for item in record_keys if _text(item)}))
     if len(clean_record_keys) > 250:
@@ -399,6 +400,8 @@ def read_analysis_projection(
                 project_ids=clean_projects,
                 cursor_key=cursor_key,
                 limit=clean_limit + 1,
+                derived_rows_cache=derived_rows_cache,
+                cache_key=(org_id, view_key, projection_revision, scope_hash),
             )
         elif view_key == "payment":
             fetched = _payment_rows(
@@ -409,6 +412,8 @@ def read_analysis_projection(
                 granularity=clean_granularity,
                 cursor_key=cursor_key,
                 limit=clean_limit + 1,
+                derived_rows_cache=derived_rows_cache,
+                cache_key=(org_id, view_key, projection_revision, scope_hash),
             )
         else:
             raise ReadModelUnavailable(f"analysis projection {view_key!r} is unavailable")
@@ -2037,6 +2042,25 @@ def _supplier_rows(
     project_ids: tuple[str, ...],
     cursor_key: str,
     limit: int,
+    derived_rows_cache: RevisionBoundAnalysisRowsCache | None,
+    cache_key: AnalysisRowsCacheKey,
+) -> list[dict[str, Any]]:
+    def load_rows() -> list[dict[str, Any]]:
+        return _load_supplier_rows(fetchall, org_id=org_id, project_ids=project_ids)
+
+    rows = (
+        derived_rows_cache.get_or_load(cache_key, load_rows)
+        if derived_rows_cache is not None
+        else load_rows()
+    )
+    return [row for row in rows if not cursor_key or row["_sort_key"] > cursor_key][:limit]
+
+
+def _load_supplier_rows(
+    fetchall: QueryRunner,
+    *,
+    org_id: str,
+    project_ids: tuple[str, ...],
 ) -> list[dict[str, Any]]:
     del project_ids  # Supplier authority is GLOBAL across every active project.
     rows = fetchall(
@@ -2128,11 +2152,10 @@ def _supplier_rows(
         select sort_key,group_key,section,vendor_id,vendor_number,vendor_name,
                vendor_scope_of_work,flow_count,split_amount
         from grouped
-        where (%s='' or sort_key>%s)
         order by sort_key
         limit %s
         """,
-        (org_id, org_id, cursor_key, cursor_key, limit),
+        (org_id, org_id, _ANALYSIS_INPUT_ROW_LIMIT),
     )
     return [_supplier_row(row) for row in rows]
 
@@ -2171,6 +2194,33 @@ def _payment_rows(
     granularity: str,
     cursor_key: str,
     limit: int,
+    derived_rows_cache: RevisionBoundAnalysisRowsCache | None,
+    cache_key: AnalysisRowsCacheKey,
+) -> list[dict[str, Any]]:
+    def load_rows() -> list[dict[str, Any]]:
+        return _load_payment_rows(
+            fetchall,
+            org_id=org_id,
+            project_ids=project_ids,
+            record_keys=record_keys,
+            granularity=granularity,
+        )
+
+    rows = (
+        derived_rows_cache.get_or_load(cache_key, load_rows)
+        if derived_rows_cache is not None
+        else load_rows()
+    )
+    return [row for row in rows if not cursor_key or row["_sort_key"] > cursor_key][:limit]
+
+
+def _load_payment_rows(
+    fetchall: QueryRunner,
+    *,
+    org_id: str,
+    project_ids: tuple[str, ...],
+    record_keys: tuple[str, ...],
+    granularity: str,
 ) -> list[dict[str, Any]]:
     flow_rows = fetchall(
         """select leaf.recognized_project_id as project_id,leaf.recognized_cost_code as cost_code,
@@ -2226,8 +2276,6 @@ def _payment_rows(
             for period in _payment_periods(first, last, granularity):
                 item = grouped.get((project_id, code, period), {})
                 sort_key = f"{project_id}\x1f{code}\x1f{period.isoformat()}"
-                if cursor_key and sort_key <= cursor_key:
-                    continue
                 rows.append(
                     {
                         "_sort_key": sort_key,
@@ -2249,7 +2297,7 @@ def _payment_rows(
                         },
                     }
                 )
-    return sorted(rows, key=lambda row: row["_sort_key"])[:limit]
+    return sorted(rows, key=lambda row: row["_sort_key"])
 
 
 def _payment_add(

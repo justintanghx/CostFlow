@@ -12,6 +12,7 @@ inside the methods.
 
 from __future__ import annotations
 
+import inspect
 import os
 import uuid
 
@@ -3036,41 +3037,64 @@ class AnalysisMixin:
         elif hasattr(self, "_v2_refresh_all_views"):
             self._v2_refresh_all_views()
 
+    def _v2_run_guarded_cloud_file_import(
+        self,
+        action: str,
+        guard_title: str,
+        **upload_options,
+    ) -> None:
+        def continue_import() -> None:
+            self._v2_upload_import_file_to_cloud(**upload_options)
+
+        guard = self._v2_guard_import
+        try:
+            inspect.signature(guard).bind(action, guard_title, continue_import)
+        except TypeError:
+            allowed = guard(action, guard_title)
+        else:
+            allowed = guard(action, guard_title, continue_import)
+        if allowed:
+            continue_import()
+
     def _v2_import_contract_ledger(self) -> None:
         from costflow.services.permission_contract import ACTION_IMPORT_CONTRACT_LEDGER
 
-        if self._v2_guard_import(ACTION_IMPORT_CONTRACT_LEDGER, "contract ledger import"):
-            self._v2_upload_import_file_to_cloud(
-                import_type="contract_ledger",
-                title="Import contract ledger",
-            )
+        self._v2_run_guarded_cloud_file_import(
+            ACTION_IMPORT_CONTRACT_LEDGER,
+            "contract ledger import",
+            import_type="contract_ledger",
+            title="Import contract ledger",
+        )
 
     def _v2_import_project_areas(self) -> None:
         from costflow.services.permission_contract import ACTION_IMPORT_PROJECT_AREA
 
-        if self._v2_guard_import(ACTION_IMPORT_PROJECT_AREA, "project area import"):
-            self._v2_upload_import_file_to_cloud(
-                import_type="project_area",
-                title="Import project area",
-            )
+        self._v2_run_guarded_cloud_file_import(
+            ACTION_IMPORT_PROJECT_AREA,
+            "project area import",
+            import_type="project_area",
+            title="Import project area",
+        )
 
     def _v2_import_worker_roster(self) -> None:
         from costflow.services.permission_contract import ACTION_IMPORT_WORKER_ROSTER
 
-        if self._v2_guard_import(ACTION_IMPORT_WORKER_ROSTER, "worker roster import"):
-            self._v2_upload_import_file_to_cloud(
-                import_type="worker_roster",
-                title="Import worker roster",
-            )
+        self._v2_run_guarded_cloud_file_import(
+            ACTION_IMPORT_WORKER_ROSTER,
+            "worker roster import",
+            import_type="worker_roster",
+            title="Import worker roster",
+        )
 
     def _v2_import_off_process_cost(self) -> None:
         from costflow.services.permission_contract import ACTION_IMPORT_OFF_PROCESS_COST
 
-        if self._v2_guard_import(ACTION_IMPORT_OFF_PROCESS_COST, "off-process cost import"):
-            self._v2_upload_import_file_to_cloud(
-                import_type="off_process_cost",
-                title="Import off-process cost",
-            )
+        self._v2_run_guarded_cloud_file_import(
+            ACTION_IMPORT_OFF_PROCESS_COST,
+            "off-process cost import",
+            import_type="off_process_cost",
+            title="Import off-process cost",
+        )
 
     def _v2_master_import_excel(self) -> None:
         from PyQt6.QtWidgets import QMessageBox
@@ -3111,10 +3135,10 @@ class AnalysisMixin:
             clicked = choice.clickedButton()
             if clicked is area_button:
                 self._v2_import_project_areas()
-            elif clicked is project_button and self._v2_guard_import(
-                ACTION_IMPORT_PROJECT_MASTER, "project master import"
-            ):
-                self._v2_upload_import_file_to_cloud(
+            elif clicked is project_button:
+                self._v2_run_guarded_cloud_file_import(
+                    ACTION_IMPORT_PROJECT_MASTER,
+                    "project master import",
                     import_type="project_master",
                     title="Import project master",
                 )
@@ -3122,35 +3146,39 @@ class AnalysisMixin:
         if kind == "vendor":
             from costflow.services.permission_contract import ACTION_IMPORT_VENDOR_MASTER
 
-            if self._v2_guard_import(ACTION_IMPORT_VENDOR_MASTER, "vendor master import"):
-                self._v2_upload_import_file_to_cloud(
-                    import_type="vendor_master",
-                    title="Import vendor master",
-                )
+            self._v2_run_guarded_cloud_file_import(
+                ACTION_IMPORT_VENDOR_MASTER,
+                "vendor master import",
+                import_type="vendor_master",
+                title="Import vendor master",
+            )
             return
         QMessageBox.information(self, "Import", "This view has no supported cloud file import.")
 
     def _v2_import_scope_file(self) -> None:
         from costflow.services.permission_contract import ACTION_IMPORT_COST_CODE_DICT
 
-        if self._v2_guard_import(ACTION_IMPORT_COST_CODE_DICT, "cost-code dictionary import"):
-            self._v2_upload_import_file_to_cloud(
-                import_type="cost_code_dict",
-                title="Import cost-code dictionary",
-            )
+        self._v2_run_guarded_cloud_file_import(
+            ACTION_IMPORT_COST_CODE_DICT,
+            "cost-code dictionary import",
+            import_type="cost_code_dict",
+            title="Import cost-code dictionary",
+        )
 
     def _v2_import_project_budget(self) -> None:
         """Import budget workbooks through the authoritative version mutation seam."""
         from costflow.services.permission_contract import ACTION_IMPORT_BUDGET
 
-        if not self._v2_guard_import(ACTION_IMPORT_BUDGET, "project budget import"):
-            return
         if self._v2_cloud_authority_active():
-            self._v2_upload_import_file_to_cloud(
+            self._v2_run_guarded_cloud_file_import(
+                ACTION_IMPORT_BUDGET,
+                "project budget import",
                 import_type="project_budget",
                 title="Import project budget",
                 allow_multiple=True,
             )
+            return
+        if not self._v2_guard_import(ACTION_IMPORT_BUDGET, "project budget import"):
             return
         if self._costflow_db is None:
             return

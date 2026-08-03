@@ -896,8 +896,27 @@ async def _apply_project_master(cur: Any, rows: list[dict[str, Any]]) -> int:
                 revision = cloud_project_master.revision + 1,
                 is_deleted = 0,
                 deleted_at = null
+            returning revision
             """,
             (ORG_ID, project_id, number, name, _json(row), now, now),
+        )
+        revision_row = await cur.fetchone()
+        revision = int(revision_row["revision"]) if revision_row else 1
+        await cur.execute(
+            """
+            insert into business_revisions(
+                entity_key, revision, entity_type, entity_id, revision_scope,
+                updated_at
+            )
+            values (%s, %s, 'project_master', %s, 'row', now())
+            on conflict(entity_key) do update set
+                revision = excluded.revision,
+                entity_type = excluded.entity_type,
+                entity_id = excluded.entity_id,
+                revision_scope = excluded.revision_scope,
+                updated_at = excluded.updated_at
+            """,
+            (f"project_master:{project_id}", revision, project_id),
         )
         count += 1
     return count

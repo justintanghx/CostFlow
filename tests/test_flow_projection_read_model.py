@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import json
 from typing import Any
 
 from fastapi.testclient import TestClient
@@ -134,6 +136,17 @@ class _ProjectionRunner:
                     row.get("row_id", ""),
                 )
             )
+            if "count(*) over() as query_total_count" in normalized:
+                assert "round(coalesce(leaf.split_amount, 0)::numeric, 2)" in normalized
+                assert " desc" in normalized
+                assert normalized.endswith("limit %s offset %s")
+                rows.sort(key=lambda row: row["split_amount"], reverse=True)
+                total_count = len(rows)
+                offset = int(params[-1])
+                rows = rows[offset : offset + int(params[-2])]
+                return [dict(row, query_total_count=total_count) for row in rows]
+            if len(params) == 3:
+                return rows
             if len(params) == 8:
                 key = tuple(params[3:7])
                 rows = [
@@ -250,6 +263,19 @@ def test_flow_projection_uses_keyset_cursor_and_stable_revision_hash() -> None:
         params={"project_ids": "project-1", "limit": 2, "cursor": cursor},
         headers=_headers("user-1"),
     )
+    query = {
+        "filters": {},
+        "sorts": [["split_amount", "desc"]],
+        "search": "",
+    }
+    query_cursor = "fq1." + base64.urlsafe_b64encode(
+        json.dumps(query, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).decode("ascii").rstrip("=")
+    queried = client.get(
+        "/read-models/flow-projection",
+        params={"project_ids": "project-1", "limit": 2, "cursor": query_cursor},
+        headers=_headers("user-1"),
+    )
 
     first_body = first.json()
     assert first.status_code == 200
@@ -280,6 +306,12 @@ def test_flow_projection_uses_keyset_cursor_and_stable_revision_hash() -> None:
     assert changed.headers["etag"] != first.headers["etag"]
     assert reordered_scope.json()["snapshot_version"] == canonical_scope.json()["snapshot_version"]
     assert [row["record_key"] for row in second.json()["payload"]["details"]] == ["r-3"]
+    assert queried.status_code == 200
+    assert [row["split_amount"] for row in queried.json()["payload"]["details"]] == [
+        30.0,
+        20.0,
+    ]
+    assert queried.json()["payload"]["total_count"] == 3
     cross_scope = client.get(
         "/read-models/flow-projection",
         params={"project_ids": "project-2", "limit": 2, "cursor": cursor},
@@ -292,9 +324,19 @@ def test_flow_projection_uses_keyset_cursor_and_stable_revision_hash() -> None:
         for sql, _params in runner.calls
         if "join business_flow_projection_leaf_rows leaf" in sql
     ]
-    assert all(" offset " not in f" {sql} " for sql in detail_sql)
+    base_detail_sql = [
+        sql for sql in detail_sql if "count(*) over() as query_total_count" not in sql
+    ]
+    assert all(" offset " not in f" {sql} " for sql in base_detail_sql)
     assert any(
         "(scope.project_id, leaf.source_key, leaf.record_key, leaf.row_id) >" in sql
+        for sql in detail_sql
+    )
+    assert any(
+        "count(*) over() as query_total_count" in sql
+        and "round(coalesce(leaf.split_amount, 0)::numeric, 2)" in sql
+        and " desc" in sql
+        and sql.endswith("limit %s offset %s")
         for sql in detail_sql
     )
 

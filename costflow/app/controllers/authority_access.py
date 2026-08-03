@@ -234,6 +234,27 @@ class AuthorityAccessMixin:
         refresh = getattr(self, "_v2_refresh_grid", None)
         if callable(refresh):
             refresh()
+        pending = self.__dict__.pop("_v2_pending_import_authorization", None)
+        if not isinstance(pending, tuple) or len(pending) != 4:
+            return
+        pending_request, action, title, on_allowed = pending
+        if pending_request != request or not callable(on_allowed):
+            return
+
+        from PyQt6.QtCore import QTimer
+
+        def resume_import() -> None:
+            decision = self._v2_permission_decision(str(action))
+            if not decision.allowed:
+                QMessageBox.warning(
+                    self,
+                    str(title),
+                    f"当前用户无该项导入权限：\n{decision.reason}",
+                )
+                return
+            on_allowed()
+
+        QTimer.singleShot(0, resume_import)
 
     def _v2_on_permission_snapshot_failed(self, generation: int, error) -> None:
         guard = self.__dict__.get("_v2_permission_snapshot_guard")
@@ -261,6 +282,14 @@ class AuthorityAccessMixin:
         refresh = getattr(self, "_v2_refresh_grid", None)
         if previous_state == "loading" and callable(refresh):
             refresh()
+        pending = self.__dict__.pop("_v2_pending_import_authorization", None)
+        if isinstance(pending, tuple) and len(pending) == 4:
+            _request, _action, title, _on_allowed = pending
+            QMessageBox.warning(
+                self,
+                str(title),
+                f"权限检查失败：\n{self._v2_permission_snapshot_error}",
+            )
 
     def _v2_clear_permission_snapshot(self) -> None:
         worker = self.__dict__.get("_v2_permission_snapshot_worker")
@@ -276,6 +305,7 @@ class AuthorityAccessMixin:
         self._v2_permission_snapshot_state = "unavailable"
         self._v2_permission_snapshot_error = "online permission snapshot is unavailable"
         self._v2_permission_snapshot_request = None
+        self.__dict__.pop("_v2_pending_import_authorization", None)
 
     def _v2_publish_permission_status(self, text: str, *, error: bool) -> None:
         label = self.__dict__.get("lbl_table_hint")
@@ -390,7 +420,12 @@ class AuthorityAccessMixin:
             return False
         return True
 
-    def _v2_guard_import(self, action: str, title: str = "导入") -> bool:
+    def _v2_guard_import(
+        self,
+        action: str,
+        title: str = "导入",
+        on_allowed=None,
+    ) -> bool:
         ro = self.__dict__.get("_costflow_readonly_reason")
         if ro:
             QMessageBox.warning(
@@ -409,6 +444,24 @@ class AuthorityAccessMixin:
             QMessageBox.warning(self, title, f"权限检查失败：\n{exc}")
             return False
         if not decision.allowed:
+            request = self.__dict__.get("_v2_permission_snapshot_request")
+            if (
+                callable(on_allowed)
+                and decision.reason == "云端权限正在验证，请稍后重试"
+                and isinstance(request, tuple)
+                and len(request) == 4
+            ):
+                self._v2_pending_import_authorization = (
+                    request,
+                    str(action),
+                    str(title),
+                    on_allowed,
+                )
+                self._v2_publish_permission_status(
+                    "正在刷新云端权限，验证完成后将继续导入。",
+                    error=False,
+                )
+                return False
             QMessageBox.warning(self, title, f"当前用户无该项导入权限：\n{decision.reason}")
             return False
         return True

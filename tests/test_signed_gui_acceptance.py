@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import ast
 import hashlib
+import inspect
 import json
 import os
 import threading
@@ -564,6 +566,23 @@ def test_perform_qt_action_uses_real_button_signal(qapp) -> None:
     assert receipt["target_before"]["class_name"] == "QPushButton"
     assert receipt["target_after"]["text"] == "Run"
     window.close()
+
+
+def test_signed_gui_driver_uses_supported_cloud_startup_gate_arguments() -> None:
+    from costflow.app.controllers.cloud_authority import run_cloud_startup_gate
+
+    tree = ast.parse(inspect.getsource(signed_gui._drive_real_signed_window))
+    calls = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "run_cloud_startup_gate"
+    ]
+
+    assert len(calls) == 1
+    supported = set(inspect.signature(run_cloud_startup_gate).parameters)
+    assert {keyword.arg for keyword in calls[0].keywords} <= supported
 
 
 def test_perform_qt_action_drives_real_context_menu_by_semantic_id(qapp) -> None:

@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import subprocess
 import sys
 import threading
 from argparse import Namespace
@@ -965,6 +966,241 @@ def test_main_classifies_incomplete_r1_evidence_as_tool_blocked(
     assert payload["product_verdict"] is None
 
 
+def _r1_subprocess_args(tmp_path: Path) -> tuple[list[str], Path, Path]:
+    inputs = {}
+    for name in (
+        "business-scenario",
+        "business-gate",
+        "scenario",
+        "normal-network-evidence",
+        "weak-network-evidence",
+        "r1-control-evidence",
+        "snapshot-dump",
+        "product-fixture",
+        "import-fixture-manifest",
+        "runtime-manifest",
+        "canonical-plan",
+        "checkpoint",
+        "p-manifest",
+        "t-manifest",
+        "qualification-admission",
+    ):
+        path = tmp_path / f"{name}.json"
+        path.write_text("{}\n", encoding="utf-8")
+        inputs[name] = path
+    output = tmp_path / "r1-readiness.json"
+    stages = tmp_path / "r1-readiness.stages.jsonl"
+    args = [
+        sys.executable,
+        str(ROOT / "scripts" / "phase9_staging_client_performance.py"),
+        "--r1-readiness-canary",
+        "--samples",
+        "1",
+        "--output",
+        str(output),
+        "--stage-evidence",
+        str(stages),
+    ]
+    for name, path in inputs.items():
+        args.extend((f"--{name}", str(path)))
+    return args, output, stages
+
+
+def test_real_subprocess_cli_accepts_and_dispatches_all_r1_readiness_control_arguments(
+    tmp_path: Path,
+) -> None:
+    args, output, stages = _r1_subprocess_args(tmp_path)
+
+    completed = subprocess.run(args, cwd=ROOT, text=True, capture_output=True, timeout=10)
+
+    assert completed.returncode == 2
+    assert "unrecognized arguments" not in completed.stderr
+    payload = json.loads(output.read_text(encoding="utf-8"))
+    assert payload["schema"] == "costflow.r1.readiness_canary.v1"
+    assert payload["verdict"] == "CERTIFICATION_TOOL_BLOCKED"
+    assert payload["formal_R1_started"] is False
+    assert "R1 control evidence" in payload["execution_failure"]["exception"][
+        "sanitized_error_message"
+    ]
+    assert stages.is_file()
+
+
+def test_real_subprocess_cli_rejects_readiness_and_formal_r1_mode_together(
+    tmp_path: Path,
+) -> None:
+    args, output, _stages = _r1_subprocess_args(tmp_path)
+    args.append("--r1-product-qualification")
+
+    completed = subprocess.run(args, cwd=ROOT, text=True, capture_output=True, timeout=10)
+
+    assert completed.returncode == 2
+    assert "not allowed with argument" in completed.stderr
+    assert not output.exists()
+
+
+def test_r1_fresh_session_matrix_starts_without_tokens_and_allows_one_account(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mod = _module()
+    for profile in mod.R1_PROFILES:
+        profile_key = mod._r1_env_profile(profile)
+        for suffix in ("1", "READBACK"):
+            prefix = f"COSTFLOW_R1_{profile_key}_{suffix}"
+            monkeypatch.setenv(f"{prefix}_SESSION_ID", f"{profile_key}-{suffix}-session")
+            monkeypatch.setenv(f"{prefix}_ACCOUNT_ID", "same-account")
+            monkeypatch.setenv(f"{prefix}_ORG_ID", "org")
+            monkeypatch.setenv(f"{prefix}_PROJECT_ID", "project")
+            monkeypatch.delenv(f"{prefix}_TOKEN", raising=False)
+            monkeypatch.setenv(f"{prefix}_USERNAME", "same-user")
+            monkeypatch.setenv(f"{prefix}_PASSWORD", "secret")
+
+    primary, readback, primary_login, readback_login = mod._load_r1_session_matrix(
+        readiness_canary=True
+    )
+
+    assert set(primary) == {(profile, 1) for profile in mod.R1_PROFILES}
+    assert set(readback) == set(mod.R1_PROFILES)
+    assert set(primary_login) == set(primary)
+    assert set(readback_login) == set(readback)
+    assert all(session.token == "" for session in (*primary.values(), *readback.values()))
+    assert len({session.session_id for session in (*primary.values(), *readback.values())}) == 4
+
+
+def test_external_network_shaper_satisfies_transport_agnostic_r1_contract(
+    tmp_path: Path,
+) -> None:
+    mod = _module()
+    path = tmp_path / "external-shaper.json"
+    route_identity = _digest("route")
+    payload = {
+        "schema_version": "costflow.network_shaper_evidence.v1",
+        "profile": "3Mbps",
+        "active": True,
+        "bandwidth_mbps": 3.0,
+        "rtt_ms": 150.0,
+        "transport_kind": "external_network_shaper",
+        "active_configuration_sha256": _digest("config"),
+        "effective_route_identity_sha256": route_identity,
+        "business_endpoint_sha256": _digest("business"),
+        "admin_endpoint_sha256": _digest("admin"),
+        "tls_peer_identity_sha256": _digest("peer"),
+        "tls_certificate_sha256": _digest("certificate"),
+        "tool": {
+            "name": "external-test-shaper",
+            "version": "1",
+            "binary_sha256": _digest("binary"),
+        },
+    }
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    evidence = mod._load_network_evidence(
+        path,
+        "3Mbps",
+        transport_kind="external_network_shaper",
+        transport_identity_sha256=route_identity,
+        business_endpoint_sha256=_digest("business"),
+        admin_endpoint_sha256=_digest("admin"),
+    )
+
+    assert evidence["transport_kind"] == "external_network_shaper"
+    assert evidence["effective_route_identity_sha256"] == route_identity
+    assert "proxy_identity_sha256" not in evidence
+
+
+def test_r1_readiness_admission_binds_dirty_bytes_cli_environment_and_unique_outputs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mod = _module()
+    repo = tmp_path / "repo"
+    tracked = repo / "scripts" / "tool.py"
+    tracked.parent.mkdir(parents=True)
+    tracked.write_text("changed\n", encoding="utf-8")
+    monkeypatch.setattr(mod, "ROOT", repo)
+    diff = b"exact binary diff"
+    monkeypatch.setattr(mod.subprocess, "check_output", lambda *_args, **_kwargs: diff)
+    monkeypatch.setenv("COSTFLOW_R1_NORMAL_TRANSPORT_KIND", "external_network_shaper")
+    output = tmp_path / "attempt.json"
+    stages = tmp_path / "attempt.stages.jsonl"
+    args = Namespace(output=output, stage_evidence=stages)
+    cli = ["runner.py", "--r1-readiness-canary", "--output", str(output)]
+    monkeypatch.setattr(mod.sys, "argv", cli)
+    runner = Path(mod.__file__).resolve()
+    manifest = {
+        "schema": "costflow.r1.readiness_admission.v1",
+        "ready": True,
+        "base_commit": "1" * 40,
+        "base_tree": "2" * 40,
+        "files": [
+            {
+                "path": "scripts/tool.py",
+                "bytes": tracked.stat().st_size,
+                "sha256": mod._sha256(tracked),
+            }
+        ],
+        "diff_bytes": len(diff),
+        "diff_sha256": hashlib.sha256(diff).hexdigest(),
+        "runner": {
+            "path": str(runner),
+            "bytes": runner.stat().st_size,
+            "sha256": mod._sha256(runner),
+        },
+        "argv_sha256": mod._r1_cli_argv_sha256(),
+        "environment_descriptor_sha256": mod._r1_environment_descriptor_sha256(),
+        "output_path": str(output.resolve()),
+        "stage_evidence_path": str(stages.resolve()),
+        "formal_R1_started": False,
+    }
+    admission = tmp_path / "admission.json"
+    admission.write_text(json.dumps(manifest), encoding="utf-8")
+
+    descriptor = mod._verify_qualification_admission(
+        admission,
+        binding={"commit": "1" * 40, "tree": "2" * 40},
+        actual_commit="1" * 40,
+        actual_tree="2" * 40,
+        dirty=" M scripts/tool.py",
+        args=args,
+    )
+
+    assert descriptor["argv_sha256"] == manifest["argv_sha256"]
+    assert descriptor["environment_descriptor_sha256"] == manifest[
+        "environment_descriptor_sha256"
+    ]
+    assert descriptor["formal_R1_started"] is False
+
+
+def test_r1_git_dirty_status_preserves_porcelain_leading_status_column(monkeypatch):
+    mod = _module()
+    monkeypatch.setattr(
+        mod.subprocess,
+        "check_output",
+        lambda *args, **kwargs: " M scripts/phase9_staging_client_performance.py\r\n",
+    )
+
+    assert mod._r1_git_dirty_status() == " M scripts/phase9_staging_client_performance.py"
+
+
+def test_r1_prelogin_job_inventory_uses_authenticated_readback_only():
+    mod = _module()
+    calls = []
+
+    class Client:
+        def __init__(self, token, label):
+            self.session = type("Session", (), {"token": token})()
+            self.label = label
+
+        def jobs(self):
+            calls.append(self.label)
+            return [{"job_id": "job-1"}]
+
+    primary = Client("", "primary")
+    readback = Client("readback-token", "readback")
+
+    assert mod._r1_prelogin_job_inventory(primary, readback) == [{"job_id": "job-1"}]
+    assert calls == ["readback"]
+
+
 def _valid_event_loop_contract(mod):
     return mod.build_event_loop_contract(
         {
@@ -996,7 +1232,10 @@ def _valid_r1_qualification_payload(mod):
                     "session_hash": _digest(session_id),
                     "account_hash": _digest(f"account-{session_id}"),
                     "scope_hash": _digest("org\nproject"),
+                    "token_hash": _digest(f"token-{session_id}"),
                     "fresh_session": True,
+                    "pre_login_token_available": False,
+                    "login_completed": True,
                 }
             )
             for view in views:
@@ -1056,6 +1295,9 @@ def _valid_r1_qualification_payload(mod):
         "schema": "costflow.r1.product_qualification.v1",
         "ready": True,
         "verdict": "R1_PRODUCT_QUALIFICATION_GREEN",
+        "product_verdict": "R1_PRODUCT_QUALIFICATION_GREEN",
+        "formal_R1_started": True,
+        "formal_primary_operation_target": 168,
         "binding": {
             "commit": "1" * 40,
             "tree": "2" * 40,
@@ -1133,9 +1375,14 @@ def _valid_r1_qualification_payload(mod):
                 "bandwidth_mbps": 12.0 if profile == "normal" else 3.0,
                 "rtt_ms": 40.0 if profile == "normal" else 150.0,
                 "artifact_sha256": "a" * 64,
+                "transport_kind": "https_connect_proxy",
                 "proxy_identity_sha256": "b" * 64,
+                "active_configuration_sha256": "f" * 64,
+                "effective_route_identity_sha256": "b" * 64,
                 "business_endpoint_sha256": "c" * 64,
                 "admin_endpoint_sha256": "d" * 64,
+                "tls_peer_identity_sha256": "1" * 64,
+                "tls_certificate_sha256": "2" * 64,
                 "tool": {
                     "name": "test-shaper",
                     "version": "1",
@@ -1149,7 +1396,10 @@ def _valid_r1_qualification_payload(mod):
             {
                 "profile": profile,
                 "session_hash": _digest(f"readback-{profile}"),
+                "token_hash": _digest(f"readback-token-{profile}"),
                 "fresh_session": True,
+                "pre_login_token_available": False,
+                "login_completed": True,
             }
             for profile in profiles
         ],
@@ -1212,6 +1462,60 @@ def test_r1_receipt_enforces_exact_real_ui_168_operation_matrix():
     failures = mod.validate_r1_product_qualification_evidence(payload)
     assert any("real Qt view button" in failure for failure in failures)
     assert any("generic view_navigation" in failure for failure in failures)
+
+
+def test_r1_readiness_receipt_enforces_nonformal_exact_four_operation_canary():
+    mod = _module()
+    payload = _valid_r1_qualification_payload(mod)
+    payload.update(
+        {
+            "schema": "costflow.r1.readiness_canary.v1",
+            "verdict": "R1_READINESS_CANARY_GREEN",
+            "product_verdict": None,
+            "formal_R1_started": False,
+            "formal_primary_operation_target": None,
+            "qualification_admission": {
+                "schema": "costflow.r1.readiness_admission.v1",
+                "manifest_sha256": "1" * 64,
+                "diff_sha256": "2" * 64,
+                "argv_sha256": "3" * 64,
+                "environment_descriptor_sha256": "4" * 64,
+                "formal_R1_started": False,
+            },
+        }
+    )
+    payload["sessions"] = [
+        row for row in payload["sessions"] if row["session_index"] == 1
+    ]
+    payload["primary_operations"] = [
+        row
+        for row in payload["primary_operations"]
+        if row["session_index"] == 1 and row["view_key"] == "cost_summary"
+    ]
+    payload["second_client_consistency"] = [
+        row
+        for row in payload["second_client_consistency"]
+        if row["session_index"] == 1 and row["view_key"] == "cost_summary"
+    ]
+    payload["classification_counts"] = {
+        "primary_operations": 4,
+        "direct_user_operation": 4,
+        "cold_async_publication": 2,
+        "cold_end_to_end": 2,
+        "hot_end_to_end": 2,
+        "startup": 2,
+        "login": 2,
+        "main_interactive": 2,
+        "second_client_consistency": 2,
+    }
+
+    assert mod.validate_r1_readiness_canary_evidence(payload) == []
+
+    payload["primary_operations"].append(dict(payload["primary_operations"][0]))
+    payload["formal_R1_started"] = True
+    failures = mod.validate_r1_readiness_canary_evidence(payload)
+    assert any("envelope/formal boundary" in failure for failure in failures)
+    assert any("exactly four" in failure for failure in failures)
 
 
 def test_r1_receipt_fails_closed_on_dsn_process_profile_and_consistency_gaps():
@@ -1621,7 +1925,7 @@ def test_login_measurement_runs_authentication_then_active_heartbeat():
 
     session = mod._Session(
         label="A",
-        token="old-token",
+        token="",
         session_id="session-a",
         account_id="account-a",
         org_id="org-a",
@@ -1645,6 +1949,47 @@ def test_login_measurement_runs_authentication_then_active_heartbeat():
     assert calls[0][1].endswith("/auth/login")
     assert calls[0][3]["Accept"] == "application/json"
     assert calls[0][3]["X-CostFlow-Client-Version"] == "2.2.2"
+    assert "Authorization" not in calls[0][3]
+
+
+def test_r1_runtime_project_authority_keeps_org_reads_server_authoritative():
+    mod = _module()
+    org_session = mod._Session(
+        label="org",
+        token="",
+        session_id="session-org",
+        account_id="account-org",
+        org_id="org-a",
+        project_id="__org__",
+    )
+    project_session = mod._Session(
+        label="project",
+        token="",
+        session_id="session-project",
+        account_id="account-project",
+        org_id="org-a",
+        project_id="project-a",
+    )
+
+    assert mod._r1_runtime_authorized_project_ids(org_session) is None
+    assert mod._r1_runtime_authorized_project_ids(project_session) == ("project-a",)
+
+
+def test_r1_login_rejects_a_primary_client_with_a_preexisting_token():
+    mod = _module()
+    session = mod._Session(
+        label="A",
+        token="preexisting-token",
+        session_id="session-a",
+        account_id="account-a",
+        org_id="org-a",
+        project_id="project-a",
+    )
+    live = object.__new__(mod._LiveHttp)
+    live.session = session
+
+    with pytest.raises(mod.SamplingError, match="before login"):
+        live.authenticate_and_register(mod._LoginCredentials(username="user", password="password"))
 
 
 def test_live_http_uses_explicit_ca_without_inheriting_proxy_env(

@@ -885,13 +885,49 @@ def test_cloud_header_filter_reuses_authoritative_footer_and_keeps_project_metri
     assert rebound.contract_hash == window._v2_cloud_financial_display.contract_hash
 
 
+def test_cloud_project_info_publication_shows_master_import_toolbar(
+    loaded_window,
+    qapp,
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "project_info")
+    payload = _payload(
+        scope,
+        rows=[_row("project-a", values={"project_info_project_name": "A"})],
+    )
+    runtime = _Runtime(
+        {
+            "project_info": _Envelope(
+                _Manifest(scope, "project_info:projection-r1", _hash(payload), 7),
+                payload,
+            )
+        }
+    )
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.PROJECT_INFO
+    assert window._v2_top_toolbar.btn_master_import.isHidden()
+
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None, timeout=8.0)
+
+    assert not window._v2_top_toolbar.btn_master_import.isHidden()
+
+
 def test_cloud_flow_aliases_fill_visible_stable_keys_without_overwriting_server_values(
     loaded_window,
     qapp,
 ) -> None:
     window = loaded_window
     scope = _Scope("acct", "org", "project", "flow")
-    payload = _payload(
+    logical_hash = "flow-logical-r1"
+    first_payload = _payload(
         scope,
         rows=[
             _row(
@@ -909,6 +945,22 @@ def test_cloud_flow_aliases_fill_visible_stable_keys_without_overwriting_server_
                     "flow_details": "Stable details",
                 },
             ),
+        ],
+    )
+    first_payload["paging"] = {
+        "cursor": "",
+        "next_cursor": "cursor-2",
+        "has_more": True,
+        "page_count": 2,
+        "total_count": 3,
+        "logical_hash": logical_hash,
+        "base_total_count": 3,
+        "base_logical_hash": logical_hash,
+        "query_hash": "",
+    }
+    second_payload = _payload(
+        scope,
+        rows=[
             _row(
                 "flow-alias",
                 values={
@@ -917,14 +969,65 @@ def test_cloud_flow_aliases_fill_visible_stable_keys_without_overwriting_server_
             ),
         ],
     )
-    runtime = _Runtime(
-        {
-            "flow": _Envelope(
+    second_payload["paging"] = {
+        "cursor": "",
+        "next_cursor": "",
+        "has_more": False,
+        "page_count": 1,
+        "total_count": 1,
+        "logical_hash": "flow-query-logical-r1",
+        "base_total_count": 3,
+        "base_logical_hash": logical_hash,
+        "query_hash": "flow-query-r1",
+    }
+
+    class _PagedRuntime(_Runtime):
+        def __init__(self):
+            super().__init__(
+                {
+                    "flow": _Envelope(
+                        _Manifest(
+                            scope,
+                            "flow:projection-r1",
+                            _hash(first_payload),
+                            7,
+                        ),
+                        first_payload,
+                    )
+                }
+            )
+            self.page_calls = []
+
+        def load_authoritative_page(
+            self,
+            page_scope,
+            *,
+            cursor,
+            expected_revision,
+            expected_logical_hash,
+            expected_event_sequence,
+        ):
+            self.page_calls.append(
+                (
+                    cursor,
+                    expected_revision,
+                    expected_logical_hash,
+                    expected_event_sequence,
+                )
+            )
+            assert page_scope == scope
+            assert cursor.startswith("fq1.")
+            assert expected_revision == "flow:projection-r1"
+            assert expected_logical_hash == logical_hash
+            assert expected_event_sequence == 7
+            payload = dict(second_payload)
+            payload["paging"] = {**second_payload["paging"], "cursor": cursor}
+            return _Envelope(
                 _Manifest(scope, "flow:projection-r1", _hash(payload), 7),
                 payload,
             )
-        }
-    )
+
+    runtime = _PagedRuntime()
     window._v2_configure_cloud_runtime(
         runtime,
         account_id="acct",
@@ -938,20 +1041,9 @@ def test_cloud_flow_aliases_fill_visible_stable_keys_without_overwriting_server_
     assert window._v2_request_authoritative_view()
     assert _wait_until(
         qapp,
-        lambda: window._v2_dyn_grid.grid_model().rowCount() == 3,
+        lambda: window._v2_dyn_grid.grid_model().rowCount() == 2,
         timeout=8.0,
     )
-    rows = {row.row_id: row for row in window._v2_dyn_grid.grid_model().rows()}
-    assert rows["flow-visible"].cells["flow_detail"] == "Visible details"
-    assert rows["flow-visible"].raw_cells["flow_detail"] == "Visible details"
-    assert rows["flow-stable"].cells["flow_detail"] == "Stable details"
-    assert "flow_detail" not in rows["flow-stable"].raw_cells
-    assert rows["flow-stable"].raw_cells["flow_details"] == "Stable details"
-    assert rows["flow-stable"].raw_cells["desc_details"] == "Alias must not replace this"
-    assert rows["flow-alias"].cells["flow_detail"] == "Alias details"
-    assert "flow_detail" not in rows["flow-alias"].raw_cells
-    assert rows["flow-alias"].raw_cells["desc_details"] == "Alias details"
-
     window._v2_grid_header_filters = {
         "flow_detail": HeaderFilterSpec(
             column_key="flow_detail",
@@ -959,9 +1051,38 @@ def test_cloud_flow_aliases_fill_visible_stable_keys_without_overwriting_server_
         )
     }
     window._v2_apply_header_filters()
-
+    assert _wait_until(
+        qapp,
+        lambda: (
+            bool(runtime.page_calls)
+            and window._v2_dyn_grid.grid_model().rowCount() == 1
+        ),
+        timeout=8.0,
+    ), (
+        window.__dict__.get("_v2_cloud_publication_error"),
+        window.lbl_table_hint.text(),
+        runtime.page_calls,
+    )
+    assert len(runtime.page_calls) == 1
+    assert runtime.page_calls[0][0].startswith("fq1.")
+    assert runtime.page_calls[0][1:] == (
+        "flow:projection-r1",
+        logical_hash,
+        7,
+    )
+    rows = {row.row_id: row for row in window._v2_cloud_flow_base_rows}
+    assert rows["flow-visible"].cells["flow_detail"] == "Visible details"
+    assert rows["flow-visible"].raw_cells["flow_detail"] == "Visible details"
+    assert rows["flow-stable"].cells["flow_detail"] == "Stable details"
+    assert "flow_detail" not in rows["flow-stable"].raw_cells
+    assert rows["flow-stable"].raw_cells["flow_details"] == "Stable details"
+    assert rows["flow-stable"].raw_cells["desc_details"] == "Alias must not replace this"
     assert window._v2_dyn_grid.grid_model().rowCount() == 1
-    assert window._v2_dyn_grid.grid_model().rows()[0].row_id == "flow-alias"
+    query_row = window._v2_dyn_grid.grid_model().rows()[0]
+    assert query_row.row_id == "flow-alias"
+    assert query_row.cells["flow_detail"] == "Alias details"
+    assert "flow_detail" not in query_row.raw_cells
+    assert query_row.raw_cells["desc_details"] == "Alias details"
 
 
 def test_cloud_grid_fails_closed_when_financial_contract_is_missing(

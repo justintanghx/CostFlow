@@ -763,6 +763,7 @@ async def _runtime_snapshot_payload(
             return await run_in_threadpool(
                 lambda: complete_reader(
                     project_ids=project_ids,
+                    limit=bounded,
                     cursor=cursor,
                 )
             )
@@ -828,6 +829,16 @@ async def _runtime_snapshot_payload(
             lambda: provider.source_import_versions(limit=bounded, cursor=cursor)
         )
     if clean_view in ANALYSIS_VIEW_KEYS:
+        complete_reader = getattr(provider, "complete_analysis_projection", None)
+        if callable(complete_reader):
+            return await run_in_threadpool(
+                lambda: complete_reader(
+                    view_key=clean_view,
+                    project_ids=project_ids,
+                    limit=bounded,
+                    cursor=cursor,
+                )
+            )
         return await run_in_threadpool(
             lambda: provider.analysis_projection(
                 view_key=clean_view,
@@ -988,8 +999,9 @@ async def _runtime_complete_snapshot_payload(
     source_keys: tuple[str, ...] = (),
     project_ids: tuple[str, ...] = (),
 ) -> dict[str, Any]:
-    """Aggregate every revision-bound provider page before publishing a UI snapshot."""
-    if str(cursor or "").strip():
+    """Publish a complete small view or one revision-bound flow page."""
+    clean_view = canonical_view_key(view_key)
+    if str(cursor or "").strip() and clean_view != "flow":
         raise ValueError("runtime snapshots are complete and do not accept a page cursor")
     requested_project_ids = tuple(project_ids)
     project_ids = await _runtime_requested_project_ids(
@@ -999,31 +1011,47 @@ async def _runtime_complete_snapshot_payload(
         requested_project_ids=requested_project_ids,
     )
     implicit_org_scope = scope_key == ORG_SCOPE_KEY and not requested_project_ids
-    pages: list[Any] = []
-    page_cursor = ""
-    seen_cursors = {page_cursor}
-    for _page_index in range(10_000):
+    if clean_view == "flow":
         page = await _runtime_snapshot_payload(
             provider,
             view_key=view_key,
             scope_key=scope_key,
             user=user,
-            cursor=page_cursor,
+            cursor=cursor,
             limit=limit,
             source_keys=source_keys,
             project_ids=project_ids,
         )
-        pages.append(page)
-        if not isinstance(page, dict) or not bool(page.get("has_more")):
-            break
-        next_cursor = str(page.get("next_cursor") or "").strip()
-        if not next_cursor or next_cursor in seen_cursors:
-            raise ReadModelUnavailable("runtime snapshot pagination did not advance")
-        seen_cursors.add(next_cursor)
-        page_cursor = next_cursor
+        if not isinstance(page, dict):
+            raise ReadModelUnavailable("flow snapshot page is malformed")
+        merged = dict(page)
+        merged["page_cursor"] = str(cursor or "").strip()
     else:
-        raise ReadModelUnavailable("runtime snapshot exceeded the maximum page count")
-    merged = merge_runtime_pages(view_key, pages)
+        pages: list[Any] = []
+        page_cursor = ""
+        seen_cursors = {page_cursor}
+        for _page_index in range(10_000):
+            page = await _runtime_snapshot_payload(
+                provider,
+                view_key=view_key,
+                scope_key=scope_key,
+                user=user,
+                cursor=page_cursor,
+                limit=limit,
+                source_keys=source_keys,
+                project_ids=project_ids,
+            )
+            pages.append(page)
+            if not isinstance(page, dict) or not bool(page.get("has_more")):
+                break
+            next_cursor = str(page.get("next_cursor") or "").strip()
+            if not next_cursor or next_cursor in seen_cursors:
+                raise ReadModelUnavailable("runtime snapshot pagination did not advance")
+            seen_cursors.add(next_cursor)
+            page_cursor = next_cursor
+        else:
+            raise ReadModelUnavailable("runtime snapshot exceeded the maximum page count")
+        merged = merge_runtime_pages(view_key, pages)
     if not isinstance(merged, dict):
         merged = {"rows": list(merged or [])}
     else:
@@ -1248,6 +1276,12 @@ def create_app(
                 if async_pool is not None:
                     await async_pool.close()
 
+    async def open_read_model_pool() -> None:
+        open_provider = getattr(app.state.read_model_provider, "open", None)
+        if callable(open_provider):
+            await run_in_threadpool(open_provider)
+
+    app.router.add_event_handler("startup", open_read_model_pool)
     app.router.add_event_handler("shutdown", close_postgres_pools)
     app.state.import_lifecycle_store = import_lifecycle_store
     if app.state.import_lifecycle_store is None and settings.is_production:

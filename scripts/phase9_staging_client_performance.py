@@ -155,10 +155,11 @@ class _StageEvidence:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text("", encoding="utf-8")
 
-    def mark(self, stage: str) -> None:
+    def mark(self, stage: str, **fields: Any) -> None:
         payload = {
             "stage": str(stage),
             "monotonic_ms": round((time.perf_counter() - self._started) * 1_000.0, 3),
+            **fields,
         }
         with self.path.open("a", encoding="utf-8", newline="\n") as stream:
             json.dump(payload, stream, ensure_ascii=True, sort_keys=True)
@@ -295,6 +296,37 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _r1_cli_argv_sha256(argv: Sequence[str] | None = None) -> str:
+    values = list(sys.argv[1:] if argv is None else argv)
+    return hashlib.sha256(
+        json.dumps(values, ensure_ascii=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
+
+def _r1_environment_descriptor_sha256(
+    environment: Mapping[str, str] | None = None,
+) -> str:
+    source = os.environ if environment is None else environment
+    descriptors = []
+    for name in sorted(
+        key for key in source if key.startswith("COSTFLOW_R1_") or key == "SSL_CERT_FILE"
+    ):
+        value = str(source.get(name) or "")
+        sensitive = _SENSITIVE_KEY.search(name) is not None or "USERNAME" in name
+        descriptors.append(
+            {
+                "name": name,
+                "present": bool(value),
+                **({} if sensitive else {"value_sha256": _digest_text(value)}),
+            }
+        )
+    return hashlib.sha256(
+        json.dumps(descriptors, ensure_ascii=True, separators=(",", ":"), sort_keys=True).encode(
+            "utf-8"
+        )
+    ).hexdigest()
+
+
 def _verify_qualification_admission(
     path: Path,
     *,
@@ -302,6 +334,7 @@ def _verify_qualification_admission(
     actual_commit: str,
     actual_tree: str,
     dirty: str,
+    args: argparse.Namespace | None = None,
 ) -> dict[str, Any]:
     resolved_path = path.resolve()
     resolved_root = ROOT.resolve()
@@ -312,7 +345,7 @@ def _verify_qualification_admission(
         manifest = json.loads(manifest_bytes.decode("utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise SamplingError(f"qualification admission manifest is invalid: {exc}") from exc
-    required_keys = {
+    legacy_required_keys = {
         "schema",
         "ready",
         "base_commit",
@@ -321,13 +354,47 @@ def _verify_qualification_admission(
         "diff_bytes",
         "diff_sha256",
     }
-    if not isinstance(manifest, dict) or set(manifest) != required_keys:
+    readiness_required_keys = legacy_required_keys | {
+        "runner",
+        "argv_sha256",
+        "environment_descriptor_sha256",
+        "output_path",
+        "stage_evidence_path",
+        "formal_R1_started",
+    }
+    if not isinstance(manifest, dict) or frozenset(manifest) not in {
+        frozenset(legacy_required_keys),
+        frozenset(readiness_required_keys),
+    }:
         raise SamplingError("qualification admission manifest schema is invalid")
-    if (
-        manifest["schema"] != "costflow.phase7.mutable_admission.v1"
-        or manifest["ready"] is not True
-    ):
+    readiness = manifest.get("schema") == "costflow.r1.readiness_admission.v1"
+    if manifest.get("schema") not in {
+        "costflow.phase7.mutable_admission.v1",
+        "costflow.r1.readiness_admission.v1",
+    } or manifest["ready"] is not True:
         raise SamplingError("qualification admission manifest is not ready")
+    if readiness:
+        if args is None:
+            raise SamplingError("R1 readiness admission requires CLI context")
+        runner_path = Path(__file__).resolve()
+        if manifest.get("runner") != {
+            "path": str(runner_path),
+            "bytes": runner_path.stat().st_size,
+            "sha256": _sha256(runner_path),
+        }:
+            raise SamplingError("R1 readiness admission runner binding mismatch")
+        stage_path = getattr(args, "stage_evidence", None)
+        if stage_path is None:
+            stage_path = args.output.with_name(f"{args.output.stem}.stages.jsonl")
+        if (
+            manifest.get("argv_sha256") != _r1_cli_argv_sha256()
+            or manifest.get("environment_descriptor_sha256")
+            != _r1_environment_descriptor_sha256()
+            or manifest.get("output_path") != str(Path(args.output).resolve())
+            or manifest.get("stage_evidence_path") != str(Path(stage_path).resolve())
+            or manifest.get("formal_R1_started") is not False
+        ):
+            raise SamplingError("R1 readiness admission CLI/environment/output binding mismatch")
     if (
         manifest["base_commit"] != binding["commit"]
         or manifest["base_tree"] != binding["tree"]
@@ -387,7 +454,7 @@ def _verify_qualification_admission(
         or manifest["diff_sha256"] != hashlib.sha256(diff).hexdigest()
     ):
         raise SamplingError("qualification admission binary diff does not match")
-    return {
+    descriptor = {
         "schema": manifest["schema"],
         "manifest_path": str(resolved_path),
         "manifest_bytes": len(manifest_bytes),
@@ -398,6 +465,20 @@ def _verify_qualification_admission(
         "diff_bytes": manifest["diff_bytes"],
         "diff_sha256": manifest["diff_sha256"],
     }
+    if readiness:
+        descriptor.update(
+            {
+                "runner": manifest["runner"],
+                "argv_sha256": manifest["argv_sha256"],
+                "environment_descriptor_sha256": manifest[
+                    "environment_descriptor_sha256"
+                ],
+                "output_path": manifest["output_path"],
+                "stage_evidence_path": manifest["stage_evidence_path"],
+                "formal_R1_started": False,
+            }
+        )
+    return descriptor
 
 
 def _verify_binding(args: argparse.Namespace) -> dict[str, Any]:
@@ -485,15 +566,19 @@ def _r1_env_profile(profile: str) -> str:
     raise SamplingError(f"unsupported R1 profile: {profile}")
 
 
-def _load_r1_session_matrix() -> tuple[
+def _load_r1_session_matrix(
+    *, readiness_canary: bool = False
+) -> tuple[
     dict[tuple[str, int], _Session],
     dict[str, _Session],
     dict[tuple[str, int], _LoginCredentials],
+    dict[str, _LoginCredentials],
 ]:
-    required = ("TOKEN", "SESSION_ID", "ACCOUNT_ID", "ORG_ID", "PROJECT_ID")
+    required = ("SESSION_ID", "ACCOUNT_ID", "ORG_ID", "PROJECT_ID")
     primary: dict[tuple[str, int], _Session] = {}
     readback: dict[str, _Session] = {}
     credentials: dict[tuple[str, int], _LoginCredentials] = {}
+    readback_credentials: dict[str, _LoginCredentials] = {}
     session_ids: set[str] = set()
     scopes: set[tuple[str, str]] = set()
 
@@ -506,22 +591,26 @@ def _load_r1_session_matrix() -> tuple[
             if not value:
                 raise SamplingError(f"required environment value {env_name} is missing")
             values[field] = value
+        token_name = f"COSTFLOW_R1_{profile_key}_{suffix}_TOKEN"
+        if str(os.environ.get(token_name) or "").strip():
+            raise SamplingError("R1 fresh client must not have an authenticated token before login")
         if values["SESSION_ID"] in session_ids:
             raise SamplingError("R1 client sessions must have unique session identities")
         session_ids.add(values["SESSION_ID"])
         scopes.add((values["ORG_ID"], values["PROJECT_ID"]))
         return _Session(
             label=label,
-            token=values["TOKEN"],
+            token="",
             session_id=values["SESSION_ID"],
             account_id=values["ACCOUNT_ID"],
             org_id=values["ORG_ID"],
             project_id=values["PROJECT_ID"],
         )
 
+    session_indexes = range(1, 2 if readiness_canary else 4)
     for profile in R1_PROFILES:
         profile_key = _r1_env_profile(profile)
-        for session_index in range(1, 4):
+        for session_index in session_indexes:
             key = (profile, session_index)
             primary[key] = load_session(
                 profile,
@@ -542,9 +631,22 @@ def _load_r1_session_matrix() -> tuple[
             "READBACK",
             f"{profile}-readback",
         )
+        readback_username_name = f"COSTFLOW_R1_{profile_key}_READBACK_USERNAME"
+        readback_password_name = f"COSTFLOW_R1_{profile_key}_READBACK_PASSWORD"
+        readback_username = str(os.environ.get(readback_username_name) or "").strip()
+        readback_password = str(os.environ.get(readback_password_name) or "")
+        if not readback_username or not readback_password:
+            raise SamplingError(
+                "required environment login values "
+                f"{readback_username_name}/{readback_password_name} are missing"
+            )
+        readback_credentials[profile] = _LoginCredentials(
+            username=readback_username,
+            password=readback_password,
+        )
     if len(scopes) != 1:
         raise SamplingError("R1 primary/readback sessions must bind one exact scope")
-    return primary, readback, credentials
+    return primary, readback, credentials, readback_credentials
 
 
 def _load_login_credentials(suffix: str) -> _LoginCredentials:
@@ -588,7 +690,9 @@ def _load_network_evidence(
     path: Path,
     profile: str,
     *,
-    proxy_identity_sha256: str,
+    proxy_identity_sha256: str | None = None,
+    transport_kind: str | None = None,
+    transport_identity_sha256: str | None = None,
     business_endpoint_sha256: str,
     admin_endpoint_sha256: str,
 ) -> dict[str, Any]:
@@ -618,18 +722,51 @@ def _load_network_evidence(
     if not _HEX64.fullmatch(str(tool.get("binary_sha256") or "").lower()):
         raise SamplingError(f"{profile} network profile tool hash is invalid")
     expected_bindings = {
-        "proxy_identity_sha256": proxy_identity_sha256,
         "business_endpoint_sha256": business_endpoint_sha256,
         "admin_endpoint_sha256": admin_endpoint_sha256,
     }
+    strict_transport = transport_kind is not None
+    effective_transport_kind = str(
+        transport_kind or payload.get("transport_kind") or "https_connect_proxy"
+    )
+    if effective_transport_kind not in {"https_connect_proxy", "external_network_shaper"}:
+        raise SamplingError(f"{profile} network transport kind is unsupported")
+    if strict_transport:
+        if payload.get("transport_kind") != effective_transport_kind:
+            raise SamplingError(f"{profile} network transport kind binding mismatch")
+        transport_bindings = {
+            "active_configuration_sha256": str(payload.get("active_configuration_sha256") or ""),
+            "effective_route_identity_sha256": str(
+                payload.get("effective_route_identity_sha256") or ""
+            ),
+            "tls_peer_identity_sha256": str(payload.get("tls_peer_identity_sha256") or ""),
+            "tls_certificate_sha256": str(payload.get("tls_certificate_sha256") or ""),
+        }
+        if any(_HEX64.fullmatch(value.lower()) is None for value in transport_bindings.values()):
+            raise SamplingError(f"{profile} network route/TLS identity is incomplete")
+        expected_transport_identity = str(transport_identity_sha256 or "").lower()
+        if (
+            _HEX64.fullmatch(expected_transport_identity) is None
+            or transport_bindings["effective_route_identity_sha256"].lower()
+            != expected_transport_identity
+        ):
+            raise SamplingError(f"{profile} network route identity binding mismatch")
+        expected_bindings.update(transport_bindings)
+    if effective_transport_kind == "https_connect_proxy":
+        expected_proxy = str(proxy_identity_sha256 or transport_identity_sha256 or "").lower()
+        if _HEX64.fullmatch(expected_proxy) is None:
+            raise SamplingError(f"{profile} HTTPS CONNECT proxy identity is missing")
+        expected_bindings["proxy_identity_sha256"] = expected_proxy
     for key, expected in expected_bindings.items():
         actual = str(payload.get(key) or "").lower()
-        if not _HEX64.fullmatch(actual) or actual != expected:
+        if not _HEX64.fullmatch(actual) or actual != str(expected).lower():
             raise SamplingError(f"{profile} network evidence {key} binding mismatch")
     return {
+        "profile": profile,
         "bandwidth_mbps": bandwidth,
         "rtt_ms": rtt,
         "artifact_sha256": _sha256(path),
+        "transport_kind": effective_transport_kind,
         "tool": {
             "name": str(tool["name"]),
             "version": str(tool["version"]),
@@ -951,6 +1088,14 @@ def _r1_endpoint_ports(urls: Sequence[str]) -> list[int]:
     return sorted(ports)
 
 
+def _r1_git_dirty_status() -> str:
+    return subprocess.check_output(
+        ["git", "status", "--porcelain", "--untracked-files=all"],
+        cwd=ROOT,
+        text=True,
+    ).rstrip("\r\n")
+
+
 def _load_r1_control(args: argparse.Namespace) -> dict[str, Any]:
     control_path = getattr(args, "r1_control_evidence", None)
     if control_path is None:
@@ -991,15 +1136,32 @@ def _load_r1_control(args: argparse.Namespace) -> dict[str, Any]:
         tree = subprocess.check_output(
             ["git", "rev-parse", "HEAD^{tree}"], cwd=ROOT, text=True
         ).strip()
-        dirty = subprocess.check_output(
-            ["git", "status", "--porcelain", "--untracked-files=all"],
-            cwd=ROOT,
-            text=True,
-        ).strip()
+        dirty = _r1_git_dirty_status()
     except Exception as exc:
         raise SamplingError(f"R1 git binding is unavailable: {exc}") from exc
-    if dirty:
+    readiness_canary = bool(getattr(args, "r1_readiness_canary", False))
+    admission_path = getattr(args, "qualification_admission", None)
+    admission: dict[str, Any] | None = None
+    if readiness_canary:
+        if not dirty:
+            raise SamplingError("R1 readiness admission requires its exact dirty checkout")
+        if admission_path is None or getattr(args, "samples", None) != 1:
+            raise SamplingError("R1 readiness requires one-sample exact-dirty admission")
+        admission = _verify_qualification_admission(
+            Path(admission_path),
+            binding={"commit": commit, "tree": tree},
+            actual_commit=commit,
+            actual_tree=tree,
+            dirty=dirty,
+            args=args,
+        )
+        if admission.get("schema") != "costflow.r1.readiness_admission.v1":
+            raise SamplingError("R1 readiness requires the bounded readiness admission schema")
+        args.qualification_admission_descriptor = admission
+    elif dirty:
         raise SamplingError("R1 qualification requires a clean exact-H checkout")
+    elif admission_path is not None:
+        raise SamplingError("formal R1 qualification must not use dirty admission")
     binding = {
         "commit": commit,
         "tree": tree,
@@ -1042,6 +1204,7 @@ def _load_r1_control(args: argparse.Namespace) -> dict[str, Any]:
         "control": control,
         "binding": binding,
         "authority_inputs": authority_inputs,
+        "qualification_admission": admission,
     }
 
 
@@ -1054,6 +1217,10 @@ def _r1_postgresql_evidence(control: Mapping[str, Any]) -> dict[str, Any]:
         )
     if runtime_value == admin_value:
         raise SamplingError("R1 runtime/admin DSNs must be mechanically distinct")
+    runtime_host = str(urlparse(runtime_value).hostname or "").lower()
+    admin_host = str(urlparse(admin_value).hostname or "").lower()
+    local_hosts = {"127.0.0.1", "::1", "localhost"}
+    local_machine = runtime_host in local_hosts and admin_host in local_hosts
     try:
         import psycopg
     except Exception as exc:
@@ -1083,7 +1250,7 @@ def _r1_postgresql_evidence(control: Mapping[str, Any]) -> dict[str, Any]:
                     ledger = ["|".join(str(value) for value in row) for row in cursor.fetchall()]
                     cursor.execute(
                         "select count(*) from public.source_transactions "
-                        "where retirement_reason is null"
+                        "where coalesce(retirement_reason,'')=''"
                     )
                     active_rows = int(cursor.fetchone()[0])
         except Exception as exc:
@@ -1121,7 +1288,7 @@ def _r1_postgresql_evidence(control: Mapping[str, Any]) -> dict[str, Any]:
         "disposable": True,
         "instance_id": str(expected.get("instance_id") or ""),
         "database_name": database_name,
-        "local_machine": address in {"127.0.0.1", "::1", "local"},
+        "local_machine": local_machine,
         "server_address_hash": _digest_text(address),
         "server_port": int(port),
         "connection_identity": connection_identity,
@@ -1146,7 +1313,7 @@ def _r1_postgresql_evidence(control: Mapping[str, Any]) -> dict[str, Any]:
         not evidence["instance_id"]
         or not database_name.startswith("costflow_r1_qualification_")
         or evidence["local_machine"] is not True
-        or active_rows != 30_685
+        or evidence["snapshot_active_rows"] != 30_685
         or runtime["privileged"] is not False
         or admin["privileged"] is not True
     ):
@@ -1230,6 +1397,194 @@ def _r1_finish_process_evidence(
     return evidence
 
 
+def validate_r1_readiness_canary_evidence(payload: Any) -> list[str]:
+    """Fail closed on the non-formal four-operation real-Qt R1 canary."""
+    failures: list[str] = []
+    root = payload if isinstance(payload, dict) else {}
+    if (
+        root.get("schema") != "costflow.r1.readiness_canary.v1"
+        or root.get("ready") is not True
+        or root.get("verdict") != "R1_READINESS_CANARY_GREEN"
+        or root.get("product_verdict") is not None
+        or root.get("formal_R1_started") is not False
+        or root.get("formal_primary_operation_target") is not None
+    ):
+        failures.append("R1 readiness canary envelope/formal boundary is invalid")
+    admission = root.get("qualification_admission")
+    admission = admission if isinstance(admission, dict) else {}
+    if (
+        admission.get("schema") != "costflow.r1.readiness_admission.v1"
+        or admission.get("formal_R1_started") is not False
+        or any(
+            _HEX64.fullmatch(str(admission.get(field) or "")) is None
+            for field in (
+                "manifest_sha256",
+                "diff_sha256",
+                "argv_sha256",
+                "environment_descriptor_sha256",
+            )
+        )
+    ):
+        failures.append("R1 readiness exact-dirty admission binding is incomplete")
+    binding = root.get("binding")
+    binding = binding if isinstance(binding, dict) else {}
+    if (
+        _HEX40.fullmatch(str(binding.get("commit") or "")) is None
+        or _HEX40.fullmatch(str(binding.get("tree") or "")) is None
+        or any(
+            _HEX64.fullmatch(str(binding.get(field) or "")) is None
+            for field in ("P", "T_at_R1_R2", "canonical_plan_sha256", "checkpoint_sha256")
+        )
+    ):
+        failures.append("R1 readiness H/tree/P/T/plan/checkpoint binding is invalid")
+    authority = root.get("authority_inputs")
+    authority = authority if isinstance(authority, dict) else {}
+    if set(authority) != set(R1_REQUIRED_AUTHORITY_INPUTS) or any(
+        not _r1_descriptor_valid(authority.get(name)) for name in R1_REQUIRED_AUTHORITY_INPUTS
+    ):
+        failures.append("R1 readiness authority input descriptor set is incomplete")
+    postgresql = root.get("postgresql")
+    postgresql = postgresql if isinstance(postgresql, dict) else {}
+    runtime_dsn = postgresql.get("runtime_dsn_descriptor")
+    runtime_dsn = runtime_dsn if isinstance(runtime_dsn, dict) else {}
+    admin_dsn = postgresql.get("admin_dsn_descriptor")
+    admin_dsn = admin_dsn if isinstance(admin_dsn, dict) else {}
+    if (
+        postgresql.get("system") != "PostgreSQL"
+        or postgresql.get("task_owned") is not True
+        or postgresql.get("disposable") is not True
+        or postgresql.get("local_machine") is not True
+        or postgresql.get("snapshot_active_rows") != 30_685
+        or runtime_dsn.get("connected") is not True
+        or runtime_dsn.get("privileged") is not False
+        or admin_dsn.get("connected") is not True
+        or admin_dsn.get("privileged") is not True
+        or runtime_dsn.get("connection_identity") != admin_dsn.get("connection_identity")
+    ):
+        failures.append("R1 readiness disposable PostgreSQL/dual-DSN binding is incomplete")
+    processes = root.get("processes")
+    processes = processes if isinstance(processes, dict) else {}
+    for name in ("business_api", "worker_sse", "qt_client"):
+        row = processes.get(name)
+        row = row if isinstance(row, dict) else {}
+        if (
+            row.get("task_owned") is not True
+            or row.get("ready") is not True
+            or row.get("teardown_complete") is not True
+            or row.get("residual_processes") != 0
+            or not _r1_log_descriptor_valid(row.get("stdout"))
+            or not _r1_log_descriptor_valid(row.get("stderr"))
+        ):
+            failures.append(f"R1 readiness {name} process/teardown evidence is incomplete")
+    networks = root.get("network_profiles")
+    networks = networks if isinstance(networks, dict) else {}
+    if set(networks) != set(R1_PROFILES):
+        failures.append("R1 readiness network profile matrix is incomplete")
+    for profile in R1_PROFILES:
+        row = networks.get(profile)
+        row = row if isinstance(row, dict) else {}
+        transport_kind = row.get("transport_kind")
+        required_hashes = (
+            "artifact_sha256",
+            "active_configuration_sha256",
+            "effective_route_identity_sha256",
+            "business_endpoint_sha256",
+            "admin_endpoint_sha256",
+            "tls_peer_identity_sha256",
+            "tls_certificate_sha256",
+        )
+        if (
+            transport_kind not in {"https_connect_proxy", "external_network_shaper"}
+            or any(_HEX64.fullmatch(str(row.get(field) or "")) is None for field in required_hashes)
+            or (
+                transport_kind == "https_connect_proxy"
+                and _HEX64.fullmatch(str(row.get("proxy_identity_sha256") or "")) is None
+            )
+        ):
+            failures.append(f"R1 readiness {profile} TLS/network route evidence is incomplete")
+    sessions = root.get("sessions")
+    sessions = sessions if isinstance(sessions, list) else []
+    readbacks = root.get("readback_clients")
+    readbacks = readbacks if isinstance(readbacks, list) else []
+    all_clients = [*sessions, *readbacks]
+    if (
+        {(row.get("profile"), row.get("session_index")) for row in sessions} != {
+            (profile, 1) for profile in R1_PROFILES
+        }
+        or {row.get("profile") for row in readbacks} != set(R1_PROFILES)
+        or len(sessions) != 2
+        or len(readbacks) != 2
+        or any(
+            row.get("fresh_session") is not True
+            or row.get("pre_login_token_available") is not False
+            or row.get("login_completed") is not True
+            or _HEX64.fullmatch(str(row.get("session_hash") or "")) is None
+            or _HEX64.fullmatch(str(row.get("token_hash") or "")) is None
+            for row in all_clients
+        )
+        or len({row.get("session_hash") for row in all_clients}) != 4
+        or len({row.get("token_hash") for row in all_clients}) != 4
+    ):
+        failures.append("R1 readiness fresh login/session identity matrix is incomplete")
+    operations = root.get("primary_operations")
+    operations = operations if isinstance(operations, list) else []
+    expected_operations = {
+        (profile, 1, "cost_summary", temperature)
+        for profile in R1_PROFILES
+        for temperature in ("cold", "hot")
+    }
+    actual_operations = {
+        (row.get("profile"), row.get("session_index"), row.get("view_key"), row.get("temperature"))
+        for row in operations
+        if isinstance(row, dict)
+    }
+    if len(operations) != 4 or actual_operations != expected_operations or any(
+        row.get("event_name") == "view_navigation"
+        or row.get("ui_entry", {}).get("kind") != "QTest.mouseClick_home_view_button"
+        for row in operations
+        if isinstance(row, dict)
+    ):
+        failures.append("R1 readiness primary matrix is not exactly four real Qt operations")
+    consistency = root.get("second_client_consistency")
+    consistency = consistency if isinstance(consistency, list) else []
+    if (
+        len(consistency) != 2
+        or {(row.get("profile"), row.get("session_index"), row.get("view_key")) for row in consistency}
+        != {(profile, 1, "cost_summary") for profile in R1_PROFILES}
+        or any(row.get("agreement") is not True for row in consistency)
+    ):
+        failures.append("R1 readiness second-client consistency matrix is incomplete")
+    expected_counts = {
+        "primary_operations": 4,
+        "direct_user_operation": 4,
+        "cold_async_publication": 2,
+        "cold_end_to_end": 2,
+        "hot_end_to_end": 2,
+        "startup": 2,
+        "login": 2,
+        "main_interactive": 2,
+        "second_client_consistency": 2,
+    }
+    if root.get("classification_counts") != expected_counts:
+        failures.append("R1 readiness classification counts are incomplete")
+    integrity = root.get("integrity")
+    integrity = integrity if isinstance(integrity, dict) else {}
+    if any(
+        integrity.get(field) != 0
+        for field in (
+            "skips",
+            "deadlines",
+            "discarded_samples",
+            "missing_samples",
+            "residual_threads",
+            "residual_processes",
+            "visible_dialogs",
+        )
+    ) or integrity.get("cleanup_complete") is not True:
+        failures.append("R1 readiness integrity/cleanup evidence is not zero-residual")
+    return failures
+
+
 def validate_r1_product_qualification_evidence(payload: Any) -> list[str]:
     """Fail closed on the frozen R1 168-operation real-Qt evidence contract."""
     failures: list[str] = []
@@ -1238,6 +1593,9 @@ def validate_r1_product_qualification_evidence(payload: Any) -> list[str]:
         root.get("schema") != "costflow.r1.product_qualification.v1"
         or root.get("ready") is not True
         or root.get("verdict") != "R1_PRODUCT_QUALIFICATION_GREEN"
+        or root.get("product_verdict") != "R1_PRODUCT_QUALIFICATION_GREEN"
+        or root.get("formal_R1_started") is not True
+        or root.get("formal_primary_operation_target") != 168
     ):
         failures.append("R1 qualification envelope is incomplete or non-GREEN")
 
@@ -1348,19 +1706,28 @@ def validate_r1_product_qualification_evidence(payload: Any) -> list[str]:
             rtt = float(row.get("rtt_ms"))
         except (TypeError, ValueError):
             bandwidth = rtt = math.inf
+        transport_kind = row.get("transport_kind")
         if (
             not math.isfinite(bandwidth)
             or not math.isfinite(rtt)
             or (profile == "normal" and (bandwidth < 10 or rtt > 50))
             or (profile == "3Mbps" and (bandwidth <= 0 or bandwidth > 3 or rtt < 150))
+            or transport_kind not in {"https_connect_proxy", "external_network_shaper"}
             or any(
                 _HEX64.fullmatch(str(row.get(field) or "")) is None
                 for field in (
                     "artifact_sha256",
-                    "proxy_identity_sha256",
+                    "active_configuration_sha256",
+                    "effective_route_identity_sha256",
                     "business_endpoint_sha256",
                     "admin_endpoint_sha256",
+                    "tls_peer_identity_sha256",
+                    "tls_certificate_sha256",
                 )
+            )
+            or (
+                transport_kind == "https_connect_proxy"
+                and _HEX64.fullmatch(str(row.get("proxy_identity_sha256") or "")) is None
             )
             or not str(tool.get("name") or "")
             or not str(tool.get("version") or "")
@@ -1385,7 +1752,10 @@ def validate_r1_product_qualification_evidence(payload: Any) -> list[str]:
             _HEX64.fullmatch(session_hash) is None
             or _HEX64.fullmatch(str(row.get("account_hash") or "")) is None
             or _HEX64.fullmatch(str(row.get("scope_hash") or "")) is None
+            or _HEX64.fullmatch(str(row.get("token_hash") or "")) is None
             or row.get("fresh_session") is not True
+            or row.get("pre_login_token_available") is not False
+            or row.get("login_completed") is not True
         ):
             failures.append("R1 fresh client session identity is incomplete")
         session_hashes.add(session_hash)
@@ -1405,11 +1775,20 @@ def validate_r1_product_qualification_evidence(payload: Any) -> list[str]:
         or any(
             not isinstance(row, dict)
             or _HEX64.fullmatch(str(row.get("session_hash") or "")) is None
+            or _HEX64.fullmatch(str(row.get("token_hash") or "")) is None
             or row.get("fresh_session") is not True
+            or row.get("pre_login_token_available") is not False
+            or row.get("login_completed") is not True
             for row in readback_clients
         )
     ):
         failures.append("R1 second real-client identity matrix is incomplete")
+    all_client_rows = [*sessions, *readback_clients]
+    if (
+        len({str(row.get("session_hash") or "") for row in all_client_rows}) != 8
+        or len({str(row.get("token_hash") or "") for row in all_client_rows}) != 8
+    ):
+        failures.append("R1 fresh login session/token identities are not unique")
 
     operations = root.get("primary_operations")
     operations = operations if isinstance(operations, list) else []
@@ -1773,7 +2152,8 @@ class _LiveHttp:
         business_url: str,
         admin_url: str,
         session: _Session,
-        proxy: str,
+        proxy: str | None,
+        transport_kind: str = "https_connect_proxy",
         timeout_seconds: float,
     ) -> None:
         import httpx
@@ -1784,15 +2164,23 @@ class _LiveHttp:
         self.admin_url = admin_url.rstrip("/")
         self.session = session
         self._deadline_expired = threading.Event()
-        if not str(proxy or "").strip():
+        if transport_kind not in {"https_connect_proxy", "external_network_shaper"}:
+            raise SamplingError("live staging transport kind is unsupported")
+        if transport_kind == "https_connect_proxy" and not str(proxy or "").strip():
             raise SamplingError("live staging profile requires an explicit HTTPS CONNECT proxy")
+        if transport_kind == "external_network_shaper" and str(proxy or "").strip():
+            raise SamplingError("external network shaper transport must not inject a proxy")
         self.timeout_seconds = max(0.01, float(timeout_seconds))
+        client_options = {
+            "verify": _explicit_ssl_context(),
+            "trust_env": False,
+            "timeout": self.timeout_seconds,
+            "headers": {"Accept-Encoding": "gzip"},
+        }
+        if transport_kind == "https_connect_proxy":
+            client_options["proxy"] = proxy
         self.client = httpx.Client(
-            verify=_explicit_ssl_context(),
-            proxy=proxy,
-            trust_env=False,
-            timeout=self.timeout_seconds,
-            headers={"Accept-Encoding": "gzip"},
+            **client_options,
         )
 
     def close(self) -> None:
@@ -1851,6 +2239,8 @@ class _LiveHttp:
     ) -> tuple[dict[str, Any], float]:
         from costflow import __version__
 
+        if str(self.session.token or "").strip():
+            raise SamplingError("R1 fresh client already has an authenticated token before login")
         started = time.perf_counter()
         try:
             status_code, _headers, content = self._stream_response(
@@ -2225,6 +2615,14 @@ def _qt_context():
     return QApplication.instance() or QApplication([])
 
 
+def _r1_runtime_authorized_project_ids(session: _Session) -> tuple[str, ...] | None:
+    """Keep organization-wide reads server-authoritative, not JWT-edit-scope gated."""
+    project_id = str(session.project_id or "").strip()
+    if not project_id:
+        raise SamplingError("R1 session project scope is missing")
+    return None if project_id == "__org__" else (project_id,)
+
+
 class _DesktopHarness:
     """Exercise the real MainWindow cloud-authority and grid controller paths."""
 
@@ -2255,6 +2653,7 @@ class _DesktopHarness:
 
         started = time.perf_counter()
         session = self.client.session
+        runtime_authorized_projects = _r1_runtime_authorized_project_ids(session)
 
         def ready() -> SessionReady:
             return SessionReady(
@@ -2276,7 +2675,7 @@ class _DesktopHarness:
         runtime = HttpCloudRuntime(
             adapter,
             cache=VerifiedSnapshotStore(cache_path),
-            authorized_project_ids=(session.project_id,),
+            authorized_project_ids=runtime_authorized_projects,
             max_reconnect_attempts=1,
         )
         self.window._v2_configure_cloud_runtime(
@@ -2284,7 +2683,7 @@ class _DesktopHarness:
             account_id=session.account_id,
             org_id=session.org_id,
             project_id=session.project_id,
-            authorized_project_ids=(session.project_id,),
+            authorized_project_ids=runtime_authorized_projects or (),
         )
         self.window.show()
         self.app.processEvents()
@@ -3222,25 +3621,41 @@ def _r1_second_client_readback(
     }
 
 
+def _r1_prelogin_job_inventory(
+    primary: _LiveHttp,
+    authenticated_readback: _LiveHttp,
+) -> list[dict[str, Any]]:
+    if str(primary.session.token or "").strip():
+        raise SamplingError("R1 primary client must still be fresh before login")
+    if not str(authenticated_readback.session.token or "").strip():
+        raise SamplingError("R1 readback client must authenticate before pre-login inventory")
+    return authenticated_readback.jobs()
+
+
 def _run_r1_navigation_matrix(
     *,
     app,
     primary_clients: Mapping[tuple[str, int], _LiveHttp],
     readback_clients: Mapping[str, _LiveHttp],
     credentials: Mapping[tuple[str, int], _LoginCredentials],
+    readback_credentials: Mapping[str, _LoginCredentials],
     timeout_seconds: float,
     full_job_types: set[str],
     stages: _StageEvidence,
+    readiness_canary: bool,
+    execution_state: argparse.Namespace,
 ) -> dict[str, Any]:
     """Run the exact R1 matrix through real MainWindow view buttons."""
     from PyQt6.QtCore import QTimer
 
     from costflow.services.ui_responsiveness import UiEventLoopGapProbe
 
-    expected_primary = {(profile, index) for profile in R1_PROFILES for index in range(1, 4)}
+    session_indexes = (1,) if readiness_canary else (1, 2, 3)
+    view_keys = ("cost_summary",) if readiness_canary else R1_CANONICAL_VIEW_KEYS
+    expected_primary = {(profile, index) for profile in R1_PROFILES for index in session_indexes}
     if set(primary_clients) != expected_primary or set(credentials) != expected_primary:
         raise SamplingError("R1 primary client/session matrix is incomplete")
-    if set(readback_clients) != set(R1_PROFILES):
+    if set(readback_clients) != set(R1_PROFILES) or set(readback_credentials) != set(R1_PROFILES):
         raise SamplingError("R1 second-client profile matrix is incomplete")
 
     probe = UiEventLoopGapProbe(p95_limit_ms=50.0, maximum_limit_ms=500.0)
@@ -3258,12 +3673,22 @@ def _run_r1_navigation_matrix(
     try:
         for profile in R1_PROFILES:
             readback = readback_clients[profile]
-            _measure_nonblocking(executor, app, readback.heartbeat)
-            for session_index in range(1, 4):
+            _measure_nonblocking(
+                executor,
+                app,
+                lambda c=readback, login=readback_credentials[profile]: (
+                    c.authenticate_and_register(login)
+                ),
+            )
+            for session_index in session_indexes:
                 key = (profile, session_index)
                 primary = primary_clients[key]
                 gap_sampler.pause()
-                startup_before, _, _ = _measure_nonblocking(executor, app, primary.jobs)
+                startup_before, _, _ = _measure_nonblocking(
+                    executor,
+                    app,
+                    lambda p=primary, r=readback: _r1_prelogin_job_inventory(p, r),
+                )
                 stages.mark(f"{profile}_{session_index}_desktop_construct_start")
                 desktop = _DesktopHarness(
                     app=app,
@@ -3275,7 +3700,11 @@ def _run_r1_navigation_matrix(
                 startup_no_recompute = _assert_no_full_recompute(
                     event_name="startup",
                     before=startup_before,
-                    after=_measure_nonblocking(executor, app, primary.jobs)[0],
+                    after=_measure_nonblocking(
+                        executor,
+                        app,
+                        lambda p=primary, r=readback: _r1_prelogin_job_inventory(p, r),
+                    )[0],
                     full_job_types=full_job_types,
                 )
                 lifecycle["startup"].append(
@@ -3291,7 +3720,11 @@ def _run_r1_navigation_matrix(
                     stage=f"{profile}_{session_index}_desktop_construct",
                     duration_ms=desktop.startup_ms,
                 )
-                login_before, _, _ = _measure_nonblocking(executor, app, primary.jobs)
+                login_before, _, _ = _measure_nonblocking(
+                    executor,
+                    app,
+                    lambda p=primary, r=readback: _r1_prelogin_job_inventory(p, r),
+                )
                 (_heartbeat, _pending_ms, login_ms) = _measure_nonblocking(
                     executor,
                     app,
@@ -3337,7 +3770,14 @@ def _run_r1_navigation_matrix(
                     stage=f"{profile}_{session_index}_desktop_configure",
                     duration_ms=interactive_ms,
                 )
-                for view_key in R1_CANONICAL_VIEW_KEYS:
+                for view_key in view_keys:
+                    if not readiness_canary and not bool(execution_state.formal_R1_started):
+                        stages.mark(
+                            "formal_r1_started",
+                            formal_R1_started=True,
+                            formal_primary_operation_target=168,
+                        )
+                        execution_state.formal_R1_started = True
                     before_jobs, _, _ = _measure_nonblocking(executor, app, primary.jobs)
                     cold_gap_start = len(gap_sampler.sample_values("cold_async_publication"))
                     direct_ms, cold_ms = desktop.load_view(
@@ -3453,6 +3893,13 @@ def _run_r1_navigation_matrix(
                 gap_sampler.pause()
                 desktop.close()
                 desktop = None
+        authenticated_tokens = [
+            client.session.token for client in (*primary_clients.values(), *readback_clients.values())
+        ]
+        if any(not str(token or "").strip() for token in authenticated_tokens) or len(
+            {_digest_text(token) for token in authenticated_tokens}
+        ) != len(authenticated_tokens):
+            raise SamplingError("R1 fresh client login tokens are missing or reused")
     finally:
         primary_error = sys.exception()
         gap_sampler.pause()
@@ -3512,12 +3959,27 @@ def _run_r1_navigation_matrix(
         )
         for name in R1_PROFILE_METRIC_NAMES
     )
+    classification_counts = (
+        {
+            "primary_operations": 4,
+            "direct_user_operation": 4,
+            "cold_async_publication": 2,
+            "cold_end_to_end": 2,
+            "hot_end_to_end": 2,
+            "startup": 2,
+            "login": 2,
+            "main_interactive": 2,
+            "second_client_consistency": 2,
+        }
+        if readiness_canary
+        else dict(R1_CLASSIFICATION_COUNTS)
+    )
     return {
         "primary_operations": operations,
         "second_client_consistency": consistency,
         "profile_metrics": profile_metrics,
         "overall_metrics": overall_metrics,
-        "classification_counts": dict(R1_CLASSIFICATION_COUNTS),
+        "classification_counts": classification_counts,
         "lifecycle_samples": lifecycle,
     }
 
@@ -3562,30 +4024,58 @@ def _r1_product_failures(matrix: Mapping[str, Any]) -> list[str]:
 
 def _live_measure_r1(args: argparse.Namespace) -> dict[str, Any]:
     """Produce one exact R1 receipt from real PostgreSQL, services, and Qt UI."""
+    readiness_canary = bool(getattr(args, "r1_readiness_canary", False))
     stage_path = getattr(args, "stage_evidence", None)
     if stage_path is None:
         stage_path = args.output.with_name(f"{args.output.stem}.stages.jsonl")
     stages = _StageEvidence(Path(stage_path))
+    stages.mark(
+        "r1_readiness_canary_preflight" if readiness_canary else "r1_formal_preflight",
+        formal_R1_started=False,
+    )
     verified = _load_r1_control(args)
     control = verified["control"]
     scenario = _load_scenario(args.scenario)
     postgresql = _r1_postgresql_evidence(control)
-    primary_sessions, readback_sessions, credentials = _load_r1_session_matrix()
+    primary_sessions, readback_sessions, credentials, readback_credentials = (
+        _load_r1_session_matrix(readiness_canary=readiness_canary)
+    )
 
     endpoint_matrix: dict[str, tuple[str, str]] = {}
-    proxies: dict[str, str] = {}
+    proxies: dict[str, str | None] = {}
+    transport_kinds: dict[str, str] = {}
+    transport_identities: dict[str, str] = {}
     for profile in R1_PROFILES:
         profile_key = _r1_env_profile(profile)
         business_url = str(
             os.environ.get(f"COSTFLOW_R1_{profile_key}_BUSINESS_API_URL") or ""
         ).strip()
         admin_url = str(os.environ.get(f"COSTFLOW_R1_{profile_key}_ADMIN_API_URL") or "").strip()
+        transport_kind = str(
+            os.environ.get(f"COSTFLOW_R1_{profile_key}_TRANSPORT_KIND") or ""
+        ).strip()
         proxy = str(os.environ.get(f"COSTFLOW_R1_{profile_key}_HTTPS_PROXY") or "").strip()
-        if not business_url or not admin_url or not proxy:
-            raise SamplingError(f"R1 {profile} endpoint/proxy environment is incomplete")
+        if transport_kind not in {"https_connect_proxy", "external_network_shaper"}:
+            raise SamplingError(f"R1 {profile} transport environment is incomplete")
+        if transport_kind == "https_connect_proxy":
+            if not proxy:
+                raise SamplingError(f"R1 {profile} HTTPS CONNECT proxy is missing")
+            transport_identity = _digest_text(proxy)
+        else:
+            if proxy:
+                raise SamplingError(f"R1 {profile} external shaper must not inject a proxy")
+            transport_identity = str(
+                os.environ.get(f"COSTFLOW_R1_{profile_key}_TRANSPORT_IDENTITY_SHA256") or ""
+            ).strip().lower()
+            if _HEX64.fullmatch(transport_identity) is None:
+                raise SamplingError(f"R1 {profile} external shaper route identity is missing")
+        if not business_url or not admin_url:
+            raise SamplingError(f"R1 {profile} endpoint environment is incomplete")
         _r1_endpoint_ports((business_url, admin_url))
         endpoint_matrix[profile] = (business_url, admin_url)
-        proxies[profile] = proxy
+        proxies[profile] = proxy or None
+        transport_kinds[profile] = transport_kind
+        transport_identities[profile] = transport_identity
 
     network_paths = {
         "normal": args.normal_network_evidence,
@@ -3595,7 +4085,13 @@ def _live_measure_r1(args: argparse.Namespace) -> dict[str, Any]:
         profile: _load_network_evidence(
             Path(network_paths[profile]),
             profile,
-            proxy_identity_sha256=_digest_text(proxies[profile]),
+            proxy_identity_sha256=(
+                transport_identities[profile]
+                if transport_kinds[profile] == "https_connect_proxy"
+                else None
+            ),
+            transport_kind=transport_kinds[profile],
+            transport_identity_sha256=transport_identities[profile],
             business_endpoint_sha256=_digest_text(endpoint_matrix[profile][0].rstrip("/")),
             admin_endpoint_sha256=_digest_text(endpoint_matrix[profile][1].rstrip("/")),
         )
@@ -3608,6 +4104,7 @@ def _live_measure_r1(args: argparse.Namespace) -> dict[str, Any]:
             admin_url=endpoint_matrix[key[0]][1],
             session=session,
             proxy=proxies[key[0]],
+            transport_kind=transport_kinds[key[0]],
             timeout_seconds=args.timeout_seconds,
         )
         for key, session in primary_sessions.items()
@@ -3618,6 +4115,7 @@ def _live_measure_r1(args: argparse.Namespace) -> dict[str, Any]:
             admin_url=endpoint_matrix[profile][1],
             session=session,
             proxy=proxies[profile],
+            transport_kind=transport_kinds[profile],
             timeout_seconds=args.timeout_seconds,
         )
         for profile, session in readback_sessions.items()
@@ -3674,9 +4172,12 @@ def _live_measure_r1(args: argparse.Namespace) -> dict[str, Any]:
             primary_clients=primary_clients,
             readback_clients=readback_clients,
             credentials=credentials,
+            readback_credentials=readback_credentials,
             timeout_seconds=args.timeout_seconds,
             full_job_types={str(value) for value in scenario["full_recompute_job_types"]},
             stages=stages,
+            readiness_canary=readiness_canary,
+            execution_state=args,
         )
         stages.mark("r1_matrix_end")
     except BaseException as exc:
@@ -3714,7 +4215,7 @@ def _live_measure_r1(args: argparse.Namespace) -> dict[str, Any]:
 
     if matrix is None:
         raise SamplingError("R1 matrix returned no evidence")
-    product_failures = _r1_product_failures(matrix)
+    product_failures = [] if readiness_canary else _r1_product_failures(matrix)
     residual_threads = sum(
         1
         for thread in threading.enumerate()
@@ -3726,21 +4227,42 @@ def _live_measure_r1(args: argparse.Namespace) -> dict[str, Any]:
         for widget in app.topLevelWidgets()
         if widget.isVisible() and widget.metaObject().className().endswith("Dialog")
     )
+    primary_target = 4 if readiness_canary else 168
+    consistency_target = 2 if readiness_canary else 84
+    lifecycle_target = 2 if readiness_canary else 6
     missing_samples = (
-        abs(len(matrix.get("primary_operations", [])) - 168)
-        + abs(len(matrix.get("second_client_consistency", [])) - 84)
+        abs(len(matrix.get("primary_operations", [])) - primary_target)
+        + abs(len(matrix.get("second_client_consistency", [])) - consistency_target)
         + sum(
-            abs(len(matrix.get("lifecycle_samples", {}).get(name, [])) - 6)
+            abs(len(matrix.get("lifecycle_samples", {}).get(name, [])) - lifecycle_target)
             for name in ("startup", "login", "main_interactive")
         )
     )
     residual_processes = sum(int(row["residual_processes"]) for row in processes.values())
     receipt = {
-        "schema": "costflow.r1.product_qualification.v1",
+        "schema": (
+            "costflow.r1.readiness_canary.v1"
+            if readiness_canary
+            else "costflow.r1.product_qualification.v1"
+        ),
         "ready": True,
-        "verdict": ("PRODUCT_RED" if product_failures else "R1_PRODUCT_QUALIFICATION_GREEN"),
+        "verdict": (
+            "R1_READINESS_CANARY_GREEN"
+            if readiness_canary
+            else ("PRODUCT_RED" if product_failures else "R1_PRODUCT_QUALIFICATION_GREEN")
+        ),
+        "product_verdict": None if readiness_canary else (
+            "PRODUCT_RED" if product_failures else "R1_PRODUCT_QUALIFICATION_GREEN"
+        ),
+        "formal_R1_started": bool(args.formal_R1_started),
+        "formal_primary_operation_target": 168 if args.formal_R1_started else None,
         "binding": verified["binding"],
         "authority_inputs": verified["authority_inputs"],
+        **(
+            {"qualification_admission": verified["qualification_admission"]}
+            if verified.get("qualification_admission") is not None
+            else {}
+        ),
         "postgresql": postgresql,
         "processes": processes,
         "profiles": list(R1_PROFILES),
@@ -3751,6 +4273,9 @@ def _live_measure_r1(args: argparse.Namespace) -> dict[str, Any]:
                 "session_index": index,
                 **session.public_identity(),
                 "fresh_session": True,
+                "pre_login_token_available": False,
+                "login_completed": bool(session.token),
+                "token_hash": _digest_text(session.token),
             }
             for (profile, index), session in primary_sessions.items()
         ],
@@ -3759,6 +4284,9 @@ def _live_measure_r1(args: argparse.Namespace) -> dict[str, Any]:
                 "profile": profile,
                 **session.public_identity(),
                 "fresh_session": True,
+                "pre_login_token_available": False,
+                "login_completed": bool(session.token),
+                "token_hash": _digest_text(session.token),
             }
             for profile, session in readback_sessions.items()
         ],
@@ -3779,6 +4307,13 @@ def _live_measure_r1(args: argparse.Namespace) -> dict[str, Any]:
         },
         "product_failures": product_failures,
     }
+    if readiness_canary:
+        validation_failures = validate_r1_readiness_canary_evidence(receipt)
+        if validation_failures:
+            raise SamplingError(
+                "R1 readiness canary receipt failed closed: " + "; ".join(validation_failures)
+            )
+        return receipt
     qualification_probe = {
         **receipt,
         "verdict": "R1_PRODUCT_QUALIFICATION_GREEN",
@@ -4328,21 +4863,32 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--qualification-admission", type=Path)
     parser.add_argument("--timeout-seconds", type=float, default=30.0)
     parser.add_argument("--samples", type=int, default=3, choices=range(1, 21))
-    parser.add_argument(
+    r1_mode = parser.add_mutually_exclusive_group()
+    r1_mode.add_argument(
         "--r1-product-qualification",
         action="store_true",
         help="run the exact real-Qt R1 168-operation qualification matrix",
+    )
+    r1_mode.add_argument(
+        "--r1-readiness-canary",
+        action="store_true",
+        help="run the non-formal real-Qt four-operation R1 readiness canary",
     )
     parser.add_argument("--r1-control-evidence", type=Path)
     parser.add_argument("--snapshot-dump", type=Path)
     parser.add_argument("--product-fixture", type=Path)
     parser.add_argument("--import-fixture-manifest", type=Path)
     parser.add_argument("--runtime-manifest", type=Path)
+    parser.add_argument("--canonical-plan", type=Path)
+    parser.add_argument("--checkpoint", type=Path)
+    parser.add_argument("--p-manifest", type=Path)
+    parser.add_argument("--t-manifest", type=Path)
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    args.formal_R1_started = False
     stage_evidence = args.stage_evidence or args.output.with_name(
         f"{args.output.stem}.stages.jsonl"
     )
@@ -4351,11 +4897,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise SamplingError(f"output already exists: {args.output}")
         if stage_evidence.exists():
             raise SamplingError(f"stage evidence already exists: {stage_evidence}")
-        payload = (
-            _live_measure_r1(args)
-            if getattr(args, "r1_product_qualification", False)
-            else _live_measure(args)
+        r1_mode = bool(
+            getattr(args, "r1_product_qualification", False)
+            or getattr(args, "r1_readiness_canary", False)
         )
+        payload = _live_measure_r1(args) if r1_mode else _live_measure(args)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(
             "w",
@@ -4414,6 +4960,20 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "execution_failure": {
                     "stage": "r1_product_qualification",
                     "id": "r1_product_qualification",
+                    "exception": error,
+                    "stage_evidence": stage_status,
+                },
+            }
+        elif getattr(args, "r1_readiness_canary", False):
+            failure = {
+                "schema": "costflow.r1.readiness_canary.v1",
+                "ready": False,
+                "verdict": "CERTIFICATION_TOOL_BLOCKED",
+                "product_verdict": None,
+                "formal_R1_started": bool(args.formal_R1_started),
+                "execution_failure": {
+                    "stage": "r1_readiness_canary",
+                    "id": "r1_readiness_canary",
                     "exception": error,
                     "stage_evidence": stage_status,
                 },

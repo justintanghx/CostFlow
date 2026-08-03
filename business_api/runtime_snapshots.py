@@ -310,7 +310,7 @@ def normalize_runtime_snapshot(
         "revision": _int(pref.get("revision")),
     }
     preference_envelope["content_hash"] = canonical_preferences_hash(preference_envelope)
-    return {
+    normalized = {
         "schema_version": SCHEMA_VERSION,
         "view_key": clean_view,
         "complete": True,
@@ -324,6 +324,23 @@ def normalize_runtime_snapshot(
         "presentation": presentation,
         "preferences": preference_envelope,
     }
+    if clean_view == "flow" and "logical_hash" in native:
+        normalized["paging"] = {
+            "cursor": str(native.get("page_cursor") or ""),
+            "next_cursor": str(native.get("next_cursor") or ""),
+            "has_more": bool(native.get("has_more")),
+            "page_count": len(rows),
+            "total_count": _int(native.get("total_count")),
+            "logical_hash": str(native.get("logical_hash") or ""),
+            "base_total_count": _int(
+                native.get("base_total_count", native.get("total_count"))
+            ),
+            "base_logical_hash": str(
+                native.get("base_logical_hash") or native.get("logical_hash") or ""
+            ),
+            "query_hash": str(native.get("query_hash") or ""),
+        }
+    return normalized
 
 
 def _source_rows(view_key: str, native: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -871,9 +888,12 @@ def _presentation(view_key: str, native: Mapping[str, Any]) -> dict[str, Any]:
         "canonical_hash",
         "complete",
         "has_more",
+        "logical_hash",
         "next_cursor",
+        "page_cursor",
         "rows",
         "tabs",
+        "total_count",
     }
     metadata = {key: value for key, value in native.items() if key not in row_keys}
     metadata.pop("projection_revision", None)

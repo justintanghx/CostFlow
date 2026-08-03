@@ -281,9 +281,9 @@ def test_complete_runtime_flow_uses_the_internal_large_page_reader() -> None:
     class CompleteProvider(_Provider):
         complete_calls = 0
 
-        def complete_flow_projection(self, *, project_ids, cursor=""):
+        def complete_flow_projection(self, *, project_ids, limit=1000, cursor=""):
             self.complete_calls += 1
-            return super().flow_projection(project_ids=project_ids, limit=5_000, cursor=cursor)
+            return super().flow_projection(project_ids=project_ids, limit=limit, cursor=cursor)
 
         def flow_projection(self, *args, **kwargs):
             raise AssertionError("complete runtime flow must not use the external 500-row reader")

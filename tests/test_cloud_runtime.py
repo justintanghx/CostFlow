@@ -2178,6 +2178,31 @@ def test_runtime_factory_uses_public_endpoint_unless_dev_override_is_explicit(tm
         development._adapter.close()
 
 
+def test_runtime_factory_uses_configured_business_endpoint(tmp_path):
+    from costflow.db import SettingsDAO, open_db
+    from costflow.services.business_api_client import SETTING_BUSINESS_API_URL
+    from costflow.services.cloud_runtime import VerifiedSnapshotStore, build_cloud_runtime
+
+    database = open_db(str(tmp_path / "settings.db"))
+    SettingsDAO(database).set(
+        SETTING_BUSINESS_API_URL,
+        "http://127.0.0.1:18547",
+    )
+    runtime = build_cloud_runtime(
+        database,
+        None,
+        cache=VerifiedSnapshotStore(
+            tmp_path / "cache.sqlite",
+            protector=_Protector(),
+        ),
+    )
+    try:
+        assert runtime._adapter._base_url == "http://127.0.0.1:18547"
+    finally:
+        runtime._adapter.close()
+        database.close()
+
+
 def test_runtime_factory_preserves_structured_reregistration_failure(tmp_path):
     from costflow.services.cloud import CloudSessionReadyError
     from costflow.services.cloud_runtime import (

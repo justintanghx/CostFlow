@@ -693,6 +693,17 @@ class GridModel(QAbstractTableModel):
         self._collapsed = set()
         self._summary_row = -1
 
+    def append_flat_rows(self, rows: Sequence[GridRow]) -> None:
+        """Append verified flat rows without resetting already published indexes."""
+        incoming = list(rows)
+        if not incoming:
+            return
+        first = len(self._rows)
+        self.beginInsertRows(QModelIndex(), first, first + len(incoming) - 1)
+        self._rows.extend(incoming)
+        self._levels.extend([0] * len(incoming))
+        self.endInsertRows()
+
     def _recompute_outline(self) -> None:
         """据各行 ``cost_code_level`` 重算折叠层级/分组(大改造III B1b)。
         无任何层级行 → 空分组(不折叠), 纵向表头退化为纯行号, 对旧视图零影响。
@@ -2668,6 +2679,27 @@ class Grid(QTableView):
         finally:
             self.setUpdatesEnabled(True)
         self._authoritative_flat_layout = bool(flat_layout)
+
+    def append_authoritative_rows(
+        self,
+        *,
+        rows: Sequence[GridRow],
+        footer: GridRow | None = None,
+    ) -> None:
+        """Append one verified flat authority page without a full-grid recompute."""
+        if not bool(getattr(self, "_authoritative_flat_layout", False)):
+            raise ValueError("authoritative row paging requires a flat grid layout")
+        if any(
+            row.merge_group
+            or row.shared_columns
+            or row.span_overrides
+            or int(getattr(row, "cost_code_level", 0) or 0)
+            for row in rows
+        ):
+            raise ValueError("authoritative row page is not flat")
+        self._model.append_flat_rows(rows)
+        self.set_footer_row(footer)
+        self._update_footer_geometry()
 
     def set_marked_header_keys(self, keys: Set[str]) -> None:
         self._header.set_marked_keys(set(keys or ()))
