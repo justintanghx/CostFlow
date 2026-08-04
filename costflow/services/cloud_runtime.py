@@ -897,7 +897,7 @@ class HttpxCloudRuntimeAdapter:
         payload = self._request(
             "GET",
             "/runtime/snapshots/manifest",
-            params=_scope_params(scope),
+            params=_snapshot_scope_params(scope),
         )
         response_scope = str(payload.get("scope_key") or "")
         if response_scope and response_scope != scope.project_id:

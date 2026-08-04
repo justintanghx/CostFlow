@@ -639,6 +639,7 @@ def test_manifest_sends_each_requested_project_as_a_repeated_query_parameter():
         ("view_key", "flow"),
         ("project_ids", "p1"),
         ("project_ids", "p2"),
+        ("limit", "200"),
     ]
 
 
