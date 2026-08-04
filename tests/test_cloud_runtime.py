@@ -1188,7 +1188,11 @@ def test_manifest_selects_exact_requested_projection_and_scope_params():
     assert manifest.revision == "flow-r9"
     assert manifest.content_hash == "flow-h9"
     assert manifest.event_sequence == 9
-    assert client.calls[0][2]["params"] == {"scope_key": "p1", "view_key": "flow"}
+    assert client.calls[0][2]["params"] == {
+        "scope_key": "p1",
+        "view_key": "flow",
+        "limit": "200",
+    }
 
 
 def test_http_runtime_fetches_embedded_manifest_and_payload_in_one_request(tmp_path):
@@ -1234,7 +1238,11 @@ def test_http_runtime_fetches_embedded_manifest_and_payload_in_one_request(tmp_p
     assert [(method, url.rsplit("/", 1)[-1]) for method, url, _kwargs in client.calls] == [
         ("GET", "snapshots")
     ]
-    assert client.calls[0][2]["params"] == {"scope_key": "p1", "view_key": "flow"}
+    assert client.calls[0][2]["params"] == {
+        "scope_key": "p1",
+        "view_key": "flow",
+        "limit": "200",
+    }
 
 
 def test_http_runtime_uses_warm_verified_cache_without_an_http_observer(tmp_path):

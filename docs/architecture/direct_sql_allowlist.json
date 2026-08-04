@@ -2,7 +2,7 @@
   {
     "file": "costflow/app/controllers/authority_access.py",
     "pattern": "self._costflow_db",
-    "line_hint": 567,
+    "line_hint": 620,
     "line_hints": [
       567,
       611,
@@ -65,7 +65,7 @@
   {
     "file": "costflow/app/controllers/analysis.py",
     "pattern": "fetchall(",
-    "line_hint": 643,
+    "line_hint": 644,
     "line_hints": [
       593,
       1426,
@@ -82,7 +82,7 @@
   {
     "file": "costflow/app/controllers/analysis.py",
     "pattern": "self._costflow_db",
-    "line_hint": 483,
+    "line_hint": 484,
     "line_hints": [
       483,
       484,

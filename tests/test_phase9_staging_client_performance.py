@@ -1019,9 +1019,10 @@ def test_real_subprocess_cli_accepts_and_dispatches_all_r1_readiness_control_arg
     assert payload["schema"] == "costflow.r1.readiness_canary.v1"
     assert payload["verdict"] == "CERTIFICATION_TOOL_BLOCKED"
     assert payload["formal_R1_started"] is False
-    assert "R1 control evidence" in payload["execution_failure"]["exception"][
-        "sanitized_error_message"
-    ]
+    assert (
+        "R1 control evidence"
+        in payload["execution_failure"]["exception"]["sanitized_error_message"]
+    )
     assert stages.is_file()
 
 
@@ -1164,9 +1165,7 @@ def test_r1_readiness_admission_binds_dirty_bytes_cli_environment_and_unique_out
     )
 
     assert descriptor["argv_sha256"] == manifest["argv_sha256"]
-    assert descriptor["environment_descriptor_sha256"] == manifest[
-        "environment_descriptor_sha256"
-    ]
+    assert descriptor["environment_descriptor_sha256"] == manifest["environment_descriptor_sha256"]
     assert descriptor["formal_R1_started"] is False
 
 
@@ -1484,9 +1483,7 @@ def test_r1_readiness_receipt_enforces_nonformal_exact_four_operation_canary():
             },
         }
     )
-    payload["sessions"] = [
-        row for row in payload["sessions"] if row["session_index"] == 1
-    ]
+    payload["sessions"] = [row for row in payload["sessions"] if row["session_index"] == 1]
     payload["primary_operations"] = [
         row
         for row in payload["primary_operations"]

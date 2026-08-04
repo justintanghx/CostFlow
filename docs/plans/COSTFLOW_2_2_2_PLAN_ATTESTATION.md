@@ -1,26 +1,20 @@
-# CostFlow 2.2.2 Internal Team Release Plan Attestation
+# CostFlow 2.2.2 Plan Attestation
 
 ## Current authority
 
-- Sole current plan:
-  `docs/plans/COSTFLOW_2_2_2_INTERNAL_TEAM_RELEASE_PLAN.md`
+- Sole current plan: `docs/plans/COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md`
 - Absolute plan path:
-  `C:\tmp\CostFlow-parity-53377312\docs\plans\COSTFLOW_2_2_2_INTERNAL_TEAM_RELEASE_PLAN.md`
-- Plan raw bytes: `6153`
-- Plan raw SHA-256:
-  `771da427e6bef96175a823f4bf8e3e292203b0d915f94516daaf2e0360e364de`
-- Plan canonical UTF-8 logical SHA-256:
-  `771da427e6bef96175a823f4bf8e3e292203b0d915f94516daaf2e0360e364de`
-- Current state: `INTERNAL_TEAM_READY`
-- Readiness scope: `CONTROL_PLANE_ONLY`
-- Current-turn approval: the user explicitly authorized exactly one
-  control-only internal release reset on 2026-08-03 and required the resulting
-  state `INTERNAL_TEAM_READY`.
+  `C:\tmp\CostFlow-parity-53377312\docs\plans\COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md`
+- Plan SHA-256: `CB1AB9B41246E02A5715E58EEC45CAEBFBF1EE295A4D06D52D2893080D5DEAD5`
+- Current state: `PHASE8_GATE_RECOVERY`
+- Current authority: the user explicitly froze the Phase 7 release-final
+  successor and authorized the original Phase 8 quality gate with at most one
+  direct-successor correction and one Gate 2.
 
 The canonical plan hash is computed by strictly decoding UTF-8, removing an
 optional UTF-8 BOM if present, normalizing only CRLF and CR line endings to LF,
-and SHA-256 hashing the resulting UTF-8 bytes. The embedded canonical hash above
-equals the current plan's mechanically computed canonical hash.
+and SHA-256 hashing the resulting UTF-8 bytes. The plan hash above equals the
+current plan's mechanically computed canonical hash.
 
 Post-commit H, tree, P, and T are intentionally recorded in the immutable
 successor checkpoint rather than in this tracked self-referential attestation.
@@ -28,7 +22,7 @@ Global policy `costflow.phase7s.pt.v3` is retained only for P/T identity.
 
 ## Immutable historical descriptors
 
-The former plan is historical and noncontrolling:
+The final-cloud plan descriptor at the internal-team baseline was:
 
 ```text
 path = C:\tmp\CostFlow-parity-53377312\docs\plans\COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md
@@ -71,31 +65,17 @@ All Phase 2-7 evidence remains immutable history and is not rerun or rewritten.
 nonterminal diagnostics with `actions=[]`, 0/14 views, and no terminal
 receipt/checkpoint. Their local `product_verdict` fields are not authoritative.
 
-## Scope and nonclaims
+## Release binding rule
 
-`INTERNAL_TEAM_READY` attests only to the control-plane switch. It is not a
-product, R1, Gate, performance, package, deployment, or production verdict and
-does not claim 14-view success. This reset runs or claims no product path, test,
-build, gate, performance measurement, package, deployment, or production action.
+This tracked attestation does not attempt to contain the SHA-1 of the future
+commit that contains itself. The release-final commit and tree are bound by the
+immutable successor and quality receipts.
 
-The R0 reliability loop, R1 168-operation certification loop, R2 formal
-release/restore/performance certification loop, formal composite, Lane replay,
-and T-stage-snapshot required-path requalification loops are retired from this
-internal plan. New certification tooling, frameworks, scaffolds, runners, and
-test files are prohibited. Package, deployment, and production remain wholly
-outside this plan and require separate authorization.
+The two external terminal anchors are the annotated `v2.2.2` tag and the
+immutable promotion manifest. Release tooling must prove that source commit,
+tree, migrations, signed assets, deployed source, promoted feed, `main`, tag
+and GitHub Release all resolve to the same final commit.
 
-The existing performance thresholds remain unchanged for any separately
-authorized future measurement. `normal` and `3Mbps` must be reported separately,
-and overall results cannot mask a profile failure. This reset performs no such
-measurement.
-
-Only after separate user authorization may future internal work use the
-existing minimal real PostgreSQL/API/Qt path and existing user entry points and
-tests. Valid product issues may receive minimal P-path fixes without new
-tooling. Build or internal distribution requires separate authorization;
-deployment and production are excluded.
-
-```text
-only_allowed_next_action = STOP_INTERNAL_TEAM_READY_AWAIT_USER_DIRECTION
-```
+Phase 8 remains bounded to the quality gate, one no-cache signed asset set and
+signed-byte GUI acceptance. Phase 9, deployment and production remain
+unauthorized until Phase 8 is terminal GREEN and the user authorizes them.

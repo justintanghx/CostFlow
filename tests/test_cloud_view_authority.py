@@ -1053,10 +1053,7 @@ def test_cloud_flow_aliases_fill_visible_stable_keys_without_overwriting_server_
     window._v2_apply_header_filters()
     assert _wait_until(
         qapp,
-        lambda: (
-            bool(runtime.page_calls)
-            and window._v2_dyn_grid.grid_model().rowCount() == 1
-        ),
+        lambda: bool(runtime.page_calls) and window._v2_dyn_grid.grid_model().rowCount() == 1,
         timeout=8.0,
     ), (
         window.__dict__.get("_v2_cloud_publication_error"),

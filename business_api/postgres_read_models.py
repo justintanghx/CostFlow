@@ -2289,7 +2289,10 @@ class PostgresReadModelProvider:
             started = time.perf_counter()
             failed = False
             try:
-                return [_row_dict(row) for row in self._query_runner(query, params)]
+                return [
+                    _row_dict(row, trust_jsonb=False)
+                    for row in self._query_runner(query, params)
+                ]
             except Exception:
                 failed = True
                 raise
@@ -2490,31 +2493,41 @@ def _metric_or_none(amount: float, area: float) -> float | None:
     return round(float(amount) / float(area), 2)
 
 
-def _row_dict(row: Mapping[str, Any]) -> dict[str, Any]:
-    return {str(key): _json_value(value) for key, value in dict(row).items()}
+def _row_dict(
+    row: Mapping[str, Any],
+    *,
+    trust_jsonb: bool = True,
+) -> dict[str, Any]:
+    return {
+        str(key): _json_value(value, trust_jsonb=trust_jsonb)
+        for key, value in dict(row).items()
+    }
 
 
-def _json_value(value: Any) -> Any:
+def _json_value(value: Any, *, trust_jsonb: bool = True) -> Any:
     if isinstance(value, UUID):
         return str(value)
     if isinstance(value, Decimal):
         return float(value)
     if isinstance(value, (date, datetime)):
         return value.isoformat()
-    if isinstance(value, dict):
+    if trust_jsonb and isinstance(value, dict):
         # psycopg's JSON/JSONB loader has already produced JSON-native values.
         # Walking those large projection objects again is pure CPU cost and
         # cannot discover UUID/Decimal/date instances that JSON cannot encode.
         return value
     if isinstance(value, Mapping):
-        return {str(key): _json_value(item) for key, item in value.items()}
+        return {
+            str(key): _json_value(item, trust_jsonb=trust_jsonb)
+            for key, item in value.items()
+        }
     if isinstance(value, (list, tuple)):
-        return [_json_value(item) for item in value]
+        return [_json_value(item, trust_jsonb=trust_jsonb) for item in value]
     if isinstance(value, str):
         text = value.strip()
         if text.startswith("{") or text.startswith("["):
             try:
-                return _json_value(json.loads(text))
+                return _json_value(json.loads(text), trust_jsonb=trust_jsonb)
             except json.JSONDecodeError:
                 return value
     return value
