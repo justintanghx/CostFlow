@@ -300,7 +300,13 @@ def normalize_runtime_snapshot(
         native["widget_payload"] = cost_report_widget_payload(native)
     source_rows = _source_rows(clean_view, native)
     rows = [_normalize_row(clean_view, row, native) for row in source_rows]
-    rows = list(validate_runtime_presentation_rows(clean_view, rows))
+    rows = list(
+        validate_runtime_presentation_rows(
+            clean_view,
+            rows,
+            allow_external_parents=(clean_view == "flow" and bool(native.get("page_cursor"))),
+        )
+    )
     pref = dict(preferences or {})
     pref_payload = _json_object(pref.get("preferences") or pref.get("preferences_json"))
     presentation = _presentation(clean_view, native)
@@ -339,6 +345,10 @@ def normalize_runtime_snapshot(
                 native.get("base_logical_hash") or native.get("logical_hash") or ""
             ),
             "query_hash": str(native.get("query_hash") or ""),
+            "full_content_hash": str(native.get("full_content_hash") or ""),
+            "result_content_hash": str(
+                native.get("result_content_hash") or native.get("full_content_hash") or ""
+            ),
         }
     return normalized
 

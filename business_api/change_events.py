@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-from collections.abc import AsyncIterator, Awaitable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
@@ -66,6 +66,10 @@ def projection_completion_payload(
             return list(parsed) if isinstance(parsed, list) else []
         return []
 
+    request_scope = job.get("request_scope")
+    request_scope = dict(request_scope) if isinstance(request_scope, Mapping) else {}
+    source_records = clean_values(request_scope.get("source_records"))
+
     return {
         "event_kind": "projection_job_completed",
         "job_id": str(job.get("job_id") or "").strip(),
@@ -87,6 +91,19 @@ def projection_completion_payload(
                 for project_id in clean_values(job.get("project_ids"))
                 if str(project_id or "").strip()
             }
+        ),
+        "source_records": sorted(
+            (
+                {
+                    "source_key": str(item.get("source_key") or "").strip(),
+                    "record_key": str(item.get("record_key") or "").strip(),
+                }
+                for item in source_records
+                if isinstance(item, Mapping)
+                and str(item.get("source_key") or "").strip()
+                and str(item.get("record_key") or "").strip()
+            ),
+            key=lambda item: (item["source_key"], item["record_key"]),
         ),
     }
 
@@ -338,6 +355,7 @@ async def sse_event_stream(
     authorized_project_ids: Sequence[str] = (),
     after_event_id: int,
     heartbeat_seconds: float = 15.0,
+    event_enricher: Callable[[ChangeEventItem], Awaitable[Mapping[str, Any]]] | None = None,
 ) -> AsyncIterator[str]:
     """Yield replayable SSE frames; comments keep proxies and clients alive."""
     cursor = max(0, int(after_event_id))
@@ -360,6 +378,10 @@ async def sse_event_stream(
             payload["sequence"] = payload.pop("event_sequence")
             payload["event_type"] = "business-change"
             payload["payload"] = payload.pop("authoritative")
+            if event_enricher is not None:
+                enriched = dict(await event_enricher(item))
+                if enriched:
+                    payload["payload"] = {**payload["payload"], **enriched}
             payload["previous_content_hash"] = ""
             yield (
                 f"id: {cursor}\n"

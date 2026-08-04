@@ -14,6 +14,7 @@ from costflow.services.cloud_financial_display import (
     build_cloud_financial_display,
     validate_cloud_composite_financial_metrics,
 )
+from costflow.services.cloud_runtime import canonical_flow_content_hash
 from costflow.services.cloud_view_authority import CloudAuthorityState
 from costflow.services.ui_responsiveness import UiEventLoopGapProbe
 from costflow.views.grid import GridRow
@@ -572,7 +573,11 @@ class CloudAuthorityMixin:
             "view_key": view_key,
         }
         selected_project_ids = tuple(self.__dict__.get("_v2_cloud_selected_project_ids") or ())
-        if kwargs["project_id"] == "__org__" and selected_project_ids:
+        if (
+            kwargs["project_id"] == "__org__"
+            and selected_project_ids
+            and view_key != ViewMode.FLOW.value
+        ):
             kwargs["project_ids"] = selected_project_ids
         return factory(
             **kwargs,
@@ -594,6 +599,7 @@ class CloudAuthorityMixin:
         self._v2_cloud_flow_base_next_cursor = ""
         self._v2_cloud_flow_base_total_count = 0
         self._v2_cloud_flow_base_logical_hash = ""
+        self._v2_cloud_flow_base_verified_complete = False
         self._v2_cloud_flow_query_hash = ""
         self._v2_cloud_flow_pending_query_cursor = ""
         self._v2_cloud_flow_search_dialog = None
@@ -674,6 +680,7 @@ class CloudAuthorityMixin:
             and self.__dict__.get("_v2_cloud_flow_base_snapshot") is not None
             and not self.__dict__.get("_v2_cloud_flow_base_next_cursor")
             and len(rows) == total
+            and bool(self.__dict__.get("_v2_cloud_flow_base_verified_complete"))
         )
 
     def _v2_request_flow_query(self, *, search: str = "", search_dialog=None) -> bool:
@@ -1027,6 +1034,12 @@ class CloudAuthorityMixin:
                 or self._v2_cloud_flow_logical_hash
             )
             self._v2_cloud_flow_query_hash = ""
+            self._v2_cloud_flow_base_verified_complete = bool(
+                not self._v2_cloud_flow_next_cursor
+                and len(rows) == self._v2_cloud_flow_base_total_count
+                and str(getattr(snapshot, "result_content_hash", "") or "")
+                == str(getattr(snapshot, "full_content_hash", "") or "")
+            )
         self._v2_publish_cloud_financial_surfaces(display)
         hint = getattr(self, "lbl_table_hint", None)
         if hint is not None:
@@ -1169,6 +1182,16 @@ class CloudAuthorityMixin:
                 "Cloud flow continuation contains duplicate row identities.",
             )
             return
+        known_keys = set(current_keys)
+        for row, row_key in zip(page.rows, page_keys, strict=True):
+            parent_key = str(row.get("parent_row_key") or "")
+            if parent_key and (parent_key == row_key or parent_key not in known_keys):
+                self._v2_publish_cloud_candidate_error(
+                    mode,
+                    "Cloud flow continuation parent is absent from verified prior rows.",
+                )
+                return
+            known_keys.add(row_key)
         combined_rows = (*current.rows, *page.rows)
         if len(combined_rows) > expected_total or (
             not page.has_more and len(combined_rows) != expected_total
@@ -1176,6 +1199,14 @@ class CloudAuthorityMixin:
             self._v2_publish_cloud_candidate_error(
                 mode,
                 "Cloud flow continuation row count does not match its logical snapshot.",
+            )
+            return
+        if not page.has_more and canonical_flow_content_hash(combined_rows) != str(
+            getattr(page, "full_content_hash", "") or ""
+        ):
+            self._v2_publish_cloud_candidate_error(
+                mode,
+                "Cloud flow continuation full content hash does not close.",
             )
             return
         page_grid_rows, flat_layout, metadata = self._v2_cloud_grid_rows_with_metadata(
@@ -1227,6 +1258,7 @@ class CloudAuthorityMixin:
             self._v2_cloud_flow_base_next_cursor = page.next_cursor
             self._v2_cloud_flow_base_total_count = expected_total
             self._v2_cloud_flow_base_logical_hash = expected_hash
+            self._v2_cloud_flow_base_verified_complete = not page.has_more
         hint = getattr(self, "lbl_table_hint", None)
         if hint is not None:
             hint.setText(
@@ -1406,6 +1438,61 @@ class CloudAuthorityMixin:
         state = self.__dict__.get("_v2_cloud_authority_state")
         if state is None:
             return
+        payload = getattr(event, "payload", None)
+        if (
+            str(getattr(event, "event_type", "") or "") == "snapshot_reloaded"
+            and isinstance(payload, dict)
+            and payload.get("incremental_verified") is True
+        ):
+            try:
+                snapshot = state.apply_flow_incremental(scope, event)
+                changed_snapshot = replace(
+                    snapshot,
+                    rows=tuple(payload.get("incremental_rows") or ()),
+                )
+                changed_grid_rows, flat_layout, metadata = (
+                    self._v2_cloud_grid_rows_with_metadata(
+                        changed_snapshot,
+                        ViewMode.FLOW,
+                    )
+                )
+                if not flat_layout:
+                    raise ValueError("incremental FLOW rows are not flat")
+                self._v2_dyn_grid.patch_authoritative_rows(rows=changed_grid_rows)
+            except Exception:
+                # The normal invalidation path below remains the fail-closed
+                # authority fallback for any malformed or stale delta.
+                pass
+            else:
+                changed_by_id = {row.row_id: row for row in changed_grid_rows}
+                base_rows = list(self.__dict__.get("_v2_base_grid_rows") or ())
+                self._v2_base_grid_rows = [
+                    changed_by_id.get(row.row_id, row) for row in base_rows
+                ]
+                flow_base_rows = list(
+                    self.__dict__.get("_v2_cloud_flow_base_rows") or ()
+                )
+                self._v2_cloud_flow_base_rows = [
+                    changed_by_id.get(row.row_id, row) for row in flow_base_rows
+                ]
+                self.__dict__.setdefault("_v2_cloud_row_metadata", {}).update(metadata)
+                self._v2_cloud_snapshot = snapshot
+                self._v2_cloud_flow_base_snapshot = snapshot
+                self._v2_cloud_flow_logical_hash = snapshot.logical_hash
+                self._v2_cloud_flow_base_logical_hash = snapshot.base_logical_hash
+                self._v2_cloud_flow_total_count = snapshot.total_count
+                self._v2_cloud_flow_base_total_count = snapshot.base_total_count
+                self._v2_cloud_flow_next_cursor = ""
+                self._v2_cloud_flow_base_next_cursor = ""
+                self._v2_cloud_flow_base_verified_complete = True
+                hint = getattr(self, "lbl_table_hint", None)
+                if hint is not None:
+                    hint.setText(
+                        f"Cloud authoritative flow: {snapshot.total_count:,}/"
+                        f"{snapshot.total_count:,} rows / revision {snapshot.revision}"
+                    )
+                    hint.setStyleSheet("color: #107c41; font-weight: bold;")
+                return
         state.invalidate(scope)
         clear_scoped_workbenches = getattr(
             self,

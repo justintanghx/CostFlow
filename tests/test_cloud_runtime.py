@@ -169,11 +169,17 @@ def _ui_payload(
 def _manifest(revision: str, payload, sequence: int, *, scope=None):
     from costflow.services.cloud_runtime import SnapshotManifest, canonical_snapshot_content_hash
 
+    content_hash = canonical_snapshot_content_hash(payload)
+    paging = dict(payload.get("paging") or {})
     return SnapshotManifest(
         scope=scope or _scope(),
         revision=revision,
-        content_hash=canonical_snapshot_content_hash(payload),
+        content_hash=content_hash,
         event_sequence=sequence,
+        total_count=int(paging.get("total_count") or len(payload.get("rows") or ())),
+        full_content_hash=str(paging.get("full_content_hash") or content_hash),
+        logical_hash=str(paging.get("logical_hash") or content_hash),
+        next_cursor=str(paging.get("next_cursor") or ""),
     )
 
 
@@ -399,7 +405,7 @@ def test_matching_verified_cache_publishes_without_http_observer_or_redownload(t
     result = HttpCloudRuntime(adapter, cache=store).load_authoritative_snapshot(_scope())
 
     assert result.payload == payload
-    assert adapter.manifest_calls == 0
+    assert adapter.manifest_calls == 1
     assert adapter.snapshot_calls == 0
 
 
@@ -1196,7 +1202,7 @@ def test_manifest_selects_exact_requested_projection_and_scope_params():
     }
 
 
-def test_http_runtime_fetches_embedded_manifest_and_payload_in_one_request(tmp_path):
+def test_http_runtime_fetches_matching_flow_manifest_and_page(tmp_path):
     from costflow.services.cloud_runtime import (
         HttpCloudRuntime,
         HttpxCloudRuntimeAdapter,
@@ -1205,6 +1211,16 @@ def test_http_runtime_fetches_embedded_manifest_and_payload_in_one_request(tmp_p
     )
 
     payload = _ui_payload([{"id": "flow-1", "amount": "10"}])
+    payload["paging"] = {
+        "cursor": "",
+        "next_cursor": "",
+        "page_count": 1,
+        "total_count": 1,
+        "has_more": False,
+        "full_content_hash": "full-flow-r9",
+        "logical_hash": "logical-flow-r9",
+        "result_content_hash": "result-flow-r9",
+    }
     manifest = _manifest("flow-r9", payload, 9)
     client = _HttpClient(
         [
@@ -1216,9 +1232,25 @@ def test_http_runtime_fetches_embedded_manifest_and_payload_in_one_request(tmp_p
                     "revision": manifest.revision,
                     "content_hash": manifest.content_hash,
                     "event_sequence": manifest.event_sequence,
+                    "total_count": manifest.total_count,
+                    "full_content_hash": manifest.full_content_hash,
+                    "logical_hash": manifest.logical_hash,
+                },
+            ),
+            _Response(
+                200,
+                {
+                    "scope_key": "p1",
+                    "view_key": "flow",
+                    "revision": manifest.revision,
+                    "content_hash": manifest.content_hash,
+                    "event_sequence": manifest.event_sequence,
+                    "total_count": manifest.total_count,
+                    "full_content_hash": manifest.full_content_hash,
+                    "logical_hash": manifest.logical_hash,
                     "payload": payload,
                 },
-            )
+            ),
         ]
     )
     adapter = HttpxCloudRuntimeAdapter(
@@ -1237,13 +1269,13 @@ def test_http_runtime_fetches_embedded_manifest_and_payload_in_one_request(tmp_p
 
     assert loaded.payload == payload
     assert [(method, url.rsplit("/", 1)[-1]) for method, url, _kwargs in client.calls] == [
-        ("GET", "snapshots")
+        ("GET", "manifest"),
+        ("GET", "snapshots"),
     ]
-    assert client.calls[0][2]["params"] == {
-        "scope_key": "p1",
-        "view_key": "flow",
-        "limit": "200",
-    }
+    assert [call[2]["params"] for call in client.calls] == [
+        {"scope_key": "p1", "view_key": "flow", "limit": "200"},
+        {"scope_key": "p1", "view_key": "flow", "limit": "200"},
+    ]
 
 
 def test_http_runtime_uses_warm_verified_cache_without_an_http_observer(tmp_path):
@@ -1255,6 +1287,16 @@ def test_http_runtime_uses_warm_verified_cache_without_an_http_observer(tmp_path
     )
 
     payload = _ui_payload([{"id": "flow-1", "amount": "10"}])
+    payload["paging"] = {
+        "cursor": "",
+        "next_cursor": "",
+        "page_count": 1,
+        "total_count": 1,
+        "has_more": False,
+        "full_content_hash": "full-flow-r9",
+        "logical_hash": "logical-flow-r9",
+        "result_content_hash": "result-flow-r9",
+    }
     manifest = _manifest("flow-r9", payload, 9)
     client = _HttpClient(
         [
@@ -1266,6 +1308,22 @@ def test_http_runtime_uses_warm_verified_cache_without_an_http_observer(tmp_path
                     "revision": manifest.revision,
                     "content_hash": manifest.content_hash,
                     "event_sequence": manifest.event_sequence,
+                    "total_count": manifest.total_count,
+                    "full_content_hash": manifest.full_content_hash,
+                    "logical_hash": manifest.logical_hash,
+                },
+            ),
+            _Response(
+                200,
+                {
+                    "scope_key": "p1",
+                    "view_key": "flow",
+                    "revision": manifest.revision,
+                    "content_hash": manifest.content_hash,
+                    "event_sequence": manifest.event_sequence,
+                    "total_count": manifest.total_count,
+                    "full_content_hash": manifest.full_content_hash,
+                    "logical_hash": manifest.logical_hash,
                     "payload": payload,
                 },
             ),
@@ -1278,24 +1336,45 @@ def test_http_runtime_uses_warm_verified_cache_without_an_http_observer(tmp_path
         session_registrar=lambda: SessionReady(user_id="u1", session_id="s1", active=True),
         client=client,
     )
-    runtime = HttpCloudRuntime(
-        adapter,
-        cache=VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=_Protector()),
+    store = VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=_Protector())
+    runtime = HttpCloudRuntime(adapter, cache=store)
+    assert runtime.load_authoritative_snapshot(_scope()).payload == payload
+    assert [url.rsplit("/", 1)[-1] for _method, url, _kwargs in client.calls] == [
+        "manifest",
+        "snapshots",
+    ]
+
+    warm_client = _HttpClient(
+        [
+            _Response(
+                200,
+                {
+                    "scope_key": "p1",
+                    "view_key": "flow",
+                    "revision": manifest.revision,
+                    "content_hash": manifest.content_hash,
+                    "event_sequence": manifest.event_sequence,
+                    "total_count": manifest.total_count,
+                    "full_content_hash": manifest.full_content_hash,
+                    "logical_hash": manifest.logical_hash,
+                },
+            )
+        ]
     )
-    cache_loads = 0
-    original_load_current = runtime._cache.load_current
+    warm_adapter = HttpxCloudRuntimeAdapter(
+        base_url="https://api.costflowx.com/business-api",
+        token_provider=lambda: "token",
+        session_id_provider=lambda: "s1",
+        session_registrar=lambda: SessionReady(user_id="u1", session_id="s1", active=True),
+        client=warm_client,
+    )
 
-    def counted_load_current(scope):
-        nonlocal cache_loads
-        cache_loads += 1
-        return original_load_current(scope)
-
-    runtime._cache.load_current = counted_load_current
-
-    assert runtime.load_authoritative_snapshot(_scope()).payload == payload
-    assert runtime.load_authoritative_snapshot(_scope()).payload == payload
-    assert [url.rsplit("/", 1)[-1] for _method, url, _kwargs in client.calls] == ["snapshots"]
-    assert cache_loads == 1
+    assert HttpCloudRuntime(warm_adapter, cache=store).load_authoritative_snapshot(
+        _scope()
+    ).payload == payload
+    assert [url.rsplit("/", 1)[-1] for _method, url, _kwargs in warm_client.calls] == [
+        "manifest"
+    ]
 
 
 @pytest.mark.parametrize(

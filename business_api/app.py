@@ -719,6 +719,7 @@ async def _runtime_snapshot_payload(
     limit: int = 1000,
     source_keys: tuple[str, ...] = (),
     project_ids: tuple[str, ...] | None = None,
+    event_sequence: int = 0,
 ) -> Any:
     """Route the cloud runtime seam to the same authoritative provider as read-model APIs."""
     clean_view = canonical_view_key(view_key)
@@ -759,6 +760,16 @@ async def _runtime_snapshot_payload(
             )
         )
     if clean_view in {"flow", "flow_projection"}:
+        event_reader = getattr(provider, "complete_flow_projection_at_event", None)
+        if callable(event_reader) and int(event_sequence) > 0:
+            return await run_in_threadpool(
+                lambda: event_reader(
+                    project_ids=project_ids,
+                    limit=bounded,
+                    cursor=cursor,
+                    event_sequence=int(event_sequence),
+                )
+            )
         complete_reader = getattr(provider, "complete_flow_projection", None)
         if callable(complete_reader):
             return await run_in_threadpool(
@@ -998,6 +1009,7 @@ async def _runtime_complete_snapshot_payload(
     source_keys: tuple[str, ...] = (),
     project_ids: tuple[str, ...] = (),
     preferences: dict[str, Any] | None = None,
+    event_sequence: int = 0,
 ) -> dict[str, Any]:
     """Publish a complete small view or one revision-bound flow page."""
     clean_view = canonical_view_key(view_key)
@@ -1020,7 +1032,8 @@ async def _runtime_complete_snapshot_payload(
             cursor=cursor,
             limit=limit,
             source_keys=source_keys,
-            project_ids=project_ids,
+            project_ids=() if implicit_org_scope else project_ids,
+            event_sequence=event_sequence,
         )
         if not isinstance(page, dict):
             raise ReadModelUnavailable("flow snapshot page is malformed")
@@ -1040,6 +1053,7 @@ async def _runtime_complete_snapshot_payload(
                 limit=limit,
                 source_keys=source_keys,
                 project_ids=project_ids,
+                event_sequence=event_sequence,
             )
             pages.append(page)
             if not isinstance(page, dict) or not bool(page.get("has_more")):
@@ -1195,6 +1209,7 @@ async def _runtime_materialized_snapshot(
         source_keys=source_keys,
         project_ids=project_ids,
         preferences=preferences,
+        event_sequence=event_sequence,
     )
     payload = _compact_runtime_payload(clean_view, payload)
     content_hash = canonical_snapshot_content_hash(payload)
@@ -1348,6 +1363,15 @@ def create_app(
         open_provider = getattr(app.state.read_model_provider, "open", None)
         if callable(open_provider):
             await run_in_threadpool(open_provider)
+        warm_flow = getattr(app.state.read_model_provider, "warm_flow_projection", None)
+        if callable(warm_flow):
+            event_sequence = await app.state.change_event_store.latest_event_sequence(
+                scope_key=ORG_SCOPE_KEY,
+                scope_keys=(ORG_SCOPE_KEY,),
+            )
+            await run_in_threadpool(
+                lambda: warm_flow(event_sequence=int(event_sequence))
+            )
 
     app.router.add_event_handler("startup", open_read_model_pool)
     app.router.add_event_handler("shutdown", close_postgres_pools)
@@ -1763,12 +1787,28 @@ def create_app(
             content_hash=content_hash,
             event_sequence=event_sequence,
             generated_at=generated_at,
+            total_count=int(((payload.get("paging") or {}).get("total_count") or 0)),
+            full_content_hash=str(
+                ((payload.get("paging") or {}).get("full_content_hash") or "")
+            ),
+            logical_hash=str(((payload.get("paging") or {}).get("logical_hash") or "")),
+            next_cursor=str(((payload.get("paging") or {}).get("next_cursor") or "")),
             projections=[
                 RuntimeProjectionManifest(
                     view_key=str(view_key),
                     revision=projection_revision,
                     content_hash=content_hash,
                     event_sequence=event_sequence,
+                    total_count=int(((payload.get("paging") or {}).get("total_count") or 0)),
+                    full_content_hash=str(
+                        ((payload.get("paging") or {}).get("full_content_hash") or "")
+                    ),
+                    logical_hash=str(
+                        ((payload.get("paging") or {}).get("logical_hash") or "")
+                    ),
+                    next_cursor=str(
+                        ((payload.get("paging") or {}).get("next_cursor") or "")
+                    ),
                 )
             ],
         )
@@ -1829,6 +1869,12 @@ def create_app(
             content_hash=content_hash,
             event_sequence=event_sequence,
             generated_at=generated_at,
+            total_count=int(((payload.get("paging") or {}).get("total_count") or 0)),
+            full_content_hash=str(
+                ((payload.get("paging") or {}).get("full_content_hash") or "")
+            ),
+            logical_hash=str(((payload.get("paging") or {}).get("logical_hash") or "")),
+            next_cursor=str(((payload.get("paging") or {}).get("next_cursor") or "")),
             payload=payload,
         )
 
@@ -1836,6 +1882,7 @@ def create_app(
     async def change_event_stream(
         request: Request,
         scope_key: str = ORG_SCOPE_KEY,
+        view_key: str = "",
         last_event_id: int = Query(default=0, ge=0),
         user: UserContext = Depends(_require_user),
     ) -> StreamingResponse:
@@ -1858,12 +1905,42 @@ def create_app(
             scope_key=scope,
             user=user,
         )
+
+        async def enrich_flow_event(item) -> dict[str, Any]:
+            if canonical_view_key(view_key) != "flow":
+                return {}
+            event_reader = getattr(provider, "complete_flow_projection_at_event", None)
+            if not callable(event_reader):
+                raise ReadModelUnavailable("incremental FLOW reader is unavailable")
+            native = await run_in_threadpool(
+                lambda: event_reader(
+                    project_ids=(
+                        () if scope == ORG_SCOPE_KEY else tuple(authorized_project_ids)
+                    ),
+                    limit=200,
+                    cursor="",
+                    event_sequence=int(item.event_sequence),
+                )
+            )
+            return {
+                "_snapshot_manifest": {
+                    "view_key": "flow",
+                    "revision": str(native.get("projection_revision") or ""),
+                    "content_hash": str(item.content_hash or ""),
+                    "event_sequence": int(item.event_sequence),
+                    "total_count": int(native.get("total_count") or 0),
+                    "full_content_hash": str(native.get("full_content_hash") or ""),
+                    "logical_hash": str(native.get("logical_hash") or ""),
+                    "next_cursor": str(native.get("next_cursor") or ""),
+                }
+            }
         return StreamingResponse(
             sse_event_stream(
                 store,
                 scope_key=scope,
                 authorized_project_ids=(authorized_project_ids if scope == ORG_SCOPE_KEY else ()),
                 after_event_id=cursor,
+                event_enricher=enrich_flow_event,
             ),
             media_type="text/event-stream",
             headers={
@@ -2410,11 +2487,7 @@ def create_app(
         )
         provider: ReadModelProvider = app.state.read_model_provider
         try:
-            effective = requested or await _runtime_project_ids(
-                provider,
-                scope_key=ORG_SCOPE_KEY,
-                user=user,
-            )
+            effective = requested
             scope = {
                 "project_ids": list(effective),
                 "limit": limit,

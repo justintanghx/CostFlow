@@ -149,6 +149,8 @@ def normalize_runtime_presentation_row(
     normalized_values = dict(values)
     if clean_view == "cost_code":
         normalized_values.update(cost_code_display_aliases(normalized_values))
+    elif clean_view == "flow":
+        normalized_values.update(flow_display_aliases(normalized_values))
     elif clean_view == "fee_category":
         normalized_values.update(fee_category_display_aliases(normalized_values))
 
@@ -215,11 +217,21 @@ def normalize_runtime_presentation_row(
     return structure, normalized_values
 
 
+def flow_display_aliases(values: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the exact visible FLOW cells derived by the desktop presenter."""
+
+    aliases = cost_code_display_aliases(values)
+    aliases["sw_cost_code"] = _text(values.get("cost_code") or values.get("sw_cost_code"))
+    return {field: aliases[field] for field in COST_CODE_DISPLAY_FIELDS[17:]}
+
+
 def validate_runtime_presentation_rows(
     view_key: str,
     rows: Sequence[Mapping[str, Any]],
+    *,
+    allow_external_parents: bool = False,
 ) -> tuple[dict[str, Any], ...]:
-    """Validate identities and hierarchy for one complete ordered snapshot."""
+    """Validate identities and hierarchy for one ordered snapshot page."""
 
     clean_view = str(view_key or "").strip()
     normalized: list[dict[str, Any]] = []
@@ -297,7 +309,9 @@ def validate_runtime_presentation_rows(
 
         parent_key = _text(row["parent_row_key"])
         if parent_key:
-            if parent_key == row_key or parent_key not in by_row_key:
+            if parent_key == row_key or (
+                parent_key not in by_row_key and not allow_external_parents
+            ):
                 raise RuntimePresentationError("runtime presentation parent must precede its child")
 
         normalized_row = dict(row)

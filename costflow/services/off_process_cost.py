@@ -59,8 +59,9 @@ def to_amount(value: Any) -> float:
 
 
 def normalised_in_dynamic(value: Any) -> str:
-    """规范化 ``include_in_dynamic``: 默认「是」, 仅当用户明确填「否」才为否。"""
-    return "否" if str(value or "").strip() == "否" else "是"
+    """规范化 ``include_in_dynamic``: 默认「是」, 明确的否定值为「否」。"""
+    normalized = str(value or "").strip().casefold()
+    return "否" if normalized in {"否", "no", "false", "0"} else "是"
 
 
 def synth_detail(cost_item: Any, cost_desc: Any) -> str:

@@ -399,6 +399,10 @@ class RuntimeProjectionManifest(BaseModel):
     revision: str
     content_hash: str
     event_sequence: int = 0
+    total_count: int = 0
+    full_content_hash: str = ""
+    logical_hash: str = ""
+    next_cursor: str = ""
 
 
 class RuntimeSnapshotManifest(BaseModel):
@@ -408,6 +412,10 @@ class RuntimeSnapshotManifest(BaseModel):
     content_hash: str
     event_sequence: int = 0
     generated_at: str = ""
+    total_count: int = 0
+    full_content_hash: str = ""
+    logical_hash: str = ""
+    next_cursor: str = ""
     projections: list[RuntimeProjectionManifest] = Field(default_factory=list)
 
 
@@ -419,6 +427,10 @@ class RuntimeSnapshotEnvelope(BaseModel):
     content_hash: str
     event_sequence: int = 0
     generated_at: str = ""
+    total_count: int = 0
+    full_content_hash: str = ""
+    logical_hash: str = ""
+    next_cursor: str = ""
     payload: Any
 
 

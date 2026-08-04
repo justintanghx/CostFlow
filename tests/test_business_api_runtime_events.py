@@ -250,6 +250,10 @@ def test_runtime_manifest_and_snapshot_hash_exact_payload_json() -> None:
             "revision": body["revision"],
             "content_hash": expected,
             "event_sequence": 41,
+            "total_count": 0,
+            "full_content_hash": "",
+            "logical_hash": "",
+            "next_cursor": "",
         }
     ]
 

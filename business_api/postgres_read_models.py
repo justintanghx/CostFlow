@@ -17,6 +17,12 @@ from decimal import ROUND_HALF_EVEN, Decimal
 from typing import Any
 from uuid import UUID
 
+from costflow.services.cloud_runtime import (
+    FLOW_CANONICAL_CONTENT_FIELDS,
+    canonical_flow_content_hash,
+)
+from costflow.services.runtime_presentation import flow_display_aliases
+
 from .analysis_projections import (
     RevisionBoundAnalysisRowsCache,
     exact_metrics_widget_payload,
@@ -110,7 +116,7 @@ class PostgresReadModelProvider:
         self._payment_widget_cache_payload: dict[str, Any] | None = None
         self._flow_base_cache_lock = threading.Lock()
         self._flow_base_cache_key: tuple[int, str] | None = None
-        self._flow_base_cache_payload: tuple[tuple[dict[str, Any], ...], int] | None = None
+        self._flow_base_cache_payload: dict[str, Any] | None = None
 
     def metrics_snapshot(self) -> PostgresReadMetrics:
         with self._metrics_lock:
@@ -1147,7 +1153,7 @@ class PostgresReadModelProvider:
         limit: int = 200,
         cursor: str = "",
     ) -> dict[str, Any]:
-        return self._flow_projection(
+        return self._flow_projection_transaction(
             project_ids=project_ids,
             limit=limit,
             cursor=cursor,
@@ -1163,12 +1169,79 @@ class PostgresReadModelProvider:
     ) -> dict[str, Any]:
         """Compatibility wrapper over the revision-bound flow page reader."""
 
-        return self._flow_projection(
+        return self._flow_projection_transaction(
             project_ids=project_ids,
             limit=limit,
             cursor=cursor,
             max_limit=1_000,
         )
+
+    def complete_flow_projection_at_event(
+        self,
+        *,
+        project_ids: tuple[str, ...],
+        limit: int = 1_000,
+        cursor: str = "",
+        event_sequence: int,
+    ) -> dict[str, Any]:
+        """Bind runtime pages and hashes to the durable change-event cursor."""
+
+        return self._flow_projection_transaction(
+            project_ids=project_ids,
+            limit=limit,
+            cursor=cursor,
+            max_limit=1_000,
+            event_sequence=event_sequence,
+        )
+
+    def warm_flow_projection(self, *, event_sequence: int) -> None:
+        """Prepare the organization manifest hash before the API reports ready."""
+
+        if self._query_runner is not None:
+            return
+        self.complete_flow_projection_at_event(
+            project_ids=(),
+            limit=1,
+            event_sequence=event_sequence,
+        )
+
+    def _flow_projection_transaction(
+        self,
+        *,
+        project_ids: tuple[str, ...],
+        limit: int,
+        cursor: str,
+        max_limit: int,
+        event_sequence: int = 0,
+    ) -> dict[str, Any]:
+        if self._query_runner is not None:
+            return self._flow_projection(
+                project_ids=project_ids,
+                limit=limit,
+                cursor=cursor,
+                max_limit=max_limit,
+                event_sequence=event_sequence,
+            )
+        pool_wait_started = time.perf_counter()
+        pool = self._connection_pool()
+        with pool.connection(timeout=self._pool_timeout_seconds) as conn:
+            pool_wait_seconds = time.perf_counter() - pool_wait_started
+            with conn.transaction():
+                with conn.cursor() as cur:
+                    cur.execute("set transaction isolation level repeatable read read only")
+                self._read_context.connection = conn
+                self._read_context.pool_wait_seconds = pool_wait_seconds
+                try:
+                    return self._flow_projection(
+                        project_ids=project_ids,
+                        limit=limit,
+                        cursor=cursor,
+                        max_limit=max_limit,
+                        event_sequence=event_sequence,
+                    )
+                finally:
+                    self._read_context.connection = None
+                    self._read_context.pool_wait_seconds = 0.0
 
     def _flow_projection(
         self,
@@ -1177,6 +1250,7 @@ class PostgresReadModelProvider:
         limit: int,
         cursor: str,
         max_limit: int,
+        event_sequence: int = 0,
     ) -> dict[str, Any]:
         clean_project_ids = tuple(
             sorted({_text(project_id) for project_id in project_ids if _text(project_id)})
@@ -1210,6 +1284,10 @@ class PostgresReadModelProvider:
         generated_at = _text(output.get("created_at"))
         if not generated_at:
             raise ReadModelUnavailable("flow projection output timestamp is unavailable")
+        # Cursor identity is bound to the projection revision and authority
+        # scope.  The durable event cursor is validated independently by the
+        # runtime envelope, so including it here would invalidate every cached
+        # page after an unrelated one-row edit.
         scope_hash = _flow_scope_hash(clean_project_ids)
         flow_query, query_offset = _decode_flow_query_cursor(
             cursor,
@@ -1231,25 +1309,83 @@ class PostgresReadModelProvider:
         base_total_count = 0
         has_more = False
         next_cursor = ""
-        if clean_project_ids:
-            detail_query = """
+        if True:
+            project_scope_sql = "and scoped.recognized_project_id=any(%s)"
+            if clean_project_ids:
+                scope_cte_sql = f"""
                 with scoped_records as materialized (
                   select scoped.org_id,scoped.source_key,scoped.record_key,
-                         min(scoped.recognized_project_id) as project_id
+                         coalesce(min(nullif(scoped.recognized_project_id,'')), '') as project_id
                   from business_flow_projection_leaf_rows scoped
                   where scoped.org_id=%s
                     and scoped.is_leaf=true
-                    and scoped.recognized_project_id=any(%s)
+                    {project_scope_sql}
                   group by scoped.org_id,scoped.source_key,scoped.record_key
+                ), attribution_lookup as materialized (
+                  select coalesce(
+                    jsonb_object_agg(
+                      row_id,jsonb_build_array(contract_ids_json,output_revision)
+                    ), '{{}}'::jsonb
+                  ) as rows
+                  from business_contract_attribution_rows
+                  where org_id=%s
                 )
-                select scope.project_id as recognized_project_id,
+                """
+                recognized_project_sql = "scope.project_id"
+                cursor_project_sql = recognized_project_sql
+                detail_from_sql = """
+                from scoped_records scope
+                join business_flow_projection_leaf_rows leaf
+                  on leaf.org_id=scope.org_id
+                 and leaf.source_key=scope.source_key
+                 and leaf.record_key=scope.record_key
+                """
+                detail_params = (
+                    self._org_id,
+                    list(clean_project_ids),
+                    self._org_id,
+                    self._org_id,
+                )
+            else:
+                scope_cte_sql = """
+                with attribution_lookup as materialized (
+                  select coalesce(
+                    jsonb_object_agg(
+                      row_id,jsonb_build_array(contract_ids_json,output_revision)
+                    ), '{}'::jsonb
+                  ) as rows
+                  from business_contract_attribution_rows
+                  where org_id=%s
+                )
+                """
+                recognized_project_sql = "scope.project_id"
+                cursor_project_sql = "leaf.org_id"
+                detail_from_sql = """
+                from business_flow_projection_leaf_rows leaf
+                join lateral (
+                  select coalesce(
+                    min(nullif(scoped.recognized_project_id,'')), ''
+                  ) as project_id
+                  from business_flow_projection_leaf_rows scoped
+                  where scoped.org_id=leaf.org_id
+                    and scoped.source_key=leaf.source_key
+                    and scoped.record_key=leaf.record_key
+                    and scoped.is_leaf=true
+                ) scope on true
+                """
+                detail_params = (self._org_id, self._org_id)
+            detail_query = f"""
+                {scope_cte_sql}
+                select {recognized_project_sql} as recognized_project_id,
+                       {cursor_project_sql} as cursor_project_id,
                        leaf.source_key, leaf.record_key,
                        leaf.record_id, leaf.row_id, leaf.parent_row_id, leaf.level,
                        leaf.sort_order, leaf.is_leaf, leaf.project_name, leaf.cost_code,
                        leaf.recognized_project_state, leaf.recognized_project_name,
                        leaf.recognized_cost_code, leaf.recognized_cost_code_state,
                        leaf.recognized_cost_code_desc, leaf.split_amount,
-                       coalesce(manual.split_basis, '') as split_basis,
+                        coalesce(nullif(manual.split_basis, ''), leaf.split_basis,
+                                 source.split_basis, '') as split_basis,
                        coalesce(manual.warning_flags, '') as warning_flags,
                        leaf.is_user_modified, leaf.source_batch_id, leaf.output_revision,
                        coalesce(manual.revision, leaf.output_revision, 0) as row_revision,
@@ -1259,17 +1395,31 @@ class PostgresReadModelProvider:
                                 attribution.contract_ids_json, '[]') as contract_ids_json,
                        coalesce(override.revision, attribution.output_revision, 0)
                          as contract_override_revision,
-                       source.amount as flow_amount,
-                       coalesce(source.payee, '') as raw_payee,
-                       coalesce(vendor.recognized_vendor_id, '') as vendor_id,
-                       coalesce(vendor.recognized_vendor_name, '') as vendor_name,
-                       coalesce(source.desc_reason, '') as desc_reason,
-                       coalesce(source.desc_details, '') as desc_details
-                from scoped_records scope
-                join business_flow_projection_leaf_rows leaf
-                  on leaf.org_id=scope.org_id
-                 and leaf.source_key=scope.source_key
-                 and leaf.record_key=scope.record_key
+                        source.amount as flow_amount,
+                        coalesce(source.desc_cost_code, '') as desc_cost_code,
+                        coalesce(source.sw_cost_code, '') as sw_cost_code,
+                        coalesce(source.payer, '') as payer,
+                        coalesce(source.payee, '') as raw_payee,
+                        coalesce(vendor.recognized_vendor_id, '') as vendor_id,
+                        coalesce(vendor.recognized_vendor_name, '') as vendor_name,
+                        coalesce(vendor.recognized_vendor_state, '') as vendor_state,
+                        coalesce(source.flow_type, '') as flow_type,
+                        coalesce(source.request_no, '') as request_no,
+                        coalesce(source.status, '') as flow_status,
+                        coalesce(source.has_attachment, '') as has_attachment,
+                        coalesce(source.attachment_count, '') as attachment_count,
+                        coalesce(source.url, '') as attachment,
+                        coalesce(source.split_row_type, '') as split_row_type,
+                        coalesce(source.remark, '') as remark,
+                        coalesce(source.desc_reason, '') as desc_reason,
+                        coalesce(source.desc_details, '') as desc_details,
+                        coalesce(source.desc_project, '') as desc_project,
+                        coalesce(adjustment.adjustment_log, '') as adjustment_log,
+                        ''::text as download_info,
+                        {_flow_canonical_row_sql(recognized_project_sql)}
+                          as canonical_content_row
+                {detail_from_sql}
+                cross join attribution_lookup attribution_map
                 join source_transactions source
                   on source.source_key=leaf.source_key and source.record_key=leaf.record_key
                  and coalesce(source.is_deleted,0)=0
@@ -1287,56 +1437,103 @@ class PostgresReadModelProvider:
                 left join cloud_contract_row_overrides override
                   on override.org_id=leaf.org_id and override.row_id=leaf.row_id
                  and coalesce(override.is_deleted,0)=0
-                left join business_contract_attribution_rows attribution
-                  on attribution.org_id=leaf.org_id and attribution.row_id=leaf.row_id
+                left join lateral (
+                  select attribution_map.rows->leaf.row_id->>0 as contract_ids_json,
+                         coalesce(
+                           (attribution_map.rows->leaf.row_id->>1)::bigint, 0
+                         ) as output_revision
+                ) attribution on true
+                left join lateral (
+                  select string_agg(
+                    concat_ws(' → ', history.payload->>'old_value', history.payload->>'new_value'),
+                    E'\n' order by history.migrated_at, history.source_key
+                  ) as adjustment_log
+                  from business_adjustment_history history
+                  where history.reference_key in (
+                    leaf.row_id, leaf.record_key, leaf.record_id::text
+                  )
+                     or history.payload->>'row_id'=leaf.row_id
+                     or history.payload->>'record_id'=leaf.record_id::text
+                ) adjustment on true
                 where leaf.org_id=%s
             """
+            unpaged_detail_query = detail_query
             params: tuple[Any, ...]
-            if flow_query is not None:
-                where_sql, query_params, order_sql = _flow_query_sql(flow_query)
+            org_keyset_page = not clean_project_ids and flow_query is None
+            if org_keyset_page:
+                leaf_cursor_sql = ""
+                leaf_cursor_params: tuple[Any, ...] = ()
+                if cursor_key is not None:
+                    leaf_cursor_sql = """
+                      and (org_id,record_id,sort_order,row_id,source_key)
+                          > (%s,%s,%s,%s,%s)
+                    """
+                    leaf_cursor_params = cursor_key
+                page_leaf_sql = f"""
+                from (
+                  select * from business_flow_projection_leaf_rows
+                  where org_id=%s {leaf_cursor_sql}
+                  order by org_id,record_id,sort_order,row_id,source_key
+                  limit %s
+                ) leaf
+                """
+                page_detail_from_sql = detail_from_sql.replace(
+                    "from business_flow_projection_leaf_rows leaf",
+                    page_leaf_sql,
+                    1,
+                )
                 detail_query = detail_query.replace(
-                    "select scope.project_id as recognized_project_id,",
+                    detail_from_sql,
+                    page_detail_from_sql,
+                    1,
+                )
+                params = (
+                    *detail_params[:-1],
+                    self._org_id,
+                    *leaf_cursor_params,
+                    clean_limit + 1,
+                    detail_params[-1],
+                )
+            elif flow_query is not None:
+                where_sql, query_params, order_sql = _flow_query_sql(
+                    flow_query,
+                    recognized_project_sql=cursor_project_sql,
+                )
+                detail_query = detail_query.replace(
+                    f"select {recognized_project_sql} as recognized_project_id,",
                     "select count(*) over() as query_total_count, "
-                    "scope.project_id as recognized_project_id,",
+                    f"{recognized_project_sql} as recognized_project_id,",
                     1,
                 )
                 detail_query += where_sql
-                params = (
-                    self._org_id,
-                    list(clean_project_ids),
-                    self._org_id,
-                    *query_params,
-                    clean_limit,
-                    query_offset,
-                )
+                params = (*detail_params, *query_params, clean_limit, query_offset)
             elif cursor_key is not None:
-                detail_query += """
-                  and (scope.project_id, leaf.source_key,
-                       leaf.record_key, leaf.row_id) > (%s,%s,%s,%s)
+                detail_query += f"""
+                  and ({cursor_project_sql}, leaf.record_id,
+                       leaf.sort_order, leaf.row_id, leaf.source_key) > (%s,%s,%s,%s,%s)
                 """
                 params = (
-                    self._org_id,
-                    list(clean_project_ids),
-                    self._org_id,
+                    *detail_params,
                     cursor_key[0],
                     cursor_key[1],
                     cursor_key[2],
                     cursor_key[3],
+                    cursor_key[4],
                     clean_limit + 1,
                 )
             else:
-                params = (
-                    self._org_id,
-                    list(clean_project_ids),
-                    self._org_id,
-                    clean_limit + 1,
-                )
+                params = (*detail_params, clean_limit + 1)
             if flow_query is not None:
                 detail_query += order_sql + " limit %s offset %s"
+            elif org_keyset_page:
+                detail_query += f"""
+                    order by {cursor_project_sql}, leaf.record_id,
+                             leaf.sort_order, leaf.row_id, leaf.source_key
+                """
             else:
-                detail_query += """
-                    order by scope.project_id, leaf.source_key,
-                             leaf.record_key, leaf.row_id
+                detail_query += f"""
+                    order by {cursor_project_sql}, leaf.record_id,
+                             leaf.sort_order, leaf.row_id, leaf.source_key
                     limit %s
                 """
             fetched = fetch(detail_query, params)
@@ -1360,30 +1557,46 @@ class PostgresReadModelProvider:
                     output_revision=output_revision,
                     scope_hash=scope_hash,
                     key=(
-                        last["recognized_project_id"],
-                        last["source_key"],
-                        last["record_key"],
+                        last["_cursor_project_id"],
+                        last["record_id"],
+                        last["sort_order"],
                         last["row_id"],
+                        last["source_key"],
                     ),
                 )
-            base_cache_key = (output_revision, scope_hash)
+            base_cache_key = (output_revision, _flow_scope_hash(clean_project_ids))
             with self._flow_base_cache_lock:
                 cached_base = (
                     self._flow_base_cache_payload
                     if self._flow_base_cache_key == base_cache_key
                     else None
                 )
-            if flow_query is not None and cached_base is not None:
-                cached_rollups, base_total_count = cached_base
-                rollups = [deepcopy(row) for row in cached_rollups]
+            if cached_base is not None and _int(cached_base.get("event_sequence")) != int(
+                event_sequence
+            ):
+                cached_base = self._advance_flow_content_cache(
+                    cached_base,
+                    unpaged_detail_query=unpaged_detail_query,
+                    detail_params=detail_params,
+                    project_ids=clean_project_ids,
+                    event_sequence=int(event_sequence),
+                )
+                if cached_base is not None:
+                    with self._flow_base_cache_lock:
+                        self._flow_base_cache_payload = cached_base
+            if cached_base is not None:
+                rollups = [deepcopy(row) for row in cached_base["rollups"]]
+                base_total_count = _int(cached_base.get("total_count"))
+                full_content_hash = _text(cached_base.get("full_content_hash"))
             else:
-                raw_rollups = fetch(
-                    """with scoped_records as materialized (
+                if clean_project_ids:
+                    raw_rollups = fetch(
+                        f"""with scoped_records as materialized (
                       select scoped.org_id,scoped.source_key,scoped.record_key
                       from business_flow_projection_leaf_rows scoped
                       where scoped.org_id=%s
                         and scoped.is_leaf=true
-                        and scoped.recognized_project_id=any(%s)
+                        {project_scope_sql}
                       group by scoped.org_id,scoped.source_key,scoped.record_key
                     ), exact_count as (
                       select count(*) as row_count
@@ -1402,31 +1615,85 @@ class PostgresReadModelProvider:
                            count(*) as row_count, max(output_revision) as output_revision,
                            (select row_count from exact_count) as total_count
                     from business_flow_projection_leaf_rows
-                    where org_id=%s and recognized_project_id=any(%s) and is_leaf=true
+                    where org_id=%s
+                      and (%s::boolean or recognized_project_id=any(%s::text[]))
+                      and is_leaf=true
                     group by recognized_project_id
                     order by recognized_project_id""",
-                    (
-                        self._org_id,
-                        list(clean_project_ids),
-                        self._org_id,
-                        self._org_id,
-                        list(clean_project_ids),
-                    ),
-                )
+                        (
+                            self._org_id,
+                            list(clean_project_ids),
+                            self._org_id,
+                            self._org_id,
+                            False,
+                            list(clean_project_ids),
+                        ),
+                    )
+                else:
+                    raw_rollups = fetch(
+                        """select leaf.recognized_project_id,
+                               sum(leaf.split_amount) as split_amount,
+                               count(*) as row_count,
+                               max(leaf.output_revision) as output_revision
+                        from business_flow_projection_leaf_rows leaf
+                        join source_transactions source
+                          on source.source_key=leaf.source_key
+                         and source.record_key=leaf.record_key
+                         and coalesce(source.is_deleted,0)=0
+                        where leaf.org_id=%s and leaf.is_leaf=true
+                        group by leaf.recognized_project_id
+                        order by leaf.recognized_project_id""",
+                        (self._org_id,),
+                    )
                 rollups = [_flow_rollup(row) for row in raw_rollups]
                 base_total_count = (
                     _int(raw_rollups[0].get("total_count"))
                     if raw_rollups and "total_count" in raw_rollups[0]
                     else sum(_int(row.get("row_count")) for row in rollups)
                 )
-                with self._flow_base_cache_lock:
-                    self._flow_base_cache_key = base_cache_key
-                    self._flow_base_cache_payload = (
-                        tuple(deepcopy(row) for row in rollups),
-                        base_total_count,
+                (
+                    base_total_count,
+                    full_content_hash,
+                    content_inventory,
+                ) = self._flow_content_inventory(
+                    unpaged_detail_query,
+                    detail_params,
+                )
+                if (
+                    raw_rollups
+                    and "total_count" in raw_rollups[0]
+                    and _int(raw_rollups[0].get("total_count")) != base_total_count
+                ):
+                    raise ReadModelUnavailable(
+                        "flow projection full-content hash input count changed during read"
                     )
+                with self._flow_base_cache_lock:
+                    encoded_inventory = tuple(
+                        _flow_inventory_line(entry[2]) for entry in content_inventory
+                    )
+                    self._flow_base_cache_key = base_cache_key
+                    self._flow_base_cache_payload = {
+                        "rollups": tuple(deepcopy(row) for row in rollups),
+                        "total_count": base_total_count,
+                        "full_content_hash": full_content_hash,
+                        "event_sequence": int(event_sequence),
+                        "content_inventory": content_inventory,
+                        "encoded_inventory": encoded_inventory,
+                    }
             if flow_query is None:
                 total_count = base_total_count
+            else:
+                query_where_sql, query_params, query_order_sql = _flow_query_sql(
+                    flow_query,
+                    recognized_project_sql=cursor_project_sql,
+                )
+                query_full_rows = fetch(
+                    unpaged_detail_query + query_where_sql + query_order_sql,
+                    (*detail_params, *query_params),
+                )
+                result_content_hash = _flow_details_content_hash(
+                    [_flow_detail(row) for row in query_full_rows]
+                )
         base_logical_hash = _a8_canonical_hash(
             {
                 "schema_version": "flow_projection.logical.v1",
@@ -1451,7 +1718,11 @@ class PostgresReadModelProvider:
         payload = {
             "schema_version": "flow_projection.v1",
             "output_revision": output_revision,
-            "projection_revision": output_revision,
+            "projection_revision": (
+                f"flow:{output_revision}:{int(event_sequence)}"
+                if int(event_sequence) > 0
+                else output_revision
+            ),
             "generated_at": generated_at,
             "project_ids": list(clean_project_ids),
             "details": details,
@@ -1461,6 +1732,10 @@ class PostgresReadModelProvider:
             "base_total_count": base_total_count,
             "base_logical_hash": base_logical_hash,
             "query_hash": query_hash,
+            "full_content_hash": full_content_hash,
+            "result_content_hash": (
+                result_content_hash if flow_query is not None else full_content_hash
+            ),
             "has_more": has_more,
             "next_cursor": next_cursor,
         }
@@ -2345,6 +2620,112 @@ class PostgresReadModelProvider:
                 failed=failed,
             )
 
+    def _flow_content_inventory(
+        self,
+        unpaged_detail_query: str,
+        params: tuple[Any, ...],
+    ) -> tuple[int, str, tuple[tuple[str, int, str], ...]]:
+        ordered_query = (
+            "select row_id,record_id,canonical_content_row from ("
+            + unpaged_detail_query
+            + ") canonical_rows order by cursor_project_id,record_id,"
+            "sort_order,row_id,source_key"
+        )
+        rows = self._fetchall(ordered_query, params)
+        inventory = tuple(
+            (
+                _text(row.get("row_id")),
+                _int(row.get("record_id")),
+                _text(row.get("canonical_content_row")),
+            )
+            for row in rows
+        )
+        return (
+            len(inventory),
+            _flow_inventory_hash(inventory),
+            inventory,
+        )
+
+    def _advance_flow_content_cache(
+        self,
+        cached: Mapping[str, Any],
+        *,
+        unpaged_detail_query: str,
+        detail_params: tuple[Any, ...],
+        project_ids: tuple[str, ...],
+        event_sequence: int,
+    ) -> dict[str, Any] | None:
+        previous_sequence = _int(cached.get("event_sequence"))
+        if previous_sequence <= 0 or event_sequence <= previous_sequence:
+            return None
+        scope_sql = ""
+        scope_params: tuple[Any, ...] = ()
+        if project_ids:
+            scope_sql = "and (scope_key=%s or scope_key=any(%s::text[]))"
+            scope_params = ("__org__", list(project_ids))
+        events = self._fetchall(
+            f"""select event_sequence,entity_type,field_key,authoritative_result
+                from business_change_events
+                where org_id=%s and event_sequence>%s and event_sequence<=%s
+                  {scope_sql}
+                order by event_sequence""",
+            (self._org_id, previous_sequence, event_sequence, *scope_params),
+        )
+        if (
+            not events
+            or _int(events[-1].get("event_sequence")) != event_sequence
+            or any(
+                _text(event.get("entity_type")) != "cell_state"
+                or _text(event.get("field_key")) != "include_in_dynamic"
+                for event in events
+            )
+        ):
+            return None
+        record_ids = sorted(
+            {
+                _int(_json_value(event.get("authoritative_result")).get("record_id"))
+                for event in events
+            }
+            - {0}
+        )
+        if not record_ids:
+            return None
+        changed_rows = self._fetchall(
+            "select row_id,record_id,canonical_content_row from ("
+            + unpaged_detail_query
+            + ") canonical_rows where record_id=any(%s::bigint[])",
+            (*detail_params, record_ids),
+        )
+        changed = {
+            _text(row.get("row_id")): (
+                _text(row.get("row_id")),
+                _int(row.get("record_id")),
+                _text(row.get("canonical_content_row")),
+            )
+            for row in changed_rows
+        }
+        inventory = tuple(cached.get("content_inventory") or ())
+        expected_keys = {row_id for row_id, record_id, _ in inventory if record_id in record_ids}
+        if not expected_keys or set(changed) != expected_keys:
+            return None
+        updated_inventory = tuple(changed.get(entry[0], entry) for entry in inventory)
+        encoded_inventory = list(cached.get("encoded_inventory") or ())
+        if len(encoded_inventory) != len(inventory):
+            encoded_inventory = [_flow_inventory_line(entry[2]) for entry in inventory]
+        for index, entry in enumerate(updated_inventory):
+            if entry is not inventory[index]:
+                encoded_inventory[index] = _flow_inventory_line(entry[2])
+        digest = hashlib.sha256()
+        for encoded in encoded_inventory:
+            digest.update(encoded)
+        return {
+            **dict(cached),
+            "event_sequence": event_sequence,
+            "full_content_hash": digest.hexdigest(),
+            "content_inventory": updated_inventory,
+            "encoded_inventory": tuple(encoded_inventory),
+        }
+
     def _fetchall_optional(self, query: str, params: tuple[Any, ...]) -> list[dict[str, Any]]:
         try:
             return self._fetchall(query, params)
@@ -2546,13 +2927,23 @@ def _json_dict(value: Any) -> dict[str, Any]:
 
 
 def _flow_detail(row: Mapping[str, Any]) -> dict[str, Any]:
+    recognized_code = _text(row.get("recognized_cost_code"))
+    detail_parts = (
+        ("【原因】" + _text(row.get("desc_reason"))) if _text(row.get("desc_reason")) else "",
+        ("【明细】" + _text(row.get("desc_details"))) if _text(row.get("desc_details")) else "",
+        ("【归属】" + _text(row.get("desc_project"))) if _text(row.get("desc_project")) else "",
+    )
     return {
         "recognized_project_id": _text(row.get("recognized_project_id")),
+        "_cursor_project_id": _text(row.get("cursor_project_id")),
         "source_key": _text(row.get("source_key")),
         "record_key": _text(row.get("record_key")),
         "record_id": _int(row.get("record_id")),
         "row_id": _text(row.get("row_id")),
         "parent_row_id": _text(row.get("parent_row_id")),
+        "parent_row_key": _text(row.get("parent_row_id")),
+        "row_kind": "detail",
+        "is_group": False,
         "level": _int(row.get("level")),
         "sort_order": _int(row.get("sort_order")),
         "is_leaf": bool(row.get("is_leaf")),
@@ -2560,7 +2951,6 @@ def _flow_detail(row: Mapping[str, Any]) -> dict[str, Any]:
         "cost_code": _text(row.get("cost_code")),
         "recognized_project_state": _text(row.get("recognized_project_state")),
         "recognized_project_name": _text(row.get("recognized_project_name")),
-        "recognized_cost_code": _text(row.get("recognized_cost_code")),
         "recognized_cost_code_state": _text(row.get("recognized_cost_code_state")),
         "recognized_cost_code_desc": _text(row.get("recognized_cost_code_desc")),
         "flow_amount": _to_float(row.get("flow_amount")),
@@ -2578,8 +2968,29 @@ def _flow_detail(row: Mapping[str, Any]) -> dict[str, Any]:
         "raw_payee": _text(row.get("raw_payee")),
         "vendor_id": _text(row.get("vendor_id")),
         "vendor_name": _text(row.get("vendor_name")),
+        "vendor_state": _text(row.get("vendor_state")),
         "desc_reason": _text(row.get("desc_reason")),
         "desc_details": _text(row.get("desc_details")),
+        "desc_project": _text(row.get("desc_project")),
+        "attributed_contract": " | ".join(
+            _text(item) for item in (_json_value(row.get("contract_ids_json")) or ()) if _text(item)
+        ),
+        "sw_cost_code": _text(row.get("cost_code") or row.get("sw_cost_code")),
+        "recognized_cost_code": recognized_code or _text(row.get("cost_code")),
+        "flow_detail": "\n".join(value for value in detail_parts if value),
+        "payer": _text(row.get("payer")),
+        "payee": _text(row.get("raw_payee")),
+        "recognized_vendor_name": _text(row.get("vendor_name") or row.get("raw_payee")),
+        "flow_type": _text(row.get("flow_type")),
+        "request_no": _text(row.get("request_no")),
+        "flow_status": _text(row.get("flow_status")),
+        "has_attachment": _text(row.get("has_attachment")),
+        "attachment_count": _text(row.get("attachment_count")),
+        "attachment": _text(row.get("attachment")),
+        "split_row_type": _text(row.get("split_row_type")),
+        "remark": _text(row.get("remark")),
+        "adjustment_log": _text(row.get("adjustment_log")),
+        "download_info": _text(row.get("download_info")),
     }
 
 
@@ -2590,6 +3001,35 @@ def _flow_rollup(row: Mapping[str, Any]) -> dict[str, Any]:
         "row_count": _int(row.get("row_count")),
         "output_revision": _int(row.get("output_revision")),
     }
+
+
+def _flow_details_content_hash(rows: Sequence[Mapping[str, Any]]) -> str:
+    canonical_rows = []
+    for raw in rows:
+        row = dict(raw)
+        row.update(flow_display_aliases(row))
+        canonical_rows.append(row)
+    return canonical_flow_content_hash(canonical_rows)
+
+
+def _flow_serialized_content_hash(rows: Sequence[Mapping[str, Any]]) -> str:
+    digest = hashlib.sha256()
+    for row in rows:
+        serialized = _text(row.get("canonical_content_row")).encode("utf-8")
+        digest.update(base64.b64encode(serialized))
+        digest.update(b"\n")
+    return digest.hexdigest()
+
+
+def _flow_inventory_hash(inventory: Sequence[tuple[str, int, str]]) -> str:
+    digest = hashlib.sha256()
+    for _, _, serialized in inventory:
+        digest.update(_flow_inventory_line(serialized))
+    return digest.hexdigest()
+
+
+def _flow_inventory_line(serialized: str) -> bytes:
+    return base64.b64encode(serialized.encode("utf-8")) + b"\n"
 
 
 def _money_float(value: Any) -> float:
@@ -2656,7 +3096,7 @@ def _encode_flow_cursor(
     *,
     output_revision: int,
     scope_hash: str,
-    key: tuple[str, str, str, str],
+    key: tuple[str, int, int, str, str],
 ) -> str:
     raw = json.dumps(
         [output_revision, scope_hash, *key],
@@ -2671,7 +3111,7 @@ def _decode_flow_cursor(
     *,
     output_revision: int,
     scope_hash: str,
-) -> tuple[str, str, str, str] | None:
+) -> tuple[str, int, int, str, str] | None:
     clean = _text(cursor)
     if not clean:
         return None
@@ -2682,13 +3122,23 @@ def _decode_flow_cursor(
         raise InvalidReadModelCursor("flow projection cursor is invalid") from exc
     if (
         not isinstance(value, list)
-        or len(value) != 6
+        or len(value) != 7
         or _int(value[0]) != output_revision
         or _text(value[1]) != scope_hash
-        or not all(_text(item) for item in value[2:])
+        or not _text(value[2])
+        or isinstance(value[3], bool)
+        or isinstance(value[4], bool)
+        or not _text(value[5])
+        or not _text(value[6])
     ):
         raise InvalidReadModelCursor("flow projection cursor does not match this revision or scope")
-    return _text(value[2]), _text(value[3]), _text(value[4]), _text(value[5])
+    return (
+        _text(value[2]),
+        _int(value[3]),
+        _int(value[4]),
+        _text(value[5]),
+        _text(value[6]),
+    )
 
 
 _FLOW_QUERY_COLUMNS = (
@@ -2796,6 +3246,10 @@ def _normalize_flow_query(value: Any) -> dict[str, Any]:
             or any(not isinstance(item, str) for item in selected_colors)
         ):
             raise InvalidReadModelCursor("flow query selected colors are invalid")
+        if selected_colors is not None:
+            raise InvalidReadModelCursor(
+                "flow authoritative queries do not support presentation color filters"
+            )
         normalized = {
             "text_mode": _text(spec.get("text_mode")) or "包含",
             "text_query": str(spec.get("text_query") or ""),
@@ -2803,10 +3257,14 @@ def _normalize_flow_query(value: Any) -> dict[str, Any]:
             "text_query2": str(spec.get("text_query2") or ""),
             "text_join": _text(spec.get("text_join")) or "与",
         }
+        if normalized["text_mode"] not in {"包含", "不包含", "等于", "不等于", "开头是", "结尾是"}:
+            raise InvalidReadModelCursor("flow query text mode is unsupported")
+        if normalized["text_mode2"] not in {"包含", "不包含", "等于", "不等于", "开头是", "结尾是"}:
+            raise InvalidReadModelCursor("flow query secondary text mode is unsupported")
+        if normalized["text_join"] not in {"与", "或"}:
+            raise InvalidReadModelCursor("flow query text join is unsupported")
         if selected_values is not None:
             normalized["selected_values"] = sorted(set(selected_values))
-        if selected_colors is not None:
-            normalized["selected_colors"] = sorted(set(selected_colors))
         for bound in ("num_min", "num_max"):
             raw_bound = spec.get(bound)
             if raw_bound is not None:
@@ -2859,6 +3317,8 @@ _FLOW_SQL_NUMBER_PATTERN = (
 
 def _flow_query_sql(
     query: Mapping[str, Any],
+    *,
+    recognized_project_sql: str = "scope.project_id",
 ) -> tuple[str, tuple[Any, ...], str]:
     """Compile a validated flow query onto the complete PostgreSQL projection."""
 
@@ -2927,8 +3387,6 @@ def _flow_query_sql(
             )
             continue
         cell = _flow_query_cell_sql(str(key))
-        if cell == "''":
-            continue
         numeric = _flow_numeric_cell_sql(cell)
         order_parts.extend(
             (
@@ -2939,10 +3397,11 @@ def _flow_query_sql(
         )
     order_parts.extend(
         (
-            "scope.project_id asc",
-            "leaf.source_key asc",
-            "leaf.record_key asc",
+            f"{recognized_project_sql} asc",
+            "leaf.record_id asc",
+            "leaf.sort_order asc",
             "leaf.row_id asc",
+            "leaf.source_key asc",
         )
     )
     where_sql = "" if not conditions else " and " + " and ".join(conditions)
@@ -2955,26 +3414,112 @@ def _flow_query_cell_sql(key: str) -> str:
             "coalesce(nullif(override.contract_ids_json, ''), "
             "nullif(attribution.contract_ids_json, ''), '[]')"
         )
-        return f"replace(({raw})::jsonb::text, chr(34), chr(39))"
+        return (
+            "coalesce((select string_agg(value, ' | ' order by ordinal) "
+            f"from jsonb_array_elements_text(({raw})::jsonb) "
+            "with ordinality as contracts(value, ordinal)), '')"
+        )
     if key == "recognized_cost_code":
-        return "coalesce(leaf.recognized_cost_code, '')"
+        return (
+            "concat_ws(' ', nullif(coalesce(nullif(leaf.recognized_cost_code, ''), "
+            "leaf.cost_code, ''), ''), "
+            "nullif(coalesce(leaf.recognized_cost_code_desc, ''), ''))"
+        )
+    if key == "sw_cost_code":
+        return (
+            "coalesce(nullif(leaf.cost_code, ''), nullif(source.sw_cost_code, ''), "
+            "source.desc_cost_code, '')"
+        )
     if key == "flow_detail":
-        return "coalesce(source.desc_details, '')"
+        return (
+            "concat_ws(E'\\n', "
+            "case when coalesce(source.desc_reason,'')<>'' then '【原因】'||source.desc_reason end, "
+            "case when coalesce(source.desc_details,'')<>'' then '【明细】'||source.desc_details end, "
+            "case when coalesce(source.desc_project,'')<>'' then '【归属】'||source.desc_project end)"
+        )
     if key == "flow_amount":
         return _flow_float_text_sql(_flow_amount_numeric_sql())
     if key == "split_amount":
         return _flow_float_text_sql(
-            "round(coalesce(leaf.split_amount, 0)::numeric, 2)::double precision"
+            _flow_half_even_money_sql("coalesce(leaf.split_amount, 0)::numeric")
+            + "::double precision"
         )
     if key == "include_in_dynamic":
-        return "coalesce(cell.value, '')"
+        return (
+            "case when lower(btrim(coalesce(cell.value, ''))) "
+            "in ('否','no','false','0') then '否' else '是' end"
+        )
     if key == "project_name":
         return "coalesce(leaf.project_name, '')"
     if key == "recognized_project_name":
-        return "coalesce(leaf.recognized_project_name, '')"
+        return "coalesce(nullif(leaf.recognized_project_name, ''), leaf.project_name, '')"
     if key == "split_basis":
-        return "coalesce(manual.split_basis, '')"
-    return "''"
+        return "coalesce(nullif(manual.split_basis, ''), leaf.split_basis, source.split_basis, '')"
+    if key == "payer":
+        return "coalesce(source.payer, '')"
+    if key == "payee":
+        return (
+            "coalesce(nullif(source.payee, ''), "
+            "vendor.recognized_vendor_name, '')"
+        )
+    if key == "recognized_vendor_name":
+        return "coalesce(nullif(vendor.recognized_vendor_name, ''), source.payee, '')"
+    if key == "flow_type":
+        return "coalesce(source.flow_type, '')"
+    if key == "request_no":
+        return "coalesce(source.request_no, '')"
+    if key == "flow_status":
+        return "coalesce(source.status, '')"
+    if key == "attachment":
+        count = "coalesce(nullif(substring(source.attachment_count from '[0-9]+'), '')::integer, 0)"
+        return (
+            f"case when {count}>0 then '有/'||({count})::text "
+            "when lower(coalesce(source.has_attachment,'')) in ('yes','是','有','true','1') "
+            "or (coalesce(source.has_attachment,'')='' and coalesce(source.url,'')<>'') "
+            "then '有' else '无' end"
+        )
+    if key == "split_row_type":
+        return (
+            "case leaf.level when 0 then '无需拆分行' when 1 then '流程行' "
+            "when 2 then '拆分项目行' when 3 then '拆分科目行' "
+            "else coalesce(source.split_row_type,'') end"
+        )
+    if key == "remark":
+        return "coalesce(source.remark, '')"
+    if key == "adjustment_log":
+        return "coalesce(adjustment.adjustment_log, '')"
+    if key == "download_info":
+        return "'0 / —'"
+    raise InvalidReadModelCursor(f"flow query column is unsupported: {key}")
+
+
+def _flow_canonical_row_sql(
+    recognized_project_sql: str = "scope.project_id",
+) -> str:
+    identity = {
+        "row_key": "leaf.row_id",
+        "source_key": "leaf.source_key",
+        "record_key": "leaf.record_key",
+        "row_id": "leaf.row_id",
+        "record_id": "leaf.record_id::text",
+        "parent_row_key": "coalesce(leaf.parent_row_id, '')",
+        "level": "leaf.level::text",
+        "sort_order": "leaf.sort_order::text",
+        "is_group": "'false'",
+        "entity_type": "'split_row'",
+        "entity_id": "leaf.row_id",
+        "recognized_project_id": recognized_project_sql,
+    }
+    expressions = []
+    for field in FLOW_CANONICAL_CONTENT_FIELDS:
+        expression = identity.get(field)
+        if expression is None:
+            expression = _flow_query_cell_sql(field)
+        value = f"coalesce(({expression})::text, '')"
+        expressions.append(
+            f"octet_length(convert_to({value}, 'UTF8'))::text || ':' || {value}"
+        )
+    return " || ".join(expressions)
 
 
 def _flow_float_text_sql(numeric: str) -> str:
@@ -2988,6 +3533,24 @@ def _flow_float_text_sql(numeric: str) -> str:
         + "))::numeric::text || '.0' else ("
         + numeric
         + ")::text end)"
+    )
+
+
+def _flow_half_even_money_sql(numeric: str) -> str:
+    scaled = f"(({numeric}) * 100::numeric)"
+    truncated = f"trunc({scaled})"
+    return (
+        "(case when abs("
+        + scaled
+        + " - "
+        + truncated
+        + ") = 0.5::numeric and mod(abs("
+        + truncated
+        + "), 2::numeric) = 0::numeric then "
+        + truncated
+        + " / 100::numeric else round(("
+        + numeric
+        + "), 2) end)"
     )
 
 
@@ -3071,8 +3634,10 @@ def _flow_query_cell(row: Mapping[str, Any], key: str) -> str:
         "split_basis",
     }:
         value = row.get(key)
+    elif key in _FLOW_QUERY_COLUMN_SET:
+        value = row.get(key)
     else:
-        value = ""
+        raise InvalidReadModelCursor(f"flow query column is unsupported: {key}")
     if value is None:
         return ""
     if isinstance(value, bool):

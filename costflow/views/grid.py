@@ -704,6 +704,34 @@ class GridModel(QAbstractTableModel):
         self._levels.extend([0] * len(incoming))
         self.endInsertRows()
 
+    def replace_flat_rows_by_id(self, rows: Sequence[GridRow]) -> None:
+        """Replace verified flat rows by stable identity and repaint only those rows."""
+
+        incoming = list(rows)
+        if not incoming:
+            return
+        positions = {row.row_id: index for index, row in enumerate(self._rows)}
+        if len(positions) != len(self._rows):
+            raise ValueError("authoritative grid row identity is duplicated")
+        changed_indexes: list[int] = []
+        seen: set[str] = set()
+        for row in incoming:
+            if not row.row_id or row.row_id in seen or row.row_id not in positions:
+                raise ValueError("authoritative grid delta row identity is invalid")
+            seen.add(row.row_id)
+            index = positions[row.row_id]
+            self._rows[index] = row
+            changed_indexes.append(index)
+        if not self._cols:
+            return
+        last_column = len(self._cols) - 1
+        for index in changed_indexes:
+            self.dataChanged.emit(
+                self.index(index, 0),
+                self.index(index, last_column),
+                [Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.EditRole],
+            )
+
     def _recompute_outline(self) -> None:
         """据各行 ``cost_code_level`` 重算折叠层级/分组(大改造III B1b)。
         无任何层级行 → 空分组(不折叠), 纵向表头退化为纯行号, 对旧视图零影响。
@@ -2700,6 +2728,21 @@ class Grid(QTableView):
         self._model.append_flat_rows(rows)
         self.set_footer_row(footer)
         self._update_footer_geometry()
+
+    def patch_authoritative_rows(self, *, rows: Sequence[GridRow]) -> None:
+        """Apply a verified same-shape authority delta without a full repaint."""
+
+        if not bool(getattr(self, "_authoritative_flat_layout", False)):
+            raise ValueError("authoritative row delta requires a flat grid layout")
+        if any(
+            row.merge_group
+            or row.shared_columns
+            or row.span_overrides
+            or int(getattr(row, "cost_code_level", 0) or 0)
+            for row in rows
+        ):
+            raise ValueError("authoritative row delta is not flat")
+        self._model.replace_flat_rows_by_id(rows)
 
     def set_marked_header_keys(self, keys: Set[str]) -> None:
         self._header.set_marked_keys(set(keys or ()))

@@ -10,13 +10,14 @@ currently displayed one.  A newer generation always wins.
 from __future__ import annotations
 
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from costflow.views.grid_columns import ViewMode
 
 from .cloud_runtime import (
     canonical_content_hash,
+    canonical_flow_content_hash,
     canonical_preferences_hash,
     canonical_snapshot_content_hash,
 )
@@ -110,6 +111,8 @@ class ValidatedViewSnapshot:
     base_total_count: int = 0
     base_logical_hash: str = ""
     query_hash: str = ""
+    full_content_hash: str = ""
+    result_content_hash: str = ""
 
 
 class CloudAuthorityState:
@@ -167,6 +170,77 @@ class CloudAuthorityState:
                 self._generation += 1
                 self._active_scope_signature = None
             return removed
+
+    def apply_flow_incremental(self, scope: Any, event: Any) -> ValidatedViewSnapshot:
+        """Publish a runtime-verified FLOW row delta without revalidating 43k rows."""
+
+        signature = _scope_signature(scope)
+        payload = getattr(event, "payload", None)
+        if not isinstance(payload, dict) or payload.get("incremental_verified") is not True:
+            raise SnapshotValidationError("FLOW incremental payload is not runtime verified")
+        changed = payload.get("incremental_rows")
+        if not isinstance(changed, list) or not changed:
+            raise SnapshotValidationError("FLOW incremental payload has no changed rows")
+        with self._lock:
+            current = self._snapshots.get(signature)
+            if current is None or signature != self._active_scope_signature:
+                raise SnapshotValidationError("FLOW incremental payload has no active authority")
+            if current.query_hash or len(current.rows) != current.total_count:
+                raise SnapshotValidationError("FLOW incremental source is not complete")
+            rows = list(current.rows)
+            positions = {str(row.get("row_key") or ""): index for index, row in enumerate(rows)}
+            changed_keys: set[str] = set()
+            for raw in changed:
+                row = _validate_row(raw)
+                row_key = str(row.get("row_key") or "")
+                if not row_key or row_key in changed_keys or row_key not in positions:
+                    raise SnapshotValidationError("FLOW incremental row identity is invalid")
+                changed_keys.add(row_key)
+                rows[positions[row_key]] = row
+            paging = payload.get("paging")
+            if not isinstance(paging, dict):
+                raise SnapshotValidationError("FLOW incremental paging identity is missing")
+            try:
+                sequence = int(getattr(event, "sequence", 0) or 0)
+                total_count = int(paging.get("total_count") or 0)
+            except (TypeError, ValueError) as exc:
+                raise SnapshotValidationError("FLOW incremental identity is malformed") from exc
+            full_hash = str(paging.get("full_content_hash") or "")
+            logical_hash = str(paging.get("logical_hash") or "")
+            revision = str(getattr(event, "revision", "") or "")
+            if (
+                sequence <= current.event_sequence
+                or total_count != current.total_count
+                or not revision
+                or not full_hash
+                or not logical_hash
+            ):
+                raise SnapshotValidationError("FLOW incremental revision identity is invalid")
+            updated_payload = dict(current.payload)
+            updated_payload["rows"] = rows
+            updated_payload["projection_revision"] = revision
+            updated_payload["paging"] = dict(paging)
+            updated = replace(
+                current,
+                revision=revision,
+                content_hash=str(getattr(event, "content_hash", "") or ""),
+                event_sequence=sequence,
+                projection_revision=revision,
+                payload=updated_payload,
+                rows=tuple(rows),
+                page_cursor="",
+                next_cursor="",
+                has_more=False,
+                total_count=total_count,
+                logical_hash=logical_hash,
+                base_total_count=total_count,
+                base_logical_hash=logical_hash,
+                query_hash="",
+                full_content_hash=full_hash,
+                result_content_hash=full_hash,
+            )
+            self._snapshots[signature] = updated
+            return updated
 
     def restore(self, scope: Any, snapshot: ValidatedViewSnapshot, *, generation: int) -> None:
         """Restore an already verified page inside the unchanged authority generation."""
@@ -253,6 +327,8 @@ class CloudAuthorityState:
             or page.base_total_count != current.base_total_count
             or page.base_logical_hash != current.base_logical_hash
             or page.query_hash != current.query_hash
+            or page.full_content_hash != current.full_content_hash
+            or page.result_content_hash != current.result_content_hash
             or page.page_cursor != str(cursor or "")
         ):
             raise SnapshotValidationError("cloud view page changed logical revision")
@@ -287,6 +363,8 @@ class CloudAuthorityState:
             or page.event_sequence != int(expected_event_sequence)
             or page.base_logical_hash != str(expected_base_logical_hash or "")
             or not page.query_hash
+            or not page.full_content_hash
+            or not page.result_content_hash
             or page.page_cursor != str(cursor or "")
         ):
             raise SnapshotValidationError("cloud flow query changed base logical revision")
@@ -375,6 +453,10 @@ def validate_view_snapshot(
             validated_rows = validate_runtime_presentation_rows(
                 expected_view_key,
                 validated_rows,
+                allow_external_parents=(
+                    expected_view_key == ViewMode.FLOW.value
+                    and bool((payload.get("paging") or {}).get("cursor"))
+                ),
             )
         except RuntimePresentationError as exc:
             raise SnapshotValidationError(str(exc)) from exc
@@ -425,6 +507,8 @@ def validate_view_snapshot(
     base_total_count = total_count
     base_logical_hash = logical_hash
     query_hash = ""
+    full_content_hash = content_hash
+    result_content_hash = content_hash
     if paging is not None:
         if expected_view_key != ViewMode.FLOW.value or not isinstance(paging, dict):
             raise SnapshotValidationError("cloud snapshot paging contract is invalid")
@@ -440,18 +524,31 @@ def validate_view_snapshot(
         logical_hash = str(paging.get("logical_hash") or "").strip()
         base_logical_hash = str(paging.get("base_logical_hash") or logical_hash).strip()
         query_hash = str(paging.get("query_hash") or "").strip()
+        full_content_hash = str(paging.get("full_content_hash") or "").strip()
+        result_content_hash = str(paging.get("result_content_hash") or "").strip()
         if (
             page_count != len(validated_rows)
             or total_count < page_count
             or base_total_count < total_count
             or not logical_hash
             or not base_logical_hash
+            or not full_content_hash
+            or not result_content_hash
+            or total_count != int(getattr(manifest, "total_count", total_count) or 0)
+            or full_content_hash
+            != str(getattr(manifest, "full_content_hash", full_content_hash) or "")
+            or logical_hash != str(getattr(manifest, "logical_hash", logical_hash) or "")
             or has_more != bool(next_cursor)
             or (query_hash and not page_cursor.startswith("fq"))
             or (not query_hash and base_logical_hash != logical_hash)
             or (not query_hash and base_total_count != total_count)
         ):
             raise SnapshotValidationError("cloud snapshot paging identity is invalid")
+        if not page_cursor and not has_more:
+            if len(validated_rows) != total_count:
+                raise SnapshotValidationError("complete cloud flow row count is invalid")
+            if canonical_flow_content_hash(validated_rows) != result_content_hash:
+                raise SnapshotValidationError("complete cloud flow content hash is invalid")
     return ValidatedViewSnapshot(
         scope=scope,
         revision=revision,
@@ -471,6 +568,8 @@ def validate_view_snapshot(
         base_total_count=base_total_count,
         base_logical_hash=base_logical_hash,
         query_hash=query_hash,
+        full_content_hash=full_content_hash,
+        result_content_hash=result_content_hash,
     )
 
 
