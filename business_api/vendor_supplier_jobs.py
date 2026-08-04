@@ -11,6 +11,7 @@ from costflow.project_map import VendorIndex, VendorResolver, make_vendor
 from costflow.schema import record_id_for_key
 
 from .financial_authority import p1_effective_in_dynamic_sql
+from .flow_leaf_projection import source_record_scope
 from .job_control import checkpoint_job
 
 ORG_ID = "local"
@@ -174,8 +175,10 @@ async def rebuild_vendor_resolution(
 ) -> VendorResolutionResult:
     """Resolve each current projected flow against the active vendor master."""
     job_id = _text(job.get("job_id"))
+    operation_id = _text(job.get("operation_id"))
     source_key = _text(job.get("source_key"))
     source_batch_id = _text(job.get("source_batch_id"))
+    source_records = source_record_scope(job)
     await checkpoint_job(job, stage="vendor_resolution", current=0, total=1)
     await cur.execute(
         """
@@ -194,7 +197,25 @@ async def rebuild_vendor_resolution(
         )
 
     required_flow_revision = 0
-    if source_batch_id:
+    if source_records is not None:
+        await cur.execute(
+            """
+            select output_revision
+            from business_compute_jobs
+            where operation_id=%s and job_type='rebuild_project_resolution'
+              and status='succeeded' and output_revision is not null
+            order by finished_at desc,job_id
+            limit 1
+            """,
+            (operation_id,),
+        )
+        flow_output = await cur.fetchone()
+        if flow_output is None:
+            raise RuntimeError(
+                "vendor resolution requires this operation's persisted project resolution"
+            )
+        required_flow_revision = int(flow_output.get("output_revision") or 0)
+    elif source_batch_id:
         await cur.execute(
             """
             select output_revision
@@ -227,6 +248,22 @@ async def rebuild_vendor_resolution(
     current = await cur.fetchone()
     output_revision = int((current or {}).get("revision") or 0) + 1
 
+    if source_records == ():
+        await _persist_vendor_resolution_output(
+            cur,
+            output_revision=output_revision,
+            job_id=job_id,
+            source_key=source_key,
+            source_batch_id=source_batch_id,
+            row_count=0,
+            flow_output_revision=required_flow_revision,
+        )
+        return VendorResolutionResult(
+            output_revision=output_revision,
+            row_count=0,
+            flow_output_revision=required_flow_revision,
+        )
+
     masters = await _active_vendor_masters(cur)
     master_by_id = {_text(row.get("vendor_id")): row for row in masters}
     resolver = VendorResolver(
@@ -241,11 +278,29 @@ async def rebuild_vendor_resolution(
             ]
         )
     )
-    source_rows = await _projected_source_rows(cur, source_key=source_key)
+    source_rows = await _projected_source_rows(
+        cur,
+        source_key=source_key,
+        source_records=source_records,
+    )
     record_ids = [record_id_for_key(_text(row.get("record_key"))) for row in source_rows]
     overrides = await _vendor_overrides(cur, record_ids=record_ids)
 
-    if source_key:
+    if source_records is not None:
+        source_keys = [item[0] for item in source_records]
+        record_keys = [item[1] for item in source_records]
+        await cur.execute(
+            """with scoped(source_key,record_key) as (
+              select * from unnest(%s::text[], %s::text[])
+            )
+            delete from business_vendor_resolution_rows target
+            using scoped
+            where target.org_id=%s
+              and target.source_key=scoped.source_key
+              and target.record_key=scoped.record_key""",
+            (source_keys, record_keys, ORG_ID),
+        )
+    elif source_key:
         await cur.execute(
             "delete from business_vendor_resolution_rows where org_id=%s and source_key=%s",
             (ORG_ID, source_key),
@@ -293,30 +348,18 @@ async def rebuild_vendor_resolution(
         [required_flow_revision, *(row.flow_output_revision for row in resolved_rows)],
         default=0,
     )
-    await cur.execute(
-        """
-        insert into business_projection_revisions(projection_key,revision,updated_at)
-        values(%s,%s,now()) on conflict(projection_key) do update
-        set revision=excluded.revision,updated_at=excluded.updated_at
-        """,
-        (VENDOR_RESOLUTION_KEY, output_revision),
-    )
-    await cur.execute(
-        """
-        insert into business_vendor_resolution_outputs(
-          output_revision,job_id,job_type,source_key,source_batch_id,
-          row_count,flow_output_revision,created_at
-        ) values(%s,%s,%s,%s,%s,%s,%s,now())
-        """,
-        (
-            output_revision,
-            job_id,
-            VENDOR_RESOLUTION_JOB_TYPE,
-            source_key,
-            source_batch_id,
-            len(resolved_rows),
-            flow_output_revision,
-        ),
+    if required_flow_revision and any(
+        row.flow_output_revision != required_flow_revision for row in resolved_rows
+    ):
+        raise RuntimeError("vendor resolution observed mixed flow revisions in one operation")
+    await _persist_vendor_resolution_output(
+        cur,
+        output_revision=output_revision,
+        job_id=job_id,
+        source_key=source_key,
+        source_batch_id=source_batch_id,
+        row_count=len(resolved_rows),
+        flow_output_revision=flow_output_revision,
     )
     return VendorResolutionResult(
         output_revision=output_revision,
@@ -333,6 +376,7 @@ async def recalculate_supplier_rollups(
     job_id = _text(job.get("job_id"))
     operation_id = _text(job.get("operation_id"))
     project_ids = _project_ids(job)
+    source_records = source_record_scope(job)
     await checkpoint_job(job, stage="supplier_rollups", current=0, total=1)
     await cur.execute(
         """
@@ -383,6 +427,23 @@ async def recalculate_supplier_rollups(
     current = await cur.fetchone()
     output_revision = int((current or {}).get("revision") or 0) + 1
 
+    if source_records == () and not project_ids:
+        await _persist_supplier_rollup_output(
+            cur,
+            output_revision=output_revision,
+            job_id=job_id,
+            project_ids=project_ids,
+            row_count=0,
+            vendor_resolution_revision=vendor_resolution_revision,
+            leaf_output_revision=0,
+        )
+        return SupplierRollupResult(
+            output_revision=output_revision,
+            row_count=0,
+            vendor_resolution_revision=vendor_resolution_revision,
+            leaf_output_revision=0,
+        )
+
     masters = await _active_vendor_masters(cur)
     leaf_rows = await _resolved_leaf_rows(cur, project_ids=project_ids)
 
@@ -421,6 +482,70 @@ async def recalculate_supplier_rollups(
                 total=total_grouped,
             )
 
+    await _persist_supplier_rollup_output(
+        cur,
+        output_revision=output_revision,
+        job_id=job_id,
+        project_ids=project_ids,
+        row_count=len(grouped),
+        vendor_resolution_revision=vendor_resolution_revision,
+        leaf_output_revision=leaf_output_revision,
+    )
+    return SupplierRollupResult(
+        output_revision=output_revision,
+        row_count=len(grouped),
+        vendor_resolution_revision=vendor_resolution_revision,
+        leaf_output_revision=leaf_output_revision,
+    )
+
+
+async def _persist_vendor_resolution_output(
+    cur: Any,
+    *,
+    output_revision: int,
+    job_id: str,
+    source_key: str,
+    source_batch_id: str,
+    row_count: int,
+    flow_output_revision: int,
+) -> None:
+    await cur.execute(
+        """
+        insert into business_projection_revisions(projection_key,revision,updated_at)
+        values(%s,%s,now()) on conflict(projection_key) do update
+        set revision=excluded.revision,updated_at=excluded.updated_at
+        """,
+        (VENDOR_RESOLUTION_KEY, output_revision),
+    )
+    await cur.execute(
+        """
+        insert into business_vendor_resolution_outputs(
+          output_revision,job_id,job_type,source_key,source_batch_id,
+          row_count,flow_output_revision,created_at
+        ) values(%s,%s,%s,%s,%s,%s,%s,now())
+        """,
+        (
+            output_revision,
+            job_id,
+            VENDOR_RESOLUTION_JOB_TYPE,
+            source_key,
+            source_batch_id,
+            row_count,
+            flow_output_revision,
+        ),
+    )
+
+
+async def _persist_supplier_rollup_output(
+    cur: Any,
+    *,
+    output_revision: int,
+    job_id: str,
+    project_ids: tuple[str, ...],
+    row_count: int,
+    vendor_resolution_revision: int,
+    leaf_output_revision: int,
+) -> None:
     await cur.execute(
         """
         insert into business_projection_revisions(projection_key,revision,updated_at)
@@ -441,16 +566,10 @@ async def recalculate_supplier_rollups(
             job_id,
             SUPPLIER_ROLLUP_JOB_TYPE,
             json.dumps(list(project_ids), separators=(",", ":")),
-            len(grouped),
+            row_count,
             vendor_resolution_revision,
             leaf_output_revision,
         ),
-    )
-    return SupplierRollupResult(
-        output_revision=output_revision,
-        row_count=len(grouped),
-        vendor_resolution_revision=vendor_resolution_revision,
-        leaf_output_revision=leaf_output_revision,
     )
 
 
@@ -473,20 +592,38 @@ async def _projected_source_rows(
     cur: Any,
     *,
     source_key: str,
+    source_records: tuple[tuple[str, str], ...] | None,
 ) -> list[dict[str, Any]]:
+    if source_records is not None:
+        source_keys = [item[0] for item in source_records]
+        record_keys = [item[1] for item in source_records]
+        scope_cte = """with scoped(source_key,record_key) as (
+          select * from unnest(%s::text[], %s::text[])
+        )"""
+        scope_join = """join scoped on scoped.source_key=source.source_key
+          and scoped.record_key=source.record_key"""
+        scope_predicate = "coalesce(source.is_deleted,0)=0"
+        params: tuple[Any, ...] = (source_keys, record_keys, ORG_ID)
+    else:
+        scope_cte = ""
+        scope_join = ""
+        scope_predicate = "coalesce(source.is_deleted,0)=0 and (%s='' or source.source_key=%s)"
+        params = (ORG_ID, source_key, source_key)
     await cur.execute(
-        """
+        f"""
+        {scope_cte}
         select source.source_key,source.record_key,coalesce(source.payee,'') as payee,
                source.source_batch_id,max(leaf.output_revision) as flow_output_revision
         from source_transactions source
+        {scope_join}
         join business_flow_projection_leaf_rows leaf
           on leaf.org_id=%s and leaf.source_key=source.source_key
          and leaf.record_key=source.record_key and leaf.is_leaf=true
-        where coalesce(source.is_deleted,0)=0 and (%s='' or source.source_key=%s)
+        where {scope_predicate}
         group by source.source_key,source.record_key,source.payee,source.source_batch_id
         order by source.source_key,source.record_key
         """,
-        (ORG_ID, source_key, source_key),
+        params,
     )
     return [dict(row) for row in await cur.fetchall()]
 

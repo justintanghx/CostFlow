@@ -52,7 +52,12 @@ def test_mapping_registry_impact_and_bind_scope_contract() -> None:
         ("restore_automatic", "project_mapping"),
     } <= set(MUTATION_HANDLERS)
     impact = ImpactGraph().resolve("bind", "project_mapping")
-    assert impact.compute_jobs == ["rebuild_project_resolution", "recalculate_project_rollups"]
+    assert impact.compute_jobs == [
+        "rebuild_project_resolution",
+        "rebuild_vendor_resolution",
+        "recalculate_supplier_rollups",
+        "recalculate_project_rollups",
+    ]
 
     cursor = _Cursor(None, {"project_id": "P2"})
     asyncio.run(

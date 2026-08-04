@@ -21,6 +21,8 @@ from .cloud_runtime import (
     canonical_snapshot_content_hash,
 )
 from .runtime_presentation import (
+    COST_CODE_DISPLAY_FIELDS,
+    PRESENTATION_STRUCTURE_FIELDS,
     RuntimePresentationError,
     validate_runtime_presentation_rows,
 )
@@ -116,9 +118,7 @@ class CloudAuthorityState:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._generation = 0
-        self._active_scope_signature: (
-            tuple[str, str, str, str, tuple[str, ...]] | None
-        ) = None
+        self._active_scope_signature: tuple[str, str, str, str, tuple[str, ...]] | None = None
         self._snapshots: dict[
             tuple[str, str, str, str, tuple[str, ...]],
             ValidatedViewSnapshot,
@@ -143,10 +143,7 @@ class CloudAuthorityState:
     def is_current(self, scope: Any, generation: int) -> bool:
         signature = _scope_signature(scope)
         with self._lock:
-            return (
-                int(generation) == self._generation
-                and signature == self._active_scope_signature
-            )
+            return int(generation) == self._generation and signature == self._active_scope_signature
 
     def current(self, scope: Any) -> ValidatedViewSnapshot | None:
         with self._lock:
@@ -156,10 +153,7 @@ class CloudAuthorityState:
         """Discard a current transport-valid snapshot rejected by the UI schema."""
         signature = _scope_signature(scope)
         with self._lock:
-            if (
-                int(generation) != self._generation
-                or signature != self._active_scope_signature
-            ):
+            if int(generation) != self._generation or signature != self._active_scope_signature:
                 return False
             self._snapshots.pop(signature, None)
             return True
@@ -340,22 +334,50 @@ def validate_view_snapshot(
     if payload.get("complete") is not True:
         raise SnapshotValidationError("cloud snapshot is incomplete")
     projection_revision = _required_revision(
-        payload.get("projection_revision")
-        if "projection_revision" in payload
-        else None,
+        payload.get("projection_revision") if "projection_revision" in payload else None,
         "cloud snapshot projection revision is missing",
     )
     rows = payload.get("rows")
     if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
         raise SnapshotValidationError("cloud snapshot rows are malformed")
+    wire_shape = str(payload.get("wire_shape") or "")
+    expected_wire_shape = {
+        "cost_code": "cost_code_sparse_display.v1",
+        "payment": "payment_identity_widget.v1",
+    }.get(expected_view_key, "")
+    if wire_shape and wire_shape != expected_wire_shape:
+        raise SnapshotValidationError("cloud snapshot wire shape is unsupported for this view")
+    if wire_shape == "cost_code_sparse_display.v1":
+        expanded_rows = []
+        for raw_row in rows:
+            row = dict(raw_row)
+            values = dict(row.get("values") or {})
+            for field in PRESENTATION_STRUCTURE_FIELDS:
+                if field not in row:
+                    raise SnapshotValidationError(
+                        "cloud snapshot sparse presentation is incomplete"
+                    )
+                values[field] = row[field]
+            if expected_view_key == "cost_code":
+                for field in COST_CODE_DISPLAY_FIELDS:
+                    values.setdefault(field, "")
+            row["values"] = values
+            expanded_rows.append(row)
+        rows = expanded_rows
     validated_rows = tuple(_validate_row(row) for row in rows)
-    try:
-        validated_rows = validate_runtime_presentation_rows(
-            expected_view_key,
-            validated_rows,
-        )
-    except RuntimePresentationError as exc:
-        raise SnapshotValidationError(str(exc)) from exc
+    if wire_shape == "payment_identity_widget.v1":
+        row_keys = {row["row_key"] for row in validated_rows}
+        entities = {(row["entity_type"], row["entity_id"]) for row in validated_rows}
+        if len(row_keys) != len(validated_rows) or len(entities) != len(validated_rows):
+            raise SnapshotValidationError("cloud payment identity index is duplicated")
+    else:
+        try:
+            validated_rows = validate_runtime_presentation_rows(
+                expected_view_key,
+                validated_rows,
+            )
+        except RuntimePresentationError as exc:
+            raise SnapshotValidationError(str(exc)) from exc
     presentation = payload.get("presentation")
     if not isinstance(presentation, dict):
         raise SnapshotValidationError("cloud snapshot presentation is malformed")
@@ -416,9 +438,7 @@ def validate_view_snapshot(
         next_cursor = str(paging.get("next_cursor") or "")
         has_more = bool(paging.get("has_more"))
         logical_hash = str(paging.get("logical_hash") or "").strip()
-        base_logical_hash = str(
-            paging.get("base_logical_hash") or logical_hash
-        ).strip()
+        base_logical_hash = str(paging.get("base_logical_hash") or logical_hash).strip()
         query_hash = str(paging.get("query_hash") or "").strip()
         if (
             page_count != len(validated_rows)
@@ -530,17 +550,17 @@ def _validate_row_action(action: str, descriptor: Any) -> dict[str, Any]:
     entity_type = str(descriptor.get("entity_type") or "")
     entity_id = str(descriptor.get("entity_id") or "")
     expected_revision = _required_revision(
-        descriptor.get("expected_revision")
-        if "expected_revision" in descriptor
-        else None,
+        descriptor.get("expected_revision") if "expected_revision" in descriptor else None,
         "cloud snapshot row action revision is missing",
     )
     operations = descriptor.get("operations")
     payload = descriptor.get("payload")
     if not entity_type or not entity_id:
         raise SnapshotValidationError("cloud snapshot row action identity is malformed")
-    if not isinstance(operations, list) or not operations or any(
-        not isinstance(operation, str) or not operation for operation in operations
+    if (
+        not isinstance(operations, list)
+        or not operations
+        or any(not isinstance(operation, str) or not operation for operation in operations)
     ):
         raise SnapshotValidationError("cloud snapshot row action operations are malformed")
     if not isinstance(payload, dict):
@@ -570,9 +590,7 @@ def _validate_presentation_scope(
 ) -> None:
     if not expected_project_id or expected_project_id == "__org__":
         return
-    if "project_id" in metadata and str(metadata.get("project_id") or "") != (
-        expected_project_id
-    ):
+    if "project_id" in metadata and str(metadata.get("project_id") or "") != (expected_project_id):
         raise SnapshotValidationError("cloud snapshot presentation project mismatch")
     if "project_ids" in metadata:
         project_ids = metadata["project_ids"]

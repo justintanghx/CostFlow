@@ -97,6 +97,7 @@ from .repository import (
     _job_project_ids,
 )
 from .runtime_snapshots import (
+    COST_CODE_DISPLAY_FIELDS,
     attach_financial_contract,
     canonical_view_key,
     merge_runtime_pages,
@@ -208,7 +209,9 @@ def _require_project_access(project_ids: list[str], user: UserContext) -> None:
 
 def _read_model_project_scope(project_ids: list[str], user: UserContext) -> tuple[str, ...]:
     del user
-    requested = tuple(sorted({str(value or "").strip() for value in project_ids if str(value or "").strip()}))
+    requested = tuple(
+        sorted({str(value or "").strip() for value in project_ids if str(value or "").strip()})
+    )
     return requested
 
 
@@ -746,9 +749,7 @@ async def _runtime_snapshot_payload(
             lambda: provider.cost_code_dict(limit=bounded, cursor=cursor)
         )
     if clean_view in {"worker_roster", "worker_master"}:
-        return await run_in_threadpool(
-            lambda: provider.worker_roster(limit=bounded, cursor=cursor)
-        )
+        return await run_in_threadpool(lambda: provider.worker_roster(limit=bounded, cursor=cursor))
     if clean_view == "source_transactions":
         return await run_in_threadpool(
             lambda: provider.source_transactions(
@@ -897,9 +898,7 @@ async def _runtime_requested_project_ids(
         if requested != (scope_key,):
             raise ValueError("runtime project_ids do not match the single-project scope")
         return requested
-    available = set(
-        await _runtime_project_ids(provider, scope_key=ORG_SCOPE_KEY, user=user)
-    )
+    available = set(await _runtime_project_ids(provider, scope_key=ORG_SCOPE_KEY, user=user))
     if not set(requested).issubset(available):
         raise ValueError("runtime project_ids contain an unknown project")
     return requested
@@ -998,6 +997,7 @@ async def _runtime_complete_snapshot_payload(
     limit: int = 1000,
     source_keys: tuple[str, ...] = (),
     project_ids: tuple[str, ...] = (),
+    preferences: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Publish a complete small view or one revision-bound flow page."""
     clean_view = canonical_view_key(view_key)
@@ -1073,17 +1073,69 @@ async def _runtime_complete_snapshot_payload(
         project_ids=project_ids,
         allow_financial_project_subset=implicit_org_scope,
     )
-    preference_reader = getattr(provider, "user_column_preferences", None)
-    if callable(preference_reader):
-        preferences = await run_in_threadpool(
-            lambda: preference_reader(user_id=user.user_id, view_key=canonical_view_key(view_key))
-        )
-    else:
-        preferences = {}
+    if preferences is None:
+        preference_reader = getattr(provider, "user_column_preferences", None)
+        if callable(preference_reader):
+            preferences = await run_in_threadpool(
+                lambda: preference_reader(
+                    user_id=user.user_id,
+                    view_key=canonical_view_key(view_key),
+                )
+            )
+        else:
+            preferences = {}
     return normalize_runtime_snapshot(view_key, merged, preferences=preferences)
 
 
-_RUNTIME_SNAPSHOT_CACHE_LIMIT = 8
+_RUNTIME_SNAPSHOT_CACHE_LIMIT = 16
+
+
+def _compact_runtime_payload(view_key: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Remove wire-only duplication after the full runtime contract is validated."""
+
+    clean_view = canonical_view_key(view_key)
+    if clean_view not in {"cost_code", "payment"}:
+        return payload
+    compact = dict(payload)
+    compact_rows: list[dict[str, Any]] = []
+    for raw_row in payload.get("rows") or ():
+        row = dict(raw_row)
+        editable = {
+            str(field or "").strip()
+            for field in row.get("editable_fields") or ()
+            if str(field or "").strip()
+        }
+        values = dict(row.get("values") or {})
+        if clean_view == "cost_code":
+            row["values"] = {
+                key: value
+                for key, value in values.items()
+                if (key in COST_CODE_DISPLAY_FIELDS or key in editable)
+                and (key in editable or value not in ("", None, [], {}))
+            }
+            compact_rows.append(row)
+            continue
+        identity_fields = (
+            "row_key",
+            "entity_type",
+            "entity_id",
+            "row_revision",
+            "field_revisions",
+            "editable_fields",
+            "field_mutations",
+            "row_actions",
+        )
+        compact_rows.append(
+            {
+                **{key: row[key] for key in identity_fields},
+                "values": {key: values[key] for key in editable if key in values},
+            }
+        )
+    compact["rows"] = compact_rows
+    compact["wire_shape"] = (
+        "cost_code_sparse_display.v1" if clean_view == "cost_code" else "payment_identity_widget.v1"
+    )
+    return compact
 
 
 async def _runtime_materialized_snapshot(
@@ -1102,12 +1154,24 @@ async def _runtime_materialized_snapshot(
 ) -> tuple[dict[str, Any], str, str, str]:
     """Reuse one exact-hash snapshot while its durable event cursor is unchanged."""
 
+    clean_view = canonical_view_key(view_key)
+    preference_reader = getattr(provider, "user_column_preferences", None)
+    if callable(preference_reader):
+        preferences = await run_in_threadpool(
+            lambda: preference_reader(user_id=user.user_id, view_key=clean_view)
+        )
+    else:
+        preferences = {}
+    preference_hash = canonical_content_hash(preferences)
+    permission_identity = (
+        (user.user_id, user.role, tuple(user.project_ids))
+        if clean_view in {"permissions", "permission_self"}
+        else ()
+    )
     cache_key = (
-        user.user_id,
-        user.role,
         user.org_id,
-        tuple(user.project_ids),
-        view_key,
+        permission_identity,
+        clean_view,
         scope_key,
         cursor,
         int(limit),
@@ -1115,6 +1179,7 @@ async def _runtime_materialized_snapshot(
         project_ids,
         event_scope_keys,
         int(event_sequence),
+        preference_hash,
     )
     cached = cache.get(cache_key)
     if cached is not None:
@@ -1129,11 +1194,14 @@ async def _runtime_materialized_snapshot(
         limit=limit,
         source_keys=source_keys,
         project_ids=project_ids,
+        preferences=preferences,
     )
+    payload = _compact_runtime_payload(clean_view, payload)
     content_hash = canonical_snapshot_content_hash(payload)
-    revision = str(
-        payload.get("projection_revision") if isinstance(payload, dict) else ""
-    ).strip() or f"{view_key}:{event_sequence}:{content_hash[:16]}"
+    revision = (
+        str(payload.get("projection_revision") if isinstance(payload, dict) else "").strip()
+        or f"{view_key}:{event_sequence}:{content_hash[:16]}"
+    )
     generated_at = str(payload.get("generated_at") if isinstance(payload, dict) else "")
     materialized = (payload, content_hash, revision, generated_at)
     cache[cache_key] = materialized
@@ -1661,20 +1729,23 @@ def create_app(
                 scope_key=scope,
                 scope_keys=event_scope_keys,
             )
-            payload, content_hash, projection_revision, generated_at = (
-                await _runtime_materialized_snapshot(
-                    app.state.runtime_snapshot_cache,
-                    provider,
-                    view_key=view_key,
-                    scope_key=scope,
-                    user=user,
-                    event_sequence=event_sequence,
-                    event_scope_keys=tuple(event_scope_keys),
-                    cursor=cursor,
-                    limit=limit,
-                    source_keys=tuple(source_keys),
-                    project_ids=tuple(project_ids),
-                )
+            (
+                payload,
+                content_hash,
+                projection_revision,
+                generated_at,
+            ) = await _runtime_materialized_snapshot(
+                app.state.runtime_snapshot_cache,
+                provider,
+                view_key=view_key,
+                scope_key=scope,
+                user=user,
+                event_sequence=event_sequence,
+                event_scope_keys=tuple(event_scope_keys),
+                cursor=cursor,
+                limit=limit,
+                source_keys=tuple(source_keys),
+                project_ids=tuple(project_ids),
             )
         except (ReadModelUnavailable, InvalidReadModelCursor) as exc:
             raise HTTPException(
@@ -1728,20 +1799,18 @@ def create_app(
                 scope_key=scope,
                 scope_keys=event_scope_keys,
             )
-            payload, content_hash, revision, generated_at = (
-                await _runtime_materialized_snapshot(
-                    app.state.runtime_snapshot_cache,
-                    provider,
-                    view_key=view_key,
-                    scope_key=scope,
-                    user=user,
-                    event_sequence=event_sequence,
-                    event_scope_keys=tuple(event_scope_keys),
-                    cursor=cursor,
-                    limit=limit,
-                    source_keys=tuple(source_keys),
-                    project_ids=tuple(project_ids),
-                )
+            payload, content_hash, revision, generated_at = await _runtime_materialized_snapshot(
+                app.state.runtime_snapshot_cache,
+                provider,
+                view_key=view_key,
+                scope_key=scope,
+                user=user,
+                event_sequence=event_sequence,
+                event_scope_keys=tuple(event_scope_keys),
+                cursor=cursor,
+                limit=limit,
+                source_keys=tuple(source_keys),
+                project_ids=tuple(project_ids),
             )
         except (ReadModelUnavailable, InvalidReadModelCursor) as exc:
             raise HTTPException(
@@ -1777,7 +1846,10 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(
                 status_code=400,
-                detail={"code": "invalid_last_event_id", "message": "Last-Event-ID must be numeric"},
+                detail={
+                    "code": "invalid_last_event_id",
+                    "message": "Last-Event-ID must be numeric",
+                },
             ) from exc
         store: ChangeEventStore = app.state.change_event_store
         provider: ReadModelProvider = app.state.read_model_provider
@@ -1790,9 +1862,7 @@ def create_app(
             sse_event_stream(
                 store,
                 scope_key=scope,
-                authorized_project_ids=(
-                    authorized_project_ids if scope == ORG_SCOPE_KEY else ()
-                ),
+                authorized_project_ids=(authorized_project_ids if scope == ORG_SCOPE_KEY else ()),
                 after_event_id=cursor,
             ),
             media_type="text/event-stream",
@@ -2070,9 +2140,7 @@ def create_app(
                 "cost_summary",
                 scope=scope,
                 payload=payload,
-                snapshot_version=str(
-                    payload.get("projection_revision") or ""
-                ).strip(),
+                snapshot_version=str(payload.get("projection_revision") or "").strip(),
             )
         except ReadModelUnavailable as exc:
             raise HTTPException(
@@ -2273,7 +2341,9 @@ def create_app(
                 detail={"code": "read_model_unavailable", "message": str(exc)},
             ) from exc
 
-    @app.get("/read-models/project-mappings/{source_project_token}", response_model=ReadModelEnvelope)
+    @app.get(
+        "/read-models/project-mappings/{source_project_token}", response_model=ReadModelEnvelope
+    )
     async def read_project_mapping(
         source_project_token: str,
         response: Response,
@@ -2284,7 +2354,10 @@ def create_app(
         if not token or ":" in token:
             raise HTTPException(
                 status_code=400,
-                detail={"code": "invalid_project_mapping_token", "message": "mapping token is invalid"},
+                detail={
+                    "code": "invalid_project_mapping_token",
+                    "message": "mapping token is invalid",
+                },
             )
         provider: ReadModelProvider = app.state.read_model_provider
         try:
@@ -2399,9 +2472,13 @@ def create_app(
                 if_none_match=if_none_match,
             )
         except InvalidReadModelCursor as exc:
-            raise HTTPException(status_code=400, detail={"code": "invalid_cursor", "message": str(exc)}) from exc
+            raise HTTPException(
+                status_code=400, detail={"code": "invalid_cursor", "message": str(exc)}
+            ) from exc
         except ReadModelUnavailable as exc:
-            raise HTTPException(status_code=503, detail={"code": "read_model_unavailable", "message": str(exc)}) from exc
+            raise HTTPException(
+                status_code=503, detail={"code": "read_model_unavailable", "message": str(exc)}
+            ) from exc
 
     @app.get("/read-models/contract-ledger", response_model=ReadModelEnvelope)
     async def read_contract_ledger(
@@ -2419,9 +2496,7 @@ def create_app(
                 user,
             )
             payload = await run_in_threadpool(
-                lambda: provider.contract_ledger(
-                    project_ids=effective, limit=limit, cursor=cursor
-                )
+                lambda: provider.contract_ledger(project_ids=effective, limit=limit, cursor=cursor)
             )
             return _a8_read_model_response(
                 response=response,
@@ -2431,9 +2506,13 @@ def create_app(
                 if_none_match=if_none_match,
             )
         except InvalidReadModelCursor as exc:
-            raise HTTPException(status_code=400, detail={"code": "invalid_cursor", "message": str(exc)}) from exc
+            raise HTTPException(
+                status_code=400, detail={"code": "invalid_cursor", "message": str(exc)}
+            ) from exc
         except ReadModelUnavailable as exc:
-            raise HTTPException(status_code=503, detail={"code": "read_model_unavailable", "message": str(exc)}) from exc
+            raise HTTPException(
+                status_code=503, detail={"code": "read_model_unavailable", "message": str(exc)}
+            ) from exc
 
     @app.get("/read-models/cost-report", response_model=ReadModelEnvelope)
     async def read_cost_report(
@@ -2455,9 +2534,7 @@ def create_app(
                 user=user,
             )
             payload = await run_in_threadpool(
-                lambda: provider.cost_report(
-                    project_ids=effective, limit=limit, cursor=cursor
-                )
+                lambda: provider.cost_report(project_ids=effective, limit=limit, cursor=cursor)
             )
             return _a8_read_model_response(
                 response=response,
@@ -2467,9 +2544,13 @@ def create_app(
                 if_none_match=if_none_match,
             )
         except InvalidReadModelCursor as exc:
-            raise HTTPException(status_code=400, detail={"code": "invalid_cursor", "message": str(exc)}) from exc
+            raise HTTPException(
+                status_code=400, detail={"code": "invalid_cursor", "message": str(exc)}
+            ) from exc
         except ReadModelUnavailable as exc:
-            raise HTTPException(status_code=503, detail={"code": "read_model_unavailable", "message": str(exc)}) from exc
+            raise HTTPException(
+                status_code=503, detail={"code": "read_model_unavailable", "message": str(exc)}
+            ) from exc
 
     @app.get("/read-models/analysis/{view_key}", response_model=ReadModelEnvelope)
     async def read_analysis_projection(
@@ -2501,9 +2582,14 @@ def create_app(
             )
         )
         provider: ReadModelProvider = app.state.read_model_provider
-        clean_record_keys = tuple(sorted({str(key or "").strip() for key in record_keys if str(key or "").strip()}))
+        clean_record_keys = tuple(
+            sorted({str(key or "").strip() for key in record_keys if str(key or "").strip()})
+        )
         if len(clean_record_keys) > 250:
-            raise HTTPException(status_code=400, detail={"code": "invalid_record_keys", "message": "record_keys exceeds 250"})
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "invalid_record_keys", "message": "record_keys exceeds 250"},
+            )
         try:
             effective = requested or await _runtime_project_ids(
                 provider,
@@ -2541,7 +2627,9 @@ def create_app(
                 detail={"code": "invalid_cursor", "message": str(exc)},
             ) from exc
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail={"code": "invalid_payment_filter", "message": str(exc)}) from exc
+            raise HTTPException(
+                status_code=400, detail={"code": "invalid_payment_filter", "message": str(exc)}
+            ) from exc
         except ReadModelUnavailable as exc:
             raise HTTPException(
                 status_code=503,
@@ -2622,9 +2710,7 @@ def create_app(
         wait_ms: int = Query(default=0, ge=0, le=30_000),
     ) -> ComputeJobRunResponse:
         _require_admin_access(user, feature="compute job runner")
-        clean_job_ids = tuple(
-            str(job_id or "").strip() for job_id in (job_ids or ())
-        )
+        clean_job_ids = tuple(str(job_id or "").strip() for job_id in (job_ids or ()))
         if clean_job_ids and (
             any(not job_id for job_id in clean_job_ids)
             or len(set(clean_job_ids)) != len(clean_job_ids)
@@ -2634,9 +2720,7 @@ def create_app(
                 status_code=400,
                 detail={
                     "code": "compute_job_target_set_invalid",
-                    "message": (
-                        "job_ids must be unique, non-empty and within max_jobs"
-                    ),
+                    "message": ("job_ids must be unique, non-empty and within max_jobs"),
                 },
             )
         repository: BusinessRepository = app.state.repository
@@ -2831,7 +2915,9 @@ def create_app(
                 detail={"code": "import_not_found", "message": str(exc)},
             ) from exc
         except (ValueError, RuntimeError) as exc:
-            raise HTTPException(status_code=409, detail={"code": "import_conflict", "message": str(exc)}) from exc
+            raise HTTPException(
+                status_code=409, detail={"code": "import_conflict", "message": str(exc)}
+            ) from exc
 
     @app.post("/imports/files/{run_id}/cancel")
     async def cancel_file_import(run_id: str, request: Request) -> dict[str, Any]:
@@ -2843,7 +2929,9 @@ def create_app(
                 org_id=ORG_ID,
             )
         except KeyError as exc:
-            raise HTTPException(status_code=404, detail={"code": "import_not_found", "message": str(exc)}) from exc
+            raise HTTPException(
+                status_code=404, detail={"code": "import_not_found", "message": str(exc)}
+            ) from exc
         except RuntimeError as exc:
             raise HTTPException(
                 status_code=409,

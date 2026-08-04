@@ -741,6 +741,56 @@ def test_supplier_projection_is_scoped_keyset_revisioned_and_cacheable() -> None
     assert " limit %s" in supplier_sql
     assert all("other-org" not in str(call_params) for _sql, call_params in runner.calls)
 
+    stale_runner = _AnalysisRunner()
+    stale_runner.supplier_metadata["output_revision"] = 13
+    stale_client = _client(stale_runner)
+    stale = stale_client.get(
+        "/read-models/analysis/supplier",
+        params={
+            "project_ids": "project-1",
+            "limit": 2,
+            "cursor": payload["next_cursor"],
+        },
+        headers=_headers("user-1"),
+    )
+    assert stale.status_code == 400
+    assert stale.json()["code"] == "invalid_cursor"
+
+    tied_runner = _AnalysisRunner()
+    tied_runner.supplier_rows.append(
+        {
+            **tied_runner.supplier_rows[-1],
+            "group_key": "unmatched:Mystery Payee 2",
+            "vendor_name": "Mystery Payee 2",
+        }
+    )
+    tied_client = _client(tied_runner)
+    cursor = ""
+    row_keys = []
+    for _page in range(4):
+        page = tied_client.get(
+            "/read-models/analysis/supplier",
+            params={
+                "project_ids": "project-1",
+                "limit": 1,
+                "cursor": cursor,
+            },
+            headers=_headers("user-1"),
+        )
+        assert page.status_code == 200
+        page_payload = page.json()["payload"]
+        row_keys.extend(row["row_key"] for row in page_payload["rows"])
+        cursor = page_payload["next_cursor"]
+        if not page_payload["has_more"]:
+            break
+    assert row_keys == [
+        "supplier:master:V-1",
+        "supplier:master:V-2",
+        "supplier:unmatched:Mystery Payee",
+        "supplier:unmatched:Mystery Payee 2",
+    ]
+    assert len(row_keys) == len(set(row_keys))
+
 
 def test_cost_code_analysis_projection_is_bounded_revisioned_and_keyset_paginated() -> None:
     runner = _AnalysisRunner()

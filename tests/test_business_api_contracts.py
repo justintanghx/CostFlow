@@ -1119,6 +1119,8 @@ def test_business_api_commit_unknown_mutation_is_not_persisted() -> None:
 
 
 def test_business_api_sqlite_bridge_project_mutation_updates_read_models(tmp_path) -> None:
+    from business_api.app import _compact_runtime_payload
+
     db_path = str(tmp_path / "business-api-bridge.db")
     db = open_db(db_path)
     MasterDataMirrorDAO(db).upsert_project(
@@ -1158,6 +1160,8 @@ def test_business_api_sqlite_bridge_project_mutation_updates_read_models(tmp_pat
     assert jobs.status_code == 200
     assert {item["job_type"] for item in jobs.json()["items"]} == {
         "rebuild_project_resolution",
+        "rebuild_vendor_resolution",
+        "recalculate_supplier_rollups",
         "recalculate_project_rollups",
     }
     assert {item["audit_id"] for item in jobs.json()["items"]} == {response.json()["audit_id"]}
@@ -1185,6 +1189,33 @@ def test_business_api_sqlite_bridge_project_mutation_updates_read_models(tmp_pat
     assert projects.status_code == 200
     assert projects.json()["payload"][0]["project_name"] == "Alpha Prime"
     assert projects.json()["payload"][0]["revision"] == 1
+
+    identity = {
+        "row_key": "row-1",
+        "entity_type": "cell_state",
+        "entity_id": "row-1",
+        "row_revision": "1",
+        "field_revisions": {"split_amount": "1"},
+        "editable_fields": ["split_amount"],
+        "field_mutations": {},
+        "row_actions": [],
+    }
+    cost_code = _compact_runtime_payload(
+        "cost_code",
+        {"rows": [{**identity, "values": {"split_amount": 1, "unused": "drop"}}]},
+    )
+    payment = _compact_runtime_payload(
+        "payment",
+        {
+            "rows": [{**identity, "values": {"split_amount": 1, "unused": "drop"}}],
+            "presentation": {"widget_payload": {"schema_version": "payment_widget.v1"}},
+        },
+    )
+    assert cost_code["wire_shape"] == "cost_code_sparse_display.v1"
+    assert cost_code["rows"][0]["values"] == {"split_amount": 1}
+    assert payment["wire_shape"] == "payment_identity_widget.v1"
+    assert payment["rows"][0]["values"] == {"split_amount": 1}
+    assert payment["presentation"]["widget_payload"] == {"schema_version": "payment_widget.v1"}
 
     stale = client.post(
         "/mutations",

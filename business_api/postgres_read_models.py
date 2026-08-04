@@ -2501,6 +2501,11 @@ def _json_value(value: Any) -> Any:
         return float(value)
     if isinstance(value, (date, datetime)):
         return value.isoformat()
+    if isinstance(value, dict):
+        # psycopg's JSON/JSONB loader has already produced JSON-native values.
+        # Walking those large projection objects again is pure CPU cost and
+        # cannot discover UUID/Decimal/date instances that JSON cannot encode.
+        return value
     if isinstance(value, Mapping):
         return {str(key): _json_value(item) for key, item in value.items()}
     if isinstance(value, (list, tuple)):

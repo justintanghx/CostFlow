@@ -130,7 +130,12 @@ def test_record_scoped_projection_never_treats_empty_source_key_as_full_rebuild(
 
 
 def test_explicit_empty_record_scope_is_a_noop_not_a_full_rebuild() -> None:
-    cursor = _Cursor([{"revision": 4}])
+    cursor = _Cursor(
+        [
+            {"revision": 4},
+            {"detail_rows": 3, "rollup_rows": 2, "leaf_rows": 6},
+        ]
+    )
 
     result = asyncio.run(
         rebuild_flow_projection(
@@ -140,14 +145,15 @@ def test_explicit_empty_record_scope_is_a_noop_not_a_full_rebuild() -> None:
     )
 
     assert result == FlowProjectionResult(
-        output_revision=5,
-        detail_rows=0,
-        rollup_rows=0,
-        leaf_rows=0,
+        output_revision=4,
+        detail_rows=3,
+        rollup_rows=2,
+        leaf_rows=6,
     )
     sql = "\n".join(call[0].lower() for call in cursor.calls)
     assert "delete from business_flow_projection_rows" not in sql
     assert "from source_transactions source" not in sql
+    assert "insert into business_flow_projection_outputs" not in sql
 
 
 def test_success_requires_persisted_output_revision() -> None:

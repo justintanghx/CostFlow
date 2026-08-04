@@ -31,6 +31,7 @@ from .read_models import InvalidReadModelCursor, ReadModelUnavailable
 ANALYSIS_VIEW_KEYS = frozenset({"cost_code", "fee_category", "metrics", "supplier", "payment"})
 SCHEMA_VERSION = "analysis_projection.v2"
 _ANALYSIS_INPUT_ROW_LIMIT = 100_000
+_SUPPLIER_CURSOR_ORDER_VERSION = "supplier_cursor_order.v2"
 
 QueryRunner = Callable[[str, tuple[Any, ...]], Sequence[Mapping[str, Any]]]
 AnalysisRowsCacheKey = tuple[str, str, str, str]
@@ -2157,7 +2158,10 @@ def _load_supplier_rows(
         """,
         (org_id, org_id, _ANALYSIS_INPUT_ROW_LIMIT),
     )
-    return [_supplier_row(row) for row in rows]
+    return sorted(
+        (_supplier_row(row) for row in rows),
+        key=lambda row: row["_sort_key"],
+    )
 
 
 def _supplier_row(row: Mapping[str, Any]) -> dict[str, Any]:
@@ -2170,7 +2174,7 @@ def _supplier_row(row: Mapping[str, Any]) -> dict[str, Any]:
     except (InvalidOperation, TypeError, ValueError) as exc:
         raise ReadModelUnavailable("supplier split amount is invalid") from exc
     return {
-        "_sort_key": _text(row.get("sort_key")),
+        "_sort_key": f"{_text(row.get('sort_key'))}\x00{group_key}",
         "row_key": f"supplier:{group_key}",
         "section": _text(row.get("section")),
         "group_key": group_key,
@@ -2383,8 +2387,16 @@ def _payment_label(period: date, granularity: str) -> str:
 
 
 def _projection_revision(view_key: str, metadata: Mapping[str, Any]) -> str:
+    revision_contract = (
+        {
+            "component_revisions": metadata.get("component_revisions") or {},
+            "cursor_order": _SUPPLIER_CURSOR_ORDER_VERSION,
+        }
+        if view_key == "supplier"
+        else metadata.get("component_revisions") or {}
+    )
     canonical = json.dumps(
-        [view_key, metadata.get("component_revisions") or {}],
+        [view_key, revision_contract],
         ensure_ascii=False,
         sort_keys=True,
         separators=(",", ":"),

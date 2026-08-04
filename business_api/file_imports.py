@@ -612,6 +612,13 @@ async def apply_business_file_import(
                 from .cost_code_projection_jobs import lock_cost_code_dictionary
 
                 await lock_cost_code_dictionary(cur)
+            project_ids: list[str] = []
+            request_scope: dict[str, Any] = {}
+            if parsed.import_type == "project_master":
+                project_ids, request_scope = await _project_master_import_job_scope(
+                    cur,
+                    parsed.rows,
+                )
             rows_imported = await _apply_rows(cur, parsed, user=user)
             await cur.execute(
                 """
@@ -657,7 +664,6 @@ async def apply_business_file_import(
                     Jsonb(impact.model_dump()),
                 ),
             )
-            request_scope: dict[str, Any] = {}
             if parsed.import_type == "cost_code_dict":
                 from .cost_code_projection_jobs import (
                     cost_code_dictionary_snapshot,
@@ -677,6 +683,7 @@ async def apply_business_file_import(
                 source_detail=parsed.source_detail,
                 rows_imported=rows_imported,
                 rows_skipped=parsed.rows_skipped,
+                project_ids=project_ids,
                 request_scope=request_scope,
             )
     return {
@@ -766,6 +773,7 @@ async def _queue_jobs(
     source_detail: str,
     rows_imported: int,
     rows_skipped: int,
+    project_ids: list[str] | None = None,
     request_scope: dict[str, Any] | None = None,
 ) -> list[QueuedJob]:
     from psycopg.types.json import Jsonb
@@ -776,7 +784,7 @@ async def _queue_jobs(
             job_id=uuid.uuid4().hex,
             job_type=job_type,
             cache_scopes=list(impact.cache_scopes),
-            project_ids=[],
+            project_ids=list(project_ids or ()),
             request_scope=dict(request_scope or {}),
         )
         queued.append(job)
@@ -807,6 +815,107 @@ async def _queue_jobs(
             ),
         )
     return queued
+
+
+async def _project_master_import_job_scope(
+    cur: Any,
+    rows: list[dict[str, Any]],
+) -> tuple[list[str], dict[str, Any]]:
+    """Freeze source rows affected by old or imported project identities."""
+
+    project_ids = sorted(
+        {
+            project_id
+            for row in rows
+            if (
+                project_id := _text(row.get("project_id"))
+                or _normalized_id(row.get("project_name") or row.get("project_id"))
+            )
+        }
+    )
+    if not project_ids:
+        return [], {"source_records": []}
+
+    await cur.execute(
+        """select project_id,project_number,project_name
+        from cloud_project_master
+        where org_id=%s and project_id=any(%s::text[])
+        order by project_id""",
+        (ORG_ID, project_ids),
+    )
+    tokens = {
+        _text(value).casefold()
+        for row in await cur.fetchall()
+        for value in (row.get("project_number"), row.get("project_name"))
+        if _text(value)
+    }
+    tokens.update(
+        _text(value).casefold()
+        for row in rows
+        for value in (
+            row.get("project_number") or row.get("project_id"),
+            row.get("project_name") or row.get("project_id"),
+        )
+        if _text(value)
+    )
+    await cur.execute(
+        """select distinct affected.source_key,affected.record_key
+        from (
+          select leaf.source_key,leaf.record_key
+          from business_flow_projection_leaf_rows leaf
+          where leaf.org_id=%s and leaf.recognized_project_id=any(%s::text[])
+          union
+          select source.source_key,source.record_key
+          from source_transactions source
+          cross join lateral unnest(array[
+            coalesce(source.desc_project,''),
+            coalesce(source.desc_project_addr,''),
+            coalesce(source.sw_project_addr,''),
+            coalesce(source.raw_json->>'source_project_token',''),
+            coalesce(source.raw_json->>'source_project_text','')
+          ]) candidate(value)
+          cross join lateral regexp_split_to_table(candidate.value, '\\|') token(value)
+          where source.org_id=%s and coalesce(source.is_deleted,0)=0
+            and lower(trim(token.value))=any(%s::text[])
+        ) affected
+        order by affected.source_key,affected.record_key""",
+        (ORG_ID, project_ids, ORG_ID, sorted(tokens)),
+    )
+    records = [dict(row) for row in await cur.fetchall()]
+    if records:
+        source_keys = [str(row["source_key"]) for row in records]
+        record_keys = [str(row["record_key"]) for row in records]
+        await cur.execute(
+            """with scoped(source_key,record_key) as (
+              select * from unnest(%s::text[], %s::text[])
+            )
+            select distinct leaf.recognized_project_id as project_id
+            from business_flow_projection_leaf_rows leaf
+            join scoped on scoped.source_key=leaf.source_key
+             and scoped.record_key=leaf.record_key
+            where leaf.org_id=%s and leaf.recognized_project_id<>''
+            order by leaf.recognized_project_id""",
+            (source_keys, record_keys, ORG_ID),
+        )
+        project_ids = sorted(
+            {
+                *project_ids,
+                *(
+                    str(row.get("project_id") or "").strip()
+                    for row in await cur.fetchall()
+                    if str(row.get("project_id") or "").strip()
+                ),
+            }
+        )
+    return project_ids, {
+        "source_records": [
+            {
+                "source_key": str(row["source_key"]),
+                "record_key": str(row["record_key"]),
+            }
+            for row in records
+        ]
+    }
 
 
 async def _apply_rows(cur: Any, parsed: ParsedImportFile, *, user: UserContext) -> int:

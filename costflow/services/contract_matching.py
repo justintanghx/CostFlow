@@ -41,6 +41,10 @@ def _vendor_norm(value) -> str:
 def _same_vendor(flow_vendor, contract_vendor) -> bool:
     flow = _vendor_norm(flow_vendor)
     contract = _vendor_norm(contract_vendor)
+    return _same_normalized_vendor(flow, contract)
+
+
+def _same_normalized_vendor(flow: str, contract: str) -> bool:
     if not flow or not contract:
         return False
     return flow == contract or flow in contract or contract in flow
@@ -167,8 +171,11 @@ def match_contracts(
     # 归属合同应「据合同台账拆分 cost code 自动填」——台账某项目某码有合同, 该项目该码(含其叶子)
     # 的流程就归属它; 供应商识别不全不该让归属落空(真实库 560: 必带供应商→仅 4 命中, 放宽→57)。
     by_project: Dict[str, List[LedgerContract]] = defaultdict(list)
+    normalized_vendor_by_key: dict[tuple[str, str], str] = {}
     for c in contracts:
-        by_project[_norm(c.project)].append(c)
+        project = _norm(c.project)
+        by_project[project].append(c)
+        normalized_vendor_by_key[(c.contract_id, project)] = _vendor_norm(c.vendor)
 
     # 已签订金额 + 各码合同名: 纯台账聚合, 与流程匹配无关。
     incurred_by_code: Dict[str, float] = defaultdict(float)
@@ -212,6 +219,8 @@ def match_contracts(
     for leaf in leaves:
         code = str(leaf.code or "").strip()
         rid = leaf.row_id
+        project = _norm(leaf.project)
+        vendor = _vendor_norm(leaf.vendor)
         # ① 人工覆盖优先, 跳过自动打分。
         ov = overrides.get(rid)
         if ov is not None and not ov:
@@ -220,7 +229,7 @@ def match_contracts(
             # (注: ``overrides.get(rid)`` 缺键返回 None=无覆盖→照常自动匹配; 仅显式空列表才强制空。)
             continue
         if ov:
-            pj = _norm(leaf.project)  # 人工覆盖优先落到该行所在项目的那份(多项目合同各项目一份)
+            pj = project  # 人工覆盖优先落到该行所在项目的那份(多项目合同各项目一份)
             key = next(((cc, pj) for cc in ov if (cc, pj) in by_key), None)
             if key is None:
                 # 该行项目下没有这个合同的份(如用户把行项目改成了合同不涉及的项目)→ 退回该合同**任一份**,
@@ -233,10 +242,14 @@ def match_contracts(
                 continue
         # ② 候选 = 同项目、且其台账码层级覆盖叶子码的合同(最具体优先)。
         cands = []  # (level, matched_code, contract)
-        for c in by_project.get(_norm(leaf.project), ()):
-            if not _same_vendor(leaf.vendor, c.vendor):
+        for c in by_project.get(project, ()):
+            contract_key = (c.contract_id, project)
+            if not _same_normalized_vendor(
+                vendor,
+                normalized_vendor_by_key[contract_key],
+            ):
                 continue
-            m = _hier_match(codes_by_key[(c.contract_id, _norm(c.project))], code)
+            m = _hier_match(codes_by_key[contract_key], code)
             if m is not None:
                 cands.append((m[0], m[1], c))
         if not cands:
@@ -250,8 +263,14 @@ def match_contracts(
             contracts_by_row[rid] = _attribute(c, code, mc)
             continue
         # ③ 同层级多合同 → 先按供应商区分, 再按流程详情含合同名, 仍不唯一→歧义(交用户)。
-        vend = leaf.vendor
-        vmatch = [(mc, c) for mc, c in best if _same_vendor(vend, c.vendor)]
+        vmatch = [
+            (mc, c)
+            for mc, c in best
+            if _same_normalized_vendor(
+                vendor,
+                normalized_vendor_by_key[(c.contract_id, project)],
+            )
+        ]
         if len(vmatch) == 1:
             mc, c = vmatch[0]
             contracts_by_row[rid] = _attribute(c, code, mc)

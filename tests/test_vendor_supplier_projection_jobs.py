@@ -567,11 +567,23 @@ def test_vendor_and_supplier_jobs_replay_their_typed_manifests_without_writes() 
     assert len(supplier_cursor.calls) == 1
 
 
-def test_source_and_vendor_impacts_queue_resolution_before_supplier_rollup() -> None:
+def test_source_vendor_and_project_impacts_queue_resolution_before_supplier_rollup() -> None:
     graph = ImpactGraph()
     source = graph.resolve("import", "source_rows")
     vendor_upsert = graph.resolve("upsert", "vendor_master")
     vendor_delete = graph.resolve("delete", "vendor_master")
+    project_impacts = [
+        graph.resolve(operation, entity_type)
+        for operation, entity_type in (
+            ("bind", "project_mapping"),
+            ("unbind", "project_mapping"),
+            ("restore_automatic", "project_mapping"),
+            ("upsert", "project_master"),
+            ("delete", "project_master"),
+            ("import", "project_master"),
+            ("restore", "project_master"),
+        )
+    ]
 
     assert source.compute_jobs == [
         "fingerprint_source_rows",
@@ -586,6 +598,13 @@ def test_source_and_vendor_impacts_queue_resolution_before_supplier_rollup() -> 
         assert impact.compute_jobs == [
             "rebuild_vendor_resolution",
             "recalculate_supplier_rollups",
+        ]
+    for impact in project_impacts:
+        assert impact.compute_jobs == [
+            "rebuild_project_resolution",
+            "rebuild_vendor_resolution",
+            "recalculate_supplier_rollups",
+            "recalculate_project_rollups",
         ]
 
 

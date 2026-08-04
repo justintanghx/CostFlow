@@ -76,7 +76,24 @@ async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjecti
         where projection_key='flow' for update"""
     )
     current = await cur.fetchone()
-    output_revision = int((current or {}).get("revision") or 0) + 1
+    current_revision = int((current or {}).get("revision") or 0)
+    if source_records == ():
+        await cur.execute(
+            """select detail_rows,rollup_rows,leaf_rows
+            from business_flow_projection_outputs
+            where output_revision=%s""",
+            (current_revision,),
+        )
+        manifest = await cur.fetchone()
+        if manifest is None:
+            raise RuntimeError("empty flow scope requires the current persisted projection output")
+        return FlowProjectionResult(
+            output_revision=current_revision,
+            detail_rows=int(manifest.get("detail_rows") or 0),
+            rollup_rows=int(manifest.get("rollup_rows") or 0),
+            leaf_rows=int(manifest.get("leaf_rows") or 0),
+        )
+    output_revision = current_revision + 1
     source_keys: list[str] = []
     record_keys: list[str] = []
     if source_records is not None:
