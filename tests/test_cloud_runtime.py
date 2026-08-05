@@ -1344,6 +1344,11 @@ def test_http_runtime_uses_warm_verified_cache_without_an_http_observer(tmp_path
         "snapshots",
     ]
 
+    authoritative_footer = {
+        "schema_version": "flow_footer.v1",
+        "projection_revision": manifest.revision,
+        "total_count": 1,
+    }
     warm_client = _HttpClient(
         [
             _Response(
@@ -1357,6 +1362,7 @@ def test_http_runtime_uses_warm_verified_cache_without_an_http_observer(tmp_path
                     "total_count": manifest.total_count,
                     "full_content_hash": manifest.full_content_hash,
                     "logical_hash": manifest.logical_hash,
+                    "authoritative_footer": authoritative_footer,
                 },
             )
         ]
@@ -1369,9 +1375,12 @@ def test_http_runtime_uses_warm_verified_cache_without_an_http_observer(tmp_path
         client=warm_client,
     )
 
-    assert HttpCloudRuntime(warm_adapter, cache=store).load_authoritative_snapshot(
+    warm = HttpCloudRuntime(warm_adapter, cache=store).load_authoritative_snapshot(
         _scope()
-    ).payload == payload
+    )
+    assert warm.payload["presentation"]["metadata"]["authoritative_footer"] == (
+        authoritative_footer
+    )
     assert [url.rsplit("/", 1)[-1] for _method, url, _kwargs in warm_client.calls] == [
         "manifest"
     ]

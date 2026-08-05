@@ -109,7 +109,7 @@ def test_import_costflow_module():
 
 def test_construct_main_window(main_window):
     assert main_window._v2_dyn_grid is not None
-    assert main_window._v2_view_mode == ViewMode.FLOW
+    assert main_window._v2_view_mode == ViewMode.COST_SUMMARY
     assert main_window._costflow_db is not None
     assert getattr(main_window, "_v2_cloud_jobs_action", None) is not None
     # 选中行助手在无选中时返回空列表(不崩)。

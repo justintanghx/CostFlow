@@ -2176,7 +2176,7 @@ class MainWindow(
             from costflow.views.grid import Grid
             from costflow.views.grid_columns import ViewMode
 
-            self._v2_view_mode = ViewMode.FLOW
+            self._v2_view_mode = ViewMode.COST_SUMMARY
             self._v2_dyn_grid = Grid(dropdown_provider=self._dropdown_options, parent=self)
             # ② 管理员放开数据列编辑：local 用户为 admin/super_admin 时开启
             # （完整权限模块以后单独做；现阶段管理员可改所有数据列，计算列仍只读）。
@@ -2276,8 +2276,8 @@ class MainWindow(
                 self._v2_cost_report_widget = None
             data_layout.addWidget(self._v2_center_stack, 1)
             if self._v2_top_toolbar is not None:
-                self._v2_top_toolbar.set_view_mode(ViewMode.FLOW.value)
-            self._v2_set_home_view_mode(ViewMode.FLOW.value)
+                self._v2_top_toolbar.set_view_mode(ViewMode.COST_SUMMARY.value)
+            self._v2_set_home_view_mode(ViewMode.COST_SUMMARY.value)
             self._v2_update_subject_group_buttons()
         except Exception as e:
             import traceback

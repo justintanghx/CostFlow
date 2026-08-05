@@ -220,6 +220,10 @@ class CloudAuthorityState:
             updated_payload["rows"] = rows
             updated_payload["projection_revision"] = revision
             updated_payload["paging"] = dict(paging)
+            presentation = payload.get("presentation")
+            if not isinstance(presentation, dict):
+                raise SnapshotValidationError("FLOW incremental presentation is missing")
+            updated_payload["presentation"] = dict(presentation)
             updated = replace(
                 current,
                 revision=revision,
@@ -228,6 +232,7 @@ class CloudAuthorityState:
                 projection_revision=revision,
                 payload=updated_payload,
                 rows=tuple(rows),
+                presentation=dict(presentation),
                 page_cursor="",
                 next_cursor="",
                 has_more=False,

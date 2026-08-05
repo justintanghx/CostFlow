@@ -1588,6 +1588,7 @@ class PostgresReadModelProvider:
                 rollups = [deepcopy(row) for row in cached_base["rollups"]]
                 base_total_count = _int(cached_base.get("total_count"))
                 full_content_hash = _text(cached_base.get("full_content_hash"))
+                base_footer_totals = dict(cached_base.get("footer_totals") or {})
             else:
                 if clean_project_ids:
                     raw_rollups = fetch(
@@ -1655,6 +1656,7 @@ class PostgresReadModelProvider:
                     base_total_count,
                     full_content_hash,
                     content_inventory,
+                    base_footer_totals,
                 ) = self._flow_content_inventory(
                     unpaged_detail_query,
                     detail_params,
@@ -1679,9 +1681,12 @@ class PostgresReadModelProvider:
                         "event_sequence": int(event_sequence),
                         "content_inventory": content_inventory,
                         "encoded_inventory": encoded_inventory,
+                        "footer_totals": dict(base_footer_totals),
                     }
             if flow_query is None:
                 total_count = base_total_count
+                result_content_hash = full_content_hash
+                footer_totals = base_footer_totals
             else:
                 query_where_sql, query_params, query_order_sql = _flow_query_sql(
                     flow_query,
@@ -1691,9 +1696,9 @@ class PostgresReadModelProvider:
                     unpaged_detail_query + query_where_sql + query_order_sql,
                     (*detail_params, *query_params),
                 )
-                result_content_hash = _flow_details_content_hash(
-                    [_flow_detail(row) for row in query_full_rows]
-                )
+                query_full_details = [_flow_detail(row) for row in query_full_rows]
+                result_content_hash = _flow_details_content_hash(query_full_details)
+                footer_totals = _flow_footer_totals(query_full_details)
         base_logical_hash = _a8_canonical_hash(
             {
                 "schema_version": "flow_projection.logical.v1",
@@ -1715,14 +1720,24 @@ class PostgresReadModelProvider:
             if flow_query is not None
             else base_logical_hash
         )
+        projection_revision = (
+            f"flow:{output_revision}:{int(event_sequence)}"
+            if int(event_sequence) > 0
+            else output_revision
+        )
+        footer_identity = {
+            "schema_version": "flow_footer.v1",
+            "projection_revision": projection_revision,
+            "scope_hash": scope_hash,
+            "query_hash": query_hash,
+            "total_count": total_count,
+            "result_content_hash": result_content_hash,
+            "values": footer_totals,
+        }
         payload = {
             "schema_version": "flow_projection.v1",
             "output_revision": output_revision,
-            "projection_revision": (
-                f"flow:{output_revision}:{int(event_sequence)}"
-                if int(event_sequence) > 0
-                else output_revision
-            ),
+            "projection_revision": projection_revision,
             "generated_at": generated_at,
             "project_ids": list(clean_project_ids),
             "details": details,
@@ -1736,6 +1751,10 @@ class PostgresReadModelProvider:
             "result_content_hash": (
                 result_content_hash if flow_query is not None else full_content_hash
             ),
+            "authoritative_footer": {
+                **footer_identity,
+                "content_hash": _a8_canonical_hash(footer_identity),
+            },
             "has_more": has_more,
             "next_cursor": next_cursor,
         }
@@ -2624,7 +2643,7 @@ class PostgresReadModelProvider:
         self,
         unpaged_detail_query: str,
         params: tuple[Any, ...],
-    ) -> tuple[int, str, tuple[tuple[str, int, str], ...]]:
+    ) -> tuple[int, str, tuple[tuple[str, int, str], ...], dict[str, float]]:
         ordered_query = (
             "select row_id,record_id,canonical_content_row from ("
             + unpaged_detail_query
@@ -2644,6 +2663,7 @@ class PostgresReadModelProvider:
             len(inventory),
             _flow_inventory_hash(inventory),
             inventory,
+            _flow_footer_totals(rows),
         )
 
     def _advance_flow_content_cache(
@@ -3001,6 +3021,48 @@ def _flow_rollup(row: Mapping[str, Any]) -> dict[str, Any]:
         "row_count": _int(row.get("row_count")),
         "output_revision": _int(row.get("output_revision")),
     }
+
+
+def _flow_footer_totals(rows: Sequence[Mapping[str, Any]]) -> dict[str, float]:
+    split_total = Decimal()
+    flow_total = Decimal()
+    seen_flows: set[tuple[str, str]] = set()
+    for raw in rows:
+        row = dict(raw)
+        if row.get("canonical_content_row") and not row.get("source_key"):
+            row.update(_decode_flow_inventory_values(_text(row["canonical_content_row"])))
+        split_total += Decimal(str(row.get("split_amount") or "0"))
+        flow_identity = (_text(row.get("source_key")), _text(row.get("record_key")))
+        if not all(flow_identity) or flow_identity in seen_flows:
+            continue
+        seen_flows.add(flow_identity)
+        flow_total += Decimal(str(row.get("flow_amount") or "0"))
+    quantum = Decimal("0.01")
+    return {
+        "flow_amount": float(flow_total.quantize(quantum, rounding=ROUND_HALF_EVEN)),
+        "split_amount": float(split_total.quantize(quantum, rounding=ROUND_HALF_EVEN)),
+    }
+
+
+def _decode_flow_inventory_values(serialized: str) -> dict[str, str]:
+    encoded = serialized.encode("utf-8")
+    offset = 0
+    values: dict[str, str] = {}
+    for field in FLOW_CANONICAL_CONTENT_FIELDS:
+        separator = encoded.find(b":", offset)
+        if separator < 0:
+            return {}
+        try:
+            length = int(encoded[offset:separator])
+        except ValueError:
+            return {}
+        start = separator + 1
+        end = start + length
+        if end > len(encoded):
+            return {}
+        values[field] = encoded[start:end].decode("utf-8")
+        offset = end
+    return values if offset == len(encoded) else {}
 
 
 def _flow_details_content_hash(rows: Sequence[Mapping[str, Any]]) -> str:

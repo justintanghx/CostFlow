@@ -969,6 +969,14 @@ def test_cloud_flow_aliases_fill_visible_stable_keys_without_overwriting_server_
             ),
         ],
     )
+    from costflow.services.cloud_runtime import (
+        canonical_content_hash,
+        canonical_flow_content_hash,
+    )
+
+    base_rows = [*first_payload["rows"], *second_payload["rows"]]
+    base_full_hash = canonical_flow_content_hash(base_rows)
+    query_result_hash = canonical_flow_content_hash(second_payload["rows"])
     second_payload["paging"] = {
         "cursor": "",
         "next_cursor": "",
@@ -979,6 +987,38 @@ def test_cloud_flow_aliases_fill_visible_stable_keys_without_overwriting_server_
         "base_total_count": 3,
         "base_logical_hash": logical_hash,
         "query_hash": "flow-query-r1",
+        "full_content_hash": base_full_hash,
+        "result_content_hash": query_result_hash,
+    }
+    query_footer_identity = {
+        "schema_version": "flow_footer.v1",
+        "projection_revision": "flow:projection-r1",
+        "scope_hash": "test-scope",
+        "query_hash": "flow-query-r1",
+        "total_count": 1,
+        "result_content_hash": query_result_hash,
+        "values": {"flow_amount": 0.0, "split_amount": 0.0},
+    }
+    second_payload["presentation"]["metadata"]["authoritative_footer"] = {
+        **query_footer_identity,
+        "content_hash": canonical_content_hash(query_footer_identity),
+    }
+    first_payload["paging"].update(
+        full_content_hash=base_full_hash,
+        result_content_hash=base_full_hash,
+    )
+    base_footer_identity = {
+        "schema_version": "flow_footer.v1",
+        "projection_revision": "flow:projection-r1",
+        "scope_hash": "test-scope",
+        "query_hash": "",
+        "total_count": 3,
+        "result_content_hash": base_full_hash,
+        "values": {"flow_amount": 0.0, "split_amount": 0.0},
+    }
+    first_payload["presentation"]["metadata"]["authoritative_footer"] = {
+        **base_footer_identity,
+        "content_hash": canonical_content_hash(base_footer_identity),
     }
 
     class _PagedRuntime(_Runtime):

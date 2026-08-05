@@ -86,6 +86,10 @@ class _ProjectionRunner:
                 "output_revision": 7,
             },
         ]
+        for record_id, row in enumerate(self.details, start=1):
+            row["cursor_project_id"] = row["recognized_project_id"]
+            row["record_id"] = record_id
+            row["sort_order"] = 0
         self.calls: list[tuple[str, tuple[Any, ...]]] = []
 
     def __call__(self, query: str, params: tuple[Any, ...]):
@@ -136,6 +140,11 @@ class _ProjectionRunner:
                     row.get("row_id", ""),
                 )
             )
+            if "canonical_rows order by" in normalized:
+                return rows
+            if len(params) == 4 and normalized.endswith("leaf.source_key asc"):
+                rows.sort(key=lambda row: row["split_amount"], reverse=True)
+                return rows
             if "count(*) over() as query_total_count" in normalized:
                 assert "round(coalesce(leaf.split_amount, 0)::numeric, 2)" in normalized
                 assert " desc" in normalized
@@ -147,16 +156,17 @@ class _ProjectionRunner:
                 return [dict(row, query_total_count=total_count) for row in rows]
             if len(params) == 3:
                 return rows
-            if len(params) == 8:
-                key = tuple(params[3:7])
+            if len(params) == 10:
+                key = tuple(params[4:9])
                 rows = [
                     row
                     for row in rows
                     if (
                         row["recognized_project_id"],
-                        row["source_key"],
-                        row["record_key"],
+                        row["record_id"],
+                        row["sort_order"],
                         row.get("row_id", ""),
+                        row["source_key"],
                     )
                     > key
                 ]
@@ -329,7 +339,8 @@ def test_flow_projection_uses_keyset_cursor_and_stable_revision_hash() -> None:
     ]
     assert all(" offset " not in f" {sql} " for sql in base_detail_sql)
     assert any(
-        "(scope.project_id, leaf.source_key, leaf.record_key, leaf.row_id) >" in sql
+        "(scope.project_id, leaf.record_id, leaf.sort_order, leaf.row_id, leaf.source_key) >"
+        in sql
         for sql in detail_sql
     )
     assert any(

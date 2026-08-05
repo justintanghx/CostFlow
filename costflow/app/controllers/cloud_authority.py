@@ -1142,7 +1142,7 @@ class CloudAuthorityMixin:
                 complete_branch()
 
     def _v2_on_authoritative_flow_query_loaded(self, snapshot) -> None:
-        """Replace only the displayed page with a server-evaluated flow query."""
+        """Publish a server query first page, then fill its verified cursor chain."""
         base = self.__dict__.get("_v2_cloud_flow_base_snapshot")
         if base is None or (
             snapshot.revision != base.revision
@@ -1200,8 +1200,7 @@ class CloudAuthorityMixin:
             hint.setStyleSheet("color: #107c41; font-weight: bold;")
         dialog = self.__dict__.get("_v2_cloud_flow_search_dialog")
         search = str(self.__dict__.get("_v2_cloud_flow_search_query") or "")
-        self._v2_cloud_flow_search_dialog = None
-        self._v2_cloud_flow_search_query = ""
+        self._v2_cloud_flow_load_all = bool(snapshot.has_more)
         if dialog is not None and search:
             from PyQt6.QtCore import QTimer
 
@@ -1212,7 +1211,16 @@ class CloudAuthorityMixin:
                 else "Load every authoritative search-result page before replacing all."
             )
             dialog._authoritative_search_ready_query = search
-            QTimer.singleShot(0, dialog.search_all)
+            if snapshot.has_more:
+                self._v2_cloud_flow_pending_action = dialog.search_all
+            else:
+                self._v2_cloud_flow_search_dialog = None
+                self._v2_cloud_flow_search_query = ""
+                QTimer.singleShot(0, dialog.search_all)
+        if snapshot.has_more:
+            from PyQt6.QtCore import QTimer
+
+            QTimer.singleShot(0, lambda: self._v2_request_next_flow_page(load_all=True))
 
     def _v2_on_authoritative_flow_page_loaded(self, page) -> None:
         """Append one verified same-revision flow page without recomputing prior rows."""
@@ -1265,9 +1273,12 @@ class CloudAuthorityMixin:
                 "Cloud flow continuation row count does not match its logical snapshot.",
             )
             return
-        if not page.has_more and canonical_flow_content_hash(combined_rows) != str(
-            getattr(page, "full_content_hash", "") or ""
-        ):
+        closing_hash = (
+            str(getattr(page, "result_content_hash", "") or "")
+            if str(getattr(page, "query_hash", "") or "")
+            else str(getattr(page, "full_content_hash", "") or "")
+        )
+        if not page.has_more and canonical_flow_content_hash(combined_rows) != closing_hash:
             self._v2_publish_cloud_candidate_error(
                 mode,
                 "Cloud flow continuation full content hash does not close.",
@@ -1341,14 +1352,34 @@ class CloudAuthorityMixin:
             self._v2_cloud_flow_load_all = False
             action = self.__dict__.get("_v2_cloud_flow_pending_action")
             self._v2_cloud_flow_pending_action = None
+            self._v2_cloud_flow_search_dialog = None
+            self._v2_cloud_flow_search_query = ""
             if callable(action):
                 QTimer.singleShot(0, action)
 
-    def _v2_cloud_financial_binding(self, snapshot, mode: ViewMode, rows):
+    def _v2_cloud_financial_binding(
+        self,
+        snapshot,
+        mode: ViewMode,
+        rows,
+        *,
+        complete_local_result: bool = False,
+    ):
         """Bind one verified snapshot to footer/status/cards/export surfaces."""
         presentation = getattr(snapshot, "presentation", {}) or {}
         metadata = presentation.get("metadata") if isinstance(presentation, dict) else None
         contract = metadata.get("financial_contract") if isinstance(metadata, dict) else None
+        authoritative_footer = (
+            metadata.get("authoritative_footer")
+            if mode == ViewMode.FLOW
+            and not complete_local_result
+            and isinstance(metadata, dict)
+            else None
+        )
+        if mode == ViewMode.FLOW and not complete_local_result and not isinstance(
+            authoritative_footer, dict
+        ):
+            raise CloudFinancialDisplayError("authoritative FLOW footer is missing")
         scope = getattr(snapshot, "scope", None)
         display = build_cloud_financial_display(
             rows=list(rows),
@@ -1357,6 +1388,12 @@ class CloudAuthorityMixin:
             scope_key=str(getattr(scope, "project_id", "") or ""),
             snapshot_revision=str(getattr(snapshot, "revision", "") or ""),
             financial_contract=contract,
+            authoritative_footer=authoritative_footer,
+            expected_query_hash=str(getattr(snapshot, "query_hash", "") or ""),
+            expected_total_count=int(getattr(snapshot, "total_count", 0) or 0),
+            expected_result_content_hash=str(
+                getattr(snapshot, "result_content_hash", "") or ""
+            ),
         )
         columns = visible_columns(mode, getattr(self, "_v2_hidden_keys", set()))
         footer = None
@@ -1424,7 +1461,12 @@ class CloudAuthorityMixin:
         )
         rows = self._v2_apply_header_filters_to_rows(source_rows)
         try:
-            display, footer = self._v2_cloud_financial_binding(snapshot, mode, rows)
+            display, footer = self._v2_cloud_financial_binding(
+                snapshot,
+                mode,
+                rows,
+                complete_local_result=(mode == ViewMode.FLOW),
+            )
         except CloudFinancialDisplayError as exc:
             self._v2_publish_cloud_empty_state(
                 mode,
@@ -1572,6 +1614,20 @@ class CloudAuthorityMixin:
                 self._v2_cloud_flow_next_cursor = ""
                 self._v2_cloud_flow_base_next_cursor = ""
                 self._v2_cloud_flow_base_verified_complete = True
+                footer_valid = False
+                try:
+                    display, footer = self._v2_cloud_financial_binding(
+                        snapshot,
+                        ViewMode.FLOW,
+                        self._v2_cloud_flow_base_rows,
+                    )
+                except CloudFinancialDisplayError:
+                    pass
+                else:
+                    self._v2_dyn_grid.set_footer_row(footer)
+                    self._v2_cloud_financial_display = display
+                    self._v2_publish_cloud_financial_surfaces(display)
+                    footer_valid = True
                 hint = getattr(self, "lbl_table_hint", None)
                 if hint is not None:
                     hint.setText(
@@ -1579,7 +1635,8 @@ class CloudAuthorityMixin:
                         f"{snapshot.total_count:,} rows / revision {snapshot.revision}"
                     )
                     hint.setStyleSheet("color: #107c41; font-weight: bold;")
-                return
+                if footer_valid:
+                    return
         state.invalidate(scope)
         clear_scoped_workbenches = getattr(
             self,

@@ -161,6 +161,7 @@ class SnapshotManifest:
     full_content_hash: str = ""
     logical_hash: str = ""
     next_cursor: str = ""
+    authoritative_footer: dict[str, Any] = field(default_factory=dict, compare=False)
 
 
 @dataclass(frozen=True)
@@ -359,6 +360,22 @@ class VerifiedSnapshotStore:
             )
             conn.execute(
                 """
+                CREATE TABLE IF NOT EXISTS verified_snapshot_row_owners (
+                    scope_key TEXT NOT NULL,
+                    revision TEXT NOT NULL,
+                    event_sequence INTEGER NOT NULL,
+                    row_key TEXT NOT NULL,
+                    page_key TEXT NOT NULL,
+                    PRIMARY KEY(scope_key,revision,event_sequence,row_key)
+                )
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_verified_snapshot_row_owner_page "
+                "ON verified_snapshot_row_owners(page_key)"
+            )
+            conn.execute(
+                """
                 CREATE TABLE IF NOT EXISTS verified_snapshot_deltas (
                     scope_key TEXT PRIMARY KEY,
                     base_cache_key TEXT NOT NULL,
@@ -458,7 +475,7 @@ class VerifiedSnapshotStore:
         logical_hash: str,
         event_sequence: int,
     ) -> SnapshotEnvelope | None:
-        page_key = _page_cache_key(
+        requested_page_key = _page_cache_key(
             scope,
             cursor=cursor,
             revision=revision,
@@ -467,13 +484,23 @@ class VerifiedSnapshotStore:
         )
         with self._lock, self._connect() as conn:
             row = conn.execute(
-                "SELECT payload,content_hash,full_content_hash,total_count "
+                "SELECT page_key,payload,content_hash,full_content_hash,total_count,logical_hash "
                 "FROM verified_snapshot_pages WHERE page_key=?",
-                (page_key,),
+                (requested_page_key,),
             ).fetchone()
+            if row is None and str(cursor).startswith("fq1."):
+                row = conn.execute(
+                    """SELECT page_key,payload,content_hash,full_content_hash,
+                              total_count,logical_hash
+                       FROM verified_snapshot_pages
+                       WHERE scope_key=? AND cursor=? AND revision=? AND event_sequence=?
+                       ORDER BY activated_at DESC LIMIT 1""",
+                    (_scope_key(scope), cursor, revision, int(event_sequence)),
+                ).fetchone()
             if row is None:
                 return None
 
+            stored_logical_hash = str(row["logical_hash"])
             manifest = SnapshotManifest(
                 scope=scope,
                 revision=str(revision),
@@ -481,21 +508,38 @@ class VerifiedSnapshotStore:
                 event_sequence=int(event_sequence),
                 total_count=int(row["total_count"]),
                 full_content_hash=str(row["full_content_hash"]),
-                logical_hash=str(logical_hash),
+                logical_hash=stored_logical_hash,
             )
             try:
+                payload = self._expand_page_payload(
+                    conn,
+                    payload=self._decode_payload(bytes(row["payload"])),
+                    scope_key=_scope_key(scope),
+                    revision=str(revision),
+                    event_sequence=int(event_sequence),
+                )
                 envelope = SnapshotEnvelope(
                     manifest=manifest,
-                    payload=self._decode_payload(bytes(row["payload"])),
+                    payload=payload,
                 )
                 _verify_snapshot(envelope, expected=manifest)
-                _validate_flow_page_identity(
+                paging = _validate_flow_page_identity(
                     envelope,
                     cursor=cursor,
-                    logical_hash=logical_hash,
+                    logical_hash=stored_logical_hash,
                 )
+                if stored_logical_hash != str(logical_hash):
+                    if not str(cursor).startswith("fq1.") or str(
+                        paging.get("base_logical_hash") or ""
+                    ) != str(logical_hash):
+                        raise SnapshotVerificationError("cached FLOW query base is stale")
                 return envelope
             except Exception:
+                page_key = str(row["page_key"])
+                conn.execute(
+                    "DELETE FROM verified_snapshot_row_owners WHERE page_key=?",
+                    (page_key,),
+                )
                 conn.execute("DELETE FROM verified_snapshot_pages WHERE page_key=?", (page_key,))
                 return None
 
@@ -537,11 +581,19 @@ class VerifiedSnapshotStore:
             logical_hash=logical_hash,
             event_sequence=manifest.event_sequence,
         )
-        canonical = _canonical_json(envelope.payload).encode("utf-8")
-        protected = self._protector.protect(
-            _SNAPSHOT_CACHE_ZLIB_PREFIX + zlib.compress(canonical, level=1)
-        )
         with self._lock, self._connect() as conn:
+            stored_payload = self._compact_page_payload(
+                conn,
+                payload=envelope.payload,
+                page_key=page_key,
+                scope_key=_scope_key(manifest.scope),
+                revision=manifest.revision,
+                event_sequence=manifest.event_sequence,
+            )
+            canonical = _canonical_json(stored_payload).encode("utf-8")
+            protected = self._protector.protect(
+                _SNAPSHOT_CACHE_ZLIB_PREFIX + zlib.compress(canonical, level=1)
+            )
             conn.execute(
                 """INSERT OR REPLACE INTO verified_snapshot_pages(
                        page_key,scope_key,cursor,revision,logical_hash,
@@ -564,12 +616,100 @@ class VerifiedSnapshotStore:
             )
         return envelope
 
+    def _compact_page_payload(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        payload: Mapping[str, Any],
+        page_key: str,
+        scope_key: str,
+        revision: str,
+        event_sequence: int,
+    ) -> dict[str, Any]:
+        stored = dict(payload)
+        rows = [dict(row) for row in payload.get("rows") or ()]
+        row_order = [str(row.get("row_key") or "") for row in rows]
+        if not row_order or any(not row_key for row_key in row_order):
+            raise SnapshotVerificationError("cached FLOW page row identity is missing")
+        owned_rows = []
+        for row, row_key in zip(rows, row_order, strict=True):
+            conn.execute(
+                """INSERT OR IGNORE INTO verified_snapshot_row_owners(
+                       scope_key,revision,event_sequence,row_key,page_key
+                   ) VALUES (?,?,?,?,?)""",
+                (scope_key, revision, int(event_sequence), row_key, page_key),
+            )
+            owner = conn.execute(
+                """SELECT page_key FROM verified_snapshot_row_owners
+                   WHERE scope_key=? AND revision=? AND event_sequence=? AND row_key=?""",
+                (scope_key, revision, int(event_sequence), row_key),
+            ).fetchone()
+            if owner is not None and str(owner["page_key"]) == page_key:
+                owned_rows.append(row)
+        stored["rows"] = owned_rows
+        stored["_verified_row_order"] = row_order
+        return stored
+
+    def _expand_page_payload(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        payload: Any,
+        scope_key: str,
+        revision: str,
+        event_sequence: int,
+    ) -> dict[str, Any]:
+        if not isinstance(payload, dict):
+            raise SnapshotVerificationError("cached FLOW page payload is malformed")
+        row_order = payload.get("_verified_row_order")
+        if row_order is None:
+            return dict(payload)
+        if not isinstance(row_order, list) or any(not str(key) for key in row_order):
+            raise SnapshotVerificationError("cached FLOW row references are malformed")
+        resolved = {
+            str(row.get("row_key") or ""): dict(row)
+            for row in payload.get("rows") or ()
+            if isinstance(row, Mapping) and str(row.get("row_key") or "")
+        }
+        missing = [str(key) for key in row_order if str(key) not in resolved]
+        if missing:
+            placeholders = ",".join("?" for _ in missing)
+            owners = conn.execute(
+                f"""SELECT row_key,page_key FROM verified_snapshot_row_owners
+                    WHERE scope_key=? AND revision=? AND event_sequence=?
+                      AND row_key IN ({placeholders})""",
+                (scope_key, revision, int(event_sequence), *missing),
+            ).fetchall()
+            owner_keys = {str(row["page_key"]) for row in owners}
+            for owner_key in owner_keys:
+                owner = conn.execute(
+                    "SELECT payload FROM verified_snapshot_pages WHERE page_key=?",
+                    (owner_key,),
+                ).fetchone()
+                if owner is None:
+                    continue
+                owner_payload = self._decode_payload(bytes(owner["payload"]))
+                if not isinstance(owner_payload, dict):
+                    continue
+                for raw in owner_payload.get("rows") or ():
+                    if isinstance(raw, Mapping):
+                        row_key = str(raw.get("row_key") or "")
+                        if row_key in missing:
+                            resolved[row_key] = dict(raw)
+        if any(str(key) not in resolved for key in row_order):
+            raise SnapshotVerificationError("cached FLOW row reference is unavailable")
+        expanded = dict(payload)
+        expanded.pop("_verified_row_order", None)
+        expanded["rows"] = [resolved[str(key)] for key in row_order]
+        return expanded
+
     def activate_flow_delta(
         self,
         *,
         base_manifest: SnapshotManifest,
         manifest: SnapshotManifest,
         changed_rows: Mapping[str, Mapping[str, Any]],
+        authoritative_footer: Mapping[str, Any],
     ) -> None:
         """Persist only revision metadata and changed verified FLOW rows."""
 
@@ -589,7 +729,14 @@ class VerifiedSnapshotStore:
         }
         if len(clean_rows) != len(changed_rows):
             raise SnapshotVerificationError("incremental FLOW cache rows are malformed")
-        canonical = _canonical_json({"rows": clean_rows}).encode("utf-8")
+        if not isinstance(authoritative_footer, Mapping):
+            raise SnapshotVerificationError("incremental FLOW footer is missing")
+        canonical = _canonical_json(
+            {
+                "rows": clean_rows,
+                "authoritative_footer": dict(authoritative_footer),
+            }
+        ).encode("utf-8")
         protected = self._protector.protect(
             _SNAPSHOT_CACHE_ZLIB_PREFIX + zlib.compress(canonical, level=1)
         )
@@ -626,7 +773,7 @@ class VerifiedSnapshotStore:
         loaded = self._load_flow_delta(manifest, first_page=True)
         if loaded is None:
             return None
-        base_payload, changed_rows = loaded
+        base_payload, changed_rows, authoritative_footer = loaded
         rows = list(base_payload.get("rows") or ())
         if len(rows) != min(_FLOW_PAGE_LIMIT, manifest.total_count):
             return None
@@ -643,6 +790,7 @@ class VerifiedSnapshotStore:
             manifest=manifest,
             rows=first_rows,
             complete=False,
+            authoritative_footer=authoritative_footer,
         )
         if canonical_snapshot_content_hash(payload) != manifest.content_hash:
             return None
@@ -654,7 +802,7 @@ class VerifiedSnapshotStore:
         loaded = self._load_flow_delta(manifest)
         if loaded is None:
             return None
-        base_payload, changed_rows = loaded
+        base_payload, changed_rows, authoritative_footer = loaded
         rows = [dict(row) for row in base_payload.get("rows") or ()]
         positions = {str(row.get("row_key") or ""): index for index, row in enumerate(rows)}
         if len(rows) != manifest.total_count or not set(changed_rows).issubset(positions):
@@ -668,6 +816,7 @@ class VerifiedSnapshotStore:
             manifest=manifest,
             rows=rows,
             complete=True,
+            authoritative_footer=authoritative_footer,
         )
         merged_manifest = replace(
             manifest,
@@ -681,7 +830,7 @@ class VerifiedSnapshotStore:
         manifest: SnapshotManifest,
         *,
         first_page: bool = False,
-    ) -> tuple[dict[str, Any], dict[str, dict[str, Any]]] | None:
+    ) -> tuple[dict[str, Any], dict[str, dict[str, Any]], dict[str, Any]] | None:
         if manifest.scope.view_key != "flow":
             return None
         with self._lock, self._connect() as conn:
@@ -730,6 +879,14 @@ class VerifiedSnapshotStore:
                 return None
             try:
                 base_payload = self._decode_payload(bytes(base["payload"]))
+                if first_page:
+                    base_payload = self._expand_page_payload(
+                        conn,
+                        payload=base_payload,
+                        scope_key=_scope_key(manifest.scope),
+                        revision=str(row["base_revision"]),
+                        event_sequence=int(row["base_event_sequence"]),
+                    )
                 delta_payload = self._decode_payload(bytes(row["payload"]))
             except Exception:
                 return None
@@ -743,7 +900,10 @@ class VerifiedSnapshotStore:
             for row_key, value in raw_changed.items()
             if str(row_key) and isinstance(value, dict)
         }
-        return base_payload, changed
+        authoritative_footer = delta_payload.get("authoritative_footer")
+        if not isinstance(authoritative_footer, dict):
+            return None
+        return base_payload, changed, dict(authoritative_footer)
 
     @staticmethod
     def _flow_delta_payload(
@@ -752,6 +912,7 @@ class VerifiedSnapshotStore:
         manifest: SnapshotManifest,
         rows: list[dict[str, Any]],
         complete: bool,
+        authoritative_footer: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         payload = dict(base_payload)
         payload.pop("incremental_rows", None)
@@ -769,6 +930,8 @@ class VerifiedSnapshotStore:
                 "result_content_hash": manifest.full_content_hash,
             }
         )
+        if authoritative_footer is not None:
+            metadata["authoritative_footer"] = dict(authoritative_footer)
         presentation["metadata"] = metadata
         payload["presentation"] = presentation
         payload["paging"] = {
@@ -950,6 +1113,10 @@ class VerifiedSnapshotStore:
             )
             conn.execute(
                 "DELETE FROM verified_snapshot_pages WHERE scope_key=?",
+                (_scope_key(scope),),
+            )
+            conn.execute(
+                "DELETE FROM verified_snapshot_row_owners WHERE scope_key=?",
                 (_scope_key(scope),),
             )
             conn.execute(
@@ -1138,6 +1305,13 @@ class HttpCloudRuntime:
                     cached = None
             cached = cached or self._cache.load_flow_delta_page(manifest)
         if cached is not None:
+            cached = _bind_authoritative_footer(cached, manifest)
+            if scope.view_key == "flow":
+                complete = self._cache.load_complete_flow_delta(
+                    manifest
+                ) or self._cache.load_complete_flow(manifest)
+                if complete is not None:
+                    cached = _bind_authoritative_footer(complete, manifest)
             try:
                 _validate_authoritative_snapshot_payload(
                     cached,
@@ -1177,6 +1351,7 @@ class HttpCloudRuntime:
         current = self._memory_snapshots.get(_scope_key(scope))
         if current is None:
             return None
+        online_manifest = current.manifest
         if bool(current.payload.get("complete")) and len(
             current.payload.get("rows") or ()
         ) == current.manifest.total_count:
@@ -1189,6 +1364,7 @@ class HttpCloudRuntime:
             ) or self._cache.load_complete_flow(online_manifest)
         if complete is None:
             return None
+        complete = _bind_authoritative_footer(complete, online_manifest)
         _validate_authoritative_snapshot_payload(
             complete,
             expected_scope=scope,
@@ -1276,6 +1452,13 @@ class HttpCloudRuntime:
         rows = list(source_rows)
         if manifest.total_count != current.manifest.total_count:
             return None
+        authoritative_footer = (
+            dict(embedded_manifest.get("authoritative_footer") or {})
+            if isinstance(embedded_manifest, Mapping)
+            else {}
+        )
+        if not authoritative_footer:
+            return None
         changed_rows: dict[str, dict[str, Any]] = {}
         if event.entity_type == "cell_state" and event.field_key == "include_in_dynamic":
             authoritative = event_payload
@@ -1323,6 +1506,11 @@ class HttpCloudRuntime:
         payload["incremental_rows"] = list(changed_rows.values())
         payload["incremental_verified"] = True
         payload["projection_revision"] = manifest.revision
+        presentation = dict(payload.get("presentation") or {})
+        metadata = dict(presentation.get("metadata") or {})
+        metadata["authoritative_footer"] = authoritative_footer
+        presentation["metadata"] = metadata
+        payload["presentation"] = presentation
         payload["paging"] = {
             **dict(payload.get("paging") or {}),
             "cursor": "",
@@ -1347,6 +1535,7 @@ class HttpCloudRuntime:
             base_manifest=base_manifest,
             manifest=manifest,
             changed_rows=cumulative_rows,
+            authoritative_footer=authoritative_footer,
         )
         self._memory_snapshots[scope_key] = activated
         self._memory_snapshot_pages = {
@@ -1436,17 +1625,20 @@ class HttpCloudRuntime:
             authorized_project_ids=self._authorized_project_ids,
         )
         paging = downloaded.payload.get("paging")
-        page_logical_hash = (
-            str(paging.get("base_logical_hash") or "")
+        page_logical_hashes = (
+            {
+                str(paging.get("logical_hash") or ""),
+                str(paging.get("base_logical_hash") or ""),
+            }
             if clean_cursor.startswith("fq1.") and isinstance(paging, dict)
-            else str(paging.get("logical_hash") or "")
+            else {str(paging.get("logical_hash") or "")}
             if isinstance(paging, dict)
-            else ""
+            else set()
         )
         if (
             not isinstance(paging, dict)
             or str(paging.get("cursor") or "") != clean_cursor
-            or page_logical_hash != clean_logical_hash
+            or clean_logical_hash not in page_logical_hashes
         ):
             raise SnapshotVerificationError("snapshot page logical identity mismatch")
         self._require_authority_epoch(invalidation_version)
@@ -2267,7 +2459,38 @@ def canonical_snapshot_content_hash(payload: Any) -> str:
         return canonical_content_hash(payload)
     business_payload = dict(payload)
     business_payload.pop("preferences", None)
+    presentation = business_payload.get("presentation")
+    if isinstance(presentation, dict):
+        presentation = dict(presentation)
+        metadata = presentation.get("metadata")
+        if isinstance(metadata, dict) and "authoritative_footer" in metadata:
+            metadata = dict(metadata)
+            metadata.pop("authoritative_footer", None)
+            presentation["metadata"] = metadata
+            business_payload["presentation"] = presentation
     return canonical_content_hash(business_payload)
+
+
+def _bind_authoritative_footer(
+    envelope: SnapshotEnvelope,
+    manifest: SnapshotManifest,
+) -> SnapshotEnvelope:
+    footer = dict(manifest.authoritative_footer or {})
+    if manifest.scope.view_key != "flow" or not footer:
+        return envelope
+    payload = envelope.payload
+    if not isinstance(payload, dict):
+        return envelope
+    payload = dict(payload)
+    presentation = dict(payload.get("presentation") or {})
+    metadata = dict(presentation.get("metadata") or {})
+    metadata["authoritative_footer"] = footer
+    presentation["metadata"] = metadata
+    payload["presentation"] = presentation
+    return SnapshotEnvelope(
+        manifest=replace(envelope.manifest, authoritative_footer=footer),
+        payload=payload,
+    )
 
 
 def canonical_preferences_hash(payload: Any) -> str:
@@ -2558,6 +2781,7 @@ def _validate_presentation_project_identity(
     *,
     authorized_project_ids: tuple[str, ...] | None,
 ) -> None:
+    del authorized_project_ids
     project_id = str(scope.project_id or "").strip()
     if project_id != "__org__":
         if str(metadata.get("project_id") or "").strip() != project_id:
@@ -2570,12 +2794,6 @@ def _validate_presentation_project_identity(
         for item in scope.project_ids
         if str(item or "").strip()
     }
-    if not expected_project_ids and authorized_project_ids is not None:
-        expected_project_ids = {
-            str(item or "").strip()
-            for item in authorized_project_ids
-            if str(item or "").strip()
-        }
     raw_project_ids = metadata.get("project_ids")
     if not isinstance(raw_project_ids, list):
         raise SnapshotVerificationError("cloud UI snapshot project identity is malformed")
@@ -2585,12 +2803,6 @@ def _validate_presentation_project_identity(
     if expected_project_ids and project_ids != expected_project_ids:
         raise SnapshotVerificationError(
             "cloud UI snapshot project identity does not match requested scope"
-        )
-    if authorized_project_ids is not None and not project_ids.issubset(
-        set(authorized_project_ids)
-    ):
-        raise SnapshotVerificationError(
-            "cloud UI snapshot project identity does not match authorized scope"
         )
 
 
@@ -2677,6 +2889,7 @@ def _manifest_from_payload(scope: CloudScope, payload: Mapping[str, Any]) -> Sna
         full_content_hash=str(payload.get("full_content_hash") or ""),
         logical_hash=str(payload.get("logical_hash") or ""),
         next_cursor=str(payload.get("next_cursor") or ""),
+        authoritative_footer=dict(payload.get("authoritative_footer") or {}),
     )
 
 

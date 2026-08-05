@@ -1803,6 +1803,13 @@ def create_app(
                 status_code=400,
                 detail={"code": "invalid_runtime_snapshot", "message": str(exc)},
             ) from exc
+        presentation = payload.get("presentation") if isinstance(payload, dict) else None
+        metadata = presentation.get("metadata") if isinstance(presentation, dict) else None
+        authoritative_footer = (
+            dict(metadata.get("authoritative_footer") or {})
+            if isinstance(metadata, dict)
+            else {}
+        )
         return RuntimeSnapshotManifest(
             scope_key=scope,
             revision=projection_revision,
@@ -1815,6 +1822,7 @@ def create_app(
             ),
             logical_hash=str(((payload.get("paging") or {}).get("logical_hash") or "")),
             next_cursor=str(((payload.get("paging") or {}).get("next_cursor") or "")),
+            authoritative_footer=authoritative_footer,
             projections=[
                 RuntimeProjectionManifest(
                     view_key=str(view_key),
@@ -1831,6 +1839,7 @@ def create_app(
                     next_cursor=str(
                         ((payload.get("paging") or {}).get("next_cursor") or "")
                     ),
+                    authoritative_footer=authoritative_footer,
                 )
             ],
         )
@@ -1954,6 +1963,9 @@ def create_app(
                     "full_content_hash": str(native.get("full_content_hash") or ""),
                     "logical_hash": str(native.get("logical_hash") or ""),
                     "next_cursor": str(native.get("next_cursor") or ""),
+                    "authoritative_footer": dict(
+                        native.get("authoritative_footer") or {}
+                    ),
                 }
             }
         return StreamingResponse(

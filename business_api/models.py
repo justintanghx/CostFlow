@@ -403,6 +403,7 @@ class RuntimeProjectionManifest(BaseModel):
     full_content_hash: str = ""
     logical_hash: str = ""
     next_cursor: str = ""
+    authoritative_footer: dict[str, Any] = Field(default_factory=dict)
 
 
 class RuntimeSnapshotManifest(BaseModel):
@@ -416,6 +417,7 @@ class RuntimeSnapshotManifest(BaseModel):
     full_content_hash: str = ""
     logical_hash: str = ""
     next_cursor: str = ""
+    authoritative_footer: dict[str, Any] = Field(default_factory=dict)
     projections: list[RuntimeProjectionManifest] = Field(default_factory=list)
 
 

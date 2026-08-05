@@ -55,11 +55,15 @@ def build_cloud_financial_display(
     scope_key: str,
     snapshot_revision: str,
     financial_contract: Mapping[str, Any],
+    authoritative_footer: Mapping[str, Any] | None = None,
+    expected_query_hash: str = "",
+    expected_total_count: int | None = None,
+    expected_result_content_hash: str = "",
 ) -> CloudFinancialDisplay:
-    """Validate the server contract and aggregate only the supplied rows.
+    """Validate the server contract and bind one complete authoritative total.
 
-    ``rows`` is the already verified, already filtered cloud row collection.
-    This function has no database, cache, presenter or Qt dependency.
+    ``authoritative_footer`` is required by paged FLOW callers.  A caller may
+    omit it only when ``rows`` is itself the complete verified working set.
     """
     contract = _validated_contract(financial_contract, scope_key=scope_key)
     amount_keys = [
@@ -69,24 +73,40 @@ def build_cloud_financial_display(
         and not bool(getattr(column, "is_percent", False))
         and not bool(getattr(column, "no_footer_sum", False))
     ]
-    totals = {
-        key: _sum_authoritative_column(rows, key=key, view_key=view_key)
-        for key in amount_keys
-        if key
-    }
+    bound_footer = (
+        _validated_authoritative_footer(
+            authoritative_footer,
+            snapshot_revision=snapshot_revision,
+            query_hash=expected_query_hash,
+            total_count=expected_total_count,
+            result_content_hash=expected_result_content_hash,
+        )
+        if authoritative_footer is not None
+        else None
+    )
+    if bound_footer is None:
+        totals = {
+            key: _sum_authoritative_column(rows, key=key, view_key=view_key)
+            for key in amount_keys
+            if key
+        }
+        detail_count = sum(
+            1
+            for row in rows
+            if str(getattr(row, "row_id", "") or "") != "__totals__"
+            and not bool(getattr(row, "is_group", False))
+            and not _row_is_deleted(row)
+        )
+    else:
+        values = _mapping(bound_footer.get("values"))
+        totals = {key: _decimal(values.get(key)) for key in amount_keys if key in values}
+        detail_count = int(bound_footer.get("total_count") or 0)
     footer_cells = {key: _format_amount(value) for key, value in totals.items()}
     footer_raw = {key: _float(value) for key, value in totals.items()}
     primary_key = _PRIMARY_DETAIL_AMOUNT.get(str(view_key or ""), "")
     if primary_key not in totals:
         primary_key = next(iter(totals), "")
     detail_total = _float(totals.get(primary_key, Decimal()))
-    detail_count = sum(
-        1
-        for row in rows
-        if str(getattr(row, "row_id", "") or "") != "__totals__"
-        and not bool(getattr(row, "is_group", False))
-        and not _row_is_deleted(row)
-    )
     metrics = {
         str(key): _float(_decimal(value))
         for key, value in _mapping(contract.get("metrics")).items()
@@ -111,6 +131,42 @@ def build_cloud_financial_display(
         detail_amount_total=detail_total,
         summary_text=summary,
     )
+
+
+def _validated_authoritative_footer(
+    footer: Mapping[str, Any],
+    *,
+    snapshot_revision: str,
+    query_hash: str,
+    total_count: int | None,
+    result_content_hash: str,
+) -> dict[str, Any]:
+    bound = dict(footer)
+    identity = {
+        "schema_version": bound.get("schema_version"),
+        "projection_revision": bound.get("projection_revision"),
+        "scope_hash": bound.get("scope_hash"),
+        "query_hash": bound.get("query_hash"),
+        "total_count": bound.get("total_count"),
+        "result_content_hash": bound.get("result_content_hash"),
+        "values": bound.get("values"),
+    }
+    values = identity["values"]
+    if (
+        identity["schema_version"] != "flow_footer.v1"
+        or str(identity["projection_revision"] or "") != str(snapshot_revision or "")
+        or not str(identity["scope_hash"] or "")
+        or str(identity["query_hash"] or "") != str(query_hash or "")
+        or total_count is None
+        or int(identity["total_count"] or 0) != int(total_count)
+        or str(identity["result_content_hash"] or "")
+        != str(result_content_hash or "")
+        or not isinstance(values, Mapping)
+        or set(values) != {"flow_amount", "split_amount"}
+        or str(bound.get("content_hash") or "") != _canonical_hash(identity)
+    ):
+        raise CloudFinancialDisplayError("authoritative FLOW footer identity is invalid")
+    return bound
 
 
 def validate_cloud_composite_financial_metrics(
