@@ -2227,7 +2227,8 @@ def _load_payment_rows(
     granularity: str,
 ) -> list[dict[str, Any]]:
     flow_rows = fetchall(
-        """select leaf.recognized_project_id as project_id,leaf.recognized_cost_code as cost_code,
+        """select leaf.recognized_project_id as project_id,
+          coalesce(nullif(leaf.recognized_cost_code,''),leaf.cost_code) as cost_code,
           leaf.split_amount,source.record_key,source.flow_type,source.status,source.request_no,
           cell.value as dynamic_override,project.project_name,dict.description as cost_code_description,
           dict.desc_zh as cost_code_description_zh,rollup.values->>'summary_budget_amount' as budget_amount,

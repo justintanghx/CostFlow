@@ -445,6 +445,7 @@ def rebuild_actual_view_surface(
 
     payload = _mapping(snapshot.get("payload"), "actual_view_snapshot_payload_missing")
     rows = _rows(payload.get("rows"), "actual_view_snapshot_rows_invalid")
+    wire_shape = str(payload.get("wire_shape") or "").strip()
     presentation = _mapping(
         payload.get("presentation"), "actual_view_snapshot_presentation_missing"
     )
@@ -473,16 +474,21 @@ def rebuild_actual_view_surface(
     financial = _validated_financial_contract(metadata)
     _validate_summary_financial_binding(summary, financial)
     _validate_row_identities(rows)
-    _validate_required_values(view_key, rows)
+    semantic_rows = rows
+    if view_key == "payment" and wire_shape:
+        if wire_shape != "payment_identity_widget.v1":
+            _fail(f"actual_view_wire_shape_unsupported:payment:{wire_shape}")
+        semantic_rows = _payment_compact_semantic_rows(widget, rows)
+    _validate_required_values(view_key, semantic_rows)
     _validate_actual_footer_binding(
         view_key=view_key,
         footer=actual_view.get("footer"),
-        rows=rows,
+        rows=semantic_rows,
         financial=financial,
     )
     details = _semantic_details(
         view_key=view_key,
-        rows=rows,
+        rows=semantic_rows,
         financial=financial,
         widget=widget if isinstance(widget, Mapping) else {},
         scope_key=clean_scope,
@@ -1120,9 +1126,10 @@ def _semantic_details(
             values = dict(row["values"])
             identity = _correctness_identity(view_key, row, values)
             for field in SEMANTIC_CORRECTNESS_FIELDS[view_key]:
-                if view_key in {"flow", "cost_code"} and _display_decimal_text(
-                    values[field]
-                ) == "0":
+                if (
+                    view_key in {"flow", "cost_code"}
+                    and _display_decimal_text(values[field]) == "0"
+                ):
                     continue
                 records.append(_metric_record(f"{identity}:{field}", field, values[field]))
             optional_overrun = {
@@ -1575,6 +1582,8 @@ def _validate_composite_widget(
         ):
             _fail("actual_view_widget_source_mismatch:project_budget")
     elif view_key == "payment":
+        if widget.get("schema_version") != "payment_widget.v1":
+            _fail("actual_view_widget_schema_invalid:payment")
         timelines = _mapping(
             widget.get("timelines_by_granularity"),
             "payment_widget_timelines_invalid",
@@ -1619,6 +1628,141 @@ def _widget_source_values(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         }
         for row in rows
     ]
+
+
+def _payment_compact_semantic_rows(
+    widget: Mapping[str, Any],
+    rows: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Rebuild payment semantics while binding every compact identity to the widget."""
+
+    timelines = _mapping(widget.get("timelines"), "payment_widget_timelines_invalid")
+    project_names = _mapping(
+        widget.get("project_names"),
+        "payment_widget_project_names_invalid",
+    )
+    amounts_by_project = _mapping(
+        widget.get("amounts_by_project"),
+        "payment_widget_amounts_invalid",
+    )
+    descriptions = _mapping(
+        widget.get("desc_by_code"),
+        "payment_widget_descriptions_invalid",
+    )
+    combined_by_code = _mapping(
+        widget.get("combined_by_code"),
+        "payment_widget_combined_codes_invalid",
+    )
+    incurred_by_project = _mapping(
+        widget.get("incurred_total_by_project"),
+        "payment_widget_incurred_invalid",
+    )
+    expected: dict[str, dict[str, Any]] = {}
+    for raw_project_id, raw_timeline in sorted(timelines.items()):
+        project_id = str(raw_project_id or "").strip()
+        timeline = _mapping(raw_timeline, "payment_widget_timeline_invalid")
+        if (
+            not project_id
+            or set(timeline) != {"project_id", "months", "by_code", "code_total"}
+            or str(timeline.get("project_id") or "").strip() != project_id
+        ):
+            _fail("payment_widget_timeline_identity_invalid")
+        raw_periods = timeline.get("months")
+        if not isinstance(raw_periods, list):
+            _fail("payment_widget_periods_invalid")
+        periods = [str(period or "").strip() for period in raw_periods]
+        if len(periods) != len(set(periods)):
+            _fail("payment_widget_period_duplicate")
+        period_starts: dict[str, str] = {}
+        for period in periods:
+            match = re.fullmatch(r"(\d{2})M(1[0-2]|[1-9])", period)
+            if match is None:
+                _fail("payment_widget_period_invalid")
+            period_starts[period] = f"20{match.group(1)}-{int(match.group(2)):02d}-01"
+        by_code = _mapping(timeline.get("by_code"), "payment_widget_codes_invalid")
+        code_totals = _mapping(
+            timeline.get("code_total"),
+            "payment_widget_code_totals_invalid",
+        )
+        if set(by_code) != set(code_totals):
+            _fail("payment_widget_code_total_coverage_mismatch")
+        project_amounts = _mapping(
+            amounts_by_project.get(project_id),
+            "payment_widget_project_amounts_missing",
+        )
+        if project_id not in project_names or project_id not in incurred_by_project:
+            _fail("payment_widget_project_binding_missing")
+        for raw_code, raw_period_amounts in sorted(by_code.items()):
+            code = str(raw_code or "").strip()
+            period_amounts = _mapping(
+                raw_period_amounts,
+                "payment_widget_period_amounts_invalid",
+            )
+            if not code or set(period_amounts) != set(periods):
+                _fail("payment_widget_code_period_coverage_mismatch")
+            raw_code_amounts = project_amounts.get(code, {})
+            code_amounts = _mapping(
+                raw_code_amounts,
+                "payment_widget_code_amounts_invalid",
+            )
+            total = sum(
+                (Decimal(_decimal_text(period_amounts[period])) for period in periods),
+                Decimal(),
+            )
+            if _decimal_text(code_totals[code]) != _decimal_text(total):
+                _fail("payment_widget_code_total_mismatch")
+            combined = str(combined_by_code.get(code) or code).strip()
+            english_description = combined
+            if combined.startswith(code):
+                english_description = combined[len(code) :].strip()
+            for period in periods:
+                row_key = f"payment:{project_id}\x1f{code}\x1f{period_starts[period]}"
+                if row_key in expected:
+                    _fail("payment_widget_semantic_identity_duplicate")
+                expected[row_key] = {
+                    "project_id": project_id,
+                    "project_name": str(project_names[project_id] or project_id),
+                    "cost_code": code,
+                    "cost_code_description": english_description,
+                    "cost_code_description_zh": str(descriptions.get(code) or ""),
+                    "budget_amount": code_amounts.get("budget", 0.0),
+                    "dynamic_cost": code_amounts.get("dynamic", 0.0),
+                    "incurred_cost": incurred_by_project[project_id],
+                    "period_start": period_starts[period],
+                    "period_label": period,
+                    "payment_amount": period_amounts[period],
+                }
+
+    actual: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        row_key = str(row.get("row_key") or "").strip()
+        if (
+            str(row.get("entity_type") or "") != "projection_row"
+            or str(row.get("entity_id") or "").strip() != row_key
+        ):
+            _fail("payment_compact_identity_binding_invalid")
+        if row_key in actual:
+            _fail("payment_compact_identity_duplicate")
+        actual[row_key] = row
+    if set(actual) != set(expected):
+        _fail(
+            "payment_compact_widget_coverage_mismatch",
+            evidence={
+                "missing": sorted(set(expected) - set(actual)),
+                "extra": sorted(set(actual) - set(expected)),
+            },
+        )
+
+    rebuilt: list[dict[str, Any]] = []
+    for row in rows:
+        row_key = str(row["row_key"])
+        values = _mapping(row.get("values"), "actual_view_values_invalid")
+        expected_values = expected[row_key]
+        for field in set(values) & set(expected_values):
+            if _canonical(values[field]) != _canonical(expected_values[field]):
+                _fail(f"payment_compact_value_mismatch:{field}")
+        rebuilt.append({**row, "values": expected_values})
+    return rebuilt
 
 
 def _cost_summary_records(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:

@@ -2266,17 +2266,23 @@ def test_off_process_actual_details_bind_native_cost_rows() -> None:
 def test_gate_rejects_payment_runtime_row_drift_even_when_financial_totals_match(
     monkeypatch,
 ) -> None:
+    from business_api.app import _compact_runtime_payload
+
     row = {
-        "row_key": "payment:project-1\x1f01-00-0000\x1f2026-07-01",
+        "row_key": "payment:project-1\x1f(未识别)\x1f2026-07-01",
         "entity_type": "projection_row",
-        "entity_id": "payment:project-1\x1f01-00-0000\x1f2026-07-01",
+        "entity_id": "payment:project-1\x1f(未识别)\x1f2026-07-01",
         "row_revision": 9,
+        "field_revisions": {},
+        "editable_fields": [],
+        "field_mutations": {},
+        "row_actions": {},
         "values": {
             "project_id": "project-1",
             "project_name": "Project",
-            "cost_code": "01-00-0000",
-            "cost_code_description": "General",
-            "cost_code_description_zh": "一般要求",
+            "cost_code": "(未识别)",
+            "cost_code_description": "",
+            "cost_code_description_zh": "",
             "budget_amount": 100,
             "dynamic_cost": 75,
             "incurred_cost": 60,
@@ -2285,7 +2291,55 @@ def test_gate_rejects_payment_runtime_row_drift_even_when_financial_totals_match
             "payment_amount": 25,
         },
     }
-    actual = _actual_fixture_with_rows("payment", [row])
+    full_actual = _actual_fixture_with_rows("payment", [row])
+    snapshot = deepcopy(full_actual["source"]["snapshot"])
+    manifest = deepcopy(full_actual["source"]["manifest"])
+    timeline = {
+        "project_id": "project-1",
+        "months": ["26M7"],
+        "by_code": {"(未识别)": {"26M7": 25}},
+        "code_total": {"(未识别)": 25},
+    }
+    widget = snapshot["payload"]["presentation"]["widget_payload"]
+    widget.update(
+        {
+            "timelines": {"project-1": timeline},
+            "timelines_by_granularity": {
+                "month": timeline,
+                "week": {},
+                "half_month": {},
+                "quarter": {},
+            },
+            "desc_by_code": {},
+            "project_names": {"project-1": "Project"},
+            "amounts_by_project": {"project-1": {"(未分类)": {"budget": 100, "dynamic": 75}}},
+            "combined_by_code": {},
+            "all_codes": [],
+            "budget_total_by_project": {"project-1": 100},
+            "incurred_total_by_project": {"project-1": 60},
+        }
+    )
+    snapshot["payload"] = _compact_runtime_payload("payment", snapshot["payload"])
+    snapshot["content_hash"] = canonical_surface_hash(snapshot["payload"])
+    manifest["content_hash"] = snapshot["content_hash"]
+    manifest["projections"][0]["content_hash"] = snapshot["content_hash"]
+    summary = deepcopy(full_actual["summary"])
+    summary["widget_payload"] = deepcopy(widget)
+    actual = build_actual_view_evidence(
+        view_key="payment",
+        scope_key=str(snapshot["scope_key"]),
+        snapshot_response=snapshot,
+        manifest_response=manifest,
+        footer=deepcopy(full_actual["footer"]),
+        summary=summary,
+    )
+    assert actual["surface_error"] == ""
+    split_result = actual["canonical_surface"]["details"][0]["split_result"]
+    assert canonical_surface_hash(split_result) == canonical_surface_hash(
+        {**row["values"], "budget_amount": 0.0, "dynamic_cost": 0.0}
+    )
+    assert split_result["budget_amount"] == 0.0
+    assert actual["canonical_surface"]["details"][0]["dynamic_cost"] == "0"
     oracle = _independent_oracle_view("payment")
     expected = deepcopy(actual["canonical_surface"]["details"][0])
     expected["amount"] = "30"

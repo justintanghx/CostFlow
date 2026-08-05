@@ -1379,10 +1379,14 @@ def test_payment_projection_is_flat_zero_filled_and_revision_scoped() -> None:
                 }
             ]
         if "from business_flow_projection_leaf_rows" in normalized:
+            assert (
+                "coalesce(nullif(leaf.recognized_cost_code,''),leaf.cost_code) as cost_code"
+                in normalized
+            )
             return [
                 {
                     "project_id": "project-1",
-                    "cost_code": "01",
+                    "cost_code": "01 Raw Scope",
                     "split_amount": 10,
                     "record_key": "r1",
                     "flow_type": "Speed Lark",
@@ -1413,13 +1417,13 @@ def test_payment_projection_is_flat_zero_filled_and_revision_scoped() -> None:
     )
     assert payload["rows"] == [
         {
-            "row_key": "payment:project-1\x1f01\x1f2026-01-01",
+            "row_key": "payment:project-1\x1f01 Raw Scope\x1f2026-01-01",
             "section": "confirmed",
             "group_key": "project-1",
             "values": {
                 "project_id": "project-1",
                 "project_name": "Project One",
-                "cost_code": "01",
+                "cost_code": "01 Raw Scope",
                 "cost_code_description": "Labor",
                 "cost_code_description_zh": "人工",
                 "budget_amount": 100.0,
