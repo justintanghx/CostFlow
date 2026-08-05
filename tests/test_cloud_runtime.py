@@ -207,8 +207,10 @@ def test_verified_warm_cache_is_usable_until_runtime_scope_invalidation(tmp_path
 
     offline_adapter = _Adapter([CloudRuntimeError("manifest unavailable")], [])
     offline = HttpCloudRuntime(offline_adapter, cache=store)
-    assert offline.load_authoritative_snapshot(_scope()).payload == payload_v1
-    assert offline_adapter.manifest_calls == 0
+    with pytest.raises(CloudRuntimeError, match="manifest unavailable"):
+        offline.load_authoritative_snapshot(_scope())
+    assert offline_adapter.manifest_calls == 1
+    assert store.load(m1).payload == payload_v1
 
     failed_upgrade = HttpCloudRuntime(
         _Adapter([m2], [CloudRuntimeError("download interrupted")]), cache=store
@@ -396,13 +398,14 @@ def test_verified_snapshot_store_closes_constructor_connection(tmp_path, monkeyp
 def test_matching_verified_cache_publishes_without_http_observer_or_redownload(tmp_path):
     from costflow.services.cloud_runtime import HttpCloudRuntime, VerifiedSnapshotStore
 
-    payload = _ui_payload([{"id": "1"}])
-    manifest = _manifest("r1", payload, 7)
+    scope = _scope(view_key="cost_summary")
+    payload = _ui_payload([{"id": "1"}], view_key="cost_summary")
+    manifest = _manifest("r1", payload, 7, scope=scope)
     store = VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=_Protector())
     store.activate(_envelope(manifest, payload))
     adapter = _Adapter([manifest], [])
 
-    result = HttpCloudRuntime(adapter, cache=store).load_authoritative_snapshot(_scope())
+    result = HttpCloudRuntime(adapter, cache=store).load_authoritative_snapshot(scope)
 
     assert result.payload == payload
     assert adapter.manifest_calls == 1
@@ -558,10 +561,9 @@ def test_grid_snapshot_rejects_composite_widget_payload(tmp_path):
         runtime.load_authoritative_snapshot(_scope())
 
 
-def test_org_snapshot_project_identity_must_match_authorized_session_scope(tmp_path):
+def test_org_snapshot_project_identity_uses_server_scope_not_legacy_edit_scope(tmp_path):
     from costflow.services.cloud_runtime import (
         HttpCloudRuntime,
-        SnapshotVerificationError,
         VerifiedSnapshotStore,
     )
 
@@ -582,8 +584,7 @@ def test_org_snapshot_project_identity_must_match_authorized_session_scope(tmp_p
         cache=VerifiedSnapshotStore(tmp_path / "mismatch.sqlite", protector=_Protector()),
         authorized_project_ids=("p1", "p2"),
     )
-    with pytest.raises(SnapshotVerificationError, match="project identity"):
-        runtime.load_authoritative_snapshot(scope)
+    assert runtime.load_authoritative_snapshot(scope).payload == mismatched
 
 
 def test_org_snapshot_accepts_only_the_exact_requested_project_subset(tmp_path):
@@ -847,13 +848,13 @@ def test_one_view_event_invalidates_warm_cache_for_other_views(tmp_path):
         event_type="mutation",
         payload={},
     )
-    adapter = _Adapter([cost_m2], [_envelope(cost_m2, cost_v2)], [[event]])
+    adapter = _Adapter([cost_m1, cost_m2], [_envelope(cost_m2, cost_v2)], [[event]])
     runtime = HttpCloudRuntime(adapter, cache=store)
 
     assert runtime.load_authoritative_snapshot(cost_scope).payload == cost_v1
     assert next(runtime.subscribe_scope_changes(flow_scope, last_event_id=1)) == event
     assert runtime.load_authoritative_snapshot(cost_scope).payload == cost_v2
-    assert adapter.manifest_calls == 1
+    assert adapter.manifest_calls == 2
 
 
 def test_mutation_job_and_session_boundary_invalidate_before_refresh(tmp_path):
@@ -866,9 +867,17 @@ def test_mutation_job_and_session_boundary_invalidate_before_refresh(tmp_path):
         VerifiedSnapshotStore,
     )
 
-    payloads = [_ui_payload([{"id": "1", "amount": str(value)}]) for value in range(1, 5)]
+    scope = _scope(view_key="cost_summary")
+    payloads = [
+        _ui_payload(
+            [{"id": "1", "amount": str(value)}],
+            view_key="cost_summary",
+        )
+        for value in range(1, 5)
+    ]
     manifests = [
-        _manifest(f"r{index}", payload, index) for index, payload in enumerate(payloads, 1)
+        _manifest(f"r{index}", payload, index, scope=scope)
+        for index, payload in enumerate(payloads, 1)
     ]
     store = VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=_Protector())
     store.activate(_envelope(manifests[0], payloads[0]))
@@ -893,7 +902,7 @@ def test_mutation_job_and_session_boundary_invalidate_before_refresh(tmp_path):
             )
 
     adapter = Adapter(
-        manifests[1:],
+        manifests,
         [
             _envelope(manifest, payload)
             for manifest, payload in zip(manifests[1:], payloads[1:], strict=True)
@@ -903,7 +912,7 @@ def test_mutation_job_and_session_boundary_invalidate_before_refresh(tmp_path):
     boundaries = []
     runtime.set_session_boundary_callback(boundaries.append)
 
-    assert runtime.load_authoritative_snapshot(_scope()).payload == payloads[0]
+    assert runtime.load_authoritative_snapshot(scope).payload == payloads[0]
     runtime.submit_mutation(
         MutationCommand(
             operation="update",
@@ -915,11 +924,11 @@ def test_mutation_job_and_session_boundary_invalidate_before_refresh(tmp_path):
             client_mutation_id="client-1",
         )
     )
-    assert runtime.load_authoritative_snapshot(_scope()).payload == payloads[1]
+    assert runtime.load_authoritative_snapshot(scope).payload == payloads[1]
     assert runtime.observe_job("job-1").status == "succeeded"
-    assert runtime.load_authoritative_snapshot(_scope()).payload == payloads[2]
+    assert runtime.load_authoritative_snapshot(scope).payload == payloads[2]
     adapter.boundary(SessionReady(user_id="u1", session_id="s2", active=True))
-    assert runtime.load_authoritative_snapshot(_scope()).payload == payloads[3]
+    assert runtime.load_authoritative_snapshot(scope).payload == payloads[3]
     assert [ready.session_id for ready in boundaries] == ["s2"]
 
 
@@ -930,23 +939,24 @@ def test_invalidation_during_load_rejects_candidate_before_cache_or_publication(
         VerifiedSnapshotStore,
     )
 
-    payload = _ui_payload([{"id": "1"}])
-    manifest = _manifest("r1", payload, 1)
+    scope = _scope(view_key="cost_summary")
+    payload = _ui_payload([{"id": "1"}], view_key="cost_summary")
+    manifest = _manifest("r1", payload, 1, scope=scope)
 
     class RacingAdapter(_Adapter):
         runtime = None
 
-        def fetch_authoritative_snapshot(self, scope):
-            self.runtime._mark_scope_invalidated(scope)
+        def fetch_snapshot(self, expected):
+            self.runtime._mark_scope_invalidated(expected.scope)
             return _envelope(manifest, payload)
 
-    adapter = RacingAdapter([], [])
+    adapter = RacingAdapter([manifest], [])
     store = VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=_Protector())
     runtime = HttpCloudRuntime(adapter, cache=store)
     adapter.runtime = runtime
 
     with pytest.raises(SnapshotVerificationError, match="changed while"):
-        runtime.load_authoritative_snapshot(_scope())
+        runtime.load_authoritative_snapshot(scope)
 
     assert store.load(manifest) is None
 
@@ -1375,15 +1385,11 @@ def test_http_runtime_uses_warm_verified_cache_without_an_http_observer(tmp_path
         client=warm_client,
     )
 
-    warm = HttpCloudRuntime(warm_adapter, cache=store).load_authoritative_snapshot(
-        _scope()
-    )
+    warm = HttpCloudRuntime(warm_adapter, cache=store).load_authoritative_snapshot(_scope())
     assert warm.payload["presentation"]["metadata"]["authoritative_footer"] == (
         authoritative_footer
     )
-    assert [url.rsplit("/", 1)[-1] for _method, url, _kwargs in warm_client.calls] == [
-        "manifest"
-    ]
+    assert [url.rsplit("/", 1)[-1] for _method, url, _kwargs in warm_client.calls] == ["manifest"]
 
 
 @pytest.mark.parametrize(
@@ -1407,18 +1413,26 @@ def test_http_runtime_rejects_mismatched_top_level_snapshot_scope(
         VerifiedSnapshotStore,
     )
 
-    payload = _ui_payload([{"id": "flow-1", "amount": "10"}])
-    manifest = _manifest("flow-r9", payload, 9)
+    scope = _scope(view_key="cost_summary")
+    payload = _ui_payload([{"id": "cost-1", "amount": "10"}], view_key="cost_summary")
+    manifest = _manifest("cost-r9", payload, 9, scope=scope)
     response = {
         "scope_key": "p1",
-        "view_key": "flow",
+        "view_key": "cost_summary",
         "revision": manifest.revision,
         "content_hash": manifest.content_hash,
         "event_sequence": manifest.event_sequence,
         "payload": payload,
     }
     response[field] = value
-    client = _HttpClient([_Response(200, response)])
+    manifest_response = {
+        "scope_key": "p1",
+        "view_key": "cost_summary",
+        "revision": manifest.revision,
+        "content_hash": manifest.content_hash,
+        "event_sequence": manifest.event_sequence,
+    }
+    client = _HttpClient([_Response(200, manifest_response), _Response(200, response)])
     adapter = HttpxCloudRuntimeAdapter(
         base_url="https://api.costflowx.com/business-api",
         token_provider=lambda: "token",
@@ -1432,7 +1446,7 @@ def test_http_runtime_rejects_mismatched_top_level_snapshot_scope(
     )
 
     with pytest.raises(SnapshotVerificationError, match=message):
-        runtime.load_authoritative_snapshot(_scope())
+        runtime.load_authoritative_snapshot(scope)
 
 
 def test_manifest_projection_inventory_fails_closed_when_view_is_missing():

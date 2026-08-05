@@ -102,11 +102,14 @@ class _ProjectionRunner:
             ]
         if "from business_flow_projection_outputs" in normalized:
             return [self.output] if self.output else []
-        project_ids = set(params[1])
+        project_ids = (
+            set(params[1])
+            if "from scoped_records scope" in normalized
+            else {row["recognized_project_id"] for row in self.details}
+        )
         assert project_ids
-        if (
-            "from business_flow_projection_leaf_rows" in normalized
-            and "sum(split_amount)" in normalized
+        if "from business_flow_projection_leaf_rows" in normalized and (
+            "sum(split_amount)" in normalized or "sum(leaf.split_amount)" in normalized
         ):
             return [
                 {
@@ -129,8 +132,9 @@ class _ProjectionRunner:
         ):
             if "from business_flow_projection_leaf_rows" in normalized:
                 assert "left join cell_state cell on cell.org_id=leaf.org_id" in normalized
-                assert "leaf.source_key=scope.source_key" in normalized
-                assert "leaf.record_key=scope.record_key" in normalized
+                if "from scoped_records scope" in normalized:
+                    assert "leaf.source_key=scope.source_key" in normalized
+                    assert "leaf.record_key=scope.record_key" in normalized
             rows = [row for row in self.details if row["recognized_project_id"] in project_ids]
             rows.sort(
                 key=lambda row: (
@@ -140,6 +144,8 @@ class _ProjectionRunner:
                     row.get("row_id", ""),
                 )
             )
+            if "select * from business_flow_projection_leaf_rows where org_id=%s" in normalized:
+                return rows[: int(params[-2])]
             if "canonical_rows order by" in normalized:
                 return rows
             if len(params) == 4 and normalized.endswith("leaf.source_key asc"):
@@ -339,8 +345,7 @@ def test_flow_projection_uses_keyset_cursor_and_stable_revision_hash() -> None:
     ]
     assert all(" offset " not in f" {sql} " for sql in base_detail_sql)
     assert any(
-        "(scope.project_id, leaf.record_id, leaf.sort_order, leaf.row_id, leaf.source_key) >"
-        in sql
+        "(scope.project_id, leaf.record_id, leaf.sort_order, leaf.row_id, leaf.source_key) >" in sql
         for sql in detail_sql
     )
     assert any(

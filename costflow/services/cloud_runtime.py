@@ -416,9 +416,11 @@ class VerifiedSnapshotStore:
                         revision=str(row["revision"]),
                         content_hash=str(row["content_hash"]),
                         event_sequence=int(row["event_sequence"]),
-                        total_count=int(row["total_count"]),
-                        full_content_hash=str(row["full_content_hash"]),
-                        logical_hash=str(row["logical_hash"]),
+                        total_count=int(row["total_count"] or manifest.total_count),
+                        full_content_hash=str(
+                            row["full_content_hash"] or manifest.full_content_hash
+                        ),
+                        logical_hash=str(row["logical_hash"] or manifest.logical_hash),
                         next_cursor=manifest.next_cursor,
                     ),
                     payload=payload,
@@ -1264,25 +1266,6 @@ class HttpCloudRuntime:
                 self._memory_snapshots[scope_key] = cached
                 self._known_hashes[scope_key] = cached.manifest.content_hash
                 return cached
-        fetch_complete = getattr(self._adapter, "fetch_authoritative_snapshot", None)
-        if callable(fetch_complete) and scope.view_key != "flow":
-            downloaded = fetch_complete(scope)
-            manifest = downloaded.manifest
-            _validate_manifest(manifest)
-            if manifest.scope != scope:
-                raise SnapshotVerificationError("snapshot manifest scope mismatch")
-            _verify_snapshot(downloaded, expected=manifest)
-            _validate_authoritative_snapshot_payload(
-                downloaded,
-                expected_scope=scope,
-                authorized_project_ids=self._authorized_project_ids,
-            )
-            self._require_authority_epoch(invalidation_version)
-            activated = self._cache._activate_verified_envelope(downloaded)
-            self._memory_snapshots[_scope_key(scope)] = activated
-            self._known_hashes[_scope_key(scope)] = manifest.content_hash
-            self._mark_scope_validated(scope, invalidation_version)
-            return activated
         manifest = self._adapter.fetch_snapshot_manifest(scope)
         _validate_manifest(manifest)
         if manifest.scope != scope:
@@ -1334,7 +1317,9 @@ class HttpCloudRuntime:
             authorized_project_ids=self._authorized_project_ids,
         )
         self._require_authority_epoch(invalidation_version)
-        if scope.view_key == "flow":
+        if scope.view_key == "flow" and isinstance(downloaded.payload, dict) and isinstance(
+            downloaded.payload.get("paging"), dict
+        ):
             activated = self._cache.activate_page(downloaded)
         else:
             activated = self._cache._activate_verified_envelope(downloaded)
@@ -1392,13 +1377,16 @@ class HttpCloudRuntime:
         rows = list(envelope.payload.get("rows") or ())
         if len(rows) != envelope.manifest.total_count:
             raise SnapshotVerificationError("complete FLOW inventory count is invalid")
-        encoded_rows = [_canonical_flow_row_bytes(row) for row in rows]
-        digest = hashlib.sha256()
+        content_parts: list[bytes] = []
+        content_ranges: list[tuple[int, int]] = []
+        content_offset = 0
         record_positions: dict[int, list[int]] = {}
         row_positions: dict[str, int] = {}
-        for index, (row, encoded) in enumerate(zip(rows, encoded_rows, strict=True)):
-            digest.update(base64.b64encode(encoded))
-            digest.update(b"\n")
+        for index, row in enumerate(rows):
+            encoded = base64.b64encode(_canonical_flow_row_bytes(row)) + b"\n"
+            content_parts.append(encoded)
+            content_ranges.append((content_offset, content_offset + len(encoded)))
+            content_offset += len(encoded)
             row_key = str(row.get("row_key") or "")
             if not row_key or row_key in row_positions:
                 raise SnapshotVerificationError("complete FLOW inventory identity is duplicated")
@@ -1411,14 +1399,16 @@ class HttpCloudRuntime:
                 record_id = 0
             if record_id > 0:
                 record_positions.setdefault(record_id, []).append(index)
-        actual_hash = digest.hexdigest()
+        content_blob = b"".join(content_parts)
+        actual_hash = hashlib.sha256(content_blob).hexdigest()
         if actual_hash != envelope.manifest.full_content_hash:
             raise SnapshotVerificationError("complete FLOW inventory hash is invalid")
         inventory = {
             "revision": envelope.manifest.revision,
             "event_sequence": envelope.manifest.event_sequence,
             "full_content_hash": actual_hash,
-            "encoded_rows": encoded_rows,
+            "content_blob": content_blob,
+            "content_ranges": tuple(content_ranges),
             "record_positions": record_positions,
             "row_positions": row_positions,
         }
@@ -1436,6 +1426,8 @@ class HttpCloudRuntime:
             return None
         current = self._memory_snapshots.get(_scope_key(scope))
         if current is None or not bool(current.payload.get("complete")):
+            return None
+        if not isinstance(current.payload.get("paging"), Mapping):
             return None
         event_payload = dict(event.payload) if isinstance(event.payload, Mapping) else {}
         embedded_manifest = event_payload.get("_snapshot_manifest")
@@ -1473,7 +1465,7 @@ class HttpCloudRuntime:
                 return None
             normalized_value = normalised_in_dynamic(authoritative.get("value"))
             revision = int(authoritative.get("revision") or event.revision or 0)
-            encoded_rows = list(inventory["encoded_rows"])
+            replacement_lines: dict[int, bytes] = {}
             for position in positions:
                 row = dict(source_rows[position])
                 values = dict(row.get("values") or {})
@@ -1490,14 +1482,30 @@ class HttpCloudRuntime:
                     mutations["include_in_dynamic"] = descriptor
                     row["field_mutations"] = mutations
                 rows[position] = row
-                encoded_rows[position] = _canonical_flow_row_bytes(row)
+                replacement_lines[position] = (
+                    base64.b64encode(_canonical_flow_row_bytes(row)) + b"\n"
+                )
                 changed_rows[str(row.get("row_key") or "")] = row
-            digest = hashlib.sha256()
-            for encoded in encoded_rows:
-                digest.update(base64.b64encode(encoded))
-                digest.update(b"\n")
-            if digest.hexdigest() != manifest.full_content_hash:
+            content_blob = bytes(inventory["content_blob"])
+            content_ranges = list(inventory["content_ranges"])
+            parts: list[bytes] = []
+            previous_end = 0
+            for position in sorted(replacement_lines):
+                start, end = content_ranges[position]
+                parts.extend((content_blob[previous_end:start], replacement_lines[position]))
+                previous_end = end
+            parts.append(content_blob[previous_end:])
+            updated_content_blob = b"".join(parts)
+            if hashlib.sha256(updated_content_blob).hexdigest() != manifest.full_content_hash:
                 return None
+            line_lengths = [end - start for start, end in content_ranges]
+            for position, encoded in replacement_lines.items():
+                line_lengths[position] = len(encoded)
+            content_ranges = []
+            content_offset = 0
+            for line_length in line_lengths:
+                content_ranges.append((content_offset, content_offset + line_length))
+                content_offset += line_length
         else:
             return None
         payload = dict(current.payload)
@@ -1549,7 +1557,8 @@ class HttpCloudRuntime:
             "revision": manifest.revision,
             "event_sequence": manifest.event_sequence,
             "full_content_hash": manifest.full_content_hash,
-            "encoded_rows": encoded_rows,
+            "content_blob": updated_content_blob,
+            "content_ranges": tuple(content_ranges),
         }
         self._mark_scope_validated(scope, invalidation_version)
         return activated
@@ -2425,19 +2434,24 @@ def _canonical_flow_row_bytes(raw: Mapping[str, Any]) -> bytes:
     values = dict(values) if isinstance(values, Mapping) else row
     row_id = str(row.get("row_id") or values.get("row_id") or "")
     serialized = bytearray()
-    for field in FLOW_CANONICAL_CONTENT_FIELDS:
-        if field == "row_key":
-            value = row.get(field) or row_id
-        elif field == "parent_row_key":
-            value = row.get(field) or values.get(field) or values.get("parent_row_id") or ""
-        elif field == "entity_type":
-            value = row.get(field) or "split_row"
-        elif field == "entity_id":
-            value = row.get(field) or row_id
-        elif field == "is_group":
-            value = bool(row.get(field, values.get(field, False)))
+    for field_name in FLOW_CANONICAL_CONTENT_FIELDS:
+        if field_name == "row_key":
+            value = row.get(field_name) or row_id
+        elif field_name == "parent_row_key":
+            value = (
+                row.get(field_name)
+                or values.get(field_name)
+                or values.get("parent_row_id")
+                or ""
+            )
+        elif field_name == "entity_type":
+            value = row.get(field_name) or "split_row"
+        elif field_name == "entity_id":
+            value = row.get(field_name) or row_id
+        elif field_name == "is_group":
+            value = bool(row.get(field_name, values.get(field_name, False)))
         else:
-            value = row.get(field, values.get(field))
+            value = row.get(field_name, values.get(field_name))
         if isinstance(value, bool):
             canonical = "true" if value else "false"
         elif value is None:
@@ -2528,7 +2542,7 @@ def _page_cache_key(
         (
             f"{_scope_key(scope)}\n{cursor}\n{revision}\n"
             f"{logical_hash}\n{int(event_sequence)}"
-        ).encode("utf-8")
+        ).encode()
     ).hexdigest()
 
 

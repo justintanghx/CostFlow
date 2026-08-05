@@ -36,6 +36,7 @@ from .change_events import (
 )
 from .config import Settings
 from .file_imports import ORG_ID, SOURCE_IMPORT_TYPES, apply_business_file_import
+from .financial_consistency import build_financial_contract
 from .impact import ImpactGraph
 from .import_lifecycle import PostgresImportLifecycleStore
 from .models import (
@@ -1074,12 +1075,26 @@ async def _runtime_complete_snapshot_payload(
         merged["project_ids"] = list(project_ids)
     else:
         merged["project_id"] = scope_key
-    financial = await run_in_threadpool(
-        lambda: provider.financial_summary(
-            project_ids=() if implicit_org_scope else project_ids,
+    if clean_view == "cost_summary":
+        financial = build_financial_contract(
+            (
+                {
+                    "project_id": str(row.get("row_key") or ""),
+                    "values": dict(row.get("values") or {}),
+                    "output_revision": int(row.get("project_revision") or 0),
+                }
+                for row in merged.get("rows") or ()
+                if isinstance(row, dict)
+            ),
             scope_key=scope_key,
         )
-    )
+    else:
+        financial = await run_in_threadpool(
+            lambda: provider.financial_summary(
+                project_ids=() if implicit_org_scope else project_ids,
+                scope_key=scope_key,
+            )
+        )
     merged = attach_financial_contract(
         merged,
         financial,
@@ -1108,7 +1123,7 @@ def _compact_runtime_payload(view_key: str, payload: dict[str, Any]) -> dict[str
     """Remove wire-only duplication after the full runtime contract is validated."""
 
     clean_view = canonical_view_key(view_key)
-    if clean_view not in {"cost_code", "payment"}:
+    if clean_view not in {"cost_code", "cost_summary", "payment"}:
         return payload
     compact = dict(payload)
     compact_rows: list[dict[str, Any]] = []
@@ -1120,6 +1135,11 @@ def _compact_runtime_payload(view_key: str, payload: dict[str, Any]) -> dict[str
             if str(field or "").strip()
         }
         values = dict(row.get("values") or {})
+        if clean_view == "cost_summary":
+            values.pop("financial_by_cost_code", None)
+            row["values"] = values
+            compact_rows.append(row)
+            continue
         if clean_view == "cost_code":
             row["values"] = {
                 key: value
@@ -1146,6 +1166,8 @@ def _compact_runtime_payload(view_key: str, payload: dict[str, Any]) -> dict[str
             }
         )
     compact["rows"] = compact_rows
+    if clean_view == "cost_summary":
+        return compact
     compact["wire_shape"] = (
         "cost_code_sparse_display.v1" if clean_view == "cost_code" else "payment_identity_widget.v1"
     )
@@ -1816,12 +1838,12 @@ def create_app(
             content_hash=content_hash,
             event_sequence=event_sequence,
             generated_at=generated_at,
-            total_count=int(((payload.get("paging") or {}).get("total_count") or 0)),
+            total_count=int((payload.get("paging") or {}).get("total_count") or 0),
             full_content_hash=str(
-                ((payload.get("paging") or {}).get("full_content_hash") or "")
+                (payload.get("paging") or {}).get("full_content_hash") or ""
             ),
-            logical_hash=str(((payload.get("paging") or {}).get("logical_hash") or "")),
-            next_cursor=str(((payload.get("paging") or {}).get("next_cursor") or "")),
+            logical_hash=str((payload.get("paging") or {}).get("logical_hash") or ""),
+            next_cursor=str((payload.get("paging") or {}).get("next_cursor") or ""),
             authoritative_footer=authoritative_footer,
             projections=[
                 RuntimeProjectionManifest(
@@ -1829,15 +1851,15 @@ def create_app(
                     revision=projection_revision,
                     content_hash=content_hash,
                     event_sequence=event_sequence,
-                    total_count=int(((payload.get("paging") or {}).get("total_count") or 0)),
+                    total_count=int((payload.get("paging") or {}).get("total_count") or 0),
                     full_content_hash=str(
-                        ((payload.get("paging") or {}).get("full_content_hash") or "")
+                        (payload.get("paging") or {}).get("full_content_hash") or ""
                     ),
                     logical_hash=str(
-                        ((payload.get("paging") or {}).get("logical_hash") or "")
+                        (payload.get("paging") or {}).get("logical_hash") or ""
                     ),
                     next_cursor=str(
-                        ((payload.get("paging") or {}).get("next_cursor") or "")
+                        (payload.get("paging") or {}).get("next_cursor") or ""
                     ),
                     authoritative_footer=authoritative_footer,
                 )
@@ -1900,12 +1922,12 @@ def create_app(
             content_hash=content_hash,
             event_sequence=event_sequence,
             generated_at=generated_at,
-            total_count=int(((payload.get("paging") or {}).get("total_count") or 0)),
+            total_count=int((payload.get("paging") or {}).get("total_count") or 0),
             full_content_hash=str(
-                ((payload.get("paging") or {}).get("full_content_hash") or "")
+                (payload.get("paging") or {}).get("full_content_hash") or ""
             ),
-            logical_hash=str(((payload.get("paging") or {}).get("logical_hash") or "")),
-            next_cursor=str(((payload.get("paging") or {}).get("next_cursor") or "")),
+            logical_hash=str((payload.get("paging") or {}).get("logical_hash") or ""),
+            next_cursor=str((payload.get("paging") or {}).get("next_cursor") or ""),
             payload=payload,
         )
 

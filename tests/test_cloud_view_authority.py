@@ -361,6 +361,47 @@ def _envelope(scope: _Scope, *, marker: str = "cloud") -> _Envelope:
         rows=[] if row is None else [row],
         presentation=presentation,
     )
+    if scope.view_key == "flow":
+        from costflow.services.cloud_runtime import (
+            canonical_content_hash,
+            canonical_flow_content_hash,
+        )
+
+        full_hash = canonical_flow_content_hash(payload["rows"])
+        logical_hash = canonical_content_hash(
+            {
+                "schema_version": "flow_projection.logical.v1",
+                "output_revision": "r1",
+                "scope_hash": "test-flow-scope",
+                "total_count": len(payload["rows"]),
+            }
+        )
+        footer_identity = {
+            "schema_version": "flow_footer.v1",
+            "projection_revision": "flow:r1",
+            "scope_hash": "test-flow-scope",
+            "query_hash": "",
+            "total_count": len(payload["rows"]),
+            "result_content_hash": full_hash,
+            "values": {"flow_amount": 0.0, "split_amount": 0.0},
+        }
+        payload["paging"] = {
+            "cursor": "",
+            "next_cursor": "",
+            "has_more": False,
+            "page_count": len(payload["rows"]),
+            "total_count": len(payload["rows"]),
+            "logical_hash": logical_hash,
+            "base_total_count": len(payload["rows"]),
+            "base_logical_hash": logical_hash,
+            "query_hash": "",
+            "full_content_hash": full_hash,
+            "result_content_hash": full_hash,
+        }
+        payload["presentation"]["metadata"]["authoritative_footer"] = {
+            **footer_identity,
+            "content_hash": canonical_content_hash(footer_identity),
+        }
     return _Envelope(
         _Manifest(scope, f"{scope.view_key}:r1", _hash(payload), 7),
         payload,
@@ -1826,7 +1867,7 @@ def test_real_view_switch_entry_routes_all_14_modes_without_local_presenter(
             assert "Cloud authoritative metrics" in window.lbl_table_hint.text()
         elif mode == ViewMode.PROJECT_BUDGET:
             assert window._v2_center_stack.currentWidget() is window._v2_budget_workbook
-            assert "Cloud authoritative project budget" in window.lbl_table_hint.text()
+            assert "Cloud authoritative project_budget" in window.lbl_table_hint.text()
         elif mode in {ViewMode.COST_CODE, ViewMode.FEE_CATEGORY}:
             assert window._v2_dyn_grid.grid_model().rows() == []
             assert window._v2_dyn_grid.grid_model()._mode == mode
@@ -3541,11 +3582,12 @@ def test_automatic_session_registration_clears_every_qt_authority_before_reload(
 
     assert _wait_until(qapp, lambda: bool(reloaded))
     assert window._v2_cloud_transport_epoch == old_epoch + 1
-    assert set(cleared) == {"permissions", "mapping", "scoped"}
+    assert cleared == []
     assert prefetched == [((), {"force": True})]
     assert reloaded == [ViewMode.FLOW]
-    assert window._v2_cloud_snapshot is None
-    assert window._v2_dyn_grid.grid_model().rows() == []
+    assert window._v2_cloud_snapshot is not None
+    assert window._v2_dyn_grid.grid_model().rows()
+    assert "read-only" in window._v2_cloud_sse_unavailable_reason
 
 
 def test_scoped_bundle_worker_publishes_only_one_complete_verified_set(qapp) -> None:

@@ -388,7 +388,7 @@ class CloudAuthorityMixin:
         self._v2_record_session_loss(cloud, error)
 
     def _v2_on_cloud_session_boundary(self, ready) -> None:
-        """Clear prior authority and reload after automatic session registration."""
+        """Keep verified rows read-only while revalidating a renewed session."""
         if isinstance(ready, dict):
             ready_active = ready.get("active")
             ready_user_id = str(ready.get("user_id") or "").strip()
@@ -420,12 +420,6 @@ class CloudAuthorityMixin:
         self._v2_cloud_loading_scope = None
         self._v2_cancel_cloud_change_listener()
         self._v2_on_cloud_transport_disconnected(scope)
-        self._v2_cloud_snapshot = None
-        self._v2_cloud_row_metadata = {}
-        self._v2_cloud_financial_display = None
-        self._v2_base_grid_rows = []
-        for publication_mode in ViewMode:
-            self._v2_clear_cloud_publication_state(publication_mode)
         prefetch_permissions = getattr(
             self,
             "_v2_prefetch_business_permissions",

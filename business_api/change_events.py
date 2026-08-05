@@ -70,7 +70,7 @@ def projection_completion_payload(
     request_scope = dict(request_scope) if isinstance(request_scope, Mapping) else {}
     source_records = clean_values(request_scope.get("source_records"))
 
-    return {
+    payload = {
         "event_kind": "projection_job_completed",
         "job_id": str(job.get("job_id") or "").strip(),
         "job_type": str(job.get("job_type") or "").strip(),
@@ -92,7 +92,9 @@ def projection_completion_payload(
                 if str(project_id or "").strip()
             }
         ),
-        "source_records": sorted(
+    }
+    if "source_records" in request_scope:
+        payload["source_records"] = sorted(
             (
                 {
                     "source_key": str(item.get("source_key") or "").strip(),
@@ -104,8 +106,8 @@ def projection_completion_payload(
                 and str(item.get("record_key") or "").strip()
             ),
             key=lambda item: (item["source_key"], item["record_key"]),
-        ),
-    }
+        )
+    return payload
 
 
 def projection_completion_event_id(

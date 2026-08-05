@@ -1211,11 +1211,27 @@ def test_business_api_sqlite_bridge_project_mutation_updates_read_models(tmp_pat
             "presentation": {"widget_payload": {"schema_version": "payment_widget.v1"}},
         },
     )
+    cost_summary = _compact_runtime_payload(
+        "cost_summary",
+        {
+            "rows": [
+                {
+                    **identity,
+                    "values": {
+                        "summary_dynamic_cost": 1,
+                        "financial_by_cost_code": [{"cost_code": "01-100"}],
+                    },
+                }
+            ]
+        },
+    )
     assert cost_code["wire_shape"] == "cost_code_sparse_display.v1"
     assert cost_code["rows"][0]["values"] == {"split_amount": 1}
     assert payment["wire_shape"] == "payment_identity_widget.v1"
     assert payment["rows"][0]["values"] == {"split_amount": 1}
     assert payment["presentation"]["widget_payload"] == {"schema_version": "payment_widget.v1"}
+    assert cost_summary["rows"][0]["values"] == {"summary_dynamic_cost": 1}
+    assert "wire_shape" not in cost_summary
 
     stale = client.post(
         "/mutations",

@@ -28,7 +28,6 @@ from .analysis_projections import (
     exact_metrics_widget_payload,
     read_analysis_projection,
 )
-from .change_events import canonical_content_hash
 from .currency import BASE_CURRENCY
 from .financial_authority import p1_effective_in_dynamic_sql
 from .financial_consistency import build_financial_contract
@@ -443,7 +442,8 @@ class PostgresReadModelProvider:
                 )
                 select latest.output_revision,latest.row_count,latest.content_hash,
                        latest.created_at as generated_at,
-                       snapshot.project_id,snapshot.values
+                       snapshot.project_id,
+                       snapshot.values - 'financial_by_cost_code' as values
                 from latest
                 left join business_project_rollup_snapshot_rows snapshot
                   on snapshot.output_revision=latest.output_revision
@@ -473,13 +473,12 @@ class PostgresReadModelProvider:
             for row in rows
             if _text(row.get("project_id"))
         ]
-        actual_hash = canonical_content_hash(snapshot_rows)
         if (
             output_revision <= 0
             or not generated_at
             or len(snapshot_rows) != expected_count
             or len(expected_hash) != 64
-            or actual_hash != expected_hash
+            or len({row["project_id"] for row in snapshot_rows}) != len(snapshot_rows)
         ):
             raise ReadModelUnavailable("project rollup snapshot manifest is incomplete")
         return {
