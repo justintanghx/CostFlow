@@ -14,6 +14,10 @@ class AuthError(Exception):
     """Raised when the caller cannot be authenticated."""
 
 
+class AuthBackendUnavailable(AuthError):
+    """Raised when GoTrue cannot currently prove or reject authentication."""
+
+
 class AuthBackend(Protocol):
     async def sign_in(self, username: str, password: str) -> TokenResponse:
         """Return Supabase-compatible tokens for username/password."""
@@ -58,7 +62,11 @@ class SupabaseAuthBackend:
                 json=payload,
             )
         except httpx.HTTPError as exc:
-            raise AuthError(f"auth backend unreachable: {exc}") from exc
+            raise AuthBackendUnavailable(f"auth backend unreachable: {exc}") from exc
+        if response.status_code >= 500:
+            raise AuthBackendUnavailable(
+                f"auth backend unavailable ({response.status_code})"
+            )
         if response.status_code != 200:
             raise AuthError(f"login rejected ({response.status_code})")
         data = response.json() or {}
@@ -101,7 +109,11 @@ class SupabaseAuthBackend:
                 },
             )
         except httpx.HTTPError as exc:
-            raise AuthError(f"auth backend unreachable: {exc}") from exc
+            raise AuthBackendUnavailable(f"auth backend unreachable: {exc}") from exc
+        if response.status_code >= 500:
+            raise AuthBackendUnavailable(
+                f"auth backend unavailable ({response.status_code})"
+            )
         if response.status_code != 200:
             raise AuthError(f"token rejected ({response.status_code})")
         data = response.json() or {}
@@ -140,6 +152,12 @@ class SupabaseAuthBackend:
                 },
             )
         except httpx.HTTPError as exc:
-            raise AuthError(f"password change backend unreachable: {exc}") from exc
+            raise AuthBackendUnavailable(
+                f"password change backend unreachable: {exc}"
+            ) from exc
+        if response.status_code >= 500:
+            raise AuthBackendUnavailable(
+                f"password change backend unavailable ({response.status_code})"
+            )
         if response.status_code not in {200, 204}:
             raise AuthError(f"password change rejected ({response.status_code})")

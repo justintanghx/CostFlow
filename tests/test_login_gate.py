@@ -1716,10 +1716,11 @@ def test_cloud_startup_macro_arms_authority_before_show_and_close_fails_closed()
     assert closing._v2_cloud_runtime_instance() is None
 
 
-def test_presence_heartbeat_fails_closed_on_inactive_session(monkeypatch):
+def test_presence_heartbeat_preserves_verified_state_when_auth_backend_unavailable(monkeypatch):
     import threading
 
     from costflow.app.controllers.cloud_authority import CloudAuthorityMixin
+    from costflow.services.cloud import CloudSessionReadyError
 
     class _ImmediateThread:
         def __init__(self, *, target, daemon):
@@ -1734,7 +1735,10 @@ def test_presence_heartbeat_fails_closed_on_inactive_session(monkeypatch):
 
         @staticmethod
         def session_heartbeat():
-            return {"active": False, "diagnostics_id": "diag-inactive"}
+            raise CloudSessionReadyError(
+                "authentication backend unavailable",
+                code="auth_backend_unavailable",
+            )
 
         def clear_live_session(self):
             self.clear_calls += 1
@@ -1743,6 +1747,10 @@ def test_presence_heartbeat_fails_closed_on_inactive_session(monkeypatch):
         _costflow_cloud = _Cloud()
         _v2_pending_session_loss = None
         _v2_presence_warned = False
+        _v2_cloud_publication_error = ""
+        _v2_cloud_snapshot = object()
+        _v2_cloud_flow_next_cursor = "cursor-201"
+        _v2_verified_snapshot_store = object()
 
         @staticmethod
         def _v2_flush_presence_warning():
@@ -1756,8 +1764,12 @@ def test_presence_heartbeat_fails_closed_on_inactive_session(monkeypatch):
 
     CloudAuthorityMixin._v2_heartbeat_tick(window)
 
-    assert window._costflow_cloud.clear_calls == 1
-    assert "diag-inactive" in window._v2_pending_session_loss
+    assert window._costflow_cloud.clear_calls == 0
+    assert window._v2_pending_session_loss is None
+    assert "auth_backend_unavailable" in window._v2_cloud_publication_error
+    assert window._v2_cloud_snapshot is _Window._v2_cloud_snapshot
+    assert window._v2_cloud_flow_next_cursor == "cursor-201"
+    assert window._v2_verified_snapshot_store is _Window._v2_verified_snapshot_store
 
 
 def test_presence_heartbeat_reregisters_session_unknown_once(monkeypatch):

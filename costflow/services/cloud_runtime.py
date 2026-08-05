@@ -825,6 +825,14 @@ class VerifiedSnapshotStore:
                 )
         first = self.load(manifest)
         if first is None:
+            first = self.load_page(
+                manifest.scope,
+                cursor="",
+                revision=manifest.revision,
+                logical_hash=manifest.logical_hash,
+                event_sequence=manifest.event_sequence,
+            )
+        if first is None:
             return None
         pages = [first]
         paging = _validate_flow_page_identity(first, cursor="", logical_hash=manifest.logical_hash)
@@ -1954,7 +1962,11 @@ class HttpxCloudRuntimeAdapter:
                 json=json_body,
             )
         except Exception as exc:
-            raise CloudRuntimeError(f"cloud runtime unavailable: {exc}") from exc
+            error = CloudRuntimeError(f"cloud runtime unavailable: {exc}")
+            error.code = "transport_unavailable"
+            error.status_code = 0
+            error.diagnostics_id = ""
+            raise error from exc
         payload = _response_payload(response)
         status = int(response.status_code)
         if status < 400:
@@ -2025,7 +2037,11 @@ class HttpxCloudRuntimeAdapter:
                 diagnostics_id=diagnostics_id,
             )
         suffix = f" [diagnostics_id={diagnostics_id}]" if diagnostics_id else ""
-        return CloudRuntimeError(message + suffix)
+        error = CloudRuntimeError(message + suffix)
+        error.code = code
+        error.status_code = int(status)
+        error.diagnostics_id = diagnostics_id
+        return error
 
 
 class MemoryCloudRuntime:

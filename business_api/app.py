@@ -24,7 +24,7 @@ from .account_security import (
 )
 from .ai_analysis_jobs import APPLY_AI_COST_ANALYSIS_JOB_TYPE
 from .analysis_projections import ANALYSIS_VIEW_KEYS
-from .auth import AuthBackend, AuthError, SupabaseAuthBackend
+from .auth import AuthBackend, AuthBackendUnavailable, AuthError, SupabaseAuthBackend
 from .change_events import (
     ORG_SCOPE_KEY,
     ChangeEventStore,
@@ -1240,6 +1240,11 @@ async def _require_user(
     token = authorization.split(" ", 1)[1].strip()
     try:
         user = await backend.user_from_bearer(token)
+    except AuthBackendUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "auth_backend_unavailable", "message": str(exc)},
+        ) from exc
     except AuthError as exc:
         raise HTTPException(
             status_code=401,
@@ -1619,6 +1624,18 @@ def create_app(
                 )
         try:
             token = await backend.sign_in(body.username, body.password)
+        except AuthBackendUnavailable as exc:
+            await _record_auth_diagnostic(
+                request,
+                username=body.username,
+                outcome="unavailable",
+                severity="warning",
+                message="authentication backend unavailable",
+            )
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "auth_backend_unavailable", "message": str(exc)},
+            ) from exc
         except AuthError as exc:
             if settings.login_lockout_enabled:
                 decision = await security.record_failure(
@@ -1683,6 +1700,11 @@ def create_app(
         backend: AuthBackend = request.app.state.auth_backend
         try:
             await backend.change_password(token, body.new_password)
+        except AuthBackendUnavailable as exc:
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "auth_backend_unavailable", "message": str(exc)},
+            ) from exc
         except AuthError as exc:
             raise HTTPException(
                 status_code=401,

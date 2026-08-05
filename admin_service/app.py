@@ -733,13 +733,33 @@ async def require_user(authorization: str | None = Header(default=None)) -> dict
     if not authorization or not authorization.lower().startswith("bearer "):
         raise HTTPException(401, "缺少登录令牌")
     token = authorization.split(" ", 1)[1].strip()
-    async with httpx.AsyncClient(timeout=10.0) as cli:
-        rsp = await cli.get(
-            f"{GOTRUE}/user",
-            headers={"apikey": SERVICE_ROLE_KEY, "Authorization": f"Bearer {token}"},
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as cli:
+            rsp = await cli.get(
+                f"{GOTRUE}/user",
+                headers={"apikey": SERVICE_ROLE_KEY, "Authorization": f"Bearer {token}"},
+            )
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "auth_backend_unavailable",
+                "message": f"authentication backend unavailable: {exc}",
+            },
+        ) from exc
+    if rsp.status_code >= 500:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "auth_backend_unavailable",
+                "message": f"authentication backend returned HTTP {rsp.status_code}",
+            },
         )
     if rsp.status_code != 200:
-        raise HTTPException(401, "登录令牌无效或已过期")
+        raise HTTPException(
+            status_code=401,
+            detail={"code": "invalid_token", "message": "login token is invalid or expired"},
+        )
     return _simplify(rsp.json())
 
 
@@ -770,17 +790,33 @@ async def session_heartbeat(body: HeartbeatBody, caller: dict = Depends(require_
         "app_version": body.app_version,
         "last_seen_at": now.isoformat(),
     }
-    async with httpx.AsyncClient(timeout=15.0) as cli:
-        existing = await cli.get(
-            f"{REST}/{SESSIONS_TABLE}",
-            headers=_rest_headers(),
-            params={
-                "select": "session_id,revoked_at,login_at",
-                "session_id": f"eq.{body.session_id}",
-                "user_id": f"eq.{caller['user_id']}",
-            },
-        )
-        if existing.status_code == 200:
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as cli:
+            existing = await cli.get(
+                f"{REST}/{SESSIONS_TABLE}",
+                headers=_rest_headers(),
+                params={
+                    "select": "session_id,revoked_at,login_at",
+                    "session_id": f"eq.{body.session_id}",
+                    "user_id": f"eq.{caller['user_id']}",
+                },
+            )
+            if existing.status_code >= 500:
+                raise HTTPException(
+                    status_code=503,
+                    detail={
+                        "code": "session_backend_unavailable",
+                        "message": "session store is temporarily unavailable",
+                    },
+                )
+            if existing.status_code != 200:
+                raise HTTPException(
+                    status_code=existing.status_code,
+                    detail={
+                        "code": "session_heartbeat_rejected",
+                        "message": "session state could not be verified",
+                    },
+                )
             rows = existing.json()
             if rows and rows[0].get("revoked_at"):
                 raise HTTPException(
@@ -798,25 +834,65 @@ async def session_heartbeat(body: HeartbeatBody, caller: dict = Depends(require_
                         "message": "session exceeded the seven day absolute age limit",
                     },
                 )
-        up = await cli.post(
-            f"{REST}/{SESSIONS_TABLE}",
-            headers=_rest_headers(prefer="resolution=merge-duplicates,return=minimal"),
-            json=row,
-        )
-        if up.status_code not in (200, 201, 204):
-            raise HTTPException(up.status_code, f"心跳失败: {up.text}")
-        since = (now - timedelta(seconds=SESSION_ONLINE_SECONDS)).isoformat()
-        others = await cli.get(
-            f"{REST}/{SESSIONS_TABLE}",
-            headers=_rest_headers(),
-            params={
-                "select": "session_id,device_name",
-                "user_id": f"eq.{caller['user_id']}",
-                "session_id": f"neq.{body.session_id}",
-                "last_seen_at": f"gte.{since}",
+            up = await cli.post(
+                f"{REST}/{SESSIONS_TABLE}",
+                headers=_rest_headers(prefer="resolution=merge-duplicates,return=minimal"),
+                json=row,
+            )
+            if up.status_code not in (200, 201, 204):
+                if up.status_code >= 500:
+                    raise HTTPException(
+                        status_code=503,
+                        detail={
+                            "code": "session_backend_unavailable",
+                            "message": "session heartbeat is temporarily unavailable",
+                        },
+                    )
+                raise HTTPException(
+                    status_code=up.status_code,
+                    detail={
+                        "code": "session_heartbeat_rejected",
+                        "message": "session heartbeat was rejected",
+                    },
+                )
+            since = (now - timedelta(seconds=SESSION_ONLINE_SECONDS)).isoformat()
+            others = await cli.get(
+                f"{REST}/{SESSIONS_TABLE}",
+                headers=_rest_headers(),
+                params={
+                    "select": "session_id,device_name",
+                    "user_id": f"eq.{caller['user_id']}",
+                    "session_id": f"neq.{body.session_id}",
+                    "last_seen_at": f"gte.{since}",
+                },
+            )
+            if others.status_code >= 500:
+                raise HTTPException(
+                    status_code=503,
+                    detail={
+                        "code": "session_backend_unavailable",
+                        "message": "session presence is temporarily unavailable",
+                    },
+                )
+            if others.status_code != 200:
+                raise HTTPException(
+                    status_code=others.status_code,
+                    detail={
+                        "code": "session_heartbeat_rejected",
+                        "message": "session presence could not be verified",
+                    },
+                )
+    except HTTPException:
+        raise
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "session_backend_unavailable",
+                "message": f"session backend unavailable: {exc}",
             },
-        )
-    rows = others.json() if others.status_code == 200 else []
+        ) from exc
+    rows = others.json()
     return {
         "ok": True,
         "active": True,

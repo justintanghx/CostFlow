@@ -14,7 +14,11 @@ from costflow.services.cloud_financial_display import (
     build_cloud_financial_display,
     validate_cloud_composite_financial_metrics,
 )
-from costflow.services.cloud_runtime import canonical_flow_content_hash
+from costflow.services.cloud_runtime import (
+    CloudRuntimeError,
+    SnapshotVerificationError,
+    canonical_flow_content_hash,
+)
 from costflow.services.cloud_view_authority import CloudAuthorityState
 from costflow.services.ui_responsiveness import UiEventLoopGapProbe
 from costflow.views.grid import GridRow
@@ -136,6 +140,9 @@ class CloudAuthorityMixin:
         self._v2_cloud_active_mutation = None
         self._v2_cloud_last_mutation_error = ""
         self._v2_cloud_publication_error = ""
+        self._v2_cloud_page_unavailable_reason = ""
+        self._v2_cloud_sse_unavailable_reason = ""
+        self._v2_presence_unavailable_reason = ""
         self._v2_cloud_row_metadata = {}
         self._v2_cloud_snapshot = None
         self._v2_cloud_financial_display = None
@@ -211,6 +218,39 @@ class CloudAuthorityMixin:
         if str(self.__dict__.get("_v2_cloud_fail_closed_reason") or ""):
             return None
         return self.__dict__.get("_v2_cloud_runtime")
+
+    def _v2_update_transient_read_only_state(self) -> str:
+        """Keep verified reads visible while a transport boundary is unavailable."""
+
+        reasons = tuple(
+            str(self.__dict__.get(key) or "").strip()
+            for key in (
+                "_v2_cloud_page_unavailable_reason",
+                "_v2_cloud_sse_unavailable_reason",
+                "_v2_presence_unavailable_reason",
+            )
+            if str(self.__dict__.get(key) or "").strip()
+        )
+        message = " | ".join(dict.fromkeys(reasons))
+        self._v2_cloud_publication_error = message
+        hint = getattr(self, "lbl_table_hint", None)
+        if hint is None:
+            return message
+        if message:
+            hint.setText(f"Cloud temporarily unavailable; verified rows remain read-only: {message}")
+            hint.setStyleSheet("color: #b06000; font-weight: bold;")
+            return message
+        snapshot = self.__dict__.get("_v2_cloud_snapshot")
+        mode = getattr(self, "_v2_view_mode", None)
+        if snapshot is not None and mode is not None:
+            rows = tuple(getattr(snapshot, "rows", ()) or ())
+            total = int(getattr(snapshot, "total_count", len(rows)) or len(rows))
+            hint.setText(
+                f"Cloud authoritative {getattr(mode, 'value', mode)}: "
+                f"{len(rows):,}/{total:,} rows / revision {snapshot.revision}"
+            )
+            hint.setStyleSheet("color: #107c41; font-weight: bold;")
+        return ""
 
     def _v2_cloud_authority_active(self) -> bool:
         # A lost session remains cloud-authoritative so deferred startup can
@@ -413,6 +453,8 @@ class CloudAuthorityMixin:
             return
         self._v2_presence_warned = False
         self._v2_pending_warning = None
+        self._v2_pending_presence_warning = None
+        self._v2_pending_presence_recovered = False
         self._v2_heartbeat_tick()
         timer = QTimer(self)
         timer.setInterval(60_000)
@@ -451,6 +493,13 @@ class CloudAuthorityMixin:
             finally:
                 self.close()
             return
+        presence_warning = self.__dict__.pop("_v2_pending_presence_warning", None)
+        if presence_warning:
+            self._v2_presence_unavailable_reason = str(presence_warning)
+            self._v2_update_transient_read_only_state()
+        if self.__dict__.pop("_v2_pending_presence_recovered", False):
+            self._v2_presence_unavailable_reason = ""
+            self._v2_update_transient_read_only_state()
         pending = getattr(self, "_v2_pending_warning", None)
         if pending and not getattr(self, "_v2_presence_warned", False):
             self._v2_presence_warned = True
@@ -478,7 +527,8 @@ class CloudAuthorityMixin:
             try:
                 response = cloud.session_heartbeat()
             except Exception as exc:
-                if str(getattr(exc, "code", "") or "") == "session_unknown":
+                code = str(getattr(exc, "code", "") or "")
+                if code == "session_unknown":
                     try:
                         response = cloud.ensure_active_session(force=True)
                     except Exception as retry_exc:
@@ -491,17 +541,27 @@ class CloudAuthorityMixin:
                     )
                     if callable(queue_boundary):
                         queue_boundary(response)
-                else:
+                elif _is_terminal_cloud_session_error(exc):
                     self._v2_record_session_loss(cloud, exc)
+                    return
+                else:
+                    message = code or type(exc).__name__
+                    detail = str(exc or "").strip()
+                    if detail and detail != message:
+                        message = f"{message}: {detail}"
+                    self._v2_presence_unavailable_reason = message
+                    self._v2_cloud_publication_error = message
+                    self._v2_pending_presence_warning = message
                     return
             if response.get("active") is not True:
                 diagnostics_id = str(response.get("diagnostics_id") or "").strip()
                 suffix = f" ({diagnostics_id})" if diagnostics_id else ""
-                self._v2_record_session_loss(
-                    cloud,
-                    RuntimeError(f"session_not_active{suffix}"),
-                )
+                message = f"session_not_active{suffix}"
+                self._v2_presence_unavailable_reason = message
+                self._v2_cloud_publication_error = message
+                self._v2_pending_presence_warning = message
                 return
+            self._v2_pending_presence_recovered = True
             try:
                 others = int(response.get("others_online", 0) or 0)
             except Exception:
@@ -929,7 +989,9 @@ class CloudAuthorityMixin:
             if self._v2_publish_authoritative_composite(snapshot, mode):
                 self._v2_cloud_snapshot = snapshot
                 self._v2_cloud_financial_display = display
-                self._v2_cloud_publication_error = ""
+                self._v2_cloud_page_unavailable_reason = ""
+                self._v2_cloud_sse_unavailable_reason = ""
+                self._v2_update_transient_read_only_state()
                 self._v2_ensure_cloud_change_listener(scope, snapshot)
                 self._v2_restore_cloud_mutation_failure_hint()
             else:
@@ -1002,7 +1064,8 @@ class CloudAuthorityMixin:
         if mode == ViewMode.FLOW:
             self.__dict__.pop("_v2_cloud_pending_repaint_state", None)
         self._v2_cloud_snapshot = snapshot
-        self._v2_cloud_publication_error = ""
+        self._v2_cloud_page_unavailable_reason = ""
+        self._v2_cloud_sse_unavailable_reason = ""
         self._v2_base_grid_rows = list(rows)
         self._v2_cloud_financial_display = display
         if mode == ViewMode.FLOW:
@@ -1049,6 +1112,7 @@ class CloudAuthorityMixin:
                 f"revision {snapshot.revision}"
             )
             hint.setStyleSheet("color: #107c41; font-weight: bold;")
+        self._v2_update_transient_read_only_state()
         self._v2_ensure_cloud_change_listener(scope, snapshot)
         self._v2_restore_cloud_mutation_failure_hint()
         if mode == ViewMode.FLOW and self._v2_cloud_flow_next_cursor and (
@@ -1246,6 +1310,7 @@ class CloudAuthorityMixin:
             )
             return
         self._v2_cloud_snapshot = assembled
+        self._v2_cloud_page_unavailable_reason = ""
         self._v2_base_grid_rows = base_rows
         self._v2_cloud_row_metadata.update(metadata)
         self._v2_cloud_financial_display = display
@@ -1266,6 +1331,7 @@ class CloudAuthorityMixin:
                 f"revision {assembled.revision}"
             )
             hint.setStyleSheet("color: #107c41; font-weight: bold;")
+        self._v2_update_transient_read_only_state()
         from PyQt6.QtCore import QTimer
 
         if page.has_more and self.__dict__.get("_v2_cloud_flow_load_all"):
@@ -1439,6 +1505,27 @@ class CloudAuthorityMixin:
         if state is None:
             return
         payload = getattr(event, "payload", None)
+        current = self.__dict__.get("_v2_cloud_snapshot")
+        if (
+            str(getattr(event, "event_type", "") or "") == "snapshot_reloaded"
+            and isinstance(payload, dict)
+            and payload.get("incremental_verified") is not True
+            and current is not None
+            and str(getattr(event, "revision", "") or "") == current.revision
+            and int(getattr(event, "sequence", 0) or 0) == current.event_sequence
+            and str(getattr(event, "content_hash", "") or "") == current.content_hash
+        ):
+            paging = payload.get("paging")
+            paging = paging if isinstance(paging, dict) else {}
+            if (
+                str(paging.get("logical_hash") or "") == current.logical_hash
+                and str(paging.get("full_content_hash") or "")
+                == current.full_content_hash
+                and int(paging.get("total_count") or 0) == current.total_count
+            ):
+                self._v2_cloud_sse_unavailable_reason = ""
+                self._v2_update_transient_read_only_state()
+                return
         if (
             str(getattr(event, "event_type", "") or "") == "snapshot_reloaded"
             and isinstance(payload, dict)
@@ -1517,6 +1604,16 @@ class CloudAuthorityMixin:
     def _v2_on_cloud_transport_disconnected(self, scope) -> None:
         """Hide stale authority immediately while the runtime reconnects."""
         state = self.__dict__.get("_v2_cloud_authority_state")
+        current = self.__dict__.get("_v2_cloud_snapshot")
+        if state is not None and current is not None:
+            self._v2_cloud_transport_epoch = (
+                int(self.__dict__.get("_v2_cloud_transport_epoch") or 0) + 1
+            )
+            self._v2_cloud_sse_unavailable_reason = (
+                "live change stream unavailable; verified revision is read-only"
+            )
+            self._v2_update_transient_read_only_state()
+            return
         loading_scope = self.__dict__.get("_v2_cloud_loading_scope")
         worker = self.__dict__.get("_v2_cloud_snapshot_worker")
         generation = int(getattr(worker, "_generation", 0) or 0)
@@ -2021,8 +2118,48 @@ class CloudAuthorityMixin:
         if _is_cloud_auth_failure(error):
             self._v2_on_cloud_session_lost(str(error))
             return
-        state.invalidate(scope)
         mode = ViewMode(str(getattr(scope, "view_key", "")))
+        pending_cursor = str(self.__dict__.get("_v2_cloud_flow_pending_cursor") or "")
+        current = self.__dict__.get("_v2_cloud_snapshot")
+        if (
+            mode == ViewMode.FLOW
+            and pending_cursor
+            and current is not None
+            and isinstance(error, CloudRuntimeError)
+            and not isinstance(error, SnapshotVerificationError)
+            and (
+                int(getattr(error, "status_code", 0) or 0) >= 500
+                or str(getattr(error, "code", "") or "")
+                in {
+                    "auth_backend_unavailable",
+                    "session_backend_unavailable",
+                    "transport_unavailable",
+                }
+            )
+        ):
+            self._v2_cloud_snapshot_worker = None
+            self._v2_cloud_loading_scope = None
+            self._v2_cloud_page_unavailable_reason = str(
+                error or "cloud page unavailable"
+            )
+            self._v2_update_transient_read_only_state()
+            from PyQt6.QtCore import QTimer
+
+            expected_generation = int(generation)
+
+            def resume_failed_cursor() -> None:
+                active_state = self.__dict__.get("_v2_cloud_authority_state")
+                if (
+                    active_state is not None
+                    and active_state.is_current(scope, expected_generation)
+                    and str(self.__dict__.get("_v2_cloud_flow_pending_cursor") or "")
+                    == pending_cursor
+                ):
+                    self._v2_request_next_flow_page()
+
+            QTimer.singleShot(1_000, resume_failed_cursor)
+            return
+        state.invalidate(scope)
         self._v2_cloud_loading_scope = None
         message = f"Cloud data unavailable; local fallback disabled: {error}"
         self._v2_publish_cloud_candidate_error(mode, message)
@@ -3105,6 +3242,17 @@ def _is_cloud_auth_failure(error: object) -> bool:
     from costflow.services.cloud_runtime import CloudRuntimeAuthError
 
     return isinstance(error, CloudRuntimeAuthError)
+
+
+def _is_terminal_cloud_session_error(error: object) -> bool:
+    """Return true only when the server conclusively rejected live credentials."""
+
+    return str(getattr(error, "code", "") or "") in {
+        "invalid_token",
+        "token_expired",
+        "session_revoked",
+        "session_expired",
+    }
 
 
 __all__ = ["CloudAuthorityMixin"]

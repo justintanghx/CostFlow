@@ -1024,6 +1024,11 @@ class CloudClient:
             with httpx.Client(verify=_httpx_verify_value(), timeout=20.0) as cli:
                 rsp = cli.request(method, url, headers=headers, json=payload)
         except Exception as e:
+            if path == "/sessions/heartbeat":
+                raise CloudSessionReadyError(
+                    f"session backend unavailable: {e}",
+                    code="session_backend_unavailable",
+                ) from e
             raise RuntimeError(f"连接管理服务失败：{e}") from e
         if rsp.status_code >= 400:
             detail: Any = ""
