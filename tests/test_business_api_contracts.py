@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import json
+import threading
 import time
 from io import BytesIO
 from pathlib import Path
@@ -363,6 +364,32 @@ def test_business_api_health_and_version_are_public() -> None:
     assert health.json()["ok"] is True
     assert version.status_code == 200
     assert version.json()["min_client_version"] == "2.2.0"
+
+    warm_started = threading.Event()
+    release_warm = threading.Event()
+
+    class BlockingWarmProvider:
+        def open(self) -> None:
+            return None
+
+        def warm_flow_projection(self, *, event_sequence: int) -> None:
+            assert event_sequence == 0
+            warm_started.set()
+            release_warm.wait(timeout=2.0)
+
+        def close(self) -> None:
+            return None
+
+    warm_app = create_app(_settings(), read_model_provider=BlockingWarmProvider())
+    startup_started = time.perf_counter()
+    try:
+        with TestClient(warm_app) as live_client:
+            assert time.perf_counter() - startup_started < 1.0
+            assert warm_started.wait(timeout=1.0)
+            assert live_client.get("/health").status_code == 200
+            release_warm.set()
+    finally:
+        release_warm.set()
 
 
 def test_business_api_docs_are_disabled_by_default() -> None:

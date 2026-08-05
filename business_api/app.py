@@ -1358,6 +1358,7 @@ def create_app(
         else InMemoryChangeEventStore()
     )
     app.state.runtime_snapshot_cache = OrderedDict()
+    app.state.flow_projection_warm_task = None
     if app.state.async_postgres_pool is not None:
         for component in (
             app.state.repository,
@@ -1370,6 +1371,12 @@ def create_app(
 
     async def close_postgres_pools() -> None:
         try:
+            warm_task = app.state.flow_projection_warm_task
+            if warm_task is not None:
+                try:
+                    await warm_task
+                except Exception:
+                    pass
             close = getattr(app.state.read_model_provider, "close", None)
             if callable(close):
                 await run_in_threadpool(close)
@@ -1396,9 +1403,21 @@ def create_app(
                 scope_key=ORG_SCOPE_KEY,
                 scope_keys=(ORG_SCOPE_KEY,),
             )
-            await run_in_threadpool(
-                lambda: warm_flow(event_sequence=int(event_sequence))
+            app.state.flow_projection_warm_task = asyncio.create_task(
+                run_in_threadpool(lambda: warm_flow(event_sequence=int(event_sequence))),
+                name="costflow-flow-projection-warm",
             )
+
+    async def await_flow_projection_warm(view_key: str) -> None:
+        if canonical_view_key(view_key) != "flow":
+            return
+        warm_task = app.state.flow_projection_warm_task
+        if warm_task is None:
+            return
+        try:
+            await warm_task
+        except Exception as exc:
+            raise ReadModelUnavailable("flow projection warm-up failed") from exc
 
     app.router.add_event_handler("startup", open_read_model_pool)
     app.router.add_event_handler("shutdown", close_postgres_pools)
@@ -1783,6 +1802,7 @@ def create_app(
         scope = _require_runtime_scope_access(scope_key, user)
         provider: ReadModelProvider = app.state.read_model_provider
         try:
+            await await_flow_projection_warm(view_key)
             event_store: ChangeEventStore = app.state.change_event_store
             event_scope_keys = await _runtime_event_scope_keys(
                 provider,
@@ -1879,6 +1899,7 @@ def create_app(
         scope = _require_runtime_scope_access(scope_key, user)
         provider: ReadModelProvider = app.state.read_model_provider
         try:
+            await await_flow_projection_warm(view_key)
             event_store: ChangeEventStore = app.state.change_event_store
             event_scope_keys = await _runtime_event_scope_keys(
                 provider,
@@ -1962,6 +1983,7 @@ def create_app(
         async def enrich_flow_event(item) -> dict[str, Any]:
             if canonical_view_key(view_key) != "flow":
                 return {}
+            await await_flow_projection_warm(view_key)
             event_reader = getattr(provider, "complete_flow_projection_at_event", None)
             if not callable(event_reader):
                 raise ReadModelUnavailable("incremental FLOW reader is unavailable")
@@ -1990,6 +2012,7 @@ def create_app(
                     ),
                 }
             }
+
         return StreamingResponse(
             sse_event_stream(
                 store,
