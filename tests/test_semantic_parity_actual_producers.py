@@ -1341,6 +1341,9 @@ def test_cloud_terminal_waits_for_projection_jobs_before_view_reads() -> None:
     restored_baseline = source.index("restored_baseline_jobs = _run_baseline_projection_jobs(")
     postgres_readback = source.index("pg = _pg_readback(")
     view_reads = source.index("raw_client_views: dict[str, dict[str, Mapping[str, Any]]] = {}")
+    failure_exit = source.index("except Exception as exc:")
+    report_cleanup = source.index("cost_report_snapshot_cleanup: dict[str, Any] = {")
+    output_exit = source.index("if exit_code == 0:")
     drain_positions = [
         index for index in range(len(source)) if source.startswith("_drain_operation_jobs(", index)
     ]
@@ -1351,6 +1354,10 @@ def test_cloud_terminal_waits_for_projection_jobs_before_view_reads() -> None:
     assert finance_setup < drain_positions[1] < finance_readback < view_reads
     assert cloud._RUNTIME_VIEW_HTTP_TIMEOUT_SECONDS == 120.0
     assert source.count("timeout_seconds=_RUNTIME_VIEW_HTTP_TIMEOUT_SECONDS") == 2
+    assert failure_exit < report_cleanup < output_exit
+    assert source.count("delete from cloud_cost_snapshots") == 1
+    assert source.count("cost_report_snapshot_cleanup") >= 4
+    assert source.count("captured_by_job_id") >= 2
     assert '"approved_leaf_matrix_bindings": _vendor_matrix_bindings(' in source
     assert '"approved_leaf_view_bindings": []' in source
     assert '"postgres_binding": {' in source

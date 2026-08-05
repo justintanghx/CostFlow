@@ -108,11 +108,20 @@ def collect_readiness_diagnostics(
         expected_ids=expected_ids,
         validator=validator,
     )
+
+
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 _SAFE_ENV_NAME = re.compile(r"[A-Z][A-Z0-9_]{0,127}")
 _SAFE_ERROR_CODE = re.compile(r"[a-z][a-z0-9_]{0,127}")
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _SENSITIVE_KEY = re.compile(r"(?:password|secret|token|dsn|private.?key)", re.I)
+_ALLOWED_BUSINESS_TOKEN_KEYS = frozenset(
+    {
+        "source_project_token",
+        "source_project_tokens",
+        "summary_source_project_tokens",
+    }
+)
 _URL_CREDENTIAL = re.compile(r"(?:postgres(?:ql)?|https?)://[^\s/@:]+:[^\s/@]+@", re.I)
 _SQLITE_COMPONENT_SUFFIXES = {"database": "", "wal": "-wal", "shm": "-shm"}
 _MATURE_PARENT_AMOUNT_SOURCES = frozenset({"payment_lark", "speed_lark"})
@@ -1715,7 +1724,8 @@ class _StaticRunner:
 def _reject_sensitive_evidence(value: Any, *, path: str = "$") -> None:
     if isinstance(value, Mapping):
         for key, child in value.items():
-            if _SENSITIVE_KEY.search(str(key)):
+            clean_key = str(key)
+            if _SENSITIVE_KEY.search(clean_key) and clean_key not in _ALLOWED_BUSINESS_TOKEN_KEYS:
                 raise EvidenceRuntimeError(f"sensitive_evidence_key:{path}.{key}")
             _reject_sensitive_evidence(child, path=f"{path}.{key}")
     elif isinstance(value, list):

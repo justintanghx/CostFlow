@@ -471,8 +471,47 @@ def test_adapter_execution_is_real_and_rejects_static_or_sensitive_output(tmp_pa
     assert len(actual["producer_binding"]["scenario_sha256"]) == 64
 
     output.unlink()
-    payload["database_dsn"] = "postgresql://user:private@localhost/db"
-    with pytest.raises(mod.EvidenceRuntimeError, match="sensitive_evidence"):
+    payload = {
+        "source_project_token": "Project A",
+        "source_project_tokens": ["Project A", "Project B"],
+        "summary_source_project_tokens": ["Project A"],
+    }
+    allowed = mod.run_adapter(
+        spec,
+        scenario_path=scenario,
+        output_path=output,
+        side="legacy",
+        runner=runner,
+    )
+    assert {key: allowed[key] for key in payload} == payload
+
+    forbidden = (
+        "token",
+        "access_token",
+        "refresh_token",
+        "preview_token",
+        "lease_token",
+        "token_hash",
+        "password",
+        "secret",
+        "dsn",
+        "private_key",
+    )
+    for key in forbidden:
+        output.unlink()
+        payload = {key: "redacted"}
+        with pytest.raises(mod.EvidenceRuntimeError, match="sensitive_evidence_key"):
+            mod.run_adapter(
+                spec,
+                scenario_path=scenario,
+                output_path=output,
+                side="legacy",
+                runner=runner,
+            )
+
+    output.unlink()
+    payload = {"endpoint": "postgresql://user:private@localhost/db"}
+    with pytest.raises(mod.EvidenceRuntimeError, match="sensitive_evidence_value"):
         mod.run_adapter(
             spec,
             scenario_path=scenario,

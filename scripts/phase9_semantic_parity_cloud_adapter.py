@@ -3745,7 +3745,11 @@ def main(argv: list[str] | None = None) -> int:
     failure_stage = "input"
     run_id = ""
     dsn = ""
+    cleanup_dsn = ""
     api_trace: list[dict[str, Any]] = []
+    cost_report_snapshot_job_ids: list[str] = []
+    output_payload: dict[str, Any] = {}
+    exit_code = 2
     try:
         scenario = json.loads(args.scenario.read_text(encoding="utf-8"))
         producer = scenario.get("producer_inputs") if isinstance(scenario, dict) else None
@@ -3803,6 +3807,11 @@ def main(argv: list[str] | None = None) -> int:
             actor_session_id=sessions["account_a"],
             run_id=run_id,
             api_trace=api_trace,
+        )
+        cost_report_snapshot_job_ids.extend(
+            str(row["job_id"])
+            for row in baseline_jobs
+            if str(row.get("job_type") or "") == "capture_cost_report_snapshot"
         )
         runtime_scope = dict(producer.get("runtime_scope") or {})
         contract_row_id = _select_contract_target(
@@ -3988,6 +3997,11 @@ def main(argv: list[str] | None = None) -> int:
             run_id=f"{run_id}:restored",
             api_trace=api_trace,
         )
+        cost_report_snapshot_job_ids.extend(
+            str(row["job_id"])
+            for row in restored_baseline_jobs
+            if str(row.get("job_type") or "") == "capture_cost_report_snapshot"
+        )
         pg = _pg_readback(
             dsn,
             run_id=run_id,
@@ -4072,7 +4086,7 @@ def main(argv: list[str] | None = None) -> int:
             producer=producer,
             projection_rows=list(pg["projection_rows"]),
             project_id=str(runtime_scope.get("project_id") or ""),
-            failure_output_path=args.output,
+            failure_output_path=None,
         )
         clients = {}
         for account in raw_client_views:
@@ -4333,12 +4347,9 @@ def main(argv: list[str] | None = None) -> int:
             },
             "postgres_readback_hash": canonical_hash(pg_evidence),
         }
-        failure_stage = "output"
-        with args.output.open("x", encoding="utf-8", newline="\n") as stream:
-            json.dump(evidence, stream, ensure_ascii=False, separators=(",", ":"))
-            stream.write("\n")
-        return 0
-    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        output_payload = evidence
+        exit_code = 0
+    except Exception as exc:  # noqa: BLE001 - every producer exit must clean its run
         error = safe_exception_evidence("cloud_adapter", exc)
         database_readback: list[dict[str, Any]] = []
         if dsn and run_id:
@@ -4353,7 +4364,7 @@ def main(argv: list[str] | None = None) -> int:
                         )
                     }
                 ]
-        payload = {
+        output_payload = {
             "schema_version": SCHEMA_VERSION,
             "ready": False,
             "classification": "EVIDENCE_METHOD_RED",
@@ -4370,9 +4381,113 @@ def main(argv: list[str] | None = None) -> int:
                 },
             },
         }
-        _write_failure_output(args.output, payload)
-        print(json.dumps(payload, ensure_ascii=False, sort_keys=True))
-        return 2
+        exit_code = 2
+
+    cost_report_snapshot_cleanup: dict[str, Any] = {
+        "status": "not_required",
+        "tracked_job_ids": sorted(set(cost_report_snapshot_job_ids)),
+        "job_ids": [],
+        "selected_snapshot_count": 0,
+        "deleted_snapshot_count": 0,
+        "remaining_snapshot_count": 0,
+    }
+    if cleanup_dsn and run_id:
+        try:
+            import psycopg
+
+            with psycopg.connect(cleanup_dsn) as connection, connection.cursor() as cur:
+                cur.execute(
+                    """select job_id
+                    from business_compute_jobs
+                    where job_type='capture_cost_report_snapshot'
+                      and (operation_id=%s or operation_id like %s)
+                    order by job_id""",
+                    (run_id, f"{run_id}:%"),
+                )
+                actual_job_ids = sorted({str(row[0]) for row in cur.fetchall()})
+                tracked_job_ids = sorted(set(cost_report_snapshot_job_ids))
+                if not set(tracked_job_ids).issubset(actual_job_ids):
+                    raise ProducerInputError("cloud_cost_report_snapshot_job_tracking_mismatch")
+                cur.execute(
+                    """select id
+                    from cloud_cost_snapshots
+                    where org_id='local'
+                      and coalesce(
+                        coalesce(nullif(snapshot_json,''),'{}')::jsonb
+                          ->>'captured_by_job_id',''
+                      )=any(%s::text[])
+                    order by id for update""",
+                    (actual_job_ids,),
+                )
+                selected_snapshot_ids = sorted(str(row[0]) for row in cur.fetchall())
+                cur.execute(
+                    """delete from cloud_cost_snapshots
+                    where org_id='local'
+                      and coalesce(
+                        coalesce(nullif(snapshot_json,''),'{}')::jsonb
+                          ->>'captured_by_job_id',''
+                      )=any(%s::text[])
+                    returning id""",
+                    (actual_job_ids,),
+                )
+                deleted_snapshot_ids = sorted(str(row[0]) for row in cur.fetchall())
+                cur.execute(
+                    """select count(*)
+                    from cloud_cost_snapshots
+                    where org_id='local'
+                      and coalesce(
+                        coalesce(nullif(snapshot_json,''),'{}')::jsonb
+                          ->>'captured_by_job_id',''
+                      )=any(%s::text[])""",
+                    (actual_job_ids,),
+                )
+                remaining_snapshot_count = int(cur.fetchone()[0])
+                if deleted_snapshot_ids != selected_snapshot_ids or remaining_snapshot_count != 0:
+                    raise ProducerInputError("cloud_cost_report_snapshot_cleanup_incomplete")
+            cost_report_snapshot_cleanup = {
+                "status": "succeeded",
+                "tracked_job_ids": tracked_job_ids,
+                "job_ids": actual_job_ids,
+                "selected_snapshot_count": len(selected_snapshot_ids),
+                "deleted_snapshot_count": len(deleted_snapshot_ids),
+                "remaining_snapshot_count": remaining_snapshot_count,
+            }
+        except Exception as cleanup_exc:  # noqa: BLE001 - persist a secret-safe cleanup RED
+            cost_report_snapshot_cleanup["status"] = "failed"
+            cleanup_error = safe_exception_evidence(
+                "cloud_cost_report_snapshot_cleanup",
+                cleanup_exc,
+            )
+            prior_error_code = str(output_payload.get("error_code") or "")
+            output_payload = {
+                "schema_version": SCHEMA_VERSION,
+                "ready": False,
+                "classification": "EVIDENCE_METHOD_RED",
+                "error_code": "cloud_cost_report_snapshot_cleanup_failed",
+                "execution_failure": {
+                    "stage": "cost_report_snapshot_cleanup",
+                    "id": run_id,
+                    "exception": cleanup_error,
+                    "prior_error_code": prior_error_code,
+                    "cost_report_snapshot_cleanup": cost_report_snapshot_cleanup,
+                },
+            }
+            exit_code = 2
+
+    if exit_code == 0:
+        output_payload["execution_trace"]["cost_report_snapshot_cleanup"] = (
+            cost_report_snapshot_cleanup
+        )
+        failure_stage = "output"
+        with args.output.open("x", encoding="utf-8", newline="\n") as stream:
+            json.dump(output_payload, stream, ensure_ascii=False, separators=(",", ":"))
+            stream.write("\n")
+    else:
+        execution_failure = output_payload.setdefault("execution_failure", {})
+        execution_failure["cost_report_snapshot_cleanup"] = cost_report_snapshot_cleanup
+        _write_failure_output(args.output, output_payload)
+        print(json.dumps(output_payload, ensure_ascii=False, sort_keys=True))
+    return exit_code
 
 
 if __name__ == "__main__":
