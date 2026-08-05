@@ -152,6 +152,14 @@ class CloudAuthorityState:
         with self._lock:
             return self._snapshots.get(_scope_signature(scope))
 
+    def current_generation(self, scope: Any) -> int | None:
+        """Return the active generation only when ``scope`` still owns it."""
+        signature = _scope_signature(scope)
+        with self._lock:
+            if signature != self._active_scope_signature:
+                return None
+            return self._generation
+
     def discard(self, scope: Any, generation: int) -> bool:
         """Discard a current transport-valid snapshot rejected by the UI schema."""
         signature = _scope_signature(scope)

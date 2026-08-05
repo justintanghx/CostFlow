@@ -1808,6 +1808,15 @@ def test_snapshot_refresh_hides_previous_revision_until_atomic_publish(loaded_wi
     assert runtime.snapshot_started.wait(1.0)
     qapp.processEvents()
 
+    current_worker = window._v2_cloud_snapshot_worker
+    current_generation = window._v2_cloud_authority_state.current_generation(scope)
+    window._v2_refresh_grid()
+    qapp.processEvents()
+
+    assert window._v2_cloud_snapshot_worker is current_worker
+    assert window._v2_cloud_authority_state.is_current(scope, current_generation)
+    assert runtime.scopes == [scope]
+
     assert window._v2_cloud_snapshot is None
     assert window._v2_dyn_grid.grid_model().rows() == []
     assert "Loading authoritative" in window.lbl_table_hint.text()

@@ -231,9 +231,12 @@ class AuthorityAccessMixin:
         self._v2_permission_snapshot_state = "ready"
         self._v2_permission_snapshot_error = ""
         self._v2_publish_permission_status("", error=False)
-        refresh = getattr(self, "_v2_refresh_grid", None)
-        if callable(refresh):
-            refresh()
+        repaint = getattr(self, "_v2_repaint_current_authoritative_view", None)
+        repainted = bool(callable(repaint) and repaint())
+        if not repainted:
+            refresh = getattr(self, "_v2_refresh_grid", None)
+            if callable(refresh):
+                refresh()
         pending = self.__dict__.pop("_v2_pending_import_authorization", None)
         if not isinstance(pending, tuple) or len(pending) != 4:
             return

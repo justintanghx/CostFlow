@@ -867,10 +867,19 @@ class CloudAuthorityMixin:
         if state is None:
             state = CloudAuthorityState()
             self._v2_cloud_authority_state = state
-        prior = self.__dict__.get("_v2_cloud_snapshot_worker")
-        if prior is not None and prior.isRunning():
-            prior.cancel()
         scope = self._v2_cloud_scope_for_mode(mode)
+        prior = self.__dict__.get("_v2_cloud_snapshot_worker")
+        if prior is not None:
+            prior_generation = int(getattr(prior, "_generation", 0) or 0)
+            loading_scope = self.__dict__.get("_v2_cloud_loading_scope")
+            if (
+                prior_generation > 0
+                and _cloud_scope_identity(loading_scope) == _cloud_scope_identity(scope)
+                and state.is_current(scope, prior_generation)
+            ):
+                return True
+            if prior.isRunning():
+                prior.cancel()
         listener_scope = self.__dict__.get("_v2_cloud_change_scope")
         if listener_scope is not None and _cloud_scope_identity(
             listener_scope
@@ -926,7 +935,42 @@ class CloudAuthorityMixin:
         worker.start()
         return True
 
-    def _v2_on_authoritative_view_loaded(self, generation, scope, snapshot) -> None:
+    def _v2_repaint_current_authoritative_view(self) -> bool:
+        """Republish the verified current scope without issuing business HTTP."""
+        runtime = self._v2_cloud_runtime_instance()
+        grid = getattr(self, "_v2_dyn_grid", None)
+        mode = getattr(self, "_v2_view_mode", None)
+        state = self.__dict__.get("_v2_cloud_authority_state")
+        if runtime is None or grid is None or mode is None or state is None:
+            return False
+        prior = self.__dict__.get("_v2_cloud_snapshot_worker")
+        if prior is not None and prior.isRunning():
+            return False
+        scope = self._v2_cloud_scope_for_mode(mode)
+        snapshot = state.current(scope)
+        generation = state.current_generation(scope)
+        if (
+            snapshot is None
+            or generation is None
+            or snapshot is not self.__dict__.get("_v2_cloud_snapshot")
+        ):
+            return False
+        self._v2_on_authoritative_view_loaded(
+            generation,
+            scope,
+            snapshot,
+            local_repaint=True,
+        )
+        return self.__dict__.get("_v2_cloud_snapshot") is snapshot
+
+    def _v2_on_authoritative_view_loaded(
+        self,
+        generation,
+        scope,
+        snapshot,
+        *,
+        local_repaint: bool = False,
+    ) -> None:
         state = self.__dict__.get("_v2_cloud_authority_state")
         if state is None or not state.is_current(scope, generation):
             return
@@ -986,13 +1030,18 @@ class CloudAuthorityMixin:
                 self._v2_cloud_page_unavailable_reason = ""
                 self._v2_cloud_sse_unavailable_reason = ""
                 self._v2_update_transient_read_only_state()
-                self._v2_ensure_cloud_change_listener(scope, snapshot)
+                if not local_repaint:
+                    self._v2_ensure_cloud_change_listener(scope, snapshot)
                 self._v2_restore_cloud_mutation_failure_hint()
             else:
                 state.discard(scope, generation)
             return
         rows, flat_layout = self._v2_cloud_grid_rows(snapshot, mode)
-        if mode == ViewMode.COST_SUMMARY and not tuple(getattr(scope, "project_ids", ()) or ()):
+        if (
+            not local_repaint
+            and mode == ViewMode.COST_SUMMARY
+            and not tuple(getattr(scope, "project_ids", ()) or ())
+        ):
             accept_catalog = getattr(self, "_nav_accept_cloud_catalog", None)
             if callable(accept_catalog):
                 accept_catalog(rows, snapshot)
@@ -1107,14 +1156,15 @@ class CloudAuthorityMixin:
             )
             hint.setStyleSheet("color: #107c41; font-weight: bold;")
         self._v2_update_transient_read_only_state()
-        self._v2_ensure_cloud_change_listener(scope, snapshot)
+        if not local_repaint:
+            self._v2_ensure_cloud_change_listener(scope, snapshot)
         self._v2_restore_cloud_mutation_failure_hint()
-        if mode == ViewMode.FLOW and self._v2_cloud_flow_next_cursor and (
+        if not local_repaint and mode == ViewMode.FLOW and self._v2_cloud_flow_next_cursor and (
             bool(getattr(self, "_v2_grid_header_filters", {}) or {})
             or bool(getattr(self, "_v2_grid_header_sorts", {}) or {})
         ):
             self._v2_apply_header_filters()
-        elif mode == ViewMode.FLOW and self.__dict__.pop(
+        elif not local_repaint and mode == ViewMode.FLOW and self.__dict__.pop(
             "_v2_cloud_flow_resume_load_all",
             False,
         ):
@@ -1126,7 +1176,7 @@ class CloudAuthorityMixin:
                 from PyQt6.QtCore import QTimer
 
                 QTimer.singleShot(0, action)
-        if mode == ViewMode.COST_SUMMARY:
+        if not local_repaint and mode == ViewMode.COST_SUMMARY:
             complete_branch = getattr(
                 self,
                 "_nav_complete_pending_dynamic_branch",
