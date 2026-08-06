@@ -317,13 +317,27 @@ def _json_object(path: Path, *, error: str) -> tuple[dict[str, Any], dict[str, A
     return payload, descriptor
 
 
-def _release_identity(value: Any) -> dict[str, str]:
-    if not isinstance(value, Mapping) or set(value) != set(RELEASE_IDENTITY_FIELDS):
+def _release_identity(value: Any) -> dict[str, Any]:
+    required_fields = set(RELEASE_IDENTITY_FIELDS)
+    canonical_count_field = "canonical_snapshot_row_count"
+    if not isinstance(value, Mapping) or set(value) not in (
+        required_fields,
+        required_fields | {canonical_count_field},
+    ):
         raise BusinessPerformanceBindingError("business_release_identity_invalid")
     identity = {
         field: str(value.get(field) or "").strip()
         for field in RELEASE_IDENTITY_FIELDS
     }
+    if canonical_count_field in value:
+        canonical_count = value.get(canonical_count_field)
+        if (
+            isinstance(canonical_count, bool)
+            or not isinstance(canonical_count, int)
+            or canonical_count != sum(FLOW_PROJECTION_EXPECTED_PRODUCTION_SOURCE_COUNTS.values())
+        ):
+            raise BusinessPerformanceBindingError("business_release_identity_invalid")
+        identity[canonical_count_field] = canonical_count
     for field in (
         "commit",
         "tree",

@@ -1796,6 +1796,10 @@ def main(argv: list[str] | None = None) -> int:
         outputs = (args.scenario_out, args.legacy_out, args.cloud_out, args.gate_out)
         if len(set(path.resolve(strict=False) for path in outputs)) != len(outputs):
             raise EvidenceInputError("output_paths_not_distinct")
+        canonical_raw = _input_file_binding(
+            args.canonical_raw,
+            error_code="canonical_raw",
+        )
         source_archive = _source_archive_binding(args.source_archive)
         canonical_snapshot = _input_file_binding(
             args.canonical_snapshot,
@@ -1859,10 +1863,7 @@ def main(argv: list[str] | None = None) -> int:
                 legacy_db_path=parent_amount_db,
             )
         producer_inputs = {
-            "canonical_raw": {
-                "path": str(args.canonical_raw.resolve()),
-                "sha256": _sha256_file(args.canonical_raw),
-            },
+            "canonical_raw": canonical_raw,
             "source_archive": source_archive,
             "canonical_snapshot": canonical_snapshot,
             "migration_ledger": migration_ledger,
