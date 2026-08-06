@@ -1931,6 +1931,9 @@ raise SystemExit(98)
         encoding="utf-8",
     )
     env = os.environ.copy()
+    for name in tuple(env):
+        if name.startswith("COSTFLOW_QUALITY_"):
+            env.pop(name)
     env.update(
         {
             "PATH": f"{fake_bin}{os.pathsep}{env['PATH']}",
