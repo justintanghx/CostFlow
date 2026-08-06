@@ -859,13 +859,13 @@ def _runtime_grid_rows(response: Mapping[str, Any]) -> list[SimpleNamespace]:
         raise ProducerInputError("cloud_runtime_view_rows_invalid")
     wire_shape = str(payload.get("wire_shape") or "") if isinstance(payload, Mapping) else ""
     if wire_shape:
-        if wire_shape != "cost_code_sparse_display.v1" or str(payload.get("view_key") or "") != (
-            "cost_code"
-        ):
+        view_key = str(payload.get("view_key") or "")
+        if wire_shape == "cost_code_sparse_display.v1" and view_key == "cost_code":
+            if any(not isinstance(row, Mapping) for row in rows):
+                raise ProducerInputError("cloud_runtime_view_row_invalid")
+            rows = expand_cost_code_sparse_rows([dict(row) for row in rows])
+        elif wire_shape != "payment_identity_widget.v1" or view_key != "payment":
             raise ProducerInputError("cloud_runtime_view_wire_shape_unsupported")
-        if any(not isinstance(row, Mapping) for row in rows):
-            raise ProducerInputError("cloud_runtime_view_row_invalid")
-        rows = expand_cost_code_sparse_rows([dict(row) for row in rows])
     normalized: list[SimpleNamespace] = []
     for index, raw in enumerate(rows):
         if not isinstance(raw, Mapping):

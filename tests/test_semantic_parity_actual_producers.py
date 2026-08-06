@@ -2270,6 +2270,23 @@ def test_runtime_snapshot_pair_uses_shipping_manifest_and_builds_actual_view_rec
     assert complete.manifest.content_hash == cloud.canonical_snapshot_content_hash(complete.payload)
     assert complete.manifest.full_content_hash == full_content_hash
 
+    payment_rows = cloud._runtime_grid_rows(
+        {
+            "payload": {
+                "view_key": "payment",
+                "wire_shape": "payment_identity_widget.v1",
+                "rows": [
+                    {
+                        "row_key": "payment:p1:c1:2026-01",
+                        "values": {},
+                        "row_revision": 1,
+                    }
+                ],
+            }
+        }
+    )
+    assert [row.row_id for row in payment_rows] == ["payment:p1:c1:2026-01"]
+
 
 def test_cost_report_actual_surface_ignores_runtime_presentation_fields() -> None:
     view_key = "cost_report"
