@@ -40,7 +40,11 @@ from business_api.authority_mutation_scenarios import mutation_scenarios  # noqa
 from business_api.file_imports import PARSER_VERSION, parse_import_path  # noqa: E402
 from business_api.jobs import KNOWN_JOB_TYPES  # noqa: E402
 from business_api.models import UserContext  # noqa: E402
-from business_api.performance_evidence_binding import collect_all_readiness  # noqa: E402
+from business_api.performance_evidence_binding import (  # noqa: E402
+    BusinessPerformanceBindingError,
+    collect_all_readiness,
+    load_business_performance_binding,
+)
 from business_api.postgres_mutations import MUTATION_HANDLERS  # noqa: E402
 from business_api.postgres_read_models import PostgresReadModelProvider  # noqa: E402
 from business_api.ramp_legacy_migration import (  # noqa: E402
@@ -48,6 +52,9 @@ from business_api.ramp_legacy_migration import (  # noqa: E402
     PHASE3_RAMP_STAGING_CONTRACT_ID,
     RampLegacyMigrationError,
     validate_phase3_ramp_focused_staging_receipt,
+)
+from business_api.ramp_legacy_migration import (  # noqa: E402
+    _canonical_hash as _ramp_canonical_hash,
 )
 from business_api.read_models import build_read_model_envelope  # noqa: E402
 from business_api.semantic_parity import _GOLDEN_SPLIT_FIXTURE  # noqa: E402
@@ -107,6 +114,8 @@ def collect_readiness_diagnostics(
         expected_ids=expected_ids,
         validator=validator,
     )
+
+
 RAMP_FORM_INPUTS = {
     "other_ramp": {
         "row_count": 3_100,
@@ -228,9 +237,7 @@ def _error_evidence(item_id: str, error: BaseException) -> dict[str, object]:
         first_failure_code_location=(
             "scripts/phase9_full_cloud_authority_terminal.py:_error_evidence"
         ),
-        classification=str(
-            getattr(error, "classification", "") or "EVIDENCE_METHOD_RED"
-        ),
+        classification=str(getattr(error, "classification", "") or "EVIDENCE_METHOD_RED"),
     )
     return evidence
 
@@ -1188,10 +1195,126 @@ def _bound_import_fixture_manifest(
     return rows
 
 
+def _current_business_release_binding(
+    business_scenario_path: Path,
+    business_gate_path: Path,
+    source_archive_path: Path,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    try:
+        formal = load_business_performance_binding(
+            business_scenario_path,
+            business_gate_path,
+        )
+    except BusinessPerformanceBindingError as exc:
+        raise TerminalInputError(f"formal_business_binding_invalid:{exc}") from None
+    raw_binding = formal.get("binding")
+    if not isinstance(raw_binding, Mapping):
+        raise TerminalInputError("formal_business_binding_invalid")
+    current_binding = dict(raw_binding)
+    current_binding.setdefault("canonical_snapshot_row_count", CANONICAL_SNAPSHOT_ROW_COUNT)
+    binding = _release_binding(current_binding)
+    archive = source_archive_path.resolve(strict=False)
+    if (
+        not archive.is_file()
+        or archive != Path(binding["source_archive_path"]).resolve()
+        or _sha256(archive) != binding["source_archive_sha256"]
+    ):
+        raise TerminalInputError("formal_business_source_archive_mismatch")
+    business_evidence = formal.get("business_evidence")
+    producer_inputs = (
+        business_evidence.get("producer_inputs") if isinstance(business_evidence, Mapping) else None
+    )
+    fixture_manifest = (
+        producer_inputs.get("fixture_manifest") if isinstance(producer_inputs, Mapping) else None
+    )
+    if not isinstance(fixture_manifest, Mapping):
+        raise TerminalInputError("formal_business_fixture_manifest_missing")
+    return binding, dict(fixture_manifest)
+
+
+def _rebind_managed_runtime_contract(
+    raw: Any,
+    *,
+    binding: dict[str, Any],
+    runtime: dict[str, Any],
+    output_path: Path,
+) -> dict[str, str]:
+    if not isinstance(raw, Mapping):
+        raise TerminalInputError("runtime_contract_descriptor_invalid")
+    source = Path(str(raw.get("path") or ""))
+    declared = str(raw.get("sha256") or "").strip().lower()
+    if not source.is_file() or not _is_hex(declared, 64) or _sha256(source) != declared:
+        raise TerminalInputError("runtime_contract_hash_mismatch")
+    try:
+        payload = json.loads(source.read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise TerminalInputError("runtime_contract_invalid") from exc
+    if not isinstance(payload, dict):
+        raise TerminalInputError("runtime_contract_invalid")
+    rebound = {
+        **payload,
+        "release_identity": dict(binding),
+        "database_fingerprint": binding["database_fingerprint"],
+    }
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with output_path.open("x", encoding="utf-8") as handle:
+        json.dump(rebound, handle, ensure_ascii=False, sort_keys=True, indent=2)
+        handle.write("\n")
+    descriptor = {"path": str(output_path.resolve()), "sha256": _sha256(output_path)}
+    _managed_runtime_contract_path(descriptor, binding=binding, runtime=runtime)
+    return descriptor
+
+
+def _rebind_ramp_receipt(
+    source_path: Path,
+    output_path: Path,
+    *,
+    expected_form: str,
+    binding: dict[str, Any],
+    contract: dict[str, str],
+) -> Path:
+    try:
+        payload = json.loads(source_path.read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise TerminalInputError(f"ramp_receipt_invalid:{expected_form}") from exc
+    if not isinstance(payload, dict) or not isinstance(payload.get("binding"), Mapping):
+        raise TerminalInputError(f"ramp_receipt_invalid:{expected_form}")
+    _validate_ramp_focused_receipt(
+        payload=dict(payload),
+        contract=contract,
+        binding=dict(payload["binding"]),
+        expected_form=expected_form,
+    )
+    rebound = {
+        **payload,
+        "binding": dict(binding),
+        "canonical_snapshot_sha256": binding["canonical_snapshot_sha256"],
+    }
+    rebound.pop("receipt_sha256", None)
+    rebound["receipt_sha256"] = _ramp_canonical_hash(
+        "ramp.phase3.focused-receipt.v1",
+        rebound,
+    )
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with output_path.open("x", encoding="utf-8") as handle:
+        json.dump(rebound, handle, ensure_ascii=False, sort_keys=True, indent=2)
+        handle.write("\n")
+    _ramp_receipt_descriptor(
+        output_path,
+        expected_form=expected_form,
+        binding=binding,
+        contract=contract,
+    )
+    return output_path
+
+
 def prepare_scenario(
     seed_path: Path,
     output_path: Path,
     *,
+    business_scenario_path: Path,
+    business_gate_path: Path,
+    source_archive_path: Path,
     ramp_staging_contract_path: Path,
     ramp_receipt_paths: dict[str, Path],
 ) -> dict[str, Any]:
@@ -1203,19 +1326,15 @@ def prepare_scenario(
         raise TerminalInputError("prepare_seed_invalid_json") from exc
     if not isinstance(seed, dict) or seed.get("schema") != SCHEMA:
         raise TerminalInputError("prepare_seed_schema_invalid")
-    binding = _release_binding(seed.get("binding"))
-    inputs = seed.get("prepare_inputs")
-    if not isinstance(inputs, dict):
-        raise TerminalInputError("prepare_inputs_missing")
-    if set(inputs) == {"imports"}:
-        import_inputs = inputs.get("imports")
-    elif set(inputs) == {"fixture_manifest"}:
-        import_inputs = _bound_import_fixture_manifest(
-            inputs.get("fixture_manifest"),
-            binding=binding,
-        )
-    else:
-        raise TerminalInputError("prepare_inputs_invalid")
+    binding, fixture_manifest = _current_business_release_binding(
+        business_scenario_path,
+        business_gate_path,
+        source_archive_path,
+    )
+    import_inputs = _bound_import_fixture_manifest(
+        {"path": fixture_manifest.get("path"), "sha256": fixture_manifest.get("sha256")},
+        binding=binding,
+    )
     if not isinstance(import_inputs, dict):
         raise TerminalInputError("prepare_inputs_invalid")
     contract = source_contract()
@@ -1254,9 +1373,19 @@ def prepare_scenario(
         raise TerminalInputError("ramp_receipts_matrix_mismatch")
     ramp_staging_contract = _ramp_staging_contract_descriptor(ramp_staging_contract_path)
     ramp_contract = _ramp_contract_payload(ramp_staging_contract)
+    rebound_ramp_paths = {
+        form_key: _rebind_ramp_receipt(
+            ramp_receipt_paths[form_key],
+            output_path.with_name(f"{output_path.stem}-{form_key}-receipt.json"),
+            expected_form=form_key,
+            binding=binding,
+            contract=ramp_contract,
+        )
+        for form_key in RAMP_FORM_INPUTS
+    }
     ramp_receipts = [
         _ramp_receipt_descriptor(
-            ramp_receipt_paths[form_key],
+            rebound_ramp_paths[form_key],
             expected_form=form_key,
             binding=binding,
             contract=ramp_contract,
@@ -1267,10 +1396,12 @@ def prepare_scenario(
     ui_runtime = seed.get("ui_runtime")
     if not isinstance(runtime, dict) or not isinstance(ui_runtime, dict):
         raise TerminalInputError("prepare_runtime_missing")
-    _managed_runtime_contract_path(
+    runtime = dict(runtime)
+    runtime["managed_runtime_contract"] = _rebind_managed_runtime_contract(
         runtime.get("managed_runtime_contract"),
         binding=binding,
         runtime=runtime,
+        output_path=output_path.with_name(f"{output_path.stem}-runtime.json"),
     )
     prepared = {
         "schema": SCHEMA,
@@ -1387,10 +1518,9 @@ def _managed_runtime_contract_path(
     sessions = runtime.get("sessions") if isinstance(runtime.get("sessions"), dict) else {}
     for name, (token_field, session_field) in expected.items():
         identity = contract["identities"][name]
-        if (
-            identity["token_env"] != str(runtime.get(token_field) or "")
-            or identity["session_id"] != str(sessions.get(session_field) or "")
-        ):
+        if identity["token_env"] != str(runtime.get(token_field) or "") or identity[
+            "session_id"
+        ] != str(sessions.get(session_field) or ""):
             raise TerminalInputError("runtime_contract_identity_mismatch")
     return path.resolve()
 
@@ -2097,8 +2227,7 @@ class RealPostgres:
                     "blocked_by": [],
                 },
                 first_failure_code_location=(
-                    "scripts/phase9_full_cloud_authority_terminal.py:"
-                    "RealPostgres.verify_view"
+                    "scripts/phase9_full_cloud_authority_terminal.py:RealPostgres.verify_view"
                 ),
             )
         return {
@@ -2407,9 +2536,7 @@ async def _collect_real_job_receipts_async(
         )
     except Exception:
         await connection.close()
-        raise TerminalExecutionError(
-            "job_receipt_cleanup_connection_failed"
-        ) from None
+        raise TerminalExecutionError("job_receipt_cleanup_connection_failed") from None
     try:
         return await collect_job_matrix(
             scenario,
@@ -2552,9 +2679,7 @@ def _view_receipts(
                     or revision != pg_receipt.get("snapshot_version")
                     or not _is_hex(content_hash, 64)
                 ):
-                    raise TerminalExecutionError(
-                        f"view_revision_hash_missing:{view_key}:{label}"
-                    )
+                    raise TerminalExecutionError(f"view_revision_hash_missing:{view_key}:{label}")
                 clients.append(
                     {
                         "context": label,
@@ -2809,10 +2934,7 @@ def _write_terminal_failure(
     contract = source_contract()
     expected_ids = [
         *[f"import:{item}" for item in contract["imports"]],
-        *[
-            f"mutation:{row['operation']}:{row['entity_type']}"
-            for row in contract["mutations"]
-        ],
+        *[f"mutation:{row['operation']}:{row['entity_type']}" for row in contract["mutations"]],
         *[f"job:{item}" for item in contract["jobs"]],
         *[f"view:{item}" for item in contract["views"]],
         "shipping_reachability",
@@ -2828,9 +2950,7 @@ def _write_terminal_failure(
         "source_contract": contract,
         "sections": {},
         "artifacts": {},
-        "blocking_failures": [
-            f"full_cloud_terminal:{detail['stable_error_code']}"
-        ],
+        "blocking_failures": [f"full_cloud_terminal:{detail['stable_error_code']}"],
         "failure_details": [detail],
         "coverage": {
             "expected_ids": expected_ids,
@@ -2918,9 +3038,7 @@ def run_terminal(
             detail = _error_evidence(f"import:{identity}", exc)
             failure_details.append(detail)
             failures.append(f"import:{identity}:{detail['stable_error_code']}")
-            import_rows.append(
-                {"import_type": identity, "passed": False, "error": detail}
-            )
+            import_rows.append({"import_type": identity, "passed": False, "error": detail})
 
     try:
         trace = ui.authority_trace()
@@ -2944,9 +3062,7 @@ def run_terminal(
                 if not normalized["passed"]:
                     error_evidence = normalized.get("error_evidence")
                     if isinstance(error_evidence, Mapping):
-                        failure_details.append(
-                            enforce_red_evidence_completeness(error_evidence)
-                        )
+                        failure_details.append(enforce_red_evidence_completeness(error_evidence))
                     else:
                         failure_details.append(
                             _error_evidence(
@@ -3025,11 +3141,7 @@ def run_terminal(
         for row in job_rows:
             if not row.get("passed") or row.get("matrix_ready") is not True:
                 receipt = row.get("receipt")
-                errors = (
-                    receipt.get("errors")
-                    if isinstance(receipt, Mapping)
-                    else None
-                )
+                errors = receipt.get("errors") if isinstance(receipt, Mapping) else None
                 if isinstance(errors, list):
                     failure_details.extend(
                         enforce_red_evidence_completeness(error)
@@ -3075,9 +3187,7 @@ def run_terminal(
                 failures.append(f"view:{row.get('view_key', '')}:view_terminal_red")
                 error = row.get("error")
                 if isinstance(error, dict):
-                    failure_details.append(
-                        enforce_red_evidence_completeness(error)
-                    )
+                    failure_details.append(enforce_red_evidence_completeness(error))
                 else:
                     failure_details.append(
                         _error_evidence(
@@ -3122,9 +3232,7 @@ def run_terminal(
         except Exception as exc:
             detail = _error_evidence("authority_trace_validation", exc)
             failure_details.append(detail)
-            failures.append(
-                f"authority_trace_validation:{detail['stable_error_code']}"
-            )
+            failures.append(f"authority_trace_validation:{detail['stable_error_code']}")
 
     expected_imports = set(contract["imports"])
     imports_ready = (
@@ -3216,8 +3324,7 @@ def run_terminal(
                         "blocked_by": [],
                     },
                     first_failure_code_location=(
-                        "scripts/phase9_full_cloud_authority_terminal.py:"
-                        "run_terminal[readiness]"
+                        "scripts/phase9_full_cloud_authority_terminal.py:run_terminal[readiness]"
                     ),
                 ),
             )
@@ -3225,10 +3332,7 @@ def run_terminal(
         failures.append("authority_matrix_contains_red")
     expected_ids = [
         *[f"import:{item}" for item in contract["imports"]],
-        *[
-            f"mutation:{row['operation']}:{row['entity_type']}"
-            for row in contract["mutations"]
-        ],
+        *[f"mutation:{row['operation']}:{row['entity_type']}" for row in contract["mutations"]],
         *[f"job:{item}" for item in contract["jobs"]],
         *[f"view:{item}" for item in contract["views"]],
         "shipping_reachability",
@@ -3247,16 +3351,8 @@ def run_terminal(
             for row in mutation_rows
             if str(row.get("operation") or "") and str(row.get("entity_type") or "")
         ],
-        *[
-            f"job:{row.get('job_type', '')}"
-            for row in job_rows
-            if str(row.get("job_type") or "")
-        ],
-        *[
-            f"view:{row.get('view_key', '')}"
-            for row in views
-            if str(row.get("view_key") or "")
-        ],
+        *[f"job:{row.get('job_type', '')}" for row in job_rows if str(row.get("job_type") or "")],
+        *[f"view:{row.get('view_key', '')}" for row in views if str(row.get("view_key") or "")],
         "shipping_reachability",
         "ramp_focused_receipts",
         "authority_trace",
@@ -3264,25 +3360,16 @@ def run_terminal(
     ]
     blocked_ids = (
         [
-            *[
-                f"mutation:{row['operation']}:{row['entity_type']}"
-                for row in contract["mutations"]
-            ],
+            *[f"mutation:{row['operation']}:{row['entity_type']}" for row in contract["mutations"]],
             "authority_trace_validation",
         ]
         if not trace
         else []
     )
     visited_ids = list(dict.fromkeys(visited_ids))
-    blocked_ids = [
-        item
-        for item in dict.fromkeys(blocked_ids)
-        if item not in visited_ids
-    ]
+    blocked_ids = [item for item in dict.fromkeys(blocked_ids) if item not in visited_ids]
     missing_ids = [
-        item
-        for item in expected_ids
-        if item not in visited_ids and item not in blocked_ids
+        item for item in expected_ids if item not in visited_ids and item not in blocked_ids
     ]
     failed_ids = [
         *[
@@ -3300,23 +3387,17 @@ def run_terminal(
             for row in job_rows
             if row.get("passed") is not True or row.get("matrix_ready") is not True
         ],
-        *[
-            f"view:{row.get('view_key', '')}"
-            for row in views
-            if row.get("passed") is not True
-        ],
+        *[f"view:{row.get('view_key', '')}" for row in views if row.get("passed") is not True],
         *(["shipping_reachability"] if not shipping_ready else []),
         *(["ramp_focused_receipts"] if not ramp_receipts_ready else []),
         *(["authority_trace"] if not trace else []),
-        *(["authority_trace_validation"] if trace and not (
-            dual_ready and local_ready and runtime_counters_ready
-        ) else []),
+        *(
+            ["authority_trace_validation"]
+            if trace and not (dual_ready and local_ready and runtime_counters_ready)
+            else []
+        ),
     ]
-    failed_ids = [
-        item
-        for item in dict.fromkeys(failed_ids)
-        if item and item not in blocked_ids
-    ]
+    failed_ids = [item for item in dict.fromkeys(failed_ids) if item and item not in blocked_ids]
     blocking_failure_evidence = [
         _error_evidence(
             failure,
@@ -3456,6 +3537,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--prepare-scenario-from", type=Path)
     parser.add_argument("--prepare-output", type=Path)
+    parser.add_argument("--business-scenario", type=Path)
+    parser.add_argument("--business-gate", type=Path)
+    parser.add_argument("--source-archive", type=Path)
     parser.add_argument("--prepare-import-fixtures", type=Path)
     parser.add_argument("--ramp-staging-contract", type=Path)
     parser.add_argument("--other-ramp-receipt", type=Path)
@@ -3472,6 +3556,9 @@ def main(argv: list[str] | None = None) -> int:
                 args.output_dir,
                 args.prepare_scenario_from,
                 args.prepare_output,
+                args.business_scenario,
+                args.business_gate,
+                args.source_archive,
                 args.ramp_staging_contract,
                 args.other_ramp_receipt,
                 args.construction_ramp_receipt,
@@ -3498,6 +3585,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.prepare_scenario_from is not None:
         if (
             args.prepare_output is None
+            or args.business_scenario is None
+            or args.business_gate is None
+            or args.source_archive is None
             or args.ramp_staging_contract is None
             or args.other_ramp_receipt is None
             or args.construction_ramp_receipt is None
@@ -3506,13 +3596,16 @@ def main(argv: list[str] | None = None) -> int:
             or args.write_unresolved_contract is not None
         ):
             parser.error(
-                "prepare mode requires --prepare-output, Ramp staging contract, "
-                "and both Ramp receipts only"
+                "prepare mode requires --prepare-output, current-H BUSINESS/archive, "
+                "Ramp staging contract, and both Ramp receipts only"
             )
         try:
             payload = prepare_scenario(
                 args.prepare_scenario_from,
                 args.prepare_output,
+                business_scenario_path=args.business_scenario,
+                business_gate_path=args.business_gate,
+                source_archive_path=args.source_archive,
                 ramp_staging_contract_path=args.ramp_staging_contract,
                 ramp_receipt_paths={
                     "other_ramp": args.other_ramp_receipt,

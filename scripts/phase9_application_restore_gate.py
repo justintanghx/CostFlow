@@ -151,8 +151,19 @@ def _formal_business_binding(
     if not isinstance(value, Mapping):
         raise GateInputError("formal_business_binding_invalid")
     raw_binding = value.get("binding")
-    if not isinstance(raw_binding, Mapping) or set(raw_binding) != set(RELEASE_IDENTITY_FIELDS):
+    expected_fields = set(RELEASE_IDENTITY_FIELDS)
+    if not isinstance(raw_binding, Mapping) or set(raw_binding) not in {
+        frozenset(expected_fields),
+        frozenset({*expected_fields, "canonical_snapshot_row_count"}),
+    }:
         raise GateInputError("formal_business_binding_invalid")
+    if "canonical_snapshot_row_count" in raw_binding:
+        try:
+            canonical_snapshot_row_count = int(raw_binding["canonical_snapshot_row_count"])
+        except (TypeError, ValueError):
+            raise GateInputError("formal_business_binding_invalid") from None
+        if canonical_snapshot_row_count != 30_685:
+            raise GateInputError("formal_business_binding_invalid")
     binding = {
         field: str(raw_binding.get(field) or "").strip() for field in RELEASE_IDENTITY_FIELDS
     }
@@ -272,9 +283,7 @@ def _business_passed(payload: Mapping[str, Any], returncode: int) -> bool:
     expected_manifest = payload.get("expected_manifest")
     expected_manifest = expected_manifest if isinstance(expected_manifest, Mapping) else {}
     expected_table_count = expected_manifest.get("business_table_count")
-    table_manifest_sha256 = str(
-        expected_manifest.get("business_table_manifest_sha256") or ""
-    )
+    table_manifest_sha256 = str(expected_manifest.get("business_table_manifest_sha256") or "")
     required_summary = (
         "all_table_data_match",
         "costflow_roles_verified",
@@ -299,8 +308,7 @@ def _business_passed(payload: Mapping[str, Any], returncode: int) -> bool:
         and summary.get("business_table_count") == expected_table_count
         and expected_manifest.get("migration_last") == "042"
         and _HEX64_RE.fullmatch(table_manifest_sha256) is not None
-        and summary.get("business_table_manifest_sha256")
-        == table_manifest_sha256
+        and summary.get("business_table_manifest_sha256") == table_manifest_sha256
         and summary.get("migration_last") == "042"
         and all(summary.get(key) is True for key in required_summary)
     )
@@ -578,9 +586,7 @@ def main(
 
     if child_failures:
         error_code = (
-            child_failures[0]
-            if len(child_failures) == 1
-            else "application_restore_children_failed"
+            child_failures[0] if len(child_failures) == 1 else "application_restore_children_failed"
         )
         evidence = {
             **_render_failure(error_code),

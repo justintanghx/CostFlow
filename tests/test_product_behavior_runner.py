@@ -559,6 +559,7 @@ def _bind_checkout_to_test_identity(monkeypatch: pytest.MonkeyPatch) -> None:
         "_checkout_binding",
         lambda _root: {"commit": "c" * 40, "tree": "d" * 40},
     )
+    monkeypatch.setattr(runner, "_require_clean_checkout", lambda _root: None)
 
 
 def test_formal_collector_rejects_historical_client_execution() -> None:
@@ -802,6 +803,8 @@ def test_collector_emits_independent_candidate_behavior_without_signed_or_perfor
     assert payload["evidence_type"] == "candidate_behavior"
     assert payload["source_asset"]["usage"] == "SOURCE_CANDIDATE_REAL_UI"
     assert payload["release_binding"] == identity
+    assert len(payload["driver_progress_logs"]) == 1
+    assert payload["driver_progress_logs"][0]["log"]["size"] >= 0
     assert (
         payload["business_evidence"]["scenario"]["sha256"]
         == hashlib.sha256(scenario.read_bytes()).hexdigest()

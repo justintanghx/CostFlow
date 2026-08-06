@@ -323,19 +323,31 @@ def test_prepare_mode_generates_exact_matrices_from_shipping_registries(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _path, raw = _scenario(tmp_path, monkeypatch)
+    fixture_root = tmp_path / "generated-fixtures"
+    authority.prepare_import_fixture_set(fixture_root)
+    fixture_manifest_path = fixture_root / "fixture-manifest.json"
+    raw["binding"]["fixture_manifest_sha256"] = _sha256(fixture_manifest_path)
+    monkeypatch.setattr(
+        authority,
+        "load_business_performance_binding",
+        lambda _scenario, _gate: {
+            "binding": raw["binding"],
+            "business_evidence": {
+                "producer_inputs": {
+                    "fixture_manifest": {
+                        "path": str(fixture_manifest_path),
+                        "bytes": fixture_manifest_path.stat().st_size,
+                        "sha256": _sha256(fixture_manifest_path),
+                    }
+                }
+            },
+        },
+    )
     seed = {
         "schema": SCHEMA,
         "binding": raw["binding"],
         "runtime": raw["runtime"],
         "ui_runtime": raw["ui_runtime"],
-        "prepare_inputs": {
-            "imports": {
-                row["import_type"]: {
-                    key: value for key, value in row.items() if key != "import_type"
-                }
-                for row in raw["imports"]
-            },
-        },
     }
     seed_path = tmp_path / "prepare-seed.json"
     seed_path.write_text(json.dumps(seed), encoding="utf-8")
@@ -344,6 +356,9 @@ def test_prepare_mode_generates_exact_matrices_from_shipping_registries(
     prepared = authority.prepare_scenario(
         seed_path,
         output,
+        business_scenario_path=tmp_path / "business-scenario.json",
+        business_gate_path=tmp_path / "business-gate.json",
+        source_archive_path=Path(raw["binding"]["source_archive_path"]),
         ramp_staging_contract_path=Path(raw["ramp_staging_contract"]["path"]),
         ramp_receipt_paths={row["form_key"]: Path(row["path"]) for row in raw["ramp_receipts"]},
     )
@@ -370,6 +385,11 @@ def test_prepare_mode_generates_exact_matrices_from_shipping_registries(
         for job_type in sorted(KNOWN_JOB_TYPES)
     ]
     assert prepared["shipping_registry"]["cardinality"]["views"] == 14
+    assert prepared["binding"] == raw["binding"]
+    runtime_contract = json.loads(
+        Path(prepared["runtime"]["managed_runtime_contract"]["path"]).read_text(encoding="utf-8")
+    )
+    assert runtime_contract["release_identity"] == raw["binding"]
     assert set(load_scenario(output).ramp_receipts) == set(authority.RAMP_FORM_INPUTS)
 
 
@@ -383,6 +403,22 @@ def test_prepare_mode_accepts_only_bound_generated_fixture_manifest(
     fixture_manifest_path = fixture_root / "fixture-manifest.json"
     fixture_manifest_sha256 = _sha256(fixture_manifest_path)
     raw["binding"]["fixture_manifest_sha256"] = fixture_manifest_sha256
+    monkeypatch.setattr(
+        authority,
+        "load_business_performance_binding",
+        lambda _scenario, _gate: {
+            "binding": raw["binding"],
+            "business_evidence": {
+                "producer_inputs": {
+                    "fixture_manifest": {
+                        "path": str(fixture_manifest_path),
+                        "bytes": fixture_manifest_path.stat().st_size,
+                        "sha256": fixture_manifest_sha256,
+                    }
+                }
+            },
+        },
+    )
     runtime_contract_path = Path(raw["runtime"]["managed_runtime_contract"]["path"])
     runtime_contract = json.loads(runtime_contract_path.read_text(encoding="utf-8"))
     runtime_contract["release_identity"] = raw["binding"]
@@ -412,6 +448,9 @@ def test_prepare_mode_accepts_only_bound_generated_fixture_manifest(
     prepared = authority.prepare_scenario(
         seed_path,
         output,
+        business_scenario_path=tmp_path / "business-scenario.json",
+        business_gate_path=tmp_path / "business-gate.json",
+        source_archive_path=Path(raw["binding"]["source_archive_path"]),
         ramp_staging_contract_path=Path(raw["ramp_staging_contract"]["path"]),
         ramp_receipt_paths={row["form_key"]: Path(row["path"]) for row in raw["ramp_receipts"]},
     )
@@ -425,6 +464,9 @@ def test_prepare_mode_accepts_only_bound_generated_fixture_manifest(
         authority.prepare_scenario(
             seed_path,
             second_output,
+            business_scenario_path=tmp_path / "business-scenario.json",
+            business_gate_path=tmp_path / "business-gate.json",
+            source_archive_path=Path(raw["binding"]["source_archive_path"]),
             ramp_staging_contract_path=Path(raw["ramp_staging_contract"]["path"]),
             ramp_receipt_paths={row["form_key"]: Path(row["path"]) for row in raw["ramp_receipts"]},
         )

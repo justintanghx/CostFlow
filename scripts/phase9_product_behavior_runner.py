@@ -303,7 +303,11 @@ def merge_performance_runs(runs: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         )
     merged_operations: list[dict[str, Any]] = []
     for operation_id in sorted(base_operations):
-        row = {key: value for key, value in base_operations[operation_id].items() if key != "measurements"}
+        row = {
+            key: value
+            for key, value in base_operations[operation_id].items()
+            if key != "measurements"
+        }
         source_id = row.get("measurement_source_operation_id")
         if source_id is None:
             measurements = []
@@ -370,9 +374,7 @@ def load_performance_run_plan(path: Path) -> list[dict[str, Any]]:
         proxy = urlsplit(str(raw.get("proxy_url") or ""))
         ca_path = Path(str(raw.get("ca_path") or "")).resolve()
         runtime_dsn_env = str(raw.get("runtime_dsn_env") or "").strip()
-        business_runtime_dsn_env = str(
-            raw.get("business_runtime_dsn_env") or ""
-        ).strip()
+        business_runtime_dsn_env = str(raw.get("business_runtime_dsn_env") or "").strip()
         if (
             origin.scheme != "https"
             or str(origin.hostname or "").lower() not in {"127.0.0.1", "localhost"}
@@ -388,7 +390,8 @@ def load_performance_run_plan(path: Path) -> list[dict[str, Any]]:
             or not business_runtime_dsn_env
             or business_runtime_dsn_env == runtime_dsn_env
             or raw.get("backend") != BUSINESS_ENDPOINT
-            or raw.get("python_runtime") != {
+            or raw.get("python_runtime")
+            != {
                 **PORTABLE_PYTHON_IDENTITY,
                 "business_worker_count": BUSINESS_WORKER_COUNT,
             }
@@ -494,8 +497,7 @@ def _inspect_clone_content(
                     """
                 )
                 partitions = {
-                    str(row["source_key"]): int(row["row_count"])
-                    for row in cursor.fetchall()
+                    str(row["source_key"]): int(row["row_count"]) for row in cursor.fetchall()
                 }
                 cursor.execute(
                     """
@@ -556,9 +558,7 @@ def _inspect_clone_content(
                     )
                 split_lines.sort()
                 cursor.execute(_migration_ledger_readback_sql())
-                ledger_rows = [
-                    str(next(iter(row.values()))) for row in cursor.fetchall()
-                ]
+                ledger_rows = [str(next(iter(row.values()))) for row in cursor.fetchall()]
                 ledger_stdout = "\n".join(ledger_rows) + "\n"
                 cursor.execute(_migration_schema_readback_sql())
                 schema_stdout = "\n".join(
@@ -699,6 +699,52 @@ def _checkout_binding(root: Path) -> dict[str, str]:
     return {
         "commit": _hex(commit, 40, label="PRODUCT checkout commit"),
         "tree": _hex(tree, 40, label="PRODUCT checkout tree"),
+    }
+
+
+def _require_clean_checkout(root: Path) -> None:
+    try:
+        status = subprocess.check_output(
+            ["git", "status", "--porcelain=v1", "--untracked-files=all"],
+            cwd=root,
+            text=True,
+            stderr=subprocess.STDOUT,
+        ).strip()
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise EvidenceError("PRODUCT checkout status is not mechanically readable") from exc
+    if status:
+        raise EvidenceError("formal PRODUCT producer requires a clean checkout")
+
+
+def _progress_log_state(path: Path) -> dict[str, Any]:
+    last_started = ""
+    last_completed = ""
+    current_stage = ""
+    if path.is_file():
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if not line.startswith("PRODUCT_PROGRESS "):
+                continue
+            try:
+                event = json.loads(line.removeprefix("PRODUCT_PROGRESS "))
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(event, Mapping):
+                continue
+            operation_id = str(event.get("operation_id") or "")
+            stage = str(event.get("stage") or "")
+            phase = str(event.get("event") or "")
+            if phase == "start":
+                last_started = operation_id
+                current_stage = stage
+            elif phase == "done" and stage == "operation":
+                last_completed = operation_id
+                current_stage = stage
+    descriptor = _descriptor(path) if path.is_file() else None
+    return {
+        "log": descriptor,
+        "last_started": last_started,
+        "last_completed": last_completed,
+        "current_stage": current_stage,
     }
 
 
@@ -1288,11 +1334,9 @@ def validate_entry_operations(
                     ),
                     None,
                 )
-                if (
-                    not isinstance(source_measurement, Mapping)
-                    or measurement.get("source_measurement_sha256")
-                    != _canonical_sha256(source_measurement)
-                ):
+                if not isinstance(source_measurement, Mapping) or measurement.get(
+                    "source_measurement_sha256"
+                ) != _canonical_sha256(source_measurement):
                     raise EvidenceError(
                         f"entry operation {operation_id} source measurement hash drifted"
                     )
@@ -1316,13 +1360,10 @@ def validate_entry_operations(
         return validated, summary
     summary.update(
         {
-            "measured_source_count": sum(
-                row.get("executed") is True for row in observed.values()
-            ),
+            "measured_source_count": sum(row.get("executed") is True for row in observed.values()),
             "mapped_count": sum(row.get("status") == "MAPPED" for row in observed.values()),
             "not_performance_applicable_count": sum(
-                row.get("status") == "NOT_PERFORMANCE_APPLICABLE"
-                for row in observed.values()
+                row.get("status") == "NOT_PERFORMANCE_APPLICABLE" for row in observed.values()
             ),
             "missing_ids": sorted(set(expected) - set(observed)),
         }
@@ -1657,6 +1698,8 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
     checkout_binding = _checkout_binding(ROOT)
     if checkout_binding != source:
         raise EvidenceError("PRODUCT source binding does not match the actual checkout")
+    if formal_phase:
+        _require_clean_checkout(ROOT)
     driver_path = _real_ui_driver_path()
     driver_descriptor = _descriptor(driver_path)
     expected_driver = {
@@ -1708,12 +1751,18 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
     commands: list[list[str]] = []
     validated_children: list[dict[str, Any]] = []
     performance_runtime_lifecycles: list[dict[str, Any]] = []
+    progress_logs: list[dict[str, Any]] = []
     with tempfile.TemporaryDirectory(prefix="costflow-product-behavior-") as temp_dir:
         child_runs: Sequence[Mapping[str, Any] | None] = (
             performance_plan if performance_plan is not None else (None,)
         )
         for child_index, performance_run in enumerate(child_runs, start=1):
             raw_path = Path(temp_dir) / f"observations-{child_index:02d}.json"
+            progress_log_path = args.output.with_name(
+                f"{args.output.stem}-real-ui-{child_index:02d}.log"
+            )
+            if progress_log_path.exists():
+                raise EvidenceError("PRODUCT progress log output already exists")
             command = (
                 _fixed_real_ui_command(args, raw_path)
                 if performance_run is None
@@ -1764,6 +1813,7 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
             )
             runtime_receipt: dict[str, Any] = {}
             business_process: subprocess.Popen[bytes] | None = None
+            driver_process: subprocess.Popen[str] | None = None
             proof_dsn = ""
             try:
                 if performance_run is not None:
@@ -1784,8 +1834,7 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                             parsed_port = None
                         if (
                             parsed.scheme not in {"postgres", "postgresql"}
-                            or str(parsed.hostname or "").lower()
-                            not in {"127.0.0.1", "localhost"}
+                            or str(parsed.hostname or "").lower() not in {"127.0.0.1", "localhost"}
                             or parsed_port is None
                             or parsed.path.lstrip("/") != working_database
                         ):
@@ -1811,9 +1860,7 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                             "expected_content_proof": expected_proof,
                             "content_proof_before": before_proof,
                             "content_proof_after": None,
-                            "release_database_fingerprint": release_binding[
-                                "database_fingerprint"
-                            ],
+                            "release_database_fingerprint": release_binding["database_fingerprint"],
                             "python_runtime": python_runtime,
                             "business_endpoint": BUSINESS_ENDPOINT,
                             "cleanup_steps": [],
@@ -1862,9 +1909,7 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                         deadline = time.monotonic() + 60
                         while True:
                             if business_process.poll() is not None:
-                                raise EvidenceError(
-                                    "Business runtime exited before readiness"
-                                )
+                                raise EvidenceError("Business runtime exited before readiness")
                             try:
                                 with socket.create_connection(
                                     (
@@ -1881,13 +1926,38 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                                     ) from None
                                 time.sleep(0.1)
                         runtime_receipt["lifecycle_entered"] = True
-                    completed = subprocess.run(
+                    with progress_log_path.open("x", encoding="utf-8") as progress_log:
+                        driver_process = subprocess.Popen(
+                            command,
+                            cwd=ROOT,
+                            env=env,
+                            stdout=progress_log,
+                            stderr=subprocess.STDOUT,
+                            text=True,
+                            encoding="utf-8",
+                            errors="replace",
+                        )
+                        try:
+                            returncode = driver_process.wait(timeout=args.timeout_seconds)
+                        except subprocess.TimeoutExpired:
+                            if os.name == "nt":
+                                subprocess.run(
+                                    ["taskkill", "/PID", str(driver_process.pid), "/T", "/F"],
+                                    check=False,
+                                    capture_output=True,
+                                    timeout=30,
+                                )
+                            else:
+                                driver_process.kill()
+                            driver_process.wait(timeout=30)
+                            raise
+                    progress_state = _progress_log_state(progress_log_path)
+                    progress_logs.append(progress_state)
+                    completed = subprocess.CompletedProcess(
                         command,
-                        cwd=ROOT,
-                        env=env,
-                        check=False,
-                        capture_output=True,
-                        timeout=args.timeout_seconds,
+                        returncode,
+                        stdout=progress_log_path.read_bytes(),
+                        stderr=b"",
                     )
                 finally:
                     if business_process is not None:
@@ -1940,9 +2010,7 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                             {
                                 "step": "parent_wait",
                                 "status": (
-                                    "RED"
-                                    if "parent_wait_failed" in cleanup_failures
-                                    else "GREEN"
+                                    "RED" if "parent_wait_failed" in cleanup_failures else "GREEN"
                                 ),
                                 "code": (
                                     "parent_wait_failed"
@@ -1956,9 +2024,7 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                                 (BUSINESS_ENDPOINT["host"], BUSINESS_ENDPOINT["port"]),
                                 timeout=0.25,
                             ):
-                                raise EvidenceError(
-                                    "Business endpoint remained live after cleanup"
-                                )
+                                raise EvidenceError("Business endpoint remained live after cleanup")
                         except OSError:
                             cleanup_steps.append(
                                 {
@@ -1984,12 +2050,9 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                             runtime_receipt["content_proof_after"] = after_proof
                             if (
                                 after_proof != expected_proof
-                                or after_proof
-                                != runtime_receipt["content_proof_before"]
+                                or after_proof != runtime_receipt["content_proof_before"]
                             ):
-                                raise EvidenceError(
-                                    "working database content changed during run"
-                                )
+                                raise EvidenceError("working database content changed during run")
                             cleanup_steps.append(
                                 {
                                     "step": "after_content_proof",
@@ -2009,10 +2072,12 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                         runtime_receipt["lifecycle_exited"] = not cleanup_failures
                         if cleanup_failures:
                             raise EvidenceError(
-                                "Business runtime cleanup failed:"
-                                + ",".join(cleanup_failures)
+                                "Business runtime cleanup failed:" + ",".join(cleanup_failures)
                             )
             except (EvidenceError, OSError, subprocess.TimeoutExpired) as exc:
+                progress_state = _progress_log_state(progress_log_path)
+                if progress_state not in progress_logs:
+                    progress_logs.append(progress_state)
                 if performance_run is not None and runtime_receipt:
                     performance_runtime_lifecycles.append(runtime_receipt)
                 failure = {
@@ -2031,8 +2096,10 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                         stderr=getattr(exc, "stderr", None),
                         error=exc,
                         environment=env,
-                    ),
+                    )
+                    | progress_state,
                     "performance_runtime_lifecycles": performance_runtime_lifecycles,
+                    "driver_progress_logs": progress_logs,
                 }
                 with args.output.open("x", encoding="utf-8") as handle:
                     json.dump(failure, handle, ensure_ascii=False, indent=2, sort_keys=True)
@@ -2069,6 +2136,7 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                         "run_index": child_index,
                     },
                     "performance_runtime_lifecycles": performance_runtime_lifecycles,
+                    "driver_progress_logs": progress_logs,
                 }
                 with args.output.open("x", encoding="utf-8") as handle:
                     json.dump(failure, handle, ensure_ascii=False, indent=2, sort_keys=True)
@@ -2108,6 +2176,7 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                         ),
                     },
                     "performance_runtime_lifecycles": performance_runtime_lifecycles,
+                    "driver_progress_logs": progress_logs,
                 }
                 with args.output.open("x", encoding="utf-8") as handle:
                     json.dump(failure, handle, ensure_ascii=False, indent=2, sort_keys=True)
@@ -2177,6 +2246,7 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
             "exit_code": 0,
             "structured_real_ui": True,
         },
+        "driver_progress_logs": progress_logs,
         **observations,
     }
     if phase == "candidate_behavior":

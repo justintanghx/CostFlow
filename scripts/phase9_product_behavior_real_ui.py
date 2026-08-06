@@ -515,8 +515,7 @@ def performance_operation_mappings(
     required_sources = {
         source_id
         for resource_path, source_id in sources.items()
-        if resource_path
-        in {spec.resource_path for spec in operation_specs.values()}
+        if resource_path in {spec.resource_path for spec in operation_specs.values()}
     }
     missing_sources = required_sources - operation_ids
     if missing_sources:
@@ -685,9 +684,7 @@ def derive_direct_crud_entity_id(
     clean_run_identity = str(run_identity or "").strip().lower()
     if not re.fullmatch(r"[0-9a-f]{64}", clean_run_identity):
         raise HarnessError("direct CRUD run identity must be a SHA-256 digest")
-    dimension_name = (
-        f"{clean_run_identity}/{dataset}/{network}/{sample_index}/{operation_id}"
-    )
+    dimension_name = f"{clean_run_identity}/{dataset}/{network}/{sample_index}/{operation_id}"
     digest = hashlib.sha256(dimension_name.encode("utf-8")).hexdigest()
     entity_type = route["entity_type"]
     if entity_type == "off_process_cost":
@@ -798,19 +795,14 @@ def _correlated_mutation_sse(
     expected_entity_id = str(entity_id or "").strip()
     expected_client_mutation_id = str(receipt.get("client_mutation_id") or "").strip()
     expected_event_sequence = int(receipt.get("event_sequence") or 0)
-    if (
-        not expected_entity_id
-        or not expected_client_mutation_id
-        or expected_event_sequence <= 0
-    ):
+    if not expected_entity_id or not expected_client_mutation_id or expected_event_sequence <= 0:
         return None
     return next(
         (
             dict(candidate)
             for candidate in candidates
             if str(candidate.get("entity_id") or "") == expected_entity_id
-            and str(candidate.get("client_mutation_id") or "")
-            == expected_client_mutation_id
+            and str(candidate.get("client_mutation_id") or "") == expected_client_mutation_id
             and int(candidate.get("event_sequence") or 0) == expected_event_sequence
         ),
         None,
@@ -959,11 +951,7 @@ def finalize_performance_measurement(
     ):
         diagnostics = {
             "cloud_path": {
-                field: (
-                    cloud_path.get(field) is True
-                    if isinstance(cloud_path, Mapping)
-                    else False
-                )
+                field: (cloud_path.get(field) is True if isinstance(cloud_path, Mapping) else False)
                 for field in PERFORMANCE_CLOUD_PATH_FIELDS
             },
             "http_request_count": measured.get("http_request_count"),
@@ -1163,8 +1151,7 @@ def execute_measured_performance_lifecycle(
             if primary_error is None:
                 raise
             primary_error.add_note(
-                "performance cleanup also failed: "
-                f"{type(cleanup_error).__name__}: {cleanup_error}"
+                f"performance cleanup also failed: {type(cleanup_error).__name__}: {cleanup_error}"
             )
     return {
         "prepare": prepare_receipt,
@@ -1326,22 +1313,18 @@ def _install_business_api_transport_bridge():
                 kwargs["transport"] = raw_transport
         return raw_import_original(db, cloud, **kwargs)
 
-    business_api_read_models.build_business_api_client_from_cloud = (
-        injected_business_builder(read_model_original)
+    business_api_read_models.build_business_api_client_from_cloud = injected_business_builder(
+        read_model_original
     )
-    business_api_source_imports.build_business_api_client_from_cloud = (
-        injected_business_builder(source_import_original)
+    business_api_source_imports.build_business_api_client_from_cloud = injected_business_builder(
+        source_import_original
     )
     business_api_source_imports.build_raw_file_import_client_from_cloud = build_raw_import
 
     def restore() -> None:
         business_api_read_models.build_business_api_client_from_cloud = read_model_original
-        business_api_source_imports.build_business_api_client_from_cloud = (
-            source_import_original
-        )
-        business_api_source_imports.build_raw_file_import_client_from_cloud = (
-            raw_import_original
-        )
+        business_api_source_imports.build_business_api_client_from_cloud = source_import_original
+        business_api_source_imports.build_raw_file_import_client_from_cloud = raw_import_original
 
     return restore
 
@@ -1368,6 +1351,29 @@ def _safe_runtime_error(kind: str, item_id: str, error: BaseException) -> dict[s
         "stable_error_code": evidence["stable_error_code"],
         "message_redacted": evidence["message_redacted"],
     }
+
+
+def _emit_operation_progress(
+    operation_id: str,
+    *,
+    stage: str,
+    event: str,
+    started_at: float,
+    status: str = "",
+) -> None:
+    payload = {
+        "operation_id": operation_id,
+        "stage": stage,
+        "event": event,
+        "elapsed_ms": round((time.perf_counter() - started_at) * 1000.0, 3),
+    }
+    if status:
+        payload["status"] = status
+    print(
+        "PRODUCT_PROGRESS "
+        + json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
+        flush=True,
+    )
 
 
 @dataclass(frozen=True)
@@ -2065,9 +2071,7 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
             grid_header_kind = kind.startswith("grid_header_")
             header = target.horizontalHeader() if grid_header_kind else target
             section = int(interaction.get("section", 0))
-            position = (
-                header.sectionViewportPosition(section) + header.sectionSize(section) // 2
-            )
+            position = header.sectionViewportPosition(section) + header.sectionSize(section) // 2
             point = header.rect().center()
             point.setX(position)
             if kind in {
@@ -2084,9 +2088,7 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
                     direction = str(interaction.get("direction") or "")
                     radio = getattr(candidate, f"rb_sort_{direction}", None)
                     list_widget = getattr(candidate, "list_widget", None)
-                    if kind in {"header_sort", "grid_header_sort"} and (
-                        radio is not None
-                    ):
+                    if kind in {"header_sort", "grid_header_sort"} and (radio is not None):
                         interaction_receipt["modal_observed"] = True
                         interaction_receipt["modal_class"] = type(candidate).__name__
                         interaction_receipt["modal_object_name"] = str(candidate.objectName() or "")
@@ -2094,8 +2096,7 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
                         radio.setChecked(True)
                         candidate.accept()
                     elif (
-                        kind in {"header_filter", "grid_header_filter"}
-                        and list_widget is not None
+                        kind in {"header_filter", "grid_header_filter"} and list_widget is not None
                     ):
                         selected_value = str(interaction.get("selected_value") or "")
                         matches = []
@@ -2518,9 +2519,7 @@ class _TrackedCostFlowProbe:
 
                 model = grid.grid_model()
                 columns = list(model.columns())
-                base_rows = list(
-                    getattr(self.window, "_v2_base_grid_rows", None) or model.rows()
-                )
+                base_rows = list(getattr(self.window, "_v2_base_grid_rows", None) or model.rows())
                 current_ids = [_record_id(row) for row in model.rows()]
                 filters = dict(getattr(self.window, "_v2_grid_header_filters", {}) or {})
                 sorts = dict(getattr(self.window, "_v2_grid_header_sorts", {}) or {})
@@ -3017,21 +3016,21 @@ class _TrackedCostFlowProbe:
             }.get(action_id)
             return remember(
                 {
-                "target": target,
-                "control_id": f"inventory.{operation.get('inventory_id')}",
-                "semantic_control_id": str(operation.get("inventory_id") or ""),
-                "interaction": {
-                    "kind": (
-                        "undo_redo_state_change"
-                        if state_change_direction
-                        else "modal_cancel_trigger"
-                        if isinstance(target, QAction)
+                    "target": target,
+                    "control_id": f"inventory.{operation.get('inventory_id')}",
+                    "semantic_control_id": str(operation.get("inventory_id") or ""),
+                    "interaction": {
+                        "kind": (
+                            "undo_redo_state_change"
+                            if state_change_direction
+                            else "modal_cancel_trigger"
+                            if isinstance(target, QAction)
                             else "click"
                             if dynamic_owner is not None
                             else "modal_cancel_click"
-                    ),
+                        ),
                         **({"direction": state_change_direction} if state_change_direction else {}),
-                },
+                    },
                 }
             )
 
@@ -3043,15 +3042,15 @@ class _TrackedCostFlowProbe:
         ):
             return remember(
                 {
-                "target": owner_roots[0],
-                "control_id": f"inventory.{inventory_id}",
-                "semantic_control_id": inventory_id,
-                "interaction": {"kind": "inspect"},
-                "inventory_hierarchy": {
-                    "path": str(attributes.get("path") or ""),
-                    "owner": owner,
-                    "category": category,
-                },
+                    "target": owner_roots[0],
+                    "control_id": f"inventory.{inventory_id}",
+                    "semantic_control_id": inventory_id,
+                    "interaction": {"kind": "inspect"},
+                    "inventory_hierarchy": {
+                        "path": str(attributes.get("path") or ""),
+                        "owner": owner,
+                        "category": category,
+                    },
                 }
             )
 
@@ -3139,17 +3138,13 @@ class _TrackedCostFlowProbe:
             ),
             "incremental_projection_p95_ms": 0.0,
             "incremental_projection_max_ms": 0.0,
-            "triggered_full_table_read": int(
-                counters_after.get("shared_business_reads", 0)
-            )
+            "triggered_full_table_read": int(counters_after.get("shared_business_reads", 0))
             > int(counters_before.get("shared_business_reads", 0)),
             "triggered_full_rebuild": bool(receipt.get("projection_events")),
             "sync_engine": False,
             "sync_queue": sync_queue_accesses > 0,
             "polling": any("/jobs/" in url for url in request_urls),
-            "ui_thread_io": any(
-                int(row.get("thread_id") or 0) == ui_thread_id for row in requests
-            ),
+            "ui_thread_io": any(int(row.get("thread_id") or 0) == ui_thread_id for row in requests),
             "atomic_snapshot": atomic_snapshot,
             "generation_id": str(
                 getattr(worker, "_generation", "")
@@ -3182,8 +3177,7 @@ class _TrackedCostFlowProbe:
                 or (local_authority and urlsplit(origin_url).scheme == "https"),
                 "business_api": any("/runtime/" in url for url in request_urls)
                 or (local_authority and runtime_available),
-                "postgres_or_job": (bool(requests) and bool(revision_after))
-                or local_authority,
+                "postgres_or_job": (bool(requests) and bool(revision_after)) or local_authority,
                 "sse": change_worker is not None and bool(change_worker.isRunning()),
                 "verified_cache": cache_path is not None and Path(cache_path).is_file(),
                 "atomic_repaint": atomic_snapshot,
@@ -3201,10 +3195,9 @@ class _TrackedCostFlowProbe:
             raise HarnessError(f"direct CRUD performance operation is unresolved: {operation_id}")
         target = binding.get("target")
         toolbar = getattr(self.window, "_v2_top_toolbar", None)
-        if (
-            target is not getattr(toolbar, "btn_master_add_row", None)
-            or binding.get("interaction") != {"kind": "performance_direct_crud"}
-        ):
+        if target is not getattr(toolbar, "btn_master_add_row", None) or binding.get(
+            "interaction"
+        ) != {"kind": "performance_direct_crud"}:
             raise HarnessError("contract create lacks its real master.add_row Qt entry")
         if self._desktop is None or self._runtime is None:
             raise HarnessError("contract create requires the real cloud desktop runtime")
@@ -3242,9 +3235,7 @@ class _TrackedCostFlowProbe:
 
         existing_ids = {
             str(row.get("entity_id") or "")
-            for row in (
-                getattr(self.window, "_v2_cloud_row_metadata", {}) or {}
-            ).values()
+            for row in (getattr(self.window, "_v2_cloud_row_metadata", {}) or {}).values()
             if isinstance(row, Mapping)
         }
         entity_id = derive_direct_crud_entity_id(
@@ -3271,9 +3262,7 @@ class _TrackedCostFlowProbe:
             if str(command["payload"].get("project_id") or "").strip()
         }
         if len(plan_project_ids) != 1:
-            raise HarnessError(
-                "direct CRUD authority plan must bind one unique project scope"
-            )
+            raise HarnessError("direct CRUD authority plan must bind one unique project scope")
         plan_project_id = next(iter(plan_project_ids))
         create_payload = plan["commands"]["upsert"]["payload"]
         contract_name = create_payload.get("contract_name")
@@ -3282,15 +3271,13 @@ class _TrackedCostFlowProbe:
         observer = Phase3ProjectionObserver(self._desktop)
         snapshot = getattr(self.window, "_v2_cloud_snapshot", None)
         revision_before = str(
-            getattr(snapshot, "projection_revision", None)
-            or getattr(snapshot, "revision", "")
+            getattr(snapshot, "projection_revision", None) or getattr(snapshot, "revision", "")
         )
         content_hash_before = str(getattr(snapshot, "content_hash", "") or "")
         database = getattr(self.window, "_costflow_db", None)
         counters_before = (
             database.cloud_authority_runtime_counters()
-            if database is not None
-            and hasattr(database, "cloud_authority_runtime_counters")
+            if database is not None and hasattr(database, "cloud_authority_runtime_counters")
             else {}
         )
         state: dict[str, Any] = {
@@ -3363,17 +3350,17 @@ class _TrackedCostFlowProbe:
                 event_entity_id = str(getattr(event, "entity_id", "") or "")
                 if event_entity_id != entity_id:
                     return
-                client_mutation_id = str(
-                    getattr(event, "client_mutation_id", "") or ""
-                )
+                client_mutation_id = str(getattr(event, "client_mutation_id", "") or "")
                 if not client_mutation_id:
                     return
-                state["second_client_sse_candidates"].append({
-                    "client_mutation_id": client_mutation_id,
-                    "event_sequence": int(getattr(event, "sequence", 0) or 0),
-                    "operation": str(getattr(event, "operation", "") or ""),
-                    "entity_id": event_entity_id,
-                })
+                state["second_client_sse_candidates"].append(
+                    {
+                        "client_mutation_id": client_mutation_id,
+                        "event_sequence": int(getattr(event, "sequence", 0) or 0),
+                        "operation": str(getattr(event, "operation", "") or ""),
+                        "entity_id": event_entity_id,
+                    }
+                )
 
             second_worker.changed.connect(capture_second_client_sse)
             state["second_client_sse_worker"] = second_worker
@@ -3431,9 +3418,7 @@ class _TrackedCostFlowProbe:
                 raise HarnessError("contract create authoritative submit was not called")
             if trace["submit_return"] is not True:
                 raise HarnessError("contract create authoritative submit returned false")
-            mutation_error = str(
-                getattr(self.window, "_v2_cloud_last_mutation_error", "") or ""
-            )
+            mutation_error = str(getattr(self.window, "_v2_cloud_last_mutation_error", "") or "")
             if mutation_error:
                 raise HarnessError(mutation_error)
             active = getattr(self.window, "_v2_cloud_active_mutation", None)
@@ -3442,9 +3427,7 @@ class _TrackedCostFlowProbe:
             if active is None and worker is None and not queue:
                 raise HarnessError("contract create authoritative mutation was not started")
             command = (active or {}).get("command")
-            client_mutation_id = str(
-                getattr(command, "client_mutation_id", "") or ""
-            )
+            client_mutation_id = str(getattr(command, "client_mutation_id", "") or "")
             if not client_mutation_id:
                 raise HarnessError("contract create pending mutation lacks client identity")
 
@@ -3510,16 +3493,12 @@ class _TrackedCostFlowProbe:
                     break
                 time.sleep(0.001)
             if len(matches) != 1:
-                raise HarnessError(
-                    "contract create is not readable through second-client SSE"
-                )
+                raise HarnessError("contract create is not readable through second-client SSE")
             receipt = state["mutation_receipt"]
             sse = state["second_client_sse"]
-            if (
-                sse.get("client_mutation_id") != receipt.get("client_mutation_id")
-                or int(sse.get("event_sequence") or 0)
-                != int(receipt.get("event_sequence") or 0)
-            ):
+            if sse.get("client_mutation_id") != receipt.get("client_mutation_id") or int(
+                sse.get("event_sequence") or 0
+            ) != int(receipt.get("event_sequence") or 0):
                 raise HarnessError(
                     "contract create second-client SSE is not linked to confirmation"
                 )
@@ -3574,9 +3553,7 @@ class _TrackedCostFlowProbe:
                             client_mutation_id=cleanup_id,
                         )
                     )
-                    cleanup_receipt["revision"] = str(
-                        getattr(result, "revision", "") or ""
-                    )
+                    cleanup_receipt["revision"] = str(getattr(result, "revision", "") or "")
                     self.window._v2_skip_cloud_change_listener_once = False
                     mode = getattr(self.window, "_v2_view_mode", None)
                     if self.window._v2_request_authoritative_view(mode) is not True:
@@ -3639,18 +3616,14 @@ class _TrackedCostFlowProbe:
 
         while True:
             QApplication.processEvents()
-            mutation_error = str(
-                getattr(self.window, "_v2_cloud_last_mutation_error", "") or ""
-            )
+            mutation_error = str(getattr(self.window, "_v2_cloud_last_mutation_error", "") or "")
             if mutation_error:
                 raise HarnessError(mutation_error)
             active = getattr(self.window, "_v2_cloud_active_mutation", None)
             worker = getattr(self.window, "_v2_cloud_mutation_worker", None)
             queue = getattr(self.window, "_v2_cloud_mutation_queue", None) or []
             worker_running = (
-                worker is not None
-                and hasattr(worker, "isRunning")
-                and bool(worker.isRunning())
+                worker is not None and hasattr(worker, "isRunning") and bool(worker.isRunning())
             )
             if active is None and not queue and not worker_running:
                 return
@@ -3679,10 +3652,9 @@ class _TrackedCostFlowProbe:
         view = parts[1]
         expected_binding = self._binding_for(operation_id)
         target = binding.get("target")
-        if (
-            target is not expected_binding.get("target")
-            or binding.get("interaction") != expected_binding.get("interaction")
-        ):
+        if target is not expected_binding.get("target") or binding.get(
+            "interaction"
+        ) != expected_binding.get("interaction"):
             raise HarnessError(
                 f"non-mutation view operation lacks its real Qt entry: {operation_id}"
             )
@@ -3816,9 +3788,7 @@ class _TrackedCostFlowProbe:
                     separators=(",", ":"),
                 )
                 exported_canonical = sorted(canonical(row) for row in exported_rows)
-                authoritative_canonical = sorted(
-                    canonical(row) for row in authoritative_rows
-                )
+                authoritative_canonical = sorted(canonical(row) for row in authoritative_rows)
                 if exported_canonical != authoritative_canonical:
                     raise HarnessError(
                         "real current-page CSV export content mismatched authoritative grid"
@@ -3838,9 +3808,7 @@ class _TrackedCostFlowProbe:
                 result = _perform(measured_binding, self.window)
                 if local_transform:
                     interaction = binding["interaction"]
-                    interaction_receipt = dict(
-                        result[1].get("interaction_receipt") or {}
-                    )
+                    interaction_receipt = dict(result[1].get("interaction_receipt") or {})
                     current_state = self._grid_state()
                     if operation_id == "view:flow:search":
                         if interaction_receipt.get("state_change_observed") is not True:
@@ -3858,11 +3826,9 @@ class _TrackedCostFlowProbe:
                             actual_spec = (
                                 getattr(self.window, "_v2_grid_header_filters", {}) or {}
                             ).get(interaction["column_key"])
-                            if (
-                                actual_spec is None
-                                or set(actual_spec.selected_values or ())
-                                != {interaction["selected_value"]}
-                            ):
+                            if actual_spec is None or set(actual_spec.selected_values or ()) != {
+                                interaction["selected_value"]
+                            }:
                                 raise HarnessError(
                                     "real flow filter produced no applied filter spec"
                                 )
@@ -3940,7 +3906,9 @@ class _TrackedCostFlowProbe:
             app=(
                 self._desktop.app
                 if self._desktop is not None
-                else __import__("PyQt6.QtWidgets", fromlist=["QApplication"]).QApplication.instance()
+                else __import__(
+                    "PyQt6.QtWidgets", fromlist=["QApplication"]
+                ).QApplication.instance()
             ),
             transport_observer=self.transport_observer,
             prepare=prepare,
@@ -4541,6 +4509,7 @@ class _TrackedCostFlowProbe:
         from PyQt6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMessageBox
 
         warnings: list[str] = []
+
         class TimedEvents(list[dict[str, Any]]):
             def append(self, event: dict[str, Any]) -> None:
                 if progress_event_times is not None:
@@ -5329,9 +5298,7 @@ def _build_current_probe(
     desktop = None
     second_desktop = None
     restore_business_transport = (
-        _install_business_api_transport_bridge()
-        if invocation is not None
-        else lambda: None
+        _install_business_api_transport_bridge() if invocation is not None else lambda: None
     )
     primary_http = (
         _performance_http_client(
@@ -5359,9 +5326,7 @@ def _build_current_probe(
             cache_path=context.profile_root / "verified-cloud-snapshot.json",
             http_client=primary_http,
             business_api_transport=(
-                _httpx_business_api_transport(primary_http)
-                if primary_http is not None
-                else None
+                _httpx_business_api_transport(primary_http) if primary_http is not None else None
             ),
         )
         desktop.window._v2_skip_cloud_change_listener_once = True
@@ -5375,9 +5340,7 @@ def _build_current_probe(
             cache_path=second_profile / "verified-cloud-snapshot.json",
             http_client=second_http,
             business_api_transport=(
-                _httpx_business_api_transport(second_http)
-                if second_http is not None
-                else None
+                _httpx_business_api_transport(second_http) if second_http is not None else None
             ),
         )
         second_desktop.window._v2_skip_cloud_change_listener_once = True
@@ -5604,7 +5567,7 @@ def run_harness(
                         context,
                         app,
                         invocation=execution_performance_run,
-                )
+                    )
             except HarnessError:
                 raise
             except Exception as exc:  # noqa: BLE001 - product startup is terminal RED
@@ -5665,9 +5628,7 @@ def run_harness(
                 if performance_run is not None and operation_id not in measurement_source_ids:
                     continue
                 try:
-                    if operation_id.startswith("view:"):
-                        probe.prepare_operation(dict(operation))
-                    probe.operation_binding(dict(operation))
+                    _operation_family_spec(dict(operation))
                 except (HarnessError, TypeError, ValueError):
                     unresolved.append(operation_id)
             executed_scenario_ids = (
@@ -5693,17 +5654,9 @@ def run_harness(
             )
             if {str(row.get("id") or "") for row in expanded_scenarios} != executed_scenario_ids:
                 raise HarnessError("runtime manifest references unknown scenario IDs")
-            for scenario in expanded_scenarios:
-                scenario_id = str(scenario.get("id") or "")
-                try:
-                    probe.scenario_binding(dict(scenario))
-                    if not probe.can_capture_scenario(dict(scenario)):
-                        raise HarnessError("scenario capture is not tracked")
-                except (HarnessError, TypeError, ValueError):
-                    unresolved.append(scenario_id)
             if unresolved:
                 unresolved_error = HarnessError(
-                    "tracked runtime-only UI bindings/captures unresolved: "
+                    "tracked static operation routes/schemas unresolved: "
                     + json.dumps(sorted(set(unresolved)), ensure_ascii=False)
                 )
                 try:
@@ -5719,7 +5672,13 @@ def run_harness(
                 if not operation_id or operation_id in operation_ids or not scenario_id:
                     raise HarnessError("entry inventory operation identity is invalid")
                 operation_ids.add(operation_id)
-                print(f"PRODUCT_TERMINAL operation {operation_id}", flush=True)
+                operation_started_at = time.perf_counter()
+                _emit_operation_progress(
+                    operation_id,
+                    stage="operation",
+                    event="start",
+                    started_at=operation_started_at,
+                )
                 mapping = performance_mappings.get(operation_id)
                 if mapping is not None and operation_id not in measurement_source_ids:
                     applicable = mapping["measurement_source_operation_id"] is not None
@@ -5738,25 +5697,64 @@ def run_harness(
                         {
                             "operation_id": operation_id,
                             "scenario_id": scenario_id,
-                            "status": (
-                                "MAPPED" if applicable else "NOT_PERFORMANCE_APPLICABLE"
-                            ),
+                            "status": ("MAPPED" if applicable else "NOT_PERFORMANCE_APPLICABLE"),
                             **mapping,
                             "executed": False,
                             "state": {"mapping_only": True},
                             "measurements": [reference] if reference is not None else [],
                         }
                     )
+                    _emit_operation_progress(
+                        operation_id,
+                        stage="operation",
+                        event="done",
+                        started_at=operation_started_at,
+                        status="MAPPED" if applicable else "NOT_PERFORMANCE_APPLICABLE",
+                    )
                     continue
+                current_stage = "prepare"
                 try:
+                    _emit_operation_progress(
+                        operation_id,
+                        stage=current_stage,
+                        event="start",
+                        started_at=operation_started_at,
+                    )
                     probe.prepare_operation(dict(operation))
+                    _emit_operation_progress(
+                        operation_id,
+                        stage=current_stage,
+                        event="done",
+                        started_at=operation_started_at,
+                        status="GREEN",
+                    )
+                    current_stage = "binding"
+                    _emit_operation_progress(
+                        operation_id,
+                        stage=current_stage,
+                        event="start",
+                        started_at=operation_started_at,
+                    )
                     control_binding = probe.operation_binding(dict(operation))
                     if not isinstance(control_binding, Mapping):
                         raise HarnessError(f"operation {operation_id} lacks a Qt binding")
+                    _emit_operation_progress(
+                        operation_id,
+                        stage=current_stage,
+                        event="done",
+                        started_at=operation_started_at,
+                        status="GREEN",
+                    )
                     measurement = None
+                    current_stage = "perform"
+                    _emit_operation_progress(
+                        operation_id,
+                        stage=current_stage,
+                        event="start",
+                        started_at=operation_started_at,
+                    )
                     if performance_run is None:
                         control_id, snapshot = _perform(control_binding, window)
-                        state = probe.capture_operation_state(dict(operation))
                     else:
                         executor = getattr(
                             probe,
@@ -5792,9 +5790,39 @@ def run_harness(
                             measurement,
                         )
                         measurement = {**measurement, **mapping, "executed": True}
+                    _emit_operation_progress(
+                        operation_id,
+                        stage=current_stage,
+                        event="done",
+                        started_at=operation_started_at,
+                        status="GREEN",
+                    )
+                    current_stage = "capture"
+                    _emit_operation_progress(
+                        operation_id,
+                        stage=current_stage,
+                        event="start",
+                        started_at=operation_started_at,
+                    )
+                    if performance_run is None:
+                        state = probe.capture_operation_state(dict(operation))
                     if not isinstance(state, Mapping):
                         raise HarnessError(f"operation {operation_id} lacks structured state")
+                    _emit_operation_progress(
+                        operation_id,
+                        stage=current_stage,
+                        event="done",
+                        started_at=operation_started_at,
+                        status="GREEN",
+                    )
                 except Exception as exc:  # noqa: BLE001 - collect the complete product batch
+                    _emit_operation_progress(
+                        operation_id,
+                        stage=current_stage,
+                        event="done",
+                        started_at=operation_started_at,
+                        status="RED",
+                    )
                     safe_error = _safe_runtime_error("operation", operation_id, exc)
                     runtime_errors.append(safe_error)
                     operations.append(
@@ -5808,6 +5836,13 @@ def run_harness(
                             **(mapping or {}),
                             **({"executed": False} if mapping is not None else {}),
                         }
+                    )
+                    _emit_operation_progress(
+                        operation_id,
+                        stage="operation",
+                        event="done",
+                        started_at=operation_started_at,
+                        status="RED",
                     )
                     continue
                 metadata_error = _metadata_only_runtime_error(operation, control_binding)
@@ -5825,22 +5860,36 @@ def run_harness(
                             "state": {**dict(state), "qt_observation": snapshot},
                         }
                     )
+                    _emit_operation_progress(
+                        operation_id,
+                        stage="operation",
+                        event="done",
+                        started_at=operation_started_at,
+                        status="RED",
+                    )
                     continue
                 operation_evidence = {
-                        "operation_id": operation_id,
-                        "scenario_id": scenario_id,
-                        "status": "GREEN",
-                        "ui_entrypoint": control_id,
-                        "semantic_control_id": str(
-                            control_binding.get("semantic_control_id") or operation_id
-                        ),
-                        "state": {**dict(state), "qt_observation": dict(snapshot)},
-                        **(mapping or {}),
-                        **({"executed": True} if mapping is not None else {}),
-                    }
+                    "operation_id": operation_id,
+                    "scenario_id": scenario_id,
+                    "status": "GREEN",
+                    "ui_entrypoint": control_id,
+                    "semantic_control_id": str(
+                        control_binding.get("semantic_control_id") or operation_id
+                    ),
+                    "state": {**dict(state), "qt_observation": dict(snapshot)},
+                    **(mapping or {}),
+                    **({"executed": True} if mapping is not None else {}),
+                }
                 if measurement is not None:
                     operation_evidence["measurements"] = [dict(measurement)]
                 operations.append(operation_evidence)
+                _emit_operation_progress(
+                    operation_id,
+                    stage="operation",
+                    event="done",
+                    started_at=operation_started_at,
+                    status="GREEN",
+                )
 
             scenarios: list[dict[str, Any]] = []
             driver_path = Path(__file__).resolve()
@@ -5922,9 +5971,7 @@ def run_harness(
             try:
                 probe.close()
             except Exception as exc:  # noqa: BLE001 - cleanup is diagnostic, not primary
-                runtime_errors.append(
-                    _safe_runtime_error("cleanup", "probe.close", exc)
-                )
+                runtime_errors.append(_safe_runtime_error("cleanup", "probe.close", exc))
             finally:
                 app.processEvents()
 

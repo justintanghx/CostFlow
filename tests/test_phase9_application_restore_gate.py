@@ -462,8 +462,21 @@ def test_formal_business_binding_mismatch_stops_before_database_runners(
     (tmp_path / "expected.json").write_text("{}", encoding="utf-8")
     called = False
 
+    current_payload = _business_binding_loader(Path("scenario.json"), Path("gate.json"))
+    current_payload["binding"]["canonical_snapshot_row_count"] = 30_685
+    current_binding, _business_evidence, _host_validation = mod._formal_business_binding(
+        current_payload,
+        expected_source={
+            "commit": COMMIT,
+            "tree": TREE,
+            "source_archive_sha256": ARCHIVE_SHA256,
+        },
+    )
+    assert current_binding == RELEASE_BINDING
+
     def mismatched_loader(scenario_path: Path, gate_path: Path) -> dict:
         payload = _business_binding_loader(scenario_path, gate_path)
+        payload["binding"]["canonical_snapshot_row_count"] = 30_685
         payload["binding"]["commit"] = "f" * 40
         return payload
 

@@ -164,21 +164,16 @@ def _normalize_business_table_manifest(raw: Any) -> dict[str, Any]:
     _exact_keys(raw, expected_keys)
     contract = {
         "migration_last": str(raw.get("migration_last") or ""),
-        "migration_catalog_sha256": _require_sha256(
-            raw.get("migration_catalog_sha256")
-        ),
-        "business_table_count": _require_nonnegative_int(
-            raw.get("business_table_count")
-        ),
+        "migration_catalog_sha256": _require_sha256(raw.get("migration_catalog_sha256")),
+        "business_table_count": _require_nonnegative_int(raw.get("business_table_count")),
         "table_names_sha256": _require_sha256(raw.get("table_names_sha256")),
     }
     normalized = {
         **contract,
         "sha256": _require_sha256(raw.get("sha256")),
     }
-    if (
-        normalized != EXPECTED_BUSINESS_TABLE_MANIFEST
-        or normalized["sha256"] != _contract_sha256(contract)
+    if normalized != EXPECTED_BUSINESS_TABLE_MANIFEST or normalized["sha256"] != _contract_sha256(
+        contract
     ):
         raise ExpectedManifestError("business_table_manifest_invalid")
     return normalized
@@ -189,10 +184,7 @@ def _normalize_business_tables(
     *,
     table_manifest: Mapping[str, Any],
 ) -> list[dict[str, Any]]:
-    if (
-        not isinstance(raw, list)
-        or len(raw) != table_manifest["business_table_count"]
-    ):
+    if not isinstance(raw, list) or len(raw) != table_manifest["business_table_count"]:
         raise ExpectedManifestError("business_tables_invalid")
     normalized = []
     names: set[str] = set()
@@ -333,7 +325,10 @@ def _normalize_permission_probes(raw: Any) -> list[dict[str, Any]]:
             raise ExpectedManifestError("permission_schema_invalid")
         object_name = str(item.get("object") or "")
         if object_type == "function":
-            if len(object_name) > 512 or re.fullmatch(r"[a-z_][a-z0-9_]*(\([^;]*\))?", object_name) is None:
+            if (
+                len(object_name) > 512
+                or re.fullmatch(r"[a-z_][a-z0-9_]*(\([^;]*\))?", object_name) is None
+            ):
                 raise ExpectedManifestError("permission_function_invalid")
         else:
             object_name = _require_identifier(object_name)
@@ -408,9 +403,7 @@ def _load_expected_manifest(path_text: str) -> tuple[dict[str, Any], str]:
     )
     if payload.get("schema_version") != 1 or payload.get("evidence_type") != EXPECTED_MANIFEST_TYPE:
         raise ExpectedManifestError("expected_manifest_invalid")
-    table_manifest = _normalize_business_table_manifest(
-        payload.get("business_table_manifest")
-    )
+    table_manifest = _normalize_business_table_manifest(payload.get("business_table_manifest"))
     normalized = {
         "business_table_manifest": table_manifest,
         "business_tables": _normalize_business_tables(
@@ -440,12 +433,18 @@ def _is_loopback_dsn(dsn: str) -> bool:
         return False
 
 
-def _query_rows(connection: Any, sql: str, params: Sequence[Any] | None = None) -> list[tuple[Any, ...]]:
-    result = connection.execute(sql, tuple(params)) if params is not None else connection.execute(sql)
+def _query_rows(
+    connection: Any, sql: str, params: Sequence[Any] | None = None
+) -> list[tuple[Any, ...]]:
+    result = (
+        connection.execute(sql, tuple(params)) if params is not None else connection.execute(sql)
+    )
     return list(result)
 
 
-def _table_facts(connection: Any, expected: list[dict[str, Any]]) -> tuple[dict[str, Any], list[str]]:
+def _table_facts(
+    connection: Any, expected: list[dict[str, Any]]
+) -> tuple[dict[str, Any], list[str]]:
     expected_names = [str(item["name"]) for item in expected]
     inventory_rows = _query_rows(
         connection,
@@ -463,9 +462,7 @@ def _table_facts(connection: Any, expected: list[dict[str, Any]]) -> tuple[dict[
     expected_set = set(expected_names)
     actual_names = [name for name in actual_public_names if name in expected_set]
     allowed_infrastructure = set(RESTORE_INFRASTRUCTURE_TABLE_ALLOWLIST)
-    unexpected_names = sorted(
-        set(actual_public_names) - expected_set - allowed_infrastructure
-    )
+    unexpected_names = sorted(set(actual_public_names) - expected_set - allowed_infrastructure)
     forbidden_present = sorted(
         set(actual_public_names).intersection(RESTORE_FORBIDDEN_PUBLIC_TABLES)
     )
@@ -495,13 +492,21 @@ def _table_facts(connection: Any, expected: list[dict[str, Any]]) -> tuple[dict[
         for item in expected
     ]
     identity_match = actual_names == expected_names
-    counts_match = identity_match and len(actual_facts) == len(expected_facts) and all(
-        actual["row_count"] == frozen["row_count"]
-        for actual, frozen in zip(actual_facts, expected_facts, strict=True)
+    counts_match = (
+        identity_match
+        and len(actual_facts) == len(expected_facts)
+        and all(
+            actual["row_count"] == frozen["row_count"]
+            for actual, frozen in zip(actual_facts, expected_facts, strict=True)
+        )
     )
-    content_match = identity_match and len(actual_facts) == len(expected_facts) and all(
-        actual["content_sha256"] == frozen["content_sha256"]
-        for actual, frozen in zip(actual_facts, expected_facts, strict=True)
+    content_match = (
+        identity_match
+        and len(actual_facts) == len(expected_facts)
+        and all(
+            actual["content_sha256"] == frozen["content_sha256"]
+            for actual, frozen in zip(actual_facts, expected_facts, strict=True)
+        )
     )
     failures = []
     expected_count = len(expected_names)
@@ -737,15 +742,95 @@ def _permission_facts(
         actual_probe = dict(probe)
         actual_probe["allowed"] = bool(row[0]) if row is not None else None
         actual.append(actual_probe)
-    verified = actual == expected
+    historical_verified = actual == expected
+    contract_row = connection.execute(
+        """
+        select
+          has_database_privilege('costflow_business', current_database(), 'CONNECT'),
+          not has_database_privilege('costflow_business', current_database(), 'CREATE'),
+          has_schema_privilege('costflow_business', 'public', 'USAGE'),
+          not has_schema_privilege('costflow_business', 'public', 'CREATE'),
+          has_table_privilege('costflow_business', 'public.source_transactions', 'SELECT'),
+          has_table_privilege('costflow_business', 'public.cloud_project_master', 'SELECT'),
+          has_table_privilege('costflow_business', 'public.cloud_project_master', 'INSERT'),
+          has_table_privilege('costflow_business', 'public.cloud_project_master', 'UPDATE'),
+          not has_table_privilege('costflow_business', 'public.cloud_project_master', 'DELETE'),
+          has_table_privilege('costflow_business', 'public.business_revisions', 'SELECT'),
+          has_table_privilege('costflow_business', 'public.business_revisions', 'INSERT'),
+          has_table_privilege('costflow_business', 'public.business_revisions', 'UPDATE'),
+          has_table_privilege('costflow_business', 'public.business_mutations', 'SELECT'),
+          has_table_privilege('costflow_business', 'public.business_mutations', 'INSERT'),
+          has_table_privilege('costflow_business', 'public.business_mutations', 'UPDATE'),
+          not has_table_privilege('costflow_business', 'public.business_mutations', 'DELETE'),
+          has_table_privilege('costflow_business', 'public.business_compute_jobs', 'SELECT'),
+          has_table_privilege('costflow_business', 'public.business_compute_jobs', 'INSERT'),
+          has_table_privilege('costflow_business', 'public.business_compute_jobs', 'UPDATE'),
+          has_column_privilege('costflow_business', 'public.cloud_sessions', 'session_id', 'SELECT'),
+          has_column_privilege('costflow_business', 'public.cloud_sessions', 'revoked_at', 'UPDATE'),
+          not has_table_privilege('costflow_business', 'public.cloud_sessions', 'DELETE')
+        /* costflow:runtime_permission_contract */
+        """
+    ).fetchone()
+    runtime_contract = [bool(value) for value in contract_row] if contract_row else []
+    runtime_contract_verified = len(runtime_contract) == 22 and all(runtime_contract)
+    business_api_paths = {
+        "query": False,
+        "mutation": False,
+        "import": False,
+        "session": False,
+    }
+    if runtime_contract_verified:
+        connection.execute("set local role costflow_business")
+        connection.execute(
+            "select project_id from cloud_project_master where false "
+            "/* costflow:business_api_role_probe:query */"
+        )
+        business_api_paths["query"] = True
+        connection.execute(
+            "update cloud_project_master set project_name=project_name where false "
+            "/* costflow:business_api_role_probe:mutation */"
+        )
+        business_api_paths["mutation"] = True
+        connection.execute(
+            "update business_revisions set revision=revision where false "
+            "/* costflow:business_api_role_probe:import */"
+        )
+        business_api_paths["import"] = True
+        connection.execute(
+            "update cloud_sessions set revoked_at=revoked_at where false "
+            "/* costflow:business_api_role_probe:session */"
+        )
+        business_api_paths["session"] = True
+        connection.execute("reset role")
+    verified = runtime_contract_verified and all(business_api_paths.values())
     return (
         {
-            "probe_count": len(expected),
-            "expected_contract_sha256": _contract_sha256(expected),
-            "actual_contract_sha256": _contract_sha256(actual),
+            "historical_capture": {
+                "classification": "INVALID_HISTORICAL_CAPTURE",
+                "probe_count": len(expected),
+                "expected_contract_sha256": _contract_sha256(expected),
+                "actual_contract_sha256": _contract_sha256(actual),
+                "matched": historical_verified,
+            },
+            "runtime_contract": {
+                "source_migrations": [
+                    "030_business_runtime_write_contract.sql",
+                    "032_runtime_role_acl_closure.sql",
+                ],
+                "check_count": len(runtime_contract),
+                "verified": runtime_contract_verified,
+                "business_api_paths": business_api_paths,
+                "ddl_create_denied": bool(runtime_contract[1]) if runtime_contract else False,
+                "schema_create_denied": bool(runtime_contract[3]) if runtime_contract else False,
+                "unauthorized_direct_delete_denied": (
+                    bool(runtime_contract[8] and runtime_contract[15] and runtime_contract[21])
+                    if runtime_contract
+                    else False
+                ),
+            },
             "verified": verified,
         },
-        [] if verified else ["permission_contract_mismatch"],
+        [] if verified else ["runtime_permission_contract_mismatch"],
     )
 
 
@@ -773,7 +858,9 @@ def _account_facts(
     mfa_values = [list(row) for row in mfa_rows]
     uuid_sha = _rows_sha256(uuid_values)
     mfa_sha = _rows_sha256(mfa_values)
-    uuid_verified = len(uuid_values) == expected["uuid_count"] and uuid_sha == expected["uuid_sha256"]
+    uuid_verified = (
+        len(uuid_values) == expected["uuid_count"] and uuid_sha == expected["uuid_sha256"]
+    )
     mfa_verified = len(mfa_values) == expected["mfa_count"] and mfa_sha == expected["mfa_sha256"]
     failures = []
     if not uuid_verified:
@@ -826,19 +913,13 @@ def _verify(connection: Any, expected: dict[str, Any], manifest_sha256: str) -> 
     )
     summary = {
         "business_table_count": tables["actual_count"],
-        "business_table_manifest_sha256": expected["business_table_manifest"][
-            "sha256"
-        ],
+        "business_table_manifest_sha256": expected["business_table_manifest"]["sha256"],
         "migration_last": expected["business_table_manifest"]["migration_last"],
         "all_table_data_match": (
-            tables["identity_match"]
-            and tables["counts_match"]
-            and tables["content_hashes_match"]
+            tables["identity_match"] and tables["counts_match"] and tables["content_hashes_match"]
         ),
         "costflow_roles_verified": roles["verified"],
-        "costflow_business_login_least_privilege": roles[
-            "costflow_business_login_least_privilege"
-        ],
+        "costflow_business_login_least_privilege": roles["costflow_business_login_least_privilege"],
         "row_security_contract_verified": rls["verified"],
         "account_uuid_mfa_verified": accounts["account_uuid_mfa_verified"],
         "permissions_verified": permissions["verified"],
@@ -852,15 +933,9 @@ def _verify(connection: Any, expected: dict[str, Any], manifest_sha256: str) -> 
         "expected_manifest": {
             "evidence_type": EXPECTED_MANIFEST_TYPE,
             "sha256": manifest_sha256,
-            "business_table_count": expected["business_table_manifest"][
-                "business_table_count"
-            ],
-            "business_table_manifest_sha256": expected[
-                "business_table_manifest"
-            ]["sha256"],
-            "migration_last": expected["business_table_manifest"][
-                "migration_last"
-            ],
+            "business_table_count": expected["business_table_manifest"]["business_table_count"],
+            "business_table_manifest_sha256": expected["business_table_manifest"]["sha256"],
+            "migration_last": expected["business_table_manifest"]["migration_last"],
         },
         "business_tables": tables,
         "roles": roles,
@@ -890,7 +965,9 @@ def main(
             str(environment.get("COSTFLOW_RESTORE_EXPECTED_MANIFEST") or "")
         )
     except ExpectedManifestError as exc:
-        error_code = str(exc) if str(exc) == "expected_manifest_missing" else "expected_manifest_invalid"
+        error_code = (
+            str(exc) if str(exc) == "expected_manifest_missing" else "expected_manifest_invalid"
+        )
         return _write_error(output, error_code)
     try:
         connection = (connector or _default_connector)(dsn)

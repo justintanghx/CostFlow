@@ -3235,17 +3235,19 @@ def test_unresolved_preflight_closes_real_probe_before_failing(
     ]
     _write_json(tmp_path / "inventory.json", inventory)
 
-    with pytest.raises(harness.HarnessError, match="view:flow:filter"):
-        harness.run_harness(
-            kind="current",
-            contract_path=_contract(tmp_path / "contract.json"),
-            fixture_path=_fixture(tmp_path / "fixture.json"),
-            entry_inventory_path=tmp_path / "inventory.json",
-            runtime_root=ROOT,
-            output_path=tmp_path / "observations.json",
-        )
+    payload = harness.run_harness(
+        kind="current",
+        contract_path=_contract(tmp_path / "contract.json"),
+        fixture_path=_fixture(tmp_path / "fixture.json"),
+        entry_inventory_path=tmp_path / "inventory.json",
+        runtime_root=ROOT,
+        output_path=tmp_path / "observations.json",
+    )
 
     assert closed is True
+    assert payload["ready"] is False
+    assert payload["entry_operations"][0]["operation_id"] == "view:flow:filter"
+    assert payload["entry_operations"][0]["status"] == "RED"
     assert preflight_calls == [
         ("prepare", "view:flow:filter"),
         ("binding", "view:flow:filter"),

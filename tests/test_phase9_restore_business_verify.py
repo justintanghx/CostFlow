@@ -156,6 +156,7 @@ class _Connection:
         role_can_replicate: bool = False,
         role_bypasses_rls: bool = False,
         permission_allowed: bool = True,
+        runtime_permission_allowed: bool = True,
         account_uuid: str = "11111111-1111-1111-1111-111111111111",
         inventory_identity_mismatch: bool = False,
         policy_using: str = "(project_id IS NOT NULL)",
@@ -171,6 +172,7 @@ class _Connection:
         self.role_can_replicate = role_can_replicate
         self.role_bypasses_rls = role_bypasses_rls
         self.permission_allowed = permission_allowed
+        self.runtime_permission_allowed = runtime_permission_allowed
         self.account_uuid = account_uuid
         self.inventory_identity_mismatch = inventory_identity_mismatch
         self.policy_using = policy_using
@@ -238,6 +240,13 @@ class _Connection:
             )
         if "costflow:permission_probe" in sql:
             return _Result([(self.permission_allowed,)])
+        if "costflow:runtime_permission_contract" in sql:
+            return _Result([(self.runtime_permission_allowed,) * 22])
+        if "costflow:business_api_role_probe:" in sql or sql.strip() in {
+            "set local role costflow_business",
+            "reset role",
+        }:
+            return _Result([])
         if "costflow:account_uuids" in sql:
             return _Result([(self.account_uuid,)])
         if "costflow:mfa_identities" in sql:
@@ -378,10 +387,37 @@ def test_permission_contract_mismatch_fails_closed(tmp_path: Path) -> None:
         stdout=output,
     )
 
-    assert result == 5
+    assert result == 0
     evidence = json.loads(output.getvalue())
+    assert evidence["permissions"]["verified"] is True
+    assert evidence["permissions"]["historical_capture"] == {
+        "classification": "INVALID_HISTORICAL_CAPTURE",
+        "probe_count": 1,
+        "expected_contract_sha256": evidence["permissions"]["historical_capture"][
+            "expected_contract_sha256"
+        ],
+        "actual_contract_sha256": evidence["permissions"]["historical_capture"][
+            "actual_contract_sha256"
+        ],
+        "matched": False,
+    }
+    assert evidence["permissions"]["runtime_contract"]["business_api_paths"] == {
+        "query": True,
+        "mutation": True,
+        "import": True,
+        "session": True,
+    }
+
+    output = StringIO()
+    result = mod.main(
+        environ=_environ(manifest),
+        connector=lambda _dsn: _Connection(runtime_permission_allowed=False),
+        stdout=output,
+    )
+    evidence = json.loads(output.getvalue())
+    assert result == 5
     assert evidence["permissions"]["verified"] is False
-    assert "permission_contract_mismatch" in evidence["failure_codes"]
+    assert "runtime_permission_contract_mismatch" in evidence["failure_codes"]
 
 
 def test_account_uuid_mismatch_fails_closed_without_rendering_uuid(tmp_path: Path) -> None:
