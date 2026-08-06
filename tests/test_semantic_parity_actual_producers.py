@@ -2013,7 +2013,9 @@ def test_view_paths_are_tracked_and_only_scope_value_is_supplied() -> None:
         resolve_runtime_snapshot_paths({"project_id": "p", "view_paths": {"flow": "/forged"}})
 
 
-def test_runtime_snapshot_pair_uses_shipping_manifest_and_builds_actual_view_receipt() -> None:
+def test_runtime_snapshot_pair_uses_shipping_manifest_and_builds_actual_view_receipt(
+    tmp_path: Path,
+) -> None:
     view_key = "cost_summary"
     scope_key = "project-1"
     values = {
@@ -2130,6 +2132,143 @@ def test_runtime_snapshot_pair_uses_shipping_manifest_and_builds_actual_view_rec
             view_key=view_key,
             scope_key=scope_key,
         )
+
+    flow_rows = [
+        {
+            "row_key": f"flow-row-{index}",
+            "entity_type": "split_row",
+            "entity_id": f"flow-row-{index}",
+            "row_revision": 7,
+            "values": {
+                "row_id": f"flow-row-{index}",
+                "flow_amount": str(index * 10),
+                "split_amount": str(index * 10),
+            },
+        }
+        for index in (1, 2)
+    ]
+    full_content_hash = cloud.canonical_flow_content_hash(flow_rows)
+    logical_hash = "1" * 64
+    cursor = "cursor-2"
+    flow_scope = cloud.CloudScope("account-a", "local", scope_key, "flow")
+    flow_preferences = {
+        "view_key": "flow",
+        "preferences": {},
+        "revision": 0,
+    }
+    flow_preferences["content_hash"] = cloud.canonical_preferences_hash(flow_preferences)
+    page_payloads = []
+    for page_cursor, next_cursor, row in (("", cursor, flow_rows[0]), (cursor, "", flow_rows[1])):
+        page_payloads.append(
+            {
+                "schema_version": cloud.CLOUD_UI_SNAPSHOT_SCHEMA,
+                "view_key": "flow",
+                "complete": True,
+                "projection_revision": "flow:7",
+                "generated_at": "2026-07-19T00:00:00Z",
+                "rows": [row],
+                "presentation": {
+                    "kind": "flow",
+                    "source_schema_version": "flow_projection.v1",
+                    "metadata": {"financial_contract": financial_contract},
+                },
+                "preferences": flow_preferences,
+                "paging": {
+                    "cursor": page_cursor,
+                    "next_cursor": next_cursor,
+                    "has_more": bool(next_cursor),
+                    "page_count": 1,
+                    "total_count": 2,
+                    "logical_hash": logical_hash,
+                    "full_content_hash": full_content_hash,
+                },
+            }
+        )
+    page_hashes = [cloud.canonical_snapshot_content_hash(payload) for payload in page_payloads]
+    store = cloud.VerifiedSnapshotStore(
+        tmp_path / "flow-pages.sqlite",
+        protector=types.SimpleNamespace(protect=lambda value: value, unprotect=lambda value: value),
+    )
+    for page_cursor, next_cursor, payload, page_hash in zip(
+        ("", cursor),
+        (cursor, ""),
+        page_payloads,
+        page_hashes,
+        strict=True,
+    ):
+        page_manifest = {
+            "scope_key": scope_key,
+            "revision": "flow:7",
+            "content_hash": page_hash,
+            "event_sequence": 9,
+            "total_count": 2,
+            "full_content_hash": full_content_hash,
+            "logical_hash": logical_hash,
+            "next_cursor": next_cursor,
+            "projections": [
+                {
+                    "view_key": "flow",
+                    "revision": "flow:7",
+                    "content_hash": page_hash,
+                    "event_sequence": 9,
+                }
+            ],
+        }
+        page_snapshot = {
+            "view_key": "flow",
+            "scope_key": scope_key,
+            "revision": "flow:7",
+            "content_hash": page_hash,
+            "event_sequence": 9,
+            "total_count": 2,
+            "full_content_hash": full_content_hash,
+            "logical_hash": logical_hash,
+            "next_cursor": next_cursor,
+            "payload": payload,
+        }
+        validated_page = cloud._validate_runtime_snapshot_pair(
+            page_manifest,
+            page_snapshot,
+            view_key="flow",
+            scope_key=scope_key,
+            cursor=page_cursor,
+        )
+        store.activate_page(
+            cloud.SnapshotEnvelope(
+                manifest=cloud.SnapshotManifest(
+                    scope=flow_scope,
+                    revision="flow:7",
+                    content_hash=page_hash,
+                    event_sequence=9,
+                    total_count=2,
+                    full_content_hash=full_content_hash,
+                    logical_hash=logical_hash,
+                    next_cursor=next_cursor,
+                ),
+                payload=validated_page["payload"],
+            )
+        )
+    complete = store.load_complete_flow(
+        cloud.SnapshotManifest(
+            scope=flow_scope,
+            revision="flow:7",
+            content_hash=page_hashes[0],
+            event_sequence=9,
+            total_count=2,
+            full_content_hash=full_content_hash,
+            logical_hash=logical_hash,
+        )
+    )
+
+    assert complete is not None
+    assert [row["row_key"] for row in complete.payload["rows"]] == [
+        "flow-row-1",
+        "flow-row-2",
+    ]
+    assert complete.payload["paging"]["next_cursor"] == ""
+    assert cloud.canonical_flow_content_hash(complete.payload["rows"]) == full_content_hash
+    assert complete.manifest.content_hash == cloud.canonical_snapshot_content_hash(complete.payload)
+    assert complete.manifest.full_content_hash == full_content_hash
 
 
 def test_cost_report_actual_surface_ignores_runtime_presentation_fields() -> None:
@@ -2862,6 +3001,104 @@ def test_cost_code_correctness_identity_uses_stable_runtime_row_key() -> None:
         )
         == "source-record-L1"
     )
+
+    structure = {
+        "row_kind": "detail",
+        "source_key": "source-a",
+        "record_key": "record-a",
+        "row_id": "42-L1",
+        "record_id": 42,
+        "level": 1,
+        "is_group": False,
+        "cost_code_level": 1,
+        "parent_row_key": "scope:01-00-0000",
+        "merge_group": "",
+        "shared_columns": [],
+        "span_overrides": {},
+        "default_collapsed": False,
+        "footer_own": {},
+    }
+    sparse_rows = [
+        {
+            "row_key": "scope:01-00-0000",
+            "entity_type": "cost_code_group",
+            "entity_id": "scope:01-00-0000",
+            "row_revision": 7,
+            **{
+                **structure,
+                "row_kind": "group",
+                "source_key": "",
+                "record_key": "",
+                "row_id": "cc-01-00-0000",
+                "record_id": -1,
+                "level": 0,
+                "is_group": True,
+                "parent_row_key": "",
+            },
+            "values": {"cc_code": "01-00-0000"},
+        },
+        {
+            "row_key": "display-parent",
+            "entity_type": "split_row",
+            "entity_id": "42-L1",
+            "row_revision": 7,
+            **structure,
+            "values": {"split_amount": "4020180.47"},
+        },
+        {
+            "row_key": "display-child",
+            "entity_type": "split_row",
+            "entity_id": "42-L2-1",
+            "row_revision": 7,
+            **{**structure, "row_id": "42-L2-1", "level": 2},
+            "values": {"split_amount": "4020180.47"},
+        },
+    ]
+    expanded = semantic_view_surface.expand_cost_code_sparse_rows(sparse_rows)
+
+    assert expanded[0]["values"]["scope_cost_code"] == "01-00-0000"
+    assert expanded[1]["values"]["scope_cost_code"] == "01-00-0000"
+    assert expanded[1]["values"]["bg_amount"] == ""
+    grid_rows = cloud._runtime_grid_rows(
+        {
+            "payload": {
+                "view_key": "cost_code",
+                "wire_shape": "cost_code_sparse_display.v1",
+                "rows": sparse_rows,
+            }
+        }
+    )
+    assert [row.source_row_id for row in grid_rows[1:]] == ["42-L1", "42-L2-1"]
+    financial_contract = build_financial_contract(
+        [
+            {
+                "project_id": "project-1",
+                "output_revision": 7,
+                "values": {
+                    "summary_project_id": "project-1",
+                    "summary_budget_amount": 0,
+                    "summary_incurred_cost": 0,
+                    "summary_paid_amount": 0,
+                    "summary_pending_cost": 0,
+                    "summary_dynamic_cost": 0,
+                    "summary_remaining_payment": 0,
+                    "summary_budget_overrun": 0,
+                    "summary_budget_surplus": 0,
+                },
+            }
+        ],
+        scope_key="project-1",
+    )
+    display = cloud.build_cloud_financial_display(
+        rows=grid_rows,
+        columns=cloud.visible_columns(cloud.ViewMode.COST_CODE, set()),
+        view_key="cost_code",
+        scope_key="project-1",
+        snapshot_revision="cost_code:7",
+        financial_contract=financial_contract,
+    )
+
+    assert display.footer_raw_cells["split_amount"] == 4020180.47
 
 
 def test_legacy_contract_ids_read_mapping_values_not_mapping_keys() -> None:

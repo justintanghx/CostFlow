@@ -15,6 +15,7 @@ from copy import deepcopy
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from costflow.services.cloud_runtime import canonical_snapshot_content_hash
 from costflow.services.runtime_presentation import PRESENTATION_STRUCTURE_FIELDS
 
 from .financial_consistency import METRIC_FIELDS, validate_financial_contract
@@ -361,6 +362,50 @@ def canonical_hash(value: Any) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+def expand_cost_code_sparse_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Restore the validated dense display meaning of sparse cost-code wire rows."""
+
+    expanded: list[dict[str, Any]] = []
+    for raw in rows:
+        row = dict(raw)
+        values = _mapping(row.get("values"), "actual_view_cost_code_sparse_values_invalid")
+        for field in PRESENTATION_STRUCTURE_FIELDS:
+            if field not in row:
+                _fail(
+                    "actual_view_cost_code_sparse_structure_missing",
+                    evidence={"row_key": row.get("row_key"), "field": field},
+                )
+            if field in values and _canonical(values[field]) != _canonical(row[field]):
+                _fail(
+                    "actual_view_cost_code_sparse_structure_conflict",
+                    evidence={"row_key": row.get("row_key"), "field": field},
+                )
+            values[field] = deepcopy(row[field])
+
+        identity_key = row.get("row_key") if bool(row.get("is_group")) else row.get(
+            "parent_row_key"
+        )
+        identity_text = str(identity_key or "").strip()
+        if not identity_text.startswith("scope:") or not identity_text[6:]:
+            _fail(
+                "actual_view_cost_code_sparse_scope_identity_invalid",
+                evidence={"row_key": row.get("row_key"), "scope_identity": identity_text},
+            )
+        scope_cost_code = identity_text[6:]
+        declared_scope = str(values.get("scope_cost_code") or "").strip()
+        if declared_scope and declared_scope != scope_cost_code:
+            _fail(
+                "actual_view_cost_code_sparse_scope_identity_conflict",
+                evidence={"row_key": row.get("row_key")},
+            )
+        values["scope_cost_code"] = scope_cost_code
+        for field in COST_CODE_DISPLAY_FIELDS:
+            values.setdefault(field, "")
+        row["values"] = values
+        expanded.append(row)
+    return expanded
+
+
 def build_actual_view_evidence(
     *,
     view_key: str,
@@ -475,6 +520,10 @@ def rebuild_actual_view_surface(
     _validate_summary_financial_binding(summary, financial)
     _validate_row_identities(rows)
     semantic_rows = rows
+    if view_key == "cost_code" and wire_shape:
+        if wire_shape != "cost_code_sparse_display.v1":
+            _fail(f"actual_view_wire_shape_unsupported:cost_code:{wire_shape}")
+        semantic_rows = expand_cost_code_sparse_rows(rows)
     if view_key == "payment" and wire_shape:
         if wire_shape != "payment_identity_widget.v1":
             _fail(f"actual_view_wire_shape_unsupported:payment:{wire_shape}")
@@ -1054,9 +1103,7 @@ def _validate_snapshot_manifest(
         or not isinstance(payload.get("rows"), list)
     ):
         _fail("actual_view_snapshot_payload_invalid")
-    business_payload = dict(payload)
-    business_payload.pop("preferences", None)
-    if canonical_hash(business_payload) != content_hash:
+    if canonical_snapshot_content_hash(payload) != content_hash:
         _fail("actual_view_snapshot_content_hash_mismatch")
     presentation = _mapping(payload.get("presentation"), "actual_view_presentation_invalid")
     if (

@@ -69,6 +69,7 @@ from business_api.semantic_parity_producers import (  # noqa: E402
 from business_api.semantic_view_surface import (  # noqa: E402
     SemanticViewSurfaceError,
     build_actual_view_evidence,
+    expand_cost_code_sparse_rows,
     normalize_display_decimal_text,
     rebuild_actual_view_surface,
 )
@@ -81,6 +82,11 @@ from costflow.services.cloud_financial_display import (  # noqa: E402
 from costflow.services.cloud_runtime import (  # noqa: E402
     CLOUD_UI_SNAPSHOT_SCHEMA,
     COMPOSITE_WIDGET_VIEW_KEYS,
+    CloudScope,
+    SnapshotEnvelope,
+    SnapshotManifest,
+    VerifiedSnapshotStore,
+    canonical_flow_content_hash,
     canonical_preferences_hash,
     canonical_snapshot_content_hash,
 )
@@ -706,6 +712,7 @@ def _validate_runtime_snapshot_pair(
     *,
     view_key: str,
     scope_key: str,
+    cursor: str = "",
 ) -> dict[str, Any]:
     """Mirror the shipping manifest/download verification before evidence use."""
     if str(manifest_response.get("scope_key") or "") != scope_key:
@@ -804,6 +811,35 @@ def _validate_runtime_snapshot_pair(
         raise ProducerInputError("cloud_runtime_snapshot_preferences_invalid")
     if canonical_snapshot_content_hash(payload) != expected["content_hash"]:
         raise ProducerInputError("cloud_runtime_snapshot_content_hash_mismatch")
+    if view_key == "flow":
+        paging = payload.get("paging")
+        if not isinstance(paging, Mapping):
+            raise ProducerInputError("cloud_runtime_flow_paging_missing")
+        total_count = int(manifest_response.get("total_count") or 0)
+        full_content_hash = str(manifest_response.get("full_content_hash") or "")
+        logical_hash = str(manifest_response.get("logical_hash") or "")
+        next_cursor = str(manifest_response.get("next_cursor") or "")
+        if (
+            total_count < 1
+            or len(full_content_hash) != 64
+            or len(logical_hash) != 64
+            or any(
+                character not in "0123456789abcdef"
+                for value in (full_content_hash, logical_hash)
+                for character in value.lower()
+            )
+        ):
+            raise ProducerInputError("cloud_runtime_flow_full_identity_invalid")
+        for source in (snapshot_response, paging):
+            if (
+                int(source.get("total_count") or 0) != total_count
+                or str(source.get("full_content_hash") or "") != full_content_hash
+                or str(source.get("logical_hash") or "") != logical_hash
+                or str(source.get("next_cursor") or "") != next_cursor
+            ):
+                raise ProducerInputError("cloud_runtime_flow_full_identity_mismatch")
+        if str(paging.get("cursor") or "") != str(cursor or ""):
+            raise ProducerInputError("cloud_runtime_flow_cursor_mismatch")
     return dict(snapshot_response)
 
 
@@ -821,6 +857,15 @@ def _runtime_grid_rows(response: Mapping[str, Any]) -> list[SimpleNamespace]:
     rows = payload.get("rows") if isinstance(payload, Mapping) else None
     if not isinstance(rows, list):
         raise ProducerInputError("cloud_runtime_view_rows_invalid")
+    wire_shape = str(payload.get("wire_shape") or "") if isinstance(payload, Mapping) else ""
+    if wire_shape:
+        if wire_shape != "cost_code_sparse_display.v1" or str(payload.get("view_key") or "") != (
+            "cost_code"
+        ):
+            raise ProducerInputError("cloud_runtime_view_wire_shape_unsupported")
+        if any(not isinstance(row, Mapping) for row in rows):
+            raise ProducerInputError("cloud_runtime_view_row_invalid")
+        rows = expand_cost_code_sparse_rows([dict(row) for row in rows])
     normalized: list[SimpleNamespace] = []
     for index, raw in enumerate(rows):
         if not isinstance(raw, Mapping):
@@ -832,6 +877,7 @@ def _runtime_grid_rows(response: Mapping[str, Any]) -> list[SimpleNamespace]:
         normalized.append(
             SimpleNamespace(
                 row_id=str(raw.get("row_key") or raw.get("entity_id") or f"row-{index}"),
+                source_row_id=str(values.get("row_id") or ""),
                 record_id=int(raw.get("record_id") or -1),
                 level=int(raw.get("level") or 0),
                 is_group=bool(raw.get("is_group")),
@@ -4035,38 +4081,165 @@ def main(argv: list[str] | None = None) -> int:
             raw_client_views[account] = raw_views
         runtime_client_views: dict[str, dict[str, Mapping[str, Any]]] = {}
         runtime_client_manifests: dict[str, dict[str, Mapping[str, Any]]] = {}
-        for account, token in tokens.items():
-            account_views: dict[str, Mapping[str, Any]] = {}
-            account_manifests: dict[str, Mapping[str, Any]] = {}
-            for view in runtime_view_paths:
-                _status, manifest_response, _headers = _http_json(
-                    api_url,
-                    method="GET",
-                    path=runtime_manifest_paths[view],
-                    token=token,
-                    actor_session_id=sessions[account],
-                    operation_id=f"{run_id}:runtime-manifest:{account}:{view}",
-                    timeout_seconds=_RUNTIME_VIEW_HTTP_TIMEOUT_SECONDS,
-                )
-                _status, snapshot_response, _headers = _http_json(
-                    api_url,
-                    method="GET",
-                    path=runtime_view_paths[view],
-                    token=token,
-                    actor_session_id=sessions[account],
-                    operation_id=f"{run_id}:runtime-snapshot:{account}:{view}",
-                    timeout_seconds=_RUNTIME_VIEW_HTTP_TIMEOUT_SECONDS,
-                )
-                scope_key = _runtime_snapshot_scope_key(view, runtime_scope)
-                account_views[view] = _validate_runtime_snapshot_pair(
-                    manifest_response,
-                    snapshot_response,
-                    view_key=view,
-                    scope_key=scope_key,
-                )
-                account_manifests[view] = dict(manifest_response)
-            runtime_client_views[account] = account_views
-            runtime_client_manifests[account] = account_manifests
+        with tempfile.TemporaryDirectory(prefix="costflow-runtime-flow-pages-") as cache_dir:
+            flow_store = VerifiedSnapshotStore(Path(cache_dir) / "verified-flow.sqlite")
+            for account, token in tokens.items():
+                account_views: dict[str, Mapping[str, Any]] = {}
+                account_manifests: dict[str, Mapping[str, Any]] = {}
+                for view in runtime_view_paths:
+                    scope_key = _runtime_snapshot_scope_key(view, runtime_scope)
+                    cursor = ""
+                    seen_cursors: set[str] = set()
+                    seen_row_keys: set[str] = set()
+                    first_manifest_response: dict[str, Any] | None = None
+                    first_page_hash = ""
+                    flow_identity: tuple[str, int, int, str, str] | None = None
+                    while True:
+                        manifest_path = (
+                            _path_with_cursor(runtime_manifest_paths[view], cursor)
+                            if cursor
+                            else runtime_manifest_paths[view]
+                        )
+                        snapshot_path = (
+                            _path_with_cursor(runtime_view_paths[view], cursor)
+                            if cursor
+                            else runtime_view_paths[view]
+                        )
+                        _status, manifest_response, _headers = _http_json(
+                            api_url,
+                            method="GET",
+                            path=manifest_path,
+                            token=token,
+                            actor_session_id=sessions[account],
+                            operation_id=(
+                                f"{run_id}:runtime-manifest:{account}:{view}:{len(seen_cursors)}"
+                            ),
+                            timeout_seconds=_RUNTIME_VIEW_HTTP_TIMEOUT_SECONDS,
+                        )
+                        _status, snapshot_response, _headers = _http_json(
+                            api_url,
+                            method="GET",
+                            path=snapshot_path,
+                            token=token,
+                            actor_session_id=sessions[account],
+                            operation_id=(
+                                f"{run_id}:runtime-snapshot:{account}:{view}:{len(seen_cursors)}"
+                            ),
+                            timeout_seconds=_RUNTIME_VIEW_HTTP_TIMEOUT_SECONDS,
+                        )
+                        validated = _validate_runtime_snapshot_pair(
+                            manifest_response,
+                            snapshot_response,
+                            view_key=view,
+                            scope_key=scope_key,
+                            cursor=cursor,
+                        )
+                        if view != "flow":
+                            account_views[view] = validated
+                            account_manifests[view] = dict(manifest_response)
+                            break
+
+                        payload = dict(validated["payload"])
+                        paging = dict(payload["paging"])
+                        page_rows = [dict(row) for row in payload["rows"]]
+                        page_row_keys = [str(row.get("row_key") or "") for row in page_rows]
+                        if (
+                            any(not row_key for row_key in page_row_keys)
+                            or len(set(page_row_keys)) != len(page_row_keys)
+                            or seen_row_keys.intersection(page_row_keys)
+                        ):
+                            raise ProducerInputError("cloud_runtime_flow_row_identity_duplicate")
+                        seen_row_keys.update(page_row_keys)
+                        identity = (
+                            str(validated.get("revision") or ""),
+                            int(validated.get("event_sequence") or 0),
+                            int(validated.get("total_count") or 0),
+                            str(validated.get("logical_hash") or ""),
+                            str(validated.get("full_content_hash") or ""),
+                        )
+                        if flow_identity is None:
+                            flow_identity = identity
+                            first_manifest_response = dict(manifest_response)
+                            first_page_hash = str(validated.get("content_hash") or "")
+                        elif identity != flow_identity:
+                            raise ProducerInputError("cloud_runtime_flow_identity_changed")
+                        next_cursor = str(paging.get("next_cursor") or "")
+                        flow_scope = CloudScope(account, "local", scope_key, "flow")
+                        flow_store.activate_page(
+                            SnapshotEnvelope(
+                                manifest=SnapshotManifest(
+                                    scope=flow_scope,
+                                    revision=identity[0],
+                                    content_hash=str(validated.get("content_hash") or ""),
+                                    event_sequence=identity[1],
+                                    total_count=identity[2],
+                                    full_content_hash=identity[4],
+                                    logical_hash=identity[3],
+                                    next_cursor=next_cursor,
+                                    authoritative_footer=dict(
+                                        manifest_response.get("authoritative_footer") or {}
+                                    ),
+                                ),
+                                payload=payload,
+                            )
+                        )
+                        if not next_cursor:
+                            break
+                        if next_cursor in seen_cursors or next_cursor == cursor:
+                            raise ProducerInputError("cloud_runtime_flow_cursor_repeated")
+                        seen_cursors.add(next_cursor)
+                        cursor = next_cursor
+
+                    if view != "flow":
+                        continue
+                    if flow_identity is None or first_manifest_response is None:
+                        raise ProducerInputError("cloud_runtime_flow_page_chain_missing")
+                    complete = flow_store.load_complete_flow(
+                        SnapshotManifest(
+                            scope=CloudScope(account, "local", scope_key, "flow"),
+                            revision=flow_identity[0],
+                            content_hash=first_page_hash,
+                            event_sequence=flow_identity[1],
+                            total_count=flow_identity[2],
+                            full_content_hash=flow_identity[4],
+                            logical_hash=flow_identity[3],
+                        )
+                    )
+                    if complete is None:
+                        raise ProducerInputError("cloud_runtime_flow_complete_cache_invalid")
+                    complete_rows = [dict(row) for row in complete.payload.get("rows") or ()]
+                    if (
+                        len(complete_rows) != 1745
+                        or len(seen_row_keys) != len(complete_rows)
+                        or str((complete.payload.get("paging") or {}).get("next_cursor") or "")
+                        or canonical_flow_content_hash(complete_rows) != flow_identity[4]
+                        or canonical_snapshot_content_hash(complete.payload)
+                        != complete.manifest.content_hash
+                    ):
+                        raise ProducerInputError("cloud_runtime_flow_complete_cache_mismatch")
+                    merged_response = {
+                        **dict(validated),
+                        "content_hash": complete.manifest.content_hash,
+                        "next_cursor": "",
+                        "payload": complete.payload,
+                    }
+                    merged_projection = dict(first_manifest_response["projections"][0])
+                    merged_projection["content_hash"] = complete.manifest.content_hash
+                    merged_manifest_response = {
+                        **first_manifest_response,
+                        "content_hash": complete.manifest.content_hash,
+                        "next_cursor": "",
+                        "projections": [merged_projection],
+                    }
+                    account_views[view] = _validate_runtime_snapshot_pair(
+                        merged_manifest_response,
+                        merged_response,
+                        view_key=view,
+                        scope_key=scope_key,
+                    )
+                    account_manifests[view] = merged_manifest_response
+                runtime_client_views[account] = account_views
+                runtime_client_manifests[account] = account_manifests
         for view in view_paths:
             account_hashes = {
                 canonical_hash(_cross_account_view_payload(raw_client_views[account][str(view)]))

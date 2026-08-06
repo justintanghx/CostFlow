@@ -54,15 +54,14 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from business_api.performance_evidence_binding import (  # noqa: E402
-    load_business_performance_binding,
-)
 from scripts.phase7s_event_loop_contract import (  # noqa: E402
     EVENT_LOOP_SAMPLE_CLASSES,
     build_event_loop_contract,
     validate_event_loop_contract,
 )
 from scripts.phase9_terminal_credentials import safe_exception_evidence  # noqa: E402
+
+load_business_performance_binding: Any = None
 
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _HEX40 = re.compile(r"^[0-9a-f]{40}$")
@@ -482,8 +481,13 @@ def _verify_qualification_admission(
 
 
 def _verify_binding(args: argparse.Namespace) -> dict[str, Any]:
+    loader = load_business_performance_binding
+    if loader is None:
+        from business_api.performance_evidence_binding import (
+            load_business_performance_binding as loader,
+        )
     try:
-        business = load_business_performance_binding(
+        business = loader(
             args.business_scenario,
             args.business_gate,
         )
