@@ -5665,6 +5665,8 @@ def run_harness(
                 if performance_run is not None and operation_id not in measurement_source_ids:
                     continue
                 try:
+                    if operation_id.startswith("view:"):
+                        probe.prepare_operation(dict(operation))
                     probe.operation_binding(dict(operation))
                 except (HarnessError, TypeError, ValueError):
                     unresolved.append(operation_id)

@@ -3181,6 +3181,7 @@ def test_unresolved_preflight_closes_real_probe_before_failing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     closed = False
+    preflight_calls: list[tuple[str, str]] = []
 
     class FakeProbe:
         window = real_main_window
@@ -3203,7 +3204,12 @@ def test_unresolved_preflight_closes_real_probe_before_failing(
             return []
 
         @staticmethod
-        def operation_binding(_operation):
+        def prepare_operation(operation):
+            preflight_calls.append(("prepare", str(operation.get("operation_id") or "")))
+
+        @staticmethod
+        def operation_binding(operation):
+            preflight_calls.append(("binding", str(operation.get("operation_id") or "")))
             raise harness.HarnessError("unresolved")
 
         @staticmethod
@@ -3222,14 +3228,14 @@ def test_unresolved_preflight_closes_real_probe_before_failing(
     inventory = json.loads(_inventory(tmp_path / "inventory.json").read_text())
     inventory["operations"] = [
         {
-            "operation_id": "view:flow:enter",
+            "operation_id": "view:flow:filter",
             "scenario_id": "view.flow.structure",
             "source": "contract_view_operation",
         }
     ]
     _write_json(tmp_path / "inventory.json", inventory)
 
-    with pytest.raises(harness.HarnessError, match="view:flow:enter"):
+    with pytest.raises(harness.HarnessError, match="view:flow:filter"):
         harness.run_harness(
             kind="current",
             contract_path=_contract(tmp_path / "contract.json"),
@@ -3240,6 +3246,10 @@ def test_unresolved_preflight_closes_real_probe_before_failing(
         )
 
     assert closed is True
+    assert preflight_calls == [
+        ("prepare", "view:flow:filter"),
+        ("binding", "view:flow:filter"),
+    ]
 
 
 def test_operation_primary_error_survives_probe_cleanup_timeout(
