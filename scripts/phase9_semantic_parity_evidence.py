@@ -1796,11 +1796,11 @@ def main(argv: list[str] | None = None) -> int:
         outputs = (args.scenario_out, args.legacy_out, args.cloud_out, args.gate_out)
         if len(set(path.resolve(strict=False) for path in outputs)) != len(outputs):
             raise EvidenceInputError("output_paths_not_distinct")
+        source_archive = _source_archive_binding(args.source_archive)
         canonical_raw = _input_file_binding(
             args.canonical_raw,
             error_code="canonical_raw",
         )
-        source_archive = _source_archive_binding(args.source_archive)
         canonical_snapshot = _input_file_binding(
             args.canonical_snapshot,
             error_code="canonical_snapshot",

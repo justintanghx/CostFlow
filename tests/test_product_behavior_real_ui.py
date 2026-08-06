@@ -3631,6 +3631,7 @@ def test_structured_scenario_readback_uses_executed_view_operation_states(
         cleanup_callback=lambda: None,
         backend="isolated_read_only_oracle",
     )
+    real_main_window._v2_on_view_mode_changed(ViewMode.FLOW)
     state = probe._grid_state()
     for operation in ("filter", "search", "sort", "expand", "column_display"):
         probe._operation_states[f"view:flow:{operation}"] = dict(state)

@@ -1289,6 +1289,9 @@ class HttpCloudRuntime:
             cached = cached or self._cache.load_flow_delta_page(manifest)
         if cached is not None:
             cached = _bind_authoritative_footer(cached, manifest)
+            if cached.payload.get("complete") is not True:
+                self._cache.clear_scope(scope)
+                raise SnapshotVerificationError("cloud UI snapshot is incomplete")
             if scope.view_key == "flow":
                 complete = self._cache.load_complete_flow_delta(
                     manifest

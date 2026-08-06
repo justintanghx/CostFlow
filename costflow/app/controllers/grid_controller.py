@@ -4149,6 +4149,11 @@ class GridMixin:
                     hasattr(self, "_v2_prepare_business_api_analysis_projection")
                     and self._v2_prepare_business_api_analysis_projection(mode)
                 ):
+                    self._v2_hidden_keys = self._v2_hidden_keys_for_mode(mode)
+                    self._v2_refresh_grid()
+                    return
+                if mode == ViewMode.COST_SUMMARY:
+                    self._v2_hidden_keys = self._v2_hidden_keys_for_mode(mode)
                     self._v2_refresh_grid()
                 return
             # 视角切换默认退出成本汇总钻取（_v2_open_cost_summary_project 流程会

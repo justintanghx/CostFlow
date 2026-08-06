@@ -49,6 +49,7 @@ class _Provider:
                     "project_id": "p1",
                     "project_name": "Alpha",
                     "revision": 7,
+                    "project_revision": 1,
                 }
             ],
             "project_ids": list(project_ids),
@@ -254,6 +255,7 @@ def test_runtime_manifest_and_snapshot_hash_exact_payload_json() -> None:
             "full_content_hash": "",
             "logical_hash": "",
             "next_cursor": "",
+            "authoritative_footer": {},
         }
     ]
 

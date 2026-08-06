@@ -430,6 +430,46 @@ def _editable_flow_envelope(scope: _Scope) -> _Envelope:
             )
         ],
     )
+    from costflow.services.cloud_runtime import (
+        canonical_content_hash,
+        canonical_flow_content_hash,
+    )
+
+    full_hash = canonical_flow_content_hash(payload["rows"])
+    logical_hash = canonical_content_hash(
+        {
+            "schema_version": "flow_projection.logical.v1",
+            "output_revision": "r1",
+            "scope_hash": "test-flow-scope",
+            "total_count": len(payload["rows"]),
+        }
+    )
+    footer_identity = {
+        "schema_version": "flow_footer.v1",
+        "projection_revision": "flow:r1",
+        "scope_hash": "test-flow-scope",
+        "query_hash": "",
+        "total_count": len(payload["rows"]),
+        "result_content_hash": full_hash,
+        "values": {"flow_amount": 0.0, "split_amount": 0.0},
+    }
+    payload["paging"] = {
+        "cursor": "",
+        "next_cursor": "",
+        "has_more": False,
+        "page_count": len(payload["rows"]),
+        "total_count": len(payload["rows"]),
+        "logical_hash": logical_hash,
+        "base_total_count": len(payload["rows"]),
+        "base_logical_hash": logical_hash,
+        "query_hash": "",
+        "full_content_hash": full_hash,
+        "result_content_hash": full_hash,
+    }
+    payload["presentation"]["metadata"]["authoritative_footer"] = {
+        **footer_identity,
+        "content_hash": canonical_content_hash(footer_identity),
+    }
     return _Envelope(_Manifest(scope, "flow:r1", _hash(payload), 7), payload)
 
 
@@ -1894,35 +1934,7 @@ def test_grid_cell_edit_entry_submits_cloud_mutation_and_never_writes_local_busi
 ) -> None:
     window = loaded_window
     scope = _Scope("acct", "org", "project", "flow")
-    payload = _payload(
-        scope,
-        rows=[
-            _row(
-                "flow-1",
-                entity_type="project_profile",
-                entity_id="entity-1",
-                values={"project_name": "Old"},
-                editable_fields=("project_name",),
-                field_mutations={
-                    "project_name": {
-                        "operation": "upsert",
-                        "entity_type": "project_profile",
-                        "entity_id": "entity-1",
-                        "field_key": "project_name",
-                        "payload": {"field_key": "project_name"},
-                    }
-                },
-            )
-        ],
-    )
-    runtime = _Runtime(
-        {
-            "flow": _Envelope(
-                _Manifest(scope, "projection-r1", _hash(payload), 7),
-                payload,
-            )
-        }
-    )
+    runtime = _Runtime({"flow": _editable_flow_envelope(scope)})
     window._v2_configure_cloud_runtime(
         runtime,
         account_id="acct",
@@ -2693,35 +2705,7 @@ def test_revision_conflict_override_resubmits_only_against_server_revision(
 ) -> None:
     window = loaded_window
     scope = _Scope("acct", "org", "project", "flow")
-    payload = _payload(
-        scope,
-        rows=[
-            _row(
-                "flow-1",
-                entity_type="project_profile",
-                entity_id="entity-1",
-                values={"project_name": "Old"},
-                editable_fields=("project_name",),
-                field_mutations={
-                    "project_name": {
-                        "operation": "upsert",
-                        "entity_type": "project_profile",
-                        "entity_id": "entity-1",
-                        "field_key": "project_name",
-                        "payload": {"field_key": "project_name"},
-                    }
-                },
-            )
-        ],
-    )
-    runtime = _ConflictRuntime(
-        {
-            "flow": _Envelope(
-                _Manifest(scope, "projection-r1", _hash(payload), 7),
-                payload,
-            )
-        }
-    )
+    runtime = _ConflictRuntime({"flow": _editable_flow_envelope(scope)})
     seen_conflicts = []
 
     def resolve(_parent, conflict, proposed_value):
@@ -2781,6 +2765,46 @@ def test_structural_split_and_ledger_entries_submit_typed_cloud_mutations_only(
             )
         ],
     )
+    from costflow.services.cloud_runtime import (
+        canonical_content_hash,
+        canonical_flow_content_hash,
+    )
+
+    split_full_hash = canonical_flow_content_hash(split_payload["rows"])
+    split_logical_hash = canonical_content_hash(
+        {
+            "schema_version": "flow_projection.logical.v1",
+            "output_revision": "r1",
+            "scope_hash": "test-flow-scope",
+            "total_count": len(split_payload["rows"]),
+        }
+    )
+    split_payload["paging"] = {
+        "cursor": "",
+        "next_cursor": "",
+        "has_more": False,
+        "page_count": len(split_payload["rows"]),
+        "total_count": len(split_payload["rows"]),
+        "logical_hash": split_logical_hash,
+        "base_total_count": len(split_payload["rows"]),
+        "base_logical_hash": split_logical_hash,
+        "query_hash": "",
+        "full_content_hash": split_full_hash,
+        "result_content_hash": split_full_hash,
+    }
+    split_footer_identity = {
+        "schema_version": "flow_footer.v1",
+        "projection_revision": "flow-r1",
+        "scope_hash": "test-flow-scope",
+        "query_hash": "",
+        "total_count": len(split_payload["rows"]),
+        "result_content_hash": split_full_hash,
+        "values": {"flow_amount": 0.0, "split_amount": 0.0},
+    }
+    split_payload["presentation"]["metadata"]["authoritative_footer"] = {
+        **split_footer_identity,
+        "content_hash": canonical_content_hash(split_footer_identity),
+    }
     ledger_payload = _payload(
         ledger_scope,
         rows=[
@@ -3389,6 +3413,13 @@ def test_scope_change_listener_reloads_verified_authority_and_ignores_event_payl
 
     monkeypatch.setattr(window._v2_dyn_grid, "apply_authoritative_rows", record_publish)
     fresh = _envelope(scope, marker="verified-refresh")
+    from costflow.services.cloud_runtime import canonical_content_hash
+
+    fresh_footer = fresh.payload["presentation"]["metadata"]["authoritative_footer"]
+    fresh_footer["projection_revision"] = "flow:r2"
+    fresh_footer["content_hash"] = canonical_content_hash(
+        {key: value for key, value in fresh_footer.items() if key != "content_hash"}
+    )
     runtime.envelopes["flow"] = _Envelope(
         _Manifest(scope, "flow:r2", _hash(fresh.payload), 8),
         fresh.payload,
@@ -3476,6 +3507,13 @@ def test_listener_disconnect_does_not_stale_current_mutation_refresh(
 
     monkeypatch.setattr(runtime, "load_authoritative_snapshot", block_mutation_refresh)
     fresh = _envelope(scope, marker="verified-S0014-mutation")
+    from costflow.services.cloud_runtime import canonical_content_hash
+
+    fresh_footer = fresh.payload["presentation"]["metadata"]["authoritative_footer"]
+    fresh_footer["projection_revision"] = "flow:r2"
+    fresh_footer["content_hash"] = canonical_content_hash(
+        {key: value for key, value in fresh_footer.items() if key != "content_hash"}
+    )
     runtime.envelopes["flow"] = _Envelope(
         _Manifest(scope, "flow:r2", _hash(fresh.payload), 8),
         fresh.payload,
