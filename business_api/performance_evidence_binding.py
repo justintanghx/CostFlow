@@ -497,11 +497,12 @@ def load_business_performance_binding(
 
     legacy = producer_inputs.get("legacy_oracle_db")
     components = legacy.get("components") if isinstance(legacy, Mapping) else None
+    component_names = set(components) if isinstance(components, Mapping) else set()
     if (
         not isinstance(legacy, Mapping)
         or legacy.get("schema_version") != "costflow.sqlite_wal_triplet.v1"
         or not isinstance(components, Mapping)
-        or set(components) != {"db", "wal", "shm"}
+        or component_names not in ({"db", "wal", "shm"}, {"database", "wal", "shm"})
     ):
         raise BusinessPerformanceBindingError("legacy_oracle_binding_invalid")
     validated_components = {
@@ -509,7 +510,7 @@ def load_business_performance_binding(
             f"legacy_oracle_db.{name}",
             components[name],
         )
-        for name in ("db", "wal", "shm")
+        for name in sorted(component_names)
     }
     if legacy.get("binding_sha256") != _canonical_hash(validated_components):
         raise BusinessPerformanceBindingError("legacy_oracle_binding_invalid")
