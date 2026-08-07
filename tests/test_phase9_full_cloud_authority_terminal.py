@@ -327,6 +327,17 @@ def test_prepare_mode_generates_exact_matrices_from_shipping_registries(
     authority.prepare_import_fixture_set(fixture_root)
     fixture_manifest_path = fixture_root / "fixture-manifest.json"
     raw["binding"]["fixture_manifest_sha256"] = _sha256(fixture_manifest_path)
+    seed_runtime_path = Path(raw["runtime"]["managed_runtime_contract"]["path"])
+    business_runtime = json.loads(seed_runtime_path.read_text(encoding="utf-8"))
+    business_runtime["release_identity"] = raw["binding"]
+    business_runtime["identities"]["account_a"]["session_id"] = (
+        "33333333-3333-4333-8333-333333333333"
+    )
+    business_runtime["identities"]["account_b"]["session_id"] = (
+        "44444444-4444-4444-8444-444444444444"
+    )
+    business_runtime_path = tmp_path / "business-runtime.json"
+    business_runtime_path.write_text(json.dumps(business_runtime), encoding="utf-8")
     monkeypatch.setattr(
         authority,
         "load_business_performance_binding",
@@ -338,7 +349,11 @@ def test_prepare_mode_generates_exact_matrices_from_shipping_registries(
                         "path": str(fixture_manifest_path),
                         "bytes": fixture_manifest_path.stat().st_size,
                         "sha256": _sha256(fixture_manifest_path),
-                    }
+                    },
+                    "cloud_runtime_contract": {
+                        "path": str(business_runtime_path),
+                        "sha256": _sha256(business_runtime_path),
+                    },
                 }
             },
         },
@@ -390,6 +405,11 @@ def test_prepare_mode_generates_exact_matrices_from_shipping_registries(
         Path(prepared["runtime"]["managed_runtime_contract"]["path"]).read_text(encoding="utf-8")
     )
     assert runtime_contract["release_identity"] == raw["binding"]
+    assert prepared["runtime"]["sessions"] == {
+        "a": "33333333-3333-4333-8333-333333333333",
+        "b": "44444444-4444-4444-8444-444444444444",
+        "denied": raw["runtime"]["sessions"]["denied"],
+    }
     assert set(load_scenario(output).ramp_receipts) == set(authority.RAMP_FORM_INPUTS)
 
 
@@ -414,7 +434,8 @@ def test_prepare_mode_accepts_only_bound_generated_fixture_manifest(
                         "path": str(fixture_manifest_path),
                         "bytes": fixture_manifest_path.stat().st_size,
                         "sha256": fixture_manifest_sha256,
-                    }
+                    },
+                    "cloud_runtime_contract": raw["runtime"]["managed_runtime_contract"],
                 }
             },
         },
@@ -832,6 +853,10 @@ def test_formal_cli_threads_explicit_job_timeout_through_complete_runner_path(
 
     class Ui:
         @staticmethod
+        def startup_canary():
+            return {"ready": True}
+
+        @staticmethod
         def import_file(row):
             return {
                 "import_type": row["import_type"],
@@ -1085,7 +1110,29 @@ def test_real_ui_driver_dispatches_exact_action_and_identity(
 
     def fake_run(command: list[str], **kwargs: object) -> SimpleNamespace:
         captured.append(command)
+        action = command[command.index("--action") + 1]
         output = Path(command[command.index("--output") + 1])
+        action_payload = (
+            {
+                "ready": True,
+                "action": "startup-canary",
+                "permission_snapshot_state": "ready",
+            }
+            if action == "startup-canary"
+            else {
+                "import_type": "source_ramp",
+                "events": [
+                    {"event": "preview_ready"},
+                    {"event": "confirm_submitted"},
+                    {"event": "confirmed"},
+                ],
+                "run_id": "run-1",
+                "source_batch_id": "batch-1",
+                "source_key": "ramp",
+                "operation_id": "operation-1",
+                "revision": 1,
+            }
+        )
         output.write_text(
             json.dumps(
                 {
@@ -1095,17 +1142,7 @@ def test_real_ui_driver_dispatches_exact_action_and_identity(
                         "commit": "a" * 40,
                         "tree": "b" * 40,
                     },
-                    "import_type": "source_ramp",
-                    "events": [
-                        {"event": "preview_ready"},
-                        {"event": "confirm_submitted"},
-                        {"event": "confirmed"},
-                    ],
-                    "run_id": "run-1",
-                    "source_batch_id": "batch-1",
-                    "source_key": "ramp",
-                    "operation_id": "operation-1",
-                    "revision": 1,
+                    **action_payload,
                 }
             ),
             encoding="utf-8",
@@ -1119,10 +1156,25 @@ def test_real_ui_driver_dispatches_exact_action_and_identity(
         binding={"commit": "a" * 40, "tree": "b" * 40},
     )
 
+    canary = driver.startup_canary()
     receipt = driver.import_file({"import_type": "source_ramp"})
 
+    assert canary["permission_snapshot_state"] == "ready"
     assert receipt["source_batch_id"] == "batch-1"
     assert captured == [
+        [
+            authority.sys.executable,
+            "-m",
+            authority.REAL_UI_DRIVER_MODULE,
+            "--action",
+            "startup-canary",
+            "--identity",
+            "",
+            "--scenario",
+            str(scenario),
+            "--output",
+            str(tmp_path / "ui-startup-canary-e3b0c44298fc1c14.json"),
+        ],
         [
             authority.sys.executable,
             "-m",
@@ -1135,7 +1187,7 @@ def test_real_ui_driver_dispatches_exact_action_and_identity(
             str(scenario),
             "--output",
             str(tmp_path / "ui-import-66558a59a09fa1d5.json"),
-        ]
+        ],
     ]
 
 
@@ -2101,6 +2153,9 @@ def test_full_terminal_uses_real_job_collector_without_changing_import_or_mutati
             raise AssertionError("success-only terminal job path must not run")
 
     class Ui:
+        def startup_canary(self):
+            return {"ready": True}
+
         def import_file(self, row):
             return {
                 "import_type": row["import_type"],
@@ -2162,6 +2217,7 @@ def test_import_loop_visits_all_eleven_and_collects_early_middle_late_failures(
         expected[-1]: "ValueError",
     }
     visited: list[str] = []
+    canary_calls = 0
     job_payload = _actual_job_payload(binding=scenario.binding)
 
     def mutations(actual_scenario, _http, *, authority_trace, run_id):
@@ -2194,6 +2250,12 @@ def test_import_loop_visits_all_eleven_and_collects_early_middle_late_failures(
             return {"passed": True}
 
     class Ui:
+        @staticmethod
+        def startup_canary():
+            nonlocal canary_calls
+            canary_calls += 1
+            return {"ready": True}
+
         @staticmethod
         def authority_trace():
             return _authority_trace()
@@ -2245,6 +2307,7 @@ def test_import_loop_visits_all_eleven_and_collects_early_middle_late_failures(
         row for row in result["failure_details"] if str(row.get("id") or "").startswith("import:")
     ]
     assert len(expected) == 11
+    assert canary_calls == 1
     assert visited == expected
     assert [row["import_type"] for row in matrix] == expected
     assert [row["import_type"] for row in failed] == list(failure_types)
@@ -2274,6 +2337,27 @@ def test_import_loop_visits_all_eleven_and_collects_early_middle_late_failures(
     )
     assert result["ready"] is False
 
+    class BlockedUi(Ui):
+        @staticmethod
+        def startup_canary():
+            raise TerminalExecutionError("shared_startup_sentinel")
+
+        @staticmethod
+        def import_file(_row):
+            raise AssertionError("blocked imports must not invoke the Qt driver")
+
+    blocked = run_terminal(
+        scenario,
+        output_dir=tmp_path / "terminal-startup-blocked",
+        http=object(),
+        postgres=Postgres(),
+        ui=BlockedUi(),
+    )
+    assert all(row["blocked"] is True for row in blocked["sections"]["imports"]["matrix"])
+    assert blocked["coverage"]["blocked_ids"][:11] == [
+        f"import:{identity}" for identity in expected
+    ]
+
 
 def test_full_terminal_preserves_complete_mutation_red_batch_and_runs_other_sections(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2300,6 +2384,9 @@ def test_full_terminal_preserves_complete_mutation_red_batch_and_runs_other_sect
             return {"passed": True}
 
     class Ui:
+        def startup_canary(self):
+            return {"ready": True}
+
         def import_file(self, row):
             return {
                 "import_type": row["import_type"],

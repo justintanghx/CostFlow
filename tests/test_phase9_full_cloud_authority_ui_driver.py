@@ -4858,6 +4858,7 @@ def test_import_readiness_waits_for_permission_and_refresh_before_quiescing(
     )
     current = {"state": "loading", "worker": True, "refresh": True}
     quiesced: list[str] = []
+    progress: list[dict[str, object]] = []
 
     class Worker:
         def isRunning(self) -> bool:
@@ -4879,6 +4880,8 @@ def test_import_readiness_waits_for_permission_and_refresh_before_quiescing(
             return bool(current["refresh"])
 
     window = Window()
+    window._v2_permission_snapshot_state = "loading"
+    window._v2_permission_snapshot_worker = Worker()
     desktop = SimpleNamespace(
         window=window,
         app=App(),
@@ -4890,9 +4893,11 @@ def test_import_readiness_waits_for_permission_and_refresh_before_quiescing(
         lambda _desktop, *, error_code: quiesced.append(error_code),
     )
 
-    mod._wait_live_desktop_import_ready(desktop)
+    mod._wait_live_desktop_import_ready(desktop, progress_callback=progress.append)
 
     assert quiesced == ["import_startup_worker_timeout"]
+    assert progress[0]["startup_step"] == "qt_event_dispatch_start"
+    assert progress[0]["permission_worker_running"] is True
 
 
 def test_import_progress_redacts_ui_messages_before_atomic_receipt(

@@ -439,7 +439,9 @@ def semantic_loopback_api_app_factory() -> Any:
             pairs = [(row["session_id"], row["user_id"]) for row in contract["identities"].values()]
             cur.execute(
                 """select session_id::text,user_id::text from cloud_sessions
-                where revoked_at is null and session_id=any(%s::uuid[])""",
+                where revoked_at is null
+                  and login_at >= now() - interval '7 days'
+                  and session_id=any(%s::uuid[])""",
                 ([session_id for session_id, _user_id in pairs],),
             )
             active_pairs = {(str(row[0]), str(row[1])) for row in cur.fetchall()}

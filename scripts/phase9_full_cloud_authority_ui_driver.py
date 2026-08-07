@@ -30,7 +30,7 @@ import time
 import urllib.parse
 import uuid
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from contextlib import (
@@ -3201,6 +3201,7 @@ def _quiesce_phase3_qt_worker(
     *,
     timeout_seconds: float,
     error_code: str,
+    app: Any | None = None,
 ) -> None:
     """Cancel and join one task-owned Qt worker before its successor starts."""
 
@@ -3211,9 +3212,16 @@ def _quiesce_phase3_qt_worker(
     if not callable(cancel) or not callable(wait):
         raise RuntimeEvidenceError(error_code)
     cancel()
-    timeout_ms = max(1, int(float(timeout_seconds) * 1000))
-    if not bool(wait(timeout_ms)):
-        raise RuntimeEvidenceError(error_code)
+    deadline = time.monotonic() + max(0.001, float(timeout_seconds))
+    while bool(worker.isRunning()):
+        if app is not None:
+            from PyQt6.QtCore import QEventLoop
+
+            app.processEvents(QEventLoop.ProcessEventsFlag.AllEvents, 100)
+        if bool(wait(10)):
+            break
+        if time.monotonic() >= deadline:
+            raise RuntimeEvidenceError(error_code)
 
 
 def _quiesce_live_desktop_for_phase3_action(
@@ -3236,43 +3244,92 @@ def _quiesce_live_desktop_for_phase3_action(
             getattr(window, field, None),
             timeout_seconds=desktop.contract.timeout_seconds,
             error_code=f"{error_code}:{suffix}",
+            app=desktop.app,
         )
     from PyQt6.QtCore import QEventLoop
 
     desktop.app.processEvents(QEventLoop.ProcessEventsFlag.AllEvents, 100)
 
 
-def _wait_live_desktop_import_ready(desktop: Any) -> None:
+def _wait_live_desktop_import_ready(
+    desktop: Any,
+    *,
+    progress_callback: Callable[[Mapping[str, Any]], None] | None = None,
+) -> None:
     """Wait for shipping permission/startup state before entering a modal import."""
 
     window = desktop.window
     permission_worker = window.__dict__.get("_v2_permission_snapshot_worker")
-    timeout_milliseconds = max(
-        1,
-        int(float(desktop.contract.timeout_seconds) * 1000),
-    )
-    if (
-        permission_worker is not None
-        and permission_worker.isRunning()
-        and not permission_worker.wait(timeout_milliseconds)
-    ):
-        raise RuntimeEvidenceError(
-            "import_startup_readiness_timeout",
-            diagnostic={
-                "item": "import:startup",
-                "field": "permission_snapshot_worker",
-                "expected": "finished",
-                "actual": "running",
-                "provenance": "_v2_permission_snapshot_worker.wait",
-                "blocked_by": [],
-            },
-            first_failure_code_location=(
-                "scripts/phase9_full_cloud_authority_ui_driver.py:"
-                "_wait_live_desktop_import_ready"
-            ),
-        )
     from PyQt6.QtCore import QEventLoop
 
+    deadline = time.monotonic() + max(0.001, float(desktop.contract.timeout_seconds))
+    last_progress_at = 0.0
+    while permission_worker is not None and permission_worker.isRunning():
+        now = time.monotonic()
+        if progress_callback is not None and (
+            last_progress_at == 0.0 or now - last_progress_at >= 1.0
+        ):
+            progress_callback(
+                {
+                    "startup_step": "qt_event_dispatch_start",
+                    "permission_snapshot_state": str(
+                        window.__dict__.get("_v2_permission_snapshot_state") or ""
+                    ),
+                    "permission_worker_running": True,
+                    "pending_session_loss": safe_evidence_value(
+                        window.__dict__.get("_v2_pending_session_loss")
+                    ),
+                }
+            )
+            last_progress_at = now
+        desktop.app.processEvents(QEventLoop.ProcessEventsFlag.AllEvents, 100)
+        permission_worker = window.__dict__.get("_v2_permission_snapshot_worker")
+        now = time.monotonic()
+        if progress_callback is not None and (
+            last_progress_at == 0.0 or now - last_progress_at >= 1.0
+        ):
+            snapshot = window.__dict__.get("_v2_cloud_snapshot")
+            scope = getattr(snapshot, "scope", None)
+            snapshot_worker = window.__dict__.get("_v2_cloud_snapshot_worker")
+            progress_callback(
+                {
+                    "permission_snapshot_state": str(
+                        window.__dict__.get("_v2_permission_snapshot_state") or ""
+                    ),
+                    "permission_worker_running": bool(
+                        permission_worker is not None and permission_worker.isRunning()
+                    ),
+                    "pending_session_loss": safe_evidence_value(
+                        window.__dict__.get("_v2_pending_session_loss")
+                    ),
+                    "snapshot_scope": str(getattr(scope, "view_key", "") or ""),
+                    "snapshot_worker_running": bool(
+                        snapshot_worker is not None and snapshot_worker.isRunning()
+                    ),
+                    "session_lost": bool(
+                        window.__dict__.get("_v2_cloud_session_loss_applied")
+                    ),
+                    "qt_published": snapshot is not None,
+                }
+            )
+            last_progress_at = now
+        if now >= deadline:
+            raise RuntimeEvidenceError(
+                "import_startup_readiness_timeout",
+                diagnostic={
+                    "item": "import:startup",
+                    "field": "permission_snapshot_worker",
+                    "expected": "finished",
+                    "actual": "running",
+                    "provenance": "QApplication.processEvents",
+                    "blocked_by": [],
+                },
+                first_failure_code_location=(
+                    "scripts/phase9_full_cloud_authority_ui_driver.py:"
+                    "_wait_live_desktop_import_ready"
+                ),
+            )
+        time.sleep(0.002)
     desktop.app.processEvents(QEventLoop.ProcessEventsFlag.AllEvents, 100)
     permission_state = str(
         window.__dict__.get("_v2_permission_snapshot_state") or ""
@@ -3339,6 +3396,7 @@ class LiveDesktop:
         initial_selected_project_ids: tuple[str, ...] = (),
         http_client: Any | None = None,
         business_api_transport: Any | None = None,
+        progress_callback: Callable[[Mapping[str, Any]], None] | None = None,
     ) -> None:
         import httpx
 
@@ -3374,14 +3432,22 @@ class LiveDesktop:
                 trust_env=False,
             )
         )
+        if progress_callback is not None:
+            progress_callback({"startup_step": "main_window_start"})
         self.window = MainWindow()
+        if progress_callback is not None:
+            progress_callback({"startup_step": "main_window_done"})
         _bind_live_desktop_session(self.window, account)
         self.facade = _CloudFacade(account)
         if business_api_transport is not None:
             self.facade._costflow_business_api_transport = business_api_transport
         self.window._costflow_cloud = self.facade
         self.window._authority_driver_profile_root = str(profile_root)
+        if progress_callback is not None:
+            progress_callback({"startup_step": "local_db_start"})
         self.window.ensure_db_only()
+        if progress_callback is not None:
+            progress_callback({"startup_step": "local_db_done"})
         self.db = self.window._costflow_db
         if self.db is None:
             raise RuntimeEvidenceError("desktop_sqlite_unavailable")
@@ -3410,6 +3476,60 @@ class LiveDesktop:
             ),
             max_reconnect_attempts=1,
         )
+        if progress_callback is not None:
+            permission_loaded = self.window._v2_on_permission_snapshot_loaded
+            snapshot_loaded = self.window._v2_on_authoritative_view_loaded
+            request_view = self.window._v2_request_authoritative_view
+
+            def tracked_permission_loaded(*args: Any, **kwargs: Any) -> Any:
+                progress_callback({"startup_step": "permission_publish_start"})
+                try:
+                    return permission_loaded(*args, **kwargs)
+                finally:
+                    progress_callback({"startup_step": "permission_publish_done"})
+
+            def tracked_request_view(*args: Any, **kwargs: Any) -> Any:
+                mode = args[0] if args else kwargs.get("mode")
+                progress_callback(
+                    {
+                        "startup_step": "authoritative_request_start",
+                        "snapshot_scope": str(getattr(mode, "value", mode) or ""),
+                    }
+                )
+                try:
+                    return request_view(*args, **kwargs)
+                finally:
+                    progress_callback(
+                        {
+                            "startup_step": "authoritative_request_done",
+                            "snapshot_scope": str(getattr(mode, "value", mode) or ""),
+                        }
+                    )
+
+            def tracked_snapshot_loaded(*args: Any, **kwargs: Any) -> Any:
+                scope = args[1] if len(args) > 1 else kwargs.get("scope")
+                progress_callback(
+                    {
+                        "startup_step": "snapshot_publish_start",
+                        "snapshot_scope": str(getattr(scope, "view_key", "") or ""),
+                    }
+                )
+                try:
+                    return snapshot_loaded(*args, **kwargs)
+                finally:
+                    progress_callback(
+                        {
+                            "startup_step": "snapshot_publish_done",
+                            "snapshot_scope": str(
+                                getattr(scope, "view_key", "") or ""
+                            ),
+                        }
+                    )
+
+            self.window._v2_on_permission_snapshot_loaded = tracked_permission_loaded
+            self.window._v2_on_authoritative_view_loaded = tracked_snapshot_loaded
+            self.window._v2_request_authoritative_view = tracked_request_view
+            progress_callback({"startup_step": "cloud_runtime_configure_start"})
         self.window._v2_configure_cloud_runtime(
             self.runtime,
             account_id=account.account_id,
@@ -3421,6 +3541,8 @@ class LiveDesktop:
                 else (self.authority_project_id,)
             ),
         )
+        if progress_callback is not None:
+            progress_callback({"startup_step": "cloud_runtime_configure_done"})
         self.window._v2_cloud_selected_project_ids = tuple(
             str(project_id or "").strip()
             for project_id in initial_selected_project_ids
@@ -3431,8 +3553,12 @@ class LiveDesktop:
         self.sqlite_write_guard = _require_sqlite_write_guard(self.db)
         self.sqlite_probe = SqliteAuthorityProbe(self.db)
         self.sqlite_probe.attach()
+        if progress_callback is not None:
+            progress_callback({"startup_step": "qt_publish_start"})
         self.window.show()
         self.app.processEvents()
+        if progress_callback is not None:
+            progress_callback({"startup_step": "qt_publish_done"})
         if not self.window.isVisible() or not self.window.isEnabled():
             raise RuntimeEvidenceError("real_mainwindow_not_interactive")
 
@@ -3458,11 +3584,19 @@ class LiveDesktop:
             change_worker,
             timeout_seconds=self.contract.timeout_seconds,
             error_code="phase3_change_worker_shutdown_timeout",
+            app=self.app,
         )
         _quiesce_phase3_qt_worker(
             snapshot_worker,
             timeout_seconds=self.contract.timeout_seconds,
             error_code="phase3_snapshot_worker_shutdown_timeout",
+            app=self.app,
+        )
+        _quiesce_phase3_qt_worker(
+            self.window.__dict__.get("_v2_permission_snapshot_worker"),
+            timeout_seconds=self.contract.timeout_seconds,
+            error_code="phase3_permission_worker_shutdown_timeout",
+            app=self.app,
         )
         with patch.object(
             QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes
@@ -3863,6 +3997,7 @@ class DesktopFactory:
         initial_selected_project_ids: tuple[str, ...] = (),
         http_client: Any | None = None,
         business_api_transport: Any | None = None,
+        progress_callback: Callable[[Mapping[str, Any]], None] | None = None,
     ) -> LiveDesktop:
         self.active_root = profile_root
         return LiveDesktop(
@@ -3875,6 +4010,7 @@ class DesktopFactory:
             initial_selected_project_ids=initial_selected_project_ids,
             http_client=http_client,
             business_api_transport=business_api_transport,
+            progress_callback=progress_callback,
         )
 
     def close(self) -> None:
@@ -7571,6 +7707,7 @@ def _parser() -> argparse.ArgumentParser:
         "--action",
         required=True,
         choices=(
+            "startup-canary",
             "import",
             "authority-trace",
             "ramp-focused-prepare",
@@ -7728,7 +7865,98 @@ def main(argv: Sequence[str] | None = None) -> int:
                 try:
                     try:
                         work_dir = Path(temporary)
-                        if args.action == "import":
+                        if args.action == "startup-canary":
+                            if str(args.identity or "").strip():
+                                raise DriverContractError("startup_canary_identity_invalid")
+                            app = _qt_app()
+                            from PyQt6.QtWidgets import QMessageBox
+
+                            factory = DesktopFactory(app)
+                            desktop = None
+                            critical_messages: list[str] = []
+
+                            def canary_progress(details: Mapping[str, Any]) -> None:
+                                _atomic_write(
+                                    args.output,
+                                    {
+                                        "schema": RECEIPT_SCHEMA,
+                                        "ready": False,
+                                        "classification": "EVIDENCE_METHOD_RUNNING",
+                                        "action": "startup-canary",
+                                        "identity": "",
+                                        "diagnostic": {
+                                            "item": "startup-canary:",
+                                            "field": "ui_driver_stage",
+                                            "expected": "permission_ready",
+                                            "actual": str(
+                                                details.get("startup_step")
+                                                or "permission_wait"
+                                            ),
+                                            "provenance": dict(details),
+                                            "blocked_by": [],
+                                        },
+                                        "first_failure_code_location": (
+                                            "scripts/phase9_full_cloud_authority_ui_driver.py:"
+                                            "LiveDesktop.__init__"
+                                        ),
+                                    },
+                                )
+                            try:
+                                profile = work_dir / "startup-canary-profile"
+                                profile.mkdir(parents=True, exist_ok=True)
+                                with patch.object(
+                                    QMessageBox,
+                                    "critical",
+                                    side_effect=lambda _parent, _title, text: (
+                                        critical_messages.append(str(text))
+                                    ),
+                                ):
+                                    desktop = factory.build(
+                                        account=contract.accounts[0],
+                                        contract=contract,
+                                        profile_root=profile,
+                                        cache_path=work_dir / "startup-canary-cache.sqlite",
+                                        progress_callback=canary_progress,
+                                    )
+                                    _wait_live_desktop_import_ready(
+                                        desktop,
+                                        progress_callback=canary_progress,
+                                    )
+                                if critical_messages:
+                                    raise RuntimeEvidenceError(
+                                        "startup_canary_session_loss",
+                                        diagnostic={
+                                            "item": "startup-canary:",
+                                            "field": "QMessageBox.critical",
+                                            "expected": [],
+                                            "actual": [
+                                                safe_evidence_value(message)
+                                                for message in critical_messages
+                                            ],
+                                            "provenance": "QMessageBox.critical",
+                                            "blocked_by": [],
+                                        },
+                                        first_failure_code_location=(
+                                            "costflow/app/controllers/cloud_authority.py:"
+                                            "_v2_flush_presence_warning"
+                                        ),
+                                    )
+                                payload = {
+                                    "schema": RECEIPT_SCHEMA,
+                                    "ready": True,
+                                    "action": "startup-canary",
+                                    "permission_snapshot_state": str(
+                                        desktop.window.__dict__.get(
+                                            "_v2_permission_snapshot_state"
+                                        )
+                                        or ""
+                                    ),
+                                }
+                            finally:
+                                if desktop is not None:
+                                    desktop.close()
+                                factory.close()
+                        elif args.action == "import":
                             if not str(args.identity or "").strip():
                                 raise DriverContractError(
                                     "import_identity_missing"

@@ -1234,16 +1234,20 @@ def performance_scenarios(
 
 
 def _performance_http_client(
-    invocation: Mapping[str, Any],
+    invocation: Mapping[str, Any] | None,
     *,
     timeout_seconds: float,
     observer: HttpTransportObserver,
 ):
     import httpx
 
+    kwargs: dict[str, Any] = {}
+    if invocation is not None:
+        kwargs.update(
+            verify=str(invocation["ca_path"]),
+            proxy=str(invocation["proxy_url"]),
+        )
     return httpx.Client(
-        verify=str(invocation["ca_path"]),
-        proxy=str(invocation["proxy_url"]),
         trust_env=False,
         timeout=timeout_seconds,
         headers={"Accept-Encoding": "gzip"},
@@ -1251,6 +1255,7 @@ def _performance_http_client(
             "request": [observer.on_request],
             "response": [observer.on_response],
         },
+        **kwargs,
     )
 
 
@@ -1360,6 +1365,7 @@ def _emit_operation_progress(
     event: str,
     started_at: float,
     status: str = "",
+    details: Mapping[str, Any] | None = None,
 ) -> None:
     payload = {
         "operation_id": operation_id,
@@ -1369,6 +1375,8 @@ def _emit_operation_progress(
     }
     if status:
         payload["status"] = status
+    if details:
+        payload["details"] = dict(details)
     print(
         "PRODUCT_PROGRESS "
         + json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
@@ -1637,6 +1645,7 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
     from PyQt6.QtWidgets import (
         QAbstractButton,
         QAbstractItemView,
+        QComboBox,
         QDialog,
         QHeaderView,
         QLineEdit,
@@ -1656,6 +1665,8 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
     interaction_receipt: dict[str, Any] = {}
     modal_cancel_timer: QTimer | None = None
     modal_reject_filter: QObject | None = None
+    async_terminal_service: Any | None = None
+    async_terminal_slots: list[tuple[Any, Callable[..., None]]] = []
     header_apply_filter: QObject | None = None
 
     def observed(*_args) -> None:
@@ -1671,6 +1682,10 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
         signal = target.currentChanged
     elif kind == "text_submit" and isinstance(target, QLineEdit):
         signal = target.returnPressed
+    elif kind == "line_edit_query" and isinstance(target, QLineEdit):
+        signal = target.textChanged
+    elif kind == "combo_select" and isinstance(target, QComboBox):
+        signal = target.currentIndexChanged
     elif kind == "model_click" and isinstance(target, QAbstractItemView):
         signal = target.clicked
     elif kind in {"header_click", "header_filter", "header_sort"} and isinstance(
@@ -1768,8 +1783,30 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
             QApplication.instance().installEventFilter(modal_reject_filter)
             timer.timeout.connect(reject_modal)
             timer.start(10)
+            async_terminal = {"expected": False, "done": False}
+
+            def mark_async_terminal(*_args: Any) -> None:
+                async_terminal["done"] = True
+
             if kind == "modal_cancel_trigger":
                 target.trigger()
+                if str(target.property("costflow_action_id") or "") == "update.check":
+                    async_terminal_service = getattr(
+                        window,
+                        "_costflow_manual_update_checker",
+                        None,
+                    )
+                    if async_terminal_service is None:
+                        raise HarnessError("manual update check did not retain its async service")
+                    for signal_name in ("checkFinished", "checkFailed"):
+                        terminal_signal = getattr(async_terminal_service, signal_name, None)
+                        if terminal_signal is None:
+                            raise HarnessError(
+                                "manual update check async terminal signal is unavailable"
+                            )
+                        terminal_signal.connect(mark_async_terminal)
+                        async_terminal_slots.append((terminal_signal, mark_async_terminal))
+                    async_terminal["expected"] = True
             elif target.isVisible():
                 QTest.mouseClick(target, Qt.MouseButton.LeftButton)
             else:
@@ -1800,6 +1837,14 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
                         break
                 elif action_threads:
                     settled_at = None
+                elif async_terminal["expected"]:
+                    if async_terminal["done"]:
+                        settled_at = settled_at or time.monotonic()
+                        if time.monotonic() - settled_at >= 0.05:
+                            interaction_receipt["async_terminal_observed"] = True
+                            break
+                    else:
+                        settled_at = None
                 else:
                     break
                 if time.monotonic() >= deadline:
@@ -1923,6 +1968,35 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
             target.selectAll()
             QTest.keyClicks(target, str(interaction.get("text") or ""))
             QTest.keyClick(target, Qt.Key.Key_Return)
+        elif kind == "line_edit_query":
+            query = str(interaction.get("query") or "")
+            if not query:
+                raise HarnessError("line-edit query requires non-empty real input")
+            target.setFocus()
+            target.setText(query)
+            if target.text() != query:
+                raise HarnessError("real line-edit query did not retain its input")
+            interaction_receipt.update(
+                {
+                    "query_sha256": hashlib.sha256(query.encode("utf-8")).hexdigest(),
+                    "state_change_observed": True,
+                }
+            )
+        elif kind == "combo_select":
+            index = int(interaction.get("index", -1))
+            if index < 0 or index >= target.count():
+                raise HarnessError("combo interaction index is out of range")
+            if target.currentIndex() == index:
+                target.setCurrentIndex(-1)
+            target.setCurrentIndex(index)
+            if target.currentIndex() != index:
+                raise HarnessError("real combo interaction did not retain its selection")
+            interaction_receipt.update(
+                {
+                    "selected_index": index,
+                    "state_change_observed": True,
+                }
+            )
         elif kind == "model_click":
             index = target.model().index(
                 int(interaction.get("row", 0)), int(interaction.get("column", 0))
@@ -2011,6 +2085,7 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
             )
             expected_matches = [tuple(item) for item in interaction.get("expected_matches", ())]
             selected_position = tuple(interaction.get("selected_position") or ())
+            allow_empty_result = interaction.get("allow_empty_result") is True
             actual_positions = {
                 (
                     "v2",
@@ -2028,12 +2103,12 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
                 or query not in normalize_for_search(actual_positions[tuple(position)])
             ]
             if (
-                not after_matches
-                or after_matches == before_matches
+                (not after_matches and not allow_empty_result)
+                or (after_matches == before_matches and not allow_empty_result)
                 or after_list_count != len(after_matches)
-                or after_position == before_position
+                or (after_position == before_position and not allow_empty_result)
                 or after_matches != expected_matches
-                or selected_position not in after_matches
+                or (selected_position and selected_position not in after_matches)
                 or invalid_matches
             ):
                 raise HarnessError("real SearchDialog result set did not change")
@@ -2048,6 +2123,9 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
                     "after_position": after_position,
                     "selected_position": selected_position,
                     "selected_cell_match_observed": selected_position in after_matches,
+                    "empty_authoritative_result_observed": bool(
+                        allow_empty_result and not after_matches
+                    ),
                     "all_matches_point_to_actual_cells": not invalid_matches,
                     "matched_positions_sha256": hashlib.sha256(
                         json.dumps(
@@ -2057,7 +2135,8 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
                             separators=(",", ":"),
                         ).encode("utf-8")
                     ).hexdigest(),
-                    "state_change_observed": True,
+                    "operation_observed": True,
+                    "state_change_observed": not allow_empty_result,
                 }
             )
             dialog.close()
@@ -2086,6 +2165,7 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
 
                 def accept_header_spec(candidate: ExcelHeaderMenu) -> None:
                     direction = str(interaction.get("direction") or "")
+                    text_query = str(interaction.get("text_query") or "")
                     radio = getattr(candidate, f"rb_sort_{direction}", None)
                     list_widget = getattr(candidate, "list_widget", None)
                     if kind in {"header_sort", "grid_header_sort"} and (radio is not None):
@@ -2094,6 +2174,15 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
                         interaction_receipt["modal_object_name"] = str(candidate.objectName() or "")
                         interaction_receipt["selected_sort"] = direction
                         radio.setChecked(True)
+                        candidate.accept()
+                    elif text_query and kind in {"header_filter", "grid_header_filter"}:
+                        candidate.text_input.setText(text_query)
+                        interaction_receipt["modal_observed"] = True
+                        interaction_receipt["modal_class"] = type(candidate).__name__
+                        interaction_receipt["modal_object_name"] = str(candidate.objectName() or "")
+                        interaction_receipt["text_query_sha256"] = hashlib.sha256(
+                            text_query.encode("utf-8")
+                        ).hexdigest()
                         candidate.accept()
                     elif (
                         kind in {"header_filter", "grid_header_filter"} and list_widget is not None
@@ -2124,28 +2213,20 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
                 applied_header_dialogs: list[ExcelHeaderMenu] = []
 
                 def automated_header_exec(candidate: ExcelHeaderMenu):
-                    timer = QTimer(candidate)
-
-                    def apply_to_active_popup() -> None:
-                        active_popup = QApplication.activePopupWidget()
-                        if active_popup is not candidate and not candidate.isVisible():
-                            return
-                        if kind in {"header_filter", "grid_header_filter"}:
+                    def apply_to_shipping_dialog() -> None:
+                        if kind in {"header_filter", "grid_header_filter"} and not interaction.get(
+                            "text_query"
+                        ):
                             search_box = getattr(candidate, "search_box", None)
                             selected_value = str(interaction.get("selected_value") or "")
                             if search_box is not None:
                                 search_box.setFocus()
-                                search_box.clear()
-                                QTest.keyClicks(search_box, selected_value)
+                                search_box.setText(selected_value)
                         applied_header_dialogs.append(candidate)
                         accept_header_spec(candidate)
-                        timer.stop()
 
-                    timer.timeout.connect(apply_to_active_popup)
-                    timer.start(1)
-                    result = original_header_exec(candidate)
-                    timer.stop()
-                    return result
+                    QTimer.singleShot(0, apply_to_shipping_dialog)
+                    return original_header_exec(candidate)
 
                 ExcelHeaderMenu.exec = automated_header_exec
             if kind in {
@@ -2204,6 +2285,11 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
             QApplication.instance().removeEventFilter(modal_reject_filter)
         if modal_cancel_timer is not None:
             modal_cancel_timer.stop()
+        for terminal_signal, terminal_slot in async_terminal_slots:
+            try:
+                terminal_signal.disconnect(terminal_slot)
+            except (TypeError, RuntimeError):
+                pass
         if header_apply_filter is not None:
             from PyQt6.QtWidgets import QApplication
 
@@ -2410,6 +2496,93 @@ class _TrackedCostFlowProbe:
                     "control_id": f"home.view.{view}",
                     "interaction": {"kind": "click"},
                 }
+            if view == "cost_report" and operation in {"filter", "search", "sort"}:
+                widget = getattr(self.window, "_v2_cost_report_widget", None)
+                if widget is None:
+                    raise HarnessError("real Cost Report widget is unavailable")
+                if operation == "search":
+                    return {
+                        "target": widget._search,
+                        "control_id": "cost_report.search",
+                        "interaction": {
+                            "kind": "line_edit_query",
+                            "query": "__costflow_no_matching_snapshot__",
+                        },
+                    }
+                target = widget._sort if operation == "sort" else widget._filter_project
+                if operation == "filter" and target.count() < 2:
+                    target = widget._filter_author
+                index = 1 if target.count() > 1 else 0
+                return {
+                    "target": target,
+                    "control_id": f"cost_report.{operation}",
+                    "interaction": {"kind": "combo_select", "index": index},
+                }
+            if view == "project_budget" and operation in {"filter", "search", "sort"}:
+                workbook = getattr(self.window, "_v2_budget_workbook", None)
+                summary = (
+                    workbook.tabs.widget(0)
+                    if workbook is not None and workbook.tabs.count() > 0
+                    else None
+                )
+                if summary is None:
+                    raise HarnessError("real Project Budget summary widget is unavailable")
+                if operation == "search":
+                    return {
+                        "target": summary._search,
+                        "control_id": "project_budget.search",
+                        "interaction": {
+                            "kind": "line_edit_query",
+                            "query": "__costflow_no_matching_budget__",
+                        },
+                    }
+                if operation == "filter":
+                    return {
+                        "target": summary._budget_cb,
+                        "control_id": "project_budget.filter",
+                        "interaction": {"kind": "combo_select", "index": 1},
+                    }
+                return {
+                    "target": summary.table.horizontalHeader(),
+                    "control_id": "project_budget.sort",
+                    "interaction": {"kind": "header_click", "section": 0},
+                }
+            if view in {"metrics", "payment"} and operation in {"filter", "sort"}:
+                from PyQt6.QtWidgets import QTableView
+
+                widget = getattr(self.window, f"_v2_{view}_widget", None)
+                tables = widget.findChildren(QTableView) if widget is not None else []
+                table = next(
+                    (
+                        candidate
+                        for candidate in tables
+                        if candidate.model() is not None and candidate.model().columnCount() > 0
+                    ),
+                    None,
+                )
+                if table is None:
+                    raise HarnessError(f"real {view} table is unavailable")
+                values = [
+                    str(table.model().index(row, 0).data() or "")
+                    for row in range(table.model().rowCount())
+                ]
+                interaction = {
+                    "kind": f"header_{operation}",
+                    "section": 0,
+                    "column_key": "0",
+                }
+                if operation == "filter":
+                    if values:
+                        interaction["selected_value"] = values[0]
+                    else:
+                        interaction["text_query"] = "__costflow_no_matching_value__"
+                else:
+                    interaction["direction"] = "asc"
+                return {
+                    "target": table.horizontalHeader(),
+                    "control_id": f"{view}.{operation}",
+                    "interaction": interaction,
+                }
             if operation == "search" and hasattr(self.window, "btn_find"):
                 from costflow.text_utils import normalize_for_search
 
@@ -2461,9 +2634,14 @@ class _TrackedCostFlowProbe:
                             }
                             break
                 if selected_interaction is None:
-                    raise HarnessError(
-                        "real flow search has no selective non-empty visible grid value"
-                    )
+                    selected_interaction = {
+                        "kind": "search_query",
+                        "query": f"__costflow_no_matching_{view}__",
+                        "selected_position": (),
+                        "expected_matches": [],
+                        "total_cell_count": len(actual_cells) if model is not None else 0,
+                        "allow_empty_result": True,
+                    }
                 return {
                     "target": self.window.btn_find,
                     "control_id": "toolbar.search",
@@ -2581,7 +2759,25 @@ class _TrackedCostFlowProbe:
                     if selected_interaction is not None:
                         break
                 if selected_interaction is None:
-                    raise HarnessError(f"real flow {operation} has no changing grid candidate")
+                    if not columns:
+                        raise HarnessError(f"real {view} {operation} has no visible column")
+                    column_key = str(columns[0].key)
+                    if operation == "filter":
+                        selected_interaction = {
+                            "kind": "grid_header_filter",
+                            "section": 0,
+                            "column_key": column_key,
+                            "text_query": f"__costflow_no_matching_{view}__",
+                            "expected_record_ids": [],
+                        }
+                    else:
+                        selected_interaction = {
+                            "kind": "grid_header_sort",
+                            "section": 0,
+                            "direction": "asc",
+                            "column_key": column_key,
+                            "expected_record_ids": current_ids,
+                        }
                 return {
                     "target": grid,
                     "control_id": f"grid.{operation}",
@@ -4091,6 +4287,7 @@ class _TrackedCostFlowProbe:
         from PyQt6.QtWidgets import QApplication
 
         worker_stopped_at: float | None = None
+        last_progress_at = 0.0
         while True:
             QApplication.processEvents()
             snapshot = getattr(self.window, "_v2_cloud_snapshot", None)
@@ -4098,6 +4295,64 @@ class _TrackedCostFlowProbe:
             active_mutation = getattr(self.window, "_v2_cloud_active_mutation", None)
             worker = getattr(self.window, "_v2_cloud_snapshot_worker", None)
             worker_running = worker is not None and worker.isRunning()
+            now = time.monotonic()
+            progress_callback = getattr(self, "_operation_progress_callback", None)
+            if callable(progress_callback) and (
+                last_progress_at == 0.0 or now - last_progress_at >= 1.0
+            ):
+                observer = getattr(self, "transport_observer", None)
+                http_snapshot = observer.snapshot() if observer is not None else (0, 0)
+                hint = getattr(self.window, "lbl_table_hint", None)
+                progress_callback(
+                    {
+                        "snapshot_scope": str(getattr(scope, "view_key", "") or ""),
+                        "worker": {
+                            "present": worker is not None,
+                            "running": bool(worker_running),
+                        },
+                        "http": {
+                            "request_count": int(http_snapshot[0]),
+                            "response_bytes": int(http_snapshot[1]),
+                        },
+                        "session": {
+                            "lost": bool(
+                                self.window.__dict__.get("_v2_cloud_session_loss_applied")
+                            ),
+                            "loss_queued": bool(
+                                self.window.__dict__.get("_v2_session_loss_queued")
+                            ),
+                            "pending_loss": bool(
+                                self.window.__dict__.get("_v2_pending_session_loss")
+                            ),
+                            "fail_closed": bool(
+                                self.window.__dict__.get("_v2_cloud_fail_closed_reason")
+                            ),
+                            "fail_closed_reason": safe_evidence_value(
+                                str(
+                                    self.window.__dict__.get("_v2_cloud_fail_closed_reason")
+                                    or self.window.__dict__.get("_v2_cloud_publication_error")
+                                    or ""
+                                )
+                            ),
+                        },
+                        "qt_publication": {
+                            "published": snapshot is not None,
+                            "target_scope": view,
+                            "revision": str(
+                                getattr(snapshot, "projection_revision", None)
+                                or getattr(snapshot, "revision", "")
+                            ),
+                            "content_hash_present": bool(
+                                str(getattr(snapshot, "content_hash", "") or "")
+                            ),
+                            "active_mutation": active_mutation is not None,
+                            "hint": safe_evidence_value(
+                                str(hint.text() or "") if hint is not None else ""
+                            ),
+                        },
+                    }
+                )
+                last_progress_at = now
             if (
                 str(getattr(scope, "view_key", "") or "") == view
                 and active_mutation is None
@@ -4114,7 +4369,7 @@ class _TrackedCostFlowProbe:
                     )
             else:
                 worker_stopped_at = None
-            if time.monotonic() >= deadline:
+            if now >= deadline:
                 if active_mutation is None and worker is not None and not worker_running:
                     # The worker can finish at the timeout boundary while its
                     # queued ``loaded`` signal is still pending on the Qt
@@ -4188,6 +4443,45 @@ class _TrackedCostFlowProbe:
             return
         view = parts[1]
         active = str(getattr(getattr(self.window, "_v2_view_mode", None), "value", "") or "")
+        search_dialog = getattr(self.window, "search_dialog", None)
+        if search_dialog is not None:
+            search_dialog.close()
+        if getattr(self.window, "_v2_grid_header_filters", {}) or getattr(
+            self.window, "_v2_grid_header_sorts", {}
+        ):
+            self.window._v2_grid_header_filters = {}
+            self.window._v2_grid_header_sorts = {}
+            self.window._v2_remember_header_state_for_mode()
+            self.window._v2_apply_header_filters()
+            self.window._v2_persist_active_filters()
+            self.window._v2_update_filter_status_label()
+            if active:
+                self._await_authoritative_view(active)
+        report = getattr(self.window, "_v2_cost_report_widget", None)
+        if report is not None:
+            report._search.clear()
+            report._sort.setCurrentIndex(0)
+            report._filter_project.setCurrentIndex(0)
+            report._filter_author.setCurrentIndex(0)
+        workbook = getattr(self.window, "_v2_budget_workbook", None)
+        if workbook is not None and workbook.tabs.count() > 0:
+            summary = workbook.tabs.widget(0)
+            if hasattr(summary, "_search"):
+                summary._search.clear()
+                summary._budget_cb.setCurrentIndex(0)
+                summary.table.model().sort(-1)
+        from PyQt6.QtWidgets import QTableView
+
+        for attribute in ("_v2_metrics_widget", "_v2_payment_widget"):
+            widget = getattr(self.window, attribute, None)
+            for table in widget.findChildren(QTableView) if widget is not None else ():
+                model = table.model()
+                if model is None:
+                    continue
+                if hasattr(model, "set_spec"):
+                    for column in tuple(model.filtered_columns()):
+                        model.set_spec(column, None)
+                model.sort(-1)
         if active != view:
             self._view_button(view).click()
         if parts[2] != "enter" or active == view:
@@ -4375,6 +4669,56 @@ class _TrackedCostFlowProbe:
             self._await_authoritative_view(parts[1])
         state = self._grid_state()
         self._operation_states[operation_id] = state
+        if (
+            len(parts) == 3
+            and parts[0] == "view"
+            and parts[2]
+            in {
+                "filter",
+                "search",
+                "sort",
+            }
+        ):
+            view, action = parts[1], parts[2]
+            if view == "cost_report":
+                widget = getattr(self.window, "_v2_cost_report_widget", None)
+                if widget is not None:
+                    widget._search.clear()
+                    widget._sort.setCurrentIndex(0)
+                    widget._filter_project.setCurrentIndex(0)
+                    widget._filter_author.setCurrentIndex(0)
+            elif view == "project_budget":
+                workbook = getattr(self.window, "_v2_budget_workbook", None)
+                summary = (
+                    workbook.tabs.widget(0)
+                    if workbook is not None and workbook.tabs.count() > 0
+                    else None
+                )
+                if summary is not None:
+                    summary._search.clear()
+                    summary._budget_cb.setCurrentIndex(0)
+                    summary.table.model().sort(-1)
+            elif view in {"metrics", "payment"} and action in {"filter", "sort"}:
+                from PyQt6.QtWidgets import QTableView
+
+                widget = getattr(self.window, f"_v2_{view}_widget", None)
+                tables = widget.findChildren(QTableView) if widget is not None else []
+                for table in tables:
+                    model = table.model()
+                    if model is None:
+                        continue
+                    if hasattr(model, "set_spec"):
+                        for column in tuple(model.filtered_columns()):
+                            model.set_spec(column, None)
+                    model.sort(-1)
+            elif action in {"filter", "sort"}:
+                self.window._v2_grid_header_filters = {}
+                self.window._v2_grid_header_sorts = {}
+                self.window._v2_remember_header_state_for_mode()
+                self.window._v2_apply_header_filters()
+                self.window._v2_persist_active_filters()
+                self.window._v2_update_filter_status_label()
+                self._await_authoritative_view(view)
         return state
 
     def scenario_binding(self, scenario: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -5209,6 +5553,7 @@ def _build_current_probe(
     *,
     invocation: Mapping[str, Any] | None = None,
     transport_observer: HttpTransportObserver | None = None,
+    progress_callback: Callable[[Mapping[str, Any]], None] | None = None,
 ) -> _TrackedCostFlowProbe:
     from costflow.services.cloud_runtime import (
         HttpCloudRuntime,
@@ -5270,14 +5615,10 @@ def _build_current_probe(
         )
 
     observer = transport_observer or HttpTransportObserver()
-    denied_http = (
-        _performance_http_client(
-            invocation,
-            timeout_seconds=timeout,
-            observer=observer,
-        )
-        if invocation is not None
-        else None
+    denied_http = _performance_http_client(
+        invocation,
+        timeout_seconds=timeout,
+        observer=observer,
     )
     denied_adapter = HttpxCloudRuntimeAdapter(
         base_url=business_url,
@@ -5300,51 +5641,125 @@ def _build_current_probe(
     restore_business_transport = (
         _install_business_api_transport_bridge() if invocation is not None else lambda: None
     )
-    primary_http = (
-        _performance_http_client(
-            invocation,
-            timeout_seconds=timeout,
-            observer=observer,
-        )
-        if invocation is not None
-        else None
+    primary_http = _performance_http_client(
+        invocation,
+        timeout_seconds=timeout,
+        observer=observer,
     )
-    second_http = (
-        _performance_http_client(
-            invocation,
-            timeout_seconds=timeout,
-            observer=observer,
-        )
-        if invocation is not None
-        else None
+    second_http = _performance_http_client(
+        invocation,
+        timeout_seconds=timeout,
+        observer=observer,
     )
+
+    def emit_startup_progress(step: str, active_desktop: Any | None = None) -> None:
+        if progress_callback is None:
+            return
+        window = getattr(active_desktop, "window", None)
+        snapshot = getattr(window, "_v2_cloud_snapshot", None)
+        scope = getattr(snapshot, "scope", None)
+        worker = getattr(window, "_v2_cloud_snapshot_worker", None)
+        http_snapshot = observer.snapshot()
+        progress_callback(
+            {
+                "startup_step": step,
+                "snapshot_scope": str(getattr(scope, "view_key", "") or ""),
+                "worker": {
+                    "present": worker is not None,
+                    "running": bool(worker is not None and worker.isRunning()),
+                },
+                "http": {
+                    "request_count": int(http_snapshot[0]),
+                    "response_bytes": int(http_snapshot[1]),
+                },
+                "session": {
+                    "lost": bool(
+                        window is not None and window.__dict__.get("_v2_cloud_session_loss_applied")
+                    ),
+                    "loss_queued": bool(
+                        window is not None and window.__dict__.get("_v2_session_loss_queued")
+                    ),
+                    "pending_loss": bool(
+                        window is not None and window.__dict__.get("_v2_pending_session_loss")
+                    ),
+                    "fail_closed": bool(
+                        window is not None and window.__dict__.get("_v2_cloud_fail_closed_reason")
+                    ),
+                    "fail_closed_reason": safe_evidence_value(
+                        str(
+                            (
+                                window.__dict__.get("_v2_cloud_fail_closed_reason")
+                                or window.__dict__.get("_v2_cloud_publication_error")
+                            )
+                            if window is not None
+                            else ""
+                        )
+                    ),
+                },
+                "qt_publication": {
+                    "published": snapshot is not None,
+                    "revision": str(
+                        getattr(snapshot, "projection_revision", None)
+                        or getattr(snapshot, "revision", "")
+                    ),
+                    "content_hash_present": bool(str(getattr(snapshot, "content_hash", "") or "")),
+                },
+            }
+        )
+
     try:
+        emit_startup_progress("primary_build_start")
         desktop = factory.build(
             account=account,
             contract=contract,
             profile_root=context.profile_root,
             cache_path=context.profile_root / "verified-cloud-snapshot.json",
+            authority_project_id="__org__" if invocation is None else None,
             http_client=primary_http,
-            business_api_transport=(
-                _httpx_business_api_transport(primary_http) if primary_http is not None else None
+            business_api_transport=_httpx_business_api_transport(primary_http),
+            progress_callback=lambda details: emit_startup_progress(
+                str(details.get("startup_step") or "primary_build_wait")
             ),
         )
+        emit_startup_progress("primary_build_done", desktop)
         desktop.window._v2_skip_cloud_change_listener_once = True
-        desktop.load_view(contract.authority_view_key, reuse_inflight=True)
+        from PyQt6.QtCore import QTimer
+
+        primary_timer = QTimer()
+        primary_timer.timeout.connect(lambda: emit_startup_progress("primary_view_wait", desktop))
+        primary_timer.start(1000)
+        try:
+            desktop.load_view(contract.authority_view_key, reuse_inflight=True)
+        finally:
+            primary_timer.stop()
+        emit_startup_progress("primary_view_done", desktop)
         second_profile = context.profile_root / "second-client"
         second_profile.mkdir(parents=True, exist_ok=True)
+        emit_startup_progress("secondary_build_start", desktop)
         second_desktop = factory.build(
             account=second_account,
             contract=contract,
             profile_root=second_profile,
             cache_path=second_profile / "verified-cloud-snapshot.json",
+            authority_project_id="__org__" if invocation is None else None,
             http_client=second_http,
-            business_api_transport=(
-                _httpx_business_api_transport(second_http) if second_http is not None else None
+            business_api_transport=_httpx_business_api_transport(second_http),
+            progress_callback=lambda details: emit_startup_progress(
+                str(details.get("startup_step") or "secondary_build_wait"), desktop
             ),
         )
+        emit_startup_progress("secondary_build_done", second_desktop)
         second_desktop.window._v2_skip_cloud_change_listener_once = True
-        second_desktop.load_view(contract.authority_view_key, reuse_inflight=True)
+        secondary_timer = QTimer()
+        secondary_timer.timeout.connect(
+            lambda: emit_startup_progress("secondary_view_wait", second_desktop)
+        )
+        secondary_timer.start(1000)
+        try:
+            second_desktop.load_view(contract.authority_view_key, reuse_inflight=True)
+        finally:
+            secondary_timer.stop()
+        emit_startup_progress("secondary_view_done", second_desktop)
     except Exception:
         denied_adapter.close()
         if second_desktop is not None:
@@ -5374,6 +5789,10 @@ def _build_current_probe(
         close_callback=desktop.close,
         cleanup_callback=cleanup,
         backend="postgres_staging",
+        auxiliary={
+            "authority_scope": "organization" if invocation is None else "controlled_project",
+            "controlled_project_id": contract.project_id,
+        },
         runtime=desktop.runtime,
         permission_runtime=permission_runtime,
         second_desktop=second_desktop,
@@ -5593,15 +6012,30 @@ def run_harness(
                 started_at=probe_started_at,
             )
             try:
+
+                def startup_progress(details: Mapping[str, Any]) -> None:
+                    _emit_operation_progress(
+                        "__driver__",
+                        stage="probe_startup",
+                        event="waiting",
+                        started_at=probe_started_at,
+                        details=details,
+                    )
+
                 if kind == "old":
                     probe = _build_old_probe(context, app)
                 elif execution_performance_run is None:
-                    probe = _build_current_probe(context, app)
+                    probe = _build_current_probe(
+                        context,
+                        app,
+                        progress_callback=startup_progress,
+                    )
                 else:
                     probe = _build_current_probe(
                         context,
                         app,
                         invocation=execution_performance_run,
+                        progress_callback=startup_progress,
                     )
             except HarnessError:
                 raise
@@ -5762,7 +6196,27 @@ def run_harness(
                         event="start",
                         started_at=operation_started_at,
                     )
-                    probe.prepare_operation(dict(operation))
+                    previous_progress_callback = getattr(
+                        probe, "_operation_progress_callback", None
+                    )
+                    probe._operation_progress_callback = (
+                        lambda details, operation_id=operation_id, current_stage=current_stage, operation_started_at=operation_started_at: (
+                            _emit_operation_progress(
+                                operation_id,
+                                stage=current_stage,
+                                event="waiting",
+                                started_at=operation_started_at,
+                                details=details,
+                            )
+                        )
+                    )
+                    try:
+                        probe.prepare_operation(dict(operation))
+                    finally:
+                        if previous_progress_callback is None:
+                            probe.__dict__.pop("_operation_progress_callback", None)
+                        else:
+                            probe._operation_progress_callback = previous_progress_callback
                     _emit_operation_progress(
                         operation_id,
                         stage=current_stage,

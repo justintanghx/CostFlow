@@ -71,15 +71,33 @@ def test_collect_matrix_keeps_running_after_one_job_failure(monkeypatch) -> None
     ]
     scenario = SimpleNamespace(binding={"commit": "a" * 40}, jobs=fixtures)
     seen: list[str] = []
+    fixture_events: list[object] = []
 
-    async def fake_execute(_scenario, _http, _connection, fixture, *, run_id):
+    async def fake_execute(
+        _scenario, _http, _connection, fixture, *, run_id, fixture_connection=None
+    ):
+        assert fixture_connection is not None
         job_type = str(fixture["job_type"])
         seen.append(job_type)
         if len(seen) == 3:
             raise RuntimeError("deterministic terminal red")
         return _passing_receipt(job_type)
 
+    async def capture_fixture_state(_connection, *, run_id):
+        fixture_events.append(("capture", run_id))
+        return {"row_count": 30_685, "content_hash": "a" * 64}
+
+    async def restore_fixture_state(_connection, state, *, run_id):
+        fixture_events.append(("restore", run_id, state))
+        return {"row_count": 30_685, "content_hash": "a" * 64, "verified": True}
+
     monkeypatch.setattr(receipts, "_execute_job", fake_execute)
+    monkeypatch.setattr(
+        receipts, "_capture_job_fixture_state", capture_fixture_state, raising=False
+    )
+    monkeypatch.setattr(
+        receipts, "_restore_job_fixture_state", restore_fixture_state, raising=False
+    )
     monkeypatch.setattr(receipts, "_acquire_worker_isolation", _no_op)
     monkeypatch.setattr(receipts, "_release_worker_isolation", _no_op)
 
@@ -88,11 +106,25 @@ def test_collect_matrix_keeps_running_after_one_job_failure(monkeypatch) -> None
             scenario,
             http=object(),
             connection=object(),
+            fixture_connection=object(),
             run_id="authority-test",
         )
     )
 
     assert seen == sorted(KNOWN_JOB_TYPES)
+    assert fixture_events == [
+        ("capture", "authority-test"),
+        (
+            "restore",
+            "authority-test",
+            {"row_count": 30_685, "content_hash": "a" * 64},
+        ),
+    ]
+    assert payload["fixture_restoration"] == {
+        "row_count": 30_685,
+        "content_hash": "a" * 64,
+        "verified": True,
+    }
     assert len(payload["receipts"]) == 10
     assert payload["summary"] == {
         "implemented": 10,

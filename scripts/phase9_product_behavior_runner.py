@@ -1941,9 +1941,14 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                         started_at = time.monotonic()
                         last_progress_at = started_at
                         last_size = -1
-                        stage_timeout = float(
+                        business_wait_timeout = float(
                             env.get("COSTFLOW_PRODUCT_BEHAVIOR_TIMEOUT_SECONDS") or 30.0
                         )
+                        # The child owns the business wait and its bounded Qt/HTTP
+                        # cleanup.  This parent watchdog is only a no-progress
+                        # guard; it must not expire while one 30-second business
+                        # wait is still unwinding its task-owned workers.
+                        stage_timeout = max(60.0, business_wait_timeout * 4.0 + 10.0)
                         try:
                             while driver_process.poll() is None:
                                 size = progress_log_path.stat().st_size

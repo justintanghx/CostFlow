@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from business_api.change_events import canonical_content_hash  # noqa: E402
 from business_api.compute_projection_jobs import (  # noqa: E402
     PERSISTED_OUTPUT_HANDLERS,
     TERMINAL_JOB_RECEIPT_LOCK,
@@ -294,6 +295,152 @@ async def _prepare_job_fixture(
         },
     }
     return prepared
+
+
+async def _capture_job_fixture_state(connection: Any, *, run_id: str) -> dict[str, Any]:
+    """Capture the exact committed rows that this run's fixtures may replace."""
+
+    clean_run_id = str(run_id or "").strip()
+    if not clean_run_id:
+        raise JobTerminalError("job_fixture_run_id_missing")
+    async with connection.cursor() as cur:
+        await cur.execute(
+            """select to_jsonb(source) as payload from source_transactions source
+            where source.org_id='local' and (
+              source.source_key=%s or (source.source_key,source.record_key) in (
+                select first_source.source_key,first_source.record_key
+                from source_transactions first_source
+                where first_source.org_id='local'
+                  and coalesce(first_source.is_deleted,0)=0
+                  and first_source.source_key<>%s
+                order by first_source.source_key,first_source.record_key limit 1
+              )
+            ) order by source.source_key,source.record_key""",
+            (_AUTHORITY_SOURCE_KEY, _AUTHORITY_SOURCE_KEY),
+        )
+        source_rows = [dict(row["payload"]) for row in await cur.fetchall()]
+        await cur.execute(
+            """select to_jsonb(leaf) as payload
+            from business_flow_projection_leaf_rows leaf
+            where leaf.org_id='local' and leaf.source_key=%s
+            order by leaf.record_key,leaf.row_id""",
+            (_AUTHORITY_SOURCE_KEY,),
+        )
+        leaf_rows = [dict(row["payload"]) for row in await cur.fetchall()]
+        await cur.execute(
+            """select to_jsonb(project) as payload from cloud_project_master project
+            where project.org_id='local' and project.project_id='authority-project'"""
+        )
+        project_rows = [dict(row["payload"]) for row in await cur.fetchall()]
+        await cur.execute(
+            "select to_jsonb(analysis) as payload from ai_cost_analysis analysis where id=%s",
+            (_AI_ANALYSIS_ID,),
+        )
+        analysis_rows = [dict(row["payload"]) for row in await cur.fetchall()]
+    payload = {
+        "run_id": clean_run_id,
+        "source_transactions": source_rows,
+        "business_flow_projection_leaf_rows": leaf_rows,
+        "cloud_project_master": project_rows,
+        "ai_cost_analysis": analysis_rows,
+    }
+    return {
+        **payload,
+        "row_count": sum(len(payload[key]) for key in payload if key != "run_id"),
+        "content_hash": canonical_content_hash(payload),
+    }
+
+
+async def _restore_job_fixture_state(
+    connection: Any,
+    state: Mapping[str, Any],
+    *,
+    run_id: str,
+) -> dict[str, Any]:
+    """Restore only this run's fixture identities and prove exact count/hash closure."""
+
+    clean_run_id = str(run_id or "").strip()
+    if str(state.get("run_id") or "") != clean_run_id:
+        raise JobTerminalError("job_fixture_restore_run_id_mismatch")
+    source_rows = [dict(row) for row in state.get("source_transactions", [])]
+    leaf_rows = [dict(row) for row in state.get("business_flow_projection_leaf_rows", [])]
+    project_rows = [dict(row) for row in state.get("cloud_project_master", [])]
+    analysis_rows = [dict(row) for row in state.get("ai_cost_analysis", [])]
+    source_identities = [
+        (str(row.get("source_key") or ""), str(row.get("record_key") or ""))
+        for row in source_rows
+    ]
+    from psycopg.types.json import Jsonb
+
+    async with connection.cursor() as cur:
+        await cur.execute("set local session_replication_role='replica'")
+        await cur.execute(
+            "delete from business_flow_projection_leaf_rows "
+            "where org_id='local' and source_key=%s",
+            (_AUTHORITY_SOURCE_KEY,),
+        )
+        await cur.execute(
+            "delete from source_transactions where org_id='local' and source_key=%s",
+            (_AUTHORITY_SOURCE_KEY,),
+        )
+        if source_identities:
+            await cur.executemany(
+                "delete from source_transactions where source_key=%s and record_key=%s",
+                source_identities,
+            )
+        await cur.execute(
+            "delete from cloud_project_master "
+            "where org_id='local' and project_id='authority-project'"
+        )
+        await cur.execute("delete from ai_cost_analysis where id=%s", (_AI_ANALYSIS_ID,))
+        for table, rows in (
+            ("cloud_project_master", project_rows),
+            ("source_transactions", source_rows),
+            ("business_flow_projection_leaf_rows", leaf_rows),
+            ("ai_cost_analysis", analysis_rows),
+        ):
+            await cur.execute(
+                """select string_agg(quote_ident(column_name),',' order by ordinal_position)
+                as columns from information_schema.columns
+                where table_schema='public' and table_name=%s and is_generated='NEVER'""",
+                (table,),
+            )
+            columns = str((await cur.fetchone() or {}).get("columns") or "")
+            if not columns:
+                raise JobTerminalError("job_fixture_restore_columns_missing")
+            for row in rows:
+                await cur.execute(
+                    f"insert into public.{table} ({columns}) "
+                    f"select {columns} from jsonb_populate_record(null::public.{table},%s)",
+                    (Jsonb(row),),
+                )
+    await connection.commit()
+    restored = await _capture_job_fixture_state(connection, run_id=clean_run_id)
+    expected_count = int(state.get("row_count") or 0)
+    expected_hash = str(state.get("content_hash") or "")
+    if restored["row_count"] != expected_count or restored["content_hash"] != expected_hash:
+        raise JobTerminalError(
+            "job_fixture_restore_mismatch",
+            diagnostic={
+                "item": "authority_job_fixture",
+                "field": "count_content_hash",
+                "expected": {"row_count": expected_count, "content_hash": expected_hash},
+                "actual": {
+                    "row_count": restored["row_count"],
+                    "content_hash": restored["content_hash"],
+                },
+                "provenance": "_capture_job_fixture_state",
+                "blocked_by": [],
+            },
+            first_failure_code_location=(
+                "scripts/phase9_authority_job_receipts.py:_restore_job_fixture_state"
+            ),
+        )
+    return {
+        "row_count": restored["row_count"],
+        "content_hash": restored["content_hash"],
+        "verified": True,
+    }
 
 
 async def _prepare_vendor_fixture(connection: Any) -> None:
@@ -876,8 +1023,15 @@ async def collect_job_matrix(
     """Execute every manifest job and collect the complete red/green batch."""
     receipts: list[dict[str, Any]] = []
     total = len(scenario.jobs)
+    fixture_state: dict[str, Any] | None = None
+    fixture_restoration: dict[str, Any] = {"verified": fixture_connection is None}
     await _acquire_worker_isolation(connection)
     try:
+        if fixture_connection is not None:
+            fixture_state = await _capture_job_fixture_state(
+                fixture_connection,
+                run_id=run_id,
+            )
         for index, fixture in enumerate(scenario.jobs, start=1):
             job_type = str(fixture.get("job_type") or "")
             _emit_progress(
@@ -945,11 +1099,20 @@ async def collect_job_matrix(
                 total=total,
             )
     finally:
-        await _release_worker_isolation(connection)
+        try:
+            if fixture_connection is not None and fixture_state is not None:
+                fixture_restoration = await _restore_job_fixture_state(
+                    fixture_connection,
+                    fixture_state,
+                    run_id=run_id,
+                )
+        finally:
+            await _release_worker_isolation(connection)
     return {
         "schema": SCHEMA,
         "binding": dict(scenario.binding),
         "summary": verify_job_matrix(receipts),
+        "fixture_restoration": fixture_restoration,
         "receipts": receipts,
     }
 

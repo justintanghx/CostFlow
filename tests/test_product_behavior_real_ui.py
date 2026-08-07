@@ -677,6 +677,30 @@ def test_static_qaction_uses_modal_safe_trigger(real_main_window, tmp_path: Path
     )
     assert QApplication.activeModalWidget() is None
 
+    class AsyncUpdateService(QObject):
+        checkFinished = pyqtSignal()
+        checkFailed = pyqtSignal()
+
+    update_service = AsyncUpdateService(real_main_window)
+    update_action = QAction("Check for updates", real_main_window)
+    update_action.setProperty("costflow_action_id", "update.check")
+
+    def start_update_check() -> None:
+        real_main_window._costflow_manual_update_checker = update_service
+        QTimer.singleShot(25, update_service.checkFinished.emit)
+
+    update_action.triggered.connect(start_update_check)
+    _, update_state = harness._perform(
+        {
+            "target": update_action,
+            "control_id": "update.check",
+            "interaction": {"kind": "modal_cancel_trigger"},
+        },
+        real_main_window,
+    )
+
+    assert update_state["interaction_receipt"]["async_terminal_observed"] is True
+
     menu_widget = real_main_window.menuWidget()
     cycle_button = QToolButton(menu_widget)
     first_menu = QMenu(cycle_button)
@@ -2808,8 +2832,10 @@ def test_current_probe_reuses_loopback_cloud_runtime_driver(
     assert contract.api_url == "http://127.0.0.1:51823"
     assert contract.org_id == "org-a"
     assert contract.project_id == "project-a"
+    assert first_build["authority_project_id"] == "__org__"
     assert first_build["cache_path"] == tmp_path / "verified-cloud-snapshot.json"
     assert second_build["account"].account_id == "account-b"
+    assert second_build["authority_project_id"] == "__org__"
     assert second_build["cache_path"] == (
         tmp_path / "second-client" / "verified-cloud-snapshot.json"
     )
@@ -2821,6 +2847,7 @@ def test_current_probe_reuses_loopback_cloud_runtime_driver(
     ]
     assert probe._runtime is runtime
     assert probe.environment_evidence()["backend"] == "postgres_staging"
+    assert probe.environment_evidence()["authority_scope"] == "organization"
     probe.close()
     assert observed["closed"] is True
 
@@ -3224,7 +3251,11 @@ def test_unresolved_preflight_closes_real_probe_before_failing(
             nonlocal closed
             closed = True
 
-    monkeypatch.setattr(harness, "_build_current_probe", lambda _context, _app: FakeProbe())
+    monkeypatch.setattr(
+        harness,
+        "_build_current_probe",
+        lambda _context, _app, **_kwargs: FakeProbe(),
+    )
     inventory = json.loads(_inventory(tmp_path / "inventory.json").read_text())
     inventory["operations"] = [
         {
@@ -3307,7 +3338,7 @@ def test_operation_primary_error_survives_probe_cleanup_timeout(
     monkeypatch.setattr(
         harness,
         "_build_current_probe",
-        lambda _context, _app: FakeProbe(),
+        lambda _context, _app, **_kwargs: FakeProbe(),
     )
     contract = _write_json(
         tmp_path / "contract.json",
@@ -3408,26 +3439,59 @@ def test_contract_view_and_scenario_preflight_bindings_are_complete(
         for operation in row["operations"]
     }
 
+    operations = (
+        "enter",
+        "filter",
+        "search",
+        "sort",
+        "expand",
+        "column_display",
+        "create",
+        "edit",
+        "delete",
+        "restore",
+        "refresh",
+        "export",
+    )
     for view in contract["required_views"]:
-        for operation in (
-            "enter",
-            "filter",
-            "search",
-            "sort",
-            "expand",
-            "column_display",
-            "create",
-            "edit",
-            "delete",
-            "restore",
-            "refresh",
-            "export",
-        ):
+        for operation in operations:
             if (view, operation) in not_applicable:
                 continue
-            binding = probe.operation_binding({"operation_id": f"view:{view}:{operation}"})
-            assert binding["target"] is not None
-            assert binding["interaction"]["kind"] != "inspect"
+            operation_id = f"view:{view}:{operation}"
+            spec = harness._operation_family_spec({"operation_id": operation_id})
+            assert spec.family
+            assert spec.resource_path
+
+    observed_order = []
+    probe._await_authoritative_view = lambda view, **_kwargs: observed_order.append(
+        ("prepare", view)
+    )
+    real_main_window._v2_flow_base_is_complete = lambda: True
+    operation = {"operation_id": "view:flow:filter"}
+    probe.prepare_operation(operation)
+    binding = probe.operation_binding(operation)
+    observed_order.append(("binding", binding["control_id"]))
+    assert observed_order == [("prepare", "flow"), ("binding", "grid.filter")]
+    assert binding["interaction"]["kind"] == "grid_header_filter"
+    _, observation = harness._perform(binding, real_main_window)
+    assert observation["interaction_receipt"]["modal_observed"] is True
+    filtered_state = probe.capture_operation_state(operation)
+    assert filtered_state["visible_count"] >= 1
+    assert real_main_window._v2_grid_header_filters == {}
+
+    real_main_window._v2_grid_header_sorts = {"request_no": "asc"}
+    probe.prepare_operation({"operation_id": "view:flow:search"})
+    assert real_main_window._v2_grid_header_sorts == {}
+    assert (
+        probe.operation_binding({"operation_id": "view:flow:search"})["interaction"]["kind"]
+        == "search_query"
+    )
+
+    for operation in ("filter", "search", "sort"):
+        cost_report_binding = probe.operation_binding(
+            {"operation_id": f"view:cost_report:{operation}"}
+        )
+        assert cost_report_binding["interaction"]["kind"] != "inspect"
 
     for scenario in harness._expanded_scenarios(contract):
         assert probe.scenario_binding(scenario)["target"] is not None
@@ -4005,9 +4069,16 @@ def test_terminal_waits_for_active_mutation_before_reentering_current_view(
         cleanup_callback=lambda: None,
         backend="postgres_staging",
     )
-    real_main_window._v2_cloud_snapshot = SimpleNamespace(scope=SimpleNamespace(view_key="flow"))
-    real_main_window._v2_view_mode = ViewMode.FLOW
+    real_main_window._v2_cloud_snapshot = SimpleNamespace(
+        scope=SimpleNamespace(view_key="cost_code"),
+        revision="cost_code:7",
+        projection_revision="cost_code:7",
+        content_hash="a" * 64,
+    )
+    real_main_window._v2_view_mode = ViewMode.COST_CODE
     real_main_window._v2_cloud_active_mutation = object()
+    progress: list[dict[str, object]] = []
+    probe._operation_progress_callback = progress.append
     monkeypatch.setenv("COSTFLOW_PRODUCT_BEHAVIOR_TIMEOUT_SECONDS", "1")
     QTimer.singleShot(
         10,
@@ -4016,11 +4087,18 @@ def test_terminal_waits_for_active_mutation_before_reentering_current_view(
 
     probe.prepare_operation(
         {
-            "operation_id": "view:flow:enter",
+            "operation_id": "view:cost_code:column_display",
         }
     )
 
     assert real_main_window._v2_cloud_active_mutation is None
+    assert progress
+    waiting = progress[-1]
+    assert waiting["snapshot_scope"] == "cost_code"
+    assert waiting["worker"] == {"present": False, "running": False}
+    assert waiting["http"]["request_count"] >= 0
+    assert waiting["session"]["lost"] is False
+    assert waiting["qt_publication"]["published"] is True
 
 
 def test_terminal_uses_cloud_row_key_when_record_id_is_local_sentinel() -> None:

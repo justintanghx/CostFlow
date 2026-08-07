@@ -1251,7 +1251,7 @@ def _current_business_release_binding(
     business_scenario_path: Path,
     business_gate_path: Path,
     source_archive_path: Path,
-) -> tuple[dict[str, Any], dict[str, Any] | None]:
+) -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any]]:
     try:
         formal = load_business_performance_binding(
             business_scenario_path,
@@ -1279,7 +1279,46 @@ def _current_business_release_binding(
     fixture_manifest = (
         producer_inputs.get("fixture_manifest") if isinstance(producer_inputs, Mapping) else None
     )
-    return binding, dict(fixture_manifest) if isinstance(fixture_manifest, Mapping) else None
+    runtime_contract = (
+        producer_inputs.get("cloud_runtime_contract")
+        if isinstance(producer_inputs, Mapping)
+        else None
+    )
+    if not isinstance(runtime_contract, Mapping):
+        try:
+            raw_business_scenario = json.loads(
+                business_scenario_path.read_text(encoding="utf-8-sig")
+            )
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            raise TerminalInputError("formal_business_runtime_contract_missing") from exc
+        raw_producer_inputs = (
+            raw_business_scenario.get("producer_inputs")
+            if isinstance(raw_business_scenario, Mapping)
+            else None
+        )
+        runtime_contract = (
+            raw_producer_inputs.get("cloud_runtime_contract")
+            if isinstance(raw_producer_inputs, Mapping)
+            else None
+        )
+    if not isinstance(runtime_contract, Mapping):
+        raise TerminalInputError("formal_business_runtime_contract_missing")
+    runtime_path = Path(str(runtime_contract.get("path") or ""))
+    runtime_sha256 = str(runtime_contract.get("sha256") or "").strip().lower()
+    if (
+        not runtime_path.is_file()
+        or not _is_hex(runtime_sha256, 64)
+        or _sha256(runtime_path) != runtime_sha256
+    ):
+        raise TerminalInputError("formal_business_runtime_contract_invalid")
+    current_runtime = _semantic_runtime_contract(runtime_path)
+    if dict(current_runtime.get("release_identity") or {}) != binding:
+        raise TerminalInputError("formal_business_runtime_contract_mismatch")
+    return (
+        binding,
+        dict(fixture_manifest) if isinstance(fixture_manifest, Mapping) else None,
+        {"path": str(runtime_path.resolve()), "sha256": runtime_sha256},
+    )
 
 
 def _rebind_managed_runtime_contract(
@@ -1288,6 +1327,7 @@ def _rebind_managed_runtime_contract(
     binding: dict[str, Any],
     runtime: dict[str, Any],
     output_path: Path,
+    identity_source: Mapping[str, Any],
 ) -> dict[str, str]:
     if not isinstance(raw, Mapping):
         raise TerminalInputError("runtime_contract_descriptor_invalid")
@@ -1301,17 +1341,48 @@ def _rebind_managed_runtime_contract(
         raise TerminalInputError("runtime_contract_invalid") from exc
     if not isinstance(payload, dict):
         raise TerminalInputError("runtime_contract_invalid")
+    identity_path = Path(str(identity_source.get("path") or ""))
+    identity_sha256 = str(identity_source.get("sha256") or "").strip().lower()
+    if (
+        not identity_path.is_file()
+        or not _is_hex(identity_sha256, 64)
+        or _sha256(identity_path) != identity_sha256
+    ):
+        raise TerminalInputError("formal_business_runtime_contract_invalid")
+    identity_contract = _semantic_runtime_contract(identity_path)
+    if (
+        dict(identity_contract.get("release_identity") or {}) != binding
+        or identity_contract.get("database_fingerprint")
+        != binding["database_fingerprint"]
+        or identity_contract.get("dsn_env") != payload.get("dsn_env")
+        or identity_contract.get("org_id") != payload.get("org_id")
+        or identity_contract.get("project_id") != payload.get("project_id")
+    ):
+        raise TerminalInputError("formal_business_runtime_contract_mismatch")
     rebound = {
         **payload,
         "release_identity": dict(binding),
         "database_fingerprint": binding["database_fingerprint"],
+        "identities": dict(identity_contract["identities"]),
     }
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with output_path.open("x", encoding="utf-8") as handle:
         json.dump(rebound, handle, ensure_ascii=False, sort_keys=True, indent=2)
         handle.write("\n")
     descriptor = {"path": str(output_path.resolve()), "sha256": _sha256(output_path)}
-    _managed_runtime_contract_path(descriptor, binding=binding, runtime=runtime)
+    identities = identity_contract["identities"]
+    rebound_runtime = {
+        **runtime,
+        "token_a_env": identities["account_a"]["token_env"],
+        "token_b_env": identities["account_b"]["token_env"],
+        "token_denied_env": identities["denied"]["token_env"],
+        "sessions": {
+            "a": identities["account_a"]["session_id"],
+            "b": identities["account_b"]["session_id"],
+            "denied": identities["denied"]["session_id"],
+        },
+    }
+    _managed_runtime_contract_path(descriptor, binding=binding, runtime=rebound_runtime)
     return descriptor
 
 
@@ -1376,10 +1447,12 @@ def prepare_scenario(
         raise TerminalInputError("prepare_seed_invalid_json") from exc
     if not isinstance(seed, dict) or seed.get("schema") != SCHEMA:
         raise TerminalInputError("prepare_seed_schema_invalid")
-    binding, business_fixture_manifest = _current_business_release_binding(
-        business_scenario_path,
-        business_gate_path,
-        source_archive_path,
+    binding, business_fixture_manifest, business_runtime_contract = (
+        _current_business_release_binding(
+            business_scenario_path,
+            business_gate_path,
+            source_archive_path,
+        )
     )
     prepare_inputs = seed.get("prepare_inputs")
     direct_imports = prepare_inputs.get("imports") if isinstance(prepare_inputs, Mapping) else None
@@ -1467,7 +1540,20 @@ def prepare_scenario(
         binding=binding,
         runtime=runtime,
         output_path=output_path.with_name(f"{output_path.stem}-runtime.json"),
+        identity_source=business_runtime_contract,
     )
+    rebound_runtime = _semantic_runtime_contract(
+        Path(runtime["managed_runtime_contract"]["path"])
+    )
+    identities = rebound_runtime["identities"]
+    runtime["token_a_env"] = identities["account_a"]["token_env"]
+    runtime["token_b_env"] = identities["account_b"]["token_env"]
+    runtime["token_denied_env"] = identities["denied"]["token_env"]
+    runtime["sessions"] = {
+        "a": identities["account_a"]["session_id"],
+        "b": identities["account_b"]["session_id"],
+        "denied": identities["denied"]["session_id"],
+    }
     prepared = {
         "schema": SCHEMA,
         "binding": binding,
@@ -1756,6 +1842,8 @@ class PostgresPort(Protocol):
 
 
 class UiDriverPort(Protocol):
+    def startup_canary(self) -> dict[str, Any]: ...
+
     def import_file(self, row: dict[str, Any]) -> dict[str, Any]: ...
 
     def authority_trace(self) -> list[dict[str, Any]]: ...
@@ -2338,12 +2426,13 @@ class RealUiDriver:
         except TerminalCredentialError as exc:
             raise TerminalExecutionError(exc.code) from None
         try:
+            child_timeout = 600 if action == "startup-canary" else 300
             completed = subprocess.run(
                 command,
                 cwd=ROOT,
                 capture_output=True,
                 text=True,
-                timeout=300,
+                timeout=child_timeout,
                 check=False,
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
@@ -2496,6 +2585,16 @@ class RealUiDriver:
             raise TerminalExecutionError("ui_driver_identity_mismatch")
         if receipt.get("runtime_binding") != self.binding:
             raise TerminalExecutionError("ui_driver_runtime_binding_mismatch")
+        return receipt
+
+    def startup_canary(self) -> dict[str, Any]:
+        receipt = self._run("startup-canary")
+        if (
+            receipt.get("action") != "startup-canary"
+            or receipt.get("ready") is not True
+            or receipt.get("permission_snapshot_state") != "ready"
+        ):
+            raise TerminalExecutionError("ui_startup_canary_incomplete")
         return receipt
 
     def import_file(self, row: dict[str, Any]) -> dict[str, Any]:
@@ -3057,6 +3156,7 @@ def run_terminal(
     ramp_postgres_evidence: dict[str, Any] = {}
     failures: list[str] = []
     failure_details: list[dict[str, Any]] = []
+    startup_canary: dict[str, Any] = {}
 
     try:
         shipping_evidence = _shipping_reachability_receipt()
@@ -3077,8 +3177,26 @@ def run_terminal(
         failure_details.append(detail)
         failures.append(f"ramp_focused_receipts:{detail['stable_error_code']}")
 
+    try:
+        startup_canary = ui.startup_canary()
+    except Exception as exc:
+        detail = _error_evidence("shared_startup_canary", exc)
+        failure_details.append(detail)
+        failures.append(f"shared_startup_canary:{detail['stable_error_code']}")
+        startup_canary = {"ready": False, "error": detail}
+
     for fixture in scenario.imports:
         identity = str(fixture["import_type"])
+        if startup_canary.get("ready") is not True:
+            import_rows.append(
+                {
+                    "import_type": identity,
+                    "passed": False,
+                    "blocked": True,
+                    "blocked_by": ["shared_startup_canary"],
+                }
+            )
+            continue
         try:
             receipt = ui.import_file(fixture)
             authority_counters = _validate_import_authority_counters(
@@ -3423,16 +3541,23 @@ def run_terminal(
         "authority_trace",
         *(["authority_trace_validation"] if trace else []),
     ]
-    blocked_ids = (
-        [
+    blocked_ids = [
+        *[
+            f"import:{row['import_type']}"
+            for row in import_rows
+            if row.get("blocked") is True
+        ],
+        *(
+            [
             *[f"mutation:{row['operation']}:{row['entity_type']}" for row in contract["mutations"]],
             "authority_trace_validation",
-        ]
-        if not trace
-        else []
-    )
+            ]
+            if not trace
+            else []
+        ),
+    ]
     visited_ids = list(dict.fromkeys(visited_ids))
-    blocked_ids = [item for item in dict.fromkeys(blocked_ids) if item not in visited_ids]
+    blocked_ids = list(dict.fromkeys(blocked_ids))
     missing_ids = [
         item for item in expected_ids if item not in visited_ids and item not in blocked_ids
     ]
@@ -3530,7 +3655,11 @@ def run_terminal(
         "collect_all": not missing_ids,
     }
     sections = {
-        "imports": {"passed": imports_ready, "matrix": import_rows},
+        "imports": {
+            "passed": imports_ready,
+            "startup_canary": startup_canary,
+            "matrix": import_rows,
+        },
         "typed_mutations_jobs": {
             "passed": mutations_ready and jobs_ready,
             "expected_mutations": contract["mutations"],
