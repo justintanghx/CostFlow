@@ -1988,6 +1988,29 @@ def test_r1_login_rejects_a_primary_client_with_a_preexisting_token():
     with pytest.raises(mod.SamplingError, match="before login"):
         live.authenticate_and_register(mod._LoginCredentials(username="user", password="password"))
 
+    live.require_fresh_login = False
+    live.business_url = "https://example.test"
+    live._stream_response = lambda *_args, **_kwargs: (
+        200,
+        {},
+        json.dumps(
+            {
+                "access_token": "replacement-token",
+                "user_id": "account-a",
+                "org_id": "org-a",
+                "project_ids": ["project-a"],
+            }
+        ).encode("utf-8"),
+    )
+    live.heartbeat = lambda: ({"active": True}, 0.0)
+
+    heartbeat, _elapsed = live.authenticate_and_register(
+        mod._LoginCredentials(username="user", password="password")
+    )
+
+    assert heartbeat == {"active": True}
+    assert session.token == "replacement-token"
+
 
 def test_live_http_uses_explicit_ca_without_inheriting_proxy_env(
     tmp_path: Path,

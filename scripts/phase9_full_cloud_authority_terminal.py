@@ -1195,11 +1195,63 @@ def _bound_import_fixture_manifest(
     return rows
 
 
+def _bound_import_fixture_inputs(raw: Any) -> dict[str, dict[str, Any]]:
+    if not isinstance(raw, Mapping):
+        raise TerminalInputError("prepare_inputs_invalid")
+    expected_imports = set(source_contract()["imports"])
+    if set(raw) != expected_imports:
+        raise TerminalInputError("prepare_import_matrix_mismatch")
+    rows: dict[str, dict[str, Any]] = {}
+    for import_type in source_contract()["imports"]:
+        value = raw.get(import_type)
+        row = dict(value) if isinstance(value, Mapping) else {}
+        fixture = Path(str(row.get("file") or ""))
+        declared = str(row.get("sha256") or "").strip().lower()
+        try:
+            expected_bytes = int(row.get("bytes"))
+            expected_rows = int(row.get("parsed_row_count"))
+        except (TypeError, ValueError):
+            raise TerminalInputError(f"prepare_import_input_invalid:{import_type}") from None
+        parsed_rows_sha256 = str(row.get("parsed_rows_sha256") or "").strip().lower()
+        if (
+            not fixture.is_file()
+            or fixture.stat().st_size != expected_bytes
+            or not _is_hex(declared, 64)
+            or _sha256(fixture) != declared
+            or not _is_hex(parsed_rows_sha256, 64)
+        ):
+            raise TerminalInputError(f"import_fixture_invalid:{import_type}")
+        ramp_contract = (
+            {
+                key: row[key]
+                for key in ("import_mode", "form_key", "snapshot_mode", "identity_version")
+            }
+            if import_type == "source_ramp"
+            else {}
+        )
+        try:
+            parsed = parse_import_path(
+                import_type=import_type,
+                filename=str(row.get("filename") or ""),
+                upload_path=str(fixture),
+                **ramp_contract,
+            )
+        except Exception as exc:
+            raise TerminalInputError(f"import_fixture_invalid:{import_type}") from exc
+        if (
+            len(parsed.rows) != expected_rows
+            or _stable_fixture_rows_sha256(parsed.rows) != parsed_rows_sha256
+        ):
+            raise TerminalInputError(f"import_fixture_invalid:{import_type}")
+        rows[import_type] = row
+    return rows
+
+
 def _current_business_release_binding(
     business_scenario_path: Path,
     business_gate_path: Path,
     source_archive_path: Path,
-) -> tuple[dict[str, Any], dict[str, Any]]:
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
     try:
         formal = load_business_performance_binding(
             business_scenario_path,
@@ -1227,9 +1279,7 @@ def _current_business_release_binding(
     fixture_manifest = (
         producer_inputs.get("fixture_manifest") if isinstance(producer_inputs, Mapping) else None
     )
-    if not isinstance(fixture_manifest, Mapping):
-        raise TerminalInputError("formal_business_fixture_manifest_missing")
-    return binding, dict(fixture_manifest)
+    return binding, dict(fixture_manifest) if isinstance(fixture_manifest, Mapping) else None
 
 
 def _rebind_managed_runtime_contract(
@@ -1326,15 +1376,30 @@ def prepare_scenario(
         raise TerminalInputError("prepare_seed_invalid_json") from exc
     if not isinstance(seed, dict) or seed.get("schema") != SCHEMA:
         raise TerminalInputError("prepare_seed_schema_invalid")
-    binding, fixture_manifest = _current_business_release_binding(
+    binding, business_fixture_manifest = _current_business_release_binding(
         business_scenario_path,
         business_gate_path,
         source_archive_path,
     )
-    import_inputs = _bound_import_fixture_manifest(
-        {"path": fixture_manifest.get("path"), "sha256": fixture_manifest.get("sha256")},
-        binding=binding,
-    )
+    prepare_inputs = seed.get("prepare_inputs")
+    direct_imports = prepare_inputs.get("imports") if isinstance(prepare_inputs, Mapping) else None
+    if isinstance(direct_imports, Mapping):
+        import_inputs = _bound_import_fixture_inputs(direct_imports)
+    else:
+        fixture_manifest = (
+            prepare_inputs.get("fixture_manifest")
+            if isinstance(prepare_inputs, Mapping)
+            else business_fixture_manifest
+        )
+        import_inputs = _bound_import_fixture_manifest(
+            {
+                "path": fixture_manifest.get("path"),
+                "sha256": fixture_manifest.get("sha256"),
+            }
+            if isinstance(fixture_manifest, Mapping)
+            else fixture_manifest,
+            binding=binding,
+        )
     if not isinstance(import_inputs, dict):
         raise TerminalInputError("prepare_inputs_invalid")
     contract = source_contract()

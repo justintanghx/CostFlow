@@ -5481,6 +5481,13 @@ def run_harness(
     output_path: Path,
     performance_run: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
+    startup_started_at = time.perf_counter()
+    _emit_operation_progress(
+        "__driver__",
+        stage="inputs",
+        event="start",
+        started_at=startup_started_at,
+    )
     if kind not in {"old", "current"}:
         raise HarnessError("kind must be old or current")
     evidence_phase = _evidence_phase(kind)
@@ -5532,11 +5539,32 @@ def run_harness(
         if performance_run is not None
         else None
     )
+    _emit_operation_progress(
+        "__driver__",
+        stage="inputs",
+        event="done",
+        started_at=startup_started_at,
+        status="GREEN",
+    )
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    qt_started_at = time.perf_counter()
+    _emit_operation_progress(
+        "__driver__",
+        stage="qt_startup",
+        event="start",
+        started_at=qt_started_at,
+    )
     from PyQt6.QtWidgets import QApplication, QWidget
 
     app = QApplication.instance() or QApplication(["costflow-product-behavior-real-ui"])
+    _emit_operation_progress(
+        "__driver__",
+        stage="qt_startup",
+        event="done",
+        started_at=qt_started_at,
+        status="GREEN",
+    )
     # Windows can keep the disposable SQLite file handle alive for a short Qt
     # deferred-delete window after the real MainWindow closes.  The terminal
     # result must not be discarded after all scenarios ran merely because the
@@ -5557,6 +5585,13 @@ def run_harness(
                 runtime_root=runtime_root.resolve(),
                 runtime_binding=source_binding,
             )
+            probe_started_at = time.perf_counter()
+            _emit_operation_progress(
+                "__driver__",
+                stage="probe_startup",
+                event="start",
+                started_at=probe_started_at,
+            )
             try:
                 if kind == "old":
                     probe = _build_old_probe(context, app)
@@ -5575,6 +5610,13 @@ def run_harness(
                     "real CostFlow runtime failed to build the UI probe: "
                     f"{type(exc).__name__}: {exc}"
                 ) from exc
+            _emit_operation_progress(
+                "__driver__",
+                stage="probe_startup",
+                event="done",
+                started_at=probe_started_at,
+                status="GREEN",
+            )
             window = getattr(probe, "window", None)
             if not isinstance(window, QWidget):
                 raise HarnessError("adapter probe must expose a real QWidget window")

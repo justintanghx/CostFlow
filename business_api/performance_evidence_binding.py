@@ -379,16 +379,16 @@ def _producer_file_descriptor(label: str, value: Any) -> dict[str, Any]:
         Path(str(value.get("path") or "")),
         error=f"producer_file_descriptor_mismatch:{label}",
     )
+    declared_path = str(value.get("path") or "").strip()
     if (
         value.get("bytes") != actual["bytes"]
         or str(value.get("sha256") or "").strip().lower() != actual["sha256"]
-        or str(Path(str(value.get("path") or "")).resolve(strict=False))
-        != actual["path"]
+        or not declared_path
     ):
         raise BusinessPerformanceBindingError(
             f"producer_file_descriptor_mismatch:{label}"
         )
-    return actual
+    return {**actual, "path": declared_path}
 
 
 def _oracle_root(value: Any, *, profile_id: str) -> dict[str, str]:
@@ -489,10 +489,7 @@ def load_business_performance_binding(
             raise BusinessPerformanceBindingError(
                 f"producer_identity_hash_mismatch:{label}"
             )
-    if (
-        str(Path(identity["source_archive_path"]).resolve(strict=False))
-        != producer_files["source_archive"]["path"]
-    ):
+    if identity["source_archive_path"] != producer_files["source_archive"]["path"]:
         raise BusinessPerformanceBindingError("producer_identity_path_mismatch")
 
     legacy = producer_inputs.get("legacy_oracle_db")

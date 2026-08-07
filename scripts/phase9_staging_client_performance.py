@@ -2159,6 +2159,7 @@ class _LiveHttp:
         proxy: str | None,
         transport_kind: str = "https_connect_proxy",
         timeout_seconds: float,
+        require_fresh_login: bool = True,
     ) -> None:
         import httpx
 
@@ -2167,6 +2168,7 @@ class _LiveHttp:
         self.business_url = business_url.rstrip("/")
         self.admin_url = admin_url.rstrip("/")
         self.session = session
+        self.require_fresh_login = require_fresh_login
         self._deadline_expired = threading.Event()
         if transport_kind not in {"https_connect_proxy", "external_network_shaper"}:
             raise SamplingError("live staging transport kind is unsupported")
@@ -2243,7 +2245,9 @@ class _LiveHttp:
     ) -> tuple[dict[str, Any], float]:
         from costflow import __version__
 
-        if str(self.session.token or "").strip():
+        if str(self.session.token or "").strip() and getattr(
+            self, "require_fresh_login", True
+        ):
             raise SamplingError("R1 fresh client already has an authenticated token before login")
         started = time.perf_counter()
         try:
@@ -4445,6 +4449,7 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
             session=session,
             proxy=proxies[profile],
             timeout_seconds=args.timeout_seconds,
+            require_fresh_login=False,
         )
         for profile, urls in (("normal", normal_urls), ("weak", weak_urls))
         for session in (session_a, session_b)

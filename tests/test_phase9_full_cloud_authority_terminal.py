@@ -435,10 +435,7 @@ def test_prepare_mode_accepts_only_bound_generated_fixture_manifest(
         "runtime": raw["runtime"],
         "ui_runtime": raw["ui_runtime"],
         "prepare_inputs": {
-            "fixture_manifest": {
-                "path": str(fixture_manifest_path),
-                "sha256": fixture_manifest_sha256,
-            }
+            "imports": {row["import_type"]: row for row in fixture_manifest["imports"]}
         },
     }
     seed_path = tmp_path / "prepare-seed-from-fixtures.json"
@@ -455,12 +452,17 @@ def test_prepare_mode_accepts_only_bound_generated_fixture_manifest(
         ramp_receipt_paths={row["form_key"]: Path(row["path"]) for row in raw["ramp_receipts"]},
     )
 
+    assert {row["import_type"] for row in prepared["imports"]} == set(
+        authority.source_contract()["imports"]
+    )
+
     assert prepared["imports"] == fixture_manifest["imports"]
-    tampered = json.loads(fixture_manifest_path.read_text(encoding="utf-8"))
-    tampered["imports"][0]["parsed_row_count"] = 2
-    fixture_manifest_path.write_text(json.dumps(tampered), encoding="utf-8")
+    tampered = json.loads(seed_path.read_text(encoding="utf-8"))
+    first_import = next(iter(tampered["prepare_inputs"]["imports"].values()))
+    first_import["sha256"] = "0" * 64
+    seed_path.write_text(json.dumps(tampered), encoding="utf-8")
     second_output = tmp_path / "prepared-from-tampered-fixtures.json"
-    with pytest.raises(TerminalInputError, match="fixture_manifest_hash_mismatch"):
+    with pytest.raises(TerminalInputError, match="import_fixture_invalid"):
         authority.prepare_scenario(
             seed_path,
             second_output,

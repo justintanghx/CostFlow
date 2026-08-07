@@ -1750,6 +1750,7 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
     args.output.parent.mkdir(parents=True, exist_ok=True)
     commands: list[list[str]] = []
     validated_children: list[dict[str, Any]] = []
+    child_failures: list[dict[str, Any]] = []
     performance_runtime_lifecycles: list[dict[str, Any]] = []
     progress_logs: list[dict[str, Any]] = []
     with tempfile.TemporaryDirectory(prefix="costflow-product-behavior-") as temp_dir:
@@ -1937,8 +1938,25 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                             encoding="utf-8",
                             errors="replace",
                         )
+                        started_at = time.monotonic()
+                        last_progress_at = started_at
+                        last_size = -1
+                        stage_timeout = float(
+                            env.get("COSTFLOW_PRODUCT_BEHAVIOR_TIMEOUT_SECONDS") or 30.0
+                        )
                         try:
-                            returncode = driver_process.wait(timeout=args.timeout_seconds)
+                            while driver_process.poll() is None:
+                                size = progress_log_path.stat().st_size
+                                if size != last_size:
+                                    last_size = size
+                                    last_progress_at = time.monotonic()
+                                now = time.monotonic()
+                                if now - started_at >= args.timeout_seconds:
+                                    raise subprocess.TimeoutExpired(command, args.timeout_seconds)
+                                if now - last_progress_at >= stage_timeout:
+                                    raise subprocess.TimeoutExpired(command, stage_timeout)
+                                time.sleep(0.1)
+                            returncode = int(driver_process.returncode or 0)
                         except subprocess.TimeoutExpired:
                             if os.name == "nt":
                                 subprocess.run(
@@ -2080,15 +2098,7 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                     progress_logs.append(progress_state)
                 if performance_run is not None and runtime_receipt:
                     performance_runtime_lifecycles.append(runtime_receipt)
-                failure = {
-                    "schema": {
-                        "candidate_behavior": CANDIDATE_BEHAVIOR_RUNNER_SCHEMA,
-                        "product_operation_performance": OPERATION_PERFORMANCE_RUNNER_SCHEMA,
-                    }.get(phase, RUNNER_SCHEMA),
-                    "runner_kind": args.kind,
-                    "runner_phase": phase,
-                    "ready": False,
-                    "execution_failure": safe_subprocess_evidence(
+                failure = safe_subprocess_evidence(
                         "product_real_ui",
                         stage="real_ui_driver",
                         returncode=None,
@@ -2096,15 +2106,9 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                         stderr=getattr(exc, "stderr", None),
                         error=exc,
                         environment=env,
-                    )
-                    | progress_state,
-                    "performance_runtime_lifecycles": performance_runtime_lifecycles,
-                    "driver_progress_logs": progress_logs,
-                }
-                with args.output.open("x", encoding="utf-8") as handle:
-                    json.dump(failure, handle, ensure_ascii=False, indent=2, sort_keys=True)
-                    handle.write("\n")
-                raise
+                    ) | progress_state | {"run_index": child_index}
+                child_failures.append(failure)
+                continue
             if performance_run is not None:
                 performance_runtime_lifecycles.append(runtime_receipt)
             child_output: Any = None
@@ -2123,25 +2127,12 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
             )
             if completed.returncode != 0 or not raw_path.is_file():
                 failure = {
-                    "schema": {
-                        "candidate_behavior": CANDIDATE_BEHAVIOR_RUNNER_SCHEMA,
-                        "product_operation_performance": OPERATION_PERFORMANCE_RUNNER_SCHEMA,
-                    }.get(phase, RUNNER_SCHEMA),
-                    "runner_kind": args.kind,
-                    "runner_phase": phase,
-                    "ready": False,
-                    "execution_failure": {
                         **child_outcome,
                         "child_output": safe_evidence_value(child_output),
                         "run_index": child_index,
-                    },
-                    "performance_runtime_lifecycles": performance_runtime_lifecycles,
-                    "driver_progress_logs": progress_logs,
                 }
-                with args.output.open("x", encoding="utf-8") as handle:
-                    json.dump(failure, handle, ensure_ascii=False, indent=2, sort_keys=True)
-                    handle.write("\n")
-                raise EvidenceError("real-UI harness failed or produced no observation file")
+                child_failures.append(failure)
+                continue
             try:
                 child_observations = _validated_observations(
                     _json_object(raw_path, label="harness observations"),
@@ -2159,14 +2150,6 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                 )
             except EvidenceError as exc:
                 failure = {
-                    "schema": {
-                        "candidate_behavior": CANDIDATE_BEHAVIOR_RUNNER_SCHEMA,
-                        "product_operation_performance": OPERATION_PERFORMANCE_RUNNER_SCHEMA,
-                    }.get(phase, RUNNER_SCHEMA),
-                    "runner_kind": args.kind,
-                    "runner_phase": phase,
-                    "ready": False,
-                    "execution_failure": {
                         **child_outcome,
                         "child_output": safe_evidence_value(child_output),
                         "run_index": child_index,
@@ -2174,15 +2157,29 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                             "product_real_ui_validation",
                             exc,
                         ),
-                    },
-                    "performance_runtime_lifecycles": performance_runtime_lifecycles,
-                    "driver_progress_logs": progress_logs,
                 }
-                with args.output.open("x", encoding="utf-8") as handle:
-                    json.dump(failure, handle, ensure_ascii=False, indent=2, sort_keys=True)
-                    handle.write("\n")
-                raise
+                child_failures.append(failure)
+                continue
             validated_children.append(child_observations)
+
+    if child_failures:
+        failure = {
+            "schema": {
+                "candidate_behavior": CANDIDATE_BEHAVIOR_RUNNER_SCHEMA,
+                "product_operation_performance": OPERATION_PERFORMANCE_RUNNER_SCHEMA,
+            }.get(phase, RUNNER_SCHEMA),
+            "runner_kind": args.kind,
+            "runner_phase": phase,
+            "ready": False,
+            "execution_failure": child_failures[0],
+            "execution_failures": child_failures,
+            "performance_runtime_lifecycles": performance_runtime_lifecycles,
+            "driver_progress_logs": progress_logs,
+        }
+        with args.output.open("x", encoding="utf-8") as handle:
+            json.dump(failure, handle, ensure_ascii=False, indent=2, sort_keys=True)
+            handle.write("\n")
+        raise EvidenceError("one or more real-UI child runs failed")
 
     if performance_plan is not None:
         merged = merge_performance_runs(
