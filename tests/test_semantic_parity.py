@@ -2067,12 +2067,14 @@ def test_payment_and_metrics_actual_details_fail_closed_on_missing_runtime_value
 
 def test_cost_report_actual_details_bind_native_snapshot_rows() -> None:
     values = {
-        "id": "snapshot-1",
+        "id": "snapshot-z-stale",
         "project_id": "project-1",
         "label": "July",
         "snapshot_json": json.dumps(
             {
                 "schema": 3,
+                "output_revision": 1,
+                "project_rollup_revision": 1,
                 "totals": {
                     "budget": 100,
                     "incurred": 75,
@@ -2093,21 +2095,23 @@ def test_cost_report_actual_details_bind_native_snapshot_rows() -> None:
         "project_name": "Project",
     }
     row = {
-        "row_key": "snapshot-1",
+        "row_key": "snapshot-z-stale",
         "entity_type": "cost_report_snapshot",
-        "entity_id": "snapshot-1",
+        "entity_id": "snapshot-z-stale",
         "row_revision": 9,
         "values": values,
     }
     later_values = {
         **values,
-        "id": "snapshot-2",
+        "id": "snapshot-a-latest",
         "total_dynamic": 999,
         "created_at": "2026-07-20T00:00:00Z",
         "updated_at": "2026-07-20T00:00:00Z",
         "snapshot_json": json.dumps(
             {
                 "schema": 3,
+                "output_revision": 2,
+                "project_rollup_revision": 2,
                 "totals": {
                     "budget": 100,
                     "incurred": 999,
@@ -2121,8 +2125,8 @@ def test_cost_report_actual_details_bind_native_snapshot_rows() -> None:
     }
     later_row = {
         **row,
-        "row_key": "snapshot-2",
-        "entity_id": "snapshot-2",
+        "row_key": "snapshot-a-latest",
+        "entity_id": "snapshot-a-latest",
         "values": later_values,
     }
 
@@ -2134,7 +2138,7 @@ def test_cost_report_actual_details_bind_native_snapshot_rows() -> None:
             "record_identity": "cost_report:project-1:budget-1",
             "project": "project-1",
             "cost_code": "",
-            "amount": "75",
+            "amount": "999",
             "contract_attribution": [],
             "split_result": {
                 "project_id": "project-1",
@@ -2142,17 +2146,17 @@ def test_cost_report_actual_details_bind_native_snapshot_rows() -> None:
                 "budget_version_id": "budget-1",
                 "totals": {
                     "budget": "100",
-                    "incurred": "75",
-                    "dynamic": "75",
+                    "incurred": "999",
+                    "dynamic": "999",
                     "unincurred": "0",
-                    "overrun": "0",
-                    "surplus": "25",
+                    "overrun": "899",
+                    "surplus": "0",
                 },
             },
             "incurred_cost": "0",
             "paid_amount": "0",
             "pending_cost": "0",
-            "dynamic_cost": "75",
+            "dynamic_cost": "999",
             "remaining_unpaid": "0",
             "budget_overrun": "0",
             "deleted": False,
@@ -2165,11 +2169,11 @@ def test_cost_report_actual_details_bind_native_snapshot_rows() -> None:
             "budget_version_id": "budget-1",
             "totals": {
                 "budget": "100",
-                "incurred": "75",
-                "dynamic": "75",
+                "incurred": "999",
+                "dynamic": "999",
                 "unincurred": "0",
-                "overrun": "0",
-                "surplus": "25",
+                "overrun": "899",
+                "surplus": "0",
             },
         }
     ]

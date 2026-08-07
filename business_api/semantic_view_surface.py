@@ -2177,14 +2177,33 @@ def _stable_cost_report_snapshots(
 ) -> list[dict[str, Any]]:
     """Select one deterministic capture per project and normalize P1 totals."""
 
-    selected: dict[str, dict[str, Any]] = {}
+    selected: dict[str, tuple[tuple[int, int, int, str], dict[str, Any]]] = {}
     for row in rows:
         project_id = str(row.get("project_id") or "").strip()
         if not project_id:
             _fail("cost_report_project_identity_invalid")
-        selected[project_id] = row
+        snapshot = _json_value(row.get("snapshot_json"), dict)
+        try:
+            rank = (
+                int(snapshot.get("output_revision") or 0),
+                int(snapshot.get("project_rollup_revision") or 0),
+                int(row.get("revision") or 0),
+                str(row.get("created_at") or ""),
+            )
+        except (TypeError, ValueError):
+            _fail("cost_report_snapshot_revision_invalid")
+        if any(value < 0 for value in rank[:3]):
+            _fail("cost_report_snapshot_revision_invalid")
+        current = selected.get(project_id)
+        if current is None or rank > current[0]:
+            selected[project_id] = (rank, row)
+        elif rank == current[0]:
+            if _canonical_cost_report_snapshot(row) != _canonical_cost_report_snapshot(current[1]):
+                _fail("cost_report_snapshot_authority_conflict")
+            if str(row.get("id") or "") > str(current[1].get("id") or ""):
+                selected[project_id] = (rank, row)
     return [
-        _canonical_cost_report_snapshot(selected[project_id]) for project_id in sorted(selected)
+        _canonical_cost_report_snapshot(selected[project_id][1]) for project_id in sorted(selected)
     ]
 
 
