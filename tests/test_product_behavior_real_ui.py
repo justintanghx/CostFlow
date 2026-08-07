@@ -2841,9 +2841,9 @@ def test_current_probe_reuses_loopback_cloud_runtime_driver(
     )
     assert observed["events"] == [
         "build:account-a",
-        "await:account-a:flow:True",
+        "await:account-a:cost_summary:True",
         "build:account-b",
-        "await:account-b:flow:True",
+        "await:account-b:cost_summary:True",
     ]
     assert probe._runtime is runtime
     assert probe.environment_evidence()["backend"] == "postgres_staging"
