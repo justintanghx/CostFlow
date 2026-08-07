@@ -575,6 +575,8 @@ def test_managed_semantic_loopback_runtime_binds_identity_and_stops_process(
     observed = {}
 
     class Process:
+        pid = 4321
+
         def poll(self):
             return None
 
@@ -606,6 +608,15 @@ def test_managed_semantic_loopback_runtime_binds_identity_and_stops_process(
         observed["health_url"] = request.full_url
         return Response()
 
+    monkeypatch.setattr(
+        mod.subprocess,
+        "run",
+        lambda argv, **_kwargs: (
+            observed.__setitem__("taskkill_argv", argv)
+            or subprocess.CompletedProcess(argv, 0, b"", b"")
+        ),
+    )
+
     with mod.managed_semantic_loopback_runtime(
         contract_path,
         release_identity=release_identity,
@@ -626,7 +637,8 @@ def test_managed_semantic_loopback_runtime_binds_identity_and_stops_process(
     assert "token-a-secret" not in command_text
     assert "secret" not in command_text
     assert observed["health_url"] == "http://127.0.0.1:8765/health"
-    assert observed["terminated"] is True
+    assert observed["taskkill_argv"] == ["taskkill", "/PID", "4321", "/T", "/F"]
+    assert "terminated" not in observed
     assert observed["wait_timeout"] == 10
 
     mismatched = dict(release_identity, commit="d" * 40)

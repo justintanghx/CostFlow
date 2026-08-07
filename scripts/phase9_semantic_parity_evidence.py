@@ -991,7 +991,18 @@ def managed_semantic_loopback_runtime(
         stdout: str | bytes | None = None
         stderr: str | bytes | None = None
         if process is not None and returncode is None:
-            process.terminate()
+            taskkill_succeeded = False
+            process_pid = getattr(process, "pid", None)
+            if sys.platform == "win32" and isinstance(process_pid, int):
+                taskkill = subprocess.run(
+                    ["taskkill", "/PID", str(process_pid), "/T", "/F"],
+                    check=False,
+                    capture_output=True,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                taskkill_succeeded = taskkill.returncode == 0
+            if not taskkill_succeeded:
+                process.terminate()
             try:
                 process.wait(timeout=10)
             except subprocess.TimeoutExpired:
@@ -1062,7 +1073,18 @@ def managed_semantic_loopback_runtime(
         yield runtime_env
     finally:
         if process.poll() is None:
-            process.terminate()
+            taskkill_succeeded = False
+            process_pid = getattr(process, "pid", None)
+            if sys.platform == "win32" and isinstance(process_pid, int):
+                taskkill = subprocess.run(
+                    ["taskkill", "/PID", str(process_pid), "/T", "/F"],
+                    check=False,
+                    capture_output=True,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                taskkill_succeeded = taskkill.returncode == 0
+            if not taskkill_succeeded:
+                process.terminate()
             try:
                 process.wait(timeout=10)
             except subprocess.TimeoutExpired:
