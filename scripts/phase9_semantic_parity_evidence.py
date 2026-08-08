@@ -999,7 +999,11 @@ def managed_semantic_loopback_runtime(
     runtime_env["COSTFLOW_SEMANTIC_API_URL"] = contract["api_url"]
     runtime_env["COSTFLOW_SEMANTIC_CLOUD_DSN"] = source_dsn
     runtime_env[SEMANTIC_CLEANUP_DSN_ENV] = cleanup_dsn
-    runtime_env["COSTFLOW_SEMANTIC_LOOPBACK_WORKERS"] = "2"
+    # Projection jobs already fan out through their bounded process pool.  A
+    # second uvicorn worker would retain a second copy of both the full-flow
+    # hash cache and that pool, exhausting the formal host during the restored
+    # projection pass without adding useful concurrency to this serial runner.
+    runtime_env["COSTFLOW_SEMANTIC_LOOPBACK_WORKERS"] = "1"
     runtime_env[contract["dsn_env"]] = source_dsn
     for name, identity in identities.items():
         runtime_env[identity["token_env"]] = token_values[name]

@@ -646,7 +646,7 @@ def test_managed_semantic_loopback_runtime_binds_identity_and_stops_process(
         assert runtime_env["COSTFLOW_SEMANTIC_ACCOUNT_B_SESSION_ID"] == (
             "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
         )
-        assert runtime_env["COSTFLOW_SEMANTIC_LOOPBACK_WORKERS"] == "2"
+        assert runtime_env["COSTFLOW_SEMANTIC_LOOPBACK_WORKERS"] == "1"
         assert runtime_env[mod.SEMANTIC_CLEANUP_DSN_ENV].endswith("/costflow_semantic_test")
         assert mod.SEMANTIC_LOOPBACK_SERVER_ENV not in runtime_env
         assert "COSTFLOW_UNRELATED_ADMIN_DSN" not in runtime_env

@@ -618,7 +618,7 @@ def _formal_business_evidence(
                     "canonical_snapshot_row_count": 30_685,
                 },
                 "api_url": "http://127.0.0.1:63514",
-                "dsn_env": "COSTFLOW_PRODUCT_BEHAVIOR_RUNTIME_DSN",
+                "dsn_env": "COSTFLOW_SEMANTIC_CLOUD_DSN",
                 "database_fingerprint": identity["database_fingerprint"],
                 "org_id": "local",
                 "project_id": "project-1",
@@ -1043,6 +1043,10 @@ def test_collector_emits_independent_candidate_behavior_without_signed_or_perfor
     }
     for name, value in expected_tokens.items():
         monkeypatch.setenv(name, value)
+    candidate_dsn = (
+        "postgresql://costflow_business:temporary-secret@127.0.0.1:5432/costflow_semantic_candidate"
+    )
+    monkeypatch.setenv("COSTFLOW_SEMANTIC_CLOUD_DSN", candidate_dsn)
     monkeypatch.setenv("COSTFLOW_TEST_ACCESS_TOKEN", "ambient-token")
     real_popen = runner.subprocess.Popen
     child_envs: list[dict[str, str]] = []
@@ -1107,6 +1111,7 @@ def test_collector_emits_independent_candidate_behavior_without_signed_or_perfor
     }
     assert len(child_envs) == 1
     assert {name: child_envs[0][name] for name in expected_tokens} == expected_tokens
+    assert child_envs[0]["COSTFLOW_SEMANTIC_CLOUD_DSN"] == candidate_dsn
     assert "COSTFLOW_TEST_ACCESS_TOKEN" not in child_envs[0]
     keys = _nested_keys(payload)
     assert "signature" not in keys
@@ -1378,7 +1383,7 @@ def test_collector_emits_release_bound_source_operation_performance(
     )
     assert all(
         process.kwargs["env"]["BUSINESS_API_ENVIRONMENT"] == "semantic_terminal"
-        and process.kwargs["env"]["COSTFLOW_SEMANTIC_LOOPBACK_WORKERS"] == "2"
+        and process.kwargs["env"]["COSTFLOW_SEMANTIC_LOOPBACK_WORKERS"] == "1"
         for process in popen_calls
     )
     assert len(driver_envs) == 12

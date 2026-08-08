@@ -88,7 +88,7 @@ PORTABLE_PYTHON_IDENTITY = {
     "version": "3.13.13",
     "sha256": "dc7ecf75280678175b4f931ce05f1ef9c10d48984399ca7de6beee69d71bcb1b",
 }
-BUSINESS_WORKER_COUNT = 2
+BUSINESS_WORKER_COUNT = 1
 BUSINESS_ENDPOINT = {"host": "127.0.0.1", "port": 63514}
 SCENARIO_STAGE_TIMEOUT_SECONDS = 900.0
 PARENT_PROGRESS_INTERVAL_SECONDS = 30.0
@@ -2225,6 +2225,7 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
     semantic_runtime_template: dict[str, Any] | None = None
     semantic_runtime_contract_env = ""
     candidate_runtime_tokens: dict[str, str] = {}
+    candidate_business_dsn = ""
     if phase == "candidate_behavior":
         for name in (
             "COSTFLOW_PRODUCT_BEHAVIOR_TOKEN",
@@ -2263,6 +2264,7 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
             "path": str(executable),
             "business_worker_count": BUSINESS_WORKER_COUNT,
         }
+    if formal_phase:
         business_scenario_payload, _scenario_descriptor = _formal_json_descriptor(
             args.business_scenario,
             label="formal BUSINESS scenario",
@@ -2303,8 +2305,32 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
             "account_b",
             "denied",
         }:
-            raise EvidenceError("product performance requires A/B/denied runtime identities")
+            raise EvidenceError("formal PRODUCT requires A/B/denied runtime identities")
+        runtime_release_identity = semantic_runtime_template.get("release_identity")
+        if not isinstance(runtime_release_identity, Mapping) or any(
+            str(runtime_release_identity.get(field) or "").strip() != release_binding[field]
+            for field in _FORMAL_RELEASE_FIELDS
+        ):
+            raise EvidenceError("formal BUSINESS runtime release identity mismatched")
         semantic_runtime_contract_env = SEMANTIC_LOOPBACK_RUNTIME_ENV
+    if phase == "candidate_behavior":
+        assert semantic_runtime_template is not None
+        if semantic_runtime_template["dsn_env"] != "COSTFLOW_SEMANTIC_CLOUD_DSN":
+            raise EvidenceError("candidate BUSINESS runtime DSN binding is invalid")
+        candidate_business_dsn = str(os.environ.get("COSTFLOW_SEMANTIC_CLOUD_DSN") or "")
+        parsed_candidate_dsn = urlsplit(candidate_business_dsn)
+        try:
+            candidate_port = parsed_candidate_dsn.port
+        except ValueError:
+            candidate_port = None
+        if (
+            parsed_candidate_dsn.scheme not in {"postgres", "postgresql"}
+            or str(parsed_candidate_dsn.hostname or "").lower() not in {"127.0.0.1", "localhost"}
+            or candidate_port is None
+            or str(parsed_candidate_dsn.username or "") != "costflow_business"
+            or not parsed_candidate_dsn.path.lstrip("/").startswith("costflow_semantic_")
+        ):
+            raise EvidenceError("candidate BUSINESS runtime DSN is not least-privilege loopback")
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     commands: list[list[str]] = []
@@ -2336,9 +2362,7 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
             env = {
                 name: value
                 for name, value in os.environ.items()
-                if not any(
-                    marker in name.upper() for marker in _SENSITIVE_CHILD_ENV_MARKERS
-                )
+                if not any(marker in name.upper() for marker in _SENSITIVE_CHILD_ENV_MARKERS)
             }
             env.update(
                 {
@@ -2347,6 +2371,11 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                     "COSTFLOW_PRODUCT_BEHAVIOR_EVIDENCE_PHASE": phase,
                     "COSTFLOW_PRODUCT_BEHAVIOR_RAW_OUTPUT": str(raw_path),
                     **candidate_runtime_tokens,
+                    **(
+                        {"COSTFLOW_SEMANTIC_CLOUD_DSN": candidate_business_dsn}
+                        if phase == "candidate_behavior"
+                        else {}
+                    ),
                     **(
                         {
                             "COSTFLOW_PRODUCT_BEHAVIOR_RUNTIME_REQUIRED_MANIFEST": str(
@@ -2549,8 +2578,7 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                         name: value
                         for name, value in os.environ.items()
                         if not any(
-                            marker in name.upper()
-                            for marker in _SENSITIVE_CHILD_ENV_MARKERS
+                            marker in name.upper() for marker in _SENSITIVE_CHILD_ENV_MARKERS
                         )
                     }
                     business_env.update(
@@ -2836,7 +2864,8 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                     progress_logs.append(progress_state)
                 if performance_run is not None and runtime_receipt:
                     performance_runtime_lifecycles.append(runtime_receipt)
-                failure = safe_subprocess_evidence(
+                failure = (
+                    safe_subprocess_evidence(
                         "product_real_ui",
                         stage="real_ui_driver",
                         returncode=None,
@@ -2844,7 +2873,10 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                         stderr=getattr(exc, "stderr", None),
                         error=exc,
                         environment=env,
-                    ) | progress_state | {"run_index": child_index}
+                    )
+                    | progress_state
+                    | {"run_index": child_index}
+                )
                 child_failures.append(failure)
                 continue
             if performance_run is not None:
@@ -2865,9 +2897,9 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
             )
             if completed.returncode != 0 or not raw_path.is_file():
                 failure = {
-                        **child_outcome,
-                        "child_output": safe_evidence_value(child_output),
-                        "run_index": child_index,
+                    **child_outcome,
+                    "child_output": safe_evidence_value(child_output),
+                    "run_index": child_index,
                 }
                 child_failures.append(failure)
                 continue
@@ -2888,13 +2920,13 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                 )
             except EvidenceError as exc:
                 failure = {
-                        **child_outcome,
-                        "child_output": safe_evidence_value(child_output),
-                        "run_index": child_index,
-                        "exception": safe_exception_evidence(
-                            "product_real_ui_validation",
-                            exc,
-                        ),
+                    **child_outcome,
+                    "child_output": safe_evidence_value(child_output),
+                    "run_index": child_index,
+                    "exception": safe_exception_evidence(
+                        "product_real_ui_validation",
+                        exc,
+                    ),
                 }
                 child_failures.append(failure)
                 continue
