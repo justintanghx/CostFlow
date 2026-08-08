@@ -152,7 +152,8 @@ class _ProjectionRunner:
                 rows.sort(key=lambda row: row["split_amount"], reverse=True)
                 return rows
             if "count(*) over() as query_total_count" in normalized:
-                assert "round(coalesce(leaf.split_amount, 0)::numeric, 2)" in normalized
+                assert "as _query_split_amount" in normalized
+                assert "(flow._query_split_amount) ~" in normalized
                 assert " desc" in normalized
                 assert normalized.endswith("limit %s offset %s")
                 rows.sort(key=lambda row: row["split_amount"], reverse=True)
@@ -250,7 +251,12 @@ def test_flow_projection_empty_filter_reads_all_non_hidden_projects() -> None:
 
 
 def test_flow_projection_uses_keyset_cursor_and_stable_revision_hash() -> None:
+    from business_api.postgres_read_models import _apply_flow_query, _flow_detail
+    from costflow.services.cloud_runtime import _canonical_flow_row_bytes
+
     runner = _ProjectionRunner()
+    for row in runner.details:
+        row["canonical_content_row"] = _canonical_flow_row_bytes(_flow_detail(row)).decode("utf-8")
     client = _client(runner)
 
     first = client.get(
@@ -350,11 +356,61 @@ def test_flow_projection_uses_keyset_cursor_and_stable_revision_hash() -> None:
     )
     assert any(
         "count(*) over() as query_total_count" in sql
-        and "round(coalesce(leaf.split_amount, 0)::numeric, 2)" in sql
+        and "as _query_split_amount" in sql
+        and "(flow._query_split_amount) ~" in sql
         and " desc" in sql
         and sql.endswith("limit %s offset %s")
         for sql in detail_sql
     )
+    assert not any(
+        "as _query_split_amount" in sql and "count(*) over() as query_total_count" not in sql
+        for sql in detail_sql
+    )
+
+    numeric_contract_rows = [
+        {"row_id": str(index), "request_no": value}
+        for index, value in enumerate(("$2", "2.0", " 2", "2", "1,000", "10", "abc"))
+    ]
+    assert [
+        row["request_no"]
+        for row in _apply_flow_query(
+            numeric_contract_rows,
+            {"filters": {}, "sorts": [["request_no", "asc"]], "search": ""},
+        )
+    ] == ["2", "2.0", "10", " 2", "$2", "1,000", "abc"]
+    assert [
+        row["request_no"]
+        for row in _apply_flow_query(
+            numeric_contract_rows,
+            {
+                "filters": {"request_no": {"num_min": 2.0, "num_max": 2.0}},
+                "sorts": [],
+                "search": "",
+            },
+        )
+    ] == ["2.0", "2"]
+    stable_contract_rows = [
+        {
+            "recognized_project_id": project_id,
+            "record_id": record_id,
+            "sort_order": 0,
+            "row_id": row_id,
+            "source_key": "speed_lark",
+            "request_no": "stable match",
+        }
+        for project_id, record_id, row_id in (
+            ("project-2", 1, "row-c"),
+            ("project-1", 2, "row-b"),
+            ("project-1", 1, "row-a"),
+        )
+    ]
+    assert [
+        row["row_id"]
+        for row in _apply_flow_query(
+            stable_contract_rows,
+            {"filters": {}, "sorts": [], "search": "stablematch"},
+        )
+    ] == ["row-a", "row-b", "row-c"]
 
 
 def test_flow_projection_user_without_edit_scope_still_reads_non_hidden_rows() -> None:

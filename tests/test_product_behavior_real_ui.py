@@ -497,6 +497,29 @@ def test_real_search_entry_changes_runtime_results(
     assert search_receipt["all_matches_point_to_actual_cells"] is True
     assert search_receipt["state_change_observed"] is True
 
+    real_main_window._v2_dyn_grid.apply_authoritative_rows(
+        rows=[],
+        mode=ViewMode.FLOW,
+        flat_layout=True,
+    )
+    real_main_window._v2_base_grid_rows = []
+    incomplete_binding = probe._binding_for("view:flow:search")
+    assert incomplete_binding["interaction"]["allow_empty_result"] is True
+    assert incomplete_binding["interaction"]["authoritative_complete_result"] is True
+    real_main_window._v2_cloud_flow_base_snapshot = SimpleNamespace(revision="r1")
+    real_main_window._v2_cloud_flow_base_rows = []
+    real_main_window._v2_cloud_flow_base_total_count = 0
+    real_main_window._v2_cloud_flow_base_next_cursor = ""
+    real_main_window._v2_cloud_flow_base_verified_complete = True
+    empty_binding = probe._binding_for("view:flow:search")
+    assert empty_binding["interaction"]["allow_empty_result"] is True
+    assert empty_binding["interaction"]["authoritative_complete_result"] is False
+    _, empty_state = harness._perform(empty_binding, real_main_window)
+    empty_receipt = empty_state["interaction_receipt"]
+    assert empty_receipt["after_match_count"] == 0
+    assert empty_receipt["after_list_count"] == 1
+    assert empty_receipt["empty_authoritative_result_observed"] is True
+
 
 def test_modal_action_executes_without_leaving_a_modal(real_main_window) -> None:
     from PyQt6.QtGui import QAction
@@ -915,6 +938,7 @@ def test_current_harness_uses_allowed_outer_runner_phase_in_success_payload(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    scenario_lifecycle: list[str] = []
     if configured_phase is None:
         monkeypatch.delenv(
             "COSTFLOW_PRODUCT_BEHAVIOR_EVIDENCE_PHASE",
@@ -950,7 +974,12 @@ def test_current_harness_uses_allowed_outer_runner_phase_in_success_payload(
         def close():
             return None
 
+        @staticmethod
+        def prepare_operation(operation):
+            scenario_lifecycle.append(f"prepare:{operation['operation_id']}")
+
         def scenario_binding(self, _scenario):
+            scenario_lifecycle.append("binding:view.project_budget.structure")
             self._operation_progress_callback(
                 {
                     "snapshot_scope": "flow",
@@ -963,12 +992,13 @@ def test_current_harness_uses_allowed_outer_runner_phase_in_success_payload(
             return {
                 "target": real_main_window,
                 "control_id": "window.inspect",
-                "semantic_control_id": "scenario.progress",
+                "semantic_control_id": "view.project_budget.structure",
                 "interaction": {"kind": "inspect"},
             }
 
         @staticmethod
         def capture_scenario_state(_scenario):
+            scenario_lifecycle.append("capture:view.project_budget.structure")
             return {"ready": True}
 
     probe = FakeProbe()
@@ -981,7 +1011,7 @@ def test_current_harness_uses_allowed_outer_runner_phase_in_success_payload(
     contract = _contract(tmp_path / "contract.json")
     contract_payload = json.loads(contract.read_text(encoding="utf-8"))
     contract_payload["runtime_scenarios"] = [
-        {"id": "scenario.progress", "required_state_paths": ["ready"]}
+        {"id": "view.project_budget.structure", "required_state_paths": ["ready"]}
     ]
     _write_json(contract, contract_payload)
     performance_run = None
@@ -1016,7 +1046,8 @@ def test_current_harness_uses_allowed_outer_runner_phase_in_success_payload(
     progress = [
         json.loads(line.removeprefix("PRODUCT_PROGRESS "))
         for line in capsys.readouterr().out.splitlines()
-        if line.startswith("PRODUCT_PROGRESS ") and '"operation_id":"scenario.progress"' in line
+        if line.startswith("PRODUCT_PROGRESS ")
+        and '"operation_id":"view.project_budget.structure"' in line
     ]
     assert [(row["event"], row["stage"]) for row in progress] == [
         ("start", "scenario"),
@@ -1024,6 +1055,11 @@ def test_current_harness_uses_allowed_outer_runner_phase_in_success_payload(
         ("done", "scenario"),
     ]
     assert progress[-1]["status"] == "GREEN"
+    assert scenario_lifecycle == [
+        "prepare:view:project_budget:enter",
+        "binding:view.project_budget.structure",
+        "capture:view.project_budget.structure",
+    ]
     assert not hasattr(probe, "_operation_progress_callback")
 
 
@@ -2884,9 +2920,11 @@ def test_current_probe_reuses_loopback_cloud_runtime_driver(
     assert contract.org_id == "org-a"
     assert contract.project_id == "project-a"
     assert first_build["authority_project_id"] == "__org__"
+    assert first_build["initial_selected_project_ids"] == ("project-a",)
     assert first_build["cache_path"] == tmp_path / "verified-cloud-snapshot.json"
     assert second_build["account"].account_id == "account-b"
     assert second_build["authority_project_id"] == "__org__"
+    assert second_build["initial_selected_project_ids"] == ("project-a",)
     assert second_build["cache_path"] == (
         tmp_path / "second-client" / "verified-cloud-snapshot.json"
     )
@@ -2960,15 +2998,19 @@ def test_import_second_client_readback_loads_real_authority_view(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     loaded: list[str] = []
+    snapshots = [
+        SimpleNamespace(
+            projection_revision="view-revision-11",
+            content_hash="0" * 64,
+        ),
+        SimpleNamespace(
+            projection_revision="view-revision-12",
+            content_hash="a" * 64,
+        ),
+    ]
     second = SimpleNamespace(
         window=real_main_window,
-        load_view=lambda view: (
-            loaded.append(view)
-            or SimpleNamespace(
-                projection_revision="view-revision-12",
-                content_hash="a" * 64,
-            )
-        ),
+        load_view=lambda view: loaded.append(view) or snapshots.pop(0),
     )
     context = harness.HarnessContext(
         kind="current",
@@ -3004,6 +3046,19 @@ def test_import_second_client_readback_loads_real_authority_view(
             "totals": {},
         },
     )
+    primary_reloads: list[str] = []
+    monkeypatch.setattr(
+        probe,
+        "_load_primary_import_view",
+        lambda import_type: (
+            primary_reloads.append(import_type)
+            or {
+                "visible_record_ids": ["row-a"],
+                "authority_revision": "view-revision-12",
+                "authority_content_hash": "a" * 64,
+            }
+        ),
+    )
 
     state = probe._second_client_import_readback(
         "source_speed_lark",
@@ -3014,7 +3069,8 @@ def test_import_second_client_readback_loads_real_authority_view(
         },
     )
 
-    assert loaded == ["flow"]
+    assert loaded == ["flow", "flow"]
+    assert primary_reloads == ["source_speed_lark"]
     assert state["visible_record_ids"] == ["row-a"]
     assert state["authority_revision"] == 12
     assert state["view_revision"] == "view-revision-12"
@@ -3026,8 +3082,12 @@ def test_import_primary_readback_refreshes_same_authority_view(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    requested: list[ViewMode] = []
-    awaited: list[tuple[str, bool]] = []
+    loaded: list[str] = []
+    snapshot = SimpleNamespace(
+        projection_revision="view-revision-13",
+        content_hash="b" * 64,
+    )
+    desktop = SimpleNamespace(load_view=lambda view: loaded.append(view) or snapshot)
     context = harness.HarnessContext(
         kind="current",
         phase="behavior",
@@ -3045,20 +3105,9 @@ def test_import_primary_readback_refreshes_same_authority_view(
         close_callback=lambda: None,
         cleanup_callback=lambda: None,
         backend="postgres_staging",
+        desktop=desktop,
     )
     real_main_window._v2_view_mode = ViewMode.FLOW
-    monkeypatch.setattr(
-        real_main_window,
-        "_v2_request_authoritative_view",
-        lambda mode: requested.append(mode) or True,
-    )
-    monkeypatch.setattr(
-        probe,
-        "_await_authoritative_view",
-        lambda view, *, enable_change_listener=False: awaited.append(
-            (view, enable_change_listener)
-        ),
-    )
     monkeypatch.setattr(
         probe,
         "_grid_state",
@@ -3070,16 +3119,9 @@ def test_import_primary_readback_refreshes_same_authority_view(
             "totals": {},
         },
     )
-    monkeypatch.setattr(
-        probe,
-        "_revision_and_hash",
-        lambda: ("view-revision-13", "b" * 64),
-    )
-
     state = probe._load_primary_import_view("source_ramp")
 
-    assert requested == [ViewMode.FLOW]
-    assert awaited == [("flow", True)]
+    assert loaded == ["flow"]
     assert state["authority_revision"] == "view-revision-13"
     assert state["authority_content_hash"] == "b" * 64
 
@@ -3115,11 +3157,12 @@ def test_off_process_import_drains_projection_jobs_before_stable_readback(
     monkeypatch.setattr(
         probe,
         "_fixture_for_import",
-        lambda _import_type: harness.ProductImportFixture(
-            "off_process_cost",
+        lambda import_type: harness.ProductImportFixture(
+            import_type,
             fixture_path,
             "a" * 64,
-            "incremental",
+            "snapshot" if import_type == "source_ramp" else "incremental",
+            "other_ramp" if import_type == "source_ramp" else "",
         ),
     )
     monkeypatch.setattr(probe, "_await_current_permission_snapshot", lambda: None)
@@ -3138,18 +3181,47 @@ def test_off_process_import_drains_projection_jobs_before_stable_readback(
     real_main_window._v2_on_business_import_confirmed = lambda *_args: None
     lifecycle: list[str] = []
 
-    def invoke(window, _fixture) -> None:
-        receipt = {
-            "run_id": "off-process-run",
-            "operation_id": "off-process-operation",
-            "revision": 7,
-            "audit_id": "off-process-audit",
-            "entity_type": "off_process_cost",
-        }
+    class SnapshotWorker:
+        def __init__(self, import_type: str) -> None:
+            self.import_type = import_type
+            self.running = True
+
+        def isRunning(self) -> bool:
+            return self.running
+
+        def cancel(self) -> None:
+            lifecycle.append(f"snapshot_cancel:{self.import_type}")
+
+        def wait(self, _milliseconds: int) -> bool:
+            lifecycle.append(f"snapshot_wait:{self.import_type}")
+            self.running = False
+            return True
+
+    def invoke(window, fixture) -> None:
+        if fixture.import_type == "source_ramp":
+            receipt = {
+                "run_id": "ramp-run",
+                "operation_id": "ramp-operation",
+                "revision": 7,
+                "source_batch_id": "ramp-batch",
+                "source_key": "ramp",
+                "business_changed": False,
+                "receipt_status": "audit_only",
+                "queued_jobs": [],
+            }
+        else:
+            receipt = {
+                "run_id": "off-process-run",
+                "operation_id": "off-process-operation",
+                "revision": 7,
+                "audit_id": "off-process-audit",
+                "entity_type": "off_process_cost",
+            }
         window._v2_on_business_import_preview(None, receipt)
         QMessageBox.question(window, "confirm", "confirm")
-        lifecycle.append("confirmed")
+        lifecycle.append(f"confirmed:{fixture.import_type}")
         window._v2_on_business_import_confirmed(None, receipt)
+        window._v2_cloud_snapshot_worker = SnapshotWorker(fixture.import_type)
 
     monkeypatch.setattr(authority_driver, "invoke_import_ui_entry", invoke)
     monkeypatch.setenv(
@@ -3198,6 +3270,9 @@ def test_off_process_import_drains_projection_jobs_before_stable_readback(
         return [{"job_id": job_ids[0], "status": "succeeded"}]
 
     def read_jobs(_dsn, *, run_id):
+        if run_id == "ramp-operation":
+            lifecycle.append("ramp_jobs_empty")
+            return []
         assert run_id == "off-process-operation"
         return snapshots[0]
 
@@ -3245,13 +3320,29 @@ def test_off_process_import_drains_projection_jobs_before_stable_readback(
     assert len(progress_event_times) == 3
     assert progress_event_times == sorted(progress_event_times)
     assert lifecycle == [
-        "confirmed",
+        "confirmed:off_process_cost",
         "run_once:job-fingerprint",
         "run_once:job-split",
         "run_once:job-project",
+        "snapshot_cancel:off_process_cost",
+        "snapshot_wait:off_process_cost",
         "primary_readback",
-        "export_readback",
         "second_client_readback",
+        "export_readback",
+    ]
+
+    lifecycle.clear()
+    ramp_result = probe._execute_import_roundtrip("source_ramp")
+
+    assert ramp_result["visible_record_ids"] == ["off-process-1"]
+    assert lifecycle == [
+        "confirmed:source_ramp",
+        "ramp_jobs_empty",
+        "snapshot_cancel:source_ramp",
+        "snapshot_wait:source_ramp",
+        "primary_readback",
+        "second_client_readback",
+        "export_readback",
     ]
 
 
@@ -3438,6 +3529,7 @@ def test_operation_primary_error_survives_probe_cleanup_timeout(
 def test_contract_view_and_scenario_preflight_bindings_are_complete(
     real_main_window,
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     contract = json.loads(
         (ROOT / "scripts/product_behavior_parity_contract_v1.json").read_text(encoding="utf-8")
@@ -3465,8 +3557,16 @@ def test_contract_view_and_scenario_preflight_bindings_are_complete(
             row_id="preflight-beta",
             record_id=2,
             level=0,
-            cells={"request_no": "Beta request", "payee": "Vendor B"},
-            raw_cells={"request_no": "Beta request", "payee": "Vendor B"},
+            cells={
+                "attributed_contract": "CONTRACT-UNIQUE",
+                "request_no": "Beta request",
+                "payee": "Vendor B",
+            },
+            raw_cells={
+                "attributed_contract": "CONTRACT-UNIQUE",
+                "request_no": "Beta request",
+                "payee": "Vendor B",
+            },
         ),
         GridRow(
             row_id="preflight-alpha",
@@ -3526,6 +3626,7 @@ def test_contract_view_and_scenario_preflight_bindings_are_complete(
     observed_order.append(("binding", binding["control_id"]))
     assert observed_order == [("prepare", "flow"), ("binding", "grid.filter")]
     assert binding["interaction"]["kind"] == "grid_header_filter"
+    assert binding["interaction"]["selected_value"] == "CONTRACT-UNIQUE"
     _, observation = harness._perform(binding, real_main_window)
     assert observation["interaction_receipt"]["modal_observed"] is True
     filtered_state = probe.capture_operation_state(operation)
@@ -3539,6 +3640,38 @@ def test_contract_view_and_scenario_preflight_bindings_are_complete(
         probe.operation_binding({"operation_id": "view:flow:search"})["interaction"]["kind"]
         == "search_query"
     )
+
+    observed_order.clear()
+    real_main_window._v2_cloud_flow_query_hash = "query-hash"
+
+    def restore_flow_base_page() -> bool:
+        observed_order.append(("restore", "flow"))
+        real_main_window._v2_cloud_flow_query_hash = ""
+        return True
+
+    monkeypatch.setattr(
+        real_main_window,
+        "_v2_restore_flow_base_page",
+        restore_flow_base_page,
+    )
+    operation = {"operation_id": "view:flow:sort"}
+    probe.prepare_operation(operation)
+    binding = probe.operation_binding(operation)
+    observed_order.append(("binding", binding["control_id"]))
+    assert observed_order == [
+        ("restore", "flow"),
+        ("prepare", "flow"),
+        ("binding", "grid.sort"),
+    ]
+    assert real_main_window._v2_cloud_flow_query_hash == ""
+
+    monkeypatch.setenv("COSTFLOW_PRODUCT_BEHAVIOR_PROJECT_ID", "project-a")
+    real_main_window._v2_view_mode = ViewMode.PROJECT_BUDGET
+    real_main_window._v2_cloud_project_id = "__org__"
+    real_main_window._v2_cloud_selected_project_ids = ()
+    probe.prepare_operation({"operation_id": "view:project_budget:refresh"})
+    assert real_main_window._v2_cloud_project_id == "project-a"
+    assert real_main_window._v2_cloud_selected_project_ids == ("project-a",)
 
     for operation in ("filter", "search", "sort"):
         cost_report_binding = probe.operation_binding(
@@ -4291,12 +4424,18 @@ def test_sse_terminal_uses_real_runtime_mutation_and_preserves_grid_state(
         ]
     }
 
+    listener_callbacks = []
+
     class Runtime:
         def submit_mutation(self, _command):
+            event = SimpleNamespace(sequence=2)
             real_main_window._v2_cloud_snapshot = SimpleNamespace(
                 revision="r2",
+                event_sequence=2,
                 manifest=SimpleNamespace(revision="r2", content_hash="hash-r2"),
             )
+            for callback in tuple(listener_callbacks):
+                callback(1, SimpleNamespace(view_key="flow"), event)
             return SimpleNamespace(event_sequence=2)
 
     context = harness.HarnessContext(
@@ -4321,6 +4460,7 @@ def test_sse_terminal_uses_real_runtime_mutation_and_preserves_grid_state(
     real_main_window._v2_view_mode = ViewMode.FLOW
     real_main_window._v2_cloud_snapshot = SimpleNamespace(
         revision="r1",
+        event_sequence=1,
         manifest=SimpleNamespace(revision="r1", content_hash="hash-r1"),
     )
     real_main_window._v2_dyn_grid.apply_authoritative_rows(
@@ -4337,7 +4477,13 @@ def test_sse_terminal_uses_real_runtime_mutation_and_preserves_grid_state(
         flat_layout=True,
     )
     real_main_window._v2_grid_header_filters = {"cost_code": SimpleNamespace(selected_values=None)}
-    listener = SimpleNamespace(isRunning=lambda: True)
+    listener = SimpleNamespace(
+        isRunning=lambda: True,
+        changed=SimpleNamespace(
+            connect=listener_callbacks.append,
+            disconnect=listener_callbacks.remove,
+        ),
+    )
     revalidation_events: list[object] = []
 
     def request_authoritative_view(mode) -> bool:
@@ -4436,8 +4582,16 @@ def test_import_fixture_manifest_can_be_bound_by_terminal_fixture(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    fixture = tmp_path / "fixture.xlsx"
-    fixture.write_bytes(b"fixture-manifest-binding")
+    fixture = tmp_path / "legacy-fixture.xlsx"
+    fixture.write_bytes(b"legacy-fixture-manifest-binding")
+    signed_fixture = tmp_path / "signed-fixture.xlsx"
+    signed_fixture.write_bytes(b"signed-fixture-binding")
+    legacy_ramp = tmp_path / "legacy-ramp.zip"
+    legacy_ramp.write_bytes(b"one-row-ramp-fixture")
+    signed_other_ramp = tmp_path / "other-ramp.csv"
+    signed_other_ramp.write_bytes(b"complete-other-ramp")
+    signed_construction_ramp = tmp_path / "construction-ramp.csv"
+    signed_construction_ramp.write_bytes(b"complete-construction-ramp")
     scenario = _write_json(
         tmp_path / "scenario.json",
         {
@@ -4446,7 +4600,15 @@ def test_import_fixture_manifest_can_be_bound_by_terminal_fixture(
                     "import_type": "source_speed_lark",
                     "file": fixture.name,
                     "sha256": harness._sha256(fixture),
-                }
+                    "import_mode": "incremental",
+                },
+                {
+                    "import_type": "source_ramp",
+                    "file": legacy_ramp.name,
+                    "sha256": harness._sha256(legacy_ramp),
+                    "import_mode": "snapshot",
+                    "form_key": "other_ramp",
+                },
             ]
         },
     )
@@ -4454,10 +4616,31 @@ def test_import_fixture_manifest_can_be_bound_by_terminal_fixture(
     context = harness.HarnessContext(
         kind="current",
         phase="behavior",
-        fixture={"import_fixture_manifest": str(scenario)},
+        fixture={
+            "import_fixture_manifest": str(scenario),
+            "signed_gui_import_fixtures": [
+                {
+                    "import_type": "source_speed_lark",
+                    "file": str(signed_fixture),
+                    "sha256": harness._sha256(signed_fixture),
+                },
+                {
+                    "import_type": "source_ramp",
+                    "form_key": "construction_ramp",
+                    "file": str(signed_construction_ramp),
+                    "sha256": harness._sha256(signed_construction_ramp),
+                },
+                {
+                    "import_type": "source_ramp",
+                    "form_key": "other_ramp",
+                    "file": str(signed_other_ramp),
+                    "sha256": harness._sha256(signed_other_ramp),
+                },
+            ],
+        },
         fixture_path=tmp_path / "fixture.json",
         profile_root=tmp_path,
-        contract={"required_imports": ["source_speed_lark"]},
+        contract={"required_imports": ["source_speed_lark", "source_ramp"]},
         entry_inventory={},
         runtime_root=ROOT,
         runtime_binding=_git_binding(),
@@ -4470,7 +4653,19 @@ def test_import_fixture_manifest_can_be_bound_by_terminal_fixture(
         backend="postgres_staging",
     )
 
-    assert probe._fixture_for_import("source_speed_lark").path == fixture.resolve()
+    assert probe._fixture_for_import("source_speed_lark") == harness.ProductImportFixture(
+        import_type="source_speed_lark",
+        path=signed_fixture.resolve(),
+        sha256=harness._sha256(signed_fixture),
+        import_mode="incremental",
+    )
+    assert probe._fixture_for_import("source_ramp") == harness.ProductImportFixture(
+        import_type="source_ramp",
+        path=signed_other_ramp.resolve(),
+        sha256=harness._sha256(signed_other_ramp),
+        import_mode="snapshot",
+        form_key="other_ramp",
+    )
 
 
 def test_old_runtime_binding_is_fixed_to_confirmed_2_1_27() -> None:

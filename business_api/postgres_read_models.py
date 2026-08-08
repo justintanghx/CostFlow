@@ -6,6 +6,7 @@ import base64
 import binascii
 import hashlib
 import json
+import math
 import re
 import threading
 import time
@@ -49,6 +50,14 @@ QueryRunner = Callable[[str, tuple[Any, ...]], Sequence[Mapping[str, Any]]]
 ORG_ID = "local"
 YES_VALUE = "是"
 NO_VALUE = "否"
+
+_FLOW_METADATA_ONLY_EVENTS = frozenset(
+    {
+        ("upsert", "ai_cost_analysis"),
+        ("delete", "ai_cost_analysis"),
+        ("restore", "ai_cost_analysis"),
+    }
+)
 
 PROFILE_NUMERIC_FIELDS = (
     "floor_count",
@@ -271,7 +280,9 @@ class PostgresReadModelProvider:
         rows: list[dict[str, Any]] = []
         entity_revisions: dict[str, int] = {}
         custom_column_keys = [
-            _text(item.get("column_key")) for item in active_custom_columns if item.get("column_key")
+            _text(item.get("column_key"))
+            for item in active_custom_columns
+            if item.get("column_key")
         ]
         custom_values = self._custom_cell_values(
             "project_info",
@@ -296,7 +307,9 @@ class PostgresReadModelProvider:
             )
             entity_revisions[project_id] = _int(row.get("profile_revision"))
             for column_key in custom_column_keys:
-                custom_revision_keys.append(f"custom_cell_value:project_info:{project_id}:{column_key}")
+                custom_revision_keys.append(
+                    f"custom_cell_value:project_info:{project_id}:{column_key}"
+                )
         for entity_key, revision in self._revision_map(custom_revision_keys).items():
             entity_revisions[entity_key.removeprefix("custom_cell_value:")] = revision
         return {
@@ -319,9 +332,7 @@ class PostgresReadModelProvider:
         cached_only: bool = False,
     ) -> dict[str, Any]:
         del include_unconfirmed
-        requested_project_ids = tuple(
-            sorted({_text(item) for item in project_ids if _text(item)})
-        )
+        requested_project_ids = tuple(sorted({_text(item) for item in project_ids if _text(item)}))
         snapshot = self._project_rollup_snapshot()
         output_revision = _int(snapshot.get("output_revision"))
         active_custom_columns = self._custom_columns("cost_summary")
@@ -330,13 +341,13 @@ class PostgresReadModelProvider:
         requested_project_types = {_text(item) for item in project_types if _text(item)}
         requested_cost_owners = {_text(item) for item in cost_owners if _text(item)}
         custom_column_keys = [
-            _text(item.get("column_key")) for item in active_custom_columns if item.get("column_key")
+            _text(item.get("column_key"))
+            for item in active_custom_columns
+            if item.get("column_key")
         ]
         custom_values = self._custom_cell_values(
             "cost_summary",
-            row_keys=tuple(
-                _text(row.get("project_id")) for row in snapshot["rows"]
-            ),
+            row_keys=tuple(_text(row.get("project_id")) for row in snapshot["rows"]),
             column_keys=tuple(custom_column_keys),
         )
         revision_keys: list[str] = []
@@ -346,7 +357,10 @@ class PostgresReadModelProvider:
             values = _json_dict(row.get("values"))
             if requested_project_ids and project_id not in requested_project_ids:
                 continue
-            if requested_project_types and values["summary_project_type"] not in requested_project_types:
+            if (
+                requested_project_types
+                and values["summary_project_type"] not in requested_project_types
+            ):
                 continue
             if requested_cost_owners and values["summary_cost_owner"] not in requested_cost_owners:
                 continue
@@ -370,9 +384,7 @@ class PostgresReadModelProvider:
                 )
             )
             for column_key in custom_column_keys:
-                revision_keys.append(
-                    f"custom_cell_value:cost_summary:{project_id}:{column_key}"
-                )
+                revision_keys.append(f"custom_cell_value:cost_summary:{project_id}:{column_key}")
         revision_map = self._revision_map(revision_keys)
         entity_revisions: dict[str, int] = {}
         for project_id in included_project_ids:
@@ -407,9 +419,7 @@ class PostgresReadModelProvider:
         scope_key: str,
     ) -> dict[str, Any]:
         """Return the one persisted financial definition shared by every view."""
-        clean_project_ids = {
-            _text(item) for item in project_ids if _text(item)
-        }
+        clean_project_ids = {_text(item) for item in project_ids if _text(item)}
         snapshot = self._project_rollup_snapshot()
         rows = [
             {
@@ -532,9 +542,7 @@ class PostgresReadModelProvider:
         payload_rows = []
         for row in rows:
             normalized = _row_dict(row)
-            child_payments = by_parent.get(
-                _text(normalized.get("off_process_cost_id")), []
-            )
+            child_payments = by_parent.get(_text(normalized.get("off_process_cost_id")), [])
             normalized["payments"] = child_payments
             normalized["op_paid_amount"] = round(
                 sum(_to_float(payment.get("amount")) for payment in child_payments),
@@ -608,9 +616,9 @@ class PostgresReadModelProvider:
         )
         if not manifest_rows:
             raise ReadModelUnavailable("source transaction snapshot manifest is unavailable")
-        if clean_source_keys and {
-            _text(row.get("source_key")) for row in manifest_rows
-        } != set(clean_source_keys):
+        if clean_source_keys and {_text(row.get("source_key")) for row in manifest_rows} != set(
+            clean_source_keys
+        ):
             raise ReadModelUnavailable(
                 "source transaction snapshot manifest is incomplete for the requested scope"
             )
@@ -631,9 +639,7 @@ class PostgresReadModelProvider:
         )
         aggregate_hash = hashlib.sha256(manifest_canonical.encode("utf-8")).hexdigest()
         if len(manifest_rows) == 1:
-            projection_revision = (
-                f"source_transactions:{_int(manifest_rows[0].get('revision'))}"
-            )
+            projection_revision = f"source_transactions:{_int(manifest_rows[0].get('revision'))}"
         else:
             projection_revision = f"source_transactions:{aggregate_hash[:24]}"
         scope_hash = _source_scope_hash(clean_source_keys)
@@ -778,12 +784,8 @@ class PostgresReadModelProvider:
         revisions = revision_rows[0]
         flow_revision = _int(revisions.get("flow_revision"))
         if flow_revision <= 0:
-            raise ReadModelUnavailable(
-                "worker applied amount requires a flow projection revision"
-            )
-        vendor_resolution_revision = _int(
-            revisions.get("vendor_resolution_revision")
-        )
+            raise ReadModelUnavailable("worker applied amount requires a flow projection revision")
+        vendor_resolution_revision = _int(revisions.get("vendor_resolution_revision"))
         if (
             vendor_resolution_revision <= 0
             or _int(revisions.get("vendor_resolution_batch_row_count")) < 0
@@ -803,8 +805,7 @@ class PostgresReadModelProvider:
             validate_vendor_resolution_coverage(dict(coverage_rows[0]))
         except (TypeError, ValueError, RuntimeError) as exc:
             raise ReadModelUnavailable(
-                "worker applied amount requires complete current vendor resolution "
-                f"coverage: {exc}"
+                f"worker applied amount requires complete current vendor resolution coverage: {exc}"
             ) from exc
         projection_revision = _a8_component_revision(
             "worker_roster",
@@ -865,9 +866,7 @@ class PostgresReadModelProvider:
         )
         page_match_names = sorted(
             {
-                _text(row.get("recognized_name") or row.get("worker_name"))
-                .strip()
-                .casefold()
+                _text(row.get("recognized_name") or row.get("worker_name")).strip().casefold()
                 for row in rows[:clean_limit]
                 if _text(row.get("recognized_name") or row.get("worker_name")).strip()
             }
@@ -912,21 +911,18 @@ class PostgresReadModelProvider:
         for row in applied_rows:
             payee_name = _text(row.get("payee_name")).strip().casefold()
             if payee_name:
-                applied_by_name[payee_name] = (
-                    applied_by_name.get(payee_name, 0.0)
-                    + _to_float(row.get("applied_amount"))
+                applied_by_name[payee_name] = applied_by_name.get(payee_name, 0.0) + _to_float(
+                    row.get("applied_amount")
                 )
         has_more = len(rows) > clean_limit
         page_rows: list[dict[str, Any]] = []
-        seen_worker_groups = {
-            _text(after[0]).strip().casefold()
-        } if after else set()
+        seen_worker_groups = {_text(after[0]).strip().casefold()} if after else set()
         for raw_row in rows[:clean_limit]:
             row = _row_dict(raw_row)
             worker_group = _text(row.get("worker_name")).strip().casefold()
-            match_name = _text(
-                row.get("recognized_name") or row.get("worker_name")
-            ).strip().casefold()
+            match_name = (
+                _text(row.get("recognized_name") or row.get("worker_name")).strip().casefold()
+            )
             if worker_group in seen_worker_groups:
                 row["wk_applied_amount"] = ""
             else:
@@ -989,7 +985,9 @@ class PostgresReadModelProvider:
         projection_revision = _int(revision_row.get("revision"))
         generated_at = _text(revision_row.get("generated_at"))
         scope_hash = _a8_scope_hash(read_model)
-        after = _decode_a8_cursor(cursor, projection_revision=projection_revision, scope_hash=scope_hash)
+        after = _decode_a8_cursor(
+            cursor, projection_revision=projection_revision, scope_hash=scope_hash
+        )
         first_column, second_column = cursor_columns
         where = ""
         params: tuple[Any, ...] = (self._org_id,)
@@ -1373,6 +1371,7 @@ class PostgresReadModelProvider:
                 ) scope on true
                 """
                 detail_params = (self._org_id, self._org_id)
+            canonical_content_row_sql = _flow_canonical_row_sql(recognized_project_sql)
             detail_query = f"""
                 {scope_cte_sql}
                 select {recognized_project_sql} as recognized_project_id,
@@ -1415,7 +1414,7 @@ class PostgresReadModelProvider:
                         coalesce(source.desc_project, '') as desc_project,
                         coalesce(adjustment.adjustment_log, '') as adjustment_log,
                         ''::text as download_info,
-                        {_flow_canonical_row_sql(recognized_project_sql)}
+                       {canonical_content_row_sql}
                           as canonical_content_row
                 {detail_from_sql}
                 cross join attribution_lookup attribution_map
@@ -1494,17 +1493,33 @@ class PostgresReadModelProvider:
                     detail_params[-1],
                 )
             elif flow_query is not None:
-                where_sql, query_params, order_sql = _flow_query_sql(
-                    flow_query,
-                    recognized_project_sql=cursor_project_sql,
+                query_cells_sql = ",\n                       ".join(
+                    f"{_flow_query_cell_sql(key)} as _query_{key}" for key in _FLOW_QUERY_COLUMNS
                 )
-                detail_query = detail_query.replace(
+                query_base_sql = detail_query.replace(
                     f"select {recognized_project_sql} as recognized_project_id,",
-                    "select count(*) over() as query_total_count, "
-                    f"{recognized_project_sql} as recognized_project_id,",
+                    f"select {recognized_project_sql} as recognized_project_id,\n"
+                    f"                       {query_cells_sql},",
                     1,
                 )
-                detail_query += where_sql
+                query_base_sql = query_base_sql.replace(
+                    f"{canonical_content_row_sql}\n                          as canonical_content_row",
+                    "''::text as canonical_content_row",
+                    1,
+                )
+                where_sql, query_params, order_sql = _flow_query_sql(
+                    flow_query,
+                    recognized_project_sql="flow.recognized_project_id",
+                    materialized_alias="flow",
+                )
+                detail_query = f"""
+                with authoritative_flow as materialized (
+                  {query_base_sql}
+                )
+                select count(*) over() as query_total_count, flow.*
+                from authoritative_flow flow
+                where true{where_sql}
+                """
                 params = (*detail_params, *query_params, clean_limit, query_offset)
             elif cursor_key is not None:
                 detail_query += f"""
@@ -1587,6 +1602,8 @@ class PostgresReadModelProvider:
                 rollups = [deepcopy(row) for row in cached_base["rollups"]]
                 base_total_count = _int(cached_base.get("total_count"))
                 full_content_hash = _text(cached_base.get("full_content_hash"))
+                content_inventory = tuple(cached_base.get("content_inventory") or ())
+                query_inventory_rows = tuple(cached_base.get("query_inventory_rows") or ())
                 base_footer_totals = dict(cached_base.get("footer_totals") or {})
             else:
                 if clean_project_ids:
@@ -1660,6 +1677,7 @@ class PostgresReadModelProvider:
                     unpaged_detail_query,
                     detail_params,
                 )
+                query_inventory_rows = _flow_query_inventory_rows(content_inventory)
                 if (
                     raw_rollups
                     and "total_count" in raw_rollups[0]
@@ -1679,6 +1697,7 @@ class PostgresReadModelProvider:
                         "full_content_hash": full_content_hash,
                         "event_sequence": int(event_sequence),
                         "content_inventory": content_inventory,
+                        "query_inventory_rows": query_inventory_rows,
                         "encoded_inventory": encoded_inventory,
                         "footer_totals": dict(base_footer_totals),
                     }
@@ -1687,16 +1706,24 @@ class PostgresReadModelProvider:
                 result_content_hash = full_content_hash
                 footer_totals = base_footer_totals
             else:
-                query_where_sql, query_params, query_order_sql = _flow_query_sql(
+                if len(query_inventory_rows) != len(content_inventory):
+                    raise ReadModelUnavailable("flow query cache differs from canonical inventory")
+                query_full_details = _apply_flow_query(
+                    list(query_inventory_rows),
                     flow_query,
-                    recognized_project_sql=cursor_project_sql,
                 )
-                query_full_rows = fetch(
-                    unpaged_detail_query + query_where_sql + query_order_sql,
-                    (*detail_params, *query_params),
-                )
-                query_full_details = [_flow_detail(row) for row in query_full_rows]
-                result_content_hash = _flow_details_content_hash(query_full_details)
+                if len(query_full_details) != total_count:
+                    raise ReadModelUnavailable(
+                        "flow query canonical inventory count differs from PostgreSQL"
+                    )
+                inventory_page = query_full_details[query_offset : query_offset + len(details)]
+                if [row.get("row_id") for row in inventory_page] != [
+                    row.get("row_id") for row in details
+                ]:
+                    raise ReadModelUnavailable(
+                        "flow query canonical inventory order differs from PostgreSQL"
+                    )
+                result_content_hash = _flow_serialized_content_hash(query_full_details)
                 footer_totals = _flow_footer_totals(query_full_details)
         base_logical_hash = _a8_canonical_hash(
             {
@@ -1780,7 +1807,10 @@ class PostgresReadModelProvider:
         )[0]
         projection_revision = _a8_component_revision(
             "project_budget",
-            {"versions": _int(revision_row.get("revision")), "tabs": _int(tab_revision.get("revision"))},
+            {
+                "versions": _int(revision_row.get("revision")),
+                "tabs": _int(tab_revision.get("revision")),
+            },
         )
         scope_hash = _a8_scope_hash(f"project_budget:{clean_project_id}")
         after = _decode_a8_cursor(
@@ -1839,9 +1869,7 @@ class PostgresReadModelProvider:
         project_scope = tuple(sorted({_text(value) for value in project_ids if _text(value)}))
         scope_sql = " and project_id=any(%s)" if project_scope else ""
         scope_params: tuple[Any, ...] = (
-            (self._org_id, list(project_scope))
-            if project_scope
-            else (self._org_id,)
+            (self._org_id, list(project_scope)) if project_scope else (self._org_id,)
         )
         line_revision = self._fetchall(
             f"""select coalesce(max(revision), 0) as revision
@@ -1872,10 +1900,15 @@ class PostgresReadModelProvider:
             rows_key="contracts",
             projection_revision=_a8_component_revision(
                 "contract_ledger",
-                {"headers": _int(header_revision.get("revision")), "lines": _int(line_revision.get("revision"))},
+                {
+                    "headers": _int(header_revision.get("revision")),
+                    "lines": _int(line_revision.get("revision")),
+                },
             ),
         )
-        contract_ids = [_text(row.get("id")) for row in payload["contracts"] if _text(row.get("id"))]
+        contract_ids = [
+            _text(row.get("id")) for row in payload["contracts"] if _text(row.get("id"))
+        ]
         payload["lines"] = (
             [
                 _row_dict(row)
@@ -1944,9 +1977,7 @@ class PostgresReadModelProvider:
         clean_limit = max(1, min(int(limit or 200), 250))
         scope_sql = " and project_id=any(%s)" if project_scope else ""
         scope_params: tuple[Any, ...] = (
-            (self._org_id, list(project_scope))
-            if project_scope
-            else (self._org_id,)
+            (self._org_id, list(project_scope)) if project_scope else (self._org_id,)
         )
         revision_row = self._fetchall(
             f"""select coalesce(max(revision), 0) as revision,
@@ -2042,6 +2073,7 @@ class PostgresReadModelProvider:
                 widget_fetchall = self._fetchall
                 project_info: Mapping[str, Any] = self.project_info()
                 if not project_ids:
+
                     def widget_fetchall(
                         _query: str,
                         _params: tuple[Any, ...],
@@ -2099,7 +2131,9 @@ class PostgresReadModelProvider:
         project_ids: tuple[str, ...],
         projection_revision: str,
     ) -> dict[str, Any]:
-        clean_projects = tuple(sorted({_text(project_id) for project_id in project_ids if _text(project_id)}))
+        clean_projects = tuple(
+            sorted({_text(project_id) for project_id in project_ids if _text(project_id)})
+        )
         key = (self._org_id, clean_projects, projection_revision)
         with self._payment_widget_cache_lock:
             if (
@@ -2227,7 +2261,9 @@ class PostgresReadModelProvider:
             return normalized
         return [row for row in normalized if not _project_is_sub_row(row)]
 
-    def _custom_columns(self, view_key: str, *, include_deleted: bool = False) -> list[dict[str, Any]]:
+    def _custom_columns(
+        self, view_key: str, *, include_deleted: bool = False
+    ) -> list[dict[str, Any]]:
         deleted_filter = "" if include_deleted else "and coalesce(is_deleted, 0) = 0"
         return [
             _row_dict(row)
@@ -2250,9 +2286,7 @@ class PostgresReadModelProvider:
         column_keys: tuple[str, ...],
     ) -> dict[tuple[str, str], str]:
         clean_rows = tuple(dict.fromkeys(_text(value) for value in row_keys if _text(value)))
-        clean_columns = tuple(
-            dict.fromkeys(_text(value) for value in column_keys if _text(value))
-        )
+        clean_columns = tuple(dict.fromkeys(_text(value) for value in column_keys if _text(value)))
         if not clean_rows or not clean_columns:
             return {}
         rows = self._fetchall_optional(
@@ -2268,9 +2302,7 @@ class PostgresReadModelProvider:
             (self._org_id, _text(view_key), list(clean_rows), list(clean_columns)),
         )
         return {
-            (_text(row.get("row_key")), _text(row.get("column_key"))): _text(
-                row.get("value")
-            )
+            (_text(row.get("row_key")), _text(row.get("column_key"))): _text(row.get("value"))
             for row in rows
             if _text(row.get("row_key")) and _text(row.get("column_key"))
         }
@@ -2300,9 +2332,7 @@ class PostgresReadModelProvider:
         project_scope = tuple(
             sorted({_text(project_id) for project_id in project_ids if _text(project_id)})
         )
-        project_filter = (
-            " and recognized_project_id = any(%s)" if project_scope else ""
-        )
+        project_filter = " and recognized_project_id = any(%s)" if project_scope else ""
         params: tuple[Any, ...] = (
             (self._org_id, list(project_scope)) if project_scope else (self._org_id,)
         )
@@ -2388,8 +2418,7 @@ class PostgresReadModelProvider:
             read_model="source_metadata",
             table="business_source_metadata",
             select_columns=(
-                "source_key,updated_at,status,detail,excel_path,revision,"
-                "source_key as cursor_key"
+                "source_key,updated_at,status,detail,excel_path,revision,source_key as cursor_key"
             ),
             cursor_expression="source_key",
             where_sql="coalesce(is_deleted,0)=0",
@@ -2417,9 +2446,7 @@ class PostgresReadModelProvider:
             cursor=cursor,
         )
 
-    def reconciliation_results(
-        self, *, limit: int = 200, cursor: str = ""
-    ) -> dict[str, Any]:
+    def reconciliation_results(self, *, limit: int = 200, cursor: str = "") -> dict[str, Any]:
         return self._authority_page(
             read_model="reconciliation_results",
             table="cloud_reconciliation_results",
@@ -2474,9 +2501,7 @@ class PostgresReadModelProvider:
             cursor=cursor,
         )
 
-    def source_import_versions(
-        self, *, limit: int = 200, cursor: str = ""
-    ) -> dict[str, Any]:
+    def source_import_versions(self, *, limit: int = 200, cursor: str = "") -> dict[str, Any]:
         cursor_expression = "source_key || chr(31) || version_id || chr(31) || client_id"
         return self._authority_page(
             read_model="source_import_versions",
@@ -2583,8 +2608,7 @@ class PostgresReadModelProvider:
             failed = False
             try:
                 return [
-                    _row_dict(row, trust_jsonb=False)
-                    for row in self._query_runner(query, params)
+                    _row_dict(row, trust_jsonb=False) for row in self._query_runner(query, params)
                 ]
             except Exception:
                 failed = True
@@ -2599,9 +2623,7 @@ class PostgresReadModelProvider:
         if active_connection is not None:
             query_started = time.perf_counter()
             failed = False
-            pool_wait_seconds = float(
-                getattr(self._read_context, "pool_wait_seconds", 0.0) or 0.0
-            )
+            pool_wait_seconds = float(getattr(self._read_context, "pool_wait_seconds", 0.0) or 0.0)
             self._read_context.pool_wait_seconds = 0.0
             try:
                 with active_connection.cursor() as cur:
@@ -2683,27 +2705,35 @@ class PostgresReadModelProvider:
             scope_sql = "and (scope_key=%s or scope_key=any(%s::text[]))"
             scope_params = ("__org__", list(project_ids))
         events = self._fetchall(
-            f"""select event_sequence,entity_type,field_key,authoritative_result
+            f"""select event_sequence,operation,entity_type,field_key,authoritative_result
                 from business_change_events
                 where org_id=%s and event_sequence>%s and event_sequence<=%s
                   {scope_sql}
                 order by event_sequence""",
             (self._org_id, previous_sequence, event_sequence, *scope_params),
         )
-        if (
-            not events
-            or _int(events[-1].get("event_sequence")) != event_sequence
-            or any(
-                _text(event.get("entity_type")) != "cell_state"
-                or _text(event.get("field_key")) != "include_in_dynamic"
-                for event in events
-            )
-        ):
+        if not events or _int(events[-1].get("event_sequence")) != event_sequence:
             return None
+        flow_events: list[dict[str, Any]] = []
+        for event in events:
+            event_identity = (
+                _text(event.get("operation")),
+                _text(event.get("entity_type")),
+            )
+            if event_identity in _FLOW_METADATA_ONLY_EVENTS:
+                continue
+            if (
+                event_identity[1] != "cell_state"
+                or _text(event.get("field_key")) != "include_in_dynamic"
+            ):
+                return None
+            flow_events.append(event)
+        if not flow_events:
+            return {**dict(cached), "event_sequence": event_sequence}
         record_ids = sorted(
             {
                 _int(_json_value(event.get("authoritative_result")).get("record_id"))
-                for event in events
+                for event in flow_events
             }
             - {0}
         )
@@ -2734,6 +2764,12 @@ class PostgresReadModelProvider:
         for index, entry in enumerate(updated_inventory):
             if entry is not inventory[index]:
                 encoded_inventory[index] = _flow_inventory_line(entry[2])
+        query_inventory_rows = list(cached.get("query_inventory_rows") or ())
+        if len(query_inventory_rows) != len(inventory):
+            query_inventory_rows = list(_flow_query_inventory_rows(inventory))
+        for index, entry in enumerate(updated_inventory):
+            if entry is not inventory[index]:
+                query_inventory_rows[index] = _flow_query_inventory_row(entry)
         digest = hashlib.sha256()
         for encoded in encoded_inventory:
             digest.update(encoded)
@@ -2742,6 +2778,7 @@ class PostgresReadModelProvider:
             "event_sequence": event_sequence,
             "full_content_hash": digest.hexdigest(),
             "content_inventory": updated_inventory,
+            "query_inventory_rows": tuple(query_inventory_rows),
             "encoded_inventory": tuple(encoded_inventory),
         }
 
@@ -2771,7 +2808,9 @@ def _project_info_values(row: Mapping[str, Any]) -> dict[str, Any]:
         "is_sub_row": "子行" if _project_is_sub_row(row) else "",
     }
     for key in PROFILE_NUMERIC_FIELDS:
-        values[key] = _number_or_none(row.get(key)) if key == "floor_count" else _to_float(row.get(key))
+        values[key] = (
+            _number_or_none(row.get(key)) if key == "floor_count" else _to_float(row.get(key))
+        )
     values["main_building_area"] = values["main_living_area"] + values["main_garage_area"]
     values["adu_building_area"] = values["adu_living_area"] + values["adu_garage_area"]
     values["building_area"] = values["main_building_area"] + values["adu_building_area"]
@@ -2783,7 +2822,9 @@ def _project_info_values(row: Mapping[str, Any]) -> dict[str, Any]:
         + values["adu_porch_area"]
         + values["adu_balcony_deck_area"]
     )
-    values["exterior_wall_area"] = values["main_exterior_wall_area"] + values["adu_exterior_wall_area"]
+    values["exterior_wall_area"] = (
+        values["main_exterior_wall_area"] + values["adu_exterior_wall_area"]
+    )
     values["roof_area"] = values["main_roof_area"] + values["adu_roof_area"]
     return values
 
@@ -2899,8 +2940,7 @@ def _row_dict(
     trust_jsonb: bool = True,
 ) -> dict[str, Any]:
     return {
-        str(key): _json_value(value, trust_jsonb=trust_jsonb)
-        for key, value in dict(row).items()
+        str(key): _json_value(value, trust_jsonb=trust_jsonb) for key, value in dict(row).items()
     }
 
 
@@ -2917,10 +2957,7 @@ def _json_value(value: Any, *, trust_jsonb: bool = True) -> Any:
         # cannot discover UUID/Decimal/date instances that JSON cannot encode.
         return value
     if isinstance(value, Mapping):
-        return {
-            str(key): _json_value(item, trust_jsonb=trust_jsonb)
-            for key, item in value.items()
-        }
+        return {str(key): _json_value(item, trust_jsonb=trust_jsonb) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
         return [_json_value(item, trust_jsonb=trust_jsonb) for item in value]
     if isinstance(value, str):
@@ -3253,9 +3290,7 @@ def _decode_flow_query_cursor(
         or _text(value[1]) != scope_hash
         or isinstance(value[3], bool)
     ):
-        raise InvalidReadModelCursor(
-            "flow query cursor does not match this revision or scope"
-        )
+        raise InvalidReadModelCursor("flow query cursor does not match this revision or scope")
     try:
         offset = int(value[3])
     except (TypeError, ValueError) as exc:
@@ -3332,9 +3367,7 @@ def _normalize_flow_query(value: Any) -> dict[str, Any]:
                 try:
                     normalized[bound] = float(raw_bound)
                 except (TypeError, ValueError) as exc:
-                    raise InvalidReadModelCursor(
-                        f"flow query {bound} is invalid"
-                    ) from exc
+                    raise InvalidReadModelCursor(f"flow query {bound} is invalid") from exc
         filters[key] = normalized
     if not isinstance(raw_sorts, list) or len(raw_sorts) > len(_FLOW_QUERY_COLUMNS):
         raise InvalidReadModelCursor("flow query sorts are invalid")
@@ -3371,22 +3404,26 @@ def _flow_query_hash(query: Mapping[str, Any]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-_FLOW_SQL_NUMBER_PATTERN = (
-    r"^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][+-]?[0-9]+)?$"
-)
+_FLOW_SQL_NUMBER_PATTERN = r"^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][+-]?[0-9]+)?$"
 
 
 def _flow_query_sql(
     query: Mapping[str, Any],
     *,
     recognized_project_sql: str = "scope.project_id",
+    materialized_alias: str = "",
 ) -> tuple[str, tuple[Any, ...], str]:
     """Compile a validated flow query onto the complete PostgreSQL projection."""
+
+    def query_cell(key: str) -> str:
+        if materialized_alias:
+            return f"{materialized_alias}._query_{key}"
+        return _flow_query_cell_sql(key)
 
     conditions: list[str] = []
     params: list[Any] = []
     for key, spec in dict(query.get("filters") or {}).items():
-        cell = _flow_query_cell_sql(str(key))
+        cell = query_cell(str(key))
         selected_colors = spec.get("selected_colors")
         if selected_colors is not None and "" not in selected_colors:
             conditions.append("false")
@@ -3421,11 +3458,7 @@ def _flow_query_sql(
 
     search = str(query.get("search") or "")
     if search:
-        searchable = {
-            _flow_query_cell_sql(key)
-            for key in _FLOW_QUERY_COLUMNS
-            if _flow_query_cell_sql(key) != "''"
-        }
+        searchable = {query_cell(key) for key in _FLOW_QUERY_COLUMNS if query_cell(key) != "''"}
         search_conditions = []
         for cell in sorted(searchable):
             search_conditions.append(
@@ -3438,31 +3471,33 @@ def _flow_query_sql(
     order_parts: list[str] = []
     for key, direction in list(query.get("sorts") or []):
         clean_direction = "desc" if direction == "desc" else "asc"
-        if key == "flow_amount":
+        if key == "flow_amount" and not materialized_alias:
             order_parts.append(f"{_flow_amount_numeric_sql()} {clean_direction}")
             continue
-        if key == "split_amount":
+        if key == "split_amount" and not materialized_alias:
             order_parts.append(
-                "round(coalesce(leaf.split_amount, 0)::numeric, 2) "
-                + clean_direction
+                "round(coalesce(leaf.split_amount, 0)::numeric, 2) " + clean_direction
             )
             continue
-        cell = _flow_query_cell_sql(str(key))
+        cell = query_cell(str(key))
         numeric = _flow_numeric_cell_sql(cell)
+        if key in {"flow_amount", "split_amount"}:
+            order_parts.append(f"{numeric} {clean_direction}")
+            continue
         order_parts.extend(
             (
                 f"case when {numeric} is not null then 0 else 1 end {clean_direction}",
                 f"{numeric} {clean_direction}",
-                f"lower({cell}) collate \"C\" {clean_direction}",
+                f'lower({cell}) collate "C" {clean_direction}',
             )
         )
     order_parts.extend(
         (
             f"{recognized_project_sql} asc",
-            "leaf.record_id asc",
-            "leaf.sort_order asc",
-            "leaf.row_id asc",
-            "leaf.source_key asc",
+            f"{'flow.' if materialized_alias else 'leaf.'}record_id asc",
+            f"{'flow.' if materialized_alias else 'leaf.'}sort_order asc",
+            f"{'flow.' if materialized_alias else 'leaf.'}row_id asc",
+            f"{'flow.' if materialized_alias else 'leaf.'}source_key asc",
         )
     )
     where_sql = "" if not conditions else " and " + " and ".join(conditions)
@@ -3519,10 +3554,7 @@ def _flow_query_cell_sql(key: str) -> str:
     if key == "payer":
         return "coalesce(source.payer, '')"
     if key == "payee":
-        return (
-            "coalesce(nullif(source.payee, ''), "
-            "vendor.recognized_vendor_name, '')"
-        )
+        return "coalesce(nullif(source.payee, ''), vendor.recognized_vendor_name, '')"
     if key == "recognized_vendor_name":
         return "coalesce(nullif(vendor.recognized_vendor_name, ''), source.payee, '')"
     if key == "flow_type":
@@ -3577,9 +3609,7 @@ def _flow_canonical_row_sql(
         if expression is None:
             expression = _flow_query_cell_sql(field)
         value = f"coalesce(({expression})::text, '')"
-        expressions.append(
-            f"octet_length(convert_to({value}, 'UTF8'))::text || ':' || {value}"
-        )
+        expressions.append(f"octet_length(convert_to({value}, 'UTF8'))::text || ':' || {value}")
     return " || ".join(expressions)
 
 
@@ -3656,21 +3686,42 @@ def _apply_flow_query(
 ) -> list[dict[str, Any]]:
     filters = dict(query.get("filters") or {})
     search = str(query.get("search") or "")
-    filtered: list[dict[str, Any]] = []
-    for row in rows:
-        cells = {key: _flow_query_cell(row, key) for key in _FLOW_QUERY_COLUMNS}
-        if search and not any(_normalize_flow_search(value).find(search) >= 0 for value in cells.values()):
-            continue
-        if any(not _flow_filter_matches(cells[key], spec) for key, spec in filters.items()):
-            continue
-        filtered.append(row)
+    ordered_rows = sorted(
+        rows,
+        key=lambda row: (
+            _text(row.get("recognized_project_id")),
+            _int(row.get("record_id")),
+            _int(row.get("sort_order")),
+            _text(row.get("row_id")),
+            _text(row.get("source_key")),
+        ),
+    )
+    if not filters and not search:
+        filtered = ordered_rows
+    else:
+        filtered = []
+        for row in ordered_rows:
+            search_cells = row.get("_flow_search_cells")
+            if search and not isinstance(search_cells, tuple):
+                search_cells = tuple(
+                    _normalize_flow_search(_flow_query_cell(row, key))
+                    for key in _FLOW_QUERY_COLUMNS
+                )
+            if search and not any(search in value for value in search_cells):
+                continue
+            if any(
+                not _flow_filter_matches(_flow_query_cell(row, key), spec)
+                for key, spec in filters.items()
+            ):
+                continue
+            filtered.append(row)
 
-    def sort_key(row: Mapping[str, Any], key: str) -> tuple[int, float | str]:
+    def sort_key(row: Mapping[str, Any], key: str) -> tuple[int, float, str]:
         value = _flow_query_cell(row, key)
-        try:
-            return 0, float(value.replace(",", "").replace("$", ""))
-        except (TypeError, ValueError):
-            return 1, value.lower()
+        numeric = _flow_numeric_value(value)
+        if numeric is None:
+            return 1, 0.0, value.lower()
+        return 0, numeric, "" if key in {"flow_amount", "split_amount"} else value.lower()
 
     for key, direction in reversed(list(query.get("sorts") or [])):
         filtered.sort(
@@ -3680,11 +3731,38 @@ def _apply_flow_query(
     return filtered
 
 
+def _flow_query_inventory_rows(
+    inventory: tuple[tuple[str, int, str], ...],
+) -> tuple[dict[str, Any], ...]:
+    return tuple(_flow_query_inventory_row(entry) for entry in inventory)
+
+
+def _flow_query_inventory_row(entry: tuple[str, int, str]) -> dict[str, Any]:
+    row_id, record_id, serialized = entry
+    values = _decode_flow_inventory_values(serialized)
+    if not values:
+        raise ReadModelUnavailable("flow query canonical inventory row is invalid")
+    row = {
+        **values,
+        "row_id": row_id,
+        "record_id": record_id,
+        "canonical_content_row": serialized,
+    }
+    row["_flow_search_cells"] = tuple(
+        _normalize_flow_search(_flow_query_cell(row, key)) for key in _FLOW_QUERY_COLUMNS
+    )
+    return row
+
+
 def _flow_query_cell(row: Mapping[str, Any], key: str) -> str:
     if key == "attributed_contract":
-        value = row.get("contract_ids")
+        value = row.get("attributed_contract")
+        if value is None:
+            value = row.get("contract_ids")
     elif key == "flow_detail":
-        value = row.get("desc_details")
+        value = row.get("flow_detail")
+        if value is None:
+            value = row.get("desc_details")
     elif key in {
         "recognized_cost_code",
         "flow_amount",
@@ -3735,15 +3813,26 @@ def _flow_filter_matches(value: str, spec: Mapping[str, Any]) -> bool:
     num_min = spec.get("num_min")
     num_max = spec.get("num_max")
     if num_min is not None or num_max is not None:
-        try:
-            numeric = float(value.replace(",", "").replace("$", "").strip())
-        except (TypeError, ValueError):
+        numeric = _flow_numeric_value(value)
+        if numeric is None:
             return False
         if num_min is not None and numeric < float(num_min):
             return False
         if num_max is not None and numeric > float(num_max):
             return False
     return True
+
+
+def _flow_numeric_value(value: str) -> float | None:
+    """Mirror the authoritative PostgreSQL numeric-cell expression exactly."""
+
+    if re.fullmatch(_FLOW_SQL_NUMBER_PATTERN, value) is None:
+        return None
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return numeric if math.isfinite(numeric) else None
 
 
 def _flow_text_condition(mode: str, query: str, value: str) -> bool:
