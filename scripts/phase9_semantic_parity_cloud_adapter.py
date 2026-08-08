@@ -30,82 +30,110 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from business_api.currency import BASE_CURRENCY  # noqa: E402
-from business_api.financial_consistency import validate_financial_contract  # noqa: E402
-from business_api.semantic_parity import (  # noqa: E402
-    APPROVED_DECIMAL_VENDOR_AMOUNTS,
-    DECIMAL_VENDOR_AGGREGATION_APPROVAL_ID,
-    REQUIRED_OPERATION_SEQUENCE,
-    REQUIRED_RULE_IDS,
-    SEMANTIC_COMPARISON_FIELDS,
-    approved_money_aggregate,
-    complex_financial_golden_fixture,
-    oracle_rule_audit_metadata,
-)
-from business_api.semantic_parity_producers import (  # noqa: E402
-    CLOUD_FIXTURE_EVIDENCE,
-    CLOUD_OPERATION_METHOD,
-    CLOUD_OPERATION_PATH,
-    CLOUD_RULE_EVIDENCE,
-    CLOUD_RUNTIME_SNAPSHOT_MANIFEST_PATH,
-    CLOUD_RUNTIME_SNAPSHOT_PATH,
-    PROJECT_AREA_PARITY_FIELDS,
-    PROJECT_BUDGET_PARITY_PROJECT_ID,
-    ProducerInputError,
-    build_cloud_operation_requests,
-    build_reference_views,
-    canonical_hash,
-    is_effective_in_dynamic_cost,
-    normalize_fixture_semantic_records,
-    normalize_project_budget_view,
-    project_budget_parity_view_path,
-    reject_caller_control,
-    resolve_runtime_snapshot_paths,
-    resolve_view_paths,
-    semantic_record_from_input,
-    tracked_execution_contract,
-    validate_operation_inputs,
-)
-from business_api.semantic_view_surface import (  # noqa: E402
-    SemanticViewSurfaceError,
-    build_actual_view_evidence,
-    expand_cost_code_sparse_rows,
-    normalize_display_decimal_text,
-    rebuild_actual_view_surface,
-)
-from business_api.source_identity import record_id_for_key  # noqa: E402
+SEMANTIC_LOOPBACK_SERVER_ENV = "COSTFLOW_SEMANTIC_LOOPBACK_SERVER"
+_LOOPBACK_SERVER_IMPORT = os.environ.get(SEMANTIC_LOOPBACK_SERVER_ENV) == "1"
+
+if _LOOPBACK_SERVER_IMPORT:
+    from costflow.constants import (  # noqa: E402
+        FLOW_PROJECTION_EXPECTED_PRODUCTION_SOURCE_COUNTS,
+    )
+
+    SOURCE_COUNTS = dict(FLOW_PROJECTION_EXPECTED_PRODUCTION_SOURCE_COUNTS)
+    SOURCE_TOTAL = sum(SOURCE_COUNTS.values())
+
+    class ProducerInputError(ValueError):
+        """Fail-closed input error for the isolated loopback server process."""
+
+        def __init__(
+            self,
+            code: str,
+            *,
+            diagnostic: Mapping[str, Any] | None = None,
+            first_failure_code_location: str = "",
+        ) -> None:
+            self.code = str(code)
+            self.diagnostic = dict(diagnostic or {})
+            self.first_failure_code_location = str(first_failure_code_location)
+            super().__init__(self.code)
+
+else:
+    from business_api.currency import BASE_CURRENCY  # noqa: E402
+    from business_api.financial_consistency import validate_financial_contract  # noqa: E402
+    from business_api.semantic_parity import (  # noqa: E402
+        APPROVED_DECIMAL_VENDOR_AMOUNTS,
+        DECIMAL_VENDOR_AGGREGATION_APPROVAL_ID,
+        REQUIRED_OPERATION_SEQUENCE,
+        REQUIRED_RULE_IDS,
+        SEMANTIC_COMPARISON_FIELDS,
+        approved_money_aggregate,
+        complex_financial_golden_fixture,
+        oracle_rule_audit_metadata,
+    )
+    from business_api.semantic_parity_producers import (  # noqa: E402
+        CLOUD_FIXTURE_EVIDENCE,
+        CLOUD_OPERATION_METHOD,
+        CLOUD_OPERATION_PATH,
+        CLOUD_RULE_EVIDENCE,
+        CLOUD_RUNTIME_SNAPSHOT_MANIFEST_PATH,
+        CLOUD_RUNTIME_SNAPSHOT_PATH,
+        PROJECT_AREA_PARITY_FIELDS,
+        PROJECT_BUDGET_PARITY_PROJECT_ID,
+        ProducerInputError,
+        build_cloud_operation_requests,
+        build_reference_views,
+        canonical_hash,
+        is_effective_in_dynamic_cost,
+        normalize_fixture_semantic_records,
+        normalize_project_budget_view,
+        project_budget_parity_view_path,
+        reject_caller_control,
+        resolve_runtime_snapshot_paths,
+        resolve_view_paths,
+        semantic_record_from_input,
+        tracked_execution_contract,
+        validate_operation_inputs,
+    )
+    from business_api.semantic_view_surface import (  # noqa: E402
+        SemanticViewSurfaceError,
+        build_actual_view_evidence,
+        expand_cost_code_sparse_rows,
+        normalize_display_decimal_text,
+        rebuild_actual_view_surface,
+    )
+    from business_api.source_identity import record_id_for_key  # noqa: E402
+    from costflow.services.cloud_financial_display import (  # noqa: E402
+        build_cloud_financial_display,
+        validate_cloud_composite_financial_metrics,
+    )
+    from costflow.services.cloud_runtime import (  # noqa: E402
+        CLOUD_UI_SNAPSHOT_SCHEMA,
+        COMPOSITE_WIDGET_VIEW_KEYS,
+        CloudScope,
+        SnapshotEnvelope,
+        SnapshotManifest,
+        VerifiedSnapshotStore,
+        canonical_flow_content_hash,
+        canonical_preferences_hash,
+        canonical_snapshot_content_hash,
+    )
+    from costflow.views.grid_columns import ViewMode, visible_columns  # noqa: E402
+    from scripts.phase9_semantic_parity_legacy_adapter import (  # noqa: E402
+        SOURCE_COUNTS,
+        SOURCE_TOTAL,
+        _bind_cost_code_display_oracle,
+        _bind_widget_oracles,
+        _bound_oracle_root,
+        _validate_oracle_profile_hash,
+        copy_bound_sqlite_triplet,
+        load_canonical_input,
+    )
+    from scripts.phase9_terminal_credentials import (  # noqa: E402
+        safe_evidence_value,
+        safe_exception_evidence,
+        safe_subprocess_evidence,
+    )
+
 from costflow import __version__  # noqa: E402
-from costflow.services.cloud_financial_display import (  # noqa: E402
-    build_cloud_financial_display,
-    validate_cloud_composite_financial_metrics,
-)
-from costflow.services.cloud_runtime import (  # noqa: E402
-    CLOUD_UI_SNAPSHOT_SCHEMA,
-    COMPOSITE_WIDGET_VIEW_KEYS,
-    CloudScope,
-    SnapshotEnvelope,
-    SnapshotManifest,
-    VerifiedSnapshotStore,
-    canonical_flow_content_hash,
-    canonical_preferences_hash,
-    canonical_snapshot_content_hash,
-)
-from costflow.views.grid_columns import ViewMode, visible_columns  # noqa: E402
-from scripts.phase9_semantic_parity_legacy_adapter import (  # noqa: E402
-    SOURCE_COUNTS,
-    SOURCE_TOTAL,
-    _bind_cost_code_display_oracle,
-    _bind_widget_oracles,
-    _bound_oracle_root,
-    _validate_oracle_profile_hash,
-    copy_bound_sqlite_triplet,
-    load_canonical_input,
-)
-from scripts.phase9_terminal_credentials import (  # noqa: E402
-    safe_evidence_value,
-    safe_exception_evidence,
-    safe_subprocess_evidence,
-)
 
 SCHEMA_VERSION = "costflow.semantic_parity_cloud_actual.v1"
 SEMANTIC_LOOPBACK_RUNTIME_SCHEMA = "costflow.semantic_loopback_runtime.v1"
@@ -1245,15 +1273,19 @@ def _cloud_view_oracle_cells(
         temp = Path(temp_dir)
         db_path = copy_bound_sqlite_triplet(database, temp / "bound-oracle")
         projection_path = temp / "projection.json"
-        projection_path.write_text(
-            json.dumps(
-                {"rows": projection_rows},
-                ensure_ascii=False,
-                separators=(",", ":"),
-                default=str,
-            ),
-            encoding="utf-8",
-        )
+        with projection_path.open("x", encoding="utf-8", newline="\n") as stream:
+            stream.write('{"rows":[')
+            for index, row in enumerate(projection_rows):
+                if index:
+                    stream.write(",")
+                json.dump(
+                    dict(row),
+                    stream,
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                    default=str,
+                )
+            stream.write("]}\n")
         output_path = temp / "view-cells.json"
         completed = subprocess.run(
             [

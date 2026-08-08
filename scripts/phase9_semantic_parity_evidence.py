@@ -75,7 +75,9 @@ from costflow.constants import (  # noqa: E402
     FLOW_PROJECTION_EXPECTED_PRODUCTION_SOURCE_COUNTS,
 )
 from scripts.phase9_semantic_parity_cloud_adapter import (  # noqa: E402
+    SEMANTIC_CLEANUP_DSN_ENV,
     SEMANTIC_LOOPBACK_RUNTIME_ENV,
+    SEMANTIC_LOOPBACK_SERVER_ENV,
     _semantic_runtime_contract,
 )
 from scripts.phase9_terminal_credentials import (  # noqa: E402
@@ -963,6 +965,9 @@ def managed_semantic_loopback_runtime(
     source_dsn = str(os.environ.get(contract["dsn_env"]) or "").strip()
     if not source_dsn:
         raise EvidenceInputError("runtime_dsn_missing")
+    cleanup_dsn = str(os.environ.get(SEMANTIC_CLEANUP_DSN_ENV) or "").strip()
+    if not cleanup_dsn:
+        raise EvidenceInputError("runtime_cleanup_dsn_missing")
     token_values: dict[str, str] = {}
     for name, identity in identities.items():
         token = str(os.environ.get(identity["token_env"]) or "").strip()
@@ -993,6 +998,7 @@ def managed_semantic_loopback_runtime(
     runtime_env[SEMANTIC_LOOPBACK_RUNTIME_ENV] = str(contract_path.resolve())
     runtime_env["COSTFLOW_SEMANTIC_API_URL"] = contract["api_url"]
     runtime_env["COSTFLOW_SEMANTIC_CLOUD_DSN"] = source_dsn
+    runtime_env[SEMANTIC_CLEANUP_DSN_ENV] = cleanup_dsn
     runtime_env["COSTFLOW_SEMANTIC_LOOPBACK_WORKERS"] = "2"
     runtime_env[contract["dsn_env"]] = source_dsn
     for name, identity in identities.items():
@@ -1001,8 +1007,12 @@ def managed_semantic_loopback_runtime(
     runtime_env["COSTFLOW_SEMANTIC_ACCOUNT_B_TOKEN"] = token_values["account_b"]
     runtime_env["COSTFLOW_SEMANTIC_ACCOUNT_A_SESSION_ID"] = identities["account_a"]["session_id"]
     runtime_env["COSTFLOW_SEMANTIC_ACCOUNT_B_SESSION_ID"] = identities["account_b"]["session_id"]
+    runtime_env.pop(SEMANTIC_LOOPBACK_SERVER_ENV, None)
     command = _semantic_loopback_runtime_command(contract["api_url"])
     assert_secret_free_command(command)
+    server_env = dict(runtime_env)
+    server_env.pop(SEMANTIC_CLEANUP_DSN_ENV, None)
+    server_env[SEMANTIC_LOOPBACK_SERVER_ENV] = "1"
 
     def record_failure(
         *,
@@ -1042,7 +1052,7 @@ def managed_semantic_loopback_runtime(
             stdout=stdout,
             stderr=stderr,
             error=error,
-            environment=runtime_env,
+            environment=server_env,
         )
         if failure_recorder is not None:
             failure_recorder(outcome)
@@ -1052,7 +1062,7 @@ def managed_semantic_loopback_runtime(
         process = popen(
             command,
             cwd=ROOT,
-            env=runtime_env,
+            env=server_env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

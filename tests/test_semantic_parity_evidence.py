@@ -618,7 +618,12 @@ def test_managed_semantic_loopback_runtime_binds_identity_and_stops_process(
     )
 
     monkeypatch.setenv("COSTFLOW_UNRELATED_ADMIN_DSN", "postgresql://admin:secret@host/db")
+    monkeypatch.setenv(
+        mod.SEMANTIC_CLEANUP_DSN_ENV,
+        "postgresql://cleanup@127.0.0.1/costflow_semantic_test",
+    )
     monkeypatch.setenv("COSTFLOW_UNRELATED_ACCESS_TOKEN", "unrelated-token")
+    monkeypatch.setenv(mod.SEMANTIC_LOOPBACK_SERVER_ENV, "ambient")
     monkeypatch.setenv("SUPABASE_URL", "https://ambient.invalid")
     monkeypatch.setenv("PHASE9_SERVICE_ROLE_KEY", "ambient-role-key")
     monkeypatch.setenv(
@@ -642,6 +647,8 @@ def test_managed_semantic_loopback_runtime_binds_identity_and_stops_process(
             "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
         )
         assert runtime_env["COSTFLOW_SEMANTIC_LOOPBACK_WORKERS"] == "2"
+        assert runtime_env[mod.SEMANTIC_CLEANUP_DSN_ENV].endswith("/costflow_semantic_test")
+        assert mod.SEMANTIC_LOOPBACK_SERVER_ENV not in runtime_env
         assert "COSTFLOW_UNRELATED_ADMIN_DSN" not in runtime_env
         assert "COSTFLOW_UNRELATED_ACCESS_TOKEN" not in runtime_env
         assert "SUPABASE_URL" not in runtime_env
@@ -652,6 +659,8 @@ def test_managed_semantic_loopback_runtime_binds_identity_and_stops_process(
     assert "token-a-secret" not in command_text
     assert "secret" not in command_text
     assert observed["health_url"] == "http://127.0.0.1:8765/health"
+    assert observed["env"][mod.SEMANTIC_LOOPBACK_SERVER_ENV] == "1"
+    assert mod.SEMANTIC_CLEANUP_DSN_ENV not in observed["env"]
     assert observed["taskkill_argv"] == ["taskkill", "/PID", "4321", "/T", "/F"]
     assert "terminated" not in observed
     assert observed["wait_timeout"] == 10

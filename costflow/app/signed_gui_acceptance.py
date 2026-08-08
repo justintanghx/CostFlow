@@ -912,6 +912,28 @@ def load_plan(
         != binding
     ):
         raise SignedGuiAcceptanceError("candidate_behavior_binding_mismatch")
+    candidate_inputs = candidate.get("signed_gui_input_binding")
+    expected_candidate_inputs = {
+        "candidate_fixture": "fixture_manifest",
+        "runtime_required_manifest": "runtime_manifest",
+        "operation_manifest": "operation_manifest",
+    }
+    if not isinstance(candidate_inputs, Mapping) or set(candidate_inputs) != set(
+        expected_candidate_inputs
+    ):
+        raise SignedGuiAcceptanceError("candidate_signed_gui_input_binding_incomplete")
+    for candidate_label, input_label in expected_candidate_inputs.items():
+        declared = candidate_inputs.get(candidate_label)
+        if not isinstance(declared, Mapping) or {
+            "size": declared.get("size"),
+            "sha256": str(declared.get("sha256") or "").strip().lower(),
+        } != {
+            "size": inputs[input_label]["size"],
+            "sha256": inputs[input_label]["sha256"],
+        }:
+            raise SignedGuiAcceptanceError(
+                f"candidate_signed_gui_input_binding_mismatch:{candidate_label}"
+            )
 
     operation_manifest = payloads["operation_manifest"]
     if (
@@ -970,10 +992,6 @@ def load_plan(
     ):
         raise SignedGuiAcceptanceError("runtime_operation_manifest_mismatch")
 
-    if inputs["fixture_manifest"]["sha256"] != binding["fixture_manifest_sha256"]:
-        raise SignedGuiAcceptanceError("fixture_manifest_binding_mismatch")
-    if inputs["runtime_manifest"]["sha256"] != binding["runtime_manifest_sha256"]:
-        raise SignedGuiAcceptanceError("runtime_manifest_release_binding_mismatch")
     import_fixtures = _validate_import_fixtures(
         fixture_manifest=payloads["fixture_manifest"],
         plan_fixtures=payload.get("import_fixtures"),

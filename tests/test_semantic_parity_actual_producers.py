@@ -4660,17 +4660,19 @@ def test_cloud_view_oracle_rejects_a_non_list_calculation_view(
     artifact_path.write_text('{"records":[]}', encoding="utf-8")
     calculation_views = {view: [] for view in cloud._CALCULATION_VIEW_KEYS}
     calculation_views["flow"] = {"row_id": "malformed"}
+    projection_rows = [
+        {"row_id": "row-1", "split_amount": "1.25"},
+        {"row_id": "row-2", "split_amount": "2.50"},
+    ]
 
     def run(argv, **_kwargs):
+        projection_path = Path(argv[argv.index("--projection") + 1])
+        assert json.loads(projection_path.read_text(encoding="utf-8")) == {"rows": projection_rows}
         output_path = Path(argv[argv.index("--output") + 1])
         output_path.write_text(
-            json.dumps(
-                {
-                    "view_amount_cells": calculation_views,
-                    "widget_oracles": {},
-                    "cost_code_display_oracle": {},
-                }
-            ),
+            '{"view_amount_cells":{"cost_code":[],"fee_category":[],'
+            '"flow":{"row_id":"malformed"},"supplier":[]},'
+            '"widget_oracles":{},"cost_code_display_oracle":{}}',
             encoding="utf-8",
         )
         return types.SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
@@ -4690,6 +4692,11 @@ def test_cloud_view_oracle_rejects_a_non_list_calculation_view(
         lambda _database, target: target.with_suffix(".sqlite"),
     )
     monkeypatch.setattr(cloud.subprocess, "run", run)
+    monkeypatch.setattr(
+        cloud.json,
+        "dumps",
+        lambda *_args, **_kwargs: pytest.fail("projection input must stream to disk"),
+    )
 
     with pytest.raises(
         ProducerInputError,
@@ -4703,7 +4710,7 @@ def test_cloud_view_oracle_rejects_a_non_list_calculation_view(
                 },
                 "legacy_oracle_db": {"path": "unused"},
             },
-            projection_rows=[],
+            projection_rows=projection_rows,
             project_id="project-1",
         )
 

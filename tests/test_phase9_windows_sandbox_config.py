@@ -17,6 +17,7 @@ from phase9_windows_sandbox_config import (  # noqa: E402
     SIGNED_GUI_REQUIRED_MATRIX,
     SandboxMappedFolder,
     render_wsb_config,
+    write_host_acceptance_script,
     write_wsb_config,
 )
 
@@ -135,8 +136,8 @@ def _write_signed_build_manifest(release_dir: Path) -> Path:
         "source_archive_sha256": "c" * 64,
         "migration_ledger_hash": "e" * 64,
         "canonical_snapshot_sha256": "f" * 64,
-        "fixture_manifest_sha256": _sha256(fixture),
-        "runtime_manifest_sha256": _sha256(runtime),
+        "fixture_manifest_sha256": "5" * 64,
+        "runtime_manifest_sha256": "6" * 64,
         "oracle_profile_hash": "3" * 64,
         "database_fingerprint": "4" * 64,
     }
@@ -149,6 +150,23 @@ def _write_signed_build_manifest(release_dir: Path) -> Path:
                 "status": "GREEN",
                 "candidate_behavior_ready": True,
                 "release_binding": binding,
+                "signed_gui_input_binding": {
+                    "candidate_fixture": {
+                        "path": str(fixture.resolve()),
+                        "size": fixture.stat().st_size,
+                        "sha256": _sha256(fixture),
+                    },
+                    "runtime_required_manifest": {
+                        "path": str(runtime.resolve()),
+                        "size": runtime.stat().st_size,
+                        "sha256": _sha256(runtime),
+                    },
+                    "operation_manifest": {
+                        "path": str(operation.resolve()),
+                        "size": operation.stat().st_size,
+                        "sha256": _sha256(operation),
+                    },
+                },
                 "signed_gui_action_manifest": {"schema": "test-only"},
             }
         ),
@@ -323,6 +341,20 @@ def test_write_wsb_config_creates_release_dir_and_file(tmp_path: Path) -> None:
     assert "CostFlow-Full-Setup-2.2.0.exe" not in script_text
     assert "phase9_desktop_after_launch.png" in script_text
     assert "ready = (" in script_text
+
+    host_script = write_host_acceptance_script(
+        output_path=tmp_path / "Phase8-Host-Acceptance.ps1",
+        release_dir=release_dir,
+        evidence_dir=tmp_path / "host_evidence",
+        install_dir=tmp_path / "host_install",
+        signed_build_manifest=manifest,
+        **_signed_gui_inputs(release_dir),
+    )
+    host_text = host_script.read_text(encoding="utf-8")
+    assert str(release_dir.resolve()) in host_text
+    assert str((tmp_path / "host_evidence").resolve()) in host_text
+    assert "/DIR=" + str((tmp_path / "host_install").resolve()) in host_text
+    assert "Join-Path $installRoot 'current\\CostFlow.exe'" in host_text
 
 
 def test_write_wsb_config_rejects_non_loopback_health_endpoint(tmp_path: Path) -> None:

@@ -34,6 +34,7 @@ if __package__ in {None, ""} and str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from costflow.app.signed_gui_acceptance import (  # noqa: E402, I001
+    RAMP_FORMS as SIGNED_GUI_RAMP_FORMS,
     REQUIRED_IMPORTS as SIGNED_GUI_REQUIRED_IMPORTS,
     REQUIRED_VIEWS as SIGNED_GUI_REQUIRED_VIEWS,
     SignedGuiAcceptanceError,
@@ -1998,6 +1999,7 @@ def evaluate_product_behavior(
         )
 
     signed_gui_action_manifest: dict[str, Any] | None = None
+    signed_gui_input_binding: dict[str, Any] | None = None
     signed_gui_release_scope = {str(value) for value in contract.get("required_views", [])} == set(
         SIGNED_GUI_REQUIRED_VIEWS
     ) and {str(value) for value in contract.get("required_imports", [])} == set(
@@ -2016,6 +2018,50 @@ def evaluate_product_behavior(
                     "missing_path": str(exc),
                 }
             )
+        fixture_descriptor = (
+            current_evidence.get("fixture")
+            if isinstance(current_evidence.get("fixture"), Mapping)
+            else None
+        )
+        if all(
+            isinstance(value, Mapping)
+            for value in (
+                fixture_descriptor,
+                manifest_descriptor,
+                current_inventory_descriptor,
+            )
+        ):
+            fixture_path = Path(str(fixture_descriptor.get("path") or ""))
+            try:
+                fixture_payload = _load_json(fixture_path)
+            except (OSError, UnicodeError, ValueError):
+                fixture_payload = {}
+            declarations = fixture_payload.get("signed_gui_import_fixtures")
+            identities = {
+                (
+                    str(row.get("import_type") or ""),
+                    str(row.get("form_key") or "").strip().casefold(),
+                )
+                for row in declarations
+                if isinstance(row, Mapping)
+            } if isinstance(declarations, list) else set()
+            expected_identities = {
+                *((import_type, "") for import_type in SIGNED_GUI_REQUIRED_IMPORTS - {"source_ramp"}),
+                *(("source_ramp", form_key) for form_key in SIGNED_GUI_RAMP_FORMS),
+            }
+            if identities == expected_identities and len(declarations) == len(identities):
+                signed_gui_input_binding = {
+                    "candidate_fixture": dict(fixture_descriptor),
+                    "runtime_required_manifest": dict(manifest_descriptor),
+                    "operation_manifest": dict(current_inventory_descriptor),
+                }
+            else:
+                runtime_errors.append(
+                    {
+                        "scenario": "<signed-gui-input-binding>",
+                        "missing_path": "candidate_fixture.signed_gui_import_fixtures",
+                    }
+                )
 
     for error in runtime_errors:
         classifications.append(
@@ -2114,6 +2160,7 @@ def evaluate_product_behavior(
             "runtime_required_manifest": manifest_descriptor,
             "entry_operation_matrix": operation_matrix,
             "signed_gui_action_manifest": signed_gui_action_manifest,
+            "signed_gui_input_binding": signed_gui_input_binding,
             "classifications": classifications,
             "differences": [item for item in classifications if item["status"] != STATUS_UNCHANGED],
         }

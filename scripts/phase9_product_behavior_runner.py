@@ -59,6 +59,12 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from business_api.performance_evidence_binding import collect_all_readiness  # noqa: E402
+from costflow.app.signed_gui_acceptance import (  # noqa: E402
+    RAMP_FORMS as SIGNED_GUI_RAMP_FORMS,
+)
+from costflow.app.signed_gui_acceptance import (  # noqa: E402
+    REQUIRED_IMPORTS as SIGNED_GUI_REQUIRED_IMPORTS,
+)
 from scripts.phase9_terminal_credentials import (  # noqa: E402
     safe_evidence_value,
     safe_exception_evidence,
@@ -1375,6 +1381,103 @@ def _fixture_descriptor(
     return {"schema": FIXTURE_SCHEMA, "fixture_id": fixture_id, **_descriptor(path)}
 
 
+def _signed_gui_import_fixture_rows(
+    *,
+    fixture_template: Mapping[str, Any],
+    template_path: Path,
+    ramp_focused_prepare_path: Path,
+) -> list[dict[str, Any]]:
+    manifest_value = str(fixture_template.get("import_fixture_manifest") or "").strip()
+    if not manifest_value:
+        raise EvidenceError("candidate fixture import manifest is required")
+    manifest_path = Path(manifest_value)
+    if not manifest_path.is_absolute():
+        manifest_path = template_path.parent / manifest_path
+    manifest_path = manifest_path.resolve()
+    manifest = _json_object(manifest_path, label="candidate import fixture manifest")
+    raw_imports = manifest.get("imports")
+    if not isinstance(raw_imports, list):
+        raise EvidenceError("candidate import fixture manifest imports are required")
+    imports: dict[str, Mapping[str, Any]] = {}
+    for raw in raw_imports:
+        row = raw if isinstance(raw, Mapping) else {}
+        import_type = str(row.get("import_type") or "").strip()
+        if not import_type or import_type in imports:
+            raise EvidenceError("candidate import fixture identities must be unique")
+        imports[import_type] = row
+    if set(imports) != set(SIGNED_GUI_REQUIRED_IMPORTS):
+        raise EvidenceError("candidate import fixture matrix is incomplete")
+
+    rows: list[dict[str, Any]] = []
+    for import_type in sorted(SIGNED_GUI_REQUIRED_IMPORTS - {"source_ramp"}):
+        raw = imports[import_type]
+        fixture_path = Path(str(raw.get("file") or ""))
+        if not fixture_path.is_absolute():
+            fixture_path = manifest_path.parent / fixture_path
+        fixture_path = fixture_path.resolve()
+        declared_sha = str(raw.get("sha256") or "").strip().lower()
+        declared_size = raw.get("bytes")
+        if (
+            not fixture_path.is_file()
+            or not isinstance(declared_size, int)
+            or isinstance(declared_size, bool)
+            or declared_size < 1
+            or fixture_path.stat().st_size != declared_size
+            or not re.fullmatch(r"[0-9a-f]{64}", declared_sha)
+            or _sha256(fixture_path) != declared_sha
+        ):
+            raise EvidenceError(f"candidate import fixture changed: {import_type}")
+        rows.append(
+            {
+                "import_type": import_type,
+                "file": str(fixture_path),
+                "size": declared_size,
+                "sha256": declared_sha,
+            }
+        )
+
+    ramp_prepare = _json_object(
+        ramp_focused_prepare_path.resolve(),
+        label="candidate Ramp focused prepare",
+    )
+    raw_ramp_inputs = ramp_prepare.get("real_inputs")
+    if not isinstance(raw_ramp_inputs, list):
+        raise EvidenceError("candidate Ramp focused inputs are required")
+    ramp_inputs: dict[str, Mapping[str, Any]] = {}
+    for raw in raw_ramp_inputs:
+        row = raw if isinstance(raw, Mapping) else {}
+        form_key = str(row.get("form_key") or "").strip().casefold()
+        if form_key not in SIGNED_GUI_RAMP_FORMS or form_key in ramp_inputs:
+            raise EvidenceError("candidate Ramp focused identities are invalid")
+        ramp_inputs[form_key] = row
+    if set(ramp_inputs) != set(SIGNED_GUI_RAMP_FORMS):
+        raise EvidenceError("candidate Ramp focused matrix is incomplete")
+    for form_key in sorted(SIGNED_GUI_RAMP_FORMS):
+        raw = ramp_inputs[form_key]
+        fixture_path = Path(str(raw.get("file") or ""))
+        if not fixture_path.is_absolute():
+            fixture_path = ramp_focused_prepare_path.parent / fixture_path
+        fixture_path = fixture_path.resolve()
+        declared_sha = str(raw.get("sha256") or "").strip().lower()
+        if (
+            not fixture_path.is_file()
+            or fixture_path.stat().st_size < 1
+            or not re.fullmatch(r"[0-9a-f]{64}", declared_sha)
+            or _sha256(fixture_path) != declared_sha
+        ):
+            raise EvidenceError(f"candidate Ramp focused fixture changed: {form_key}")
+        rows.append(
+            {
+                "import_type": "source_ramp",
+                "form_key": form_key,
+                "file": str(fixture_path),
+                "size": fixture_path.stat().st_size,
+                "sha256": declared_sha,
+            }
+        )
+    return rows
+
+
 def prepare_candidate_fixture(args: argparse.Namespace) -> dict[str, Any]:
     source = {
         "commit": _hex(args.source_commit, 40, label="candidate fixture commit"),
@@ -1393,6 +1496,13 @@ def prepare_candidate_fixture(args: argparse.Namespace) -> dict[str, Any]:
         "fixture_id": f"phase8-formal-{source['commit'][:8]}",
         "data": data,
     }
+    ramp_focused_prepare = getattr(args, "ramp_focused_prepare", None)
+    if ramp_focused_prepare is not None:
+        payload["signed_gui_import_fixtures"] = _signed_gui_import_fixture_rows(
+            fixture_template=template,
+            template_path=args.template_fixture.resolve(),
+            ramp_focused_prepare_path=Path(ramp_focused_prepare).resolve(),
+        )
     output = args.output.resolve()
     if output.exists():
         raise EvidenceError(f"candidate fixture output already exists: {output}")
@@ -2954,6 +3064,7 @@ def build_parser() -> argparse.ArgumentParser:
     fixture_parser.add_argument("--template-fixture", type=Path, required=True)
     fixture_parser.add_argument("--source-commit", required=True)
     fixture_parser.add_argument("--source-tree", required=True)
+    fixture_parser.add_argument("--ramp-focused-prepare", type=Path)
     fixture_parser.add_argument("--output", type=Path, required=True)
     return parser
 

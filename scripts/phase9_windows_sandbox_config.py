@@ -18,6 +18,7 @@ DEFAULT_PLAN_DIR = ROOT / ".planning" / "2026-07-07-cloud-deploy-cutover"
 DEFAULT_ARTIFACT_DIR = DEFAULT_PLAN_DIR / "artifacts"
 DEFAULT_SANDBOX_RELEASE_DIR = r"C:\Users\WDAGUtilityAccount\Desktop\CostFlowPhase9Release"
 DEFAULT_SANDBOX_EVIDENCE_DIR = r"C:\Users\WDAGUtilityAccount\Desktop\CostFlowPhase9Evidence"
+DEFAULT_SANDBOX_INPUT_DIR = r"C:\Users\WDAGUtilityAccount\Desktop\CostFlowPhase9SignedGuiInputs"
 DEFAULT_BUSINESS_API_HEALTH_URL = "http://127.0.0.1:18080/business-api/health"
 DEFAULT_SUPABASE_URL = "http://127.0.0.1:18080"
 DEFAULT_ADMIN_API_URL = "http://127.0.0.1:18080/admin-api"
@@ -181,6 +182,7 @@ def _stage_signed_gui_inputs(
     runtime_manifest: Path,
     operation_manifest: Path,
     credential_refs: dict[str, dict[str, str]] | None,
+    execution_input_dir: str = DEFAULT_SANDBOX_INPUT_DIR,
 ) -> SignedGuiInputBundle:
     target = input_dir.resolve()
     if target.exists():
@@ -200,15 +202,29 @@ def _stage_signed_gui_inputs(
         or candidate.get("status") != "GREEN"
         or candidate.get("candidate_behavior_ready") is not True
         or candidate.get("signed_gui_action_manifest") is None
+        or not isinstance(candidate.get("signed_gui_input_binding"), dict)
         or candidate.get("release_binding") != signed_build.binding
     ):
         raise ValueError("candidate behavior is not signed-GUI ready")
-    fixture_sha = _sha256_file(sources["fixture_manifest"])
-    runtime_sha = _sha256_file(sources["runtime_manifest"])
-    if fixture_sha != signed_build.binding["fixture_manifest_sha256"]:
-        raise ValueError("signed GUI fixture manifest does not match signed build")
-    if runtime_sha != signed_build.binding["runtime_manifest_sha256"]:
-        raise ValueError("signed GUI runtime manifest does not match signed build")
+    candidate_inputs = candidate["signed_gui_input_binding"]
+    expected_candidate_inputs = {
+        "candidate_fixture": "fixture_manifest",
+        "runtime_required_manifest": "runtime_manifest",
+        "operation_manifest": "operation_manifest",
+    }
+    if set(candidate_inputs) != set(expected_candidate_inputs):
+        raise ValueError("candidate signed GUI input binding is incomplete")
+    for candidate_label, source_label in expected_candidate_inputs.items():
+        descriptor = candidate_inputs.get(candidate_label)
+        source = sources[source_label]
+        if (
+            not isinstance(descriptor, dict)
+            or Path(str(descriptor.get("path") or "")).resolve() != source
+            or descriptor.get("size") != source.stat().st_size
+            or str(descriptor.get("sha256") or "").strip().lower()
+            != _sha256_file(source)
+        ):
+            raise ValueError(f"candidate signed GUI input changed: {candidate_label}")
     runtime = _load_json_object(sources["runtime_manifest"], label="runtime manifest")
     if runtime.get("schema") != SIGNED_GUI_RUNTIME_SCHEMA or runtime.get("ready") is not True:
         raise ValueError("signed GUI runtime manifest is not ready")
@@ -309,9 +325,7 @@ def _stage_signed_gui_inputs(
         raise ValueError("signed GUI import fixture matrix is incomplete")
 
     target.mkdir(parents=True)
-    sandbox_dir = (
-        r"C:\Users\WDAGUtilityAccount\Desktop\CostFlowPhase9SignedGuiInputs"
-    )
+    sandbox_dir = str(execution_input_dir)
     descriptors: dict[str, dict[str, object]] = {}
     for label, source in sources.items():
         destination = target / f"{label}.json"
@@ -607,6 +621,10 @@ def write_sandbox_acceptance_script(
     business_api_health_url: str = DEFAULT_BUSINESS_API_HEALTH_URL,
     supabase_url: str = DEFAULT_SUPABASE_URL,
     admin_api_url: str = DEFAULT_ADMIN_API_URL,
+    execution_release_root: str = DEFAULT_SANDBOX_RELEASE_DIR,
+    execution_evidence_root: str = DEFAULT_SANDBOX_EVIDENCE_DIR,
+    install_root: str = "",
+    script_path: Path | None = None,
 ) -> Path:
     business_api_health_url = _loopback_endpoint(
         business_api_health_url,
@@ -649,11 +667,18 @@ def write_sandbox_acceptance_script(
     quoted_business_api_url = business_api_url.replace("'", "''")
     quoted_supabase_url = supabase_url.replace("'", "''")
     quoted_admin_api_url = admin_api_url.replace("'", "''")
+    quoted_release_root = str(execution_release_root).replace("'", "''")
+    quoted_evidence_root = str(execution_evidence_root).replace("'", "''")
+    quoted_install_root = str(install_root).replace("'", "''")
+    setup_arguments = "'/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART'"
+    if quoted_install_root:
+        setup_arguments += ",'" + "/DIR=" + quoted_install_root + "'"
     binding_fields = ",".join(f"'{field}'" for field in RELEASE_BINDING_FIELDS)
-    script_path = release_dir / "Phase9-Sandbox-Acceptance.ps1"
+    script_path = script_path or (release_dir / "Phase9-Sandbox-Acceptance.ps1")
     text = rf"""$ErrorActionPreference = 'Stop'
-$releaseRoot = '{DEFAULT_SANDBOX_RELEASE_DIR}'
-$evidenceRoot = '{DEFAULT_SANDBOX_EVIDENCE_DIR}'
+$releaseRoot = '{quoted_release_root}'
+$evidenceRoot = '{quoted_evidence_root}'
+$installRoot = if ('{quoted_install_root}') {{ '{quoted_install_root}' }} else {{ Join-Path $env:LOCALAPPDATA 'CostFlow' }}
 $resultPath = Join-Path $evidenceRoot 'phase9_sandbox_manifest.json'
 $inputManifestPath = Join-Path $releaseRoot '{manifest_name}'
 $expectedManifestSha256 = '{manifest_sha256}'
@@ -762,11 +787,12 @@ function Invoke-ProbeUrl($Name, $Url) {{
 
 $setupExitCode = $null; $setupTimedOut = $false
 Write-Utf8NoBom (Join-Path $evidenceRoot 'phase9_sandbox_setup_started.txt') (Get-Date).ToString('o')
-$setupProcess = Start-Process -FilePath $fullSetup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru
+$setupArguments = @({setup_arguments})
+$setupProcess = Start-Process -FilePath $fullSetup -ArgumentList $setupArguments -PassThru
 if ($setupProcess.WaitForExit(600000)) {{ $setupExitCode = $setupProcess.ExitCode }} else {{ $setupTimedOut = $true; Stop-Process -Id $setupProcess.Id -Force -ErrorAction SilentlyContinue }}
 Start-Sleep -Seconds 3
 Get-Process -Name CostFlow -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-$appExe = Join-Path $env:LOCALAPPDATA 'CostFlow\current\CostFlow.exe'
+$appExe = Join-Path $installRoot 'current\CostFlow.exe'
 if (-not (Test-Path -LiteralPath $appExe -PathType Leaf)) {{ throw 'installed current CostFlow.exe is missing' }}
 
 $selfOut = Join-Path $evidenceRoot 'self-test.stdout.txt'; $selfErr = Join-Path $evidenceRoot 'self-test.stderr.txt'
@@ -1080,8 +1106,65 @@ Write-Utf8NoBom $resultPath $resultJson
 Write-Utf8NoBom $launchLog $resultJson
 if (-not $ready) {{ exit 1 }}
 """
+    script_path.parent.mkdir(parents=True, exist_ok=True)
     script_path.write_text(text, encoding="utf-8")
     return script_path
+
+
+def write_host_acceptance_script(
+    *,
+    output_path: Path,
+    release_dir: Path,
+    evidence_dir: Path,
+    install_dir: Path,
+    signed_build_manifest: Path,
+    candidate_behavior: Path,
+    fixture_manifest: Path,
+    runtime_manifest: Path,
+    operation_manifest: Path,
+    business_api_health_url: str = DEFAULT_BUSINESS_API_HEALTH_URL,
+    supabase_url: str = DEFAULT_SUPABASE_URL,
+    admin_api_url: str = DEFAULT_ADMIN_API_URL,
+    credential_refs: dict[str, dict[str, str]] | None = None,
+) -> Path:
+    """Write the canonical signed-GUI witness for a task-owned Windows host install."""
+
+    release_root = release_dir.resolve()
+    evidence_root = evidence_dir.resolve()
+    install_root = install_dir.resolve()
+    output = output_path.resolve()
+    if install_root.exists():
+        raise ValueError("host signed GUI install directory must not already exist")
+    if output.exists():
+        raise ValueError("host signed GUI acceptance script must not already exist")
+    evidence_root.mkdir(parents=True, exist_ok=True)
+    signed_build = _load_signed_build_manifest(
+        signed_build_manifest,
+        release_dir=release_root,
+    )
+    input_dir = evidence_root / "signed-gui-inputs"
+    input_bundle = _stage_signed_gui_inputs(
+        input_dir=input_dir,
+        signed_build=signed_build,
+        candidate_behavior=candidate_behavior,
+        fixture_manifest=fixture_manifest,
+        runtime_manifest=runtime_manifest,
+        operation_manifest=operation_manifest,
+        credential_refs=credential_refs,
+        execution_input_dir=str(input_dir),
+    )
+    return write_sandbox_acceptance_script(
+        release_dir=release_root,
+        signed_build=signed_build,
+        input_bundle=input_bundle,
+        business_api_health_url=business_api_health_url,
+        supabase_url=supabase_url,
+        admin_api_url=admin_api_url,
+        execution_release_root=str(release_root),
+        execution_evidence_root=str(evidence_root),
+        install_root=str(install_root),
+        script_path=output,
+    )
 
 
 def main() -> int:
@@ -1118,20 +1201,35 @@ def main() -> int:
     )
     parser.add_argument("--supabase-url", default=DEFAULT_SUPABASE_URL)
     parser.add_argument("--admin-api-url", default=DEFAULT_ADMIN_API_URL)
-    args = parser.parse_args()
-    output = write_wsb_config(
-        output_path=Path(args.output),
-        release_dir=Path(args.release_dir),
-        evidence_dir=Path(args.evidence_dir),
-        signed_build_manifest=args.signed_build_manifest,
-        candidate_behavior=args.candidate_behavior,
-        fixture_manifest=args.fixture_manifest,
-        runtime_manifest=args.runtime_manifest,
-        operation_manifest=args.operation_manifest,
-        business_api_health_url=args.business_api_health_url,
-        supabase_url=args.supabase_url,
-        admin_api_url=args.admin_api_url,
+    parser.add_argument(
+        "--execution-target",
+        choices=("sandbox", "host"),
+        default="sandbox",
     )
+    parser.add_argument("--install-dir", type=Path)
+    args = parser.parse_args()
+    common = {
+        "output_path": Path(args.output),
+        "release_dir": Path(args.release_dir),
+        "evidence_dir": Path(args.evidence_dir),
+        "signed_build_manifest": args.signed_build_manifest,
+        "candidate_behavior": args.candidate_behavior,
+        "fixture_manifest": args.fixture_manifest,
+        "runtime_manifest": args.runtime_manifest,
+        "operation_manifest": args.operation_manifest,
+        "business_api_health_url": args.business_api_health_url,
+        "supabase_url": args.supabase_url,
+        "admin_api_url": args.admin_api_url,
+    }
+    if args.execution_target == "host":
+        if args.install_dir is None:
+            parser.error("--install-dir is required for --execution-target host")
+        output = write_host_acceptance_script(
+            **common,
+            install_dir=args.install_dir,
+        )
+    else:
+        output = write_wsb_config(**common)
     print(output)
     return 0
 

@@ -2331,10 +2331,12 @@ Historical migration/sync coverage retained for regression only:
   as inputs and binds the same release version, commit, tree, source archive
   path/hash, migration ledger, canonical snapshot, fixture/runtime manifests,
   Oracle profile and database fingerprint, plus signer, Setup, Portable ZIP
-  and inner executable, full package and feed hashes. Windows Sandbox
+  and inner executable, full package and feed hashes. The Windows host
   revalidates all eleven identity fields before launching the independently
-  accepted signed bytes, then records the real PID/process image path, image
-  hash and Authenticode identity. The launched signed process itself executes
+  accepted signed bytes from a task-owned fresh install; the optional Sandbox
+  wrapper uses the same fail-closed input contract. The host witness records the
+  real PID/process image path, image hash and Authenticode identity. The
+  launched signed process itself executes
   the QTest acceptance flow and returns a per-run random challenge; an outer
   witness independently reopens the process image and verifies its hash,
   signature, PID and receipt binding, so a source-tree harness cannot stand in
@@ -2345,7 +2347,7 @@ Historical migration/sync coverage retained for regression only:
   signed-build manifest, actual launched image and
   `signed_gui_acceptance`, plus deployment/smoke/ingress evidence. Every node is
   re-read and matched to the signed-build eleven-field binding; the actual
-  launched-image receipt is derived from the same Sandbox evidence rather than
+  launched-image receipt is derived from the same signed-GUI evidence rather than
   a caller assertion.
 - The production application deploy defaults to a purely offline plan: no SSH,
   remote read or remote mutation occurs without `--apply`. Apply is production

@@ -286,8 +286,8 @@ def _build_plan(tmp_path: Path) -> tuple[Path, str, str, dict]:
         "source_archive_sha256": "e" * 64,
         "migration_ledger_hash": "f" * 64,
         "canonical_snapshot_sha256": "1" * 64,
-        "fixture_manifest_sha256": _sha256(fixture),
-        "runtime_manifest_sha256": _sha256(runtime_manifest),
+        "fixture_manifest_sha256": "6" * 64,
+        "runtime_manifest_sha256": "7" * 64,
         "oracle_profile_hash": "2" * 64,
         "database_fingerprint": "3" * 64,
     }
@@ -392,6 +392,11 @@ def _build_plan(tmp_path: Path) -> tuple[Path, str, str, dict]:
             "candidate_behavior_ready": True,
             "release_version": "2.2.2",
             "release_binding": binding,
+            "signed_gui_input_binding": {
+                "candidate_fixture": _descriptor(fixture),
+                "runtime_required_manifest": _descriptor(runtime_manifest),
+                "operation_manifest": _descriptor(operation_manifest),
+            },
             "entry_operation_matrix": [
                 {
                     "operation_id": str(row["operation_id"]),

@@ -978,18 +978,50 @@ def test_collector_emits_independent_candidate_behavior_without_signed_or_perfor
 ) -> None:
     contract = _contract(tmp_path / "contract.json")
     fixture_template = _fixture(tmp_path / "fixture-template.json")
+    import_rows = []
+    for import_type in sorted(runner.SIGNED_GUI_REQUIRED_IMPORTS):
+        fixture_path = tmp_path / f"import-{import_type}.csv"
+        fixture_path.write_text(f"{import_type}\n", encoding="utf-8")
+        import_rows.append(
+            {
+                "import_type": import_type,
+                "file": str(fixture_path),
+                "bytes": fixture_path.stat().st_size,
+                "sha256": hashlib.sha256(fixture_path.read_bytes()).hexdigest(),
+            }
+        )
+    import_manifest = tmp_path / "import-fixture-manifest.json"
+    import_manifest.write_text(json.dumps({"imports": import_rows}), encoding="utf-8")
+    fixture_template_payload = json.loads(fixture_template.read_text(encoding="utf-8"))
+    fixture_template_payload["import_fixture_manifest"] = str(import_manifest)
+    fixture_template.write_text(json.dumps(fixture_template_payload), encoding="utf-8")
+    ramp_inputs = []
+    for form_key in sorted(runner.SIGNED_GUI_RAMP_FORMS):
+        fixture_path = tmp_path / f"ramp-{form_key}.csv"
+        fixture_path.write_text(f"{form_key}\n", encoding="utf-8")
+        ramp_inputs.append(
+            {
+                "form_key": form_key,
+                "file": str(fixture_path),
+                "sha256": hashlib.sha256(fixture_path.read_bytes()).hexdigest(),
+            }
+        )
+    ramp_prepare = tmp_path / "ramp-focused-prepare.json"
+    ramp_prepare.write_text(json.dumps({"real_inputs": ramp_inputs}), encoding="utf-8")
     fixture = tmp_path / "fixture.json"
     prepared_fixture = runner.prepare_candidate_fixture(
         Namespace(
             template_fixture=fixture_template,
             source_commit="c" * 40,
             source_tree="d" * 40,
+            ramp_focused_prepare=ramp_prepare,
             output=fixture,
         )
     )
     assert prepared_fixture["ready"] is True
     assert prepared_fixture["source_binding"] == {"commit": "c" * 40, "tree": "d" * 40}
     assert json.loads(fixture.read_text(encoding="utf-8"))["data"]["release_commit"] == "c" * 40
+    assert len(json.loads(fixture.read_text(encoding="utf-8"))["signed_gui_import_fixtures"]) == 12
     asset = tmp_path / "CostFlow.py"
     asset.write_text("# exact source candidate\n", encoding="utf-8")
     _harness(
