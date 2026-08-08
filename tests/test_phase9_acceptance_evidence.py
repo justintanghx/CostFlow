@@ -2841,7 +2841,7 @@ def _source_performance_product_receipt(
         lifecycles.append(
             {
                 "run_index": run_index,
-                "working_database": f"costflow_p7_9bac_run_{run_index:02d}",
+                "working_database": f"costflow_semantic_task_run_{run_index:02d}",
                 "expected_content_proof": proof,
                 "content_proof_before": proof,
                 "content_proof_after": proof,
@@ -2999,11 +2999,20 @@ def test_current_source_performance_fans_in_sha_bound_raw_receipts(
             "host_validation": {"producer_files": {}},
         },
     )
-    monkeypatch.setattr(
-        mod,
-        "validate_projection_performance_evidence",
-        lambda *_args, **_kwargs: [],
-    )
+    prepared_manifest = {
+        "schema": "costflow.projection_performance.inputs.v1",
+        "bytes": 123,
+        "sha256": "8" * 64,
+    }
+
+    def projection_validator(payload, **_kwargs):
+        return (
+            []
+            if payload.get("prepared_input_manifest") == prepared_manifest
+            else ["prepared projection input manifest binding is incomplete"]
+        )
+
+    monkeypatch.setattr(mod, "validate_projection_performance_evidence", projection_validator)
     monkeypatch.setattr(
         mod,
         "validate_client_performance_evidence",
@@ -3014,6 +3023,7 @@ def test_current_source_performance_fans_in_sha_bound_raw_receipts(
         "projection_server": {
             "binding": binding,
             "business_evidence": business_evidence,
+            "prepared_input_manifest": dict(prepared_manifest),
         },
         "qt_client": {
             "binding": binding,
@@ -3070,6 +3080,31 @@ def test_current_source_performance_fans_in_sha_bound_raw_receipts(
             result["receipts"]["query_plans"]["synthetic_2x"],
             result["receipts"]["product_operations"],
         )
+    )
+
+    green_projection_sha = result["receipts"]["projection_server"]["sha256"]
+    payloads["projection_server"]["prepared_input_manifest"]["sha256"] = "9" * 64
+    paths["projection_server"].write_text(
+        json.dumps(payloads["projection_server"]), encoding="utf-8"
+    )
+    manifest_red = mod.collect_current_source_performance_evidence(
+        business_scenario=tmp_path / "scenario.json",
+        business_gate=tmp_path / "gate.json",
+        projection_server_evidence=paths["projection_server"],
+        qt_client_evidence=paths["qt_client"],
+        production_query_plan_evidence=paths["query_plan_production"],
+        synthetic_2x_query_plan_evidence=paths["query_plan_synthetic_2x"],
+        product_operation_evidence=paths["product_operations"],
+    )
+    assert manifest_red["ready"] is False
+    assert _sha256(paths["projection_server"]) != green_projection_sha
+    assert any(
+        "prepared projection input manifest binding is incomplete" in failure
+        for failure in manifest_red["blocking_failures"]
+    )
+    payloads["projection_server"]["prepared_input_manifest"] = dict(prepared_manifest)
+    paths["projection_server"].write_text(
+        json.dumps(payloads["projection_server"]), encoding="utf-8"
     )
 
     def invalid_projection_validator(*_args, **_kwargs):
@@ -3222,6 +3257,21 @@ def test_product_performance_rejects_runtime_lifecycle_drift(
             expected_business_evidence=business_evidence,
         )
         assert any(item.endswith(":1") and "Business runtime" in item for item in failures)
+
+    product = _source_performance_product_receipt(
+        tmp_path,
+        binding=binding,
+        business_evidence=business_evidence,
+    )
+    product["performance_runtime_lifecycles"][1]["working_database"] = (
+        "costflow_semantic_other_run_02"
+    )
+    failures = mod.validate_product_operation_performance_evidence(
+        product,
+        expected_binding=binding,
+        expected_business_evidence=business_evidence,
+    )
+    assert "PRODUCT Business runtime database identity invalid:2" in failures
 
 
 def test_cli_current_source_performance_writes_only_a_new_artifact(

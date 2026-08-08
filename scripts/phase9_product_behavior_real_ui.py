@@ -6390,7 +6390,26 @@ def run_harness(
             driver_sha256 = _sha256(driver_path)
             for scenario in expanded_scenarios:
                 scenario_id = str(scenario["id"])
+                scenario_started_at = time.perf_counter()
                 print(f"PRODUCT_TERMINAL scenario {scenario_id}", flush=True)
+                _emit_operation_progress(
+                    scenario_id,
+                    stage="scenario",
+                    event="start",
+                    started_at=scenario_started_at,
+                )
+                previous_progress_callback = getattr(probe, "_operation_progress_callback", None)
+                probe._operation_progress_callback = (
+                    lambda details, scenario_id=scenario_id, scenario_started_at=scenario_started_at: (
+                        _emit_operation_progress(
+                            scenario_id,
+                            stage="scenario",
+                            event="waiting",
+                            started_at=scenario_started_at,
+                            details=details,
+                        )
+                    )
+                )
                 try:
                     control_binding = probe.scenario_binding(dict(scenario))
                     if not isinstance(control_binding, Mapping):
@@ -6417,7 +6436,19 @@ def run_harness(
                             "stable_error_code": safe_error["stable_error_code"],
                         }
                     )
+                    _emit_operation_progress(
+                        scenario_id,
+                        stage="scenario",
+                        event="done",
+                        started_at=scenario_started_at,
+                        status="RED",
+                    )
                     continue
+                finally:
+                    if previous_progress_callback is None:
+                        probe.__dict__.pop("_operation_progress_callback", None)
+                    else:
+                        probe._operation_progress_callback = previous_progress_callback
                 if terminal_errors:
                     for error in terminal_errors:
                         safe_error = safe_evidence_value(error)
@@ -6442,6 +6473,13 @@ def run_harness(
                             },
                         }
                     )
+                    _emit_operation_progress(
+                        scenario_id,
+                        stage="scenario",
+                        event="done",
+                        started_at=scenario_started_at,
+                        status="RED",
+                    )
                     continue
                 scenarios.append(
                     {
@@ -6461,6 +6499,13 @@ def run_harness(
                         },
                         "state": dict(state),
                     }
+                )
+                _emit_operation_progress(
+                    scenario_id,
+                    stage="scenario",
+                    event="done",
+                    started_at=scenario_started_at,
+                    status="GREEN",
                 )
             try:
                 probe.close()

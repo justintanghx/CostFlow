@@ -104,6 +104,11 @@ def _valid_machine_payload() -> tuple[dict[str, object], dict[str, str], dict[st
         "release_version": "2.2.2",
         "binding": binding,
         "business_evidence": business_evidence,
+        "prepared_input_manifest": {
+            "schema": mod.PREPARED_INPUT_SCHEMA,
+            "bytes": 123,
+            "sha256": "0" * 64,
+        },
         "source_image": {
             "image_digest": "sha256:" + "d" * 64,
             "embedded_source": {
@@ -408,7 +413,10 @@ def test_duplicate_projection_row_id_preserves_merge_compatible_identity() -> No
     )
 
 
-def test_binding_and_disposable_database_acknowledgement_fail_closed() -> None:
+def test_binding_and_disposable_database_acknowledgement_fail_closed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     args = argparse.Namespace(
         image_digest="sha256:" + "f" * 64,
         i_understand_disposable_database=False,
@@ -416,6 +424,131 @@ def test_binding_and_disposable_database_acknowledgement_fail_closed() -> None:
 
     with pytest.raises(ValueError, match="disposable"):
         mod._validate_binding(args)
+    args.i_understand_disposable_database = True
+    with pytest.raises(ValueError, match="prepared-input-manifest"):
+        mod._validate_binding(args)
+
+    producer_labels = {
+        "canonical_raw",
+        "source_archive",
+        "canonical_snapshot",
+        "migration_ledger",
+        "fixture_manifest",
+        "runtime_manifest",
+        "legacy_oracle_db.database",
+        "legacy_oracle_db.shm",
+        "legacy_oracle_db.wal",
+    }
+    files = {}
+    for label in {"business_scenario", "business_gate", *producer_labels}:
+        path = tmp_path / f"{label.replace('.', '-')}.bin"
+        path.write_bytes(label.encode())
+        files[label] = {
+            "path": str(path.resolve()),
+            "bytes": path.stat().st_size,
+            "sha256": mod.hashlib.sha256(path.read_bytes()).hexdigest(),
+        }
+    binding = {
+        "commit": "c" * 40,
+        "tree": "d" * 40,
+        "source_archive_path": files["source_archive"]["path"],
+        "source_archive_sha256": files["source_archive"]["sha256"],
+    }
+    ordinary_labels = sorted(
+        producer_labels
+        - {
+            "legacy_oracle_db.database",
+            "legacy_oracle_db.shm",
+            "legacy_oracle_db.wal",
+        }
+    )
+    scenario_payload = {
+        "release_identity": binding,
+        "producer_inputs": {
+            **{label: dict(files[label]) for label in ordinary_labels},
+            "legacy_oracle_db": {
+                "components": {
+                    component: dict(files[f"legacy_oracle_db.{component}"])
+                    for component in ("database", "shm", "wal")
+                },
+                "binding_sha256": "0" * 64,
+            },
+        },
+    }
+    Path(files["business_scenario"]["path"]).write_text(
+        json.dumps(scenario_payload), encoding="utf-8"
+    )
+    Path(files["business_gate"]["path"]).write_text(
+        json.dumps({"release_identity": binding}), encoding="utf-8"
+    )
+    for label in ("business_scenario", "business_gate"):
+        path = Path(files[label]["path"])
+        files[label] = {
+            "path": str(path.resolve()),
+            "bytes": path.stat().st_size,
+            "sha256": mod.hashlib.sha256(path.read_bytes()).hexdigest(),
+        }
+    canonical_business = {
+        "binding": binding,
+        "business_evidence": {
+            "scenario": files["business_scenario"],
+            "gate": files["business_gate"],
+            "producer_inputs": {label: files[label] for label in sorted(producer_labels)},
+        },
+    }
+
+    def load_binding(scenario_path: Path, _gate_path: Path):
+        if scenario_path.resolve() == Path(files["business_scenario"]["path"]):
+            return canonical_business
+        rebound_scenario = json.loads(scenario_path.read_text(encoding="utf-8"))
+        rebound_inputs = rebound_scenario["producer_inputs"]
+        legacy_components = rebound_inputs["legacy_oracle_db"]["components"]
+        return {
+            "binding": rebound_scenario["release_identity"],
+            "business_evidence": {
+                "producer_inputs": {
+                    **{label: rebound_inputs[label] for label in ordinary_labels},
+                    **{
+                        f"legacy_oracle_db.{component}": legacy_components[component]
+                        for component in ("database", "shm", "wal")
+                    },
+                }
+            },
+        }
+
+    monkeypatch.setattr(mod, "load_business_performance_binding", load_binding)
+    output_dir = tmp_path / "linux-inputs"
+    prepare_argv = [
+        "prepare-linux-inputs",
+        "--business-scenario",
+        files["business_scenario"]["path"],
+        "--business-gate",
+        files["business_gate"]["path"],
+        "--output-dir",
+        str(output_dir),
+    ]
+    assert mod.main(prepare_argv) == 0
+    manifest = json.loads((output_dir / "input-manifest.json").read_text(encoding="utf-8"))
+    assert manifest["schema"] == mod.PREPARED_INPUT_SCHEMA
+    assert manifest["ready"] is True
+    assert set(manifest["files"]) == {"business_scenario", "business_gate", *producer_labels}
+    assert mod.main(prepare_argv) == 1
+    forbidden_output = mod.ROOT / "projection-inputs-forbidden-test"
+    assert not forbidden_output.exists()
+    assert mod.main([*prepare_argv[:-1], str(forbidden_output)]) == 1
+    assert not forbidden_output.exists()
+
+    copied_scenario = output_dir / manifest["files"]["business_scenario"]["relative_path"]
+    copied_gate = output_dir / manifest["files"]["business_gate"]["relative_path"]
+    monkeypatch.delenv("COSTFLOW_INTENTIONALLY_MISSING_DSN", raising=False)
+    collect_args = argparse.Namespace(
+        prepared_input_manifest=output_dir / "input-manifest.json",
+        business_scenario=copied_scenario,
+        business_gate=copied_gate,
+        dsn_env="COSTFLOW_INTENTIONALLY_MISSING_DSN",
+    )
+    with pytest.raises(RuntimeError, match="database DSN environment variable is missing"):
+        asyncio.run(mod._collect(collect_args))
 
 
 def test_image_source_binding_must_match_embedded_exact_h(
@@ -475,6 +608,15 @@ def test_raw_projection_performance_validator_rechecks_fields_not_only_ready() -
         expected_business_evidence=business_evidence,
     )
     assert "projection source image binding is incomplete or drifted" in failures
+
+    payload, binding, business_evidence = _valid_machine_payload()
+    payload["prepared_input_manifest"]["sha256"] = "not-a-hash"  # type: ignore[index]
+    failures = mod.validate_projection_performance_evidence(
+        payload,
+        expected_binding=binding,
+        expected_business_evidence=business_evidence,
+    )
+    assert "prepared projection input manifest binding is incomplete" in failures
 
 
 def test_source_mount_evidence_rejects_mount_over_image_source(tmp_path: Path) -> None:

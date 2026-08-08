@@ -3699,7 +3699,10 @@ def _semantic_loopback_contract() -> dict:
     }
 
 
-def test_semantic_loopback_contract_binds_formal_local_runtime(tmp_path: Path) -> None:
+def test_semantic_loopback_contract_binds_formal_local_runtime(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     path = tmp_path / "semantic-loopback.json"
     path.write_text(json.dumps(_semantic_loopback_contract()), encoding="utf-8")
 
@@ -3714,6 +3717,21 @@ def test_semantic_loopback_contract_binds_formal_local_runtime(tmp_path: Path) -
         assert isinstance(loop, cloud.asyncio.SelectorEventLoop)
     finally:
         loop.close()
+
+    observed: dict[str, object] = {}
+    monkeypatch.setenv(cloud.SEMANTIC_LOOPBACK_RUNTIME_ENV, str(path))
+    monkeypatch.setenv("COSTFLOW_SEMANTIC_LOOPBACK_WORKERS", "2")
+    monkeypatch.setitem(
+        sys.modules,
+        "uvicorn",
+        types.SimpleNamespace(run=lambda *args, **kwargs: observed.update(kwargs)),
+    )
+    assert cloud._serve_semantic_loopback_runtime() == 0
+    assert observed["workers"] == 2
+    assert observed["factory"] is True
+    monkeypatch.setenv("COSTFLOW_SEMANTIC_LOOPBACK_WORKERS", "5")
+    with pytest.raises(cloud.ProducerInputError, match="worker_count_invalid"):
+        cloud._serve_semantic_loopback_runtime()
 
 
 def test_semantic_loopback_runtime_persists_sanitized_child_outcome_before_raise(

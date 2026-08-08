@@ -15,6 +15,7 @@ import json
 import math
 import os
 import re
+import secrets
 import socket
 import subprocess
 import sys
@@ -83,6 +84,22 @@ PORTABLE_PYTHON_IDENTITY = {
 }
 BUSINESS_WORKER_COUNT = 2
 BUSINESS_ENDPOINT = {"host": "127.0.0.1", "port": 63514}
+SCENARIO_STAGE_TIMEOUT_SECONDS = 900.0
+PARENT_PROGRESS_INTERVAL_SECONDS = 30.0
+_SENSITIVE_CHILD_ENV_MARKERS = (
+    "AUTH",
+    "COOKIE",
+    "CREDENTIAL",
+    "CONNECTION_STRING",
+    "DATABASE_URL",
+    "DSN",
+    "KEY",
+    "PASSWORD",
+    "PRIVATE_KEY",
+    "SECRET",
+    "SUPABASE",
+    "TOKEN",
+)
 
 
 def performance_run_matrix() -> list[dict[str, Any]]:
@@ -363,14 +380,10 @@ def load_performance_run_plan(
     }
     if actual_binding["release_version"] != RELEASE_VERSION:
         raise EvidenceError("performance run plan release version mismatch")
-    actual_binding["commit"] = _hex(
-        actual_binding["commit"], 40, label="performance plan commit"
-    )
+    actual_binding["commit"] = _hex(actual_binding["commit"], 40, label="performance plan commit")
     actual_binding["tree"] = _hex(actual_binding["tree"], 40, label="performance plan tree")
     for field in _FORMAL_RELEASE_FIELDS[4:]:
-        actual_binding[field] = _hex(
-            actual_binding[field], 64, label=f"performance plan {field}"
-        )
+        actual_binding[field] = _hex(actual_binding[field], 64, label=f"performance plan {field}")
     if expected_binding is not None and actual_binding != dict(expected_binding):
         raise EvidenceError("performance run plan release binding mismatch")
     raw_runs = payload.get("runs")
@@ -387,7 +400,11 @@ def load_performance_run_plan(
             raise EvidenceError("performance run plan matrix identity mismatch")
         template = str(raw.get("template_database") or "").strip()
         working = str(raw.get("working_database") or "").strip()
-        if not template or not working or working in working_databases:
+        if (
+            not template
+            or not working.startswith("costflow_semantic_")
+            or working in working_databases
+        ):
             raise EvidenceError("performance plan working databases must be unique")
         working_databases.add(working)
         prior = templates.setdefault(str(expected_run["dataset"]), template)
@@ -607,8 +624,10 @@ def prepare_performance_run_plan(args: argparse.Namespace) -> dict[str, Any]:
     if not all(templates.values()) or len(set(templates.values())) != 2:
         raise EvidenceError("performance plan requires two distinct template databases")
     prefix = str(args.working_database_prefix or "").strip()
-    if not prefix:
-        raise EvidenceError("performance working database prefix is missing")
+    if not prefix.startswith("costflow_semantic_"):
+        raise EvidenceError(
+            "performance working database prefix must identify disposable semantic databases"
+        )
     matrix = performance_run_matrix()
     working_databases = tuple(f"{prefix}_{int(spec['run_index']):02d}" for spec in matrix)
     if len(set(working_databases)) != len(matrix) or any(
@@ -1062,7 +1081,7 @@ def _progress_log_state(path: Path) -> dict[str, Any]:
             if phase == "start":
                 last_started = operation_id
                 current_stage = stage
-            elif phase == "done" and stage == "operation":
+            elif phase == "done" and stage in {"operation", "scenario"}:
                 last_completed = operation_id
                 current_stage = stage
     descriptor = _descriptor(path) if path.is_file() else None
@@ -2093,6 +2112,19 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
     if phase != "product_operation_performance" and args.performance_run_plan is not None:
         raise EvidenceError("performance run plan is valid only for performance collection")
     python_runtime: dict[str, Any] | None = None
+    semantic_runtime_template: dict[str, Any] | None = None
+    semantic_runtime_contract_env = ""
+    candidate_runtime_tokens: dict[str, str] = {}
+    if phase == "candidate_behavior":
+        for name in (
+            "COSTFLOW_PRODUCT_BEHAVIOR_TOKEN",
+            "COSTFLOW_PRODUCT_BEHAVIOR_TOKEN_B",
+            "COSTFLOW_PRODUCT_BEHAVIOR_DENIED_TOKEN",
+        ):
+            value = str(os.environ.get(name) or "")
+            if not value:
+                raise EvidenceError("candidate runtime token environment is incomplete")
+            candidate_runtime_tokens[name] = value
     if performance_plan is not None:
         executable = Path(PORTABLE_PYTHON_IDENTITY["path"]).resolve()
         if not executable.is_file():
@@ -2121,6 +2153,48 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
             "path": str(executable),
             "business_worker_count": BUSINESS_WORKER_COUNT,
         }
+        business_scenario_payload, _scenario_descriptor = _formal_json_descriptor(
+            args.business_scenario,
+            label="formal BUSINESS scenario",
+        )
+        producer_inputs = business_scenario_payload.get("producer_inputs")
+        runtime_declared = (
+            producer_inputs.get("cloud_runtime_contract")
+            if isinstance(producer_inputs, Mapping)
+            else None
+        )
+        if not isinstance(runtime_declared, Mapping):
+            raise EvidenceError("formal BUSINESS cloud runtime contract is missing")
+        runtime_contract_path = Path(str(runtime_declared.get("path") or "")).resolve()
+        runtime_actual = _formal_file_descriptor(
+            runtime_contract_path,
+            label="formal BUSINESS cloud runtime contract",
+        )
+        try:
+            runtime_declared_bytes = int(runtime_declared.get("bytes"))
+        except (TypeError, ValueError):
+            raise EvidenceError(
+                "formal BUSINESS cloud runtime contract bytes are invalid"
+            ) from None
+        if (
+            runtime_contract_path != Path(runtime_actual["path"])
+            or runtime_declared_bytes != runtime_actual["bytes"]
+            or str(runtime_declared.get("sha256") or "").strip().lower() != runtime_actual["sha256"]
+        ):
+            raise EvidenceError("formal BUSINESS cloud runtime contract descriptor mismatched")
+        from scripts.phase9_semantic_parity_cloud_adapter import (
+            SEMANTIC_LOOPBACK_RUNTIME_ENV,
+            _semantic_runtime_contract,
+        )
+
+        semantic_runtime_template = _semantic_runtime_contract(runtime_contract_path)
+        if set(semantic_runtime_template["identities"]) != {
+            "account_a",
+            "account_b",
+            "denied",
+        }:
+            raise EvidenceError("product performance requires A/B/denied runtime identities")
+        semantic_runtime_contract_env = SEMANTIC_LOOPBACK_RUNTIME_ENV
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     commands: list[list[str]] = []
@@ -2149,13 +2223,20 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                 )
             )
             commands.append(command)
-            env = os.environ.copy()
+            env = {
+                name: value
+                for name, value in os.environ.items()
+                if not any(
+                    marker in name.upper() for marker in _SENSITIVE_CHILD_ENV_MARKERS
+                )
+            }
             env.update(
                 {
                     "COSTFLOW_PRODUCT_BEHAVIOR_FIXTURE": str(args.fixture.resolve()),
                     "COSTFLOW_PRODUCT_BEHAVIOR_FIXTURE_SHA256": str(fixture["sha256"]),
                     "COSTFLOW_PRODUCT_BEHAVIOR_EVIDENCE_PHASE": phase,
                     "COSTFLOW_PRODUCT_BEHAVIOR_RAW_OUTPUT": str(raw_path),
+                    **candidate_runtime_tokens,
                     **(
                         {
                             "COSTFLOW_PRODUCT_BEHAVIOR_RUNTIME_REQUIRED_MANIFEST": str(
@@ -2193,6 +2274,7 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
             proof_dsn = ""
             try:
                 if performance_run is not None:
+                    assert semantic_runtime_template is not None
                     proof_dsn_env = str(performance_run["runtime_dsn_env"])
                     business_dsn_env = str(performance_run["business_runtime_dsn_env"])
                     proof_dsn = str(os.environ.get(proof_dsn_env) or "")
@@ -2235,6 +2317,96 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                         proof_dsn,
                         expected_database=working_database,
                     )
+                    import psycopg
+
+                    with psycopg.connect(proof_dsn) as fingerprint_connection:
+                        with fingerprint_connection.cursor() as fingerprint_cursor:
+                            fingerprint_cursor.execute("select current_database(),version()")
+                            fingerprint_database, fingerprint_version = (
+                                fingerprint_cursor.fetchone()
+                            )
+                    if str(fingerprint_database) != working_database:
+                        raise EvidenceError(
+                            "performance runtime database fingerprint identity mismatch"
+                        )
+                    runtime_fingerprint = hashlib.sha256(
+                        f"{fingerprint_database}|{fingerprint_version}".encode()
+                    ).hexdigest()
+                    runtime_contract_path = args.output.with_name(
+                        f"{args.output.stem}-semantic-runtime-{child_index:02d}.json"
+                    )
+                    if runtime_contract_path.exists():
+                        raise EvidenceError("performance semantic runtime contract already exists")
+                    runtime_contract = {
+                        **semantic_runtime_template,
+                        "api_url": (
+                            f"http://{BUSINESS_ENDPOINT['host']}:{BUSINESS_ENDPOINT['port']}"
+                        ),
+                        "dsn_env": "COSTFLOW_PRODUCT_BEHAVIOR_RUNTIME_DSN",
+                        "database_fingerprint": runtime_fingerprint,
+                        "release_identity": {
+                            **dict(semantic_runtime_template["release_identity"]),
+                            "database_fingerprint": runtime_fingerprint,
+                        },
+                    }
+                    with runtime_contract_path.open("x", encoding="utf-8", newline="\n") as handle:
+                        json.dump(
+                            runtime_contract,
+                            handle,
+                            ensure_ascii=False,
+                            sort_keys=True,
+                            separators=(",", ":"),
+                        )
+                        handle.write("\n")
+                    from scripts.phase9_semantic_parity_cloud_adapter import (
+                        _semantic_runtime_contract,
+                    )
+
+                    _semantic_runtime_contract(runtime_contract_path)
+                    runtime_contract_descriptor = _formal_file_descriptor(
+                        runtime_contract_path,
+                        label="performance semantic runtime contract",
+                    )
+                    runtime_tokens = {
+                        name: secrets.token_urlsafe(48)
+                        for name in semantic_runtime_template["identities"]
+                    }
+                    identities = semantic_runtime_template["identities"]
+                    origin_url = str(performance_run["origin_url"])
+                    env.update(
+                        {
+                            "COSTFLOW_SEMANTIC_CLOUD_DSN": business_dsn,
+                            "COSTFLOW_PRODUCT_BEHAVIOR_BUSINESS_URL": origin_url,
+                            "COSTFLOW_PRODUCT_BEHAVIOR_ADMIN_URL": origin_url,
+                            "COSTFLOW_PRODUCT_BEHAVIOR_ORG_ID": str(
+                                semantic_runtime_template["org_id"]
+                            ),
+                            "COSTFLOW_PRODUCT_BEHAVIOR_PROJECT_ID": str(
+                                semantic_runtime_template["project_id"]
+                            ),
+                            "COSTFLOW_PRODUCT_BEHAVIOR_TOKEN": runtime_tokens["account_a"],
+                            "COSTFLOW_PRODUCT_BEHAVIOR_SESSION_ID": str(
+                                identities["account_a"]["session_id"]
+                            ),
+                            "COSTFLOW_PRODUCT_BEHAVIOR_ACCOUNT_ID": str(
+                                identities["account_a"]["user_id"]
+                            ),
+                            "COSTFLOW_PRODUCT_BEHAVIOR_TOKEN_B": runtime_tokens["account_b"],
+                            "COSTFLOW_PRODUCT_BEHAVIOR_SESSION_ID_B": str(
+                                identities["account_b"]["session_id"]
+                            ),
+                            "COSTFLOW_PRODUCT_BEHAVIOR_ACCOUNT_ID_B": str(
+                                identities["account_b"]["user_id"]
+                            ),
+                            "COSTFLOW_PRODUCT_BEHAVIOR_DENIED_TOKEN": runtime_tokens["denied"],
+                            "COSTFLOW_PRODUCT_BEHAVIOR_DENIED_SESSION_ID": str(
+                                identities["denied"]["session_id"]
+                            ),
+                            "COSTFLOW_PRODUCT_BEHAVIOR_DENIED_ACCOUNT_ID": str(
+                                identities["denied"]["user_id"]
+                            ),
+                        }
+                    )
                     runtime_receipt.update(
                         {
                             "run_index": performance_run["run_index"],
@@ -2245,6 +2417,9 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                             "release_database_fingerprint": release_binding["database_fingerprint"],
                             "python_runtime": python_runtime,
                             "business_endpoint": BUSINESS_ENDPOINT,
+                            "semantic_runtime_contract": runtime_contract_descriptor,
+                            "auth_mode": "exact_token_loopback",
+                            "authority_url": origin_url,
                             "cleanup_steps": [],
                             "lifecycle_entered": False,
                             "lifecycle_exited": False,
@@ -2260,11 +2435,24 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                             raise EvidenceError("Business endpoint is already in use")
                     except OSError:
                         pass
-                    business_env = os.environ.copy()
+                    business_env = {
+                        name: value
+                        for name, value in os.environ.items()
+                        if not any(
+                            marker in name.upper()
+                            for marker in _SENSITIVE_CHILD_ENV_MARKERS
+                        )
+                    }
                     business_env.update(
                         {
-                            "BUSINESS_API_ENVIRONMENT": "production",
-                            "BUSINESS_DB_DSN": business_dsn,
+                            "BUSINESS_API_ENVIRONMENT": "semantic_terminal",
+                            "COSTFLOW_PRODUCT_BEHAVIOR_RUNTIME_DSN": business_dsn,
+                            semantic_runtime_contract_env: str(runtime_contract_path),
+                            "COSTFLOW_SEMANTIC_LOOPBACK_WORKERS": str(BUSINESS_WORKER_COUNT),
+                            **{
+                                str(identities[name]["token_env"]): token
+                                for name, token in runtime_tokens.items()
+                            },
                         }
                     )
                     assert python_runtime is not None
@@ -2272,14 +2460,8 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                         [
                             str(python_runtime["path"]),
                             "-m",
-                            "uvicorn",
-                            "business_api.app:app",
-                            "--host",
-                            BUSINESS_ENDPOINT["host"],
-                            "--port",
-                            str(BUSINESS_ENDPOINT["port"]),
-                            "--workers",
-                            str(BUSINESS_WORKER_COUNT),
+                            "scripts.phase9_semantic_parity_cloud_adapter",
+                            "--serve-loopback",
                         ],
                         cwd=ROOT,
                         env=business_env,
@@ -2321,7 +2503,11 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                         )
                         started_at = time.monotonic()
                         last_progress_at = started_at
+                        last_parent_report_at = started_at
                         last_size = -1
+                        progress_state = _progress_log_state(progress_log_path)
+                        active_scenario_id = ""
+                        active_scenario_started_at: float | None = None
                         business_wait_timeout = float(
                             env.get("COSTFLOW_PRODUCT_BEHAVIOR_TIMEOUT_SECONDS") or 30.0
                         )
@@ -2329,18 +2515,74 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                         # cleanup.  This parent watchdog is only a no-progress
                         # guard; it must not expire while one 30-second business
                         # wait is still unwinding its task-owned workers.
-                        stage_timeout = max(60.0, business_wait_timeout * 4.0 + 10.0)
+                        operation_stage_timeout = max(60.0, business_wait_timeout * 4.0 + 10.0)
                         try:
                             while driver_process.poll() is None:
                                 size = progress_log_path.stat().st_size
                                 if size != last_size:
                                     last_size = size
                                     last_progress_at = time.monotonic()
+                                    progress_state = _progress_log_state(progress_log_path)
                                 now = time.monotonic()
+                                scenario_active = progress_state.get(
+                                    "current_stage"
+                                ) == "scenario" and progress_state.get(
+                                    "last_started"
+                                ) != progress_state.get("last_completed")
+                                scenario_id = (
+                                    str(progress_state.get("last_started") or "")
+                                    if scenario_active
+                                    else ""
+                                )
+                                if scenario_id and scenario_id != active_scenario_id:
+                                    active_scenario_id = scenario_id
+                                    active_scenario_started_at = now
+                                elif not scenario_id:
+                                    active_scenario_id = ""
+                                    active_scenario_started_at = None
+                                stage_timeout = (
+                                    SCENARIO_STAGE_TIMEOUT_SECONDS
+                                    if scenario_active
+                                    else operation_stage_timeout
+                                )
                                 if now - started_at >= args.timeout_seconds:
                                     raise subprocess.TimeoutExpired(command, args.timeout_seconds)
-                                if now - last_progress_at >= stage_timeout:
+                                if (
+                                    active_scenario_started_at is not None
+                                    and now - active_scenario_started_at
+                                    >= SCENARIO_STAGE_TIMEOUT_SECONDS
+                                ):
+                                    raise subprocess.TimeoutExpired(
+                                        command, SCENARIO_STAGE_TIMEOUT_SECONDS
+                                    )
+                                if (
+                                    active_scenario_started_at is None
+                                    and now - last_progress_at >= operation_stage_timeout
+                                ):
                                     raise subprocess.TimeoutExpired(command, stage_timeout)
+                                if now - last_parent_report_at >= PARENT_PROGRESS_INTERVAL_SECONDS:
+                                    print(
+                                        "PRODUCT_RUNNER_PROGRESS "
+                                        + json.dumps(
+                                            {
+                                                "elapsed_seconds": round(now - started_at, 3),
+                                                "last_started": progress_state.get(
+                                                    "last_started", ""
+                                                ),
+                                                "last_completed": progress_state.get(
+                                                    "last_completed", ""
+                                                ),
+                                                "current_stage": progress_state.get(
+                                                    "current_stage", ""
+                                                ),
+                                                "stage_timeout_seconds": stage_timeout,
+                                            },
+                                            sort_keys=True,
+                                            separators=(",", ":"),
+                                        ),
+                                        flush=True,
+                                    )
+                                    last_parent_report_at = now
                                 time.sleep(0.1)
                             returncode = int(driver_process.returncode or 0)
                         except subprocess.TimeoutExpired:

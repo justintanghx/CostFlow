@@ -972,13 +972,27 @@ def validate_product_operation_performance_evidence(
         "business_worker_count": BUSINESS_WORKER_COUNT,
     }
     working_databases: set[str] = set()
+    working_database_prefix: str | None = None
     if len(lifecycles) != 12:
         failures.append("PRODUCT Business runtime lifecycle count must equal 12")
     for expected_index, raw_lifecycle in enumerate(lifecycles, start=1):
         lifecycle = raw_lifecycle if isinstance(raw_lifecycle, dict) else {}
         working_database = str(lifecycle.get("working_database") or "").strip()
+        expected_suffix = f"_{expected_index:02d}"
+        candidate_prefix = (
+            working_database[: -len(expected_suffix)]
+            if working_database.endswith(expected_suffix)
+            else ""
+        )
+        valid_prefix = (
+            candidate_prefix.startswith("costflow_semantic_")
+            and re.fullmatch(r"[a-z][a-z0-9_]*", candidate_prefix) is not None
+        )
+        if working_database_prefix is None and valid_prefix:
+            working_database_prefix = candidate_prefix
         if (
-            working_database != f"costflow_p7_9bac_run_{expected_index:02d}"
+            not valid_prefix
+            or candidate_prefix != working_database_prefix
             or working_database in working_databases
         ):
             failures.append(

@@ -188,7 +188,7 @@ def _performance_run_plan(
             {
                 **spec,
                 "template_database": f"template-{spec['dataset']}",
-                "working_database": f"working-{spec['run_index']}",
+                "working_database": f"costflow_semantic_working_{spec['run_index']}",
                 "origin_url": "https://localhost:63511",
                 "proxy_url": (
                     "http://127.0.0.1:63488"
@@ -209,7 +209,7 @@ def _performance_run_plan(
                     "ready": True,
                     "before_absent": True,
                     "template_database": f"template-{spec['dataset']}",
-                    "working_database": f"working-{spec['run_index']}",
+                    "working_database": f"costflow_semantic_working_{spec['run_index']}",
                     "content_proof": _content_proof(1 if spec["dataset"] == "production" else 2),
                 },
             }
@@ -404,7 +404,7 @@ def test_performance_run_plan_requires_explicit_fresh_clone_receipts(
         "COSTFLOW_TEST_PLAN_ADMIN_DSN",
         "postgresql://admin:secret@127.0.0.1:5432/postgres",
     )
-    working = tuple(f"task_run_{index:02d}" for index in range(1, 13))
+    working = tuple(f"costflow_semantic_task_run_{index:02d}" for index in range(1, 13))
     for index, database in enumerate(working, start=1):
         monkeypatch.setenv(
             f"COSTFLOW_P8_M_PRODUCT_RUN_{index:02d}_PROOF_DSN",
@@ -441,7 +441,7 @@ def test_performance_run_plan_requires_explicit_fresh_clone_receipts(
             admin_dsn_env="COSTFLOW_TEST_PLAN_ADMIN_DSN",
             production_template_database="template-production",
             synthetic_template_database="template-synthetic",
-            working_database_prefix="task_run",
+            working_database_prefix="costflow_semantic_task_run",
             proof_dsn_env_template="COSTFLOW_P8_M_PRODUCT_RUN_{run_index:02d}_PROOF_DSN",
             business_dsn_env_template=("COSTFLOW_P8_M_PRODUCT_RUN_{run_index:02d}_BUSINESS_DSN"),
             origin_url="https://localhost:63511",
@@ -491,7 +491,7 @@ def test_performance_run_plan_requires_explicit_fresh_clone_receipts(
                 admin_dsn_env="COSTFLOW_TEST_PLAN_ADMIN_DSN",
                 production_template_database="template-production",
                 synthetic_template_database="template-synthetic",
-                working_database_prefix="task_run",
+                working_database_prefix="costflow_semantic_task_run",
                 proof_dsn_env_template=("COSTFLOW_P8_M_PRODUCT_RUN_{run_index:02d}_PROOF_DSN"),
                 business_dsn_env_template=(
                     "COSTFLOW_P8_M_PRODUCT_RUN_{run_index:02d}_BUSINESS_DSN"
@@ -532,7 +532,7 @@ def test_performance_run_plan_requires_explicit_fresh_clone_receipts(
                 admin_dsn_env="COSTFLOW_TEST_PLAN_ADMIN_DSN",
                 production_template_database="template-production",
                 synthetic_template_database="template-synthetic",
-                working_database_prefix="task_run",
+                working_database_prefix="costflow_semantic_task_run",
                 proof_dsn_env_template=("COSTFLOW_P8_M_PRODUCT_RUN_{run_index:02d}_PROOF_DSN"),
                 business_dsn_env_template=(
                     "COSTFLOW_P8_M_PRODUCT_RUN_{run_index:02d}_BUSINESS_DSN"
@@ -607,6 +607,50 @@ def _formal_business_evidence(
         "oracle_profile_hash": "e" * 64,
         "database_fingerprint": "f" * 64,
     }
+    runtime_contract = root / "semantic-loopback-runtime.json"
+    runtime_contract.write_text(
+        json.dumps(
+            {
+                "schema": "costflow.semantic_loopback_runtime.v1",
+                "formal_terminal": True,
+                "release_identity": {
+                    **identity,
+                    "canonical_snapshot_row_count": 30_685,
+                },
+                "api_url": "http://127.0.0.1:63514",
+                "dsn_env": "COSTFLOW_PRODUCT_BEHAVIOR_RUNTIME_DSN",
+                "database_fingerprint": identity["database_fingerprint"],
+                "org_id": "local",
+                "project_id": "project-1",
+                "identities": {
+                    "account_a": {
+                        "user_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                        "role": "super_admin",
+                        "token_env": "SEMANTIC_TOKEN_A",
+                        "session_id": "11111111-1111-4111-8111-111111111111",
+                    },
+                    "account_b": {
+                        "user_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+                        "role": "editor",
+                        "token_env": "SEMANTIC_TOKEN_B",
+                        "session_id": "22222222-2222-4222-8222-222222222222",
+                    },
+                    "denied": {
+                        "user_id": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+                        "role": "guest",
+                        "token_env": "SEMANTIC_TOKEN_DENIED",
+                        "session_id": "33333333-3333-4333-8333-333333333333",
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    runtime_contract_descriptor = {
+        "path": str(runtime_contract.resolve()),
+        "bytes": runtime_contract.stat().st_size,
+        "sha256": hashlib.sha256(runtime_contract.read_bytes()).hexdigest(),
+    }
     scenario = root / "business-scenario.json"
     scenario.write_text(
         json.dumps(
@@ -614,6 +658,7 @@ def _formal_business_evidence(
                 "release_identity": identity,
                 "producer_inputs": {
                     **descriptors,
+                    "cloud_runtime_contract": runtime_contract_descriptor,
                     "oracle_profile_hash": identity["oracle_profile_hash"],
                 },
             }
@@ -959,6 +1004,22 @@ def test_collector_emits_independent_candidate_behavior_without_signed_or_perfor
         tree="d" * 40,
     )
     output = tmp_path / "runner.json"
+    expected_tokens = {
+        "COSTFLOW_PRODUCT_BEHAVIOR_TOKEN": "candidate-account-a",
+        "COSTFLOW_PRODUCT_BEHAVIOR_TOKEN_B": "candidate-account-b",
+        "COSTFLOW_PRODUCT_BEHAVIOR_DENIED_TOKEN": "candidate-denied",
+    }
+    for name, value in expected_tokens.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("COSTFLOW_TEST_ACCESS_TOKEN", "ambient-token")
+    real_popen = runner.subprocess.Popen
+    child_envs: list[dict[str, str]] = []
+
+    def popen(command, *args, **kwargs):
+        child_envs.append(dict(kwargs["env"]))
+        return real_popen(command, *args, **kwargs)
+
+    monkeypatch.setattr(runner.subprocess, "Popen", popen)
 
     result = runner.main(
         [
@@ -1012,6 +1073,9 @@ def test_collector_emits_independent_candidate_behavior_without_signed_or_perfor
         "red_count": 0,
         "coverage_percent": 100,
     }
+    assert len(child_envs) == 1
+    assert {name: child_envs[0][name] for name in expected_tokens} == expected_tokens
+    assert "COSTFLOW_TEST_ACCESS_TOKEN" not in child_envs[0]
     keys = _nested_keys(payload)
     assert "signature" not in keys
     assert "runtime_asset" not in keys
@@ -1104,7 +1168,7 @@ def test_collector_emits_release_bound_source_operation_performance(
     )
     for spec in runner.performance_run_matrix():
         suffix = f"{spec['run_index']:02d}"
-        database = f"working-{spec['run_index']}"
+        database = f"costflow_semantic_working_{spec['run_index']}"
         monkeypatch.setenv(
             f"COSTFLOW_PHASE7_PRODUCT_RUN_{suffix}_DSN",
             f"postgresql://proof:temporary-secret@127.0.0.1:5432/{database}",
@@ -1113,10 +1177,60 @@ def test_collector_emits_release_bound_source_operation_performance(
             f"COSTFLOW_PHASE7_PRODUCT_RUN_{suffix}_BUSINESS_DSN",
             f"postgresql://costflow_business:temporary-secret@127.0.0.1:5432/{database}",
         )
+    monkeypatch.setenv(
+        "COSTFLOW_TEST_PLAN_ADMIN_DSN",
+        "postgresql://admin:ambient-secret@127.0.0.1:5432/other_run",
+    )
+    monkeypatch.setenv("COSTFLOW_TEST_ACCESS_TOKEN", "ambient-token")
+    monkeypatch.setenv("SUPABASE_URL", "https://ambient.invalid")
+    monkeypatch.setenv("PHASE9_SERVICE_ROLE_KEY", "ambient-role-key")
+    monkeypatch.setenv(
+        "PHASE9_STAGING_DATABASE_URL",
+        "postgresql://ambient:secret@127.0.0.1:5432/other_run",
+    )
     monkeypatch.setattr(
         runner,
         "_inspect_clone_content",
-        lambda dsn, **_kwargs: _content_proof(1 if int(dsn.rsplit("working-", 1)[1]) <= 6 else 2),
+        lambda dsn, **_kwargs: _content_proof(
+            1 if int(dsn.rsplit("costflow_semantic_working_", 1)[1]) <= 6 else 2
+        ),
+    )
+
+    import psycopg
+
+    class _FingerprintCursor:
+        def __init__(self, database):
+            self.database = database
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def execute(self, _sql):
+            return None
+
+        def fetchone(self):
+            return self.database, "PostgreSQL 16 test"
+
+    class _FingerprintConnection:
+        def __init__(self, database):
+            self.database = database
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def cursor(self):
+            return _FingerprintCursor(self.database)
+
+    monkeypatch.setattr(
+        psycopg,
+        "connect",
+        lambda dsn: _FingerprintConnection(dsn.rsplit("/", 1)[1]),
     )
 
     class _Connection:
@@ -1138,6 +1252,7 @@ def test_collector_emits_release_bound_source_operation_performance(
     monkeypatch.setattr(runner.socket, "create_connection", create_connection)
     real_popen = runner.subprocess.Popen
     popen_calls = []
+    driver_envs: list[dict[str, str]] = []
 
     class _BusinessProcess:
         def __init__(self, command, kwargs):
@@ -1158,10 +1273,15 @@ def test_collector_emits_release_bound_source_operation_performance(
             return None
 
     def popen(command, *args, **kwargs):
-        if command[1:4] == ["-m", "uvicorn", "business_api.app:app"]:
+        if command[1:3] == [
+            "-m",
+            "scripts.phase9_semantic_parity_cloud_adapter",
+        ]:
             process = _BusinessProcess(command, kwargs)
             popen_calls.append(process)
             return process
+        if "COSTFLOW_PRODUCT_BEHAVIOR_PERFORMANCE_DATASET" in kwargs["env"]:
+            driver_envs.append(dict(kwargs["env"]))
         return real_popen(command, *args, **kwargs)
 
     monkeypatch.setattr(runner.subprocess, "Popen", popen)
@@ -1217,12 +1337,34 @@ def test_collector_emits_release_bound_source_operation_performance(
     assert payload["source_asset"]["usage"] == "SOURCE_OPERATION_PERFORMANCE"
     assert payload["release_binding"] == identity
     assert len(popen_calls) == 12
-    assert all(process.command[-2:] == ["--workers", "2"] for process in popen_calls)
+    assert all(process.command[-1] == "--serve-loopback" for process in popen_calls)
     assert all(
-        process.kwargs["env"]["BUSINESS_DB_DSN"].startswith(
+        process.kwargs["env"]["COSTFLOW_PRODUCT_BEHAVIOR_RUNTIME_DSN"].startswith(
             "postgresql://costflow_business:temporary-secret@"
         )
         for process in popen_calls
+    )
+    assert all(
+        process.kwargs["env"]["BUSINESS_API_ENVIRONMENT"] == "semantic_terminal"
+        and process.kwargs["env"]["COSTFLOW_SEMANTIC_LOOPBACK_WORKERS"] == "2"
+        for process in popen_calls
+    )
+    assert len(driver_envs) == 12
+    for child_env in [
+        *[dict(process.kwargs["env"]) for process in popen_calls],
+        *driver_envs,
+    ]:
+        assert "COSTFLOW_TEST_PLAN_ADMIN_DSN" not in child_env
+        assert "COSTFLOW_TEST_ACCESS_TOKEN" not in child_env
+        assert "SUPABASE_URL" not in child_env
+        assert "PHASE9_SERVICE_ROLE_KEY" not in child_env
+        assert "PHASE9_STAGING_DATABASE_URL" not in child_env
+        assert not any(name.startswith("COSTFLOW_PHASE7_PRODUCT_RUN_") for name in child_env)
+    assert all(
+        child_env["COSTFLOW_SEMANTIC_CLOUD_DSN"].startswith(
+            "postgresql://costflow_business:temporary-secret@"
+        )
+        for child_env in driver_envs
     )
     assert (
         payload["business_evidence"]["scenario"]["sha256"]

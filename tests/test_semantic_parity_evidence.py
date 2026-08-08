@@ -617,6 +617,15 @@ def test_managed_semantic_loopback_runtime_binds_identity_and_stops_process(
         ),
     )
 
+    monkeypatch.setenv("COSTFLOW_UNRELATED_ADMIN_DSN", "postgresql://admin:secret@host/db")
+    monkeypatch.setenv("COSTFLOW_UNRELATED_ACCESS_TOKEN", "unrelated-token")
+    monkeypatch.setenv("SUPABASE_URL", "https://ambient.invalid")
+    monkeypatch.setenv("PHASE9_SERVICE_ROLE_KEY", "ambient-role-key")
+    monkeypatch.setenv(
+        "PHASE9_STAGING_DATABASE_URL",
+        "postgresql://ambient:secret@127.0.0.1:5432/other_run",
+    )
+
     with mod.managed_semantic_loopback_runtime(
         contract_path,
         release_identity=release_identity,
@@ -632,6 +641,12 @@ def test_managed_semantic_loopback_runtime_binds_identity_and_stops_process(
         assert runtime_env["COSTFLOW_SEMANTIC_ACCOUNT_B_SESSION_ID"] == (
             "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
         )
+        assert runtime_env["COSTFLOW_SEMANTIC_LOOPBACK_WORKERS"] == "2"
+        assert "COSTFLOW_UNRELATED_ADMIN_DSN" not in runtime_env
+        assert "COSTFLOW_UNRELATED_ACCESS_TOKEN" not in runtime_env
+        assert "SUPABASE_URL" not in runtime_env
+        assert "PHASE9_SERVICE_ROLE_KEY" not in runtime_env
+        assert "PHASE9_STAGING_DATABASE_URL" not in runtime_env
 
     command_text = " ".join(observed["argv"])
     assert "token-a-secret" not in command_text

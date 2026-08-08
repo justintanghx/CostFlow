@@ -518,6 +518,12 @@ def _serve_semantic_loopback_runtime() -> int:
     contract_path = Path(str(os.environ.get(SEMANTIC_LOOPBACK_RUNTIME_ENV) or "").strip())
     contract = _semantic_runtime_contract(contract_path)
     parsed = urllib.parse.urlsplit(contract["api_url"])
+    try:
+        workers = int(os.environ.get("COSTFLOW_SEMANTIC_LOOPBACK_WORKERS") or "1")
+    except ValueError as exc:
+        raise ProducerInputError("semantic_loopback_worker_count_invalid") from exc
+    if workers < 1 or workers > 4:
+        raise ProducerInputError("semantic_loopback_worker_count_invalid")
     uvicorn.run(
         "scripts.phase9_semantic_parity_cloud_adapter:semantic_loopback_api_app_factory",
         factory=True,
@@ -528,6 +534,7 @@ def _serve_semantic_loopback_runtime() -> int:
         ),
         log_level="warning",
         access_log=False,
+        workers=workers,
     )
     return 0
 

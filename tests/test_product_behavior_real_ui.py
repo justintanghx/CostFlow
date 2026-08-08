@@ -913,6 +913,7 @@ def test_current_harness_uses_allowed_outer_runner_phase_in_success_payload(
     real_main_window,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     if configured_phase is None:
         monkeypatch.delenv(
@@ -949,12 +950,40 @@ def test_current_harness_uses_allowed_outer_runner_phase_in_success_payload(
         def close():
             return None
 
+        def scenario_binding(self, _scenario):
+            self._operation_progress_callback(
+                {
+                    "snapshot_scope": "flow",
+                    "worker": {"running": True},
+                    "http": {"request_count": 1, "wire_bytes": 200},
+                    "session": {"fail_closed": False},
+                    "qt_publication": {"revision": "flow:1:1"},
+                }
+            )
+            return {
+                "target": real_main_window,
+                "control_id": "window.inspect",
+                "semantic_control_id": "scenario.progress",
+                "interaction": {"kind": "inspect"},
+            }
+
+        @staticmethod
+        def capture_scenario_state(_scenario):
+            return {"ready": True}
+
+    probe = FakeProbe()
     monkeypatch.setattr(
         harness,
         "_build_current_probe",
-        lambda _context, _app, **_kwargs: FakeProbe(),
+        lambda _context, _app, **_kwargs: probe,
     )
     output = tmp_path / "observations.json"
+    contract = _contract(tmp_path / "contract.json")
+    contract_payload = json.loads(contract.read_text(encoding="utf-8"))
+    contract_payload["runtime_scenarios"] = [
+        {"id": "scenario.progress", "required_state_paths": ["ready"]}
+    ]
+    _write_json(contract, contract_payload)
     performance_run = None
     if expected_phase == "product_operation_performance":
         ca_path = tmp_path / "ca.pem"
@@ -974,7 +1003,7 @@ def test_current_harness_uses_allowed_outer_runner_phase_in_success_payload(
 
     payload = harness.run_harness(
         kind="current",
-        contract_path=_contract(tmp_path / "contract.json"),
+        contract_path=contract,
         fixture_path=_fixture(tmp_path / "fixture.json"),
         entry_inventory_path=_inventory(tmp_path / "inventory.json"),
         runtime_root=ROOT,
@@ -984,6 +1013,18 @@ def test_current_harness_uses_allowed_outer_runner_phase_in_success_payload(
 
     assert payload["evidence_phase"] == expected_phase
     assert json.loads(output.read_text(encoding="utf-8"))["evidence_phase"] == expected_phase
+    progress = [
+        json.loads(line.removeprefix("PRODUCT_PROGRESS "))
+        for line in capsys.readouterr().out.splitlines()
+        if line.startswith("PRODUCT_PROGRESS ") and '"operation_id":"scenario.progress"' in line
+    ]
+    assert [(row["event"], row["stage"]) for row in progress] == [
+        ("start", "scenario"),
+        ("waiting", "scenario"),
+        ("done", "scenario"),
+    ]
+    assert progress[-1]["status"] == "GREEN"
+    assert not hasattr(probe, "_operation_progress_callback")
 
 
 def test_performance_operation_loop_executes_six_representative_types(

@@ -960,19 +960,43 @@ def managed_semantic_loopback_runtime(
         {"account_a", "account_b", "denied"},
     ):
         raise EvidenceInputError("runtime_identity_matrix_mismatch")
-    runtime_env = dict(os.environ)
-    source_dsn = str(runtime_env.get(contract["dsn_env"]) or "").strip()
+    source_dsn = str(os.environ.get(contract["dsn_env"]) or "").strip()
     if not source_dsn:
         raise EvidenceInputError("runtime_dsn_missing")
     token_values: dict[str, str] = {}
     for name, identity in identities.items():
-        token = str(runtime_env.get(identity["token_env"]) or "").strip()
+        token = str(os.environ.get(identity["token_env"]) or "").strip()
         if not token:
             raise EvidenceInputError("runtime_token_missing")
         token_values[name] = token
+    runtime_env = {
+        name: value
+        for name, value in os.environ.items()
+        if not any(
+            marker in name.upper()
+            for marker in (
+                "AUTH",
+                "COOKIE",
+                "CREDENTIAL",
+                "CONNECTION_STRING",
+                "DATABASE_URL",
+                "DSN",
+                "KEY",
+                "PASSWORD",
+                "PRIVATE_KEY",
+                "SECRET",
+                "SUPABASE",
+                "TOKEN",
+            )
+        )
+    }
     runtime_env[SEMANTIC_LOOPBACK_RUNTIME_ENV] = str(contract_path.resolve())
     runtime_env["COSTFLOW_SEMANTIC_API_URL"] = contract["api_url"]
     runtime_env["COSTFLOW_SEMANTIC_CLOUD_DSN"] = source_dsn
+    runtime_env["COSTFLOW_SEMANTIC_LOOPBACK_WORKERS"] = "2"
+    runtime_env[contract["dsn_env"]] = source_dsn
+    for name, identity in identities.items():
+        runtime_env[identity["token_env"]] = token_values[name]
     runtime_env["COSTFLOW_SEMANTIC_ACCOUNT_A_TOKEN"] = token_values["account_a"]
     runtime_env["COSTFLOW_SEMANTIC_ACCOUNT_B_TOKEN"] = token_values["account_b"]
     runtime_env["COSTFLOW_SEMANTIC_ACCOUNT_A_SESSION_ID"] = identities["account_a"]["session_id"]

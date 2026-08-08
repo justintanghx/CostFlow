@@ -869,7 +869,25 @@ def test_formal_cli_threads_explicit_job_timeout_through_complete_runner_path(
         def authority_trace():
             return _authority_trace()
 
-    http_port = object()
+    class Http:
+        @staticmethod
+        def request(method, path, **_kwargs):
+            if method == "GET" and path == "/compute/queue/status":
+                return 200, {
+                    "counts": {
+                        "queued": 0,
+                        "leased": 0,
+                        "running": 0,
+                        "failed": 0,
+                        "dead": 0,
+                        "succeeded": 10,
+                    }
+                }
+            if method == "GET" and path.startswith("/jobs?"):
+                return 200, {"items": [], "has_more": False}
+            raise AssertionError((method, path))
+
+    http_port = Http()
     monkeypatch.setattr(authority, "_assert_clean_checkout", lambda _binding: None)
     monkeypatch.setattr(authority, "managed_semantic_loopback_runtime", managed)
     monkeypatch.setattr(authority, "RealHttp", lambda _url: http_port)
@@ -2111,7 +2129,9 @@ def test_full_terminal_uses_real_job_collector_without_changing_import_or_mutati
     scenario_path, _ = _scenario(tmp_path, monkeypatch)
     scenario = load_scenario(scenario_path)
     job_payload = _actual_job_payload(binding=scenario.binding)
+    fault_job_ids = sorted(str(row["fault_probe"]["job_id"]) for row in job_payload["receipts"])
     calls: list[str] = []
+    view_calls = 0
 
     def collect(actual_scenario, _http, *, run_id, job_timeout_seconds):
         assert actual_scenario is scenario
@@ -2167,20 +2187,119 @@ def test_full_terminal_uses_real_job_collector_without_changing_import_or_mutati
         def authority_trace(self):
             return _authority_trace()
 
+    class Http:
+        def __init__(self):
+            self.state = "queued"
+            self.run_timeouts: list[float] = []
+
+        def request(self, method, path, **_kwargs):
+            if method == "GET" and path == "/compute/queue/status":
+                return 200, {
+                    "counts": {
+                        "queued": int(self.state in {"queued", "transitive"}),
+                        "leased": int(self.state == "leased"),
+                        "running": int(self.state == "running"),
+                        "failed": int(self.state == "failed"),
+                        "dead": len(fault_job_ids),
+                        "succeeded": 10 + int(self.state == "done"),
+                        "done": 0,
+                        "cancelled": 0,
+                    }
+                }
+            if method == "GET" and path.startswith("/jobs?"):
+                if "status=dead" in path:
+                    return 200, {
+                        "items": [
+                            {
+                                "job_id": job_id,
+                                "job_type": "fault_probe",
+                                "status": "dead",
+                            }
+                            for job_id in fault_job_ids
+                        ],
+                        "has_more": False,
+                    }
+                return 200, {"items": [], "has_more": False}
+            if method == "POST" and path.startswith("/jobs/run-once?"):
+                assert "job_ids=" not in path
+                self.run_timeouts.append(float(_kwargs["timeout_seconds"]))
+                if self.state == "queued":
+                    self.state = "leased"
+                    return 200, {
+                        "attempted": 0,
+                        "completed": 0,
+                        "failed": 0,
+                        "items": [],
+                    }
+                if self.state == "leased":
+                    self.state = "running"
+                    return 200, {
+                        "attempted": 0,
+                        "completed": 0,
+                        "failed": 0,
+                        "items": [],
+                    }
+                if self.state == "running":
+                    self.state = "failed"
+                    return 200, {
+                        "attempted": 0,
+                        "completed": 0,
+                        "failed": 0,
+                        "items": [],
+                    }
+                if self.state == "failed":
+                    self.state = "transitive"
+                    return 200, {
+                        "attempted": 1,
+                        "completed": 1,
+                        "failed": 0,
+                        "items": [
+                            {
+                                "job_id": "primary-job",
+                                "job_type": "rebuild_project_resolution",
+                                "status": "succeeded",
+                                "output_revision": 1,
+                            }
+                        ],
+                    }
+                if self.state == "transitive":
+                    self.state = "done"
+                    return 200, {
+                        "attempted": 1,
+                        "completed": 1,
+                        "failed": 0,
+                        "items": [
+                            {
+                                "job_id": "transitive-job",
+                                "job_type": "recalculate_project_rollups",
+                                "status": "succeeded",
+                                "output_revision": 2,
+                            }
+                        ],
+                    }
+                return 200, {
+                    "attempted": 0,
+                    "completed": 0,
+                    "failed": 0,
+                    "items": [],
+                }
+            raise AssertionError((method, path))
+
     monkeypatch.setattr(authority, "_collect_real_job_receipts", collect)
     monkeypatch.setattr(authority, "_collect_real_mutation_receipts", mutations)
-    monkeypatch.setattr(
-        authority,
-        "_view_receipts",
-        lambda *_args: [
-            {"view_key": view_key, "passed": True} for view_key in sorted(CLOUD_VIEW_PATHS)
-        ],
-    )
 
+    def views(*_args):
+        nonlocal view_calls
+        view_calls += 1
+        return [{"view_key": view_key, "passed": True} for view_key in sorted(CLOUD_VIEW_PATHS)]
+
+    monkeypatch.setattr(authority, "_view_receipts", views)
+
+    http = Http()
     result = run_terminal(
         scenario,
         output_dir=tmp_path / "terminal",
-        http=object(),
+        http=http,
         postgres=Postgres(),
         ui=Ui(),
     )
@@ -2191,6 +2310,20 @@ def test_full_terminal_uses_real_job_collector_without_changing_import_or_mutati
     assert len(section["mutations"]) == 63
     assert len(section["jobs"]) == 10
     assert all(row["passed"] for row in section["jobs"])
+    assert section["queue_drain"]["passed"] is True
+    assert section["queue_drain"]["round_count"] == 6
+    assert [row["action"] for row in section["queue_drain"]["rounds"]] == [
+        "run_global_once",
+        "run_global_once",
+        "run_global_once",
+        "run_global_once",
+        "run_global_once",
+        "verify_terminal_identity",
+    ]
+    assert section["queue_drain"]["final_counts"]["queued"] == 0
+    assert section["queue_drain"]["final_counts"]["dead"] == len(fault_job_ids)
+    assert http.run_timeouts
+    assert http.run_timeouts[0] > 60.0
     assert result["sections"]["shipping_reachability"]["passed"] is True
     assert result["sections"]["runtime_authority_counters"]["sync_engine_calls"] == 0
     assert result["sections"]["runtime_authority_counters"]["local_compute_calls"] == 0
@@ -2202,6 +2335,88 @@ def test_full_terminal_uses_real_job_collector_without_changing_import_or_mutati
     assert result["coverage"]["blocked_ids"] == []
     assert result["coverage"]["collect_all"] is True
     assert len(calls) == 1
+    assert view_calls == 1
+
+    class DeadHttp(Http):
+        def __init__(self):
+            self.state = "done"
+
+        def request(self, method, path, **kwargs):
+            if method == "GET" and path == "/compute/queue/status":
+                return 200, {
+                    "counts": {
+                        "queued": 0,
+                        "leased": 0,
+                        "running": 0,
+                        "failed": 0,
+                        "dead": len(fault_job_ids) + 1,
+                        "succeeded": 10,
+                        "done": 0,
+                        "cancelled": 0,
+                    }
+                }
+            if method == "GET" and "status=dead" in path:
+                return 200, {
+                    "items": [
+                        *[
+                            {"job_id": job_id, "job_type": "fault_probe", "status": "dead"}
+                            for job_id in fault_job_ids
+                        ],
+                        {
+                            "job_id": "unexpected-dead-job",
+                            "job_type": "recalculate_project_rollups",
+                            "status": "dead",
+                        },
+                    ],
+                    "has_more": False,
+                }
+            return super().request(method, path, **kwargs)
+
+    red_result = run_terminal(
+        scenario,
+        output_dir=tmp_path / "terminal-dead-red",
+        http=DeadHttp(),
+        postgres=Postgres(),
+        ui=Ui(),
+    )
+    assert red_result["ready"] is False
+    assert "job_queue_drain" in red_result["coverage"]["failed_ids"]
+    assert red_result["sections"]["typed_mutations_jobs"]["queue_drain"]["round_count"] == 1
+    assert view_calls == 2
+
+    class LateHttp(Http):
+        def request(self, method, path, **kwargs):
+            if method == "POST" and path.startswith("/jobs/run-once?"):
+                self.state = "done"
+                return 200, {
+                    "attempted": 1,
+                    "completed": 1,
+                    "failed": 0,
+                    "items": [
+                        {
+                            "job_id": "late-job",
+                            "job_type": "recalculate_project_rollups",
+                            "status": "succeeded",
+                            "output_revision": 3,
+                        }
+                    ],
+                }
+            return super().request(method, path, **kwargs)
+
+    monotonic_values = iter((0.0, 0.0, 0.0, 0.0, 0.0, 121.0))
+    monkeypatch.setattr(authority.time, "monotonic", lambda: next(monotonic_values))
+    late_result = run_terminal(
+        scenario,
+        output_dir=tmp_path / "terminal-late-red",
+        http=LateHttp(),
+        postgres=Postgres(),
+        ui=Ui(),
+    )
+    late_drain = late_result["sections"]["typed_mutations_jobs"]["queue_drain"]
+    assert late_result["ready"] is False
+    assert late_drain["error"]["stable_error_code"] == "job_queue_drain_timeout"
+    assert late_drain["round_count"] == 1
+    assert view_calls == 3
 
 
 def test_import_loop_visits_all_eleven_and_collects_early_middle_late_failures(

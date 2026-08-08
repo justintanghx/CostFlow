@@ -20,10 +20,12 @@ import json
 import math
 import os
 import re
+import shutil
 import statistics
 import sys
+import tempfile
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
@@ -70,11 +72,10 @@ from scripts.phase9_terminal_credentials import (  # noqa: E402
 )
 
 SCHEMA = "costflow.staging_machine_evidence.v1"
+PREPARED_INPUT_SCHEMA = "costflow.projection_performance.inputs.v1"
 EVIDENCE_TYPE = "performance"
 RELEASE_VERSION = FLOW_PROJECTION_RELEASE_VERSION
-EXPECTED_PRODUCTION_SOURCE_COUNTS = dict(
-    FLOW_PROJECTION_EXPECTED_PRODUCTION_SOURCE_COUNTS
-)
+EXPECTED_PRODUCTION_SOURCE_COUNTS = dict(FLOW_PROJECTION_EXPECTED_PRODUCTION_SOURCE_COUNTS)
 EXPECTED_PRODUCTION_SOURCES = FLOW_PROJECTION_EXPECTED_PRODUCTION_SOURCES
 PRODUCTION_TARGET_SECONDS = FLOW_PROJECTION_PRODUCTION_TARGET_SECONDS
 PRODUCTION_HARD_SECONDS = FLOW_PROJECTION_PRODUCTION_HARD_SECONDS
@@ -154,6 +155,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--expected-database", required=True)
     parser.add_argument("--business-scenario", type=Path, required=True)
     parser.add_argument("--business-gate", type=Path, required=True)
+    parser.add_argument("--prepared-input-manifest", type=Path)
     parser.add_argument("--image-digest", required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--cpu-max-path", type=Path, default=linux_cgroup_cpu_max_path())
@@ -181,6 +183,8 @@ def _validate_binding(args: argparse.Namespace) -> None:
         raise ValueError("--image-digest must be sha256:<64 lowercase hex characters>")
     if not args.i_understand_disposable_database:
         raise ValueError("--i-understand-disposable-database is required")
+    if getattr(args, "prepared_input_manifest", None) is None:
+        raise ValueError("--prepared-input-manifest is required for formal collection")
 
 
 def validate_projection_performance_evidence(
@@ -203,6 +207,17 @@ def validate_projection_performance_evidence(
         or root.get("blocking_failures") != []
     ):
         failures.append("projection performance envelope is incomplete or drifted")
+    prepared_manifest = root.get("prepared_input_manifest")
+    prepared_manifest = prepared_manifest if isinstance(prepared_manifest, dict) else {}
+    if (
+        set(prepared_manifest) != {"schema", "bytes", "sha256"}
+        or prepared_manifest.get("schema") != PREPARED_INPUT_SCHEMA
+        or not isinstance(prepared_manifest.get("bytes"), int)
+        or isinstance(prepared_manifest.get("bytes"), bool)
+        or prepared_manifest.get("bytes", 0) < 1
+        or _HEX64.fullmatch(str(prepared_manifest.get("sha256") or "")) is None
+    ):
+        failures.append("prepared projection input manifest binding is incomplete")
     source_image = root.get("source_image")
     source_image = source_image if isinstance(source_image, dict) else {}
     embedded_source = source_image.get("embedded_source")
@@ -1000,10 +1015,211 @@ def _gate_payload(
 
 
 async def _collect(args: argparse.Namespace) -> dict[str, Any]:
-    business = load_business_performance_binding(
-        args.business_scenario,
-        args.business_gate,
-    )
+    prepared_input_manifest: dict[str, Any] | None = None
+    if args.prepared_input_manifest is None:
+        business = load_business_performance_binding(
+            args.business_scenario,
+            args.business_gate,
+        )
+    else:
+        manifest_path = args.prepared_input_manifest.resolve()
+        try:
+            manifest_raw = manifest_path.read_bytes()
+            prepared = json.loads(manifest_raw.decode("utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            raise RuntimeError("prepared projection inputs are unreadable") from exc
+        prepared_input_manifest = {
+            "schema": PREPARED_INPUT_SCHEMA,
+            "bytes": len(manifest_raw),
+            "sha256": hashlib.sha256(manifest_raw).hexdigest(),
+        }
+        expected_labels = {
+            "business_scenario",
+            "business_gate",
+            "canonical_raw",
+            "source_archive",
+            "canonical_snapshot",
+            "migration_ledger",
+            "fixture_manifest",
+            "runtime_manifest",
+            "legacy_oracle_db.database",
+            "legacy_oracle_db.shm",
+            "legacy_oracle_db.wal",
+        }
+        canonical = prepared.get("canonical") if isinstance(prepared, Mapping) else None
+        files = prepared.get("files") if isinstance(prepared, Mapping) else None
+        if (
+            not isinstance(prepared, Mapping)
+            or set(prepared) != {"schema", "ready", "canonical", "files"}
+            or prepared.get("schema") != PREPARED_INPUT_SCHEMA
+            or prepared.get("ready") is not True
+            or not isinstance(canonical, Mapping)
+            or set(canonical) != {"binding", "business_evidence"}
+            or not isinstance(files, Mapping)
+            or set(files) != expected_labels
+        ):
+            raise RuntimeError("prepared projection input manifest is invalid")
+        canonical_binding = canonical.get("binding")
+        canonical_evidence = canonical.get("business_evidence")
+        if not isinstance(canonical_binding, Mapping) or not isinstance(
+            canonical_evidence, Mapping
+        ):
+            raise RuntimeError("prepared projection canonical binding is invalid")
+        canonical_producers = canonical_evidence.get("producer_inputs")
+        if not isinstance(canonical_producers, Mapping):
+            raise RuntimeError("prepared projection producer binding is invalid")
+        bundle_root = manifest_path.parent
+        actual_files: dict[str, Path] = {}
+        for label in sorted(expected_labels):
+            descriptor = files.get(label)
+            if not isinstance(descriptor, Mapping) or set(descriptor) != {
+                "relative_path",
+                "canonical_path",
+                "bytes",
+                "sha256",
+            }:
+                raise RuntimeError("prepared projection file descriptor is invalid")
+            relative = Path(str(descriptor.get("relative_path") or ""))
+            if (
+                not relative.parts
+                or relative.is_absolute()
+                or ".." in relative.parts
+                or relative.drive
+            ):
+                raise RuntimeError("prepared projection file path escapes its bundle")
+            actual = (bundle_root / relative).resolve()
+            if bundle_root != actual and bundle_root not in actual.parents:
+                raise RuntimeError("prepared projection file path escapes its bundle")
+            if not actual.is_file():
+                raise RuntimeError("prepared projection file is missing")
+            digest = hashlib.sha256(actual.read_bytes()).hexdigest()
+            if (
+                descriptor.get("bytes") != actual.stat().st_size
+                or str(descriptor.get("sha256") or "").lower() != digest
+            ):
+                raise RuntimeError("prepared projection file bytes drifted")
+            if label == "business_scenario":
+                canonical_descriptor = canonical_evidence.get("scenario")
+            elif label == "business_gate":
+                canonical_descriptor = canonical_evidence.get("gate")
+            else:
+                canonical_descriptor = canonical_producers.get(label)
+            if (
+                not isinstance(canonical_descriptor, Mapping)
+                or str(descriptor.get("canonical_path") or "")
+                != str(canonical_descriptor.get("path") or "")
+                or descriptor.get("bytes") != canonical_descriptor.get("bytes")
+                or str(descriptor.get("sha256") or "").lower()
+                != str(canonical_descriptor.get("sha256") or "").lower()
+            ):
+                raise RuntimeError("prepared projection canonical descriptor drifted")
+            actual_files[label] = actual
+        if (
+            args.business_scenario.resolve() != actual_files["business_scenario"]
+            or args.business_gate.resolve() != actual_files["business_gate"]
+        ):
+            raise RuntimeError("prepared projection scenario or Gate path drifted")
+        try:
+            scenario_payload = json.loads(
+                actual_files["business_scenario"].read_text(encoding="utf-8")
+            )
+            gate_payload = json.loads(actual_files["business_gate"].read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            raise RuntimeError("prepared projection scenario or Gate is invalid") from exc
+        if not isinstance(scenario_payload, dict) or not isinstance(gate_payload, dict):
+            raise RuntimeError("prepared projection scenario or Gate is invalid")
+        producer_inputs = scenario_payload.get("producer_inputs")
+        release_identity = scenario_payload.get("release_identity")
+        gate_identity = gate_payload.get("release_identity")
+        if not isinstance(producer_inputs, dict) or not isinstance(release_identity, dict):
+            raise RuntimeError("prepared projection scenario binding is invalid")
+        source_archive_descriptor = canonical_producers.get("source_archive")
+        if (
+            dict(release_identity) != dict(canonical_binding)
+            or not isinstance(gate_identity, dict)
+            or dict(gate_identity) != dict(canonical_binding)
+            or not isinstance(source_archive_descriptor, Mapping)
+            or str(canonical_binding.get("source_archive_path") or "")
+            != str(source_archive_descriptor.get("path") or "")
+        ):
+            raise RuntimeError("prepared projection canonical identity drifted")
+        with tempfile.TemporaryDirectory(prefix="costflow-projection-rebind-") as temporary:
+            rebound_root = Path(temporary)
+            for label in (
+                "canonical_raw",
+                "source_archive",
+                "canonical_snapshot",
+                "migration_ledger",
+                "fixture_manifest",
+                "runtime_manifest",
+            ):
+                declared = producer_inputs.get(label)
+                if not isinstance(declared, dict):
+                    raise RuntimeError("prepared projection producer binding is invalid")
+                declared["path"] = str(actual_files[label])
+            legacy = producer_inputs.get("legacy_oracle_db")
+            components = legacy.get("components") if isinstance(legacy, dict) else None
+            if not isinstance(components, dict) or set(components) != {"database", "shm", "wal"}:
+                raise RuntimeError("prepared projection SQLite binding is invalid")
+            rebound_components: dict[str, dict[str, Any]] = {}
+            for component in sorted(components):
+                declared = components[component]
+                if not isinstance(declared, dict):
+                    raise RuntimeError("prepared projection SQLite binding is invalid")
+                declared["path"] = str(actual_files[f"legacy_oracle_db.{component}"])
+                rebound_components[component] = {
+                    "path": declared["path"],
+                    "bytes": declared["bytes"],
+                    "sha256": declared["sha256"],
+                }
+            legacy["binding_sha256"] = hashlib.sha256(
+                json.dumps(
+                    rebound_components,
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                ).encode("utf-8")
+            ).hexdigest()
+            release_identity["source_archive_path"] = str(actual_files["source_archive"])
+            gate_payload["release_identity"] = dict(release_identity)
+            rebound_scenario = rebound_root / "business-scenario.json"
+            rebound_gate = rebound_root / "business-gate.json"
+            rebound_scenario.write_text(
+                json.dumps(scenario_payload, ensure_ascii=False, sort_keys=True),
+                encoding="utf-8",
+            )
+            rebound_gate.write_text(
+                json.dumps(gate_payload, ensure_ascii=False, sort_keys=True),
+                encoding="utf-8",
+            )
+            rebound = load_business_performance_binding(rebound_scenario, rebound_gate)
+        rebound_binding = dict(rebound["binding"])
+        expected_rebound_binding = {
+            **dict(canonical_binding),
+            "source_archive_path": str(actual_files["source_archive"]),
+        }
+        if rebound_binding != expected_rebound_binding:
+            raise RuntimeError("prepared projection release identity drifted")
+        rebound_producers = rebound["business_evidence"].get("producer_inputs")
+        if not isinstance(rebound_producers, Mapping):
+            raise RuntimeError("prepared projection producer validation is incomplete")
+        for label in sorted(expected_labels - {"business_scenario", "business_gate"}):
+            rebound_descriptor = rebound_producers.get(label)
+            canonical_descriptor = canonical_producers.get(label)
+            if (
+                not isinstance(rebound_descriptor, Mapping)
+                or not isinstance(canonical_descriptor, Mapping)
+                or dict(rebound_descriptor)
+                != {
+                    **dict(canonical_descriptor),
+                    "path": str(actual_files[label]),
+                }
+            ):
+                raise RuntimeError("prepared projection producer content drifted")
+        business = {
+            "binding": dict(canonical_binding),
+            "business_evidence": dict(canonical_evidence),
+        }
     binding = dict(business["binding"])
     business_evidence = dict(business["business_evidence"])
     try:
@@ -1048,18 +1264,14 @@ async def _collect(args: argparse.Namespace) -> dict[str, Any]:
                 )
             source_counts = await _active_source_counts(cur)
             if source_counts != EXPECTED_PRODUCTION_SOURCE_COUNTS:
-                failures.append(
-                    "active source partitions do not match the 2.2.2 release snapshot"
-                )
+                failures.append("active source partitions do not match the 2.2.2 release snapshot")
             production_distribution, production_distribution_sha256 = await _source_distribution(
                 cur
             )
             existing_split_lines = await _authoritative_split_lines(cur)
             existing_split_sha256 = _lines_sha256(existing_split_lines)
             if not existing_split_lines or split_rows < len(existing_split_lines):
-                failures.append(
-                    "existing split inventory count/hash binding is incomplete"
-                )
+                failures.append("existing split inventory count/hash binding is incomplete")
             oracle_nanoseconds, oracle_rows, oracle_lines = await _oracle_projection(cur)
             oracle_sha256 = _lines_sha256(oracle_lines)
             os.environ["COSTFLOW_PROJECTION_WORKERS"] = str(EXPECTED_CPU_COUNT)
@@ -1124,6 +1336,7 @@ async def _collect(args: argparse.Namespace) -> dict[str, Any]:
         "release_version": RELEASE_VERSION,
         "binding": binding,
         "business_evidence": business_evidence,
+        "prepared_input_manifest": prepared_input_manifest,
         "source_image": {
             "image_digest": args.image_digest,
             "embedded_source": image_source_binding,
@@ -1219,7 +1432,116 @@ async def _failure_database_readback(args: argparse.Namespace) -> dict[str, Any]
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if raw_argv[:1] == ["prepare-linux-inputs"]:
+        prepare_parser = argparse.ArgumentParser(
+            description="Prepare exact-H projection inputs for the Linux measurement image"
+        )
+        prepare_parser.add_argument("--business-scenario", type=Path, required=True)
+        prepare_parser.add_argument("--business-gate", type=Path, required=True)
+        prepare_parser.add_argument("--output-dir", type=Path, required=True)
+        try:
+            prepare_args = prepare_parser.parse_args(raw_argv[1:])
+            output_dir = prepare_args.output_dir.resolve()
+            if output_dir.exists():
+                raise ValueError(f"--output-dir must not already exist: {output_dir}")
+            if output_dir == ROOT or ROOT in output_dir.parents:
+                raise ValueError("--output-dir must be outside the source checkout")
+            output_dir.parent.mkdir(parents=True, exist_ok=True)
+            business = load_business_performance_binding(
+                prepare_args.business_scenario,
+                prepare_args.business_gate,
+            )
+            canonical_evidence = business["business_evidence"]
+            producer_files = canonical_evidence["producer_inputs"]
+            expected_producers = {
+                "canonical_raw",
+                "source_archive",
+                "canonical_snapshot",
+                "migration_ledger",
+                "fixture_manifest",
+                "runtime_manifest",
+                "legacy_oracle_db.database",
+                "legacy_oracle_db.shm",
+                "legacy_oracle_db.wal",
+            }
+            if set(producer_files) != expected_producers:
+                raise ValueError("formal BUSINESS producer file set is unsupported")
+            canonical_files: dict[str, Mapping[str, Any]] = {
+                "business_scenario": canonical_evidence["scenario"],
+                "business_gate": canonical_evidence["gate"],
+                **dict(producer_files),
+            }
+            with tempfile.TemporaryDirectory(
+                prefix="costflow-projection-inputs-",
+                dir=output_dir.parent,
+                ignore_cleanup_errors=True,
+            ) as temporary:
+                temporary_root = Path(temporary)
+                files_dir = temporary_root / "files"
+                files_dir.mkdir()
+                prepared_files: dict[str, dict[str, Any]] = {}
+                for index, label in enumerate(sorted(canonical_files), start=1):
+                    descriptor = canonical_files[label]
+                    source = Path(str(descriptor.get("path") or "")).resolve()
+                    if not source.is_file():
+                        raise ValueError(f"formal BUSINESS producer file is missing: {label}")
+                    suffix = "".join(source.suffixes[-2:]) or ".bin"
+                    destination = files_dir / (f"{index:02d}-{label.replace('.', '-')}{suffix}")
+                    shutil.copyfile(source, destination)
+                    digest = hashlib.sha256(destination.read_bytes()).hexdigest()
+                    if (
+                        destination.stat().st_size != descriptor.get("bytes")
+                        or digest != str(descriptor.get("sha256") or "").lower()
+                    ):
+                        raise ValueError(f"formal BUSINESS producer copy drifted: {label}")
+                    prepared_files[label] = {
+                        "relative_path": destination.relative_to(temporary_root).as_posix(),
+                        "canonical_path": str(descriptor.get("path") or ""),
+                        "bytes": destination.stat().st_size,
+                        "sha256": digest,
+                    }
+                manifest = {
+                    "schema": PREPARED_INPUT_SCHEMA,
+                    "ready": True,
+                    "canonical": {
+                        "binding": dict(business["binding"]),
+                        "business_evidence": dict(canonical_evidence),
+                    },
+                    "files": prepared_files,
+                }
+                manifest_path = temporary_root / "input-manifest.json"
+                manifest_path.write_text(
+                    json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+                    encoding="utf-8",
+                )
+                temporary_root.replace(output_dir)
+            final_manifest = output_dir / "input-manifest.json"
+            print(
+                json.dumps(
+                    {
+                        "ready": True,
+                        "output_dir": str(output_dir),
+                        "manifest": {
+                            "path": str(final_manifest),
+                            "bytes": final_manifest.stat().st_size,
+                            "sha256": hashlib.sha256(final_manifest.read_bytes()).hexdigest(),
+                        },
+                    },
+                    separators=(",", ":"),
+                )
+            )
+            return 0
+        except Exception as exc:
+            error = safe_exception_evidence("projection_prepare_linux_inputs", exc)
+            print(
+                json.dumps(
+                    {"ready": False, "execution_failure": error},
+                    separators=(",", ":"),
+                )
+            )
+            return 1
+    args = _parser().parse_args(raw_argv)
     stage = "input"
     try:
         _validate_binding(args)
@@ -1240,13 +1562,9 @@ def main(argv: list[str] | None = None) -> int:
                 "stage": stage,
                 "id": "projection_server",
                 "exception": error,
-                "database_readback": asyncio.run(
-                    _failure_database_readback(args)
-                ),
+                "database_readback": asyncio.run(_failure_database_readback(args)),
             },
-            "blocking_failures": [
-                f"projection_server:{error['stable_error_code']}"
-            ],
+            "blocking_failures": [f"projection_server:{error['stable_error_code']}"],
         }
         if not args.output.exists():
             args.output.parent.mkdir(parents=True, exist_ok=True)

@@ -1817,6 +1817,7 @@ class HttpPort(Protocol):
         session_id: str,
         body: dict[str, Any] | None = None,
         idempotency_key: str = "",
+        timeout_seconds: float = 60.0,
     ) -> tuple[int, dict[str, Any]]: ...
 
 
@@ -1862,6 +1863,7 @@ class RealHttp:
         session_id: str,
         body: dict[str, Any] | None = None,
         idempotency_key: str = "",
+        timeout_seconds: float = 60.0,
     ) -> tuple[int, dict[str, Any]]:
         headers = {
             "Authorization": f"Bearer {token}",
@@ -1878,13 +1880,20 @@ class RealHttp:
             method=method,
         )
         try:
-            with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310 loopback
+            with urllib.request.urlopen(  # noqa: S310 loopback
+                request,
+                timeout=max(0.1, float(timeout_seconds)),
+            ) as response:
                 raw = response.read()
                 status = int(response.status)
         except urllib.error.HTTPError as exc:
             raw = exc.read()
             status = int(exc.code)
         except OSError as exc:
+            if isinstance(exc, TimeoutError) or isinstance(
+                getattr(exc, "reason", None), TimeoutError
+            ):
+                raise TerminalExecutionError("staging_http_request_timeout") from exc
             raise TerminalExecutionError("staging_http_request_failed") from exc
         try:
             payload = json.loads(raw.decode("utf-8")) if raw else {}
@@ -2830,7 +2839,38 @@ def _view_receipts(
             ):
                 status, payload = http.request("GET", path, token=token, session_id=session)
                 if status != 200:
-                    raise TerminalExecutionError(f"view_http_failed:{view_key}:{label}")
+                    detail = (
+                        payload.get("detail")
+                        if isinstance(payload.get("detail"), Mapping)
+                        else payload
+                    )
+                    code = str(detail.get("code") or "") if isinstance(detail, Mapping) else ""
+                    message = (
+                        str(detail.get("message") or "") if isinstance(detail, Mapping) else ""
+                    )
+                    raise TerminalExecutionError(
+                        f"view_http_failed:{view_key}:{label}",
+                        diagnostic={
+                            "item": f"view:{view_key}",
+                            "field": "http_status",
+                            "expected": {"status": 200},
+                            "actual": {
+                                "status_code": int(status),
+                                "code": safe_evidence_value(code),
+                                "message": safe_evidence_value(message),
+                            },
+                            "provenance": {
+                                "producer": "_view_receipts",
+                                "client": label,
+                                "path": path,
+                            },
+                            "blocked_by": [],
+                        },
+                        first_failure_code_location=(
+                            "scripts/phase9_full_cloud_authority_terminal.py:"
+                            "_view_receipts[http_status]"
+                        ),
+                    )
                 revision = str(payload.get("snapshot_version") or "").strip()
                 pg_receipt = postgres.verify_view(
                     view_key=view_key,
@@ -3100,6 +3140,7 @@ def _write_terminal_failure(
         *[f"import:{item}" for item in contract["imports"]],
         *[f"mutation:{row['operation']}:{row['entity_type']}" for row in contract["mutations"]],
         *[f"job:{item}" for item in contract["jobs"]],
+        "job_queue_drain",
         *[f"view:{item}" for item in contract["views"]],
         "shipping_reachability",
         "ramp_focused_receipts",
@@ -3157,6 +3198,8 @@ def run_terminal(
     failures: list[str] = []
     failure_details: list[dict[str, Any]] = []
     startup_canary: dict[str, Any] = {}
+    job_drain_evidence: dict[str, Any] = {}
+    allowed_fault_dead_ids: set[str] = set()
 
     try:
         shipping_evidence = _shipping_reachability_receipt()
@@ -3311,16 +3354,32 @@ def run_terminal(
         failures.append("mutation_batch:authority_trace_unavailable")
 
     try:
+        actual_job_payload = _collect_real_job_receipts(
+            scenario,
+            http,
+            run_id=run_id,
+            job_timeout_seconds=job_timeout_seconds,
+        )
         job_rows = _job_rows_from_actual_receipts(
-            _collect_real_job_receipts(
-                scenario,
-                http,
-                run_id=run_id,
-                job_timeout_seconds=job_timeout_seconds,
-            ),
+            actual_job_payload,
             binding=scenario.binding,
             expected_jobs=contract["jobs"],
         )
+        actual_receipts = actual_job_payload.get("receipts")
+        if not isinstance(actual_receipts, list):
+            raise TerminalExecutionError("job_receipt_matrix_invalid")
+        allowed_fault_dead_ids = {
+            str(fault.get("job_id") or "")
+            for receipt in actual_receipts
+            if isinstance(receipt, Mapping)
+            for fault in [receipt.get("fault_probe")]
+            if isinstance(fault, Mapping)
+        }
+        if (
+            len(allowed_fault_dead_ids) != len(contract["jobs"])
+            or any(not job_id for job_id in allowed_fault_dead_ids)
+        ):
+            raise TerminalExecutionError("job_fault_probe_identity_invalid")
         for row in job_rows:
             if not row.get("passed") or row.get("matrix_ready") is not True:
                 receipt = row.get("receipt")
@@ -3362,6 +3421,338 @@ def run_terminal(
         detail = _error_evidence("job_batch", exc)
         failure_details.append(detail)
         failures.append(f"job_batch:{detail['stable_error_code']}")
+
+    drain_rounds: list[dict[str, Any]] = []
+    initial_counts: dict[str, int] | None = None
+    last_counts: dict[str, int] | None = None
+    try:
+        drain_started_at = time.monotonic()
+        drain_deadline = drain_started_at + max(1.0, float(job_timeout_seconds))
+        while True:
+            remaining_before_status = drain_deadline - time.monotonic()
+            if remaining_before_status <= 0:
+                raise TerminalExecutionError("job_queue_drain_timeout")
+            status, queue_payload = http.request(
+                "GET",
+                "/compute/queue/status",
+                token=scenario.token_a,
+                session_id=scenario.session_a,
+                timeout_seconds=remaining_before_status,
+            )
+            counts = queue_payload.get("counts")
+            if status != 200 or not isinstance(counts, Mapping):
+                raise TerminalExecutionError(
+                    "job_queue_status_failed",
+                    diagnostic={
+                        "item": "job_queue_drain",
+                        "field": "queue_status",
+                        "expected": {"status_code": 200, "counts": True},
+                        "actual": {
+                            "status_code": int(status),
+                            "payload": safe_evidence_value(queue_payload),
+                        },
+                        "provenance": {
+                            "producer": "run_terminal",
+                            "path": "/compute/queue/status",
+                        },
+                        "blocked_by": [],
+                    },
+                    first_failure_code_location=(
+                        "scripts/phase9_full_cloud_authority_terminal.py:"
+                        "run_terminal[job_queue_status]"
+                    ),
+                )
+            normalized_counts = {
+                key: int(counts.get(key) or 0)
+                for key in (
+                    "queued",
+                    "leased",
+                    "running",
+                    "failed",
+                    "succeeded",
+                    "dead",
+                    "done",
+                    "cancelled",
+                )
+            }
+            if any(value < 0 for value in normalized_counts.values()):
+                raise TerminalExecutionError("job_queue_counts_invalid")
+            if initial_counts is None:
+                initial_counts = dict(normalized_counts)
+            last_counts = dict(normalized_counts)
+            if time.monotonic() >= drain_deadline:
+                raise TerminalExecutionError("job_queue_drain_timeout")
+            active = sum(
+                normalized_counts[key] for key in ("queued", "leased", "running", "failed")
+            )
+            elapsed_seconds = round(time.monotonic() - drain_started_at, 3)
+            active_state_sha256 = _canonical_sha(normalized_counts)
+            if active == 0:
+                terminal_ids: dict[str, list[str]] = {"dead": [], "cancelled": []}
+                for terminal_status in ("dead", "cancelled"):
+                    offset = 0
+                    while True:
+                        remaining_for_terminal_list = drain_deadline - time.monotonic()
+                        if remaining_for_terminal_list <= 0:
+                            raise TerminalExecutionError("job_queue_drain_timeout")
+                        list_path = "/jobs?" + urllib.parse.urlencode(
+                            {
+                                "status": terminal_status,
+                                "limit": "200",
+                                "offset": str(offset),
+                            }
+                        )
+                        list_status, list_payload = http.request(
+                            "GET",
+                            list_path,
+                            token=scenario.token_a,
+                            session_id=scenario.session_a,
+                            timeout_seconds=remaining_for_terminal_list,
+                        )
+                        items = list_payload.get("items")
+                        if (
+                            list_status != 200
+                            or not isinstance(items, list)
+                            or any(not isinstance(item, Mapping) for item in items)
+                        ):
+                            raise TerminalExecutionError("job_queue_terminal_list_failed")
+                        page_ids = [str(item.get("job_id") or "") for item in items]
+                        if (
+                            any(not job_id for job_id in page_ids)
+                            or any(
+                                str(item.get("status") or "") != terminal_status
+                                for item in items
+                                if isinstance(item, Mapping)
+                            )
+                        ):
+                            raise TerminalExecutionError(
+                                "job_queue_terminal_list_identity_invalid"
+                            )
+                        terminal_ids[terminal_status].extend(page_ids)
+                        if list_payload.get("has_more") is False:
+                            break
+                        if list_payload.get("has_more") is not True or not page_ids:
+                            raise TerminalExecutionError("job_queue_terminal_list_failed")
+                        offset += len(page_ids)
+                    if len(set(terminal_ids[terminal_status])) != len(
+                        terminal_ids[terminal_status]
+                    ):
+                        raise TerminalExecutionError(
+                            "job_queue_terminal_list_identity_invalid"
+                        )
+                if time.monotonic() >= drain_deadline:
+                    raise TerminalExecutionError("job_queue_drain_timeout")
+                if (
+                    normalized_counts["dead"] != len(terminal_ids["dead"])
+                    or normalized_counts["cancelled"] != len(terminal_ids["cancelled"])
+                ):
+                    drain_rounds.append(
+                        {
+                            "elapsed_seconds": elapsed_seconds,
+                            "before_counts": normalized_counts,
+                            "active_state_sha256": active_state_sha256,
+                            "action": "resample_terminal_identity",
+                            "terminal_counts": {
+                                key: len(value) for key, value in terminal_ids.items()
+                            },
+                        }
+                    )
+                    if time.monotonic() >= drain_deadline:
+                        raise TerminalExecutionError("job_queue_drain_timeout")
+                    time.sleep(0.1)
+                    continue
+                unexpected_dead = sorted(
+                    set(terminal_ids["dead"]) - allowed_fault_dead_ids
+                )
+                missing_fault_dead = sorted(
+                    allowed_fault_dead_ids - set(terminal_ids["dead"])
+                )
+                cancelled_ids = sorted(terminal_ids["cancelled"])
+                drain_rounds.append(
+                    {
+                        "elapsed_seconds": elapsed_seconds,
+                        "before_counts": normalized_counts,
+                        "active_state_sha256": active_state_sha256,
+                        "action": "verify_terminal_identity",
+                        "allowed_fault_dead_ids_sha256": _canonical_sha(
+                            sorted(allowed_fault_dead_ids)
+                        ),
+                        "unexpected_dead_ids": unexpected_dead,
+                        "missing_fault_dead_ids": missing_fault_dead,
+                        "cancelled_ids": cancelled_ids,
+                    }
+                )
+                if unexpected_dead or missing_fault_dead or cancelled_ids:
+                    raise TerminalExecutionError(
+                        "job_queue_terminal_identity_mismatch",
+                        diagnostic={
+                            "item": "job_queue_drain",
+                            "field": "terminal_job_ids",
+                            "expected": {
+                                "dead_ids": sorted(allowed_fault_dead_ids),
+                                "cancelled_ids": [],
+                            },
+                            "actual": {
+                                "unexpected_dead_ids": unexpected_dead,
+                                "missing_fault_dead_ids": missing_fault_dead,
+                                "cancelled_ids": cancelled_ids,
+                            },
+                            "provenance": {
+                                "producer": "run_terminal",
+                                "rounds": len(drain_rounds),
+                            },
+                            "blocked_by": [],
+                        },
+                        first_failure_code_location=(
+                            "scripts/phase9_full_cloud_authority_terminal.py:"
+                            "run_terminal[job_queue_terminal_identity]"
+                        ),
+                    )
+                job_drain_evidence = {
+                    "passed": True,
+                    "initial_counts": initial_counts,
+                    "final_counts": normalized_counts,
+                    "allowed_fault_dead_ids": sorted(allowed_fault_dead_ids),
+                    "rounds": drain_rounds,
+                    "round_count": len(drain_rounds),
+                }
+                break
+            remaining_seconds = drain_deadline - time.monotonic()
+            if remaining_seconds <= 0:
+                raise TerminalExecutionError(
+                    "job_queue_drain_timeout",
+                    diagnostic={
+                        "item": "job_queue_drain",
+                        "field": "active_jobs",
+                        "expected": {"active": 0},
+                        "actual": {"active": active, "counts": normalized_counts},
+                        "provenance": {
+                            "producer": "run_terminal",
+                            "rounds": len(drain_rounds),
+                        },
+                        "blocked_by": [],
+                    },
+                    first_failure_code_location=(
+                        "scripts/phase9_full_cloud_authority_terminal.py:"
+                        "run_terminal[job_queue_drain]"
+                    ),
+                )
+            wait_ms = min(1_000, max(0, int(remaining_seconds * 1000)))
+            execute_path = "/jobs/run-once?" + urllib.parse.urlencode(
+                {"max_jobs": "1", "wait_ms": str(wait_ms)}
+            )
+            try:
+                run_status, run_payload = http.request(
+                    "POST",
+                    execute_path,
+                    token=scenario.token_a,
+                    session_id=scenario.session_a,
+                    timeout_seconds=remaining_seconds,
+                )
+            except TerminalExecutionError as exc:
+                if str(exc) == "staging_http_request_timeout":
+                    raise TerminalExecutionError("job_queue_drain_timeout") from exc
+                raise
+            run_items = run_payload.get("items")
+            valid_items = (
+                list(run_items)
+                if isinstance(run_items, list)
+                and all(isinstance(item, Mapping) for item in run_items)
+                else []
+            )
+            attempted = int(run_payload.get("attempted") or 0)
+            completed = int(run_payload.get("completed") or 0)
+            failed = int(run_payload.get("failed") or 0)
+            item_ids = [str(item.get("job_id") or "") for item in valid_items]
+            item_statuses = [str(item.get("status") or "") for item in valid_items]
+            expected_completed = sum(state == "succeeded" for state in item_statuses)
+            expected_failed = sum(state in {"failed", "dead"} for state in item_statuses)
+            if (
+                run_status != 200
+                or not isinstance(run_items, list)
+                or any(not isinstance(item, Mapping) for item in run_items)
+                or attempted > 1
+                or attempted != len(valid_items)
+                or completed != expected_completed
+                or failed != expected_failed
+                or any(not job_id for job_id in item_ids)
+                or len(set(item_ids)) != len(item_ids)
+                or any(
+                    state not in {"succeeded", "done", "failed", "dead", "cancelled"}
+                    for state in item_statuses
+                )
+            ):
+                raise TerminalExecutionError(
+                    "job_queue_drain_response_invalid",
+                    diagnostic={
+                        "item": "job_queue_drain",
+                        "field": "run_once",
+                        "expected": {
+                            "status_code": 200,
+                            "attempted_equals_items": True,
+                            "summary_matches_items": True,
+                        },
+                        "actual": {
+                            "status_code": int(run_status),
+                            "attempted": attempted,
+                            "completed": completed,
+                            "failed": failed,
+                            "items": safe_evidence_value(run_payload.get("items")),
+                        },
+                        "provenance": {
+                            "producer": "run_terminal",
+                            "path": "/jobs/run-once",
+                        },
+                        "blocked_by": [],
+                    },
+                    first_failure_code_location=(
+                        "scripts/phase9_full_cloud_authority_terminal.py:"
+                        "run_terminal[job_queue_run_once]"
+                    ),
+                )
+            safe_items = [
+                {
+                    "job_id": str(item.get("job_id") or ""),
+                    "job_type": str(item.get("job_type") or ""),
+                    "status": str(item.get("status") or ""),
+                    "output_revision": item.get("output_revision"),
+                }
+                for item in valid_items
+            ]
+            drain_rounds.append(
+                {
+                    "elapsed_seconds": elapsed_seconds,
+                    "before_counts": normalized_counts,
+                    "active_state_sha256": active_state_sha256,
+                    "action": "run_global_once",
+                    "request": {"max_jobs": 1, "wait_ms": wait_ms},
+                    "status_code": int(run_status),
+                    "attempted": attempted,
+                    "completed": completed,
+                    "failed": failed,
+                    "items": safe_items,
+                }
+            )
+            if time.monotonic() >= drain_deadline:
+                raise TerminalExecutionError("job_queue_drain_timeout")
+            if attempted == 0:
+                time.sleep(min(0.1, max(0.0, drain_deadline - time.monotonic())))
+    except Exception as exc:
+        if isinstance(exc, TerminalExecutionError) and str(exc) == (
+            "staging_http_request_timeout"
+        ):
+            exc = TerminalExecutionError("job_queue_drain_timeout")
+        detail = _error_evidence("job_queue_drain", exc)
+        failure_details.append(detail)
+        failures.append(f"job_queue_drain:{detail['stable_error_code']}")
+        job_drain_evidence = {
+            "passed": False,
+            "initial_counts": initial_counts,
+            "last_counts": last_counts,
+            "rounds": drain_rounds,
+            "round_count": len(drain_rounds),
+            "error": detail,
+        }
 
     try:
         views = _view_receipts(http, postgres, scenario)
@@ -3441,6 +3832,7 @@ def run_terminal(
         and {str(row.get("job_type") or "") for row in job_rows} == expected_jobs
         and all(row.get("passed") and row.get("matrix_ready") is True for row in job_rows)
     )
+    job_drain_ready = job_drain_evidence.get("passed") is True
     expected_views = set(contract["views"])
     views_ready = (
         len(views) == len(expected_views)
@@ -3461,6 +3853,7 @@ def run_terminal(
                 imports_ready,
                 mutations_ready,
                 jobs_ready,
+                job_drain_ready,
                 views_ready,
                 dual_ready,
                 local_ready,
@@ -3485,6 +3878,7 @@ def run_terminal(
                             "imports": True,
                             "mutations": True,
                             "jobs": True,
+                            "job_queue_drain": True,
                             "views": True,
                             "dual_windows": True,
                             "local_authority": True,
@@ -3496,6 +3890,7 @@ def run_terminal(
                             "imports": imports_ready,
                             "mutations": mutations_ready,
                             "jobs": jobs_ready,
+                            "job_queue_drain": job_drain_ready,
                             "views": views_ready,
                             "dual_windows": dual_ready,
                             "local_authority": local_ready,
@@ -3517,6 +3912,7 @@ def run_terminal(
         *[f"import:{item}" for item in contract["imports"]],
         *[f"mutation:{row['operation']}:{row['entity_type']}" for row in contract["mutations"]],
         *[f"job:{item}" for item in contract["jobs"]],
+        "job_queue_drain",
         *[f"view:{item}" for item in contract["views"]],
         "shipping_reachability",
         "ramp_focused_receipts",
@@ -3535,6 +3931,7 @@ def run_terminal(
             if str(row.get("operation") or "") and str(row.get("entity_type") or "")
         ],
         *[f"job:{row.get('job_type', '')}" for row in job_rows if str(row.get("job_type") or "")],
+        "job_queue_drain",
         *[f"view:{row.get('view_key', '')}" for row in views if str(row.get("view_key") or "")],
         "shipping_reachability",
         "ramp_focused_receipts",
@@ -3542,15 +3939,14 @@ def run_terminal(
         *(["authority_trace_validation"] if trace else []),
     ]
     blocked_ids = [
-        *[
-            f"import:{row['import_type']}"
-            for row in import_rows
-            if row.get("blocked") is True
-        ],
+        *[f"import:{row['import_type']}" for row in import_rows if row.get("blocked") is True],
         *(
             [
-            *[f"mutation:{row['operation']}:{row['entity_type']}" for row in contract["mutations"]],
-            "authority_trace_validation",
+                *[
+                    f"mutation:{row['operation']}:{row['entity_type']}"
+                    for row in contract["mutations"]
+                ],
+                "authority_trace_validation",
             ]
             if not trace
             else []
@@ -3577,6 +3973,7 @@ def run_terminal(
             for row in job_rows
             if row.get("passed") is not True or row.get("matrix_ready") is not True
         ],
+        *(["job_queue_drain"] if not job_drain_ready else []),
         *[f"view:{row.get('view_key', '')}" for row in views if row.get("passed") is not True],
         *(["shipping_reachability"] if not shipping_ready else []),
         *(["ramp_focused_receipts"] if not ramp_receipts_ready else []),
@@ -3661,11 +4058,12 @@ def run_terminal(
             "matrix": import_rows,
         },
         "typed_mutations_jobs": {
-            "passed": mutations_ready and jobs_ready,
+            "passed": mutations_ready and jobs_ready and job_drain_ready,
             "expected_mutations": contract["mutations"],
             "mutations": mutation_rows,
             "expected_jobs": contract["jobs"],
             "jobs": job_rows,
+            "queue_drain": job_drain_evidence,
         },
         "views": {"passed": views_ready, "matrix": views},
         "dual_windows": {
