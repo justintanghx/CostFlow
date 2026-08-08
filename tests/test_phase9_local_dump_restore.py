@@ -69,6 +69,7 @@ class SuccessfulDocker:
         self.container_name = f"costflow-restore-{RUN_ID}"
         self.write_verification_artifact = write_verification_artifact
         self.verification_artifact = verification_artifact
+        self.container_environment = ""
 
     def __call__(self, command: list[str], **kwargs: Any):
         assert isinstance(command, list)
@@ -81,6 +82,8 @@ class SuccessfulDocker:
             if template == "{{json .RepoDigests}}":
                 return _completed(command, json.dumps([IMAGE]) + "\n")
         if command[:2] == ["docker", "run"]:
+            env_file = Path(command[command.index("--env-file") + 1])
+            self.container_environment = env_file.read_text(encoding="utf-8")
             return _completed(command, CONTAINER_ID + "\n")
         if command[:3] == ["docker", "inspect", "--format"]:
             identity = "|".join(
@@ -540,6 +543,25 @@ def test_apply_creates_and_verifies_required_schema_before_filtered_restore(
     schema_command = commands[schema_index]
     assert schema_command[schema_command.index("-d") + 1] == "costflow_restore"
     assert "authorization supabase_admin" in schema_command[-1].lower()
+    assert "create table auth.users (id uuid);" in schema_command[-1].lower()
+    assert "create table auth.mfa_factors" in schema_command[-1].lower()
+    assert "user_id uuid" in schema_command[-1].lower()
+    assert "factor_type text" in schema_command[-1].lower()
+    assert "status text" in schema_command[-1].lower()
+    assert runner.container_environment.splitlines() == [
+        "POSTGRES_USER=supabase_admin",
+        "POSTGRES_DB=postgres",
+        f"POSTGRES_PASSWORD={SECRET}",
+        f"PGPASSWORD={SECRET}",
+    ]
+    role_commands = [
+        command
+        for command in commands
+        if command[:3] == ["docker", "exec", CONTAINER_ID]
+        and ("pg_isready" in command or "psql" in command)
+    ]
+    assert role_commands
+    assert all(command[command.index("-U") + 1] == "supabase_admin" for command in role_commands)
 
     evidence = json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))
     assert evidence["restore"]["required_restore_schemas"] == [

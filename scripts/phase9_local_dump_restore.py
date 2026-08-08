@@ -508,7 +508,12 @@ def _create_container(
     with tempfile.TemporaryDirectory(prefix="costflow-restore-env-") as temp_dir:
         env_file = Path(temp_dir) / "postgres.env"
         env_file.write_text(
-            f"POSTGRES_PASSWORD={password}\nPGPASSWORD={password}\n",
+            (
+                f"POSTGRES_USER={RESTORE_ROLE}\n"
+                f"POSTGRES_DB={ADMIN_DATABASE}\n"
+                f"POSTGRES_PASSWORD={password}\n"
+                f"PGPASSWORD={password}\n"
+            ),
             encoding="utf-8",
             newline="\n",
         )
@@ -610,7 +615,16 @@ def _wait_ready(
         final_server_ready = init_complete and final_ready_index > init_marker_index
         completed = _run(
             runner,
-            ["docker", "exec", container_id, "pg_isready", "-U", "postgres", "-d", database],
+            [
+                "docker",
+                "exec",
+                container_id,
+                "pg_isready",
+                "-U",
+                RESTORE_ROLE,
+                "-d",
+                database,
+            ],
             timeout=timeout,
         )
         last_summary = _command_summary(completed)
@@ -670,7 +684,7 @@ def _verify_restore_role(
             container_id,
             "psql",
             "-U",
-            "postgres",
+            RESTORE_ROLE,
             "-d",
             database,
             "-AtX",
@@ -720,8 +734,22 @@ def _ensure_restore_schemas(
 ) -> list[dict[str, Any]]:
     verified: list[dict[str, Any]] = []
     for schema in schemas:
+        auth_relations_sql = ""
+        if schema == "auth":
+            auth_relations_sql = f"""
+create table auth.users (id uuid);
+alter table auth.users owner to {RESTORE_ROLE};
+create table auth.mfa_factors (
+    user_id uuid,
+    id uuid,
+    factor_type text,
+    status text
+);
+alter table auth.mfa_factors owner to {RESTORE_ROLE};
+"""
         sql = f"""
 create schema if not exists {schema} authorization {RESTORE_ROLE};
+{auth_relations_sql}
 select role.rolname
   from pg_namespace namespace
   join pg_roles role on role.oid = namespace.nspowner
@@ -959,7 +987,7 @@ def _read_metadata(
             container_id,
             "psql",
             "-U",
-            "postgres",
+            RESTORE_ROLE,
             "-d",
             database,
             "-AtX",
