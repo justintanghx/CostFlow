@@ -4738,34 +4738,53 @@ class _TrackedCostFlowProbe:
             receipt=receipt,
         )
         view = self._import_readback_view(import_type)
-        for attempt in range(2):
-            self._second_desktop.window._v2_skip_cloud_change_listener_once = True
-            snapshot = self._second_desktop.load_view(view)
-            state = self._grid_state(self._second_desktop.window)
-            state["authority_revision"] = revision
-            state["view_revision"] = str(
-                getattr(snapshot, "projection_revision", None) or getattr(snapshot, "revision", "")
+        primary_revision = str(primary_state.get("authority_revision") or "")
+        primary_hash = str(primary_state.get("authority_content_hash") or "")
+        deadline = time.monotonic() + float(
+            os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_TIMEOUT_SECONDS") or 30.0
+        )
+        from PyQt6.QtWidgets import QApplication
+
+        last_revision = ""
+        last_hash = ""
+        while True:
+            QApplication.processEvents()
+            second_window = self._second_desktop.window
+            snapshot = getattr(second_window, "_v2_cloud_snapshot", None)
+            scope = _published_snapshot_scope(snapshot)
+            if str(getattr(scope, "view_key", "") or "") == view:
+                last_revision = str(
+                    getattr(snapshot, "projection_revision", None)
+                    or getattr(snapshot, "revision", "")
+                )
+                last_hash = str(getattr(snapshot, "content_hash", "") or "")
+                if last_revision == primary_revision and last_hash == primary_hash:
+                    state = self._grid_state(second_window)
+                    state["authority_revision"] = revision
+                    state["view_revision"] = last_revision
+                    state["authority_content_hash"] = last_hash
+                    return state
+            failure = str(
+                second_window.__dict__.get("_v2_cloud_publication_error")
+                or second_window.__dict__.get("_v2_cloud_fail_closed_reason")
+                or ""
             )
-            state["authority_content_hash"] = str(getattr(snapshot, "content_hash", "") or "")
-            primary_revision = str(primary_state.get("authority_revision") or "")
-            primary_hash = str(primary_state.get("authority_content_hash") or "")
-            if (
-                state["view_revision"] == primary_revision
-                and state["authority_content_hash"] == primary_hash
-            ):
-                return state
-            if attempt == 0 and isinstance(primary_state, dict):
-                primary_state.clear()
-                primary_state.update(self._load_primary_import_view(import_type))
-                continue
-            raise HarnessError(
-                f"import second-client authority mismatched: {import_type}: "
-                f"primary_revision={primary_revision}: "
-                f"second_revision={state['view_revision']}: "
-                f"primary_hash={primary_hash}: "
-                f"second_hash={state['authority_content_hash']}"
-            )
-        raise HarnessError(f"import second-client authority did not converge: {import_type}")
+            if failure:
+                raise HarnessError(
+                    f"import second-client authority failed closed: {import_type}: {failure}"
+                )
+            if time.monotonic() >= deadline:
+                listener = getattr(second_window, "_v2_cloud_change_worker", None)
+                worker = getattr(second_window, "_v2_cloud_snapshot_worker", None)
+                raise HarnessError(
+                    f"import second-client authority mismatched: {import_type}: "
+                    f"primary_revision={primary_revision}: "
+                    f"second_revision={last_revision}: "
+                    f"primary_hash={primary_hash}: second_hash={last_hash}: "
+                    f"listener_running={bool(listener is not None and listener.isRunning())}: "
+                    f"snapshot_worker_running={bool(worker is not None and worker.isRunning())}"
+                )
+            time.sleep(0.001)
 
     def capture_operation_state(self, operation: Mapping[str, Any]) -> Mapping[str, Any]:
         operation_id = str(operation.get("operation_id") or "")
@@ -5074,22 +5093,32 @@ class _TrackedCostFlowProbe:
                     _quiesce_phase3_qt_worker,
                 )
 
-                for active_window in (
-                    self.window,
-                    getattr(self._second_desktop, "window", None),
-                ):
-                    if active_window is None:
-                        continue
-                    listener = getattr(active_window, "_v2_cloud_change_worker", None)
-                    active_window._v2_cancel_cloud_change_listener()
-                    _quiesce_phase3_qt_worker(
-                        listener,
-                        timeout_seconds=float(
-                            os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_TIMEOUT_SECONDS") or 30.0
-                        ),
-                        error_code=f"candidate_import_listener_shutdown_timeout:{import_type}",
-                        app=QApplication.instance(),
+                if self._second_desktop is None:
+                    raise HarnessError(
+                        f"second product client is unavailable before import: {import_type}"
                     )
+                second_window = self._second_desktop.window
+                second_window._v2_skip_cloud_change_listener_once = False
+                self._second_desktop.load_view(
+                    self._import_readback_view(import_type),
+                    keep_change_listener=True,
+                )
+                second_listener = getattr(second_window, "_v2_cloud_change_worker", None)
+                if second_listener is None or not bool(second_listener.isRunning()):
+                    raise HarnessError(
+                        f"second-client import listener is unavailable: {import_type}"
+                    )
+
+                listener = getattr(self.window, "_v2_cloud_change_worker", None)
+                self.window._v2_cancel_cloud_change_listener()
+                _quiesce_phase3_qt_worker(
+                    listener,
+                    timeout_seconds=float(
+                        os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_TIMEOUT_SECONDS") or 30.0
+                    ),
+                    error_code=f"candidate_import_listener_shutdown_timeout:{import_type}",
+                    app=QApplication.instance(),
+                )
             with (
                 patch.object(
                     QFileDialog,

@@ -2998,19 +2998,16 @@ def test_import_second_client_readback_loads_real_authority_view(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     loaded: list[str] = []
-    snapshots = [
-        SimpleNamespace(
-            projection_revision="view-revision-11",
-            content_hash="0" * 64,
-        ),
-        SimpleNamespace(
-            projection_revision="view-revision-12",
-            content_hash="a" * 64,
-        ),
-    ]
+    scope = SimpleNamespace(view_key="flow")
+    real_main_window._v2_cloud_snapshot = SimpleNamespace(
+        scope=scope,
+        projection_revision="view-revision-11",
+        content_hash="0" * 64,
+    )
+    real_main_window._v2_cloud_change_worker = SimpleNamespace(isRunning=lambda: True)
     second = SimpleNamespace(
         window=real_main_window,
-        load_view=lambda view: loaded.append(view) or snapshots.pop(0),
+        load_view=lambda view, **_kwargs: loaded.append(view),
     )
     context = harness.HarnessContext(
         kind="current",
@@ -3046,17 +3043,18 @@ def test_import_second_client_readback_loads_real_authority_view(
             "totals": {},
         },
     )
-    primary_reloads: list[str] = []
-    monkeypatch.setattr(
-        probe,
-        "_load_primary_import_view",
-        lambda import_type: (
-            primary_reloads.append(import_type)
-            or {
-                "visible_record_ids": ["row-a"],
-                "authority_revision": "view-revision-12",
-                "authority_content_hash": "a" * 64,
-            }
+    from PyQt6.QtCore import QTimer
+
+    QTimer.singleShot(
+        0,
+        lambda: setattr(
+            real_main_window,
+            "_v2_cloud_snapshot",
+            SimpleNamespace(
+                scope=scope,
+                projection_revision="view-revision-12",
+                content_hash="a" * 64,
+            ),
         ),
     )
 
@@ -3069,8 +3067,7 @@ def test_import_second_client_readback_loads_real_authority_view(
         },
     )
 
-    assert loaded == ["flow", "flow"]
-    assert primary_reloads == ["source_speed_lark"]
+    assert loaded == []
     assert state["visible_record_ids"] == ["row-a"]
     assert state["authority_revision"] == 12
     assert state["view_revision"] == "view-revision-12"
@@ -3145,12 +3142,26 @@ def test_off_process_import_drains_projection_jobs_before_stable_readback(
         runtime_root=ROOT,
         runtime_binding=_git_binding(),
     )
+    lifecycle: list[str] = []
+
+    class SecondDesktop:
+        def __init__(self) -> None:
+            self.window = SimpleNamespace(
+                _v2_skip_cloud_change_listener_once=True,
+                _v2_cloud_change_worker=SimpleNamespace(isRunning=lambda: True),
+            )
+
+        def load_view(self, view, *, keep_change_listener=False):
+            lifecycle.append(f"second_preload:{view}:{keep_change_listener}")
+            return SimpleNamespace()
+
     probe = harness._TrackedCostFlowProbe(
         context=context,
         window=real_main_window,
         close_callback=lambda: None,
         cleanup_callback=lambda: None,
         backend="postgres_staging",
+        second_desktop=SecondDesktop(),
     )
     fixture_path = tmp_path / "off-process.xlsx"
     fixture_path.write_bytes(b"fixture")
@@ -3179,7 +3190,6 @@ def test_off_process_import_drains_projection_jobs_before_stable_readback(
     )
     real_main_window._v2_on_business_import_preview = lambda *_args: None
     real_main_window._v2_on_business_import_confirmed = lambda *_args: None
-    lifecycle: list[str] = []
 
     class SnapshotWorker:
         def __init__(self, import_type: str) -> None:
@@ -3320,6 +3330,7 @@ def test_off_process_import_drains_projection_jobs_before_stable_readback(
     assert len(progress_event_times) == 3
     assert progress_event_times == sorted(progress_event_times)
     assert lifecycle == [
+        "second_preload:off_process_cost:True",
         "confirmed:off_process_cost",
         "run_once:job-fingerprint",
         "run_once:job-split",
@@ -3336,6 +3347,7 @@ def test_off_process_import_drains_projection_jobs_before_stable_readback(
 
     assert ramp_result["visible_record_ids"] == ["off-process-1"]
     assert lifecycle == [
+        "second_preload:flow:True",
         "confirmed:source_ramp",
         "ramp_jobs_empty",
         "snapshot_cancel:source_ramp",
