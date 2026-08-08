@@ -2058,7 +2058,7 @@ def test_live_http_uses_explicit_ca_without_inheriting_proxy_env(
     assert context.check_hostname is True
 
 
-def test_network_profile_evidence_is_hash_bound_and_fail_closed(tmp_path):
+def test_network_profile_evidence_is_hash_bound_and_fail_closed(tmp_path, monkeypatch):
     mod = _module()
     kwargs = {
         "proxy_identity_sha256": _digest("http://127.0.0.1:8080"),
@@ -2100,6 +2100,113 @@ def test_network_profile_evidence_is_hash_bound_and_fail_closed(tmp_path):
             **{**kwargs, "proxy_identity_sha256": "f" * 64},
         )
 
+    shaper = tmp_path / "phase7_product_tls_shaper.py"
+    shaper.write_text("# exact shaper bytes\n", encoding="utf-8")
+    ready = {
+        "schema": "costflow.phase7.product_tls_shaper_ready.v1",
+        "ready": True,
+        "origin": "https://127.0.0.1:63487",
+        "normal_proxy": "http://127.0.0.1:63488",
+        "weak_proxy": "http://127.0.0.1:63489",
+        "script_sha256": mod._sha256(shaper),
+        "profiles": {
+            "normal": {"bandwidth_mbps": 100.0, "rtt_ms": 10.0},
+            "weak": {"bandwidth_mbps": 3.0, "rtt_ms": 150.0},
+        },
+    }
+    measurements = {
+        profile: {
+            "configured": ready["profiles"][profile],
+            "health_status": 200,
+            "health_elapsed_ms": 25.0 if profile == "normal" else 175.0,
+            "probe_bytes": 3_145_728,
+            "probe_elapsed_ms": 2100.0 if profile == "normal" else 10_700.0,
+            "measured_bandwidth_mbps": 12.0 if profile == "normal" else 2.35,
+            "proxy_identity_sha256": _digest(ready[f"{profile}_proxy"]),
+            "endpoint_identity_sha256": _digest(ready["origin"]),
+        }
+        for profile in ("normal", "weak")
+    }
+    probe = {
+        "schema": "costflow.phase7.product_tls_shaper_evidence.v1",
+        "ready": True,
+        "source_ready": ready,
+        "measurements": measurements,
+        "simulated_measurements_substituted": False,
+    }
+    prepared = mod._prepared_network_evidence(
+        ready=ready,
+        probe=probe,
+        shaper_script=shaper,
+    )
+    assert prepared["normal"]["bandwidth_mbps"] == 12.0
+    assert prepared["weak"]["proxy_identity_sha256"] == _digest(ready["weak_proxy"])
+    probe["source_ready"] = {**ready, "normal_proxy": "http://127.0.0.1:1"}
+    with pytest.raises(mod.SamplingError, match="same ready bytes"):
+        mod._prepared_network_evidence(ready=ready, probe=probe, shaper_script=shaper)
+
+    source = {"commit": "c" * 40, "tree": "d" * 40}
+    monkeypatch.setattr(
+        mod,
+        "_verify_binding",
+        lambda _args: {"binding": source, "business_evidence": {}},
+    )
+    observed: dict[str, object] = {}
+
+    def stop_after_scenario(_path, *, expected_source=None):
+        observed["expected_source"] = expected_source
+        raise RuntimeError("scenario-binding-probe")
+
+    monkeypatch.setattr(mod, "_load_scenario", stop_after_scenario)
+    with pytest.raises(RuntimeError, match="scenario-binding-probe"):
+        mod._live_measure(
+            Namespace(
+                output=tmp_path / "ordinary-output.json",
+                scenario=tmp_path / "prepared-scenario.json",
+            )
+        )
+    assert observed["expected_source"] == source
+
+    scenario_template = tmp_path / "scenario-template.json"
+    scenario_template.write_text("{}\n", encoding="utf-8")
+    scenario_output = tmp_path / "prepared-scenario.json"
+    normal_output = tmp_path / "prepared-normal.json"
+    weak_output = tmp_path / "prepared-weak.json"
+    monkeypatch.setattr(mod, "_load_scenario", lambda *_args, **_kwargs: {})
+    monkeypatch.setattr(mod, "_load_json", lambda *_args, **_kwargs: {})
+    monkeypatch.setattr(
+        mod,
+        "_prepared_network_evidence",
+        lambda **_kwargs: {"normal": {}, "weak": {}},
+    )
+    original_write = mod._write_json_exclusive
+
+    def raced_write(output, payload):
+        if output == normal_output.resolve():
+            output.write_text("competing output\n", encoding="utf-8")
+        original_write(output, payload)
+
+    monkeypatch.setattr(mod, "_write_json_exclusive", raced_write)
+    with pytest.raises(FileExistsError):
+        mod._prepare_inputs(
+            Namespace(
+                business_scenario=tmp_path / "business-scenario.json",
+                business_gate=tmp_path / "business-gate.json",
+                source_commit=source["commit"],
+                source_tree=source["tree"],
+                scenario_template=scenario_template,
+                shaper_script=shaper,
+                shaper_ready=tmp_path / "shaper-ready.json",
+                shaper_probe=tmp_path / "shaper-probe.json",
+                scenario_output=scenario_output,
+                normal_network_output=normal_output,
+                weak_network_output=weak_output,
+            )
+        )
+    assert not scenario_output.exists()
+    assert normal_output.read_text(encoding="utf-8") == "competing output\n"
+    assert not weak_output.exists()
+
 
 def test_sse_event_matching_requires_exact_mutation_and_entity_identity():
     mod = _module()
@@ -2131,6 +2238,75 @@ def test_scenario_contract_requires_safe_mutation_restore_task_and_job_markers(t
 
     with pytest.raises(mod.SamplingError, match="scenario"):
         mod._load_scenario(path)
+
+    request = {"service": "business", "method": "POST", "path": "/mutations"}
+    template = {
+        "schema_version": "costflow.staging_client_performance_scenario.v1",
+        "source_binding": {"commit": "a" * 40, "tree": "b" * 40},
+        "view": {
+            "view_key": "flow",
+            "scope_key": "S0014",
+            "query_500_path": "/runtime/snapshots",
+            "sort_key": "flow_amount",
+            "filter_key": "flow_detail",
+        },
+        "mutations": {
+            name: dict(request)
+            for name in (
+                "unrelated",
+                "unrelated_restore",
+                "incremental_normal",
+                "incremental_normal_restore",
+                "incremental_weak",
+                "incremental_weak_restore",
+            )
+        },
+        "task": {
+            "start": {"service": "business", "method": "POST", "path": "/jobs"},
+            "status": {"service": "business", "method": "GET", "path": "/jobs/{TASK_ID}"},
+            "cancel": {
+                "service": "business",
+                "method": "POST",
+                "path": "/jobs/{TASK_ID}/cancel",
+            },
+            "id_pointer": "/job_id",
+            "progress_pointer": "/progress",
+            "status_pointer": "/status",
+            "cancelled_value": "cancelled",
+        },
+        "large_transfer": {
+            "service": "business",
+            "method": "GET",
+            "path": "/runtime/snapshots",
+        },
+        "full_recompute_job_types": ["rebuild_split_rows"],
+        "incremental_job_types": ["recalculate_project_rollups"],
+    }
+    path.write_text(json.dumps(template), encoding="utf-8")
+    rebound = dict(template)
+    rebound["source_binding"] = {"commit": "c" * 40, "tree": "d" * 40}
+    rebound["consumer_rebind_provenance"] = {
+        "nonidentity_scenario_payload_unchanged": True,
+        "source": {
+            "path": str(path.resolve()),
+            "bytes": path.stat().st_size,
+            "sha256": mod._sha256(path),
+        },
+    }
+    rebound_path = tmp_path / "rebound.json"
+    mod._write_json_exclusive(rebound_path, rebound)
+    loaded = mod._load_scenario(
+        rebound_path,
+        expected_source={"commit": "c" * 40, "tree": "d" * 40},
+    )
+    assert loaded["source_binding"]["commit"] == "c" * 40
+    loaded["view"]["scope_key"] = "changed"
+    rebound_path.write_text(json.dumps(loaded), encoding="utf-8")
+    with pytest.raises(mod.SamplingError, match="non-identity"):
+        mod._load_scenario(
+            rebound_path,
+            expected_source={"commit": "c" * 40, "tree": "d" * 40},
+        )
 
 
 def test_desktop_filter_uses_first_non_empty_value_in_current_row_order():

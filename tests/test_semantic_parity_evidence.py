@@ -641,6 +641,94 @@ def test_managed_semantic_loopback_runtime_binds_identity_and_stops_process(
     assert "terminated" not in observed
     assert observed["wait_timeout"] == 10
 
+    for name in (
+        "source.tar",
+        "canonical-snapshot.json",
+        "migration-ledger.json",
+        "fixture-manifest.json",
+        "runtime-manifest.json",
+        "active-source.json",
+    ):
+        (tmp_path / name).write_text(f"{name}\n", encoding="utf-8")
+    monkeypatch.setattr(mod, "_verify_repo_identity", lambda _identity: None)
+    monkeypatch.setattr(
+        mod,
+        "_oracle_profile_binding",
+        lambda **_kwargs: {"oracle_profile_hash": "2" * 64},
+    )
+    monkeypatch.setattr(
+        mod,
+        "load_terminal_dsn",
+        lambda **_kwargs: type("TerminalDsn", (), {"value": lambda self: "dsn"})(),
+    )
+    monkeypatch.setattr(mod, "inspect_cloud_database_fingerprint", lambda _dsn: "9" * 64)
+    monkeypatch.setattr(
+        mod,
+        "load_active_source_manifest",
+        lambda _path: [None] * mod.PRODUCTION_ACTIVE_ROWS,
+    )
+
+    class SessionCursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def execute(self, _sql, _params):
+            return None
+
+        def fetchall(self):
+            return [
+                {"session_id": row["session_id"], "user_id": row["user_id"]}
+                for row in json.loads(contract_path.read_text(encoding="utf-8"))[
+                    "identities"
+                ].values()
+            ]
+
+    class SessionConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def cursor(self):
+            return SessionCursor()
+
+    monkeypatch.setattr(
+        mod,
+        "_postgres_connect",
+        lambda _connect: lambda _dsn: SessionConnection(),
+    )
+    prepared_path = tmp_path / "prepared-semantic-loopback-runtime.json"
+    prepared = mod.prepare_semantic_runtime_contract(
+        mod.argparse.Namespace(
+            template=contract_path,
+            api_url="http://127.0.0.1:8766",
+            cloud_dsn_env="FORMAL_SEMANTIC_DSN",
+            cloud_dsn_password_file_env="",
+            expected_commit="a" * 40,
+            expected_tree="b" * 40,
+            source_archive=tmp_path / "source.tar",
+            active_source_manifest=tmp_path / "active-source.json",
+            canonical_snapshot=tmp_path / "canonical-snapshot.json",
+            migration_ledger=tmp_path / "migration-ledger.json",
+            fixture_manifest=tmp_path / "fixture-manifest.json",
+            runtime_manifest=tmp_path / "runtime-manifest.json",
+            recognition_root=tmp_path,
+            calculation_root=tmp_path,
+            output=prepared_path,
+        )
+    )
+    prepared_contract = mod._semantic_runtime_contract(prepared_path)
+    assert prepared["ready"] is True
+    assert prepared["active_session_count"] == 2
+    assert prepared_contract["api_url"] == "http://127.0.0.1:8766"
+    assert prepared_contract["database_fingerprint"] == "9" * 64
+    assert prepared_contract["release_identity"]["commit"] == "a" * 40
+    assert prepared_contract["release_identity"]["tree"] == "b" * 40
+
     mismatched = dict(release_identity, commit="d" * 40)
     with pytest.raises(mod.EvidenceInputError, match="runtime_release_identity_mismatch"):
         with mod.managed_semantic_loopback_runtime(

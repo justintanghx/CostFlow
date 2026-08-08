@@ -87,6 +87,11 @@ def main(argv: list[str]) -> int:
         "--installer-iss", default="installer/CostFlow-Full-Setup.iss", help="Inno Setup 配置"
     )
     ap.add_argument("--output-dir", default="release_out", help="产物输出目录")
+    ap.add_argument(
+        "--staging-dir",
+        default="",
+        help="可选: 仓库外 Full Setup 中间目录；提供时复制 installer 配置后构建",
+    )
     ap.add_argument("--pfx", default="", help="可选: 签产物 .exe 的 pfx 路径")
     ap.add_argument("--pfx-password", default="", help="可选: pfx 密码")
     ap.add_argument("--skip-bundle", action="store_true", help="跳过打 bundles.7z (复用上次的)")
@@ -120,7 +125,23 @@ def main(argv: list[str]) -> int:
     # ============================================================================
     # Step 1: 把 bundles 打包成 bundles.7z (compressed ~1.1GB)
     # ============================================================================
-    dist_full = os.path.abspath("dist_full")
+    installer_iss = os.path.abspath(args.installer_iss)
+    if not os.path.isfile(installer_iss):
+        print(f"[ERROR] Inno Setup 配置找不到: {installer_iss}")
+        return 2
+    if args.staging_dir:
+        staging_root = os.path.abspath(args.staging_dir)
+        staged_installer_dir = os.path.join(staging_root, "installer")
+        os.makedirs(staged_installer_dir, exist_ok=True)
+        staged_installer_iss = os.path.join(
+            staged_installer_dir,
+            os.path.basename(installer_iss),
+        )
+        shutil.copy2(installer_iss, staged_installer_iss)
+        installer_iss = staged_installer_iss
+        dist_full = os.path.join(staging_root, "dist_full")
+    else:
+        dist_full = os.path.abspath("dist_full")
     os.makedirs(dist_full, exist_ok=True)
     bundles_7z = os.path.join(dist_full, "bundles.7z")
 
@@ -166,14 +187,14 @@ def main(argv: list[str]) -> int:
     # ============================================================================
     # Step 3: ISCC 编译 Full Setup
     # ============================================================================
-    print(f"[3/3] ISCC 编译 {args.installer_iss}")
+    print(f"[3/3] ISCC 编译 {installer_iss}")
     output_dir = os.path.abspath(args.output_dir)
     os.makedirs(output_dir, exist_ok=True)
     iscc_args = [
         iscc_path,
         f"/dMyAppVersion={args.version}",
         f"/dOutputDir={output_dir}",
-        os.path.abspath(args.installer_iss),
+        installer_iss,
     ]
     # ★不再用 ISCC 内联 /Ssigntool(需 .iss SignTool= 指令配合 + 易静默失败), 改为构建后 signtool 直接补签。
     print("  $", " ".join(iscc_args))
@@ -184,7 +205,7 @@ def main(argv: list[str]) -> int:
 
     # ★产物名按 installer-iss 决定(不能"两个都找取第一个": 构建 Migrate 时 release_out 里 Full
     #   也在 → 会误挑 Full 去重签那 1.2GB 包, 既慢又把 Migrate 漏签 = 真发生过的 bug)。
-    if "Migrate" in os.path.basename(args.installer_iss):
+    if "Migrate" in os.path.basename(installer_iss):
         setup_exe = os.path.join(output_dir, f"CostFlow-Migrate-Setup-{args.version}.exe")
     else:
         setup_exe = os.path.join(output_dir, f"CostFlow-Full-Setup-{args.version}.exe")

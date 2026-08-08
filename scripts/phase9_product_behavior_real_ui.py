@@ -5638,9 +5638,7 @@ def _build_current_probe(
     factory = DesktopFactory(app)
     desktop = None
     second_desktop = None
-    restore_business_transport = (
-        _install_business_api_transport_bridge() if invocation is not None else lambda: None
-    )
+    restore_business_transport = _install_business_api_transport_bridge()
     primary_http = _performance_http_client(
         invocation,
         timeout_seconds=timeout,

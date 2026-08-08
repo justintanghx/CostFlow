@@ -786,10 +786,45 @@ def _required_mapping(value: Any, *, label: str) -> dict[str, Any]:
     return dict(value)
 
 
-def _load_scenario(path: Path) -> dict[str, Any]:
+def _load_scenario(
+    path: Path,
+    *,
+    expected_source: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
     payload = _load_json(path, label="scenario")
     if payload.get("schema_version") != "costflow.staging_client_performance_scenario.v1":
         raise SamplingError("scenario schema is missing or unsupported")
+    if expected_source is not None:
+        source_binding = payload.get("source_binding")
+        expected_binding = {
+            "commit": str(expected_source.get("commit") or "").strip(),
+            "tree": str(expected_source.get("tree") or "").strip(),
+        }
+        if source_binding != expected_binding:
+            raise SamplingError("scenario source binding does not match the exact checkout")
+        provenance = payload.get("consumer_rebind_provenance")
+        if (
+            not isinstance(provenance, Mapping)
+            or provenance.get("nonidentity_scenario_payload_unchanged") is not True
+            or not isinstance(provenance.get("source"), Mapping)
+        ):
+            raise SamplingError("scenario current-H rebind provenance is incomplete")
+        source = provenance["source"]
+        source_path = Path(str(source.get("path") or "")).resolve()
+        if (
+            not source_path.is_file()
+            or int(source.get("bytes") or -1) != source_path.stat().st_size
+            or str(source.get("sha256") or "").lower() != _sha256(source_path)
+        ):
+            raise SamplingError("scenario rebind source descriptor drifted")
+        original = _load_json(source_path, label="scenario rebind source")
+        original.pop("source_binding", None)
+        original.pop("consumer_rebind_provenance", None)
+        current = dict(payload)
+        current.pop("source_binding", None)
+        current.pop("consumer_rebind_provenance", None)
+        if original != current:
+            raise SamplingError("scenario rebind changed non-identity product inputs")
     view = _required_mapping(payload.get("view"), label="view")
     for key in ("view_key", "scope_key", "query_500_path", "sort_key", "filter_key"):
         if not str(view.get(key) or "").strip():
@@ -827,6 +862,172 @@ def _load_scenario(path: Path) -> dict[str, Any]:
     ):
         raise SamplingError("scenario incremental_job_types is missing")
     return payload
+
+
+def _prepared_network_evidence(
+    *,
+    ready: Mapping[str, Any],
+    probe: Mapping[str, Any],
+    shaper_script: Path,
+) -> dict[str, dict[str, Any]]:
+    if ready.get("schema") != "costflow.phase7.product_tls_shaper_ready.v1" or (
+        ready.get("ready") is not True
+    ):
+        raise SamplingError("TLS shaper ready input is not GREEN")
+    if (
+        probe.get("schema") != "costflow.phase7.product_tls_shaper_evidence.v1"
+        or probe.get("ready") is not True
+        or probe.get("simulated_measurements_substituted") is not False
+        or probe.get("source_ready") != dict(ready)
+    ):
+        raise SamplingError("TLS shaper probe input is not GREEN for the same ready bytes")
+    resolved_script = shaper_script.resolve()
+    if (
+        not resolved_script.is_file()
+        or not _HEX64.fullmatch(str(ready.get("script_sha256") or "").lower())
+        or _sha256(resolved_script) != str(ready.get("script_sha256") or "").lower()
+    ):
+        raise SamplingError("TLS shaper script identity drifted")
+    origin = str(ready.get("origin") or "").rstrip("/")
+    profiles = ready.get("profiles")
+    measurements = probe.get("measurements")
+    if not origin or not isinstance(profiles, Mapping) or not isinstance(measurements, Mapping):
+        raise SamplingError("TLS shaper profile inputs are incomplete")
+    prepared: dict[str, dict[str, Any]] = {}
+    for profile, proxy_key in (("normal", "normal_proxy"), ("weak", "weak_proxy")):
+        configured = profiles.get(profile)
+        measured = measurements.get(profile)
+        proxy = str(ready.get(proxy_key) or "")
+        if (
+            not isinstance(configured, Mapping)
+            or not isinstance(measured, Mapping)
+            or measured.get("configured") != configured
+            or int(measured.get("health_status") or 0) != 200
+            or int(measured.get("probe_bytes") or 0) <= 0
+            or str(measured.get("endpoint_identity_sha256") or "") != _digest_text(origin)
+            or str(measured.get("proxy_identity_sha256") or "") != _digest_text(proxy)
+        ):
+            raise SamplingError(f"TLS shaper {profile} measurement binding drifted")
+        bandwidth = float(measured.get("measured_bandwidth_mbps"))
+        rtt = float(configured.get("rtt_ms"))
+        if (
+            not math.isfinite(bandwidth)
+            or not math.isfinite(rtt)
+            or (profile == "normal" and (bandwidth < 10.0 or rtt > 50.0))
+            or (profile == "weak" and (bandwidth <= 0.0 or bandwidth > 3.0 or rtt < 150.0))
+        ):
+            raise SamplingError(f"TLS shaper {profile} measured contract failed")
+        prepared[profile] = {
+            "schema_version": "costflow.network_shaper_evidence.v1",
+            "profile": profile,
+            "active": True,
+            "bandwidth_mbps": bandwidth,
+            "rtt_ms": rtt,
+            "business_endpoint_sha256": _digest_text(origin),
+            "admin_endpoint_sha256": _digest_text(origin),
+            "proxy_identity_sha256": _digest_text(proxy),
+            "tool": {
+                "name": resolved_script.name,
+                "version": str(probe["schema"]),
+                "binary_sha256": _sha256(resolved_script),
+            },
+            "measurement": {
+                "method": "configured_tls_CONNECT_rtt_plus_real_health_and_bandwidth_probe",
+                "health_elapsed_ms": float(measured.get("health_elapsed_ms")),
+                "probe_bytes": int(measured.get("probe_bytes")),
+                "probe_elapsed_ms": float(measured.get("probe_elapsed_ms")),
+            },
+        }
+    return prepared
+
+
+def _write_json_exclusive(path: Path, payload: Mapping[str, Any]) -> None:
+    resolved = path.resolve()
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+    with resolved.open("x", encoding="utf-8", newline="\n") as handle:
+        json.dump(dict(payload), handle, ensure_ascii=False, indent=2, sort_keys=True)
+        handle.write("\n")
+
+
+def _prepare_input_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Prepare current-H Qt performance inputs")
+    parser.add_argument("--business-scenario", required=True, type=Path)
+    parser.add_argument("--business-gate", required=True, type=Path)
+    parser.add_argument("--source-commit", required=True)
+    parser.add_argument("--source-tree", required=True)
+    parser.add_argument("--scenario-template", required=True, type=Path)
+    parser.add_argument("--shaper-script", required=True, type=Path)
+    parser.add_argument("--shaper-ready", required=True, type=Path)
+    parser.add_argument("--shaper-probe", required=True, type=Path)
+    parser.add_argument("--scenario-output", required=True, type=Path)
+    parser.add_argument("--normal-network-output", required=True, type=Path)
+    parser.add_argument("--weak-network-output", required=True, type=Path)
+    return parser
+
+
+def _prepare_inputs(args: argparse.Namespace) -> dict[str, Any]:
+    business = _verify_binding(args)
+    binding = business["binding"]
+    expected_source = {
+        "commit": str(args.source_commit or "").strip(),
+        "tree": str(args.source_tree or "").strip(),
+    }
+    if expected_source != {"commit": binding["commit"], "tree": binding["tree"]}:
+        raise SamplingError("prepared inputs do not match formal BUSINESS source identity")
+    outputs = (
+        args.scenario_output.resolve(),
+        args.normal_network_output.resolve(),
+        args.weak_network_output.resolve(),
+    )
+    if len(set(outputs)) != 3 or any(path.exists() for path in outputs):
+        raise SamplingError("prepared input outputs must be three new distinct files")
+    template = _load_scenario(args.scenario_template)
+    scenario = dict(template)
+    scenario["source_binding"] = expected_source
+    template_path = args.scenario_template.resolve()
+    scenario["consumer_rebind_provenance"] = {
+        "nonidentity_scenario_payload_unchanged": True,
+        "source": {
+            "path": str(template_path),
+            "bytes": template_path.stat().st_size,
+            "sha256": _sha256(template_path),
+        },
+    }
+    ready = _load_json(args.shaper_ready, label="TLS shaper ready")
+    probe = _load_json(args.shaper_probe, label="TLS shaper probe")
+    networks = _prepared_network_evidence(
+        ready=ready,
+        probe=probe,
+        shaper_script=args.shaper_script,
+    )
+    created_outputs: list[Path] = []
+    try:
+        _write_json_exclusive(outputs[0], scenario)
+        created_outputs.append(outputs[0])
+        _write_json_exclusive(outputs[1], networks["normal"])
+        created_outputs.append(outputs[1])
+        _write_json_exclusive(outputs[2], networks["weak"])
+        created_outputs.append(outputs[2])
+        _load_scenario(outputs[0], expected_source=expected_source)
+        for profile, output in (("normal", outputs[1]), ("weak", outputs[2])):
+            _load_network_evidence(
+                output,
+                profile,
+                proxy_identity_sha256=_digest_text(str(ready[f"{profile}_proxy"])),
+                business_endpoint_sha256=_digest_text(str(ready["origin"]).rstrip("/")),
+                admin_endpoint_sha256=_digest_text(str(ready["origin"]).rstrip("/")),
+            )
+    except Exception:
+        for output in reversed(created_outputs):
+            output.unlink(missing_ok=True)
+        raise
+    return {
+        "ready": True,
+        "source_binding": expected_source,
+        "scenario": {"path": str(outputs[0]), "sha256": _sha256(outputs[0])},
+        "normal_network": {"path": str(outputs[1]), "sha256": _sha256(outputs[1])},
+        "weak_network": {"path": str(outputs[2]), "sha256": _sha256(outputs[2])},
+    }
 
 
 def _validate_request_spec(value: Any, *, label: str) -> None:
@@ -4410,7 +4611,7 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
     binding = dict(business["binding"])
     business_evidence = dict(business["business_evidence"])
     qualification_admission = business.get("qualification_admission")
-    scenario = _load_scenario(args.scenario)
+    scenario = _load_scenario(args.scenario, expected_source=binding)
     session_a, session_b = _load_sessions()
     login_a = _load_login_credentials("A")
     normal_urls = (
@@ -4896,7 +5097,27 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if raw_argv[:1] == ["prepare-inputs"]:
+        try:
+            prepared = _prepare_inputs(_prepare_input_parser().parse_args(raw_argv[1:]))
+            print(json.dumps(prepared, sort_keys=True))
+            return 0
+        except (OSError, SamplingError, ValueError) as exc:
+            print(
+                json.dumps(
+                    {
+                        "ready": False,
+                        "execution_failure": safe_exception_evidence(
+                            "qt_client_performance_prepare_inputs",
+                            exc,
+                        ),
+                    },
+                    sort_keys=True,
+                )
+            )
+            return 1
+    args = _parser().parse_args(raw_argv)
     args.formal_R1_started = False
     stage_evidence = args.stage_evidence or args.output.with_name(
         f"{args.output.stem}.stages.jsonl"

@@ -7,6 +7,7 @@ import sys
 from argparse import Namespace
 from copy import deepcopy
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -174,7 +175,11 @@ def _content_proof(multiplier: int = 1) -> dict[str, object]:
     }
 
 
-def _performance_run_plan(path: Path) -> Path:
+def _performance_run_plan(
+    path: Path,
+    *,
+    release_binding: dict[str, str] | None = None,
+) -> Path:
     ca_path = path.parent / "ca.pem"
     ca_path.write_text("test-ca", encoding="utf-8")
     runs = []
@@ -213,6 +218,20 @@ def _performance_run_plan(path: Path) -> Path:
         json.dumps(
             {
                 "schema": "costflow.product_operation_performance.run_plan.v1",
+                "release_binding": release_binding
+                or {
+                    "release_version": "2.2.2",
+                    "commit": "c" * 40,
+                    "tree": "d" * 40,
+                    "source_archive_path": str((path.parent / "source.tar").resolve()),
+                    "source_archive_sha256": "1" * 64,
+                    "migration_ledger_hash": "2" * 64,
+                    "canonical_snapshot_sha256": "3" * 64,
+                    "fixture_manifest_sha256": "4" * 64,
+                    "runtime_manifest_sha256": "5" * 64,
+                    "oracle_profile_hash": "6" * 64,
+                    "database_fingerprint": "7" * 64,
+                },
                 "runs": runs,
             }
         ),
@@ -367,15 +386,172 @@ def test_performance_cli_builds_twelve_single_dimension_real_ui_commands(
 
 def test_performance_run_plan_requires_explicit_fresh_clone_receipts(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     plan_path = _performance_run_plan(tmp_path / "performance-plan.json")
-    assert len(runner.load_performance_run_plan(plan_path)) == 12
+    source = {"commit": "c" * 40, "tree": "d" * 40}
+    release_binding = json.loads(plan_path.read_text(encoding="utf-8"))["release_binding"]
+    assert len(runner.load_performance_run_plan(plan_path, expected_binding=release_binding)) == 12
+
+    monkeypatch.setattr(runner, "_checkout_binding", lambda _root: source)
+    monkeypatch.setattr(runner, "_require_clean_checkout", lambda _root: None)
+    monkeypatch.setattr(
+        runner,
+        "bind_formal_business_evidence",
+        lambda *_args, **_kwargs: (dict(release_binding), {}),
+    )
+    monkeypatch.setenv(
+        "COSTFLOW_TEST_PLAN_ADMIN_DSN",
+        "postgresql://admin:secret@127.0.0.1:5432/postgres",
+    )
+    working = tuple(f"task_run_{index:02d}" for index in range(1, 13))
+    for index, database in enumerate(working, start=1):
+        monkeypatch.setenv(
+            f"COSTFLOW_P8_M_PRODUCT_RUN_{index:02d}_PROOF_DSN",
+            f"postgresql://proof:secret@127.0.0.1:5432/{database}",
+        )
+        monkeypatch.setenv(
+            f"COSTFLOW_P8_M_PRODUCT_RUN_{index:02d}_BUSINESS_DSN",
+            f"postgresql://costflow_business:secret@127.0.0.1:5432/{database}",
+        )
+    created = []
+    monkeypatch.setattr(
+        runner,
+        "_create_fresh_performance_databases",
+        lambda _dsn, *, templates, working_databases: (
+            created.append((dict(templates), tuple(working_databases))) or tuple(working_databases)
+        ),
+    )
+    monkeypatch.setattr(
+        runner,
+        "_inspect_clone_content",
+        lambda _dsn, *, expected_database: _content_proof(
+            1 if int(expected_database.rsplit("_", 1)[1]) <= 6 else 2
+        ),
+    )
+    ca_path = tmp_path / "prepared-ca.pem"
+    ca_path.write_text("ca", encoding="utf-8")
+    prepared_path = tmp_path / "prepared-plan.json"
+    runner.prepare_performance_run_plan(
+        Namespace(
+            source_commit=source["commit"],
+            source_tree=source["tree"],
+            business_scenario=tmp_path / "business-scenario.json",
+            business_gate=tmp_path / "business-gate.json",
+            admin_dsn_env="COSTFLOW_TEST_PLAN_ADMIN_DSN",
+            production_template_database="template-production",
+            synthetic_template_database="template-synthetic",
+            working_database_prefix="task_run",
+            proof_dsn_env_template="COSTFLOW_P8_M_PRODUCT_RUN_{run_index:02d}_PROOF_DSN",
+            business_dsn_env_template=("COSTFLOW_P8_M_PRODUCT_RUN_{run_index:02d}_BUSINESS_DSN"),
+            origin_url="https://localhost:63511",
+            normal_proxy_url="http://127.0.0.1:63512",
+            weak_proxy_url="http://127.0.0.1:63513",
+            ca_path=ca_path,
+            output=prepared_path,
+        )
+    )
+    assert created == [
+        (
+            {
+                "production": "template-production",
+                "synthetic_2x": "template-synthetic",
+            },
+            working,
+        )
+    ]
+    assert (
+        len(
+            runner.load_performance_run_plan(
+                prepared_path,
+                expected_binding=release_binding,
+            )
+        )
+        == 12
+    )
+    stale = json.loads(prepared_path.read_text(encoding="utf-8"))
+    stale["release_binding"]["database_fingerprint"] = "e" * 64
+    prepared_path.write_text(json.dumps(stale), encoding="utf-8")
+    with pytest.raises(runner.EvidenceError, match="release binding mismatch"):
+        runner.load_performance_run_plan(prepared_path, expected_binding=release_binding)
+
+    for index, database in enumerate(working, start=1):
+        monkeypatch.setenv(
+            f"COSTFLOW_P8_M_PRODUCT_RUN_{index:02d}_BUSINESS_DSN",
+            f"postgresql://proof:other@127.0.0.1:5432/{database}?application_name=business",
+        )
+    same_role_path = tmp_path / "same-role-plan.json"
+    with pytest.raises(runner.EvidenceError, match="must use costflow_business"):
+        runner.prepare_performance_run_plan(
+            Namespace(
+                source_commit=source["commit"],
+                source_tree=source["tree"],
+                business_scenario=tmp_path / "business-scenario.json",
+                business_gate=tmp_path / "business-gate.json",
+                admin_dsn_env="COSTFLOW_TEST_PLAN_ADMIN_DSN",
+                production_template_database="template-production",
+                synthetic_template_database="template-synthetic",
+                working_database_prefix="task_run",
+                proof_dsn_env_template=("COSTFLOW_P8_M_PRODUCT_RUN_{run_index:02d}_PROOF_DSN"),
+                business_dsn_env_template=(
+                    "COSTFLOW_P8_M_PRODUCT_RUN_{run_index:02d}_BUSINESS_DSN"
+                ),
+                origin_url="https://localhost:63511",
+                normal_proxy_url="http://127.0.0.1:63512",
+                weak_proxy_url="http://127.0.0.1:63513",
+                ca_path=ca_path,
+                output=same_role_path,
+            )
+        )
+    assert not same_role_path.exists()
+
+    for index, database in enumerate(working, start=1):
+        monkeypatch.setenv(
+            f"COSTFLOW_P8_M_PRODUCT_RUN_{index:02d}_BUSINESS_DSN",
+            f"postgresql://costflow_business:secret@127.0.0.1:5432/{database}",
+        )
+    cleaned: list[tuple[str, ...]] = []
+    monkeypatch.setattr(
+        runner,
+        "_inspect_clone_content",
+        Mock(side_effect=[*[_content_proof(1) for _ in range(6)], RuntimeError("fail")]),
+    )
+    monkeypatch.setattr(
+        runner,
+        "_drop_task_databases",
+        lambda _dsn, databases: cleaned.append(tuple(databases)),
+    )
+    failed_path = tmp_path / "failed-plan.json"
+    with pytest.raises(runner.EvidenceError, match="run_index=7"):
+        runner.prepare_performance_run_plan(
+            Namespace(
+                source_commit=source["commit"],
+                source_tree=source["tree"],
+                business_scenario=tmp_path / "business-scenario.json",
+                business_gate=tmp_path / "business-gate.json",
+                admin_dsn_env="COSTFLOW_TEST_PLAN_ADMIN_DSN",
+                production_template_database="template-production",
+                synthetic_template_database="template-synthetic",
+                working_database_prefix="task_run",
+                proof_dsn_env_template=("COSTFLOW_P8_M_PRODUCT_RUN_{run_index:02d}_PROOF_DSN"),
+                business_dsn_env_template=(
+                    "COSTFLOW_P8_M_PRODUCT_RUN_{run_index:02d}_BUSINESS_DSN"
+                ),
+                origin_url="https://localhost:63511",
+                normal_proxy_url="http://127.0.0.1:63512",
+                weak_proxy_url="http://127.0.0.1:63513",
+                ca_path=ca_path,
+                output=failed_path,
+            )
+        )
+    assert cleaned == [working]
+    assert not failed_path.exists()
 
     payload = json.loads(plan_path.read_text(encoding="utf-8"))
     payload["runs"][5]["fresh_clone"]["before_absent"] = False
     plan_path.write_text(json.dumps(payload), encoding="utf-8")
     with pytest.raises(runner.EvidenceError, match="fresh-clone"):
-        runner.load_performance_run_plan(plan_path)
+        runner.load_performance_run_plan(plan_path, expected_binding=release_binding)
 
 
 def _fixture(path: Path) -> Path:
@@ -383,9 +559,13 @@ def _fixture(path: Path) -> Path:
         json.dumps(
             {
                 "schema": "costflow.product_behavior_fixture.v1",
-                "fixture_id": "fixture-001",
+                "fixture_id": "phase8-formal-cccccccc",
                 "seed": 222,
-                "data": {"records": [{"record_id": "row-1", "amount": "10.00"}]},
+                "data": {
+                    "records": [{"record_id": "row-1", "amount": "10.00"}],
+                    "release_commit": "c" * 40,
+                    "release_tree": "d" * 40,
+                },
             }
         ),
         encoding="utf-8",
@@ -752,7 +932,19 @@ def test_collector_emits_independent_candidate_behavior_without_signed_or_perfor
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     contract = _contract(tmp_path / "contract.json")
-    fixture = _fixture(tmp_path / "fixture.json")
+    fixture_template = _fixture(tmp_path / "fixture-template.json")
+    fixture = tmp_path / "fixture.json"
+    prepared_fixture = runner.prepare_candidate_fixture(
+        Namespace(
+            template_fixture=fixture_template,
+            source_commit="c" * 40,
+            source_tree="d" * 40,
+            output=fixture,
+        )
+    )
+    assert prepared_fixture["ready"] is True
+    assert prepared_fixture["source_binding"] == {"commit": "c" * 40, "tree": "d" * 40}
+    assert json.loads(fixture.read_text(encoding="utf-8"))["data"]["release_commit"] == "c" * 40
     asset = tmp_path / "CostFlow.py"
     asset.write_text("# exact source candidate\n", encoding="utf-8")
     _harness(
@@ -919,7 +1111,7 @@ def test_collector_emits_release_bound_source_operation_performance(
         )
         monkeypatch.setenv(
             f"COSTFLOW_PHASE7_PRODUCT_RUN_{suffix}_BUSINESS_DSN",
-            f"postgresql://business:temporary-secret@127.0.0.1:5432/{database}",
+            f"postgresql://costflow_business:temporary-secret@127.0.0.1:5432/{database}",
         )
     monkeypatch.setattr(
         runner,
@@ -1002,7 +1194,12 @@ def test_collector_emits_release_bound_source_operation_performance(
             "--runtime-asset",
             str(asset),
             "--performance-run-plan",
-            str(_performance_run_plan(tmp_path / "performance-plan.json")),
+            str(
+                _performance_run_plan(
+                    tmp_path / "performance-plan.json",
+                    release_binding=identity,
+                )
+            ),
             "--source-commit",
             "c" * 40,
             "--source-tree",
@@ -1023,7 +1220,7 @@ def test_collector_emits_release_bound_source_operation_performance(
     assert all(process.command[-2:] == ["--workers", "2"] for process in popen_calls)
     assert all(
         process.kwargs["env"]["BUSINESS_DB_DSN"].startswith(
-            "postgresql://business:temporary-secret@"
+            "postgresql://costflow_business:temporary-secret@"
         )
         for process in popen_calls
     )

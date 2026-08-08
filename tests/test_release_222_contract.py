@@ -1055,6 +1055,63 @@ def _write_bound_evidence(
             }
         ],
     }
+    if evidence_type == "focused_static":
+        payload["command_receipts"] = []
+        commands = {
+            "focused_pytest": [
+                sys.executable,
+                "-m",
+                "pytest",
+                "-q",
+                "tests/test_release_222_contract.py::test_pre_freeze_plan_compliance_checks_matrix_and_exact_source_once",
+            ],
+            "ruff_check": [
+                sys.executable,
+                "-m",
+                "ruff",
+                "check",
+                "tests/test_release_222_contract.py",
+            ],
+            "ruff_format_check": [
+                sys.executable,
+                "-m",
+                "ruff",
+                "format",
+                "--check",
+                "tests/test_release_222_contract.py",
+            ],
+            "compileall": [
+                sys.executable,
+                "-m",
+                "compileall",
+                "-q",
+                "-f",
+                "scripts/release_promotion_manifest.py",
+            ],
+            "gen_docs_check": [sys.executable, "scripts/gen_docs.py", "--check"],
+            "git_diff_check": ["git", "diff", "--check"],
+        }
+        for stage, argv in commands.items():
+            payload["command_receipts"].append(
+                {
+                    "tool": Path(argv[0]).name,
+                    "stage": stage,
+                    "argv": argv,
+                    "argv_sha256": hashlib.sha256(
+                        json.dumps(
+                            argv,
+                            ensure_ascii=False,
+                            sort_keys=False,
+                            separators=(",", ":"),
+                        ).encode("utf-8")
+                    ).hexdigest(),
+                    "exit_code": 0,
+                    "stdout_bytes": 0,
+                    "stdout_sha256": hashlib.sha256(b"").hexdigest(),
+                    "stderr_bytes": 0,
+                    "stderr_sha256": hashlib.sha256(b"").hexdigest(),
+                }
+            )
     if evidence_type == "signed_gui_acceptance":
         payload["signer_thumbprint"] = signer_thumbprint
         payload["version_identity"] = {
@@ -1273,6 +1330,9 @@ def _write_bound_evidence(
             "local_dump_restore",
             "candidate_dump",
             "focused_static",
+            "business_terminal",
+            "candidate_behavior",
+            "full_cloud_authority",
             "tracked_plan",
             "tracked_attestation",
             "source_archive",
@@ -2304,11 +2364,13 @@ def test_signed_build_cli_emits_deterministic_sandbox_compatible_manifest(
             {
                 "label": "setup",
                 "path": "CostFlow-win-Setup.exe",
+                "size": len(b"signed setup"),
                 "sha256": hashlib.sha256(b"signed setup").hexdigest(),
             },
             {
                 "label": "portable_zip",
                 "path": "CostFlow-win-Portable.zip",
+                "size": (release_dir / "CostFlow-win-Portable.zip").stat().st_size,
                 "sha256": hashlib.sha256(
                     (release_dir / "CostFlow-win-Portable.zip").read_bytes()
                 ).hexdigest(),
@@ -2316,21 +2378,25 @@ def test_signed_build_cli_emits_deterministic_sandbox_compatible_manifest(
             {
                 "label": "portable_exe",
                 "path": "CostFlow-win-Portable.zip::current/CostFlow.exe",
+                "size": len(portable_exe),
                 "sha256": hashlib.sha256(portable_exe).hexdigest(),
             },
             {
                 "label": "full_nupkg",
                 "path": "CostFlow-2.2.2-full.nupkg",
+                "size": len(b"full package"),
                 "sha256": hashlib.sha256(b"full package").hexdigest(),
             },
             {
                 "label": "full_setup",
                 "path": "CostFlow-Full-Setup-2.2.2.exe",
+                "size": len(b"signed full setup"),
                 "sha256": hashlib.sha256(b"signed full setup").hexdigest(),
             },
             {
                 "label": "feed",
                 "path": "releases.win.json",
+                "size": (release_dir / "releases.win.json").stat().st_size,
                 "sha256": hashlib.sha256(
                     (release_dir / "releases.win.json").read_bytes()
                 ).hexdigest(),
@@ -2424,6 +2490,47 @@ def test_prepared_manifest_accepts_each_explicit_raw_terminal_only_when_same_bin
     binding = signed_build_payload["binding"]
     business_gate = evidence["business_terminal"]
     scenario = Path(signed_build_payload["business_evidence"]["scenario"]["path"])
+
+    phase8_out = tmp_path / "phase8-final-evaluator.json"
+    phase8_args = [
+        "phase8-evaluate",
+        "--release-dir",
+        str(release_dir),
+        "--version",
+        "2.2.2",
+        "--source-commit",
+        binding["commit"],
+        "--source-tree",
+        binding["tree"],
+        "--source-archive-sha256",
+        binding["source_archive_sha256"],
+        "--signer-thumbprint",
+        "B" * 40,
+    ]
+    for evidence_type in module.PHASE8_FINAL_EVIDENCE_TYPES:
+        phase8_args.extend(
+            [
+                f"--{evidence_type.replace('_', '-')}-evidence",
+                str(evidence[evidence_type]),
+            ]
+        )
+    phase8_args.extend(["--json-out", str(phase8_out)])
+    assert module.main(phase8_args) == 0
+    phase8 = json.loads(phase8_out.read_text(encoding="utf-8"))
+    assert phase8["schema"] == "costflow.phase8_final_evaluator.v1"
+    assert phase8["terminal_status"] == "passed"
+    assert phase8["ready"] is True
+    assert set(phase8["evidence"]) == {
+        "business",
+        "candidate_behavior",
+        "full_cloud_authority",
+        "application_restore",
+        "current_source_performance",
+        "quality",
+        "signed_build",
+        "actual_image",
+        "signed_gui_acceptance",
+    }
 
     manifest = module.build_promotion_manifest(
         release_dir,
@@ -2728,6 +2835,7 @@ def test_signed_build_preflight_rejects_missing_red_or_cross_h_gate(
 
 def test_release_build_is_no_cache_and_uses_frozen_source_archive() -> None:
     text = (ROOT / "scripts" / "release.ps1").read_text(encoding="utf-8-sig")
+    full_setup = (ROOT / "scripts" / "build_full_setup.py").read_text(encoding="utf-8")
 
     assert "SkipBuild" not in text
     assert "$ReleaseWorkspace" in text
@@ -2753,6 +2861,12 @@ def test_release_build_is_no_cache_and_uses_frozen_source_archive() -> None:
         assert text.count(argument) >= 2
     assert "--preflight-only" in text
     assert text.index("--preflight-only") < text.index("python -m PyInstaller")
+    assert "--output-dir $releaseDir" in text
+    assert "--staging-dir $fullSetupStage" in text
+    assert '$fullSetupStage = Join-Path $releaseWorkspacePath "full-setup"' in text
+    assert 'ap.add_argument(\n        "--staging-dir"' in full_setup
+    assert 'dist_full = os.path.join(staging_root, "dist_full")' in full_setup
+    assert "shutil.copy2(installer_iss, staged_installer_iss)" in full_setup
 
 
 def test_repository_release_version_contract_is_single_source_and_complete() -> None:
@@ -2950,12 +3064,13 @@ def _write_pre_freeze_matrix(
     attestation = tmp_path / "attestation.md"
     attestation.write_text(f"- Plan SHA-256: `{plan_sha}`\n", encoding="utf-8")
     scenario, gate, binding = _write_business_release_evidence(tmp_path)
-    application_restore = _write_application_restore_gate(
+    pre_sign = _write_pre_sign_evidence(
         tmp_path,
         scenario=scenario,
         gate=gate,
         binding=binding,
     )
+    application_restore = pre_sign["application_restore"]
     local_dump_restore = _write_local_dump_restore_receipt(
         tmp_path,
         application_restore=application_restore,
@@ -2998,6 +3113,24 @@ def _write_pre_freeze_matrix(
                     "path": application_restore.name,
                     "sha256": hashlib.sha256(application_restore.read_bytes()).hexdigest(),
                 },
+                "business_terminal_evidence": {
+                    "path": pre_sign["business_terminal"].name,
+                    "sha256": hashlib.sha256(
+                        pre_sign["business_terminal"].read_bytes()
+                    ).hexdigest(),
+                },
+                "candidate_behavior_evidence": {
+                    "path": pre_sign["candidate_behavior"].name,
+                    "sha256": hashlib.sha256(
+                        pre_sign["candidate_behavior"].read_bytes()
+                    ).hexdigest(),
+                },
+                "full_cloud_authority_evidence": {
+                    "path": pre_sign["full_cloud_authority"].name,
+                    "sha256": hashlib.sha256(
+                        pre_sign["full_cloud_authority"].read_bytes()
+                    ).hexdigest(),
+                },
                 "local_dump_restore_evidence": {
                     "path": local_dump_restore.name,
                     "sha256": hashlib.sha256(local_dump_restore.read_bytes()).hexdigest(),
@@ -3015,9 +3148,11 @@ def _write_pre_freeze_matrix(
 
 def test_pre_freeze_plan_compliance_checks_matrix_and_exact_source_once(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     module = _load_promotion_module()
     matrix, archive, plan, attestation = _write_pre_freeze_matrix(tmp_path)
+    business_scenario, business_gate, _binding = _write_business_release_evidence(tmp_path)
 
     def git_run(args: list[str]) -> str:
         return {
@@ -3031,8 +3166,8 @@ def test_pre_freeze_plan_compliance_checks_matrix_and_exact_source_once(
         source_archive_path=archive,
         source_commit="f" * 40,
         source_tree="e" * 40,
-        business_scenario_path=_write_business_release_evidence(tmp_path)[0],
-        business_gate_path=_write_business_release_evidence(tmp_path)[1],
+        business_scenario_path=business_scenario,
+        business_gate_path=business_gate,
         plan_path=plan,
         attestation_path=attestation,
         git_run=git_run,
@@ -3053,12 +3188,138 @@ def test_pre_freeze_plan_compliance_checks_matrix_and_exact_source_once(
         "local_dump_restore",
         "candidate_dump",
         "focused_static",
+        "business_terminal",
+        "candidate_behavior",
+        "full_cloud_authority",
         "tracked_plan",
         "tracked_attestation",
         "source_archive",
         "business_scenario",
         "business_gate",
     }
+
+    matrix_payload = json.loads(matrix.read_text(encoding="utf-8"))
+    focused_commands = [
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "tests/test_release_222_contract.py::test_pre_freeze_plan_compliance_checks_matrix_and_exact_source_once",
+        ],
+        [sys.executable, "-m", "ruff", "check", "tests/test_release_222_contract.py"],
+        [
+            sys.executable,
+            "-m",
+            "ruff",
+            "format",
+            "--check",
+            "tests/test_release_222_contract.py",
+        ],
+        [
+            sys.executable,
+            "-m",
+            "compileall",
+            "-q",
+            "-f",
+            "scripts/release_promotion_manifest.py",
+        ],
+        [sys.executable, "scripts/gen_docs.py", "--check"],
+        ["git", "diff", "--check"],
+    ]
+    monkeypatch.setattr(
+        module.subprocess,
+        "run",
+        lambda command, **_kwargs: subprocess.CompletedProcess(command, 0, "ok\n", ""),
+    )
+    prepared_focused = tmp_path / "prepared-focused-static.json"
+    prepared_matrix = tmp_path / "prepared-completion-matrix.json"
+    prepared = module.prepare_pre_freeze_completion_inputs(
+        source_archive_path=archive,
+        source_commit="f" * 40,
+        source_tree="e" * 40,
+        business_scenario_path=business_scenario,
+        business_gate_path=business_gate,
+        business_terminal_path=(tmp_path / matrix_payload["business_terminal_evidence"]["path"]),
+        candidate_behavior_path=(tmp_path / matrix_payload["candidate_behavior_evidence"]["path"]),
+        full_cloud_authority_path=(
+            tmp_path / matrix_payload["full_cloud_authority_evidence"]["path"]
+        ),
+        application_restore_path=(
+            tmp_path / matrix_payload["application_restore_evidence"]["path"]
+        ),
+        local_dump_restore_path=(tmp_path / matrix_payload["local_dump_restore_evidence"]["path"]),
+        focused_commands=focused_commands,
+        focused_static_out=prepared_focused,
+        completion_matrix_out=prepared_matrix,
+        git_run=git_run,
+    )
+    assert prepared["completion_matrix"]["path"] == str(prepared_matrix.resolve())
+    prepared_focused_payload = json.loads(prepared_focused.read_text(encoding="utf-8"))
+    assert prepared_focused_payload["binding"] == _binding
+    assert {receipt["stage"] for receipt in prepared_focused_payload["command_receipts"]} == {
+        "focused_pytest",
+        "ruff_check",
+        "ruff_format_check",
+        "compileall",
+        "gen_docs_check",
+        "git_diff_check",
+    }
+    assert all(
+        receipt["exit_code"] == 0 for receipt in prepared_focused_payload["command_receipts"]
+    )
+    prepared_gate = module.build_pre_freeze_plan_compliance(
+        prepared_matrix,
+        source_archive_path=archive,
+        source_commit="f" * 40,
+        source_tree="e" * 40,
+        business_scenario_path=business_scenario,
+        business_gate_path=business_gate,
+        plan_path=plan,
+        attestation_path=attestation,
+        git_run=git_run,
+    )
+    assert prepared_gate["ready"] is True
+
+    collision_focused = tmp_path / "collision-focused-static.json"
+    collision_matrix = tmp_path / "collision-completion-matrix.json"
+    original_write = module._write_manifest
+
+    def raced_write(path: Path, payload: dict[str, object]) -> None:
+        if path.resolve() == collision_matrix.resolve():
+            path.write_text("competing matrix\n", encoding="utf-8")
+        original_write(path, payload)
+
+    monkeypatch.setattr(module, "_write_manifest", raced_write)
+    with pytest.raises(FileExistsError):
+        module.prepare_pre_freeze_completion_inputs(
+            source_archive_path=archive,
+            source_commit="f" * 40,
+            source_tree="e" * 40,
+            business_scenario_path=business_scenario,
+            business_gate_path=business_gate,
+            business_terminal_path=(
+                tmp_path / matrix_payload["business_terminal_evidence"]["path"]
+            ),
+            candidate_behavior_path=(
+                tmp_path / matrix_payload["candidate_behavior_evidence"]["path"]
+            ),
+            full_cloud_authority_path=(
+                tmp_path / matrix_payload["full_cloud_authority_evidence"]["path"]
+            ),
+            application_restore_path=(
+                tmp_path / matrix_payload["application_restore_evidence"]["path"]
+            ),
+            local_dump_restore_path=(
+                tmp_path / matrix_payload["local_dump_restore_evidence"]["path"]
+            ),
+            focused_commands=focused_commands,
+            focused_static_out=collision_focused,
+            completion_matrix_out=collision_matrix,
+            git_run=git_run,
+        )
+    assert not collision_focused.exists()
+    assert collision_matrix.read_text(encoding="utf-8") == "competing matrix\n"
 
 
 def _run_pre_freeze_plan_compliance(

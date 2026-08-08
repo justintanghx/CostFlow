@@ -14,6 +14,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -345,11 +346,33 @@ def merge_performance_runs(runs: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     }
 
 
-def load_performance_run_plan(path: Path) -> list[dict[str, Any]]:
+def load_performance_run_plan(
+    path: Path,
+    *,
+    expected_binding: Mapping[str, str] | None = None,
+) -> list[dict[str, Any]]:
     """Load the secret-free fixed run plan and require explicit fresh clones."""
     payload = _json_object(path, label="performance run plan")
     if payload.get("schema") != "costflow.product_operation_performance.run_plan.v1":
         raise EvidenceError("performance run plan schema mismatch")
+    binding = payload.get("release_binding")
+    if not isinstance(binding, Mapping) or not set(_FORMAL_RELEASE_FIELDS).issubset(binding):
+        raise EvidenceError("performance run plan release binding is missing")
+    actual_binding = {
+        field: str(binding.get(field) or "").strip() for field in _FORMAL_RELEASE_FIELDS
+    }
+    if actual_binding["release_version"] != RELEASE_VERSION:
+        raise EvidenceError("performance run plan release version mismatch")
+    actual_binding["commit"] = _hex(
+        actual_binding["commit"], 40, label="performance plan commit"
+    )
+    actual_binding["tree"] = _hex(actual_binding["tree"], 40, label="performance plan tree")
+    for field in _FORMAL_RELEASE_FIELDS[4:]:
+        actual_binding[field] = _hex(
+            actual_binding[field], 64, label=f"performance plan {field}"
+        )
+    if expected_binding is not None and actual_binding != dict(expected_binding):
+        raise EvidenceError("performance run plan release binding mismatch")
     raw_runs = payload.get("runs")
     expected = performance_run_matrix()
     if not isinstance(raw_runs, list) or len(raw_runs) != len(expected):
@@ -412,6 +435,309 @@ def load_performance_run_plan(path: Path) -> list[dict[str, Any]]:
     if set(templates) != set(PERFORMANCE_DATASETS) or len(set(templates.values())) != 2:
         raise EvidenceError("performance plan requires two distinct template databases")
     return validated
+
+
+def _planned_dsn(
+    value: str,
+    *,
+    database: str,
+    label: str,
+    expected_port: int,
+) -> tuple[str, int, str, str]:
+    parsed = urlsplit(value)
+    try:
+        port = parsed.port
+    except ValueError:
+        port = None
+    host = str(parsed.hostname or "").lower()
+    database_name = parsed.path.lstrip("/")
+    username = str(parsed.username or "")
+    if (
+        parsed.scheme not in {"postgres", "postgresql"}
+        or host not in {"127.0.0.1", "localhost"}
+        or port != expected_port
+        or database_name != database
+        or not username
+    ):
+        raise EvidenceError(f"{label} DSN does not bind the planned loopback database")
+    return host, int(port), database_name, username
+
+
+def _drop_task_databases(admin_dsn: str, databases: Sequence[str]) -> None:
+    import psycopg
+    from psycopg import sql
+
+    targets = tuple(dict.fromkeys(databases))
+    if not targets:
+        return
+    failures: list[str] = []
+    try:
+        with psycopg.connect(admin_dsn, autocommit=True) as connection:
+            with connection.cursor() as cursor:
+                for database in reversed(targets):
+                    try:
+                        cursor.execute(
+                            sql.SQL("drop database if exists {} with (force)").format(
+                                sql.Identifier(database)
+                            )
+                        )
+                    except Exception as exc:
+                        failures.append(f"{database}:{type(exc).__name__}")
+                cursor.execute(
+                    "select datname from pg_database where datname = any(%s)",
+                    (list(targets),),
+                )
+                remaining = sorted(str(row[0]) for row in cursor.fetchall())
+    except Exception as exc:
+        raise EvidenceError(
+            f"task performance clone cleanup connection failed:{type(exc).__name__}"
+        ) from exc
+    if failures or remaining:
+        raise EvidenceError(
+            "task performance clone cleanup did not reach zero:"
+            f"failures={failures};remaining={remaining}"
+        )
+
+
+def _create_fresh_performance_databases(
+    admin_dsn: str,
+    *,
+    templates: Mapping[str, str],
+    working_databases: Sequence[str],
+) -> tuple[str, ...]:
+    import psycopg
+    from psycopg import sql
+
+    created: list[str] = []
+    try:
+        with psycopg.connect(admin_dsn, autocommit=True) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("select current_database()")
+                admin_database = str(cursor.fetchone()[0])
+                all_names = set(templates.values()) | set(working_databases)
+                invalid_names = sorted(
+                    name
+                    for name in all_names
+                    if len(name.encode("utf-8")) > 63
+                    or re.fullmatch(r"[a-z][a-z0-9_]*", name) is None
+                )
+                if invalid_names:
+                    raise EvidenceError(
+                        f"performance database identifiers are unsafe: {invalid_names}"
+                    )
+                if admin_database in all_names:
+                    raise EvidenceError(
+                        "clone admin database must be outside the task templates/runs"
+                    )
+                cursor.execute(
+                    "select datname from pg_database where datname = any(%s)",
+                    (list(all_names),),
+                )
+                existing = {str(row[0]) for row in cursor.fetchall()}
+                missing_templates = set(templates.values()) - existing
+                existing_working = set(working_databases) & existing
+                if missing_templates or existing_working:
+                    raise EvidenceError(
+                        "performance clone admission failed: "
+                        f"missing_templates={sorted(missing_templates)}; "
+                        f"existing_working={sorted(existing_working)}"
+                    )
+                matrix = performance_run_matrix()
+                for spec, working in zip(matrix, working_databases, strict=True):
+                    template = templates[str(spec["dataset"])]
+                    cursor.execute(
+                        sql.SQL("create database {} template {}").format(
+                            sql.Identifier(working),
+                            sql.Identifier(template),
+                        )
+                    )
+                    created.append(working)
+        return tuple(created)
+    except Exception as exc:
+        cleanup_error: EvidenceError | None = None
+        if created:
+            try:
+                _drop_task_databases(admin_dsn, created)
+            except EvidenceError as cleanup_exc:
+                cleanup_error = cleanup_exc
+        if cleanup_error is not None:
+            raise EvidenceError(
+                "performance database creation failed and cleanup was incomplete:"
+                f"primary={type(exc).__name__};cleanup={cleanup_error}"
+            ) from exc
+        if isinstance(exc, EvidenceError):
+            raise
+        raise EvidenceError(f"performance database creation failed:{type(exc).__name__}") from exc
+
+
+def prepare_performance_run_plan(args: argparse.Namespace) -> dict[str, Any]:
+    source = {
+        "commit": str(args.source_commit or "").strip(),
+        "tree": str(args.source_tree or "").strip(),
+    }
+    if _checkout_binding(ROOT) != source:
+        raise EvidenceError("performance plan source does not match the actual checkout")
+    _require_clean_checkout(ROOT)
+    release_binding, _business_evidence = bind_formal_business_evidence(
+        args.business_scenario,
+        args.business_gate,
+        expected_source=source,
+    )
+    output = args.output.resolve()
+    if output.exists():
+        raise EvidenceError(f"performance run plan output already exists: {output}")
+    admin_dsn_env = str(args.admin_dsn_env or "").strip()
+    admin_dsn = str(os.environ.get(admin_dsn_env) or "")
+    parsed_admin = urlsplit(admin_dsn)
+    try:
+        admin_port = parsed_admin.port
+    except ValueError:
+        admin_port = None
+    if (
+        not admin_dsn_env
+        or parsed_admin.scheme not in {"postgres", "postgresql"}
+        or str(parsed_admin.hostname or "").lower() not in {"127.0.0.1", "localhost"}
+        or admin_port is None
+    ):
+        raise EvidenceError("performance clone admin DSN must be explicit loopback PostgreSQL")
+    templates = {
+        "production": str(args.production_template_database or "").strip(),
+        "synthetic_2x": str(args.synthetic_template_database or "").strip(),
+    }
+    if not all(templates.values()) or len(set(templates.values())) != 2:
+        raise EvidenceError("performance plan requires two distinct template databases")
+    prefix = str(args.working_database_prefix or "").strip()
+    if not prefix:
+        raise EvidenceError("performance working database prefix is missing")
+    matrix = performance_run_matrix()
+    working_databases = tuple(f"{prefix}_{int(spec['run_index']):02d}" for spec in matrix)
+    if len(set(working_databases)) != len(matrix) or any(
+        len(name.encode("utf-8")) > 63 or re.fullmatch(r"[a-z][a-z0-9_]*", name) is None
+        for name in working_databases
+    ):
+        raise EvidenceError("performance working database names are unsafe or non-unique")
+    ca_path = args.ca_path.resolve()
+    if not ca_path.is_file():
+        raise EvidenceError("performance plan CA file is missing")
+    planned: list[dict[str, Any]] = []
+    for spec, working in zip(matrix, working_databases, strict=True):
+        index = int(spec["run_index"])
+        try:
+            proof_env = str(args.proof_dsn_env_template).format(run_index=index)
+            business_env = str(args.business_dsn_env_template).format(run_index=index)
+        except (IndexError, KeyError, ValueError) as exc:
+            raise EvidenceError("performance DSN environment template is invalid") from exc
+        proof_dsn = str(os.environ.get(proof_env) or "")
+        business_dsn = str(os.environ.get(business_env) or "")
+        if not proof_dsn or not business_dsn or proof_env == business_env:
+            raise EvidenceError("performance proof and Business DSN identities must be distinct")
+        proof_identity = _planned_dsn(
+            proof_dsn,
+            database=working,
+            label="proof",
+            expected_port=int(admin_port),
+        )
+        business_identity = _planned_dsn(
+            business_dsn,
+            database=working,
+            label="Business",
+            expected_port=int(admin_port),
+        )
+        if business_identity[3] != "costflow_business" or proof_identity[3] == business_identity[3]:
+            raise EvidenceError(
+                "performance Business DSN must use costflow_business and remain distinct from proof"
+            )
+        planned.append(
+            {
+                **spec,
+                "template_database": templates[str(spec["dataset"])],
+                "working_database": working,
+                "origin_url": str(args.origin_url),
+                "proxy_url": (
+                    str(args.normal_proxy_url)
+                    if spec["network"] == "normal"
+                    else str(args.weak_proxy_url)
+                ),
+                "ca_path": str(ca_path),
+                "runtime_dsn_env": proof_env,
+                "business_runtime_dsn_env": business_env,
+                "backend": BUSINESS_ENDPOINT,
+                "python_runtime": {
+                    **PORTABLE_PYTHON_IDENTITY,
+                    "business_worker_count": BUSINESS_WORKER_COUNT,
+                },
+            }
+        )
+    created = _create_fresh_performance_databases(
+        admin_dsn,
+        templates=templates,
+        working_databases=working_databases,
+    )
+    published_by_this_call = False
+    try:
+        runs: list[dict[str, Any]] = []
+        for row in planned:
+            try:
+                proof = _inspect_clone_content(
+                    str(os.environ.get(str(row["runtime_dsn_env"])) or ""),
+                    expected_database=str(row["working_database"]),
+                )
+            except Exception as exc:
+                raise EvidenceError(
+                    "performance clone inspection failed:"
+                    f"run_index={row['run_index']};error={type(exc).__name__}"
+                ) from exc
+            runs.append(
+                {
+                    **row,
+                    "fresh_clone": {
+                        "ready": True,
+                        "before_absent": True,
+                        "template_database": row["template_database"],
+                        "working_database": row["working_database"],
+                        "active_source_row_count": proof["active_source"]["row_count"],
+                        "content_proof": proof,
+                    },
+                }
+            )
+        payload = {
+            "schema": "costflow.product_operation_performance.run_plan.v1",
+            "release_binding": release_binding,
+            "runs": runs,
+        }
+        output.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with output.open("x", encoding="utf-8", newline="\n") as handle:
+                published_by_this_call = True
+                json.dump(payload, handle, ensure_ascii=False, indent=2, sort_keys=True)
+                handle.write("\n")
+            load_performance_run_plan(output, expected_binding=release_binding)
+        except Exception as exc:
+            if published_by_this_call:
+                output.unlink(missing_ok=True)
+                published_by_this_call = False
+            raise EvidenceError(
+                f"performance run plan publication failed:{type(exc).__name__}"
+            ) from exc
+        return payload
+    except Exception as exc:
+        cleanup_error: EvidenceError | None = None
+        try:
+            _drop_task_databases(admin_dsn, created)
+        except EvidenceError as cleanup_exc:
+            cleanup_error = cleanup_exc
+        if published_by_this_call:
+            output.unlink(missing_ok=True)
+        if cleanup_error is not None:
+            raise EvidenceError(
+                "performance run plan preparation failed and cleanup was incomplete:"
+                f"primary={type(exc).__name__};cleanup={cleanup_error}"
+            ) from exc
+        if isinstance(exc, EvidenceError):
+            raise
+        raise EvidenceError(
+            f"performance run plan preparation failed:{type(exc).__name__}"
+        ) from exc
 
 
 def _validated_content_proof(value: Mapping[str, Any]) -> dict[str, Any]:
@@ -1006,7 +1332,11 @@ def validate_formal_business_evidence(
     return identity
 
 
-def _fixture_descriptor(path: Path) -> dict[str, Any]:
+def _fixture_descriptor(
+    path: Path,
+    *,
+    expected_source: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
     payload = _json_object(path, label="deterministic fixture")
     if payload.get("schema") != FIXTURE_SCHEMA:
         raise EvidenceError(f"fixture schema must equal {FIXTURE_SCHEMA}")
@@ -1017,7 +1347,49 @@ def _fixture_descriptor(path: Path) -> dict[str, Any]:
         raise EvidenceError("fixture seed must be an integer")
     if not isinstance(payload.get("data"), dict) or not payload["data"]:
         raise EvidenceError("fixture data must be a non-empty object")
+    if expected_source is not None and (
+        fixture_id != f"phase8-formal-{expected_source['commit'][:8]}"
+        or payload["data"].get("release_commit") != expected_source["commit"]
+        or payload["data"].get("release_tree") != expected_source["tree"]
+    ):
+        raise EvidenceError("candidate fixture does not bind the exact release source")
     return {"schema": FIXTURE_SCHEMA, "fixture_id": fixture_id, **_descriptor(path)}
+
+
+def prepare_candidate_fixture(args: argparse.Namespace) -> dict[str, Any]:
+    source = {
+        "commit": _hex(args.source_commit, 40, label="candidate fixture commit"),
+        "tree": _hex(args.source_tree, 40, label="candidate fixture tree"),
+    }
+    if _checkout_binding(ROOT) != source:
+        raise EvidenceError("candidate fixture source does not match the actual checkout")
+    _require_clean_checkout(ROOT)
+    template = _json_object(args.template_fixture, label="candidate fixture template")
+    _fixture_descriptor(args.template_fixture)
+    data = dict(template["data"])
+    data["release_commit"] = source["commit"]
+    data["release_tree"] = source["tree"]
+    payload = {
+        **template,
+        "fixture_id": f"phase8-formal-{source['commit'][:8]}",
+        "data": data,
+    }
+    output = args.output.resolve()
+    if output.exists():
+        raise EvidenceError(f"candidate fixture output already exists: {output}")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    created = False
+    try:
+        with output.open("x", encoding="utf-8", newline="\n") as handle:
+            created = True
+            json.dump(payload, handle, ensure_ascii=False, indent=2, sort_keys=True)
+            handle.write("\n")
+        descriptor = _fixture_descriptor(output, expected_source=source)
+    except Exception:
+        if created:
+            output.unlink(missing_ok=True)
+        raise
+    return {"ready": True, "source_binding": source, "fixture": descriptor}
 
 
 def _expanded_scenarios(contract: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -1621,7 +1993,6 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
     contract = _json_object(args.contract, label="product behavior contract")
     if contract.get("schema") != CONTRACT_SCHEMA:
         raise EvidenceError(f"contract schema must equal {CONTRACT_SCHEMA}")
-    fixture = _fixture_descriptor(args.fixture)
     phase = "behavior" if args.kind == "old" else args.phase
     if args.kind == "old":
         if args.oracle_identity is None:
@@ -1652,6 +2023,10 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
         "candidate_behavior",
         "product_operation_performance",
     }
+    fixture = _fixture_descriptor(
+        args.fixture,
+        expected_source=source if args.kind == "current" and formal_phase else None,
+    )
     if formal_phase:
         if args.business_scenario is None or args.business_gate is None:
             raise EvidenceError(
@@ -1709,7 +2084,7 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
     }
 
     performance_plan = (
-        load_performance_run_plan(args.performance_run_plan)
+        load_performance_run_plan(args.performance_run_plan, expected_binding=release_binding)
         if phase == "product_operation_performance" and args.performance_run_plan is not None
         else None
     )
@@ -1824,6 +2199,7 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                     business_dsn = str(os.environ.get(business_dsn_env) or "")
                     working_database = str(performance_run["working_database"])
                     dsn_ports: list[int] = []
+                    dsn_users: list[str] = []
                     for label, dsn in (
                         ("proof", proof_dsn),
                         ("Business", business_dsn),
@@ -1843,9 +2219,14 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                                 f"{label} DSN does not bind the planned working database"
                             )
                         dsn_ports.append(parsed_port)
+                        dsn_users.append(str(parsed.username or ""))
                     if dsn_ports[0] != dsn_ports[1]:
                         raise EvidenceError(
                             "proof and Business DSNs must use the same loopback port"
+                        )
+                    if dsn_users[1] != "costflow_business" or dsn_users[0] == dsn_users[1]:
+                        raise EvidenceError(
+                            "performance runtime Business role is not least-privilege isolated"
                         )
                     expected_proof = _validated_content_proof(
                         performance_run["fresh_clone"]["content_proof"]
@@ -2305,20 +2686,58 @@ def build_parser() -> argparse.ArgumentParser:
     collect_parser.add_argument("--signer-thumbprint", default="")
     collect_parser.add_argument("--timeout-seconds", type=int, default=3600)
     collect_parser.add_argument("--output", type=Path, required=True)
+    prepare_parser = subparsers.add_parser("prepare-performance-run-plan")
+    prepare_parser.add_argument("--business-scenario", type=Path, required=True)
+    prepare_parser.add_argument("--business-gate", type=Path, required=True)
+    prepare_parser.add_argument("--source-commit", required=True)
+    prepare_parser.add_argument("--source-tree", required=True)
+    prepare_parser.add_argument("--admin-dsn-env", required=True)
+    prepare_parser.add_argument("--production-template-database", required=True)
+    prepare_parser.add_argument("--synthetic-template-database", required=True)
+    prepare_parser.add_argument("--working-database-prefix", required=True)
+    prepare_parser.add_argument(
+        "--proof-dsn-env-template",
+        default="COSTFLOW_P8_M_PRODUCT_RUN_{run_index:02d}_PROOF_DSN",
+    )
+    prepare_parser.add_argument(
+        "--business-dsn-env-template",
+        default="COSTFLOW_P8_M_PRODUCT_RUN_{run_index:02d}_BUSINESS_DSN",
+    )
+    prepare_parser.add_argument("--origin-url", default="https://localhost:63511")
+    prepare_parser.add_argument("--normal-proxy-url", default="http://127.0.0.1:63512")
+    prepare_parser.add_argument("--weak-proxy-url", default="http://127.0.0.1:63513")
+    prepare_parser.add_argument("--ca-path", type=Path, required=True)
+    prepare_parser.add_argument("--output", type=Path, required=True)
+    fixture_parser = subparsers.add_parser("prepare-candidate-fixture")
+    fixture_parser.add_argument("--template-fixture", type=Path, required=True)
+    fixture_parser.add_argument("--source-commit", required=True)
+    fixture_parser.add_argument("--source-tree", required=True)
+    fixture_parser.add_argument("--output", type=Path, required=True)
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        payload = collect(args)
-        with args.output.open("x", encoding="utf-8") as handle:
-            json.dump(payload, handle, ensure_ascii=False, indent=2, sort_keys=True)
-            handle.write("\n")
+        if args.command == "prepare-performance-run-plan":
+            prepare_performance_run_plan(args)
+        elif args.command == "prepare-candidate-fixture":
+            prepare_candidate_fixture(args)
+        else:
+            payload = collect(args)
+            with args.output.open("x", encoding="utf-8") as handle:
+                json.dump(payload, handle, ensure_ascii=False, indent=2, sort_keys=True)
+                handle.write("\n")
     except (EvidenceError, OSError, subprocess.TimeoutExpired) as exc:
         if not args.output.exists():
             failure = {
-                "schema": RUNNER_SCHEMA,
+                "schema": (
+                    "costflow.product_operation_performance.run_plan.v1"
+                    if args.command == "prepare-performance-run-plan"
+                    else FIXTURE_SCHEMA
+                    if args.command == "prepare-candidate-fixture"
+                    else RUNNER_SCHEMA
+                ),
                 "runner_kind": getattr(args, "kind", ""),
                 "runner_phase": getattr(args, "phase", ""),
                 "ready": False,

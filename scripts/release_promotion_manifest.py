@@ -75,6 +75,19 @@ PRE_SIGN_EVIDENCE_TYPES = (
     "current_source_performance",
     "full_gate",
 )
+PHASE8_FINAL_EVIDENCE_TYPES = (
+    *PRE_SIGN_EVIDENCE_TYPES,
+    "signed_build_manifest",
+    "actual_launched_image",
+    "signed_gui_acceptance",
+)
+PHASE8_FINAL_EVALUATOR_SCHEMA = "costflow.phase8_final_evaluator.v1"
+PRE_FREEZE_SAME_H_EVIDENCE_TYPES = (
+    "business_terminal",
+    "candidate_behavior",
+    "full_cloud_authority",
+    "application_restore",
+)
 SIGNED_GUI_REQUIRED_MATRIX = (
     "install_start_single_instance",
     "full_setup_fresh_install_start_login",
@@ -206,6 +219,9 @@ PLAN_COMPLIANCE_ARTIFACT_LABELS = {
     "local_dump_restore",
     "candidate_dump",
     "focused_static",
+    "business_terminal",
+    "candidate_behavior",
+    "full_cloud_authority",
     "tracked_plan",
     "tracked_attestation",
     "source_archive",
@@ -683,28 +699,42 @@ def build_signed_build_manifest(
         raise ValueError("signed build feed assets must all equal version 2.2.2")
 
     artifacts = [
-        {"label": "setup", "path": setup.name, "sha256": _sha256(setup)},
+        {
+            "label": "setup",
+            "path": setup.name,
+            "size": setup.stat().st_size,
+            "sha256": _sha256(setup),
+        },
         {
             "label": "portable_zip",
             "path": portable.name,
+            "size": portable.stat().st_size,
             "sha256": _sha256(portable),
         },
         {
             "label": "portable_exe",
             "path": f"{portable.name}::current/CostFlow.exe",
+            "size": len(portable_exe),
             "sha256": hashlib.sha256(portable_exe).hexdigest(),
         },
         {
             "label": "full_nupkg",
             "path": package.name,
+            "size": package.stat().st_size,
             "sha256": _sha256(package),
         },
         {
             "label": "full_setup",
             "path": full_setup.name,
+            "size": full_setup.stat().st_size,
             "sha256": _sha256(full_setup),
         },
-        {"label": "feed", "path": feed.name, "sha256": _sha256(feed)},
+        {
+            "label": "feed",
+            "path": feed.name,
+            "size": feed.stat().st_size,
+            "sha256": _sha256(feed),
+        },
     ]
     asset_set_contract = {
         "build_invocation_id": preflight["build_invocation_id"],
@@ -1252,6 +1282,13 @@ def _load_signed_build_evidence(
             64,
             field=f"signed_build.artifacts[{index}].sha256",
         )
+        expected_size = raw.get("size")
+        if (
+            not isinstance(expected_size, int)
+            or isinstance(expected_size, bool)
+            or expected_size < 1
+        ):
+            raise ValueError(f"signed build {label} size is invalid")
         artifact_ref = str(raw.get("path") or "").strip()
         if label == "portable_exe":
             archive_ref, separator, member = artifact_ref.partition("::")
@@ -1288,6 +1325,8 @@ def _load_signed_build_evidence(
             artifact_size = resolved_artifact.stat().st_size
         if actual_sha != expected_sha:
             raise ValueError(f"signed build {label} SHA-256 mismatch")
+        if artifact_size != expected_size:
+            raise ValueError(f"signed build {label} size mismatch")
         artifacts.append(
             {
                 "label": label,
@@ -1604,6 +1643,96 @@ def _load_signed_gui_acceptance(
         "artifacts": descriptor["artifacts"],
     }
     return descriptor, launched_descriptor
+
+
+def build_phase8_final_evaluator(
+    release_dir: Path,
+    *,
+    version: str,
+    source_commit: str,
+    source_tree: str,
+    source_archive_sha256: str,
+    signer_thumbprint: str,
+    evidence_paths: dict[str, Path],
+) -> dict[str, Any]:
+    """Evaluate only the original Phase 8 terminal evidence matrix."""
+
+    if str(version or "").strip() != "2.2.2":
+        raise ValueError("Phase 8 evaluator version must equal 2.2.2")
+    if set(evidence_paths) != set(PHASE8_FINAL_EVIDENCE_TYPES):
+        missing = sorted(set(PHASE8_FINAL_EVIDENCE_TYPES) - set(evidence_paths))
+        extra = sorted(set(evidence_paths) - set(PHASE8_FINAL_EVIDENCE_TYPES))
+        raise ValueError(
+            f"Phase 8 evaluator evidence matrix mismatch: missing={missing}, extra={extra}"
+        )
+    source = {
+        "commit": _require_hex(source_commit, 40, field="source_commit"),
+        "tree": _require_hex(source_tree, 40, field="source_tree"),
+        "archive_sha256": _require_hex(
+            source_archive_sha256,
+            64,
+            field="source_archive_sha256",
+        ),
+    }
+    signer = _require_hex(signer_thumbprint, 40, field="signer_thumbprint").upper()
+    signed_build, release_binding = _load_signed_build_evidence(
+        evidence_paths["signed_build_manifest"],
+        release_dir=release_dir,
+        expected_source=source,
+        signer_thumbprint=signer,
+    )
+    declared_pre_sign = signed_build["required_pre_sign_evidence"]
+    verified_pre_sign = {
+        evidence_type: _load_prepared_gate_evidence(
+            evidence_paths[evidence_type],
+            evidence_type=evidence_type,
+            release_binding=release_binding,
+            signed_build=signed_build,
+        )
+        for evidence_type in PRE_SIGN_EVIDENCE_TYPES
+    }
+    if verified_pre_sign != declared_pre_sign:
+        raise ValueError(
+            "Phase 8 evaluator pre-sign evidence differs from the signed manifest"
+        )
+    signed_gui, actual_launched = _load_signed_gui_acceptance(
+        evidence_paths["signed_gui_acceptance"],
+        release_binding=release_binding,
+        signer_thumbprint=signer,
+        signed_build=signed_build,
+    )
+    if (
+        Path(evidence_paths["actual_launched_image"]).resolve()
+        != Path(evidence_paths["signed_gui_acceptance"]).resolve()
+    ):
+        raise ValueError(
+            "Phase 8 actual image must be the launched-image receipt in signed GUI acceptance"
+        )
+    return {
+        "schema": PHASE8_FINAL_EVALUATOR_SCHEMA,
+        "release_version": "2.2.2",
+        "terminal_status": "passed",
+        "ready": True,
+        "binding": release_binding,
+        "signer_thumbprint": signer,
+        "asset_set_sha256": signed_build["asset_set_sha256"],
+        "evidence": {
+            "business": {
+                **signed_build["business_evidence"],
+                "terminal": verified_pre_sign["business_terminal"],
+            },
+            "candidate_behavior": verified_pre_sign["candidate_behavior"],
+            "full_cloud_authority": verified_pre_sign["full_cloud_authority"],
+            "application_restore": verified_pre_sign["application_restore"],
+            "current_source_performance": verified_pre_sign[
+                "current_source_performance"
+            ],
+            "quality": verified_pre_sign["full_gate"],
+            "signed_build": signed_build,
+            "actual_image": actual_launched,
+            "signed_gui_acceptance": signed_gui,
+        },
+    }
 
 
 def _validated_post_promote(
@@ -1935,6 +2064,118 @@ def _load_bound_evidence(
             payload,
             artifact_labels={str(item["label"]) for item in artifacts},
         )
+    elif evidence_type == "focused_static":
+        receipts = payload.get("command_receipts")
+        required_stages = {
+            "focused_pytest",
+            "ruff_check",
+            "ruff_format_check",
+            "compileall",
+            "gen_docs_check",
+            "git_diff_check",
+        }
+        if (
+            not isinstance(receipts, list)
+            or len(receipts) != len(required_stages)
+            or {
+                str(receipt.get("stage") or "")
+                for receipt in receipts
+                if isinstance(receipt, Mapping)
+            }
+            != required_stages
+        ):
+            raise ValueError("focused_static command receipt matrix is incomplete")
+        for receipt in receipts:
+            if not isinstance(receipt, Mapping):
+                raise ValueError("focused_static command receipt is not an object")
+            argv = receipt.get("argv")
+            if not isinstance(argv, list) or not all(
+                isinstance(value, str) and value for value in argv
+            ):
+                raise ValueError("focused_static command receipt is invalid or RED")
+            python_command = Path(argv[0]).resolve() == Path(sys.executable).resolve()
+            if python_command and argv[1:4] == ["-m", "pytest", "-q"]:
+                expected_stage = "focused_pytest"
+                targets = argv[4:]
+                valid_targets = bool(targets) and all(
+                    (ROOT / target.split("::", 1)[0]).resolve().is_file()
+                    and ROOT in (ROOT / target.split("::", 1)[0]).resolve().parents
+                    for target in targets
+                )
+            elif python_command and argv[1:4] == ["-m", "ruff", "check"]:
+                expected_stage = "ruff_check"
+                targets = argv[4:]
+                valid_targets = bool(targets) and all(
+                    not target.startswith("-")
+                    and (ROOT / target).resolve().exists()
+                    and (
+                        (ROOT / target).resolve() == ROOT
+                        or ROOT in (ROOT / target).resolve().parents
+                    )
+                    for target in targets
+                )
+            elif python_command and argv[1:5] == ["-m", "ruff", "format", "--check"]:
+                expected_stage = "ruff_format_check"
+                targets = argv[5:]
+                valid_targets = bool(targets) and all(
+                    not target.startswith("-")
+                    and (ROOT / target).resolve().exists()
+                    and (
+                        (ROOT / target).resolve() == ROOT
+                        or ROOT in (ROOT / target).resolve().parents
+                    )
+                    for target in targets
+                )
+            elif python_command and argv[1:5] == ["-m", "compileall", "-q", "-f"]:
+                expected_stage = "compileall"
+                targets = argv[5:]
+                valid_targets = bool(targets) and all(
+                    not target.startswith("-")
+                    and (ROOT / target).resolve().exists()
+                    and (
+                        (ROOT / target).resolve() == ROOT
+                        or ROOT in (ROOT / target).resolve().parents
+                    )
+                    for target in targets
+                )
+            elif python_command and argv[1:] == ["scripts/gen_docs.py", "--check"]:
+                expected_stage = "gen_docs_check"
+                valid_targets = True
+            elif argv == ["git", "diff", "--check"]:
+                expected_stage = "git_diff_check"
+                valid_targets = True
+            else:
+                expected_stage = ""
+                valid_targets = False
+            if (
+                not valid_targets
+                or receipt.get("stage") != expected_stage
+                or receipt.get("tool") != Path(argv[0]).name
+                or not isinstance(receipt.get("exit_code"), int)
+                or isinstance(receipt.get("exit_code"), bool)
+                or receipt.get("exit_code") != 0
+                or receipt.get("argv_sha256")
+                != hashlib.sha256(
+                    json.dumps(
+                        argv,
+                        ensure_ascii=False,
+                        sort_keys=False,
+                        separators=(",", ":"),
+                    ).encode("utf-8")
+                ).hexdigest()
+                or not isinstance(receipt.get("stdout_bytes"), int)
+                or isinstance(receipt.get("stdout_bytes"), bool)
+                or not isinstance(receipt.get("stderr_bytes"), int)
+                or isinstance(receipt.get("stderr_bytes"), bool)
+                or int(receipt["stdout_bytes"]) < 0
+                or int(receipt["stderr_bytes"]) < 0
+                or re.fullmatch(r"[0-9a-f]{64}", str(receipt.get("stdout_sha256") or ""))
+                is None
+                or re.fullmatch(r"[0-9a-f]{64}", str(receipt.get("stderr_sha256") or ""))
+                is None
+            ):
+                raise ValueError("focused_static command receipt is invalid or RED")
+        extras["command_receipts"] = [dict(receipt) for receipt in receipts]
     elif evidence_type == "production_smoke":
         extras["production_smoke"] = _validated_production_smoke(
             payload,
@@ -2808,6 +3049,256 @@ def _gh_process(args: list[str]) -> subprocess.CompletedProcess[str]:
     )
 
 
+def prepare_pre_freeze_completion_inputs(
+    *,
+    source_archive_path: Path,
+    source_commit: str,
+    source_tree: str,
+    business_scenario_path: Path,
+    business_gate_path: Path,
+    business_terminal_path: Path,
+    candidate_behavior_path: Path,
+    full_cloud_authority_path: Path,
+    application_restore_path: Path,
+    local_dump_restore_path: Path,
+    focused_commands: list[list[str]],
+    focused_static_out: Path,
+    completion_matrix_out: Path,
+    git_run: Callable[[list[str]], str] = _git_output,
+) -> dict[str, Any]:
+    """Materialize the existing pre-freeze inputs from same-H verified files."""
+
+    commit = _require_hex(source_commit, 40, field="source_commit")
+    tree = _require_hex(source_tree, 40, field="source_tree")
+    archive = Path(source_archive_path).resolve()
+    focused_out = Path(focused_static_out).resolve()
+    matrix_out = Path(completion_matrix_out).resolve()
+    if not archive.is_file():
+        raise ValueError(f"source archive is missing: {archive}")
+    if focused_out == matrix_out or focused_out.exists() or matrix_out.exists():
+        raise ValueError("pre-freeze prepared outputs must be two distinct new files")
+    if git_run(["rev-parse", "HEAD"]).strip().lower() != commit:
+        raise ValueError("pre-freeze prepared source commit does not match repository HEAD")
+    if git_run(["rev-parse", "HEAD^{tree}"]).strip().lower() != tree:
+        raise ValueError("pre-freeze prepared source tree does not match repository HEAD tree")
+    if git_run(["status", "--porcelain"]).strip():
+        raise ValueError("pre-freeze prepared worktree must be clean")
+
+    archive_sha256 = _sha256(archive)
+    release_binding, business_evidence, business_host_validation = _business_release_binding(
+        business_scenario_path,
+        business_gate_path,
+        expected_commit=commit,
+        expected_tree=tree,
+    )
+    if (
+        Path(release_binding["source_archive_path"]).resolve() != archive
+        or release_binding["source_archive_sha256"] != archive_sha256
+    ):
+        raise ValueError("pre-freeze prepared BUSINESS evidence does not bind the source archive")
+    context = {
+        "business_evidence": business_evidence,
+        "business_host_validation": business_host_validation,
+    }
+    prepared_paths = {
+        "business_terminal": Path(business_terminal_path),
+        "candidate_behavior": Path(candidate_behavior_path),
+        "full_cloud_authority": Path(full_cloud_authority_path),
+        "application_restore": Path(application_restore_path),
+    }
+    prepared_evidence = {
+        evidence_type: _load_prepared_gate_evidence(
+            prepared_paths[evidence_type],
+            evidence_type=evidence_type,
+            release_binding=release_binding,
+            signed_build=context,
+        )
+        for evidence_type in PRE_FREEZE_SAME_H_EVIDENCE_TYPES
+    }
+    application_restore = prepared_evidence["application_restore"]
+    local_dump_restore = _load_local_dump_restore_receipt(
+        local_dump_restore_path,
+        release_binding=release_binding,
+        application_restore=application_restore,
+    )
+    command_receipts: list[dict[str, Any]] = []
+    observed_stages: set[str] = set()
+    for raw_command in focused_commands:
+        if not isinstance(raw_command, list) or not all(
+            isinstance(value, str) for value in raw_command
+        ):
+            raise ValueError("pre-freeze focused/static command must be a string argv list")
+        command = [str(value) for value in raw_command]
+        if not command or any(not value for value in command):
+            raise ValueError("pre-freeze focused/static command is empty")
+        python_command = Path(command[0]).resolve() == Path(sys.executable).resolve()
+        if python_command and command[1:4] == ["-m", "pytest", "-q"]:
+            stage = "focused_pytest"
+            targets = command[4:]
+            if not targets or any(
+                not (ROOT / target.split("::", 1)[0]).resolve().is_file()
+                or ROOT not in (ROOT / target.split("::", 1)[0]).resolve().parents
+                for target in targets
+            ):
+                raise ValueError("pre-freeze focused pytest targets are invalid")
+        elif python_command and command[1:4] == ["-m", "ruff", "check"]:
+            stage = "ruff_check"
+            targets = command[4:]
+            if not targets or any(
+                target.startswith("-") or not (ROOT / target).resolve().exists()
+                or (
+                    (ROOT / target).resolve() != ROOT
+                    and ROOT not in (ROOT / target).resolve().parents
+                )
+                for target in targets
+            ):
+                raise ValueError("pre-freeze ruff check targets are invalid")
+        elif python_command and command[1:5] == ["-m", "ruff", "format", "--check"]:
+            stage = "ruff_format_check"
+            targets = command[5:]
+            if not targets or any(
+                target.startswith("-") or not (ROOT / target).resolve().exists()
+                or (
+                    (ROOT / target).resolve() != ROOT
+                    and ROOT not in (ROOT / target).resolve().parents
+                )
+                for target in targets
+            ):
+                raise ValueError("pre-freeze ruff format targets are invalid")
+        elif python_command and command[1:5] == ["-m", "compileall", "-q", "-f"]:
+            stage = "compileall"
+            targets = command[5:]
+            if not targets or any(
+                target.startswith("-") or not (ROOT / target).resolve().exists()
+                or (
+                    (ROOT / target).resolve() != ROOT
+                    and ROOT not in (ROOT / target).resolve().parents
+                )
+                for target in targets
+            ):
+                raise ValueError("pre-freeze compileall targets are invalid")
+        elif python_command and command[1:] == ["scripts/gen_docs.py", "--check"]:
+            stage = "gen_docs_check"
+        elif command == ["git", "diff", "--check"]:
+            stage = "git_diff_check"
+        else:
+            raise ValueError("pre-freeze focused/static command is outside the narrow allowlist")
+        if stage in observed_stages:
+            raise ValueError(f"pre-freeze focused/static stage is duplicated: {stage}")
+        observed_stages.add(stage)
+        completed = subprocess.run(
+            command,
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=900,
+        )
+        command_receipts.append(
+            _command_receipt(
+                tool=Path(command[0]).name,
+                stage=stage,
+                args=command,
+                completed=completed,
+            )
+        )
+        if completed.returncode != 0:
+            raise ValueError(
+                f"pre-freeze focused/static stage {stage} failed with rc={completed.returncode}"
+            )
+    required_stages = {
+        "focused_pytest",
+        "ruff_check",
+        "ruff_format_check",
+        "compileall",
+        "gen_docs_check",
+        "git_diff_check",
+    }
+    if observed_stages != required_stages:
+        raise ValueError("pre-freeze focused/static command matrix is incomplete")
+    if (
+        git_run(["rev-parse", "HEAD"]).strip().lower() != commit
+        or git_run(["rev-parse", "HEAD^{tree}"]).strip().lower() != tree
+        or git_run(["status", "--porcelain"]).strip()
+    ):
+        raise ValueError("pre-freeze focused/static commands changed the exact clean checkout")
+
+    focused_payload = {
+        "schema": RELEASE_EVIDENCE_SCHEMA,
+        "evidence_type": "focused_static",
+        "release_version": "2.2.2",
+        "binding": release_binding,
+        "terminal_status": "passed",
+        "ready": True,
+        "generated_at": datetime.now(UTC).isoformat(),
+        "artifacts": [
+            {
+                **_artifact_descriptor(archive),
+                "label": "focused_static_source_archive",
+            }
+        ],
+        "command_receipts": command_receipts,
+    }
+    matrix_payload = {
+        "schema": PRE_FREEZE_COMPLETION_SCHEMA,
+        "release_version": "2.2.2",
+        "binding": {
+            "commit": commit,
+            "tree": tree,
+            "source_archive_sha256": archive_sha256,
+        },
+        "completion_definition": {name: True for name in COMPLETION_DEFINITION_CHECKS},
+        "future_gate_schedule": [
+            {"name": name, "state": "scheduled", "max_runs": 1} for name in FUTURE_GATE_SCHEDULE
+        ],
+        "nonduplication": {
+            "intermediate_full_gates": 0,
+            "intermediate_package_builds": 0,
+            "intermediate_full_gui_acceptances": 0,
+            "pre_freeze_plan_checks": 1,
+            "terminal_plan_checks": 0,
+        },
+        "application_restore_evidence": {
+            "path": application_restore["path"],
+            "sha256": application_restore["sha256"],
+        },
+        "local_dump_restore_evidence": {
+            "path": local_dump_restore["path"],
+            "sha256": local_dump_restore["sha256"],
+        },
+    }
+    for evidence_type in PRE_FREEZE_SAME_H_EVIDENCE_TYPES:
+        matrix_payload[f"{evidence_type}_evidence"] = {
+            "path": prepared_evidence[evidence_type]["path"],
+            "sha256": prepared_evidence[evidence_type]["sha256"],
+        }
+    created_outputs: list[Path] = []
+    try:
+        _write_manifest(focused_out, focused_payload)
+        created_outputs.append(focused_out)
+        _load_bound_evidence(
+            focused_out,
+            evidence_type="focused_static",
+            source=release_binding,
+        )
+        matrix_payload["focused_static_evidence"] = {
+            "path": str(focused_out),
+            "sha256": _sha256(focused_out),
+        }
+        _write_manifest(matrix_out, matrix_payload)
+        created_outputs.append(matrix_out)
+    except Exception:
+        for output in reversed(created_outputs):
+            output.unlink(missing_ok=True)
+        raise
+    return {
+        "focused_static": _artifact_descriptor(focused_out),
+        "completion_matrix": _artifact_descriptor(matrix_out),
+    }
+
+
 def build_pre_freeze_plan_compliance(
     completion_matrix_path: Path,
     *,
@@ -2899,13 +3390,11 @@ def build_pre_freeze_plan_compliance(
     }:
         raise ValueError("pre-freeze nonduplication contract is missing or incorrect")
 
-    source = {
-        "commit": commit,
-        "tree": tree,
-        "archive_sha256": archive_sha256,
-    }
     bound_evidence: dict[str, dict[str, Any]] = {}
     for evidence_type, descriptor_field in (
+        ("business_terminal", "business_terminal_evidence"),
+        ("candidate_behavior", "candidate_behavior_evidence"),
+        ("full_cloud_authority", "full_cloud_authority_evidence"),
         ("application_restore", "application_restore_evidence"),
         ("local_dump_restore", "local_dump_restore_evidence"),
         ("focused_static", "focused_static_evidence"),
@@ -2917,12 +3406,15 @@ def build_pre_freeze_plan_compliance(
         evidence_path = evidence_path.resolve()
         if descriptor.get("sha256") != (_sha256(evidence_path) if evidence_path.is_file() else ""):
             raise ValueError(f"pre-freeze {evidence_type} evidence SHA-256 mismatch")
-        if evidence_type == "application_restore":
-            bound_evidence[evidence_type] = _load_application_restore_gate(
+        if evidence_type in PRE_FREEZE_SAME_H_EVIDENCE_TYPES:
+            bound_evidence[evidence_type] = _load_prepared_gate_evidence(
                 evidence_path,
+                evidence_type=evidence_type,
                 release_binding=release_binding,
-                business_evidence=business_evidence,
-                business_host_validation=business_host_validation,
+                signed_build={
+                    "business_evidence": business_evidence,
+                    "business_host_validation": business_host_validation,
+                },
             )
         elif evidence_type == "local_dump_restore":
             bound_evidence[evidence_type] = _load_local_dump_restore_receipt(
@@ -2934,7 +3426,7 @@ def build_pre_freeze_plan_compliance(
             bound_evidence[evidence_type] = _load_bound_evidence(
                 evidence_path,
                 evidence_type=evidence_type,
-                source=source,
+                source=release_binding,
             )
     return {
         "schema": RELEASE_EVIDENCE_SCHEMA,
@@ -2973,6 +3465,18 @@ def build_pre_freeze_plan_compliance(
             {
                 **_artifact_descriptor(Path(bound_evidence["focused_static"]["path"])),
                 "label": "focused_static",
+            },
+            {
+                **_artifact_descriptor(Path(bound_evidence["business_terminal"]["path"])),
+                "label": "business_terminal",
+            },
+            {
+                **_artifact_descriptor(Path(bound_evidence["candidate_behavior"]["path"])),
+                "label": "candidate_behavior",
+            },
+            {
+                **_artifact_descriptor(Path(bound_evidence["full_cloud_authority"]["path"])),
+                "label": "full_cloud_authority",
             },
             {**_artifact_descriptor(tracked_plan), "label": "tracked_plan"},
             {**_artifact_descriptor(tracked_attestation), "label": "tracked_attestation"},
@@ -3717,6 +4221,32 @@ def _write_manifest(path: Path, payload: dict[str, Any]) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
+    pre_freeze_prepare = subparsers.add_parser("pre-freeze-prepare")
+    pre_freeze_prepare.add_argument("--source-archive", type=Path, required=True)
+    pre_freeze_prepare.add_argument("--source-commit", required=True)
+    pre_freeze_prepare.add_argument("--source-tree", required=True)
+    pre_freeze_prepare.add_argument("--business-scenario", type=Path, required=True)
+    pre_freeze_prepare.add_argument("--business-gate", type=Path, required=True)
+    pre_freeze_prepare.add_argument("--business-terminal-evidence", type=Path, required=True)
+    pre_freeze_prepare.add_argument("--candidate-behavior-evidence", type=Path, required=True)
+    pre_freeze_prepare.add_argument("--full-cloud-authority-evidence", type=Path, required=True)
+    pre_freeze_prepare.add_argument(
+        "--application-restore-evidence",
+        type=Path,
+        required=True,
+    )
+    pre_freeze_prepare.add_argument(
+        "--local-dump-restore-evidence",
+        type=Path,
+        required=True,
+    )
+    pre_freeze_prepare.add_argument(
+        "--focused-static-command-json",
+        action="append",
+        required=True,
+    )
+    pre_freeze_prepare.add_argument("--focused-static-out", type=Path, required=True)
+    pre_freeze_prepare.add_argument("--completion-matrix-out", type=Path, required=True)
     pre_freeze = subparsers.add_parser("pre-freeze")
     pre_freeze.add_argument("--completion-matrix", type=Path, required=True)
     pre_freeze.add_argument("--source-archive", type=Path, required=True)
@@ -3743,6 +4273,21 @@ def main(argv: list[str] | None = None) -> int:
     signed_build.add_argument("--signer-thumbprint", default="")
     signed_build.add_argument("--preflight-only", action="store_true")
     signed_build.add_argument("--json-out", type=Path, required=True)
+
+    phase8_evaluate = subparsers.add_parser("phase8-evaluate")
+    phase8_evaluate.add_argument("--release-dir", type=Path, required=True)
+    phase8_evaluate.add_argument("--version", required=True)
+    phase8_evaluate.add_argument("--source-commit", required=True)
+    phase8_evaluate.add_argument("--source-tree", required=True)
+    phase8_evaluate.add_argument("--source-archive-sha256", required=True)
+    phase8_evaluate.add_argument("--signer-thumbprint", required=True)
+    for evidence_type in PHASE8_FINAL_EVIDENCE_TYPES:
+        phase8_evaluate.add_argument(
+            f"--{evidence_type.replace('_', '-')}-evidence",
+            type=Path,
+            required=True,
+        )
+    phase8_evaluate.add_argument("--json-out", type=Path, required=True)
 
     build = subparsers.add_parser("prepared", aliases=["build"])
     build.add_argument("--release-dir", type=Path, required=True)
@@ -3784,6 +4329,25 @@ def main(argv: list[str] | None = None) -> int:
     terminal.add_argument("--json-out", type=Path, required=True)
     args = parser.parse_args(argv)
 
+    if args.command == "pre-freeze-prepare":
+        payload = prepare_pre_freeze_completion_inputs(
+            source_archive_path=args.source_archive,
+            source_commit=args.source_commit,
+            source_tree=args.source_tree,
+            business_scenario_path=args.business_scenario,
+            business_gate_path=args.business_gate,
+            business_terminal_path=args.business_terminal_evidence,
+            candidate_behavior_path=args.candidate_behavior_evidence,
+            full_cloud_authority_path=args.full_cloud_authority_evidence,
+            application_restore_path=args.application_restore_evidence,
+            local_dump_restore_path=args.local_dump_restore_evidence,
+            focused_commands=[json.loads(value) for value in args.focused_static_command_json],
+            focused_static_out=args.focused_static_out,
+            completion_matrix_out=args.completion_matrix_out,
+        )
+        print(json.dumps(payload, ensure_ascii=False, sort_keys=True))
+        return 0
+
     if args.command == "pre-freeze":
         payload = build_pre_freeze_plan_compliance(
             args.completion_matrix,
@@ -3821,6 +4385,23 @@ def main(argv: list[str] | None = None) -> int:
                 signer_thumbprint=args.signer_thumbprint,
                 **common,
             )
+        _write_manifest(args.json_out, payload)
+        print(args.json_out)
+        return 0
+
+    if args.command == "phase8-evaluate":
+        payload = build_phase8_final_evaluator(
+            args.release_dir,
+            version=args.version,
+            source_commit=args.source_commit,
+            source_tree=args.source_tree,
+            source_archive_sha256=args.source_archive_sha256,
+            signer_thumbprint=args.signer_thumbprint,
+            evidence_paths={
+                evidence_type: getattr(args, f"{evidence_type}_evidence")
+                for evidence_type in PHASE8_FINAL_EVIDENCE_TYPES
+            },
+        )
         _write_manifest(args.json_out, payload)
         print(args.json_out)
         return 0

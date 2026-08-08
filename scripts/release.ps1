@@ -359,6 +359,7 @@ if ($ReleasePhase -in @("Build", "PrepareAndPromote")) {
     $buildRoot = Join-Path $releaseWorkspacePath "build"
     $distRoot = Join-Path $releaseWorkspacePath "dist"
     $releaseDir = Join-Path $releaseWorkspacePath "release"
+    $fullSetupStage = Join-Path $releaseWorkspacePath "full-setup"
     $appDistDir = Join-Path $distRoot "CostFlow"
     $signedBuildManifest = Join-Path $releaseDir "signed-build-$Version.json"
     $signedBuildPreflight = Join-Path $releaseDir "signed-build-preflight-$Version.json"
@@ -516,6 +517,8 @@ if ($FullSetup) {
         --velopack-setup (Join-Path $releaseDir "CostFlow-win-Setup.exe") `
         --ca-cer $CaCerPath `
         --bundle-dir $BundleDir `
+        --output-dir $releaseDir `
+        --staging-dir $fullSetupStage `
         --pfx $PfxPath `
         --pfx-password $pfxPwd
     if ($LASTEXITCODE -ne 0) { throw "Full Setup 构建失败 rc=$LASTEXITCODE" }

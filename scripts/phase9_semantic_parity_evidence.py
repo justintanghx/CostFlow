@@ -1785,7 +1785,134 @@ def _release_bound_gate(
     return payload
 
 
+def prepare_semantic_runtime_contract(args: argparse.Namespace) -> dict[str, Any]:
+    """Rebind one strictly validated loopback contract to the exact clean release."""
+
+    template = _semantic_runtime_contract(args.template)
+    git_identity = _validated_git_identity(args.expected_commit, args.expected_tree)
+    _verify_repo_identity(git_identity)
+    source_archive = _source_archive_binding(args.source_archive)
+    canonical_snapshot = _input_file_binding(
+        args.canonical_snapshot,
+        error_code="canonical_snapshot",
+    )
+    migration_ledger = _input_file_binding(
+        args.migration_ledger,
+        error_code="migration_ledger",
+    )
+    fixture_manifest = _input_file_binding(
+        args.fixture_manifest,
+        error_code="fixture_manifest",
+    )
+    runtime_manifest = _input_file_binding(
+        args.runtime_manifest,
+        error_code="runtime_manifest",
+    )
+    oracle_binding = _oracle_profile_binding(
+        recognition_root=args.recognition_root,
+        calculation_root=args.calculation_root,
+    )
+    dsn = load_terminal_dsn(
+        dsn_env=args.cloud_dsn_env,
+        password_file_env=args.cloud_dsn_password_file_env,
+        database_prefix="costflow_semantic_",
+    ).value()
+    database_fingerprint = inspect_cloud_database_fingerprint(dsn)
+    records = load_active_source_manifest(args.active_source_manifest)
+    release_identity = _release_identity(
+        git_identity["commit"],
+        git_identity["tree"],
+        source_archive=source_archive,
+        canonical_snapshot=canonical_snapshot,
+        migration_ledger=migration_ledger,
+        fixture_manifest=fixture_manifest,
+        runtime_manifest=runtime_manifest,
+        oracle_profile_hash=oracle_binding["oracle_profile_hash"],
+        database_fingerprint=database_fingerprint,
+        canonical_snapshot_row_count=len(records),
+    )
+    identities = template["identities"]
+    pairs = {(row["session_id"], row["user_id"]) for row in identities.values()}
+    connect_postgres = _postgres_connect(None)
+    try:
+        with connect_postgres(dsn) as connection, connection.cursor() as cursor:
+            cursor.execute(
+                """select session_id::text,user_id::text from cloud_sessions
+                where revoked_at is null
+                  and login_at >= now() - interval '7 days'
+                  and session_id=any(%s::uuid[])""",
+                ([session_id for session_id, _user_id in sorted(pairs)],),
+            )
+            active_pairs = {
+                (
+                    str(row["session_id"] if isinstance(row, Mapping) else row[0]),
+                    str(row["user_id"] if isinstance(row, Mapping) else row[1]),
+                )
+                for row in cursor.fetchall()
+            }
+    except Exception as exc:  # noqa: BLE001 - never expose database details
+        raise EvidenceRuntimeError("semantic_loopback_contract_session_preflight_failed") from exc
+    if active_pairs != pairs:
+        raise EvidenceInputError("semantic_loopback_contract_session_binding_mismatch")
+    payload = {
+        **template,
+        "release_identity": release_identity,
+        "api_url": str(args.api_url or "").strip(),
+        "dsn_env": str(args.cloud_dsn_env or "").strip(),
+        "database_fingerprint": database_fingerprint,
+    }
+    created = False
+    try:
+        descriptor = _write_new(args.output, payload)
+        created = True
+        if _semantic_runtime_contract(args.output) != payload:
+            raise EvidenceInputError("semantic_loopback_contract_prepare_readback_mismatch")
+    except Exception:
+        if created:
+            args.output.unlink(missing_ok=True)
+        raise
+    return {
+        "ready": True,
+        "release_identity": release_identity,
+        "runtime_contract": descriptor,
+        "active_session_count": len(active_pairs),
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if raw_argv[:1] == ["prepare-runtime-contract"]:
+        prepare_parser = argparse.ArgumentParser(
+            description="Prepare an exact-H semantic loopback runtime contract"
+        )
+        prepare_parser.add_argument("--template", required=True, type=Path)
+        prepare_parser.add_argument("--api-url", required=True)
+        prepare_parser.add_argument("--cloud-dsn-env", default="COSTFLOW_SEMANTIC_CLOUD_DSN")
+        prepare_parser.add_argument("--cloud-dsn-password-file-env", default="")
+        prepare_parser.add_argument("--expected-commit", required=True)
+        prepare_parser.add_argument("--expected-tree", required=True)
+        prepare_parser.add_argument("--source-archive", required=True, type=Path)
+        prepare_parser.add_argument("--active-source-manifest", required=True, type=Path)
+        prepare_parser.add_argument("--canonical-snapshot", required=True, type=Path)
+        prepare_parser.add_argument("--migration-ledger", required=True, type=Path)
+        prepare_parser.add_argument("--fixture-manifest", required=True, type=Path)
+        prepare_parser.add_argument("--runtime-manifest", required=True, type=Path)
+        prepare_parser.add_argument("--recognition-root", required=True, type=Path)
+        prepare_parser.add_argument("--calculation-root", required=True, type=Path)
+        prepare_parser.add_argument("--output", required=True, type=Path)
+        prepare_args = prepare_parser.parse_args(raw_argv[1:])
+        try:
+            print(
+                json.dumps(
+                    prepare_semantic_runtime_contract(prepare_args),
+                    ensure_ascii=False,
+                    sort_keys=True,
+                )
+            )
+            return 0
+        except Exception as exc:
+            print(json.dumps(safe_error_payload(exc), ensure_ascii=False, sort_keys=True))
+            return 2
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--active-source-manifest", required=True, type=Path)
     parser.add_argument("--parent-amounts", required=True, type=Path)
@@ -1811,7 +1938,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--legacy-out", required=True, type=Path)
     parser.add_argument("--cloud-out", required=True, type=Path)
     parser.add_argument("--gate-out", required=True, type=Path)
-    args = parser.parse_args(argv)
+    args = parser.parse_args(raw_argv)
     try:
         if not _SAFE_ENV_NAME.fullmatch(args.cloud_dsn_env):
             raise EvidenceInputError("cloud_dsn_env_invalid")

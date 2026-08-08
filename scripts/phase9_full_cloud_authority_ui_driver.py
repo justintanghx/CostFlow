@@ -3452,6 +3452,8 @@ class LiveDesktop:
         if self.db is None:
             raise RuntimeEvidenceError("desktop_sqlite_unavailable")
         SettingsDAO(self.db).set(SETTING_BUSINESS_API_URL, contract.api_url)
+        if not getattr(self.db, "_authority_write_guard_active", False):
+            self.db.enable_cloud_authority_write_guard()
 
         def ready() -> SessionReady:
             return SessionReady(account.account_id, account.session_id, True)
@@ -3548,8 +3550,6 @@ class LiveDesktop:
             for project_id in initial_selected_project_ids
             if str(project_id or "").strip()
         )
-        if not getattr(self.db, "_authority_write_guard_active", False):
-            self.db.enable_cloud_authority_write_guard()
         self.sqlite_write_guard = _require_sqlite_write_guard(self.db)
         self.sqlite_probe = SqliteAuthorityProbe(self.db)
         self.sqlite_probe.attach()

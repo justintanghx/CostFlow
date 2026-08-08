@@ -5515,11 +5515,13 @@ def test_live_desktop_applies_initial_project_scope_after_runtime_configuration(
     mod = _load_module()
     source = inspect.getsource(mod.LiveDesktop.__init__)
 
+    setting_at = source.index("SettingsDAO(self.db).set(SETTING_BUSINESS_API_URL")
+    guard_at = source.index("self.db.enable_cloud_authority_write_guard()")
     configure_at = source.index("self.window._v2_configure_cloud_runtime(")
     initial_scope_at = source.index("self.window._v2_cloud_selected_project_ids = tuple(")
     show_at = source.index("self.window.show()")
 
-    assert configure_at < initial_scope_at < show_at
+    assert setting_at < guard_at < configure_at < initial_scope_at < show_at
 
 
 def test_live_desktop_binds_loopback_facade_before_database_initialization() -> None:

@@ -2789,6 +2789,16 @@ def test_current_probe_reuses_loopback_cloud_runtime_driver(
     observed: dict[str, object] = {}
     runtime = object()
 
+    def install_business_transport_bridge():
+        observed.setdefault("events", []).append("bridge:install")
+        return lambda: observed["events"].append("bridge:restore")
+
+    monkeypatch.setattr(
+        harness,
+        "_install_business_api_transport_bridge",
+        install_business_transport_bridge,
+    )
+
     class FakeFactory:
         def __init__(self, app) -> None:
             observed["app"] = app
@@ -2840,6 +2850,7 @@ def test_current_probe_reuses_loopback_cloud_runtime_driver(
         tmp_path / "second-client" / "verified-cloud-snapshot.json"
     )
     assert observed["events"] == [
+        "bridge:install",
         "build:account-a",
         "await:account-a:cost_summary:True",
         "build:account-b",
@@ -2850,6 +2861,7 @@ def test_current_probe_reuses_loopback_cloud_runtime_driver(
     assert probe.environment_evidence()["authority_scope"] == "organization"
     probe.close()
     assert observed["closed"] is True
+    assert observed["events"][-1] == "bridge:restore"
 
 
 def test_import_csv_export_readback_uses_real_toolbar_action(
