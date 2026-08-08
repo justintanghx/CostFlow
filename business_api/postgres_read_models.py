@@ -1673,11 +1673,12 @@ class PostgresReadModelProvider:
                     full_content_hash,
                     content_inventory,
                     base_footer_totals,
+                    encoded_inventory,
                 ) = self._flow_content_inventory(
                     unpaged_detail_query,
                     detail_params,
                 )
-                query_inventory_rows = _flow_query_inventory_rows(content_inventory)
+                query_inventory_rows = ()
                 if (
                     raw_rollups
                     and "total_count" in raw_rollups[0]
@@ -1687,9 +1688,6 @@ class PostgresReadModelProvider:
                         "flow projection full-content hash input count changed during read"
                     )
                 with self._flow_base_cache_lock:
-                    encoded_inventory = tuple(
-                        _flow_inventory_line(entry[2]) for entry in content_inventory
-                    )
                     self._flow_base_cache_key = base_cache_key
                     self._flow_base_cache_payload = {
                         "rollups": tuple(deepcopy(row) for row in rollups),
@@ -1707,7 +1705,19 @@ class PostgresReadModelProvider:
                 footer_totals = base_footer_totals
             else:
                 if len(query_inventory_rows) != len(content_inventory):
-                    raise ReadModelUnavailable("flow query cache differs from canonical inventory")
+                    if query_inventory_rows:
+                        raise ReadModelUnavailable(
+                            "flow query cache differs from canonical inventory"
+                        )
+                    query_inventory_rows = _flow_query_inventory_rows(content_inventory)
+                    with self._flow_base_cache_lock:
+                        current_cache = self._flow_base_cache_payload
+                        if (
+                            self._flow_base_cache_key == base_cache_key
+                            and current_cache is not None
+                            and current_cache.get("content_inventory") is content_inventory
+                        ):
+                            current_cache["query_inventory_rows"] = query_inventory_rows
                 query_full_details = _apply_flow_query(
                     list(query_inventory_rows),
                     flow_query,
@@ -2664,27 +2674,40 @@ class PostgresReadModelProvider:
         self,
         unpaged_detail_query: str,
         params: tuple[Any, ...],
-    ) -> tuple[int, str, tuple[tuple[str, int, str], ...], dict[str, float]]:
+    ) -> tuple[
+        int,
+        str,
+        tuple[tuple[str, int, str], ...],
+        dict[str, float],
+        tuple[bytes, ...],
+    ]:
         ordered_query = (
-            "select row_id,record_id,canonical_content_row from ("
+            "select source_key,record_key,row_id,record_id,split_amount,"
+            "flow_amount,canonical_content_row from ("
             + unpaged_detail_query
             + ") canonical_rows order by cursor_project_id,record_id,"
             "sort_order,row_id,source_key"
         )
         rows = self._fetchall(ordered_query, params)
-        inventory = tuple(
-            (
+        digest = hashlib.sha256()
+        inventory: list[tuple[str, int, str]] = []
+        encoded_inventory: list[bytes] = []
+        for row in rows:
+            entry = (
                 _text(row.get("row_id")),
                 _int(row.get("record_id")),
                 _text(row.get("canonical_content_row")),
             )
-            for row in rows
-        )
+            encoded = _flow_inventory_line(entry[2])
+            digest.update(encoded)
+            inventory.append(entry)
+            encoded_inventory.append(encoded)
         return (
             len(inventory),
-            _flow_inventory_hash(inventory),
-            inventory,
+            digest.hexdigest(),
+            tuple(inventory),
             _flow_footer_totals(rows),
+            tuple(encoded_inventory),
         )
 
     def _advance_flow_content_cache(
@@ -2764,12 +2787,14 @@ class PostgresReadModelProvider:
         for index, entry in enumerate(updated_inventory):
             if entry is not inventory[index]:
                 encoded_inventory[index] = _flow_inventory_line(entry[2])
-        query_inventory_rows = list(cached.get("query_inventory_rows") or ())
-        if len(query_inventory_rows) != len(inventory):
-            query_inventory_rows = list(_flow_query_inventory_rows(inventory))
-        for index, entry in enumerate(updated_inventory):
-            if entry is not inventory[index]:
-                query_inventory_rows[index] = _flow_query_inventory_row(entry)
+        cached_query_inventory = tuple(cached.get("query_inventory_rows") or ())
+        if cached_query_inventory and len(cached_query_inventory) != len(inventory):
+            return None
+        query_inventory_rows = list(cached_query_inventory)
+        if query_inventory_rows:
+            for index, entry in enumerate(updated_inventory):
+                if entry is not inventory[index]:
+                    query_inventory_rows[index] = _flow_query_inventory_row(entry)
         digest = hashlib.sha256()
         for encoded in encoded_inventory:
             digest.update(encoded)
@@ -3116,13 +3141,6 @@ def _flow_serialized_content_hash(rows: Sequence[Mapping[str, Any]]) -> str:
         serialized = _text(row.get("canonical_content_row")).encode("utf-8")
         digest.update(base64.b64encode(serialized))
         digest.update(b"\n")
-    return digest.hexdigest()
-
-
-def _flow_inventory_hash(inventory: Sequence[tuple[str, int, str]]) -> str:
-    digest = hashlib.sha256()
-    for _, _, serialized in inventory:
-        digest.update(_flow_inventory_line(serialized))
     return digest.hexdigest()
 
 
@@ -3748,9 +3766,6 @@ def _flow_query_inventory_row(entry: tuple[str, int, str]) -> dict[str, Any]:
         "record_id": record_id,
         "canonical_content_row": serialized,
     }
-    row["_flow_search_cells"] = tuple(
-        _normalize_flow_search(_flow_query_cell(row, key)) for key in _FLOW_QUERY_COLUMNS
-    )
     return row
 
 
