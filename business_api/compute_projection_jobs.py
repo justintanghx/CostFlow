@@ -322,11 +322,19 @@ async def _stop_cancellation_monitor(
     if task is None:
         return
     stop_requested.set()
+    done, _pending = await asyncio.wait({task}, timeout=1.0)
+    if task not in done:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            return
+        except Exception:
+            if not suppress_errors:
+                raise
+        return
     try:
-        await asyncio.wait_for(task, timeout=1.0)
-    except TimeoutError as exc:
-        if not suppress_errors:
-            raise RuntimeError("cancellation monitor did not stop within 1 second") from exc
+        await task
     except Exception:
         if not suppress_errors:
             raise

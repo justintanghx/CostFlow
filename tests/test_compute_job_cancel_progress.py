@@ -9,6 +9,7 @@ import pytest
 
 from business_api.compute_projection_jobs import (
     ComputeJobCancelled,
+    _stop_cancellation_monitor,
     complete_compute_job,
     run_compute_projection_jobs,
 )
@@ -328,6 +329,18 @@ def test_cancellation_monitor_failure_wins_over_normal_handler_result() -> None:
     assert "cancellation monitor failed" in result.items[0].detail
     assert control.finalized == []
     assert not any("status='succeeded'" in sql.lower() for sql, _params in cursor.calls)
+
+    with asyncio.Runner() as runner:
+        stop_requested = asyncio.Event()
+        blocked_monitor = runner.get_loop().create_task(asyncio.sleep(60))
+        runner.run(
+            _stop_cancellation_monitor(
+                blocked_monitor,
+                stop_requested=stop_requested,
+            )
+        )
+        assert stop_requested.is_set()
+        assert blocked_monitor.cancelled()
 
 
 def test_cancelled_exception_is_not_a_retryable_failure() -> None:
