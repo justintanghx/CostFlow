@@ -19,7 +19,7 @@ from costflow.schema import record_id_for_key
 
 
 class _VendorCursor:
-    def __init__(self) -> None:
+    def __init__(self, *, stale_record_indexes: tuple[int, ...] = ()) -> None:
         self.calls: list[tuple[str, tuple[Any, ...]]] = []
         self.rowcount = 1
         self._rows: list[dict[str, Any]] = []
@@ -30,16 +30,34 @@ class _VendorCursor:
             "speed:request:4",
             "speed:request:5",
         )
+        self.flow_output_revisions = [11] * len(self.record_keys)
+        self.stale_record_indexes = stale_record_indexes
 
     async def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
         normalized = " ".join(sql.split()).lower()
         self.calls.append((normalized, tuple(params)))
         if "from business_vendor_resolution_outputs" in normalized:
             self._rows = []
+        elif (
+            "from business_compute_jobs" in normalized
+            and "rebuild_project_resolution" in normalized
+        ):
+            self._rows = [{"output_revision": 11}]
         elif "from business_flow_projection_outputs" in normalized:
             self._rows = [{"output_revision": 11}]
         elif "from business_projection_revisions" in normalized and "for update" in normalized:
             self._rows = [{"revision": 4}]
+        elif (
+            "with active_identities as" in normalized
+            and "select active.source_key,active.record_key" in normalized
+        ):
+            self._rows = [
+                {
+                    "source_key": "speed",
+                    "record_key": self.record_keys[index],
+                }
+                for index in self.stale_record_indexes
+            ]
         elif "with active_identities as" in normalized:
             self._rows = [
                 {
@@ -79,43 +97,50 @@ class _VendorCursor:
                 },
             ]
         elif "from source_transactions source" in normalized:
-            self._rows = [
+            rows = [
                 {
                     "source_key": "speed",
                     "record_key": self.record_keys[0],
                     "payee": "Fresh Supply",
                     "source_batch_id": "batch-1",
-                    "flow_output_revision": 11,
+                    "flow_output_revision": self.flow_output_revisions[0],
                 },
                 {
                     "source_key": "speed",
                     "record_key": self.record_keys[1],
                     "payee": "Fresh Supply",
                     "source_batch_id": "batch-1",
-                    "flow_output_revision": 11,
+                    "flow_output_revision": self.flow_output_revisions[1],
                 },
                 {
                     "source_key": "speed",
                     "record_key": self.record_keys[2],
                     "payee": "Fresh Supply",
                     "source_batch_id": "batch-1",
-                    "flow_output_revision": 11,
+                    "flow_output_revision": self.flow_output_revisions[2],
                 },
                 {
                     "source_key": "speed",
                     "record_key": self.record_keys[3],
                     "payee": "Mystery Payee",
                     "source_batch_id": "batch-1",
-                    "flow_output_revision": 11,
+                    "flow_output_revision": self.flow_output_revisions[3],
                 },
                 {
                     "source_key": "speed",
                     "record_key": self.record_keys[4],
                     "payee": "Fresh Supply",
                     "source_batch_id": "batch-1",
-                    "flow_output_revision": 11,
+                    "flow_output_revision": self.flow_output_revisions[4],
                 },
             ]
+            self._rows = (
+                [rows[index] for index in self.stale_record_indexes]
+                if "with scoped(source_key,record_key)" in normalized
+                else rows
+            )
+        elif normalized.startswith("delete from business_vendor_resolution_rows resolution"):
+            self._rows = []
         elif "from business_vendor_resolution_rows" in normalized:
             self._rows = [
                 {
@@ -476,6 +501,43 @@ def test_vendor_resolution_preserves_user_override_and_recomputes_all_automatic_
     )
     assert revision_copy_forward[1] == (5, "local")
     assert any("with active_identities as" in sql for sql, _params in cursor.calls)
+
+    stale_cursor = _VendorCursor(stale_record_indexes=(0, 4))
+    stale_cursor.flow_output_revisions[0] = 10
+    stale_result = asyncio.run(
+        rebuild_vendor_resolution(
+            stale_cursor,
+            {
+                **job,
+                "job_id": "vendor-job-2",
+                "request_scope": {"source_records": []},
+            },
+        )
+    )
+
+    assert stale_result == VendorResolutionResult(
+        output_revision=5,
+        row_count=5,
+        flow_output_revision=11,
+    )
+    assert [row["record_key"] for row in _persisted_vendor_rows(stale_cursor)] == [
+        stale_cursor.record_keys[0],
+        stale_cursor.record_keys[4],
+    ]
+    assert [
+        params[13]
+        for sql, params in stale_cursor.calls
+        if "insert into business_vendor_resolution_rows" in sql
+    ] == [10, 11]
+    assert any(
+        sql.startswith("delete from business_vendor_resolution_rows resolution")
+        and "not exists" in sql
+        for sql, _params in stale_cursor.calls
+    )
+    assert any(
+        "resolution.flow_output_revision is distinct from active.flow_output_revision" in sql
+        for sql, _params in stale_cursor.calls
+    )
 
 
 def test_vendor_match_key_uses_effective_python_casefold_semantics() -> None:

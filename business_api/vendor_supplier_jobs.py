@@ -179,6 +179,7 @@ async def rebuild_vendor_resolution(
     source_key = _text(job.get("source_key"))
     source_batch_id = _text(job.get("source_batch_id"))
     source_records = source_record_scope(job)
+    repairing_stale_scope = source_records == ()
     await checkpoint_job(job, stage="vendor_resolution", current=0, total=1)
     await cur.execute(
         """
@@ -251,6 +252,57 @@ async def rebuild_vendor_resolution(
 
     if source_records == ():
         await cur.execute(
+            """delete from business_vendor_resolution_rows resolution
+            where resolution.org_id=%s
+              and not exists (
+                select 1
+                from business_flow_projection_leaf_rows leaf
+                join source_transactions source
+                  on source.source_key=leaf.source_key
+                 and source.record_key=leaf.record_key
+                 and coalesce(source.is_deleted,0)=0
+                where leaf.org_id=resolution.org_id
+                  and leaf.source_key=resolution.source_key
+                  and leaf.record_key=resolution.record_key
+                  and leaf.is_leaf=true
+              )""",
+            (ORG_ID,),
+        )
+        await cur.execute(
+            """with active_identities as (
+              select distinct on (leaf.org_id,leaf.source_key,leaf.record_key)
+                     leaf.org_id,leaf.source_key,leaf.record_key,
+                     source.source_batch_id,
+                     leaf.output_revision as flow_output_revision
+              from business_flow_projection_leaf_rows leaf
+              join source_transactions source
+                on source.source_key=leaf.source_key
+               and source.record_key=leaf.record_key
+               and coalesce(source.is_deleted,0)=0
+              where leaf.org_id=%s and leaf.is_leaf=true
+              order by leaf.org_id,leaf.source_key,leaf.record_key,
+                       leaf.output_revision desc
+            )
+            select active.source_key,active.record_key
+            from active_identities active
+            left join business_vendor_resolution_rows resolution
+              on resolution.org_id=active.org_id
+             and resolution.source_key=active.source_key
+             and resolution.record_key=active.record_key
+            where resolution.record_key is null
+               or resolution.source_batch_id is distinct from active.source_batch_id
+               or resolution.flow_output_revision is distinct from active.flow_output_revision
+               or resolution.effective_match_key is null
+            order by active.source_key,active.record_key""",
+            (ORG_ID,),
+        )
+        source_records = tuple(
+            (_text(row.get("source_key")), _text(row.get("record_key")))
+            for row in await cur.fetchall()
+        )
+
+    if source_records == ():
+        await cur.execute(
             """update business_vendor_resolution_rows
             set output_revision=%s,updated_at=now()
             where org_id=%s""",
@@ -271,7 +323,12 @@ async def rebuild_vendor_resolution(
         ):
             raise RuntimeError("scoped vendor resolution copy-forward identity mismatch")
         await cur.execute(VENDOR_RESOLUTION_COVERAGE_SQL, (ORG_ID,))
-        validate_vendor_resolution_coverage(dict(await cur.fetchone() or {}))
+        coverage = validate_vendor_resolution_coverage(dict(await cur.fetchone() or {}))
+        if row_count != coverage["active_identity_count"]:
+            raise RuntimeError(
+                "vendor resolution published extra identities "
+                f"(rows={row_count}, active={coverage['active_identity_count']})"
+            )
         await _persist_vendor_resolution_output(
             cur,
             output_revision=output_revision,
@@ -371,8 +428,10 @@ async def rebuild_vendor_resolution(
         [required_flow_revision, *(row.flow_output_revision for row in resolved_rows)],
         default=0,
     )
-    if required_flow_revision and any(
-        row.flow_output_revision != required_flow_revision for row in resolved_rows
+    if (
+        required_flow_revision
+        and not repairing_stale_scope
+        and any(row.flow_output_revision != required_flow_revision for row in resolved_rows)
     ):
         raise RuntimeError("vendor resolution observed mixed flow revisions in one operation")
     await cur.execute(
@@ -396,7 +455,12 @@ async def rebuild_vendor_resolution(
     ):
         raise RuntimeError("vendor resolution published mixed revisions")
     await cur.execute(VENDOR_RESOLUTION_COVERAGE_SQL, (ORG_ID,))
-    validate_vendor_resolution_coverage(dict(await cur.fetchone() or {}))
+    coverage = validate_vendor_resolution_coverage(dict(await cur.fetchone() or {}))
+    if row_count != coverage["active_identity_count"]:
+        raise RuntimeError(
+            "vendor resolution published extra identities "
+            f"(rows={row_count}, active={coverage['active_identity_count']})"
+        )
     await _persist_vendor_resolution_output(
         cur,
         output_revision=output_revision,
@@ -616,10 +680,8 @@ async def recalculate_supplier_rollups(
     if (
         int(identity.get("min_output_revision") or 0) != output_revision
         or int(identity.get("max_output_revision") or 0) != output_revision
-        or int(identity.get("min_vendor_resolution_revision") or 0)
-        != vendor_resolution_revision
-        or int(identity.get("max_vendor_resolution_revision") or 0)
-        != vendor_resolution_revision
+        or int(identity.get("min_vendor_resolution_revision") or 0) != vendor_resolution_revision
+        or int(identity.get("max_vendor_resolution_revision") or 0) != vendor_resolution_revision
     ):
         raise RuntimeError("supplier rollup published mixed revisions")
     leaf_output_revision = int(identity.get("leaf_output_revision") or 0)
