@@ -321,6 +321,44 @@ def test_source_fingerprint_persists_business_content_without_transient_paths() 
     assert "updated_at" not in source_select
     assert "join scoped" in source_select
     assert "full join" in sql
+    identity_sql, identity_params = next(
+        (statement.lower(), params)
+        for statement, params in cursor.calls
+        if "count(*) filter(where source.record_key is null)" in statement.lower()
+    )
+    assert identity_sql.count("join scoped using(source_key,record_key)") == 2
+    assert identity_params == (["speed_lark"], ["r1"], authority_jobs.ORG_ID)
+
+    empty = _Cursor(
+        fetchones=[
+            None,
+            {"revision": 0},
+            {
+                "extra_count": 0,
+                "missing_count": 0,
+                "source_count": 0,
+                "fingerprint_count": 0,
+            },
+        ]
+    )
+    empty_result = asyncio.run(
+        fingerprint_source_rows(
+            empty,
+            _job(
+                "fingerprint_source_rows",
+                source_key="speed_lark",
+                request_scope={"source_records": []},
+            ),
+        )
+    )
+    assert empty_result == SourceFingerprintResult(output_revision=1, row_count=0)
+    empty_identity_sql, empty_identity_params = next(
+        (statement.lower(), params)
+        for statement, params in empty.calls
+        if "count(*) filter(where source.record_key is null)" in statement.lower()
+    )
+    assert "unnest(%s::text[],%s::text[])" in empty_identity_sql
+    assert empty_identity_params == ([], [], authority_jobs.ORG_ID)
 
     mismatch = _Cursor(
         fetchones=[

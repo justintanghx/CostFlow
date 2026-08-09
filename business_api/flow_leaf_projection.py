@@ -2186,9 +2186,22 @@ async def _copy_leaf_rows(
           output_revision
         ) from stdin"""
     ) as copy:
+        buffer = bytearray()
+
+        async def append_chunk(chunk: bytes) -> None:
+            if not chunk:
+                return
+            if buffer and len(buffer) + len(chunk) > COPY_BUFFER_BYTES:
+                await copy.write(bytes(buffer))
+                buffer.clear()
+            if len(chunk) >= COPY_BUFFER_BYTES:
+                await copy.write(chunk)
+            else:
+                buffer.extend(chunk)
+
         for batch in copy_batches:
             for chunk in batch.chunks:
-                await copy.write(chunk)
+                await append_chunk(chunk)
             copied_rows += batch.row_count
         if copy_batch_queue is not None:
             while True:
@@ -2196,20 +2209,12 @@ async def _copy_leaf_rows(
                 if batch is None:
                     break
                 for chunk in batch.chunks:
-                    await copy.write(chunk)
+                    await append_chunk(chunk)
                 copied_rows += batch.row_count
-        chunks: list[str] = []
-        buffered_bytes = 0
         for row in rows:
-            line = _copy_line(row).decode("utf-8")
-            chunks.append(line)
-            buffered_bytes += len(line.encode("utf-8"))
-            if buffered_bytes >= COPY_BUFFER_BYTES:
-                await copy.write("".join(chunks).encode("utf-8"))
-                chunks.clear()
-                buffered_bytes = 0
-        if chunks:
-            await copy.write("".join(chunks).encode("utf-8"))
+            await append_chunk(_copy_line(row))
+        if buffer:
+            await copy.write(bytes(buffer))
     return copied_rows + len(rows)
 
 

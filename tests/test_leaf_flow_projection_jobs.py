@@ -2085,12 +2085,15 @@ def test_preformatted_worker_batches_share_the_one_transactional_copy() -> None:
         projects=_project_rows(),
         cost_codes=_cost_code_rows(),
     )
-    batches = (ProjectionCopyBatch(row_count=3, chunks=(b"one\n", b"two\n", b"three\n")),)
+    batches = (
+        ProjectionCopyBatch(row_count=1, chunks=(b"one\n",)),
+        ProjectionCopyBatch(row_count=2, chunks=(b"two\n", b"three\n")),
+    )
 
     persisted = asyncio.run(_persist_leaf_rows(cursor, [], copy_batches=batches))
 
     assert persisted == 3
-    assert cursor.copy_writer.chunks == [b"one\n", b"two\n", b"three\n"]
+    assert cursor.copy_writer.chunks == [b"one\ntwo\nthree\n"]
     assert b"".join(cursor.copy_writer.chunks) == b"one\ntwo\nthree\n"
     assert cursor.executemany_calls == 0
 

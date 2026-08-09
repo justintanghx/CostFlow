@@ -2200,6 +2200,9 @@ def test_full_terminal_uses_real_job_collector_without_changing_import_or_mutati
     fault_job_ids = sorted(str(row["fault_probe"]["job_id"]) for row in job_payload["receipts"])
     calls: list[str] = []
     view_calls = 0
+    pump_started = authority.threading.Event()
+    mutation_started = authority.threading.Event()
+    mutation_job_done = authority.threading.Event()
 
     def collect(actual_scenario, _http, *, run_id, job_timeout_seconds):
         assert actual_scenario is scenario
@@ -2210,6 +2213,9 @@ def test_full_terminal_uses_real_job_collector_without_changing_import_or_mutati
     def mutations(actual_scenario, _http, *, authority_trace, run_id):
         assert actual_scenario is scenario
         assert authority_trace == _authority_trace()
+        assert pump_started.wait(1.0)
+        mutation_started.set()
+        assert mutation_job_done.wait(1.0)
         return {
             "mutations": [
                 {
@@ -2259,6 +2265,7 @@ def test_full_terminal_uses_real_job_collector_without_changing_import_or_mutati
         def __init__(self):
             self.state = "queued"
             self.run_timeouts: list[float] = []
+            self.pump_requests = 0
 
         def request(self, method, path, **_kwargs):
             if method == "GET" and path == "/compute/queue/status":
@@ -2288,6 +2295,37 @@ def test_full_terminal_uses_real_job_collector_without_changing_import_or_mutati
                         "has_more": False,
                     }
                 return 200, {"items": [], "has_more": False}
+            if method == "POST" and path.endswith("wait_ms=100"):
+                self.pump_requests += 1
+                if self.pump_requests == 1:
+                    pump_started.set()
+                    return 200, {
+                        "attempted": 0,
+                        "completed": 0,
+                        "failed": 0,
+                        "items": [],
+                    }
+                if mutation_started.is_set() and not mutation_job_done.is_set():
+                    mutation_job_done.set()
+                    return 200, {
+                        "attempted": 1,
+                        "completed": 1,
+                        "failed": 0,
+                        "items": [
+                            {
+                                "job_id": "mutation-job",
+                                "job_type": "recalculate_project_rollups",
+                                "status": "succeeded",
+                                "output_revision": 1,
+                            }
+                        ],
+                    }
+                return 200, {
+                    "attempted": 0,
+                    "completed": 0,
+                    "failed": 0,
+                    "items": [],
+                }
             if method == "POST" and path.startswith("/jobs/run-once?"):
                 assert "job_ids=" not in path
                 self.run_timeouts.append(float(_kwargs["timeout_seconds"]))
@@ -2378,6 +2416,9 @@ def test_full_terminal_uses_real_job_collector_without_changing_import_or_mutati
     assert len(section["mutations"]) == 63
     assert len(section["jobs"]) == 10
     assert all(row["passed"] for row in section["jobs"])
+    assert section["mutation_job_pump"]["passed"] is True
+    assert section["mutation_job_pump"]["round_count"] == 1
+    assert section["mutation_job_pump"]["executed_job_count"] == 1
     assert section["queue_drain"]["passed"] is True
     assert section["queue_drain"]["round_count"] == 6
     assert [row["action"] for row in section["queue_drain"]["rounds"]] == [
@@ -2407,6 +2448,7 @@ def test_full_terminal_uses_real_job_collector_without_changing_import_or_mutati
 
     class DeadHttp(Http):
         def __init__(self):
+            super().__init__()
             self.state = "done"
 
         def request(self, method, path, **kwargs):
@@ -2448,13 +2490,19 @@ def test_full_terminal_uses_real_job_collector_without_changing_import_or_mutati
         ui=Ui(),
     )
     assert red_result["ready"] is False
+    assert len(red_result["sections"]["typed_mutations_jobs"]["mutations"]) == 63
+    assert red_result["sections"]["typed_mutations_jobs"]["mutation_job_pump"]["passed"] is True
     assert "job_queue_drain" in red_result["coverage"]["failed_ids"]
     assert red_result["sections"]["typed_mutations_jobs"]["queue_drain"]["round_count"] == 1
     assert view_calls == 2
 
     class LateHttp(Http):
         def request(self, method, path, **kwargs):
-            if method == "POST" and path.startswith("/jobs/run-once?"):
+            if (
+                method == "POST"
+                and path.startswith("/jobs/run-once?")
+                and not path.endswith("wait_ms=100")
+            ):
                 self.state = "done"
                 return 200, {
                     "attempted": 1,
@@ -2662,6 +2710,7 @@ def test_full_terminal_preserves_complete_mutation_red_batch_and_runs_other_sect
     ]
     mutation_rows[0].update(status="failed", error="first_root")
     mutation_rows[-1].update(status="failed", error="last_root")
+    fault_job_ids = sorted(str(row["fault_probe"]["job_id"]) for row in job_payload["receipts"])
 
     class Postgres:
         def verify_import(self, receipt):
@@ -2685,6 +2734,41 @@ def test_full_terminal_preserves_complete_mutation_red_batch_and_runs_other_sect
         def authority_trace(self):
             return _authority_trace()
 
+    class Http:
+        @staticmethod
+        def request(method, path, **_kwargs):
+            if method == "POST" and path.endswith("wait_ms=100"):
+                return 200, {
+                    "attempted": 0,
+                    "completed": 0,
+                    "failed": 0,
+                    "items": [],
+                }
+            if method == "GET" and path == "/compute/queue/status":
+                return 200, {
+                    "counts": {
+                        "queued": 0,
+                        "leased": 0,
+                        "running": 0,
+                        "failed": 0,
+                        "dead": len(fault_job_ids),
+                        "succeeded": 10,
+                        "done": 0,
+                        "cancelled": 0,
+                    }
+                }
+            if method == "GET" and path.startswith("/jobs?"):
+                if "status=dead" in path:
+                    return 200, {
+                        "items": [
+                            {"job_id": job_id, "job_type": "fault_probe", "status": "dead"}
+                            for job_id in fault_job_ids
+                        ],
+                        "has_more": False,
+                    }
+                return 200, {"items": [], "has_more": False}
+            raise AssertionError((method, path))
+
     monkeypatch.setattr(
         authority,
         "_collect_real_mutation_receipts",
@@ -2706,7 +2790,7 @@ def test_full_terminal_preserves_complete_mutation_red_batch_and_runs_other_sect
     result = run_terminal(
         scenario,
         output_dir=tmp_path / "terminal-red",
-        http=object(),
+        http=Http(),
         postgres=Postgres(),
         ui=Ui(),
     )
@@ -2716,6 +2800,7 @@ def test_full_terminal_preserves_complete_mutation_red_batch_and_runs_other_sect
     typed = result["sections"]["typed_mutations_jobs"]
     assert len(typed["mutations"]) == 63
     assert sum(not row["passed"] for row in typed["mutations"]) == 2
+    assert typed["mutation_job_pump"]["passed"] is True
     assert len(typed["jobs"]) == 10
     assert result["sections"]["views"]["passed"] is True
     assert any("first_root" in failure for failure in result["blocking_failures"])

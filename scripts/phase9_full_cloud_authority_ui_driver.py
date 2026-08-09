@@ -3205,7 +3205,13 @@ def _quiesce_phase3_qt_worker(
 ) -> None:
     """Cancel and join one task-owned Qt worker before its successor starts."""
 
-    if worker is None or not bool(worker.isRunning()):
+    if worker is None:
+        return
+    try:
+        running = bool(worker.isRunning())
+    except RuntimeError:
+        return
+    if not running:
         return
     cancel = getattr(worker, "cancel", None)
     wait = getattr(worker, "wait", None)
@@ -3213,7 +3219,12 @@ def _quiesce_phase3_qt_worker(
         raise RuntimeEvidenceError(error_code)
     cancel()
     deadline = time.monotonic() + max(0.001, float(timeout_seconds))
-    while bool(worker.isRunning()):
+    while True:
+        try:
+            if not bool(worker.isRunning()):
+                break
+        except RuntimeError:
+            break
         if app is not None:
             from PyQt6.QtCore import QEventLoop
 
@@ -3232,16 +3243,32 @@ def _quiesce_live_desktop_for_phase3_action(
     """Drain startup snapshot/change workers before an isolated Phase-3 action."""
 
     window = desktop.window
+    worker_entries = [
+        ("change", getattr(window, "_v2_cloud_change_worker", None)),
+        ("snapshot", getattr(window, "_v2_cloud_snapshot_worker", None)),
+        ("permission", window.__dict__.get("_v2_permission_snapshot_worker")),
+    ]
+    for field in ("_v2_cloud_workers", "_v2_close_pending_workers"):
+        collection = window.__dict__.get(field) or ()
+        candidates = collection.values() if isinstance(collection, Mapping) else collection
+        try:
+            worker_entries.extend((field.removeprefix("_v2_"), worker) for worker in candidates)
+        except TypeError:
+            worker_entries.append((field.removeprefix("_v2_"), collection))
+    retained_workers: list[tuple[str, Any]] = []
+    retained_ids: set[int] = set()
+    for label, worker in worker_entries:
+        if worker is None or id(worker) in retained_ids:
+            continue
+        retained_ids.add(id(worker))
+        retained_workers.append((label, worker))
     try:
         window._v2_cancel_cloud_change_listener()
     except Exception:
         pass
-    for field, suffix in (
-        ("_v2_cloud_change_worker", "change"),
-        ("_v2_cloud_snapshot_worker", "snapshot"),
-    ):
+    for suffix, worker in retained_workers:
         _quiesce_phase3_qt_worker(
-            getattr(window, field, None),
+            worker,
             timeout_seconds=desktop.contract.timeout_seconds,
             error_code=f"{error_code}:{suffix}",
             app=desktop.app,
@@ -3568,12 +3595,27 @@ class LiveDesktop:
         from PyQt6.QtCore import QCoreApplication, QEvent
         from PyQt6.QtWidgets import QMessageBox
 
-        change_worker = getattr(self.window, "_v2_cloud_change_worker", None)
-        snapshot_worker = getattr(
-            self.window,
-            "_v2_cloud_snapshot_worker",
-            None,
-        )
+        worker_entries = [
+            ("change", getattr(self.window, "_v2_cloud_change_worker", None)),
+            ("snapshot", getattr(self.window, "_v2_cloud_snapshot_worker", None)),
+            ("permission", self.window.__dict__.get("_v2_permission_snapshot_worker")),
+        ]
+        for field in ("_v2_cloud_workers",):
+            collection = self.window.__dict__.get(field) or ()
+            candidates = collection.values() if isinstance(collection, Mapping) else collection
+            try:
+                worker_entries.extend(
+                    (field.removeprefix("_v2_"), worker) for worker in candidates
+                )
+            except TypeError:
+                worker_entries.append((field.removeprefix("_v2_"), collection))
+        retained_workers: list[tuple[str, Any]] = []
+        retained_ids: set[int] = set()
+        for label, worker in worker_entries:
+            if worker is None or id(worker) in retained_ids:
+                continue
+            retained_ids.add(id(worker))
+            retained_workers.append((label, worker))
         try:
             self.window._v2_cancel_cloud_change_listener()
         except Exception:
@@ -3582,29 +3624,47 @@ class LiveDesktop:
         # HTTP read already in progress.  Close the task-owned transport before
         # joining workers so teardown does not wait forever on that read.
         self.http.close()
-        _quiesce_phase3_qt_worker(
-            change_worker,
-            timeout_seconds=self.contract.timeout_seconds,
-            error_code="phase3_change_worker_shutdown_timeout",
-            app=self.app,
-        )
-        _quiesce_phase3_qt_worker(
-            snapshot_worker,
-            timeout_seconds=self.contract.timeout_seconds,
-            error_code="phase3_snapshot_worker_shutdown_timeout",
-            app=self.app,
-        )
-        _quiesce_phase3_qt_worker(
-            self.window.__dict__.get("_v2_permission_snapshot_worker"),
-            timeout_seconds=self.contract.timeout_seconds,
-            error_code="phase3_permission_worker_shutdown_timeout",
-            app=self.app,
-        )
+        for label, worker in retained_workers:
+            _quiesce_phase3_qt_worker(
+                worker,
+                timeout_seconds=self.contract.timeout_seconds,
+                error_code=f"phase3_{label}_worker_shutdown_timeout",
+                app=self.app,
+            )
         with patch.object(
             QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes
         ):
-            self.window.close()
+            close_result = self.window.close()
         self.app.processEvents()
+        deadline = time.monotonic() + max(0.001, float(self.contract.timeout_seconds))
+        while self.window.__dict__.get("_v2_close_pending_workers") or bool(
+            self.window.__dict__.get("_v2_close_retry_scheduled", False)
+        ):
+            self.app.processEvents()
+            if time.monotonic() >= deadline:
+                code = (
+                    "phase3_pending_worker_shutdown_timeout"
+                    if self.window.__dict__.get("_v2_close_pending_workers")
+                    else "phase3_window_close_retry_timeout"
+                )
+                raise RuntimeEvidenceError(code)
+            time.sleep(0.01)
+        if close_result is False:
+            is_visible = getattr(self.window, "isVisible", None)
+            if callable(is_visible) and not bool(is_visible()):
+                close_result = True
+            else:
+                with patch.object(
+                    QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes
+                ):
+                    close_result = self.window.close()
+                self.app.processEvents()
+        if (
+            close_result is False
+            or self.window.__dict__.get("_v2_close_pending_workers")
+            or self.window.__dict__.get("_v2_close_retry_scheduled", False)
+        ):
+            raise RuntimeEvidenceError("phase3_window_close_rejected")
         self.window._v2_cloud_runtime = None
         self.sqlite_probe.detach()
         self.db.close()

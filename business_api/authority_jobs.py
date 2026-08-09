@@ -155,24 +155,51 @@ async def fingerprint_source_rows(
                 current=index,
                 total=total_rows,
             )
-    fingerprint_scope_sql = "and source_key=%s" if source_key else ""
-    fingerprint_scope_params: tuple[Any, ...] = (source_key,) if source_key else ()
-    await cur.execute(
-        f"""select
-          count(*) filter(where source.record_key is null) as extra_count,
-          count(*) filter(where fingerprint.record_key is null) as missing_count,
-          count(source.record_key) as source_count,
-          count(fingerprint.record_key) as fingerprint_count
-        from (
-          select source_key,record_key from source_transactions
-          where coalesce(is_deleted,0)=0 {fingerprint_scope_sql}
-        ) source
-        full join (
-          select source_key,record_key from business_source_fingerprint_rows
-          where org_id=%s {fingerprint_scope_sql}
-        ) fingerprint using(source_key,record_key)""",
-        (*fingerprint_scope_params, ORG_ID, *fingerprint_scope_params),
-    )
+    if source_records is not None:
+        source_keys = [item[0] for item in source_records]
+        record_keys = [item[1] for item in source_records]
+        await cur.execute(
+            """with scoped(source_key,record_key) as (
+              select * from unnest(%s::text[],%s::text[])
+            ), source as (
+              select value.source_key,value.record_key
+              from source_transactions value
+              join scoped using(source_key,record_key)
+              where coalesce(value.is_deleted,0)=0
+            ), fingerprint as (
+              select value.source_key,value.record_key
+              from business_source_fingerprint_rows value
+              join scoped using(source_key,record_key)
+              where value.org_id=%s
+            )
+            select
+              count(*) filter(where source.record_key is null) as extra_count,
+              count(*) filter(where fingerprint.record_key is null) as missing_count,
+              count(source.record_key) as source_count,
+              count(fingerprint.record_key) as fingerprint_count
+            from source
+            full join fingerprint using(source_key,record_key)""",
+            (source_keys, record_keys, ORG_ID),
+        )
+    else:
+        fingerprint_scope_sql = "and source_key=%s" if source_key else ""
+        fingerprint_scope_params: tuple[Any, ...] = (source_key,) if source_key else ()
+        await cur.execute(
+            f"""select
+              count(*) filter(where source.record_key is null) as extra_count,
+              count(*) filter(where fingerprint.record_key is null) as missing_count,
+              count(source.record_key) as source_count,
+              count(fingerprint.record_key) as fingerprint_count
+            from (
+              select source_key,record_key from source_transactions
+              where coalesce(is_deleted,0)=0 {fingerprint_scope_sql}
+            ) source
+            full join (
+              select source_key,record_key from business_source_fingerprint_rows
+              where org_id=%s {fingerprint_scope_sql}
+            ) fingerprint using(source_key,record_key)""",
+            (*fingerprint_scope_params, ORG_ID, *fingerprint_scope_params),
+        )
     identity = await cur.fetchone() or {}
     source_count = int(identity.get("source_count") or 0)
     fingerprint_count = int(identity.get("fingerprint_count") or 0)

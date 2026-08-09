@@ -3169,6 +3169,7 @@ def test_off_process_import_drains_projection_jobs_before_stable_readback(
             lifecycle.append(f"observe_job:{job_id}")
             return SimpleNamespace(job_id=job_id, status="succeeded")
 
+    primary_desktop = SimpleNamespace(window=real_main_window)
     probe = harness._TrackedCostFlowProbe(
         context=context,
         window=real_main_window,
@@ -3177,6 +3178,7 @@ def test_off_process_import_drains_projection_jobs_before_stable_readback(
         backend="postgres_staging",
         second_desktop=SecondDesktop(),
         runtime=Runtime(),
+        desktop=primary_desktop,
     )
     fixture_path = tmp_path / "off-process.xlsx"
     fixture_path.write_bytes(b"fixture")
@@ -3249,6 +3251,15 @@ def test_off_process_import_drains_projection_jobs_before_stable_readback(
         window._v2_cloud_snapshot_worker = SnapshotWorker(fixture.import_type)
 
     monkeypatch.setattr(authority_driver, "invoke_import_ui_entry", invoke)
+    monkeypatch.setattr(
+        authority_driver,
+        "_quiesce_live_desktop_for_phase3_action",
+        lambda desktop, *, error_code: (
+            pytest.fail("unexpected primary desktop")
+            if desktop is not primary_desktop
+            else lifecycle.append(f"primary_quiesce:{error_code}")
+        ),
+    )
     monkeypatch.setattr(
         authority_driver,
         "_wait_live_desktop_import_ready",
@@ -3356,6 +3367,7 @@ def test_off_process_import_drains_projection_jobs_before_stable_readback(
     assert lifecycle == [
         "second_preload:off_process_cost:True",
         "second_permission_ready",
+        "primary_quiesce:candidate_import_worker_shutdown_timeout:off_process_cost",
         "confirmed:off_process_cost",
         "run_once:job-fingerprint",
         "run_once:job-split",
@@ -3375,6 +3387,7 @@ def test_off_process_import_drains_projection_jobs_before_stable_readback(
     assert lifecycle == [
         "second_preload:flow:True",
         "second_permission_ready",
+        "primary_quiesce:candidate_import_worker_shutdown_timeout:source_ramp",
         "confirmed:source_ramp",
         "ramp_jobs_empty",
         "snapshot_cancel:source_ramp",

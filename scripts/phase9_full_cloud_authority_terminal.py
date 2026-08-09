@@ -19,6 +19,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -3252,6 +3253,14 @@ def run_terminal(
     failure_details: list[dict[str, Any]] = []
     startup_canary: dict[str, Any] = {}
     job_drain_evidence: dict[str, Any] = {}
+    mutation_pump_evidence: dict[str, Any] = {
+        "passed": False,
+        "rounds": [],
+        "round_count": 0,
+        "request_count": 0,
+        "idle_round_count": 0,
+        "executed_job_count": 0,
+    }
     allowed_fault_dead_ids: set[str] = set()
 
     try:
@@ -3328,12 +3337,103 @@ def run_terminal(
 
     if trace:
         try:
-            payload = _collect_real_mutation_receipts(
-                scenario,
-                http,
-                authority_trace=trace,
-                run_id=run_id,
+            pump_stop = threading.Event()
+            pump_ready = threading.Event()
+            pump_errors: list[BaseException] = []
+            pump_rounds: list[dict[str, Any]] = []
+            pump_request_count = 0
+            pump_idle_round_count = 0
+
+            def pump_mutation_jobs() -> None:
+                nonlocal pump_request_count, pump_idle_round_count
+                while not pump_stop.is_set():
+                    try:
+                        status, payload = http.request(
+                            "POST",
+                            "/jobs/run-once?"
+                            + urllib.parse.urlencode({"max_jobs": "1", "wait_ms": "100"}),
+                            token=scenario.token_a,
+                            session_id=scenario.session_a,
+                            timeout_seconds=max(1.0, float(job_timeout_seconds)),
+                        )
+                        items = payload.get("items")
+                        valid_items = (
+                            list(items)
+                            if isinstance(items, list)
+                            and all(isinstance(item, Mapping) for item in items)
+                            else []
+                        )
+                        attempted = int(payload.get("attempted") or 0)
+                        completed = int(payload.get("completed") or 0)
+                        failed = int(payload.get("failed") or 0)
+                        item_ids = [str(item.get("job_id") or "") for item in valid_items]
+                        item_statuses = [str(item.get("status") or "") for item in valid_items]
+                        if (
+                            status != 200
+                            or not isinstance(items, list)
+                            or attempted > 1
+                            or attempted != len(valid_items)
+                            or completed != sum(state == "succeeded" for state in item_statuses)
+                            or failed != sum(state in {"failed", "dead"} for state in item_statuses)
+                            or any(not job_id for job_id in item_ids)
+                            or len(set(item_ids)) != len(item_ids)
+                        ):
+                            raise TerminalExecutionError("mutation_job_pump_response_invalid")
+                        pump_request_count += 1
+                        if attempted:
+                            pump_rounds.append(
+                                {
+                                    "attempted": attempted,
+                                    "completed": completed,
+                                    "failed": failed,
+                                    "job_ids": item_ids,
+                                    "statuses": item_statuses,
+                                }
+                            )
+                        else:
+                            pump_idle_round_count += 1
+                        pump_ready.set()
+                        if attempted == 0:
+                            pump_stop.wait(0.05)
+                    except BaseException as exc:  # noqa: BLE001 - fan in thread failure
+                        if not pump_stop.is_set():
+                            pump_errors.append(exc)
+                        pump_ready.set()
+                        break
+
+            pump_thread = threading.Thread(
+                target=pump_mutation_jobs,
+                name="phase8-mutation-job-pump",
             )
+            pump_thread.start()
+            try:
+                if not pump_ready.wait(max(1.0, float(job_timeout_seconds))):
+                    raise TerminalExecutionError("mutation_job_pump_startup_timeout")
+                if pump_errors:
+                    raise TerminalExecutionError("mutation_job_pump_failed") from pump_errors[0]
+                payload = _collect_real_mutation_receipts(
+                    scenario,
+                    http,
+                    authority_trace=trace,
+                    run_id=run_id,
+                )
+            finally:
+                pump_stop.set()
+                pump_thread.join(max(1.0, float(job_timeout_seconds)) + 1.0)
+                mutation_pump_evidence = {
+                    "passed": not pump_thread.is_alive() and not pump_errors,
+                    "rounds": pump_rounds,
+                    "round_count": len(pump_rounds),
+                    "request_count": pump_request_count,
+                    "idle_round_count": pump_idle_round_count,
+                    "executed_job_count": sum(
+                        int(row.get("attempted") or 0) for row in pump_rounds
+                    ),
+                }
+            if pump_thread.is_alive():
+                raise TerminalExecutionError("mutation_job_pump_shutdown_timeout")
+            if pump_errors:
+                raise TerminalExecutionError("mutation_job_pump_failed") from pump_errors[0]
             for row in payload.get("mutations", []):
                 normalized = dict(row)
                 normalized["passed"] = normalized.get("status") == "passed"
@@ -3884,6 +3984,7 @@ def run_terminal(
         == expected_mutations
         and all(row.get("passed") for row in mutation_rows)
     )
+    mutation_pump_ready = mutation_pump_evidence.get("passed") is True
     expected_jobs = set(contract["jobs"])
     jobs_ready = (
         len(job_rows) == len(expected_jobs)
@@ -3910,6 +4011,7 @@ def run_terminal(
             (
                 imports_ready,
                 mutations_ready,
+                mutation_pump_ready,
                 jobs_ready,
                 job_drain_ready,
                 views_ready,
@@ -4116,9 +4218,12 @@ def run_terminal(
             "matrix": import_rows,
         },
         "typed_mutations_jobs": {
-            "passed": mutations_ready and jobs_ready and job_drain_ready,
+            "passed": (
+                mutations_ready and mutation_pump_ready and jobs_ready and job_drain_ready
+            ),
             "expected_mutations": contract["mutations"],
             "mutations": mutation_rows,
+            "mutation_job_pump": mutation_pump_evidence,
             "expected_jobs": contract["jobs"],
             "jobs": job_rows,
             "queue_drain": job_drain_evidence,

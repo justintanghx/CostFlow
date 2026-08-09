@@ -5091,6 +5091,7 @@ class _TrackedCostFlowProbe:
                 self._await_current_permission_snapshot()
             if self.context.kind == "current":
                 from scripts.phase9_full_cloud_authority_ui_driver import (
+                    _quiesce_live_desktop_for_phase3_action,
                     _quiesce_phase3_qt_worker,
                     _wait_live_desktop_import_ready,
                 )
@@ -5128,15 +5129,13 @@ class _TrackedCostFlowProbe:
                         f"second-client import listener is unavailable: {import_type}"
                     )
 
-                listener = getattr(self.window, "_v2_cloud_change_worker", None)
-                self.window._v2_cancel_cloud_change_listener()
-                _quiesce_phase3_qt_worker(
-                    listener,
-                    timeout_seconds=float(
-                        os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_TIMEOUT_SECONDS") or 30.0
-                    ),
-                    error_code=f"candidate_import_listener_shutdown_timeout:{import_type}",
-                    app=QApplication.instance(),
+                if self._desktop is None:
+                    raise HarnessError(
+                        f"primary product desktop is unavailable before import: {import_type}"
+                    )
+                _quiesce_live_desktop_for_phase3_action(
+                    self._desktop,
+                    error_code=f"candidate_import_worker_shutdown_timeout:{import_type}",
                 )
             with (
                 patch.object(

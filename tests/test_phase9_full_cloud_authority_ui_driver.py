@@ -3168,29 +3168,57 @@ def test_live_desktop_close_stops_transport_before_snapshot_worker_join() -> Non
     mod = _load_module()
     order: list[object] = []
 
-    class SnapshotWorker:
+    class Worker:
+        def __init__(self, label: str) -> None:
+            self.label = label
+            self.running = True
+
         def isRunning(self) -> bool:
-            return True
+            return self.running
 
         def cancel(self) -> None:
-            order.append("snapshot.cancel")
+            order.append(f"{self.label}.cancel")
 
         def wait(self, timeout_ms: int) -> bool:
-            order.append(("snapshot.wait", timeout_ms))
+            order.append((f"{self.label}.wait", timeout_ms))
+            self.running = False
             return "http.close" in order
 
+    snapshot_worker = Worker("snapshot")
+    retained_worker = Worker("retained")
+    state = {"visible": True, "close_calls": 0}
     window = SimpleNamespace(
         _v2_cloud_change_worker=None,
-        _v2_cloud_snapshot_worker=SnapshotWorker(),
+        _v2_cloud_snapshot_worker=snapshot_worker,
+        _v2_cloud_workers=(retained_worker,),
+        _v2_close_pending_workers=(retained_worker,),
+        _v2_close_retry_scheduled=False,
         _v2_cloud_runtime=object(),
         _v2_cancel_cloud_change_listener=lambda: order.append("listener.cancel"),
-        close=lambda: order.append("window.close"),
+        isVisible=lambda: state["visible"],
         deleteLater=lambda: order.append("window.deleteLater"),
     )
+
+    def close() -> bool:
+        state["close_calls"] += 1
+        order.append("window.close")
+        window._v2_close_retry_scheduled = True
+        window._v2_close_pending_workers = (retained_worker,)
+        return False
+
+    def process_events(*_args: object) -> None:
+        order.append("events")
+        if window._v2_close_retry_scheduled and not retained_worker.isRunning():
+            window._v2_close_pending_workers = ()
+            window._v2_close_retry_scheduled = False
+            state["visible"] = False
+            order.append("window.retry.close")
+
+    window.close = close
     desktop = SimpleNamespace(
         window=window,
         http=SimpleNamespace(close=lambda: order.append("http.close")),
-        app=SimpleNamespace(processEvents=lambda *_args: order.append("events")),
+        app=SimpleNamespace(processEvents=process_events),
         contract=SimpleNamespace(timeout_seconds=0.1),
         sqlite_probe=SimpleNamespace(detach=lambda: order.append("probe.detach")),
         db=SimpleNamespace(close=lambda: order.append("db.close")),
@@ -3206,6 +3234,11 @@ def test_live_desktop_close_stops_transport_before_snapshot_worker_join() -> Non
         ("snapshot.wait", 10),
     ]
     assert order.count("http.close") == 1
+    assert order.count("snapshot.cancel") == 1
+    assert order.count("retained.cancel") == 1
+    assert state["close_calls"] == 1
+    assert "window.retry.close" in order
+    assert order.index("window.retry.close") < order.index("probe.detach")
     assert order[-2:] == ["window.deleteLater", "events"]
     assert window._v2_cloud_runtime is None
 
