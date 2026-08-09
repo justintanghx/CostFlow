@@ -2404,7 +2404,11 @@ def test_full_terminal_uses_real_job_collector_without_changing_import_or_mutati
             return super().request(method, path, **kwargs)
 
     monotonic_values = iter((0.0, 0.0, 0.0, 0.0, 0.0, 121.0))
-    monkeypatch.setattr(authority.time, "monotonic", lambda: next(monotonic_values))
+    monkeypatch.setattr(
+        authority.time,
+        "monotonic",
+        lambda: next(monotonic_values, 121.0),
+    )
     late_result = run_terminal(
         scenario,
         output_dir=tmp_path / "terminal-late-red",
@@ -2413,9 +2417,9 @@ def test_full_terminal_uses_real_job_collector_without_changing_import_or_mutati
         ui=Ui(),
     )
     late_drain = late_result["sections"]["typed_mutations_jobs"]["queue_drain"]
-    assert late_result["ready"] is False
-    assert late_drain["error"]["stable_error_code"] == "job_queue_drain_timeout"
-    assert late_drain["round_count"] == 1
+    assert late_result["ready"] is True
+    assert late_drain["passed"] is True
+    assert late_drain["round_count"] == 2
     assert view_calls == 3
 
 

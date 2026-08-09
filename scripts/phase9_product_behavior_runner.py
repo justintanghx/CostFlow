@@ -606,6 +606,59 @@ def prepare_performance_run_plan(args: argparse.Namespace) -> dict[str, Any]:
         args.business_gate,
         expected_source=source,
     )
+    business_scenario, _scenario_descriptor = _formal_json_descriptor(
+        args.business_scenario,
+        label="formal BUSINESS scenario",
+    )
+    producer_inputs = business_scenario.get("producer_inputs")
+    runtime_declared = (
+        producer_inputs.get("cloud_runtime_contract")
+        if isinstance(producer_inputs, Mapping)
+        else None
+    )
+    if not isinstance(runtime_declared, Mapping):
+        raise EvidenceError("formal BUSINESS cloud runtime contract is missing")
+    runtime_contract_path = Path(str(runtime_declared.get("path") or "")).resolve()
+    runtime_actual = _formal_file_descriptor(
+        runtime_contract_path,
+        label="formal BUSINESS cloud runtime contract",
+    )
+    try:
+        runtime_declared_bytes = int(runtime_declared.get("bytes"))
+    except (TypeError, ValueError):
+        raise EvidenceError("formal BUSINESS cloud runtime contract bytes are invalid") from None
+    if (
+        runtime_contract_path != Path(runtime_actual["path"])
+        or runtime_declared_bytes != runtime_actual["bytes"]
+        or str(runtime_declared.get("sha256") or "").strip().lower() != runtime_actual["sha256"]
+    ):
+        raise EvidenceError("formal BUSINESS cloud runtime contract descriptor mismatched")
+    from scripts.phase9_semantic_parity_cloud_adapter import _semantic_runtime_contract
+
+    semantic_runtime_template = _semantic_runtime_contract(runtime_contract_path)
+    if set(semantic_runtime_template["identities"]) != {
+        "account_a",
+        "account_b",
+        "denied",
+    }:
+        raise EvidenceError("formal PRODUCT requires A/B/denied runtime identities")
+    runtime_release_identity = semantic_runtime_template.get("release_identity")
+    if not isinstance(runtime_release_identity, Mapping) or any(
+        str(runtime_release_identity.get(field) or "").strip() != release_binding[field]
+        for field in _FORMAL_RELEASE_FIELDS
+    ):
+        raise EvidenceError("formal BUSINESS runtime release identity mismatched")
+    required_session_pairs = tuple(
+        sorted(
+            (
+                str(identity.get("session_id") or ""),
+                str(identity.get("user_id") or ""),
+            )
+            for identity in semantic_runtime_template["identities"].values()
+        )
+    )
+    if any(not all(pair) for pair in required_session_pairs):
+        raise EvidenceError("formal PRODUCT runtime session identities are incomplete")
     output = args.output.resolve()
     if output.exists():
         raise EvidenceError(f"performance run plan output already exists: {output}")
@@ -706,6 +759,8 @@ def prepare_performance_run_plan(args: argparse.Namespace) -> dict[str, Any]:
                 proof = _inspect_clone_content(
                     str(os.environ.get(str(row["runtime_dsn_env"])) or ""),
                     expected_database=str(row["working_database"]),
+                    runtime_dsn=str(os.environ.get(str(row["business_runtime_dsn_env"])) or ""),
+                    required_session_pairs=required_session_pairs,
                 )
             except Exception as exc:
                 raise EvidenceError(
@@ -814,6 +869,8 @@ def _inspect_clone_content(
     dsn: str,
     *,
     expected_database: str | None = None,
+    runtime_dsn: str | None = None,
+    required_session_pairs: Sequence[tuple[str, str]] = (),
 ) -> dict[str, Any]:
     """Read strong public-content and migration identity from one clone."""
 
@@ -915,6 +972,40 @@ def _inspect_clone_content(
                 schema_stdout = "\n".join(
                     str(next(iter(row.values()))) for row in cursor.fetchall()
                 )
+        if runtime_dsn is not None:
+            with psycopg.connect(runtime_dsn, row_factory=dict_row) as runtime_connection:
+                with runtime_connection.cursor() as runtime_cursor:
+                    runtime_cursor.execute(
+                        "select current_database() as current_database,current_user as current_user"
+                    )
+                    runtime_identity = runtime_cursor.fetchone()
+                    if (
+                        str(runtime_identity["current_database"]) != expected_database
+                        or str(runtime_identity["current_user"]) != "costflow_business"
+                    ):
+                        raise EvidenceError(
+                            "performance Business runtime database identity mismatched"
+                        )
+                    runtime_cursor.execute(
+                        """
+                        select session_id::text as session_id,user_id::text as user_id
+                        from cloud_sessions
+                        where revoked_at is null
+                          and login_at >= now() - interval '7 days'
+                        order by session_id,user_id
+                        """
+                    )
+                    actual_sessions = tuple(
+                        (str(row["session_id"]), str(row["user_id"]))
+                        for row in runtime_cursor.fetchall()
+                    )
+                    if actual_sessions != tuple(sorted(required_session_pairs)):
+                        raise EvidenceError(
+                            "performance Business runtime session authority mismatched"
+                        )
+                    runtime_cursor.execute(
+                        "select * from business_flow_projection_leaf_rows where false"
+                    )
     except Exception as exc:
         raise EvidenceError("performance runtime strong clone inspection failed") from exc
     split_digest = hashlib.sha256()
@@ -2223,6 +2314,7 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
         raise EvidenceError("performance run plan is valid only for performance collection")
     python_runtime: dict[str, Any] | None = None
     semantic_runtime_template: dict[str, Any] | None = None
+    semantic_runtime_session_pairs: tuple[tuple[str, str], ...] = ()
     semantic_runtime_contract_env = ""
     candidate_runtime_tokens: dict[str, str] = {}
     candidate_business_dsn = ""
@@ -2306,6 +2398,17 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
             "denied",
         }:
             raise EvidenceError("formal PRODUCT requires A/B/denied runtime identities")
+        semantic_runtime_session_pairs = tuple(
+            sorted(
+                (
+                    str(identity.get("session_id") or ""),
+                    str(identity.get("user_id") or ""),
+                )
+                for identity in semantic_runtime_template["identities"].values()
+            )
+        )
+        if any(not all(pair) for pair in semantic_runtime_session_pairs):
+            raise EvidenceError("formal PRODUCT runtime session identities are incomplete")
         runtime_release_identity = semantic_runtime_template.get("release_identity")
         if not isinstance(runtime_release_identity, Mapping) or any(
             str(runtime_release_identity.get(field) or "").strip() != release_binding[field]
@@ -2455,6 +2558,8 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                     before_proof = _inspect_clone_content(
                         proof_dsn,
                         expected_database=working_database,
+                        runtime_dsn=business_dsn,
+                        required_session_pairs=semantic_runtime_session_pairs,
                     )
                     import psycopg
 
@@ -2748,27 +2853,32 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                         cleanup_failures: list[str] = []
                         cleanup_steps = runtime_receipt["cleanup_steps"]
                         try:
-                            if os.name != "nt":
-                                raise EvidenceError("taskkill requires Windows")
-                            taskkill = subprocess.run(
-                                [
-                                    "taskkill",
-                                    "/PID",
-                                    str(business_process.pid),
-                                    "/T",
-                                    "/F",
-                                ],
-                                check=False,
-                                capture_output=True,
-                                timeout=30,
-                            )
-                            if taskkill.returncode != 0:
-                                raise EvidenceError("taskkill returned nonzero")
+                            cleanup_code = "task_tree_already_exited"
+                            if business_process.poll() is None:
+                                if os.name != "nt":
+                                    raise EvidenceError("taskkill requires Windows")
+                                taskkill = subprocess.run(
+                                    [
+                                        "taskkill",
+                                        "/PID",
+                                        str(business_process.pid),
+                                        "/T",
+                                        "/F",
+                                    ],
+                                    check=False,
+                                    capture_output=True,
+                                    timeout=30,
+                                )
+                                if taskkill.returncode != 0:
+                                    if business_process.poll() is None:
+                                        raise EvidenceError("taskkill returned nonzero")
+                                else:
+                                    cleanup_code = "taskkill_tree_ok"
                             cleanup_steps.append(
                                 {
                                     "step": "taskkill_tree",
                                     "status": "GREEN",
-                                    "code": "taskkill_tree_ok",
+                                    "code": cleanup_code,
                                 }
                             )
                         except Exception:

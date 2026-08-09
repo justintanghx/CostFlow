@@ -7,6 +7,7 @@ import sys
 from argparse import Namespace
 from copy import deepcopy
 from pathlib import Path
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
@@ -392,6 +393,32 @@ def test_performance_run_plan_requires_explicit_fresh_clone_receipts(
     source = {"commit": "c" * 40, "tree": "d" * 40}
     release_binding = json.loads(plan_path.read_text(encoding="utf-8"))["release_binding"]
     assert len(runner.load_performance_run_plan(plan_path, expected_binding=release_binding)) == 12
+    runtime_contract_path = tmp_path / "cloud-runtime-contract.json"
+    runtime_contract_path.write_text("{}\n", encoding="utf-8")
+    runtime_descriptor = {
+        "path": str(runtime_contract_path.resolve()),
+        "bytes": runtime_contract_path.stat().st_size,
+        "sha256": runner._sha256(runtime_contract_path),
+    }
+    business_scenario_path = tmp_path / "business-scenario.json"
+    business_scenario_path.write_text(
+        json.dumps({"producer_inputs": {"cloud_runtime_contract": runtime_descriptor}}),
+        encoding="utf-8",
+    )
+    from scripts import phase9_semantic_parity_cloud_adapter as cloud_adapter
+
+    runtime_identities = {
+        name: {"session_id": f"session-{name}", "user_id": f"user-{name}"}
+        for name in ("account_a", "account_b", "denied")
+    }
+    monkeypatch.setattr(
+        cloud_adapter,
+        "_semantic_runtime_contract",
+        lambda _path: {
+            "release_identity": dict(release_binding),
+            "identities": runtime_identities,
+        },
+    )
 
     monkeypatch.setattr(runner, "_checkout_binding", lambda _root: source)
     monkeypatch.setattr(runner, "_require_clean_checkout", lambda _root: None)
@@ -422,11 +449,15 @@ def test_performance_run_plan_requires_explicit_fresh_clone_receipts(
             created.append((dict(templates), tuple(working_databases))) or tuple(working_databases)
         ),
     )
+    inspections: list[tuple[str, dict[str, Any]]] = []
     monkeypatch.setattr(
         runner,
         "_inspect_clone_content",
-        lambda _dsn, *, expected_database: _content_proof(
-            1 if int(expected_database.rsplit("_", 1)[1]) <= 6 else 2
+        lambda _dsn, **kwargs: (
+            inspections.append((_dsn, kwargs))
+            or _content_proof(
+                1 if int(str(kwargs["expected_database"]).rsplit("_", 1)[1]) <= 6 else 2
+            )
         ),
     )
     ca_path = tmp_path / "prepared-ca.pem"
@@ -436,7 +467,7 @@ def test_performance_run_plan_requires_explicit_fresh_clone_receipts(
         Namespace(
             source_commit=source["commit"],
             source_tree=source["tree"],
-            business_scenario=tmp_path / "business-scenario.json",
+            business_scenario=business_scenario_path,
             business_gate=tmp_path / "business-gate.json",
             admin_dsn_env="COSTFLOW_TEST_PLAN_ADMIN_DSN",
             production_template_database="template-production",
@@ -460,6 +491,13 @@ def test_performance_run_plan_requires_explicit_fresh_clone_receipts(
             working,
         )
     ]
+    assert len(inspections) == 12
+    assert all(
+        str(item[1]["runtime_dsn"]).startswith("postgresql://costflow_business:")
+        and set(item[1]["required_session_pairs"])
+        == {(value["session_id"], value["user_id"]) for value in runtime_identities.values()}
+        for item in inspections
+    )
     assert (
         len(
             runner.load_performance_run_plan(
@@ -486,7 +524,7 @@ def test_performance_run_plan_requires_explicit_fresh_clone_receipts(
             Namespace(
                 source_commit=source["commit"],
                 source_tree=source["tree"],
-                business_scenario=tmp_path / "business-scenario.json",
+                business_scenario=business_scenario_path,
                 business_gate=tmp_path / "business-gate.json",
                 admin_dsn_env="COSTFLOW_TEST_PLAN_ADMIN_DSN",
                 production_template_database="template-production",
@@ -527,7 +565,7 @@ def test_performance_run_plan_requires_explicit_fresh_clone_receipts(
             Namespace(
                 source_commit=source["commit"],
                 source_tree=source["tree"],
-                business_scenario=tmp_path / "business-scenario.json",
+                business_scenario=business_scenario_path,
                 business_gate=tmp_path / "business-gate.json",
                 admin_dsn_env="COSTFLOW_TEST_PLAN_ADMIN_DSN",
                 production_template_database="template-production",
@@ -1293,12 +1331,14 @@ def test_collector_emits_release_bound_source_operation_performance(
 
     class _BusinessProcess:
         def __init__(self, command, kwargs):
+            self.index = len(popen_calls)
             self.pid = 900_000 + len(popen_calls)
             self.command = command
             self.kwargs = kwargs
+            self.exited = False
 
         def poll(self):
-            return None
+            return 0 if self.exited else None
 
         def wait(self, **_kwargs):
             return 0
@@ -1318,15 +1358,27 @@ def test_collector_emits_release_bound_source_operation_performance(
             popen_calls.append(process)
             return process
         if "COSTFLOW_PRODUCT_BEHAVIOR_PERFORMANCE_DATASET" in kwargs["env"]:
+            if not driver_envs:
+                popen_calls[-1].exited = True
             driver_envs.append(dict(kwargs["env"]))
         return real_popen(command, *args, **kwargs)
 
     monkeypatch.setattr(runner.subprocess, "Popen", popen)
     real_run = runner.subprocess.run
+    taskkill_calls: list[int] = []
 
     def run(command, *args, **kwargs):
         if command and command[0] == "taskkill":
-            return runner.subprocess.CompletedProcess(command, 0, b"", b"")
+            pid = int(command[command.index("/PID") + 1])
+            taskkill_calls.append(pid)
+            if pid == 900_001:
+                popen_calls[1].exited = True
+            return runner.subprocess.CompletedProcess(
+                command,
+                1 if pid == 900_001 else 0,
+                b"",
+                b"",
+            )
         return real_run(command, *args, **kwargs)
 
     monkeypatch.setattr(runner.subprocess, "run", run)
@@ -1374,6 +1426,7 @@ def test_collector_emits_release_bound_source_operation_performance(
     assert payload["source_asset"]["usage"] == "SOURCE_OPERATION_PERFORMANCE"
     assert payload["release_binding"] == identity
     assert len(popen_calls) == 12
+    assert taskkill_calls == [process.pid for process in popen_calls[1:]]
     assert all(process.command[-1] == "--serve-loopback" for process in popen_calls)
     assert all(
         process.kwargs["env"]["COSTFLOW_PRODUCT_BEHAVIOR_RUNTIME_DSN"].startswith(

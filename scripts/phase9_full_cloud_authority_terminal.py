@@ -3710,6 +3710,11 @@ def run_terminal(
                         "run_terminal[job_queue_run_once]"
                     ),
                 )
+            if attempted > 0:
+                drain_deadline = time.monotonic() + max(
+                    1.0,
+                    float(job_timeout_seconds),
+                )
             safe_items = [
                 {
                     "job_id": str(item.get("job_id") or ""),

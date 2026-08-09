@@ -4764,23 +4764,23 @@ class _TrackedCostFlowProbe:
                     state["view_revision"] = last_revision
                     state["authority_content_hash"] = last_hash
                     return state
-            failure = str(
-                second_window.__dict__.get("_v2_cloud_publication_error")
-                or second_window.__dict__.get("_v2_cloud_fail_closed_reason")
-                or ""
-            )
-            if failure:
+            fail_closed = str(second_window.__dict__.get("_v2_cloud_fail_closed_reason") or "")
+            if fail_closed:
                 raise HarnessError(
-                    f"import second-client authority failed closed: {import_type}: {failure}"
+                    f"import second-client authority failed closed: {import_type}: {fail_closed}"
                 )
             if time.monotonic() >= deadline:
                 listener = getattr(second_window, "_v2_cloud_change_worker", None)
                 worker = getattr(second_window, "_v2_cloud_snapshot_worker", None)
+                publication_error = str(
+                    second_window.__dict__.get("_v2_cloud_publication_error") or ""
+                )
                 raise HarnessError(
                     f"import second-client authority mismatched: {import_type}: "
                     f"primary_revision={primary_revision}: "
                     f"second_revision={last_revision}: "
                     f"primary_hash={primary_hash}: second_hash={last_hash}: "
+                    f"publication_error={publication_error}: "
                     f"listener_running={bool(listener is not None and listener.isRunning())}: "
                     f"snapshot_worker_running={bool(worker is not None and worker.isRunning())}"
                 )
@@ -5098,6 +5098,19 @@ class _TrackedCostFlowProbe:
                         f"second product client is unavailable before import: {import_type}"
                     )
                 second_window = self._second_desktop.window
+                primary_org_id = str(self.window.__dict__.get("_v2_cloud_org_id") or "")
+                second_org_id = str(second_window.__dict__.get("_v2_cloud_org_id") or "")
+                if not primary_org_id or second_org_id != primary_org_id:
+                    raise HarnessError(
+                        "second product client organization scope mismatch before import: "
+                        f"{import_type}"
+                    )
+                second_window._v2_cloud_project_id = str(
+                    self.window.__dict__.get("_v2_cloud_project_id") or "__org__"
+                )
+                second_window._v2_cloud_selected_project_ids = tuple(
+                    self.window.__dict__.get("_v2_cloud_selected_project_ids") or ()
+                )
                 second_window._v2_skip_cloud_change_listener_once = False
                 self._second_desktop.load_view(
                     self._import_readback_view(import_type),

@@ -408,15 +408,14 @@ connection to the next mutation or retain scarce pool capacity. Sessions have a
 server-side seven-day absolute age,
 and every async database component shares one bounded PostgreSQL pool with
 pool-wait metrics. Full flow-leaf rebuilds partition the stable source order
-across at most four spawn-isolated compute processes, retain the established
-recognition oracle, join the shards only after every process succeeds, and then
-publish the complete leaf set through one PostgreSQL `COPY`. A bounded persistent
-pool is reused only for the same worker count. Each stable logical lane is split
-into one bounded task, so a four-lane rebuild uses four IPC submissions across
-the same process cap and is then reassembled in the original lane order; every task
-receives the full current source/master/rule inputs. Workers return compact
-preformatted COPY chunks and a
-failed shard is discarded before any database write. Small scoped jobs remain
+  across at most four spawn-isolated compute processes and retain the established
+  recognition oracle. Each stable logical lane is split into bounded tasks with at
+  most one shard per lane in flight. After the scoped delete succeeds, deterministic
+  part-major shard results feed one PostgreSQL `COPY` while later shards continue to
+  compute; the enclosing transaction still publishes only the complete leaf set and
+  rolls back every partial COPY on failure. A bounded persistent pool is reused only
+  for the same worker count. Workers return compact preformatted COPY chunks, and a
+  failed shard cancels the remaining pipeline. Small scoped jobs remain
 inline so ordinary edits do not pay process-startup cost. The staging
 performance collector runs the real rebuild in an exact 4-core/4-GiB cgroup,
 uses one warm-up plus three measured runs for both 30,685 active sources

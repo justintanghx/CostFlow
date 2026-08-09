@@ -3004,6 +3004,7 @@ def test_import_second_client_readback_loads_real_authority_view(
         projection_revision="view-revision-11",
         content_hash="0" * 64,
     )
+    real_main_window._v2_cloud_publication_error = "transient authority publication error"
     real_main_window._v2_cloud_change_worker = SimpleNamespace(isRunning=lambda: True)
     second = SimpleNamespace(
         window=real_main_window,
@@ -3143,15 +3144,22 @@ def test_off_process_import_drains_projection_jobs_before_stable_readback(
         runtime_binding=_git_binding(),
     )
     lifecycle: list[str] = []
+    real_main_window._v2_cloud_org_id = "org-a"
+    real_main_window._v2_cloud_project_id = "project-a"
+    real_main_window._v2_cloud_selected_project_ids = ("project-a",)
 
     class SecondDesktop:
         def __init__(self) -> None:
             self.window = SimpleNamespace(
+                _v2_cloud_org_id="org-a",
                 _v2_skip_cloud_change_listener_once=True,
                 _v2_cloud_change_worker=SimpleNamespace(isRunning=lambda: True),
             )
 
         def load_view(self, view, *, keep_change_listener=False):
+            assert self.window._v2_cloud_org_id == "org-a"
+            assert self.window._v2_cloud_project_id == "project-a"
+            assert self.window._v2_cloud_selected_project_ids == ("project-a",)
             lifecycle.append(f"second_preload:{view}:{keep_change_listener}")
             return SimpleNamespace()
 

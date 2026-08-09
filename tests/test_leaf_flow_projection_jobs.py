@@ -820,6 +820,7 @@ def test_manual_projection_overlaps_the_existing_delete_and_preserves_order(
 
         monkeypatch.setattr(leaf_projection, "checkpoint_job", checkpoint)
         monkeypatch.setattr(leaf_projection, "_automatic_projection_batches", project)
+        monkeypatch.setattr(leaf_projection, "_projection_worker_count", lambda _count: 2)
         result = await leaf_projection.rebuild_flow_leaf_projection(
             cursor,
             source_key="",
@@ -2221,6 +2222,54 @@ def test_parallel_chunk_rebuild_preserves_source_and_leaf_order(
     assert sum(batch.row_count for batch in batches) == sum(batch.row_count for batch in baseline)
     assert sum(batch.row_count for batch in baseline) > len(sources)
     assert discarded == []
+
+    submitted.clear()
+    streamed: list[ProjectionCopyBatch] = []
+
+    async def stream_in_shard_order():
+        async def accept(batch: ProjectionCopyBatch) -> None:
+            streamed.append(batch)
+
+        task = asyncio.create_task(
+            leaf_projection._automatic_projection_batches(
+                sources,
+                project_rows=project_rows,
+                cost_code_rows=cost_code_rows,
+                vendor_rows=[],
+                contract_rows=[],
+                project_identities={},
+                output_revision=9,
+                sequential_engine=None,
+                sequential_vendor_resolver=None,
+                copy_batch_sink=accept,
+            )
+        )
+        completed_count = 0
+        while not task.done():
+            for _pool, _indices, future, result in reversed(submitted[completed_count:]):
+                future.set_result(result)
+            completed_count = len(submitted)
+            await asyncio.sleep(0)
+        return await task
+
+    streamed_result, returned_batches = asyncio.run(stream_in_shard_order())
+    expected_shards = leaf_projection._projection_shards(sources, worker_count)
+    expected_stream = [
+        leaf_projection._project_initialized_automatic_copy_chunk((shard, 9))
+        for _key, shard in expected_shards
+    ]
+
+    assert streamed_result == {}
+    assert returned_batches == ()
+    assert [(pools.index(pool), indices) for pool, indices, _future, _result in submitted] == [
+        (key[0], tuple(index for index, _source in shard)) for key, shard in expected_shards
+    ]
+    assert b"".join(chunk for batch in streamed for chunk in batch.chunks) == b"".join(
+        chunk for batch in expected_stream for chunk in batch.chunks
+    )
+    assert sum(batch.row_count for batch in streamed) == sum(
+        batch.row_count for batch in expected_stream
+    )
 
     submitted.clear()
 

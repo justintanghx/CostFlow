@@ -4674,6 +4674,12 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
     incremental_types = {str(item) for item in scenario["incremental_job_types"]}
     view = scenario["view"]
     query_spec = _request_spec_for_query(view)
+    query_row_target = int(query_spec["params"]["limit"])
+    first_page_row_target = query_row_target
+    if str(view.get("view_key") or "") == "flow":
+        from costflow.services.cloud_runtime import _FLOW_PAGE_LIMIT
+
+        first_page_row_target = _FLOW_PAGE_LIMIT
     run_id = uuid.uuid4().hex
     desktop = None
     desktops: list[_DesktopHarness] = []
@@ -4767,9 +4773,23 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
                 publication_stage="initial_view_publication",
             )
             samples["view_navigation_feedback_ms"].append(navigation_feedback_ms)
-            if desktop.published_row_count() < 500:
+            published_row_count = desktop.published_row_count()
+            flow_first_page_mismatch = (
+                str(view.get("view_key") or "") == "flow"
+                and published_row_count != first_page_row_target
+            )
+            other_view_row_shortfall = (
+                str(view.get("view_key") or "") != "flow"
+                and published_row_count < first_page_row_target
+            )
+            if flow_first_page_mismatch or other_view_row_shortfall:
+                expected_operator = (
+                    "=" if str(view.get("view_key") or "") == "flow" else ">="
+                )
                 raise SamplingError(
-                    "real MainWindow cold view did not publish at least 500 authoritative rows"
+                    "real MainWindow cold view did not publish its authoritative row target: "
+                    f"expected{expected_operator}{first_page_row_target};"
+                    f"actual={published_row_count}"
                 )
             observations["view_navigation"] = _assert_no_full_recompute(
                 event_name="view_navigation",
@@ -4781,8 +4801,11 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
                 executor, app, lambda: normal_a.request(query_spec, {})
             )
             rows = _rows_from_payload(query_payload)
-            if len(rows) < 500:
-                raise SamplingError(f"500-row query returned only {len(rows)} rows")
+            if len(rows) < query_row_target:
+                raise SamplingError(
+                    "authoritative query returned fewer rows than requested: "
+                    f"expected>={query_row_target};actual={len(rows)}"
+                )
             samples["cold_view_500_ms"].append(cold_ms)
             samples["server_query_500_ms"].append(query_ms)
 
