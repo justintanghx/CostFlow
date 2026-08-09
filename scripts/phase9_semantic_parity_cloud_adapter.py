@@ -4363,6 +4363,7 @@ def main(argv: list[str] | None = None) -> int:
                     token=tokens["account_a"],
                     actor_session_id=sessions["account_a"],
                     operation_id=f"{run_id}:fixture:{bound_fixture_view}",
+                    timeout_seconds=_RUNTIME_VIEW_HTTP_TIMEOUT_SECONDS,
                 )
                 return page
 
