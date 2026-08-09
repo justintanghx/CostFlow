@@ -4498,11 +4498,12 @@ class _TrackedCostFlowProbe:
             if state == "ready" and request:
                 user_id = str(request[0] or "")
                 project_uids = tuple(request[1] or ())
+                worker = self.window.__dict__.get("_v2_permission_snapshot_worker")
                 if is_current(
                     snapshot,
                     user_id=user_id,
                     project_uids=project_uids,
-                ):
+                ) and (worker is None or not worker.isRunning()):
                     return
             if state == "unavailable":
                 error = str(self.window.__dict__.get("_v2_permission_snapshot_error") or "")

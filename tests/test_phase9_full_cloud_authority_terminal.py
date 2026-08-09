@@ -79,7 +79,11 @@ def _scenario(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, di
             },
             "project_id": "project-1",
         },
-        "ui_runtime": {},
+        "ui_runtime": {
+            "org_id": "local",
+            "account_a_env": "COSTFLOW_UI_ACCOUNT_A",
+            "account_b_env": "COSTFLOW_UI_ACCOUNT_B",
+        },
         "imports": [
             {
                 "import_type": identity,
@@ -568,6 +572,10 @@ def test_scenario_binds_managed_loopback_runtime_contract(
     assert (
         scenario.runtime_contract_path
         == Path(raw["runtime"]["managed_runtime_contract"]["path"]).resolve()
+    )
+    assert scenario.ui_account_env == (
+        ("COSTFLOW_UI_ACCOUNT_A", "11111111-1111-4111-8111-111111111111"),
+        ("COSTFLOW_UI_ACCOUNT_B", "22222222-2222-4222-8222-222222222222"),
     )
     contract_path = scenario.runtime_contract_path
     payload = json.loads(contract_path.read_text(encoding="utf-8"))
@@ -1170,9 +1178,11 @@ def test_real_ui_driver_dispatches_exact_action_and_identity(
     scenario = tmp_path / "scenario.json"
     scenario.write_text("{}", encoding="utf-8")
     captured: list[list[str]] = []
+    captured_environments: list[dict[str, str]] = []
 
     def fake_run(command: list[str], **kwargs: object) -> SimpleNamespace:
         captured.append(command)
+        captured_environments.append(dict(kwargs["env"]))  # type: ignore[arg-type]
         action = command[command.index("--action") + 1]
         output = Path(command[command.index("--output") + 1])
         action_payload = (
@@ -1217,6 +1227,10 @@ def test_real_ui_driver_dispatches_exact_action_and_identity(
         scenario_path=scenario,
         work_dir=tmp_path,
         binding={"commit": "a" * 40, "tree": "b" * 40},
+        account_env=(
+            ("COSTFLOW_UI_ACCOUNT_A", "11111111-1111-4111-8111-111111111111"),
+            ("COSTFLOW_UI_ACCOUNT_B", "22222222-2222-4222-8222-222222222222"),
+        ),
     )
 
     canary = driver.startup_canary()
@@ -1224,6 +1238,11 @@ def test_real_ui_driver_dispatches_exact_action_and_identity(
 
     assert canary["permission_snapshot_state"] == "ready"
     assert receipt["source_batch_id"] == "batch-1"
+    assert all(
+        environment["COSTFLOW_UI_ACCOUNT_A"] == "11111111-1111-4111-8111-111111111111"
+        and environment["COSTFLOW_UI_ACCOUNT_B"] == "22222222-2222-4222-8222-222222222222"
+        for environment in captured_environments
+    )
     assert captured == [
         [
             authority.sys.executable,
@@ -1285,6 +1304,7 @@ def test_real_ui_driver_rejects_driver_or_checkout_receipt_drift(
         scenario_path=scenario,
         work_dir=tmp_path,
         binding={"commit": "a" * 40, "tree": "b" * 40},
+        account_env=(("ACCOUNT_A", "account-a"), ("ACCOUNT_B", "account-b")),
     )
 
     with pytest.raises(TerminalExecutionError, match="ui_driver_identity_mismatch"):
@@ -1319,6 +1339,7 @@ def test_real_ui_driver_preserves_child_exception_type_message_and_id(
         scenario_path=scenario,
         work_dir=tmp_path,
         binding={"commit": "a" * 40, "tree": "b" * 40},
+        account_env=(("ACCOUNT_A", "account-a"), ("ACCOUNT_B", "account-b")),
     )
 
     with pytest.raises(TerminalExecutionError) as captured:
@@ -1347,6 +1368,7 @@ def test_real_ui_driver_missing_output_preserves_exit_streams_and_context(
         scenario_path=scenario,
         work_dir=tmp_path,
         binding={"commit": "a" * 40, "tree": "b" * 40},
+        account_env=(("ACCOUNT_A", "account-a"), ("ACCOUNT_B", "account-b")),
     )
 
     with pytest.raises(TerminalExecutionError) as caught:
@@ -1396,6 +1418,7 @@ def test_real_ui_driver_timeout_uses_last_child_progress_receipt(
         scenario_path=scenario,
         work_dir=tmp_path,
         binding={"commit": "a" * 40, "tree": "b" * 40},
+        account_env=(("ACCOUNT_A", "account-a"), ("ACCOUNT_B", "account-b")),
     )
 
     with pytest.raises(TerminalExecutionError) as caught:

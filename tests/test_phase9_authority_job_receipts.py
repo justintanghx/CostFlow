@@ -69,7 +69,13 @@ def test_collect_matrix_keeps_running_after_one_job_failure(monkeypatch) -> None
     fixtures = [
         {"job_type": item, "request": {"job_type": item}} for item in sorted(KNOWN_JOB_TYPES)
     ]
-    scenario = SimpleNamespace(binding={"commit": "a" * 40}, jobs=fixtures)
+    scenario = SimpleNamespace(
+        binding={
+            "commit": "a" * 40,
+        },
+        jobs=fixtures,
+        project_id="S0014",
+    )
     seen: list[str] = []
     fixture_events: list[object] = []
 
@@ -83,8 +89,8 @@ def test_collect_matrix_keeps_running_after_one_job_failure(monkeypatch) -> None
             raise RuntimeError("deterministic terminal red")
         return _passing_receipt(job_type)
 
-    async def capture_fixture_state(_connection, *, run_id):
-        fixture_events.append(("capture", run_id))
+    async def capture_fixture_state(_connection, *, run_id, authority_project_id):
+        fixture_events.append(("capture", run_id, authority_project_id))
         return {"row_count": 30_685, "content_hash": "a" * 64}
 
     async def restore_fixture_state(_connection, state, *, run_id):
@@ -100,6 +106,7 @@ def test_collect_matrix_keeps_running_after_one_job_failure(monkeypatch) -> None
     )
     monkeypatch.setattr(receipts, "_acquire_worker_isolation", _no_op)
     monkeypatch.setattr(receipts, "_release_worker_isolation", _no_op)
+    monkeypatch.setattr(receipts, "_prepare_vendor_fixture", _no_op)
 
     payload = asyncio.run(
         receipts.collect_job_matrix(
@@ -113,7 +120,7 @@ def test_collect_matrix_keeps_running_after_one_job_failure(monkeypatch) -> None
 
     assert seen == sorted(KNOWN_JOB_TYPES)
     assert fixture_events == [
-        ("capture", "authority-test"),
+        ("capture", "authority-test", "S0014"),
         (
             "restore",
             "authority-test",
@@ -284,6 +291,9 @@ def test_ai_fixture_reopens_existing_row_with_monotonic_revision() -> None:
     }
     assert prepared["request"]["scope"] == {"project_id": "S0014"}
     assert prepared["request"]["project_ids"] == ["S0014"]
+    assert prepared["_terminal_request_scope"] == {
+        "source_records": [{"source_key": "speed_lark", "record_key": "row-1"}]
+    }
     rows_payload = next(
         params[4]
         for sql, params in connection.cursor_value.calls

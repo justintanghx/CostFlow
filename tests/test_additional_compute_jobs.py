@@ -270,7 +270,16 @@ def test_registry_contains_only_truthful_persisted_output_handlers() -> None:
 
 def test_source_fingerprint_persists_business_content_without_transient_paths() -> None:
     cursor = _Cursor(
-        fetchones=[None, {"revision": 2}],
+        fetchones=[
+            None,
+            {"revision": 2},
+            {
+                "extra_count": 0,
+                "missing_count": 0,
+                "source_count": 1,
+                "fingerprint_count": 1,
+            },
+        ],
         fetchalls=[
             [
                 {
@@ -291,6 +300,9 @@ def test_source_fingerprint_persists_business_content_without_transient_paths() 
                 "fingerprint_source_rows",
                 source_key="speed_lark",
                 source_batch_id="batch-1",
+                request_scope={
+                    "source_records": [{"source_key": "speed_lark", "record_key": "r1"}]
+                },
             ),
         )
     )
@@ -307,11 +319,51 @@ def test_source_fingerprint_persists_business_content_without_transient_paths() 
     assert "source_artifact_path" not in source_select
     assert "imported_at" not in source_select
     assert "updated_at" not in source_select
+    assert "join scoped" in source_select
+    assert "full join" in sql
+
+    mismatch = _Cursor(
+        fetchones=[
+            None,
+            {"revision": 2},
+            {
+                "extra_count": 0,
+                "missing_count": 1,
+                "source_count": 1,
+                "fingerprint_count": 0,
+            },
+        ],
+        fetchalls=[[]],
+    )
+    with pytest.raises(RuntimeError, match="identity verification failed"):
+        asyncio.run(
+            fingerprint_source_rows(
+                mismatch,
+                _job("fingerprint_source_rows", source_key="speed_lark"),
+            )
+        )
 
 
 def test_source_fingerprint_revisions_are_scoped_per_source() -> None:
     cursor = _Cursor(
-        fetchones=[None, {"revision": 0}, None, {"revision": 0}],
+        fetchones=[
+            None,
+            {"revision": 0},
+            {
+                "extra_count": 0,
+                "missing_count": 0,
+                "source_count": 0,
+                "fingerprint_count": 0,
+            },
+            None,
+            {"revision": 0},
+            {
+                "extra_count": 0,
+                "missing_count": 0,
+                "source_count": 0,
+                "fingerprint_count": 0,
+            },
+        ],
         fetchalls=[[], []],
     )
 
@@ -1524,6 +1576,12 @@ def test_scoped_project_rollup_copies_forward_unchanged_projects_into_one_revisi
     )
     assert "project_id=any(%s::text[])" in current_insert[0].lower()
     assert current_insert[1] == (5, "local", ["project-1"])
+    current_revision_copy_forward = next(
+        call
+        for call in cursor.calls
+        if call[0].lower().startswith("update business_project_rollup_rows")
+    )
+    assert current_revision_copy_forward[1] == (5, "local")
     assert "select org_id,project_id,values,output_revision" in sql
     output_insert = next(
         call
@@ -1531,6 +1589,53 @@ def test_scoped_project_rollup_copies_forward_unchanged_projects_into_one_revisi
         if "insert into business_project_rollup_outputs" in call[0].lower()
     )
     assert len(str(output_insert[1][5])) == 64
+
+    copied_values = {"summary_project_id": "project-1"}
+    copied_hash = canonical_content_hash([{"project_id": "project-1", "values": copied_values}])
+    no_project_cursor = _Cursor(
+        fetchones=[
+            None,
+            {"output_revision": 9},
+            {
+                "project_ids": [],
+                "request_scope": {
+                    "source_records": [{"source_key": "speed_lark", "record_key": "row-1"}]
+                },
+            },
+            {"revision": 4},
+            {
+                "project_ids": ["project-1"],
+                "row_count": 1,
+                "content_hash": copied_hash,
+            },
+        ],
+        fetchalls=[[{"project_id": "project-1", "values": copied_values}]],
+    )
+    no_project_result = asyncio.run(
+        rebuild_project_rollup(
+            no_project_cursor,
+            _job(
+                "recalculate_project_rollups",
+                operation_id="operation-1",
+                project_ids=[],
+                request_scope={
+                    "source_records": [{"source_key": "speed_lark", "record_key": "row-1"}]
+                },
+            ),
+        )
+    )
+
+    assert no_project_result == ProjectRollupResult(output_revision=5, row_count=1)
+    no_project_sql = "\n".join(statement.lower() for statement, _params in no_project_cursor.calls)
+    assert "job_type='recalculate_supplier_rollups'" in no_project_sql
+    assert "select project_ids,request_scope from business_compute_jobs" in no_project_sql
+    assert "order by project_id" in no_project_sql
+    no_project_output = next(
+        call
+        for call in no_project_cursor.calls
+        if "insert into business_project_rollup_outputs" in call[0].lower()
+    )
+    assert no_project_output[1][5] == copied_hash
 
 
 def test_full_project_rollup_replaces_all_current_rows_and_preserves_snapshot_identity() -> None:

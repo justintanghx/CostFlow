@@ -4097,6 +4097,17 @@ def test_current_import_permission_snapshot_is_warmed_before_entry(
     )
     real_main_window._v2_permission_snapshot = snapshot
 
+    class PermissionWorker:
+        def __init__(self) -> None:
+            self.running_checks = 0
+
+        def isRunning(self) -> bool:
+            self.running_checks += 1
+            return self.running_checks == 1
+
+    permission_worker = PermissionWorker()
+    real_main_window._v2_permission_snapshot_worker = permission_worker
+
     def prefetch(project_uids=(), *, force: bool = False) -> bool:
         calls.append((tuple(project_uids), force))
         return True
@@ -4135,6 +4146,7 @@ def test_current_import_permission_snapshot_is_warmed_before_entry(
     probe._await_current_permission_snapshot()
 
     assert calls == [((), True)]
+    assert permission_worker.running_checks == 2
 
 
 def test_i18n_terminal_uses_real_retranslate_entry(real_main_window, tmp_path: Path) -> None:

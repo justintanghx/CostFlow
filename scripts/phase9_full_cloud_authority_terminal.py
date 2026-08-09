@@ -69,6 +69,8 @@ from costflow.services.business_api_source_imports import (  # noqa: E402
     SOURCE_FILE_IMPORT_TYPES,
 )
 from scripts.phase9_full_cloud_authority_ui_driver import (  # noqa: E402
+    DriverContractError,
+    _environment_name,
     local_compute_probe_contract,
 )
 from scripts.phase9_runtime_authority_audit import (  # noqa: E402
@@ -1634,6 +1636,7 @@ class Scenario:
     session_b: str
     session_denied: str
     project_id: str
+    ui_account_env: tuple[tuple[str, str], ...]
     imports: list[dict[str, Any]]
     mutations: list[dict[str, Any]]
     jobs: list[dict[str, Any]]
@@ -1739,6 +1742,36 @@ def load_scenario(
             (last_credential_error or TerminalCredentialError("terminal_dsn_invalid")).code
         ) from None
     dsn = dsn_credential.value()
+    runtime_contract = _semantic_runtime_contract(runtime_contract_path)
+    ui_runtime = raw.get("ui_runtime")
+    if (
+        not isinstance(ui_runtime, dict)
+        or not {"org_id", "account_a_env", "account_b_env"} <= set(ui_runtime)
+        or str(ui_runtime.get("org_id") or "").strip() != runtime_contract["org_id"]
+    ):
+        raise TerminalInputError("ui_runtime_account_env_invalid")
+    try:
+        ui_env_names = {
+            "account_a": _environment_name(
+                ui_runtime.get("account_a_env"),
+                code="ui_runtime_account_env_invalid",
+            ),
+            "account_b": _environment_name(
+                ui_runtime.get("account_b_env"),
+                code="ui_runtime_account_env_invalid",
+            ),
+        }
+    except DriverContractError as exc:
+        raise TerminalInputError("ui_runtime_account_env_invalid") from exc
+    if len({name.casefold() for name in ui_env_names.values()}) != 2:
+        raise TerminalInputError("ui_runtime_account_env_invalid")
+    ui_account_env = tuple(
+        (
+            ui_env_names[identity],
+            str(runtime_contract["identities"][identity]["user_id"]),
+        )
+        for identity in ("account_a", "account_b")
+    )
 
     def secret(name: str) -> str:
         env_name = str(runtime.get(name) or "").strip()
@@ -1807,6 +1840,7 @@ def load_scenario(
         session_b=str(sessions["b"]),
         session_denied=str(sessions["denied"]),
         project_id=project_id,
+        ui_account_env=ui_account_env,
         imports=import_rows,
         mutations=mutation_rows,
         jobs=job_rows,
@@ -2416,6 +2450,7 @@ class RealUiDriver:
         scenario_path: Path,
         work_dir: Path,
         binding: dict[str, Any],
+        account_env: Sequence[tuple[str, str]],
     ) -> None:
         self.command = (sys.executable, "-m", REAL_UI_DRIVER_MODULE)
         self.scenario_path = scenario_path
@@ -2425,6 +2460,12 @@ class RealUiDriver:
             "tree": str(binding["tree"]),
         }
         self.driver = _fixed_ui_driver_descriptor()
+        self.account_env = {
+            str(name): str(value)
+            for name, value in account_env
+        }
+        if len(self.account_env) != 2:
+            raise TerminalInputError("ui_runtime_account_env_invalid")
 
     def _run(self, action: str, identity: str = "") -> dict[str, Any]:
         output = (
@@ -2454,6 +2495,7 @@ class RealUiDriver:
                 text=True,
                 timeout=child_timeout,
                 check=False,
+                env={**os.environ, **self.account_env},
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
             child_outcome = safe_subprocess_evidence(
@@ -4277,6 +4319,7 @@ def main(argv: list[str] | None = None) -> int:
                         scenario_path=args.scenario,
                         work_dir=Path(temp),
                         binding=scenario.binding,
+                        account_env=scenario.ui_account_env,
                     ),
                     job_timeout_seconds=args.job_timeout_seconds,
                 )

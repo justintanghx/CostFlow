@@ -198,7 +198,7 @@ async def rebuild_flow_leaf_projection(
     )
     copy_batch_queue: asyncio.Queue[ProjectionCopyBatch | None] | None = None
     if callable(getattr(cur, "copy", None)) and projection_worker_count > 1:
-        copy_batch_queue = asyncio.Queue(maxsize=projection_worker_count)
+        copy_batch_queue = asyncio.Queue(maxsize=projection_worker_count * 2)
 
     async def project_batches() -> tuple[
         dict[int, list[FlowLeafProjectionRow]],
@@ -692,9 +692,21 @@ async def _automatic_projection_batches(
                     )
                 ] = key
 
-            for key in shard_order:
-                if key[1] == 0:
-                    submit_shard(key)
+            next_publish_index = 0
+            next_submit_index = 0
+            lookahead = max(worker_count, worker_count * 2)
+
+            def fill_submission_window() -> None:
+                nonlocal next_submit_index
+                window_end = min(
+                    len(shard_order),
+                    next_publish_index + lookahead,
+                )
+                while next_submit_index < window_end:
+                    submit_shard(shard_order[next_submit_index])
+                    next_submit_index += 1
+
+            fill_submission_window()
             if progress_state is not None:
                 progress_state.update(
                     stage="flow_leaf_projection",
@@ -708,7 +720,6 @@ async def _automatic_projection_batches(
                 total=progress_denominator,
             )
             published_sources = 0
-            next_publish_index = 0
             last_checkpoint_at = loop.time()
             while futures:
                 completed, _pending = await asyncio.wait(
@@ -729,11 +740,8 @@ async def _automatic_projection_batches(
                         published_batches.append(batch)
                     else:
                         await copy_batch_sink(batch)
-                    lane_index, part_index = key
-                    next_key = (lane_index, part_index + 1)
-                    if next_key in shard_by_key:
-                        submit_shard(next_key)
                     next_publish_index += 1
+                fill_submission_window()
                 completed_sources = min(len(sources), _projection_progress())
                 checkpoint_due = loop.time() - last_checkpoint_at >= 0.15
                 if completed_sources > published_sources or checkpoint_due:

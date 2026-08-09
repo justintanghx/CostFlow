@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -92,6 +93,45 @@ async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjecti
             detail_rows=int(manifest.get("detail_rows") or 0),
             rollup_rows=int(manifest.get("rollup_rows") or 0),
             leaf_rows=int(manifest.get("leaf_rows") or 0),
+        )
+    raw_job_project_ids = job.get("project_ids") or []
+    if isinstance(raw_job_project_ids, str):
+        try:
+            raw_job_project_ids = json.loads(raw_job_project_ids)
+        except json.JSONDecodeError:
+            raw_job_project_ids = []
+    affected_project_ids = {
+        str(project_id or "").strip()
+        for project_id in raw_job_project_ids
+        if str(project_id or "").strip()
+    } if isinstance(raw_job_project_ids, list) else set()
+    if source_records is not None:
+        source_keys = [item[0] for item in source_records]
+        record_keys = [item[1] for item in source_records]
+        await cur.execute(
+            """with scoped(source_key,record_key) as (
+              select * from unnest(%s::text[], %s::text[])
+            )
+            select distinct affected.recognized_project_id
+            from (
+              select projection.recognized_project_id
+              from business_flow_projection_rows projection
+              join scoped on scoped.source_key=projection.source_key
+                and scoped.record_key=projection.record_key
+              union all
+              select leaf.recognized_project_id
+              from business_flow_projection_leaf_rows leaf
+              join scoped on scoped.source_key=leaf.source_key
+                and scoped.record_key=leaf.record_key
+              where leaf.is_leaf=true
+            ) affected
+            where coalesce(affected.recognized_project_id,'')<>''""",
+            (source_keys, record_keys),
+        )
+        affected_project_ids.update(
+            str(row.get("recognized_project_id") or "").strip()
+            for row in await cur.fetchall()
+            if str(row.get("recognized_project_id") or "").strip()
         )
     output_revision = current_revision + 1
     source_keys: list[str] = []
@@ -234,6 +274,44 @@ async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjecti
         output_revision=output_revision,
         job=job,
     )
+    if source_records is not None:
+        await cur.execute(
+            """with scoped(source_key,record_key) as (
+              select * from unnest(%s::text[], %s::text[])
+            )
+            select distinct affected.recognized_project_id
+            from (
+              select projection.recognized_project_id
+              from business_flow_projection_rows projection
+              join scoped on scoped.source_key=projection.source_key
+                and scoped.record_key=projection.record_key
+              union all
+              select leaf.recognized_project_id
+              from business_flow_projection_leaf_rows leaf
+              join scoped on scoped.source_key=leaf.source_key
+                and scoped.record_key=leaf.record_key
+              where leaf.is_leaf=true
+            ) affected
+            where coalesce(affected.recognized_project_id,'')<>''""",
+            (source_keys, record_keys),
+        )
+        affected_project_ids.update(
+            str(row.get("recognized_project_id") or "").strip()
+            for row in await cur.fetchall()
+            if str(row.get("recognized_project_id") or "").strip()
+        )
+        await cur.execute(
+            """update business_compute_jobs
+            set project_ids=%s::jsonb
+            where operation_id=%s
+              and status not in ('succeeded','cancelled','dead')
+              and job_type in ('recalculate_supplier_rollups',
+                               'recalculate_project_rollups')""",
+            (
+                json.dumps(sorted(affected_project_ids), separators=(",", ":")),
+                str(job.get("operation_id") or ""),
+            ),
+        )
     await checkpoint_job(job, stage="flow_projection_rollup", current=2, total=3)
     await cur.execute(
         """

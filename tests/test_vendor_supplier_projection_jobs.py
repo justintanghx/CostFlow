@@ -40,6 +40,29 @@ class _VendorCursor:
             self._rows = [{"output_revision": 11}]
         elif "from business_projection_revisions" in normalized and "for update" in normalized:
             self._rows = [{"revision": 4}]
+        elif "with active_identities as" in normalized:
+            self._rows = [
+                {
+                    "active_identity_count": 5,
+                    "current_resolution_count": 5,
+                    "missing_resolution_count": 0,
+                    "duplicate_resolution_count": 0,
+                    "stale_batch_count": 0,
+                    "stale_revision_count": 0,
+                    "missing_match_key_count": 0,
+                }
+            ]
+        elif (
+            "count(*) as row_count" in normalized
+            and "from business_vendor_resolution_rows" in normalized
+        ):
+            self._rows = [
+                {
+                    "row_count": 5,
+                    "min_output_revision": 5,
+                    "max_output_revision": 5,
+                }
+            ]
         elif "from cloud_vendor_master" in normalized:
             self._rows = [
                 {
@@ -150,22 +173,48 @@ class _VendorCursor:
 
 
 class _SupplierCursor:
-    def __init__(self) -> None:
+    def __init__(self, *, persisted_project_ids: tuple[str, ...] = ("project-1",)) -> None:
         self.calls: list[tuple[str, tuple[Any, ...]]] = []
         self.rowcount = 1
         self._rows: list[dict[str, Any]] = []
+        self.persisted_project_ids = persisted_project_ids
 
     async def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
         normalized = " ".join(sql.split()).lower()
         self.calls.append((normalized, tuple(params)))
-        if "from business_supplier_rollup_outputs" in normalized:
+        if (
+            "from business_supplier_rollup_outputs" in normalized
+            and "where output_revision" in normalized
+        ):
+            self._rows = [{"row_count": 4, "leaf_output_revision": 11}]
+        elif "from business_supplier_rollup_outputs" in normalized:
             self._rows = []
         elif (
             "from business_compute_jobs" in normalized and "rebuild_vendor_resolution" in normalized
         ):
             self._rows = [{"output_revision": 5}]
+        elif "select project_ids,request_scope from business_compute_jobs" in normalized:
+            self._rows = [
+                {
+                    "project_ids": list(self.persisted_project_ids),
+                    "request_scope": {
+                        "source_records": [{"source_key": "speed_lark", "record_key": "row-1"}]
+                    },
+                }
+            ]
         elif "from business_projection_revisions" in normalized and "for update" in normalized:
             self._rows = [{"revision": 2}]
+        elif "count(*) as row_count" in normalized and "supplier_rollup_rows" in normalized:
+            self._rows = [
+                {
+                    "row_count": 4,
+                    "min_output_revision": 3,
+                    "max_output_revision": 3,
+                    "min_vendor_resolution_revision": 5,
+                    "max_vendor_resolution_revision": 5,
+                    "leaf_output_revision": 11,
+                }
+            ]
         elif "from cloud_vendor_master" in normalized:
             self._rows = [
                 {
@@ -420,6 +469,13 @@ def test_vendor_resolution_preserves_user_override_and_recomputes_all_automatic_
         oracle.method,
         oracle.score,
     )
+    revision_copy_forward = next(
+        call
+        for call in cursor.calls
+        if call[0].startswith("update business_vendor_resolution_rows")
+    )
+    assert revision_copy_forward[1] == (5, "local")
+    assert any("with active_identities as" in sql for sql, _params in cursor.calls)
 
 
 def test_vendor_match_key_uses_effective_python_casefold_semantics() -> None:
@@ -463,7 +519,8 @@ def test_supplier_rollup_includes_zero_master_and_leaf_unmatched_totals() -> Non
         "job_id": "supplier-job-1",
         "job_type": "recalculate_supplier_rollups",
         "operation_id": "operation-1",
-        "project_ids": ["project-1"],
+        "project_ids": [],
+        "request_scope": {"source_records": [{"source_key": "speed_lark", "record_key": "row-1"}]},
     }
 
     result = asyncio.run(recalculate_supplier_rollups(cursor, job))
@@ -543,6 +600,27 @@ def test_supplier_rollup_includes_zero_master_and_leaf_unmatched_totals() -> Non
     assert "join source_transactions source" in leaf_query
     assert "dynamic.column='include_in_dynamic'" in leaf_query
     assert "not in ('rejected','recalled')" in leaf_query
+    assert any(
+        "select project_ids,request_scope from business_compute_jobs" in sql
+        for sql, _params in cursor.calls
+    )
+    assert any(
+        "update business_supplier_rollup_rows" in sql and "vendor_resolution_revision" in sql
+        for sql, _params in cursor.calls
+    )
+
+    no_project_cursor = _SupplierCursor(persisted_project_ids=())
+    no_project_result = asyncio.run(recalculate_supplier_rollups(no_project_cursor, job))
+    assert no_project_result == SupplierRollupResult(
+        output_revision=3,
+        row_count=4,
+        vendor_resolution_revision=5,
+        leaf_output_revision=11,
+    )
+    no_project_sql = "\n".join(sql for sql, _params in no_project_cursor.calls)
+    assert "from cloud_vendor_master" not in no_project_sql
+    assert "where output_revision=%s" in no_project_sql
+    assert "update business_supplier_rollup_rows" in no_project_sql
 
 
 def test_vendor_and_supplier_jobs_replay_their_typed_manifests_without_writes() -> None:
@@ -612,14 +690,17 @@ def test_upstream_dependency_gates_never_write_fake_outputs() -> None:
     vendor_cursor = _ReplayCursor(None)
     supplier_cursor = _ReplayCursor(None)
 
-    with pytest.raises(RuntimeError, match="matching persisted leaf projection"):
+    with pytest.raises(RuntimeError, match="persisted flow projection"):
         asyncio.run(
             rebuild_vendor_resolution(
                 vendor_cursor,
                 {
                     "job_id": "vendor-blocked",
+                    "operation_id": "missing-operation",
                     "source_key": "speed",
-                    "source_batch_id": "missing-batch",
+                    "request_scope": {
+                        "source_records": [{"source_key": "speed", "record_key": "row-1"}]
+                    },
                 },
             )
         )
@@ -637,6 +718,10 @@ def test_upstream_dependency_gates_never_write_fake_outputs() -> None:
     assert not any(
         "insert into business_vendor_resolution_rows" in sql
         or "insert into business_vendor_resolution_outputs" in sql
+        for sql, _params in vendor_cursor.calls
+    )
+    assert any(
+        "job_type in ('rebuild_split_rows','rebuild_project_resolution')" in sql
         for sql, _params in vendor_cursor.calls
     )
     assert not any(

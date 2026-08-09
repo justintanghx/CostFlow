@@ -644,6 +644,11 @@ def test_profile_mutation_uses_mainwindow_dispatch_and_persisted_job_duration():
         created_at = "2026-08-01T01:00:00.000Z"
         finished_at = "2026-08-01T01:00:00.025Z"
         restore_error = ""
+        restore_job = {
+            "job_id": "restore-job-1",
+            "job_type": "recalculate_project_rollups",
+            "project_ids": ["project-1"],
+        }
 
         @classmethod
         def jobs(cls):
@@ -680,11 +685,30 @@ def test_profile_mutation_uses_mainwindow_dispatch_and_persisted_job_duration():
                     40.0,
                     {},
                 )
+            if spec["path"].startswith("/jobs/run-once?"):
+                job = cls.restore_job if "restore-job-1" in spec["path"] else queued_job
+                return (
+                    {
+                        "attempted": 1,
+                        "completed": 1,
+                        "failed": 0,
+                        "items": [{**job, "status": "succeeded"}],
+                    },
+                    1.0,
+                    {},
+                )
             assert spec["path"] == "/restore"
             call_order.append("restore_get")
             if cls.restore_error:
                 raise mod.SamplingError(cls.restore_error)
-            return ({"event_sequence": 8}, 1.0, {})
+            return (
+                {
+                    "event_sequence": 8,
+                    "queued_jobs": [dict(cls.restore_job)],
+                },
+                1.0,
+                {},
+            )
 
     class Secondary:
         @staticmethod
@@ -864,7 +888,12 @@ def test_profile_mutation_uses_mainwindow_dispatch_and_persisted_job_duration():
         "content_hash": "after",
         "published_row_count": 1,
     }
-    assert success_calls == ["/jobs/job-1", "/restore"]
+    assert success_calls == [
+        "/jobs/run-once?max_jobs=1&job_ids=job-1",
+        "/jobs/job-1",
+        "/restore",
+        "/jobs/run-once?max_jobs=1&job_ids=restore-job-1",
+    ]
     assert result["incremental_projection_ms"] == 25.0
     assert result["job_poll_samples_ms"][0] >= 35.0
     assert result["incremental_projection_ms"] < result["job_poll_samples_ms"][0]

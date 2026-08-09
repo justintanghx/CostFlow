@@ -2932,12 +2932,14 @@ def test_phase3_projection_delivery_reads_jobs_sse_and_final_qt_snapshot(
 def test_live_desktop_load_view_only_retains_listener_when_requested() -> None:
     mod = _load_module()
     cancelled: list[bool] = []
-    snapshot = object()
+    target_scope = "scope:cost_summary"
+    snapshot = SimpleNamespace(scope=target_scope)
     desktop = SimpleNamespace(
         window=SimpleNamespace(
             _v2_view_mode=None,
             _v2_cloud_snapshot=snapshot,
             _v2_cloud_snapshot_worker=None,
+            _v2_cloud_scope_for_mode=lambda _mode: target_scope,
             _v2_request_authoritative_view=lambda _mode: True,
             _v2_cancel_cloud_change_listener=lambda: cancelled.append(True),
         ),
@@ -2961,7 +2963,8 @@ def test_live_desktop_load_view_only_retains_listener_when_requested() -> None:
 def test_live_desktop_load_view_quiesces_prior_snapshot_worker() -> None:
     mod = _load_module()
     order = []
-    snapshot = object()
+    target_scope = "scope:cost_summary"
+    snapshot = SimpleNamespace(scope=target_scope)
 
     class Worker:
         def isRunning(self):
@@ -2978,20 +2981,21 @@ def test_live_desktop_load_view_quiesces_prior_snapshot_worker() -> None:
         _v2_view_mode=None,
         _v2_cloud_snapshot=None,
         _v2_cloud_snapshot_worker=Worker(),
+        _v2_cloud_scope_for_mode=lambda _mode: target_scope,
         _v2_cloud_publication_error="",
         _v2_cloud_fail_closed_reason="",
         _v2_cancel_cloud_change_listener=lambda: None,
     )
 
     def request(_mode):
-        assert order == ["cancel", ("wait", 100)]
+        assert order == ["cancel", ("wait", 10)]
         window._v2_cloud_snapshot = snapshot
         return True
 
     window._v2_request_authoritative_view = request
     desktop = SimpleNamespace(
         window=window,
-        app=SimpleNamespace(processEvents=lambda: None),
+        app=SimpleNamespace(processEvents=lambda *_args: None),
         contract=SimpleNamespace(timeout_seconds=0.1),
     )
 
@@ -3004,11 +3008,27 @@ def test_live_desktop_reuses_scoped_startup_snapshot_without_second_request() ->
 
     requests: list[object] = []
     cancelled: list[bool] = []
-    snapshot = object()
+    target_scope = "scope:cost_summary"
+    snapshot = SimpleNamespace(scope=target_scope)
+
+    class Worker:
+        running = True
+
+        def isRunning(self) -> bool:
+            return self.running
+
+        def cancel(self) -> None:
+            self.running = False
+
+        def wait(self, _timeout_ms: int) -> bool:
+            return not self.running
+
     window = SimpleNamespace(
         _v2_view_mode=ViewMode.COST_SUMMARY,
         _v2_cloud_snapshot=None,
-        _v2_cloud_snapshot_worker=SimpleNamespace(isRunning=lambda: True),
+        _v2_cloud_snapshot_worker=Worker(),
+        _v2_cloud_loading_scope=target_scope,
+        _v2_cloud_scope_for_mode=lambda _mode: target_scope,
         _v2_cloud_publication_error="",
         _v2_cloud_fail_closed_reason="",
         _v2_request_authoritative_view=lambda mode: requests.append(mode),
@@ -3016,7 +3036,7 @@ def test_live_desktop_reuses_scoped_startup_snapshot_without_second_request() ->
     )
     calls = 0
 
-    def process_events() -> None:
+    def process_events(*_args) -> None:
         nonlocal calls
         calls += 1
         if calls == 2:
@@ -3045,11 +3065,13 @@ def test_live_desktop_starts_one_scoped_request_when_no_startup_snapshot_exists(
     mod = _load_module()
 
     requests: list[object] = []
-    snapshot = object()
+    target_scope = "scope:cost_summary"
+    snapshot = SimpleNamespace(scope=target_scope)
     window = SimpleNamespace(
         _v2_view_mode=None,
         _v2_cloud_snapshot=None,
         _v2_cloud_snapshot_worker=None,
+        _v2_cloud_scope_for_mode=lambda _mode: target_scope,
         _v2_cloud_publication_error="",
         _v2_cloud_fail_closed_reason="",
         _v2_cancel_cloud_change_listener=lambda: None,
@@ -3081,10 +3103,12 @@ def test_live_desktop_starts_one_scoped_request_when_no_startup_snapshot_exists(
 
 def test_live_desktop_load_view_preserves_safe_publication_failure_code() -> None:
     mod = _load_module()
+    target_scope = "scope:cost_summary"
     window = SimpleNamespace(
         _v2_view_mode=None,
         _v2_cloud_snapshot=None,
         _v2_cloud_snapshot_worker=SimpleNamespace(isRunning=lambda: False),
+        _v2_cloud_scope_for_mode=lambda _mode: target_scope,
         _v2_cloud_publication_error=(
             "Cloud data unavailable; local fallback disabled: "
             "financial contract scope mismatch [diagnostics_id=opaque]"
@@ -3110,11 +3134,13 @@ def test_live_desktop_load_view_preserves_safe_publication_failure_code() -> Non
 
 def test_live_desktop_load_view_drains_queued_loaded_signal_after_worker_stops() -> None:
     mod = _load_module()
-    snapshot = object()
+    target_scope = "scope:cost_summary"
+    snapshot = SimpleNamespace(scope=target_scope)
     window = SimpleNamespace(
         _v2_view_mode=None,
         _v2_cloud_snapshot=None,
         _v2_cloud_snapshot_worker=SimpleNamespace(isRunning=lambda: False),
+        _v2_cloud_scope_for_mode=lambda _mode: target_scope,
         _v2_cloud_publication_error="",
         _v2_cloud_fail_closed_reason="",
         _v2_request_authoritative_view=lambda _mode: True,
@@ -3164,7 +3190,7 @@ def test_live_desktop_close_stops_transport_before_snapshot_worker_join() -> Non
     desktop = SimpleNamespace(
         window=window,
         http=SimpleNamespace(close=lambda: order.append("http.close")),
-        app=SimpleNamespace(processEvents=lambda: order.append("events")),
+        app=SimpleNamespace(processEvents=lambda *_args: order.append("events")),
         contract=SimpleNamespace(timeout_seconds=0.1),
         sqlite_probe=SimpleNamespace(detach=lambda: order.append("probe.detach")),
         db=SimpleNamespace(close=lambda: order.append("db.close")),
@@ -3172,11 +3198,12 @@ def test_live_desktop_close_stops_transport_before_snapshot_worker_join() -> Non
 
     mod.LiveDesktop.close(desktop)
 
-    assert order[:4] == [
+    assert order[:5] == [
         "listener.cancel",
         "http.close",
         "snapshot.cancel",
-        ("snapshot.wait", 100),
+        "events",
+        ("snapshot.wait", 10),
     ]
     assert order.count("http.close") == 1
     assert order[-2:] == ["window.deleteLater", "events"]

@@ -48,7 +48,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import MethodType
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -3465,6 +3465,46 @@ def _run_profile_mutation(
             full_job_types=full_job_types,
             expected_project_id=expected_project_id,
         )
+        target_job_ids = [str(item["job_id"]) for item in validated_jobs]
+        execute_path = "/jobs/run-once?" + urlencode(
+            [("max_jobs", str(len(target_job_ids)))]
+            + [("job_ids", job_id) for job_id in target_job_ids]
+        )
+        (execute_response, _, _), _, _ = _measure_nonblocking(
+            executor,
+            app,
+            lambda: primary.request(
+                {
+                    "service": "business",
+                    "method": "POST",
+                    "path": execute_path,
+                },
+                substitutions,
+            ),
+        )
+        execute_items = execute_response.get("items")
+        execute_by_id = (
+            {
+                str(item.get("job_id") or "").strip(): item
+                for item in execute_items
+                if isinstance(item, dict)
+            }
+            if isinstance(execute_items, list)
+            else {}
+        )
+        if (
+            execute_response.get("attempted") != len(target_job_ids)
+            or execute_response.get("completed") != len(target_job_ids)
+            or execute_response.get("failed") != 0
+            or not isinstance(execute_items, list)
+            or len(execute_items) != len(target_job_ids)
+            or set(execute_by_id) != set(target_job_ids)
+            or any(
+                str(item.get("status") or "") != "succeeded"
+                for item in execute_by_id.values()
+            )
+        ):
+            raise SamplingError("incremental projection exact job execution failed")
         incremental_started = time.perf_counter()
 
         def poll_incremental_jobs() -> tuple[float, list[int], list[float]]:
@@ -3583,6 +3623,57 @@ def _run_profile_mutation(
                 raise SamplingError(
                     f"{profile} staging mutation restore omitted its event sequence"
                 )
+            restore_jobs = restore_response.get("queued_jobs")
+            if not isinstance(restore_jobs, list) or not restore_jobs:
+                raise SamplingError(
+                    f"{profile} staging mutation restore omitted its projection jobs"
+                )
+            validated_restore_jobs = _validate_incremental_jobs(
+                restore_jobs,
+                allowed_job_types=allowed_job_types,
+                full_job_types=full_job_types,
+                expected_project_id=expected_project_id,
+            )
+            restore_job_ids = [str(item["job_id"]) for item in validated_restore_jobs]
+            restore_execute_path = "/jobs/run-once?" + urlencode(
+                [("max_jobs", str(len(restore_job_ids)))]
+                + [("job_ids", job_id) for job_id in restore_job_ids]
+            )
+            (restore_execute, _, _), _, _ = _measure_nonblocking(
+                executor,
+                app,
+                lambda: primary.request(
+                    {
+                        "service": "business",
+                        "method": "POST",
+                        "path": restore_execute_path,
+                    },
+                    substitutions,
+                ),
+            )
+            restore_items = restore_execute.get("items")
+            restore_by_id = (
+                {
+                    str(item.get("job_id") or "").strip(): item
+                    for item in restore_items
+                    if isinstance(item, dict)
+                }
+                if isinstance(restore_items, list)
+                else {}
+            )
+            if (
+                restore_execute.get("attempted") != len(restore_job_ids)
+                or restore_execute.get("completed") != len(restore_job_ids)
+                or restore_execute.get("failed") != 0
+                or not isinstance(restore_items, list)
+                or len(restore_items) != len(restore_job_ids)
+                or set(restore_by_id) != set(restore_job_ids)
+                or any(
+                    str(item.get("status") or "") != "succeeded"
+                    for item in restore_by_id.values()
+                )
+            ):
+                raise SamplingError("staging restore exact job execution failed")
             desktop.wait_for_listener_publication(
                 view_key,
                 previous=restore_before,

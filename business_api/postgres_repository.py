@@ -1151,11 +1151,11 @@ class PostgresBusinessRepository:
                 project_ids,
                 source_key,
                 source_batch_id,
-                request_scope,
                 source_detail,
                 rows_imported,
                 rows_skipped,
                 status,
+                request_scope,
                 created_at
             from business_compute_jobs
             where audit_id = %s
@@ -1234,6 +1234,7 @@ class PostgresBusinessRepository:
                 project_ids,
                 source_key,
                 source_batch_id,
+                request_scope,
                 source_detail,
                 rows_imported,
                 rows_skipped,
@@ -1301,6 +1302,7 @@ class PostgresBusinessRepository:
                     ],
                     source_key=str(job["source_key"] or ""),
                     source_batch_id=str(job["source_batch_id"] or ""),
+                    request_scope=dict(job.get("request_scope") or {}),
                 )
                 for job in job_rows
             ],
@@ -2140,7 +2142,19 @@ class PostgresBusinessRepository:
                         "",
                     ),
                 )
+                affected_record_keys: list[str] = []
                 if body.import_mode == "snapshot":
+                    await cur.execute(
+                        """select record_key from source_transactions
+                        where source_key=%s and coalesce(is_deleted,0)=0
+                        order by record_key""",
+                        (source_key,),
+                    )
+                    affected_record_keys.extend(
+                        str(item["record_key"] or "").strip()
+                        for item in await cur.fetchall()
+                        if str(item["record_key"] or "").strip()
+                    )
                     await cur.execute(
                         """update source_transactions
                         set revision=%s,is_deleted=1,deleted_at=now()
@@ -2148,7 +2162,6 @@ class PostgresBusinessRepository:
                         (next_revision, source_key),
                     )
                 rows_imported = 0
-                affected_record_keys: list[str] = []
                 for import_row in body.rows:
                     record_key = str(import_row.get("record_key") or "").strip()
                     if not record_key:
@@ -2461,6 +2474,13 @@ class PostgresBusinessRepository:
                     content_hash=source_content_hash,
                 )
                 queued_jobs: list[QueuedJob] = []
+                scoped_record_keys = tuple(sorted(set(affected_record_keys)))
+                request_scope = {
+                    "source_records": [
+                        {"source_key": source_key, "record_key": record_key}
+                        for record_key in scoped_record_keys
+                    ]
+                }
                 for job_type in impact.compute_jobs:
                     job = QueuedJob(
                         job_id=uuid.uuid4().hex,
@@ -2469,6 +2489,7 @@ class PostgresBusinessRepository:
                         project_ids=[],
                         source_key=source_key,
                         source_batch_id=source_batch_id,
+                        request_scope=request_scope,
                     )
                     queued_jobs.append(job)
                     await cur.execute(
@@ -2486,9 +2507,10 @@ class PostgresBusinessRepository:
                             source_detail,
                             rows_imported,
                             rows_skipped,
-                            status
+                            status,
+                            request_scope
                         )
-                        values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                         """,
                         (
                             job.job_id,
@@ -2504,6 +2526,7 @@ class PostgresBusinessRepository:
                             rows_imported,
                             max(0, int(body.rows_skipped or 0)),
                             job.status,
+                            Jsonb(request_scope),
                         ),
                     )
         return SourceImportResponse(

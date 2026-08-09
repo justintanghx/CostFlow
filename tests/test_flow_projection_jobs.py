@@ -102,6 +102,8 @@ def test_record_scoped_projection_never_treats_empty_source_key_as_full_rebuild(
     )
     job = _job(
         source_key="",
+        operation_id="operation-1",
+        project_ids=["direct-project"],
         request_scope={
             "source_records": [
                 {"source_key": "speed_lark", "record_key": "speed:1"},
@@ -127,6 +129,11 @@ def test_record_scoped_projection_never_treats_empty_source_key_as_full_rebuild(
         params[:2] == (["ramp", "speed_lark"], ["ramp:2", "speed:1"])
         for _sql, params in scoped_calls
     )
+    downstream_update = next(
+        call for call in cursor.calls if "update business_compute_jobs" in call[0].lower()
+    )
+    assert "status not in ('succeeded','cancelled','dead')" in downstream_update[0].lower()
+    assert downstream_update[1] == ('["direct-project"]', "operation-1")
 
 
 def test_explicit_empty_record_scope_is_a_noop_not_a_full_rebuild() -> None:

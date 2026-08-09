@@ -3626,18 +3626,28 @@ class LiveDesktop:
             mode = ViewMode(view_key)
         except ValueError as exc:
             raise DriverContractError(f"authority_view_unknown:{view_key}") from exc
+        target_scope = self.window._v2_cloud_scope_for_mode(mode)
         worker = getattr(self.window, "_v2_cloud_snapshot_worker", None)
         snapshot = getattr(self.window, "_v2_cloud_snapshot", None)
+        snapshot_scope = getattr(snapshot, "scope", None) or getattr(
+            getattr(snapshot, "manifest", None), "scope", None
+        )
+        loading_scope = self.window.__dict__.get("_v2_cloud_loading_scope")
         can_reuse = (
             reuse_inflight
             and getattr(self.window, "_v2_view_mode", None) == mode
-            and (worker is not None or snapshot is not None)
+            and (
+                (worker is not None and loading_scope == target_scope)
+                or (snapshot is not None and snapshot_scope == target_scope)
+            )
         )
+        owned_worker = worker if can_reuse and loading_scope == target_scope else None
         if not can_reuse:
             _quiesce_phase3_qt_worker(
                 worker,
                 timeout_seconds=self.contract.timeout_seconds,
                 error_code=f"authority_prior_worker_timeout:{view_key}",
+                app=self.app,
             )
             self.app.processEvents()
             self.window._v2_view_mode = mode
@@ -3645,6 +3655,7 @@ class LiveDesktop:
                 raise RuntimeEvidenceError(
                     f"authority_view_request_rejected:{view_key}"
                 )
+            owned_worker = getattr(self.window, "_v2_cloud_snapshot_worker", None)
         wait_timeout = (
             self.contract.timeout_seconds
             if wait_timeout_seconds is None
@@ -3652,53 +3663,82 @@ class LiveDesktop:
         )
         deadline = time.monotonic() + wait_timeout
         worker_stopped_at: float | None = None
-        while True:
-            self.app.processEvents()
-            worker = getattr(self.window, "_v2_cloud_snapshot_worker", None)
-            snapshot = getattr(self.window, "_v2_cloud_snapshot", None)
-            if snapshot is not None:
-                if not keep_change_listener:
-                    self.window._v2_cancel_cloud_change_listener()
-                return snapshot
-            if (
-                getattr(self.window, "_v2_cloud_publication_error", "")
-                or getattr(self.window, "_v2_cloud_fail_closed_reason", "")
-            ):
-                raise RuntimeEvidenceError(
-                    _authority_publication_failure_code(self.window, view_key)
-                )
-            if worker is not None and not worker.isRunning():
+        try:
+            while True:
                 self.app.processEvents()
+                worker = getattr(self.window, "_v2_cloud_snapshot_worker", None)
                 snapshot = getattr(self.window, "_v2_cloud_snapshot", None)
-                if snapshot is not None:
+                snapshot_scope = getattr(snapshot, "scope", None) or getattr(
+                    getattr(snapshot, "manifest", None), "scope", None
+                )
+                if snapshot is not None and snapshot_scope == target_scope:
+                    _quiesce_phase3_qt_worker(
+                        owned_worker,
+                        timeout_seconds=self.contract.timeout_seconds,
+                        error_code=f"authority_view_worker_timeout:{view_key}",
+                        app=self.app,
+                    )
                     if not keep_change_listener:
                         self.window._v2_cancel_cloud_change_listener()
                     return snapshot
-                if (
-                    getattr(self.window, "_v2_cloud_publication_error", "")
-                    or getattr(self.window, "_v2_cloud_fail_closed_reason", "")
-                ):
+                if getattr(self.window, "_v2_cloud_fail_closed_reason", ""):
                     raise RuntimeEvidenceError(
-                        _authority_publication_failure_code(
-                            self.window,
-                            view_key,
+                        _authority_publication_failure_code(self.window, view_key)
+                    )
+                if worker is None or not worker.isRunning():
+                    self.app.processEvents()
+                    snapshot = getattr(self.window, "_v2_cloud_snapshot", None)
+                    snapshot_scope = getattr(snapshot, "scope", None) or getattr(
+                        getattr(snapshot, "manifest", None), "scope", None
+                    )
+                    if snapshot is not None and snapshot_scope == target_scope:
+                        if not keep_change_listener:
+                            self.window._v2_cancel_cloud_change_listener()
+                        return snapshot
+                    if (
+                        getattr(self.window, "_v2_cloud_publication_error", "")
+                        or getattr(self.window, "_v2_cloud_fail_closed_reason", "")
+                    ):
+                        raise RuntimeEvidenceError(
+                            _authority_publication_failure_code(
+                                self.window,
+                                view_key,
+                            )
                         )
-                    )
-                worker_stopped_at = worker_stopped_at or time.monotonic()
-                if time.monotonic() - worker_stopped_at >= 0.05:
-                    raise RuntimeEvidenceError(
+                    worker_stopped_at = worker_stopped_at or time.monotonic()
+                    if time.monotonic() - worker_stopped_at >= 0.05:
+                        raise RuntimeEvidenceError(
+                            f"authority_view_not_published:{view_key}"
+                        )
+                else:
+                    worker_stopped_at = None
+                if time.monotonic() >= deadline:
+                    code = (
                         f"authority_view_not_published:{view_key}"
+                        if worker_stopped_at is not None
+                        else f"authority_view_timeout:{view_key}"
                     )
-            else:
-                worker_stopped_at = None
-            if time.monotonic() >= deadline:
-                code = (
-                    f"authority_view_not_published:{view_key}"
-                    if worker_stopped_at is not None
-                    else f"authority_view_timeout:{view_key}"
+                    raise RuntimeEvidenceError(code)
+                time.sleep(0.002)
+        except BaseException:
+            cleanup_worker = owned_worker
+            try:
+                _quiesce_phase3_qt_worker(
+                    cleanup_worker,
+                    timeout_seconds=self.contract.timeout_seconds,
+                    error_code=f"authority_view_cleanup_timeout:{view_key}",
+                    app=self.app,
                 )
-                raise RuntimeEvidenceError(code)
-            time.sleep(0.002)
+            except Exception:
+                pass
+            if (
+                cleanup_worker is not None
+                and self.window.__dict__.get("_v2_cloud_snapshot_worker")
+                is cleanup_worker
+                and not cleanup_worker.isRunning()
+            ):
+                self.window._v2_cloud_snapshot_worker = None
+            raise
 
 
 class Phase3ProjectionObserver:

@@ -13,6 +13,7 @@ from costflow.project_map import ProjectIndex, ProjectResolver, make_project
 from costflow.services.contract_matching import LeafKey, LedgerContract, match_contracts
 
 from .currency import BASE_CURRENCY
+from .flow_leaf_projection import source_record_scope
 from .job_control import checkpoint_job
 
 ORG_ID = "local"
@@ -47,6 +48,11 @@ async def fingerprint_source_rows(
     job_id = _text(job.get("job_id"))
     source_key = _text(job.get("source_key"))
     source_batch_id = _text(job.get("source_batch_id"))
+    source_records = source_record_scope(job)
+    if source_records is not None and (
+        not source_key or any(item[0] != source_key for item in source_records)
+    ):
+        raise RuntimeError("source fingerprint record scope must match its source key")
     await checkpoint_job(job, stage="fingerprint_source_rows", current=0, total=1)
     await cur.execute(
         """select output_revision,row_count from business_source_fingerprint_outputs
@@ -62,10 +68,11 @@ async def fingerprint_source_rows(
 
     projection_key = f"source_fingerprint:{source_key or '__all__'}"
     output_revision = await _next_projection_revision(cur, projection_key)
-    where = "and source_key=%s" if source_key else ""
-    params: tuple[Any, ...] = (source_key,) if source_key else ()
-    await cur.execute(
-        f"""select source_key,record_key,flow_type,request_no,status,desc_project,
+    if source_records is None:
+        where = "and source_key=%s" if source_key else ""
+        params: tuple[Any, ...] = (source_key,) if source_key else ()
+        await cur.execute(
+            f"""select source_key,record_key,flow_type,request_no,status,desc_project,
                    has_attachment,url,attachment_count,desc_reason,desc_details,
                    desc_cost_code,sw_cost_code,payer,payee,amount,flow_split_amount,
                    sw_split_amount,d_door_numbers,fg_door_numbers,desc_project_addr,
@@ -74,15 +81,55 @@ async def fingerprint_source_rows(
             from source_transactions
             where coalesce(is_deleted,0)=0 {where}
             order by source_key,record_key""",
-        params,
-    )
-    rows = [dict(row) for row in await cur.fetchall()]
-    if source_key:
+            params,
+        )
+        rows = [dict(row) for row in await cur.fetchall()]
+    elif source_records:
+        source_keys, record_keys = zip(*source_records, strict=True)
+        await cur.execute(
+            """with scoped(source_key,record_key) as (
+              select * from unnest(%s::text[],%s::text[])
+            )
+            select source.source_key,source.record_key,source.flow_type,
+                   source.request_no,source.status,source.desc_project,
+                   source.has_attachment,source.url,source.attachment_count,
+                   source.desc_reason,source.desc_details,source.desc_cost_code,
+                   source.sw_cost_code,source.payer,source.payee,source.amount,
+                   source.flow_split_amount,source.sw_split_amount,
+                   source.d_door_numbers,source.fg_door_numbers,
+                   source.desc_project_addr,source.sw_project_addr,
+                   source.split_row_type,source.split_basis,source.remark,
+                   source.source_sheet,source.source_row,source.source_record_id,
+                   source.raw_json
+            from source_transactions source
+            join scoped on scoped.source_key=source.source_key
+             and scoped.record_key=source.record_key
+            where coalesce(source.is_deleted,0)=0
+            order by source.source_key,source.record_key""",
+            (list(source_keys), list(record_keys)),
+        )
+        rows = [dict(row) for row in await cur.fetchall()]
+    else:
+        rows = []
+    if source_records is not None and source_records:
+        source_keys, record_keys = zip(*source_records, strict=True)
+        await cur.execute(
+            """with scoped(source_key,record_key) as (
+              select * from unnest(%s::text[],%s::text[])
+            )
+            delete from business_source_fingerprint_rows fingerprint
+            using scoped
+            where fingerprint.org_id=%s
+              and fingerprint.source_key=scoped.source_key
+              and fingerprint.record_key=scoped.record_key""",
+            (list(source_keys), list(record_keys), ORG_ID),
+        )
+    elif source_records is None and source_key:
         await cur.execute(
             "delete from business_source_fingerprint_rows where org_id=%s and source_key=%s",
             (ORG_ID, source_key),
         )
-    else:
+    elif source_records is None:
         await cur.execute(
             "delete from business_source_fingerprint_rows where org_id=%s",
             (ORG_ID,),
@@ -108,6 +155,33 @@ async def fingerprint_source_rows(
                 current=index,
                 total=total_rows,
             )
+    fingerprint_scope_sql = "and source_key=%s" if source_key else ""
+    fingerprint_scope_params: tuple[Any, ...] = (source_key,) if source_key else ()
+    await cur.execute(
+        f"""select
+          count(*) filter(where source.record_key is null) as extra_count,
+          count(*) filter(where fingerprint.record_key is null) as missing_count,
+          count(source.record_key) as source_count,
+          count(fingerprint.record_key) as fingerprint_count
+        from (
+          select source_key,record_key from source_transactions
+          where coalesce(is_deleted,0)=0 {fingerprint_scope_sql}
+        ) source
+        full join (
+          select source_key,record_key from business_source_fingerprint_rows
+          where org_id=%s {fingerprint_scope_sql}
+        ) fingerprint using(source_key,record_key)""",
+        (*fingerprint_scope_params, ORG_ID, *fingerprint_scope_params),
+    )
+    identity = await cur.fetchone() or {}
+    source_count = int(identity.get("source_count") or 0)
+    fingerprint_count = int(identity.get("fingerprint_count") or 0)
+    if (
+        int(identity.get("missing_count") or 0) != 0
+        or int(identity.get("extra_count") or 0) != 0
+        or source_count != fingerprint_count
+    ):
+        raise RuntimeError("source fingerprint identity verification failed")
     await _store_projection_revision(cur, projection_key, output_revision)
     await cur.execute(
         """insert into business_source_fingerprint_outputs(
@@ -119,10 +193,13 @@ async def fingerprint_source_rows(
             SOURCE_FINGERPRINT_JOB_TYPE,
             source_key,
             source_batch_id,
-            len(rows),
+            fingerprint_count,
         ),
     )
-    return SourceFingerprintResult(output_revision=output_revision, row_count=len(rows))
+    return SourceFingerprintResult(
+        output_revision=output_revision,
+        row_count=fingerprint_count,
+    )
 
 
 async def recalculate_contract_rollups(
