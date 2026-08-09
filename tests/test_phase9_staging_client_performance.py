@@ -2499,6 +2499,78 @@ def test_desktop_empty_capture_does_not_relax_listener_publication_rows(monkeypa
     assert desktop.app.calls >= 6
     assert desktop.window._v2_cloud_snapshot is restored
 
+    epoch_published = SimpleNamespace(
+        scope=scope,
+        event_sequence=13,
+        revision="flow:13",
+        content_hash="d" * 64,
+    )
+    stale_worker = Worker(2, False)
+    current_listener = Worker(3, True)
+    Window._v2_cloud_snapshot = restored
+    Window._v2_cloud_snapshot_worker = stale_worker
+    Window._v2_cloud_change_worker = current_listener
+    Window._v2_cloud_change_scope = scope
+    Window._v2_cloud_change_generation = 3
+    Window._v2_cloud_authority_state.current_generation = 3
+    Window._v2_cloud_loading_scope = None
+    Window._v2_cloud_publication_error = (
+        "Cloud data unavailable; local fallback disabled: "
+        "cloud authority changed while the snapshot was loading"
+    )
+    GridModel.current_rows = []
+
+    class EpochApp:
+        calls = 0
+
+        def processEvents(self):
+            self.calls += 1
+            if self.calls == 3:
+                Window._v2_cloud_snapshot = epoch_published
+                Window._v2_cloud_publication_error = ""
+                GridModel.current_rows = [SimpleNamespace(cells={"row_id": "row-1"})]
+
+    desktop.app = EpochApp()
+    epoch_elapsed_ms = desktop.wait_for_listener_publication(
+        "flow",
+        previous={
+            "scope": desktop._publication_marker(restored)["scope"],
+            "view_key": "flow",
+            "event_sequence": 12,
+            "revision": "flow:12",
+            "content_hash": "c" * 64,
+        },
+        minimum_event_sequence=13,
+        require_content_change=True,
+    )
+    assert epoch_elapsed_ms >= 0
+
+    Window._v2_cloud_snapshot = restored
+    Window._v2_cloud_snapshot_worker = stale_worker
+    Window._v2_cloud_change_worker = Worker(3, False)
+    Window._v2_cloud_publication_error = (
+        "Cloud data unavailable; local fallback disabled: "
+        "cloud authority changed while the snapshot was loading"
+    )
+    GridModel.current_rows = []
+    desktop.app = SimpleNamespace(processEvents=lambda: None)
+    with pytest.raises(
+        mod.SamplingError,
+        match="current cloud snapshot failed to publish",
+    ):
+        desktop.wait_for_listener_publication(
+            "flow",
+            previous={
+                "scope": desktop._publication_marker(restored)["scope"],
+                "view_key": "flow",
+                "event_sequence": 12,
+                "revision": "flow:12",
+                "content_hash": "c" * 64,
+            },
+            minimum_event_sequence=13,
+            require_content_change=True,
+        )
+
 
 def test_desktop_load_view_waits_for_current_listener_http_admission(monkeypatch):
     mod = _module()

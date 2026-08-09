@@ -3084,11 +3084,39 @@ class _DesktopHarness:
                 current_worker = getattr(self.window, "_v2_cloud_snapshot_worker", None)
                 detail = str(getattr(self.window, "_v2_cloud_publication_error", "") or "").strip()
                 loading_scope = getattr(self.window, "_v2_cloud_loading_scope", None)
+                change_worker = getattr(self.window, "_v2_cloud_change_worker", None)
+                change_scope = getattr(self.window, "_v2_cloud_change_scope", None)
+                change_scope_marker = (
+                    (
+                        str(getattr(change_scope, "account_id", "") or ""),
+                        str(getattr(change_scope, "org_id", "") or ""),
+                        str(getattr(change_scope, "project_id", "") or ""),
+                        str(getattr(change_scope, "view_key", "") or ""),
+                        tuple(
+                            str(value)
+                            for value in (getattr(change_scope, "project_ids", ()) or ())
+                        ),
+                    )
+                    if change_scope is not None
+                    else None
+                )
+                change_is_running = getattr(change_worker, "isRunning", None)
+                recoverable_epoch_change = (
+                    detail.endswith("cloud authority changed while the snapshot was loading")
+                    and expected_scope is not None
+                    and change_worker is not None
+                    and callable(change_is_running)
+                    and bool(change_is_running())
+                    and change_scope_marker == expected_scope
+                    and int(getattr(change_worker, "_generation", 0) or 0)
+                    == int(getattr(self.window, "_v2_cloud_change_generation", 0) or 0)
+                )
                 if (
                     current_worker is worker
                     and detail
                     and loading_scope is None
                     and not self._worker_is_current(worker)
+                    and not recoverable_epoch_change
                 ):
                     raise SamplingError(
                         "real MainWindow current cloud snapshot failed to publish: " + detail

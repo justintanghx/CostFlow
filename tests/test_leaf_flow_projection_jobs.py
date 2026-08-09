@@ -697,7 +697,7 @@ def test_reused_manual_trees_route_recognition_overlay_through_parallel_batches(
         )
     )
 
-    assert calls == [(1, True), (0, False)]
+    assert calls == [(0, False), (1, True)]
     assert result.leaf_rows == 1
     persisted = _inserted_rows(cursor, "business_flow_projection_leaf_rows")
     assert persisted[0]["row_id"] == "manual-leaf"
@@ -791,7 +791,7 @@ def test_manual_projection_overlaps_the_existing_delete_and_preserves_order(
             is_manual = manual_rows_by_index is not None
             offset = kwargs["progress_current_offset"]
             calls.append((is_manual, offset))
-            if is_manual:
+            if not is_manual:
                 await cursor.delete_started.wait()
                 assert not cursor.release_delete.is_set()
                 kwargs["progress_state"].update(
@@ -804,8 +804,11 @@ def test_manual_projection_overlaps_the_existing_delete_and_preserves_order(
                     total=2,
                 )
                 assert not cursor.release_delete.is_set()
+                await kwargs["copy_batch_sink"](
+                    ProjectionCopyBatch(row_count=1, chunks=(b"automatic\n",))
+                )
                 cursor.release_delete.set()
-                return {}, (ProjectionCopyBatch(row_count=1, chunks=(b"manual\n",)),)
+                return {}, ()
             assert cursor.release_delete.is_set()
             kwargs["progress_state"].update(
                 stage="flow_leaf_projection_parallel", current=2, total=2
@@ -816,7 +819,8 @@ def test_manual_projection_overlaps_the_existing_delete_and_preserves_order(
                 current=2,
                 total=2,
             )
-            return {}, (ProjectionCopyBatch(row_count=1, chunks=(b"automatic\n",)),)
+            await kwargs["copy_batch_sink"](ProjectionCopyBatch(row_count=1, chunks=(b"manual\n",)))
+            return {}, ()
 
         monkeypatch.setattr(leaf_projection, "checkpoint_job", checkpoint)
         monkeypatch.setattr(leaf_projection, "_automatic_projection_batches", project)
@@ -833,7 +837,7 @@ def test_manual_projection_overlaps_the_existing_delete_and_preserves_order(
     cursor, calls, durable_currents, result = asyncio.run(invoke())
 
     assert result == 2
-    assert calls == [(True, 0), (False, 1)]
+    assert calls == [(False, 0), (True, 1)]
     assert cursor.copy_writer.chunks == [b"automatic\n", b"manual\n"]
     assert durable_currents == sorted(durable_currents)
 

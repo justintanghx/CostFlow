@@ -4894,6 +4894,7 @@ def test_import_readiness_waits_for_permission_and_refresh_before_quiescing(
     )
 
     mod._wait_live_desktop_import_ready(desktop, progress_callback=progress.append)
+    mod._wait_live_desktop_import_ready(desktop, quiesce=False)
 
     assert quiesced == ["import_startup_worker_timeout"]
     assert progress[0]["startup_step"] == "qt_event_dispatch_start"

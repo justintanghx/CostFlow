@@ -3163,6 +3163,12 @@ def test_off_process_import_drains_projection_jobs_before_stable_readback(
             lifecycle.append(f"second_preload:{view}:{keep_change_listener}")
             return SimpleNamespace()
 
+    class Runtime:
+        @staticmethod
+        def observe_job(job_id):
+            lifecycle.append(f"observe_job:{job_id}")
+            return SimpleNamespace(job_id=job_id, status="succeeded")
+
     probe = harness._TrackedCostFlowProbe(
         context=context,
         window=real_main_window,
@@ -3170,6 +3176,7 @@ def test_off_process_import_drains_projection_jobs_before_stable_readback(
         cleanup_callback=lambda: None,
         backend="postgres_staging",
         second_desktop=SecondDesktop(),
+        runtime=Runtime(),
     )
     fixture_path = tmp_path / "off-process.xlsx"
     fixture_path.write_bytes(b"fixture")
@@ -3242,6 +3249,15 @@ def test_off_process_import_drains_projection_jobs_before_stable_readback(
         window._v2_cloud_snapshot_worker = SnapshotWorker(fixture.import_type)
 
     monkeypatch.setattr(authority_driver, "invoke_import_ui_entry", invoke)
+    monkeypatch.setattr(
+        authority_driver,
+        "_wait_live_desktop_import_ready",
+        lambda desktop, *, quiesce=True: (
+            lifecycle.append("second_permission_ready")
+            if not quiesce and desktop.window._v2_cloud_change_worker.isRunning()
+            else pytest.fail("second import readiness must preserve the live listener")
+        ),
+    )
     monkeypatch.setenv(
         "COSTFLOW_SEMANTIC_CLOUD_DSN",
         "postgresql://127.0.0.1/costflow_semantic_test",
@@ -3339,12 +3355,14 @@ def test_off_process_import_drains_projection_jobs_before_stable_readback(
     assert progress_event_times == sorted(progress_event_times)
     assert lifecycle == [
         "second_preload:off_process_cost:True",
+        "second_permission_ready",
         "confirmed:off_process_cost",
         "run_once:job-fingerprint",
         "run_once:job-split",
         "run_once:job-project",
         "snapshot_cancel:off_process_cost",
         "snapshot_wait:off_process_cost",
+        "observe_job:job-project",
         "primary_readback",
         "second_client_readback",
         "export_readback",
@@ -3356,6 +3374,7 @@ def test_off_process_import_drains_projection_jobs_before_stable_readback(
     assert ramp_result["visible_record_ids"] == ["off-process-1"]
     assert lifecycle == [
         "second_preload:flow:True",
+        "second_permission_ready",
         "confirmed:source_ramp",
         "ramp_jobs_empty",
         "snapshot_cancel:source_ramp",

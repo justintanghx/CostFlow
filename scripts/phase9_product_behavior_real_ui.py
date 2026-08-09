@@ -5091,6 +5091,7 @@ class _TrackedCostFlowProbe:
             if self.context.kind == "current":
                 from scripts.phase9_full_cloud_authority_ui_driver import (
                     _quiesce_phase3_qt_worker,
+                    _wait_live_desktop_import_ready,
                 )
 
                 if self._second_desktop is None:
@@ -5115,6 +5116,10 @@ class _TrackedCostFlowProbe:
                 self._second_desktop.load_view(
                     self._import_readback_view(import_type),
                     keep_change_listener=True,
+                )
+                _wait_live_desktop_import_ready(
+                    self._second_desktop,
+                    quiesce=False,
                 )
                 second_listener = getattr(second_window, "_v2_cloud_change_worker", None)
                 if second_listener is None or not bool(second_listener.isRunning()):
@@ -5256,6 +5261,29 @@ class _TrackedCostFlowProbe:
                 )
                 if self.window.__dict__.get("_v2_cloud_snapshot_worker") is primary_worker:
                     self.window._v2_cloud_snapshot_worker = None
+                if drained_jobs:
+                    if self._runtime is None:
+                        raise HarnessError(
+                            f"primary product runtime is unavailable after import: {import_type}"
+                        )
+                    terminal_job = max(
+                        drained_jobs,
+                        key=lambda row: (
+                            int(row.get("output_revision") or 0),
+                            str(row.get("job_id") or ""),
+                        ),
+                    )
+                    terminal_job_id = str(terminal_job.get("job_id") or "").strip()
+                    observed_job = self._runtime.observe_job(terminal_job_id)
+                    if (
+                        str(getattr(observed_job, "job_id", "") or "")
+                        != terminal_job_id
+                        or str(getattr(observed_job, "status", "") or "") != "succeeded"
+                    ):
+                        raise HarnessError(
+                            f"primary product runtime did not observe terminal import job: "
+                            f"{import_type}"
+                        )
                 state = self._load_primary_import_view(import_type)
                 second_state = self._second_client_import_readback(
                     import_type,

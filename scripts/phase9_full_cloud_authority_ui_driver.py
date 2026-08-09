@@ -3255,6 +3255,7 @@ def _wait_live_desktop_import_ready(
     desktop: Any,
     *,
     progress_callback: Callable[[Mapping[str, Any]], None] | None = None,
+    quiesce: bool = True,
 ) -> None:
     """Wait for shipping permission/startup state before entering a modal import."""
 
@@ -3355,10 +3356,11 @@ def _wait_live_desktop_import_ready(
                 "_wait_live_desktop_import_ready"
             ),
         )
-    _quiesce_live_desktop_for_phase3_action(
-        desktop,
-        error_code="import_startup_worker_timeout",
-    )
+    if quiesce:
+        _quiesce_live_desktop_for_phase3_action(
+            desktop,
+            error_code="import_startup_worker_timeout",
+        )
 
 
 def _quiesce_phase3_diagnostic_threads(*, timeout_seconds: float) -> None:

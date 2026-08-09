@@ -1447,7 +1447,7 @@ def prepare_scenario(
         raise TerminalInputError("prepare_seed_invalid_json") from exc
     if not isinstance(seed, dict) or seed.get("schema") != SCHEMA:
         raise TerminalInputError("prepare_seed_schema_invalid")
-    binding, business_fixture_manifest, business_runtime_contract = (
+    binding, _business_fixture_manifest, business_runtime_contract = (
         _current_business_release_binding(
             business_scenario_path,
             business_gate_path,
@@ -1458,12 +1458,21 @@ def prepare_scenario(
     direct_imports = prepare_inputs.get("imports") if isinstance(prepare_inputs, Mapping) else None
     if isinstance(direct_imports, Mapping):
         import_inputs = _bound_import_fixture_inputs(direct_imports)
-    else:
-        fixture_manifest = (
-            prepare_inputs.get("fixture_manifest")
-            if isinstance(prepare_inputs, Mapping)
-            else business_fixture_manifest
-        )
+    elif "imports" in seed:
+        if not isinstance(seed.get("imports"), list):
+            raise TerminalInputError("prepare_inputs_invalid")
+        top_level_imports: dict[str, dict[str, Any]] = {}
+        for value in seed["imports"]:
+            if not isinstance(value, Mapping):
+                raise TerminalInputError("prepare_inputs_invalid")
+            row = dict(value)
+            import_type = str(row.pop("import_type", "") or "").strip()
+            if not import_type or import_type in top_level_imports:
+                raise TerminalInputError("prepare_import_matrix_mismatch")
+            top_level_imports[import_type] = row
+        import_inputs = _bound_import_fixture_inputs(top_level_imports)
+    elif isinstance(prepare_inputs, Mapping) and "fixture_manifest" in prepare_inputs:
+        fixture_manifest = prepare_inputs.get("fixture_manifest")
         import_inputs = _bound_import_fixture_manifest(
             {
                 "path": fixture_manifest.get("path"),
@@ -1473,6 +1482,8 @@ def prepare_scenario(
             else fixture_manifest,
             binding=binding,
         )
+    else:
+        raise TerminalInputError("prepare_inputs_invalid")
     if not isinstance(import_inputs, dict):
         raise TerminalInputError("prepare_inputs_invalid")
     contract = source_contract()

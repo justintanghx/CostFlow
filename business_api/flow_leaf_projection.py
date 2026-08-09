@@ -192,7 +192,10 @@ async def rebuild_flow_leaf_projection(
         "current": 0,
         "total": total_sources,
     }
-    projection_worker_count = _projection_worker_count(len(automatic_sources))
+    projection_worker_count = max(
+        _projection_worker_count(len(automatic_sources)),
+        _projection_worker_count(len(manual_sources)),
+    )
     copy_batch_queue: asyncio.Queue[ProjectionCopyBatch | None] | None = None
     if callable(getattr(cur, "copy", None)) and projection_worker_count > 1:
         copy_batch_queue = asyncio.Queue(maxsize=projection_worker_count)
@@ -203,6 +206,33 @@ async def rebuild_flow_leaf_projection(
         dict[int, list[FlowLeafProjectionRow]],
         tuple[ProjectionCopyBatch, ...],
     ]:
+        automatic_projection_by_index, automatic_copy_batches = await _automatic_projection_batches(
+            automatic_sources,
+            project_rows=project_rows,
+            cost_code_rows=cost_code_rows,
+            vendor_rows=vendor_rows,
+            contract_rows=contract_rows,
+            project_identities=project_identities,
+            output_revision=output_revision,
+            sequential_engine=None,
+            sequential_vendor_resolver=None,
+            job=runtime_job,
+            progress_current_offset=0,
+            progress_total=total_sources,
+            progress_state=progress_state,
+            copy_batch_sink=(copy_batch_queue.put if copy_batch_queue is not None else None),
+        )
+        if copy_batch_queue is not None:
+            for batch in automatic_copy_batches:
+                await copy_batch_queue.put(batch)
+            automatic_pending_rows = [
+                row
+                for index in range(len(sources))
+                for row in automatic_projection_by_index.get(index, ())
+            ]
+            if automatic_pending_rows:
+                await copy_batch_queue.put(_projection_copy_batch(automatic_pending_rows))
+
         manual_projection_by_index: dict[int, list[FlowLeafProjectionRow]] = {}
         manual_copy_batches: tuple[ProjectionCopyBatch, ...] = ()
         if manual_sources:
@@ -218,9 +248,10 @@ async def rebuild_flow_leaf_projection(
                 sequential_vendor_resolver=None,
                 manual_rows_by_index=manual_rows_by_index,
                 job=runtime_job,
-                progress_current_offset=0,
+                progress_current_offset=len(automatic_sources),
                 progress_total=total_sources,
                 progress_state=progress_state,
+                copy_batch_sink=(copy_batch_queue.put if copy_batch_queue is not None else None),
             )
             if automatic_manual_rows:
                 for index, source in manual_sources:
@@ -235,36 +266,16 @@ async def rebuild_flow_leaf_projection(
                         automatic_manual_rows.get(index, []),
                         manual_rows,
                     )
-        automatic_projection_by_index, automatic_copy_batches = await _automatic_projection_batches(
-            automatic_sources,
-            project_rows=project_rows,
-            cost_code_rows=cost_code_rows,
-            vendor_rows=vendor_rows,
-            contract_rows=contract_rows,
-            project_identities=project_identities,
-            output_revision=output_revision,
-            sequential_engine=None,
-            sequential_vendor_resolver=None,
-            job=runtime_job,
-            progress_current_offset=len(manual_sources),
-            progress_total=total_sources,
-            progress_state=progress_state,
-            copy_batch_sink=(copy_batch_queue.put if copy_batch_queue is not None else None),
-        )
         if copy_batch_queue is not None:
-            for batch in automatic_copy_batches + manual_copy_batches:
+            for batch in manual_copy_batches:
                 await copy_batch_queue.put(batch)
-            projection_rows_by_index = {
-                **automatic_projection_by_index,
-                **manual_projection_by_index,
-            }
-            pending_rows = [
+            manual_pending_rows = [
                 row
                 for index in range(len(sources))
-                for row in projection_rows_by_index.get(index, ())
+                for row in manual_projection_by_index.get(index, ())
             ]
-            if pending_rows:
-                await copy_batch_queue.put(_projection_copy_batch(pending_rows))
+            if manual_pending_rows:
+                await copy_batch_queue.put(_projection_copy_batch(manual_pending_rows))
             await copy_batch_queue.put(None)
         return (
             automatic_projection_by_index,

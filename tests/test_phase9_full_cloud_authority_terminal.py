@@ -363,6 +363,12 @@ def test_prepare_mode_generates_exact_matrices_from_shipping_registries(
         "binding": raw["binding"],
         "runtime": raw["runtime"],
         "ui_runtime": raw["ui_runtime"],
+        "prepare_inputs": {
+            "fixture_manifest": {
+                "path": str(fixture_manifest_path),
+                "sha256": _sha256(fixture_manifest_path),
+            }
+        },
     }
     seed_path = tmp_path / "prepare-seed.json"
     seed_path.write_text(json.dumps(seed), encoding="utf-8")
@@ -478,6 +484,45 @@ def test_prepare_mode_accepts_only_bound_generated_fixture_manifest(
     )
 
     assert prepared["imports"] == fixture_manifest["imports"]
+    roundtrip_output = tmp_path / "prepared-roundtrip.json"
+    roundtrip = authority.prepare_scenario(
+        output,
+        roundtrip_output,
+        business_scenario_path=tmp_path / "business-scenario.json",
+        business_gate_path=tmp_path / "business-gate.json",
+        source_archive_path=Path(raw["binding"]["source_archive_path"]),
+        ramp_staging_contract_path=Path(raw["ramp_staging_contract"]["path"]),
+        ramp_receipt_paths={row["form_key"]: Path(row["path"]) for row in raw["ramp_receipts"]},
+    )
+    assert roundtrip["imports"] == prepared["imports"]
+    missing_inputs = dict(prepared)
+    missing_inputs.pop("imports")
+    missing_inputs_path = tmp_path / "prepared-without-imports.json"
+    missing_inputs_path.write_text(json.dumps(missing_inputs), encoding="utf-8")
+    with pytest.raises(TerminalInputError, match="prepare_inputs_invalid"):
+        authority.prepare_scenario(
+            missing_inputs_path,
+            tmp_path / "prepared-without-imports-output.json",
+            business_scenario_path=tmp_path / "business-scenario.json",
+            business_gate_path=tmp_path / "business-gate.json",
+            source_archive_path=Path(raw["binding"]["source_archive_path"]),
+            ramp_staging_contract_path=Path(raw["ramp_staging_contract"]["path"]),
+            ramp_receipt_paths={row["form_key"]: Path(row["path"]) for row in raw["ramp_receipts"]},
+        )
+    invalid_inputs = dict(prepared)
+    invalid_inputs["imports"] = {}
+    invalid_inputs_path = tmp_path / "prepared-invalid-imports.json"
+    invalid_inputs_path.write_text(json.dumps(invalid_inputs), encoding="utf-8")
+    with pytest.raises(TerminalInputError, match="prepare_inputs_invalid"):
+        authority.prepare_scenario(
+            invalid_inputs_path,
+            tmp_path / "prepared-invalid-imports-output.json",
+            business_scenario_path=tmp_path / "business-scenario.json",
+            business_gate_path=tmp_path / "business-gate.json",
+            source_archive_path=Path(raw["binding"]["source_archive_path"]),
+            ramp_staging_contract_path=Path(raw["ramp_staging_contract"]["path"]),
+            ramp_receipt_paths={row["form_key"]: Path(row["path"]) for row in raw["ramp_receipts"]},
+        )
     tampered = json.loads(seed_path.read_text(encoding="utf-8"))
     first_import = next(iter(tampered["prepare_inputs"]["imports"].values()))
     first_import["sha256"] = "0" * 64

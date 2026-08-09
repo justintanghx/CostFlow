@@ -175,9 +175,9 @@ See [§7.6](#76-redesign-phase-map) for the code/test mapping per phase.
 
 Flow-leaf projection performance uses deterministic persistent single-worker
 lanes with balanced continuous source buffers; workers publish real progress and
-observe cancellation at bounded source intervals. When reusable manual sources
-exist, their projection runs first while the original leaf-row delete is in
-flight, followed by automatic projection, while persistence retains the canonical
+observe cancellation at bounded source intervals. Automatic projection runs
+before reusable manual projection while the original leaf-row delete proceeds in
+parallel; both phases stream through the same persistence queue in canonical
 automatic-then-manual COPY order and bytes. Exactly one publisher emits compute
 progress or same-current heartbeats at a time. Production job evidence requires
 numeric progress checkpoints no more than 500 ms apart and stable `cancelled`
@@ -2038,8 +2038,9 @@ Focused projection/cancellation coverage in
 `test_leaf_flow_projection_jobs.py`, `test_compute_job_cancel_progress.py` and
 `test_phase9_staging_client_performance.py` proves that every configured
 parallel lane uses the initialized process worker without a parent CPU thread,
-manual projection performs real work during the leaf delete without changing
-automatic-then-manual COPY ordering, progress has a single monotonic publisher,
+automatic and manual projection share the persistence queue while computation
+overlaps the leaf delete without changing automatic-then-manual COPY ordering,
+progress has a single monotonic publisher,
 and cancellation or cleanup failure drains or terminates every owned worker
 without being hidden. The 500 ms progress / 1,000 ms stable-cancellation budgets
 remain fail-closed.
