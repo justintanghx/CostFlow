@@ -3747,6 +3747,10 @@ def test_semantic_loopback_runtime_persists_sanitized_child_outcome_before_raise
         "COSTFLOW_SEMANTIC_CLOUD_DSN",
         "postgresql://user:dsn-secret@127.0.0.1/costflow_semantic_test",
     )
+    monkeypatch.setenv(
+        cloud.SEMANTIC_CLEANUP_DSN_ENV,
+        "postgresql://admin:cleanup-secret@127.0.0.1/costflow_semantic_test",
+    )
     monkeypatch.setenv("COSTFLOW_SEMANTIC_ACCOUNT_A_TOKEN", "account-a-secret")
     monkeypatch.setenv("COSTFLOW_SEMANTIC_ACCOUNT_B_TOKEN", "account-b-secret")
     recorded: list[dict] = []

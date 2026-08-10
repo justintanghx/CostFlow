@@ -2419,6 +2419,18 @@ def test_signed_build_cli_emits_deterministic_sandbox_compatible_manifest(
         pre_sign_evidence["candidate_behavior"].read_text(encoding="utf-8")
     )
     candidate_payload["signed_gui_action_manifest"] = {"schema": "test-only"}
+    candidate_payload["signed_gui_input_binding"] = {
+        label: {
+            "path": str(path.resolve()),
+            "size": path.stat().st_size,
+            "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        }
+        for label, path in {
+            "candidate_fixture": tmp_path / "fixture.json",
+            "runtime_required_manifest": tmp_path / "runtime.json",
+            "operation_manifest": tmp_path / "operation-manifest.json",
+        }.items()
+    }
     candidate_for_gui.write_text(json.dumps(candidate_payload), encoding="utf-8")
     output = sandbox.write_wsb_config(
         output_path=tmp_path / "CostFlow-2.2.2.wsb",

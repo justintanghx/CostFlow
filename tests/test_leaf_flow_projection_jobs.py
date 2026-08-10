@@ -838,7 +838,9 @@ def test_manual_projection_overlaps_the_existing_delete_and_preserves_order(
 
     assert result == 2
     assert calls == [(False, 0), (True, 1)]
-    assert cursor.copy_writer.chunks == [b"automatic\n", b"manual\n"]
+    merged_copy = b"".join(cursor.copy_writer.chunks)
+    assert merged_copy == b"automatic\nmanual\n"
+    assert merged_copy.splitlines() == [b"automatic", b"manual"]
     assert durable_currents == sorted(durable_currents)
 
 

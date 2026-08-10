@@ -303,12 +303,18 @@ async def _monitor_compute_job_cancellation(
     stop_requested: asyncio.Event,
 ) -> None:
     """Observe durable requests every 50 ms without coupling projection workers."""
+    loop = asyncio.get_running_loop()
+    next_observation = loop.time()
     while not observed.is_set() and not stop_requested.is_set():
         if await control.observe_cancellation(job):
             observed.set()
             return
+        next_observation += 0.05
+        remaining = next_observation - loop.time()
+        if remaining <= 0:
+            continue
         try:
-            await asyncio.wait_for(stop_requested.wait(), timeout=0.05)
+            await asyncio.wait_for(stop_requested.wait(), timeout=remaining)
         except TimeoutError:
             pass
 

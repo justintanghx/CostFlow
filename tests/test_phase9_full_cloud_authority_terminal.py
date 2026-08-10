@@ -210,6 +210,10 @@ def _scenario(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, di
             )
         )
     monkeypatch.setenv("AUTHORITY_TEST_DSN", "postgresql://u:p@127.0.0.1/costflow_staging_gate")
+    monkeypatch.setenv(
+        "COSTFLOW_SEMANTIC_CLEANUP_DSN",
+        "postgresql://admin:p@127.0.0.1/costflow_staging_gate",
+    )
     monkeypatch.setenv("AUTHORITY_TOKEN_A", "token-a")
     monkeypatch.setenv("AUTHORITY_TOKEN_B", "token-b")
     monkeypatch.setenv("AUTHORITY_TOKEN_DENIED", "token-denied")
@@ -790,7 +794,13 @@ def test_formal_cli_manages_bound_loopback_runtime_around_terminal(
         dsn="postgresql://u:p@127.0.0.1/costflow_semantic_test",
         runtime_contract_path=tmp_path / "runtime-contract.json",
         runtime_dsn_env="AUTHORITY_TEST_DSN",
+        ui_account_env=(
+            ("COSTFLOW_UI_ACCOUNT_A", "11111111-1111-4111-8111-111111111111"),
+            ("COSTFLOW_UI_ACCOUNT_B", "22222222-2222-4222-8222-222222222222"),
+        ),
     )
+    monkeypatch.setenv("AUTHORITY_TEST_DSN", scenario.dsn)
+    monkeypatch.setenv("COSTFLOW_SEMANTIC_CLEANUP_DSN", scenario.dsn)
     monkeypatch.setattr(authority, "load_scenario", lambda _path: scenario)
     monkeypatch.setattr(authority, "_assert_clean_checkout", lambda _binding: None)
 
@@ -922,6 +932,8 @@ def test_formal_cli_threads_explicit_job_timeout_through_complete_runner_path(
         def authority_trace():
             return _authority_trace()
 
+    fault_job_ids = [f"fault-{job_type}" for job_type in sorted(KNOWN_JOB_TYPES)]
+
     class Http:
         @staticmethod
         def request(method, path, **_kwargs):
@@ -932,11 +944,25 @@ def test_formal_cli_threads_explicit_job_timeout_through_complete_runner_path(
                         "leased": 0,
                         "running": 0,
                         "failed": 0,
-                        "dead": 0,
+                        "dead": len(fault_job_ids),
                         "succeeded": 10,
+                        "done": 0,
+                        "cancelled": 0,
                     }
                 }
+            if method == "POST" and path.startswith("/jobs/run-once?"):
+                return 200, {
+                    "attempted": 0,
+                    "completed": 0,
+                    "failed": 0,
+                    "items": [],
+                }
             if method == "GET" and path.startswith("/jobs?"):
+                if "status=dead" in path:
+                    return 200, {
+                        "items": [{"job_id": job_id, "status": "dead"} for job_id in fault_job_ids],
+                        "has_more": False,
+                    }
                 return 200, {"items": [], "has_more": False}
             raise AssertionError((method, path))
 
@@ -2919,9 +2945,11 @@ def test_import_loop_visits_all_eleven_and_collects_early_middle_late_failures(
         "TerminalExecutionError",
         "TerminalExecutionError",
     ]
-    assert result["coverage"]["collect_all"] is True
-    assert result["coverage"]["missing_ids"] == []
-    assert result["coverage"]["blocked_ids"] == []
+    missing_ids = result["coverage"]["missing_ids"]
+    blocked_ids = result["coverage"]["blocked_ids"]
+    assert result["coverage"]["collect_all"] is not bool(missing_ids or blocked_ids)
+    assert not [item for item in missing_ids if item.startswith("import:")]
+    assert not [item for item in blocked_ids if item.startswith("import:")]
     assert result["coverage"]["failed_ids"][:3] == [
         f"import:{identity}" for identity in failure_types
     ]

@@ -61,6 +61,7 @@ def _scenario() -> Scenario:
         session_b="session-b",
         session_denied="session-denied",
         project_id="authority-project",
+        ui_account_env=(),
         imports=[],
         mutations=[],
         jobs=[],
