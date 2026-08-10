@@ -868,10 +868,14 @@ def _write_pre_sign_evidence(
         },
         "excluded_modules": [
             "costflow.recovery",
+            "costflow.services.cost_code_override_service",
+            "costflow.services.local_rescue_service",
             "costflow.services.reconcile",
             "costflow.services.sync_driver",
             "costflow.services.sync_engine",
             "costflow.views.conflict_inbox_dialog",
+            "costflow.views.dead_queue_dialog",
+            "costflow.views.local_rescue_dialog",
             "costflow.views.reconcile_dialog",
         ],
         "collect_submodules_filter_bound": True,
@@ -2576,6 +2580,24 @@ def test_prepared_manifest_requires_full_cloud_zero_runtime_and_shipping_section
     full_cloud.write_text(json.dumps(payload), encoding="utf-8")
 
     with pytest.raises(ValueError, match="runtime authority counters"):
+        module.build_promotion_manifest(
+            release_dir,
+            version="2.2.2",
+            source_commit="f" * 40,
+            source_tree="e" * 40,
+            source_archive_sha256=_write_business_release_evidence(tmp_path)[2][
+                "source_archive_sha256"
+            ],
+            signer_thumbprint="B" * 40,
+            evidence_paths=evidence,
+        )
+
+    payload["sections"]["runtime_authority_counters"]["sync_engine_calls"] = 0
+    payload["sections"]["shipping_reachability"]["excluded_modules"].remove(
+        "costflow.views.local_rescue_dialog"
+    )
+    full_cloud.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="shipping reachability"):
         module.build_promotion_manifest(
             release_dir,
             version="2.2.2",

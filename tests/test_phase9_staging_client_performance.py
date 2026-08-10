@@ -109,7 +109,14 @@ def test_measure_task_accepts_running_cancel_ack_and_waits_for_terminal():
         def request(spec, substitutions):
             calls.append(spec["path"])
             if spec["path"] == "/jobs":
-                return {"job_id": "job-1"}, 0, 0
+                return (
+                    {
+                        "job_id": "job-1",
+                        "job_type": "rebuild_flow_projection",
+                    },
+                    0,
+                    0,
+                )
             if spec["path"] == "/jobs/{TASK_ID}/cancel":
                 return (
                     {
@@ -250,13 +257,45 @@ def test_measure_task_starts_cancellation_deadline_after_tail_progress_proof(
             {"status": "cancelled"},
         ]
     )
+    worker_started = threading.Event()
+    worker_released = threading.Event()
+    calls = []
 
     class Client:
         @staticmethod
         def request(spec, _substitutions):
+            calls.append(spec["path"])
             if spec["path"] == "/jobs":
-                return {"job_id": "job-1"}, 0, 0
+                return (
+                    {
+                        "job_id": "job-1",
+                        "job_type": "rebuild_flow_projection",
+                    },
+                    0,
+                    0,
+                )
+            if spec["path"].startswith("/jobs/run-once?"):
+                worker_started.set()
+                assert worker_released.wait(1.0)
+                return (
+                    {
+                        "ok": True,
+                        "attempted": 1,
+                        "completed": 0,
+                        "failed": 0,
+                        "items": [
+                            {
+                                "job_id": "job-1",
+                                "job_type": "rebuild_flow_projection",
+                                "status": "cancelled",
+                            }
+                        ],
+                    },
+                    0,
+                    0,
+                )
             if spec["path"] == "/jobs/{TASK_ID}/cancel":
+                worker_released.set()
                 return (
                     {
                         "status": "running",
@@ -265,25 +304,36 @@ def test_measure_task_starts_cancellation_deadline_after_tail_progress_proof(
                     0,
                     0,
                 )
+            assert worker_started.wait(1.0)
             return next(statuses), 0, 0
 
-    intervals, cancel_ms = mod._measure_task(
-        client=Client(),
-        task={
-            "start": {"path": "/jobs"},
-            "status": {"path": "/jobs/{TASK_ID}"},
-            "cancel": {"path": "/jobs/{TASK_ID}/cancel"},
-            "id_pointer": "/job_id",
-            "progress_pointer": "/progress",
-            "status_pointer": "/status",
-            "cancelled_value": "cancelled",
-        },
-        run_id="run-1",
-        timeout_seconds=1.0,
-    )
+    with (
+        ThreadPoolExecutor(max_workers=1) as outer_executor,
+        ThreadPoolExecutor(max_workers=1) as task_worker_executor,
+    ):
+        future = outer_executor.submit(
+            mod._measure_task,
+            client=Client(),
+            task={
+                "start": {"path": "/jobs"},
+                "status": {"path": "/jobs/{TASK_ID}"},
+                "cancel": {"path": "/jobs/{TASK_ID}/cancel"},
+                "id_pointer": "/job_id",
+                "progress_pointer": "/progress",
+                "status_pointer": "/status",
+                "cancelled_value": "cancelled",
+            },
+            run_id="run-1",
+            timeout_seconds=1.0,
+            executor=task_worker_executor,
+        )
+        intervals, cancel_ms = future.result(timeout=2.0)
 
     assert intervals == [900.0]
     assert cancel_ms == pytest.approx(123.0)
+    assert calls.index("/jobs/run-once?max_jobs=1&job_ids=job-1") < calls.index(
+        "/jobs/{TASK_ID}/cancel"
+    )
 
 
 def test_measure_task_rejects_cancellation_that_exceeds_its_own_deadline(

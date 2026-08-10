@@ -156,6 +156,18 @@ _DISPOSABLE_DATABASE_PREFIXES = ("costflow_staging", "costflow_semantic_")
 _HEX40 = frozenset("0123456789abcdef")
 _HEX64 = frozenset("0123456789abcdef")
 _IMPORT_EVENTS = ("preview_ready", "confirm_submitted", "confirmed")
+_QUEUE_COUNT_KEYS = (
+    "queued",
+    "leased",
+    "running",
+    "failed",
+    "succeeded",
+    "dead",
+    "done",
+    "cancelled",
+)
+_ACTIVE_QUEUE_STATES = ("queued", "leased", "running", "failed")
+_TERMINAL_QUEUE_STATES = ("succeeded", "dead", "done", "cancelled")
 _IMPORT_AUTHORITY_COUNTERS = (
     "shared_business_reads",
     "shared_business_writes",
@@ -1868,6 +1880,8 @@ class HttpPort(Protocol):
 
 
 class PostgresPort(Protocol):
+    def queue_counts(self) -> dict[str, int]: ...
+
     def verify_import(self, receipt: dict[str, Any]) -> dict[str, Any]: ...
 
     def verify_phase3_ramp_receipts(
@@ -1998,6 +2012,29 @@ class RealPostgres:
         if row is None:
             raise TerminalExecutionError("postgres_readback_missing")
         return dict(row)
+
+    def queue_counts(self) -> dict[str, int]:
+        row = self._one(
+            """select
+            count(*) filter(where status='queued')::bigint as queued,
+            count(*) filter(where status='leased')::bigint as leased,
+            count(*) filter(where status='running')::bigint as running,
+            count(*) filter(where status='failed')::bigint as failed,
+            count(*) filter(where status='succeeded')::bigint as succeeded,
+            count(*) filter(where status='dead')::bigint as dead,
+            count(*) filter(where status='done')::bigint as done,
+            count(*) filter(where status='cancelled')::bigint as cancelled,
+            count(*)::bigint as total,
+            count(*) filter(where status not in
+              ('queued','leased','running','failed','succeeded','dead','done','cancelled'))::bigint
+              as unknown
+            from business_compute_jobs""",
+            (),
+        )
+        counts = {key: int(row[key]) for key in _QUEUE_COUNT_KEYS}
+        if int(row["unknown"]) != 0 or sum(counts.values()) != int(row["total"]):
+            raise TerminalExecutionError("job_queue_counts_invalid")
+        return counts
 
     def verify_import(self, receipt: dict[str, Any]) -> dict[str, Any]:
         if str(receipt.get("import_type") or "") not in SOURCE_FILE_IMPORT_TYPES.values():
@@ -2775,8 +2812,28 @@ async def _collect_real_job_receipts_async(
         )
     except TerminalExecutionError:
         raise
-    except Exception:
-        raise TerminalExecutionError("job_receipt_collection_failed") from None
+    except Exception as exc:
+        sanitized_message, _ = sanitize_exception_message(exc)
+        raise TerminalExecutionError(
+            "job_receipt_collection_failed",
+            original_error_type=type(exc).__name__,
+            original_error_message=sanitized_message,
+            diagnostic={
+                "item": "job_receipt_collection",
+                "field": "collector",
+                "expected": {"ready": True},
+                "actual": {"error_type": type(exc).__name__},
+                "provenance": {
+                    "producer": "_collect_real_job_receipts_async",
+                    "run_id": run_id,
+                },
+                "blocked_by": [],
+            },
+            first_failure_code_location=(
+                "scripts/phase9_full_cloud_authority_terminal.py:"
+                "_collect_real_job_receipts_async[collect_job_matrix]"
+            ),
+        ) from exc
     finally:
         await fixture_connection.close()
         await connection.close()
@@ -3260,6 +3317,10 @@ def run_terminal(
         "request_count": 0,
         "idle_round_count": 0,
         "executed_job_count": 0,
+        "status_request_count": 0,
+        "timeout_reconciled_count": 0,
+        "initial_counts": None,
+        "last_counts": None,
     }
     allowed_fault_dead_ids: set[str] = set()
 
@@ -3343,19 +3404,123 @@ def run_terminal(
             pump_rounds: list[dict[str, Any]] = []
             pump_request_count = 0
             pump_idle_round_count = 0
+            pump_status_request_count = 0
+            pump_timeout_reconciled_count = 0
+            pump_initial_counts: dict[str, int] | None = None
+            pump_last_counts: dict[str, int] | None = None
 
             def pump_mutation_jobs() -> None:
                 nonlocal pump_request_count, pump_idle_round_count
+                nonlocal pump_status_request_count, pump_timeout_reconciled_count
+                nonlocal pump_initial_counts, pump_last_counts
                 while not pump_stop.is_set():
                     try:
-                        status, payload = http.request(
-                            "POST",
-                            "/jobs/run-once?"
-                            + urllib.parse.urlencode({"max_jobs": "1", "wait_ms": "100"}),
+                        round_started = time.monotonic()
+                        round_deadline = round_started + max(1.0, float(job_timeout_seconds))
+                        status_code, status_payload = http.request(
+                            "GET",
+                            "/compute/queue/status",
                             token=scenario.token_a,
                             session_id=scenario.session_a,
-                            timeout_seconds=max(1.0, float(job_timeout_seconds)),
+                            timeout_seconds=max(0.1, round_deadline - time.monotonic()),
                         )
+                        before_raw = status_payload.get("counts")
+                        if status_code != 200 or not isinstance(before_raw, Mapping):
+                            raise TerminalExecutionError("job_queue_status_failed")
+                        if any(key not in before_raw for key in _QUEUE_COUNT_KEYS):
+                            raise TerminalExecutionError("job_queue_counts_invalid")
+                        try:
+                            before_counts = {
+                                key: int(before_raw[key]) for key in _QUEUE_COUNT_KEYS
+                            }
+                        except (TypeError, ValueError):
+                            raise TerminalExecutionError("job_queue_counts_invalid") from None
+                        if any(value < 0 for value in before_counts.values()):
+                            raise TerminalExecutionError("job_queue_counts_invalid")
+                        pump_status_request_count += 1
+                        if pump_initial_counts is None:
+                            pump_initial_counts = dict(before_counts)
+                        pump_last_counts = dict(before_counts)
+                        remaining = round_deadline - time.monotonic()
+                        if remaining <= 0.1:
+                            raise TerminalExecutionError("mutation_job_pump_timeout")
+                        pump_request_count += 1
+                        try:
+                            status, payload = http.request(
+                                "POST",
+                                "/jobs/run-once?"
+                                + urllib.parse.urlencode({"max_jobs": "1", "wait_ms": "100"}),
+                                token=scenario.token_a,
+                                session_id=scenario.session_a,
+                                timeout_seconds=max(0.1, remaining),
+                            )
+                        except TerminalExecutionError as exc:
+                            if str(exc) != "staging_http_request_timeout":
+                                raise
+                            queue_reader = getattr(postgres, "queue_counts", None)
+                            if callable(queue_reader):
+                                after_raw = queue_reader()
+                            else:
+                                after_status, after_payload = http.request(
+                                    "GET",
+                                    "/compute/queue/status",
+                                    token=scenario.token_a,
+                                    session_id=scenario.session_a,
+                                    timeout_seconds=min(5.0, max(1.0, job_timeout_seconds / 20.0)),
+                                )
+                                after_raw = after_payload.get("counts")
+                                if after_status != 200:
+                                    raise TerminalExecutionError("job_queue_status_failed") from exc
+                            if not isinstance(after_raw, Mapping) or any(
+                                key not in after_raw for key in _QUEUE_COUNT_KEYS
+                            ):
+                                raise TerminalExecutionError("job_queue_counts_invalid") from exc
+                            try:
+                                after_counts = {
+                                    key: int(after_raw[key]) for key in _QUEUE_COUNT_KEYS
+                                }
+                            except (TypeError, ValueError):
+                                raise TerminalExecutionError("job_queue_counts_invalid") from exc
+                            if any(value < 0 for value in after_counts.values()):
+                                raise TerminalExecutionError("job_queue_counts_invalid") from exc
+                            pump_status_request_count += 1
+                            before_active = sum(
+                                before_counts[key] for key in _ACTIVE_QUEUE_STATES
+                            )
+                            after_active = sum(
+                                after_counts[key] for key in _ACTIVE_QUEUE_STATES
+                            )
+                            before_terminal = sum(
+                                before_counts[key] for key in _TERMINAL_QUEUE_STATES
+                            )
+                            after_terminal = sum(
+                                after_counts[key] for key in _TERMINAL_QUEUE_STATES
+                            )
+                            if after_active + after_terminal < before_active + before_terminal:
+                                raise TerminalExecutionError("job_queue_counts_regressed") from exc
+                            durable_progress = after_terminal > before_terminal
+                            pump_last_counts = dict(after_counts)
+                            pump_rounds.append(
+                                {
+                                    "action": "timeout_reconciled",
+                                    "elapsed_seconds": round(time.monotonic() - round_started, 3),
+                                    "before_counts": before_counts,
+                                    "after_counts": after_counts,
+                                    "before_state_sha256": _canonical_sha(before_counts),
+                                    "after_state_sha256": _canonical_sha(after_counts),
+                                    "active_before": before_active,
+                                    "active_after": after_active,
+                                    "terminal_before": before_terminal,
+                                    "terminal_after": after_terminal,
+                                    "durable_progress": durable_progress,
+                                    "transport_error_code": ("staging_http_request_timeout"),
+                                }
+                            )
+                            if not durable_progress:
+                                raise TerminalExecutionError("mutation_job_pump_timeout") from exc
+                            pump_timeout_reconciled_count += 1
+                            pump_ready.set()
+                            continue
                         items = payload.get("items")
                         valid_items = (
                             list(items)
@@ -3379,8 +3544,42 @@ def run_terminal(
                             or len(set(item_ids)) != len(item_ids)
                         ):
                             raise TerminalExecutionError("mutation_job_pump_response_invalid")
-                        pump_request_count += 1
                         if attempted:
+                            queue_reader = getattr(postgres, "queue_counts", None)
+                            if callable(queue_reader):
+                                success_raw = queue_reader()
+                            else:
+                                success_status, success_payload = http.request(
+                                    "GET",
+                                    "/compute/queue/status",
+                                    token=scenario.token_a,
+                                    session_id=scenario.session_a,
+                                    timeout_seconds=min(
+                                        5.0,
+                                        max(1.0, job_timeout_seconds / 20.0),
+                                    ),
+                                )
+                                success_raw = success_payload.get("counts")
+                                if success_status != 200:
+                                    raise TerminalExecutionError("job_queue_status_failed")
+                            if not isinstance(success_raw, Mapping) or any(
+                                key not in success_raw for key in _QUEUE_COUNT_KEYS
+                            ):
+                                raise TerminalExecutionError("job_queue_counts_invalid")
+                            try:
+                                success_counts = {
+                                    key: int(success_raw[key]) for key in _QUEUE_COUNT_KEYS
+                                }
+                            except (TypeError, ValueError):
+                                raise TerminalExecutionError(
+                                    "job_queue_counts_invalid"
+                                ) from None
+                            if any(value < 0 for value in success_counts.values()):
+                                raise TerminalExecutionError("job_queue_counts_invalid")
+                            if sum(success_counts.values()) < sum(before_counts.values()):
+                                raise TerminalExecutionError("job_queue_counts_regressed")
+                            pump_status_request_count += 1
+                            pump_last_counts = dict(success_counts)
                             pump_rounds.append(
                                 {
                                     "attempted": attempted,
@@ -3420,6 +3619,40 @@ def run_terminal(
             finally:
                 pump_stop.set()
                 pump_thread.join(max(1.0, float(job_timeout_seconds)) + 1.0)
+                if not pump_thread.is_alive():
+                    try:
+                        queue_reader = getattr(postgres, "queue_counts", None)
+                        if callable(queue_reader):
+                            final_raw = queue_reader()
+                        else:
+                            final_status, final_payload = http.request(
+                                "GET",
+                                "/compute/queue/status",
+                                token=scenario.token_a,
+                                session_id=scenario.session_a,
+                                timeout_seconds=min(
+                                    5.0,
+                                    max(1.0, job_timeout_seconds / 20.0),
+                                ),
+                            )
+                            final_raw = final_payload.get("counts")
+                            if final_status != 200:
+                                raise TerminalExecutionError("job_queue_status_failed")
+                        if not isinstance(final_raw, Mapping) or any(
+                            key not in final_raw for key in _QUEUE_COUNT_KEYS
+                        ):
+                            raise TerminalExecutionError("job_queue_counts_invalid")
+                        final_counts = {key: int(final_raw[key]) for key in _QUEUE_COUNT_KEYS}
+                        if any(value < 0 for value in final_counts.values()):
+                            raise TerminalExecutionError("job_queue_counts_invalid")
+                        if pump_last_counts is not None and sum(final_counts.values()) < sum(
+                            pump_last_counts.values()
+                        ):
+                            raise TerminalExecutionError("job_queue_counts_regressed")
+                        pump_status_request_count += 1
+                        pump_last_counts = dict(final_counts)
+                    except BaseException as exc:  # noqa: BLE001 - preserve pump fan-in RED
+                        pump_errors.append(exc)
                 mutation_pump_evidence = {
                     "passed": not pump_thread.is_alive() and not pump_errors,
                     "rounds": pump_rounds,
@@ -3429,6 +3662,10 @@ def run_terminal(
                     "executed_job_count": sum(
                         int(row.get("attempted") or 0) for row in pump_rounds
                     ),
+                    "status_request_count": pump_status_request_count,
+                    "timeout_reconciled_count": pump_timeout_reconciled_count,
+                    "initial_counts": pump_initial_counts,
+                    "last_counts": pump_last_counts,
                 }
             if pump_thread.is_alive():
                 raise TerminalExecutionError("mutation_job_pump_shutdown_timeout")
@@ -3578,6 +3815,10 @@ def run_terminal(
     drain_rounds: list[dict[str, Any]] = []
     initial_counts: dict[str, int] | None = None
     last_counts: dict[str, int] | None = None
+    previous_counts: dict[str, int] | None = None
+    drain_timeout_reconciled_count = 0
+    last_progress_elapsed_seconds: float | None = None
+    strict_postgres_partition_verified = False
     try:
         drain_started_at = time.monotonic()
         drain_deadline = drain_started_at + max(1.0, float(job_timeout_seconds))
@@ -3615,32 +3856,61 @@ def run_terminal(
                         "run_terminal[job_queue_status]"
                     ),
                 )
-            normalized_counts = {
-                key: int(counts.get(key) or 0)
-                for key in (
-                    "queued",
-                    "leased",
-                    "running",
-                    "failed",
-                    "succeeded",
-                    "dead",
-                    "done",
-                    "cancelled",
-                )
-            }
+            if any(key not in counts for key in _QUEUE_COUNT_KEYS):
+                raise TerminalExecutionError("job_queue_counts_invalid")
+            try:
+                normalized_counts = {key: int(counts[key]) for key in _QUEUE_COUNT_KEYS}
+            except (TypeError, ValueError):
+                raise TerminalExecutionError("job_queue_counts_invalid") from None
             if any(value < 0 for value in normalized_counts.values()):
                 raise TerminalExecutionError("job_queue_counts_invalid")
             if initial_counts is None:
                 initial_counts = dict(normalized_counts)
             last_counts = dict(normalized_counts)
-            if time.monotonic() >= drain_deadline:
-                raise TerminalExecutionError("job_queue_drain_timeout")
             active = sum(
-                normalized_counts[key] for key in ("queued", "leased", "running", "failed")
+                normalized_counts[key] for key in _ACTIVE_QUEUE_STATES
             )
             elapsed_seconds = round(time.monotonic() - drain_started_at, 3)
             active_state_sha256 = _canonical_sha(normalized_counts)
+            terminal = sum(
+                normalized_counts[key] for key in _TERMINAL_QUEUE_STATES
+            )
+            if previous_counts is not None:
+                previous_active = sum(
+                    previous_counts[key] for key in _ACTIVE_QUEUE_STATES
+                )
+                previous_terminal = sum(
+                    previous_counts[key] for key in _TERMINAL_QUEUE_STATES
+                )
+                if active + terminal < previous_active + previous_terminal:
+                    raise TerminalExecutionError("job_queue_counts_regressed")
+                if terminal > previous_terminal:
+                    drain_deadline = time.monotonic() + max(1.0, float(job_timeout_seconds))
+                    last_progress_elapsed_seconds = elapsed_seconds
+            previous_counts = dict(normalized_counts)
+            if time.monotonic() >= drain_deadline:
+                raise TerminalExecutionError("job_queue_drain_timeout")
             if active == 0:
+                queue_reader = getattr(postgres, "queue_counts", None)
+                if callable(queue_reader):
+                    postgres_counts = queue_reader()
+                    if (
+                        not isinstance(postgres_counts, Mapping)
+                        or set(postgres_counts) != set(_QUEUE_COUNT_KEYS)
+                    ):
+                        raise TerminalExecutionError("job_queue_counts_invalid")
+                    try:
+                        strict_counts = {
+                            key: int(postgres_counts[key]) for key in _QUEUE_COUNT_KEYS
+                        }
+                    except (TypeError, ValueError):
+                        raise TerminalExecutionError("job_queue_counts_invalid") from None
+                    if (
+                        any(value < 0 for value in strict_counts.values())
+                        or strict_counts != normalized_counts
+                    ):
+                        raise TerminalExecutionError("job_queue_counts_invalid")
+                    strict_postgres_partition_verified = True
                 terminal_ids: dict[str, list[str]] = {"dead": [], "cancelled": []}
                 for terminal_status in ("dead", "cancelled"):
                     offset = 0
@@ -3768,10 +4038,15 @@ def run_terminal(
                     "allowed_fault_dead_ids": sorted(allowed_fault_dead_ids),
                     "rounds": drain_rounds,
                     "round_count": len(drain_rounds),
+                    "timeout_reconciled_count": drain_timeout_reconciled_count,
+                    "last_progress_elapsed_seconds": last_progress_elapsed_seconds,
+                    "strict_postgres_partition_verified": (
+                        strict_postgres_partition_verified
+                    ),
                 }
                 break
             remaining_seconds = drain_deadline - time.monotonic()
-            if remaining_seconds <= 0:
+            if remaining_seconds <= 0.1:
                 raise TerminalExecutionError(
                     "job_queue_drain_timeout",
                     diagnostic={
@@ -3800,12 +4075,70 @@ def run_terminal(
                     execute_path,
                     token=scenario.token_a,
                     session_id=scenario.session_a,
-                    timeout_seconds=remaining_seconds,
+                    timeout_seconds=max(0.1, remaining_seconds),
                 )
             except TerminalExecutionError as exc:
-                if str(exc) == "staging_http_request_timeout":
+                if str(exc) != "staging_http_request_timeout":
+                    raise
+                queue_reader = getattr(postgres, "queue_counts", None)
+                if callable(queue_reader):
+                    reconcile_raw = queue_reader()
+                else:
+                    reconcile_status, reconcile_payload = http.request(
+                        "GET",
+                        "/compute/queue/status",
+                        token=scenario.token_a,
+                        session_id=scenario.session_a,
+                        timeout_seconds=min(5.0, max(1.0, job_timeout_seconds / 20.0)),
+                    )
+                    reconcile_raw = reconcile_payload.get("counts")
+                    if reconcile_status != 200:
+                        raise TerminalExecutionError("job_queue_status_failed") from exc
+                if not isinstance(reconcile_raw, Mapping) or any(
+                    key not in reconcile_raw for key in _QUEUE_COUNT_KEYS
+                ):
+                    raise TerminalExecutionError("job_queue_counts_invalid") from exc
+                try:
+                    reconcile_counts = {
+                        key: int(reconcile_raw[key]) for key in _QUEUE_COUNT_KEYS
+                    }
+                except (TypeError, ValueError):
+                    raise TerminalExecutionError("job_queue_counts_invalid") from exc
+                if any(value < 0 for value in reconcile_counts.values()):
+                    raise TerminalExecutionError("job_queue_counts_invalid") from exc
+                reconcile_active = sum(
+                    reconcile_counts[key] for key in _ACTIVE_QUEUE_STATES
+                )
+                reconcile_terminal = sum(
+                    reconcile_counts[key] for key in _TERMINAL_QUEUE_STATES
+                )
+                if reconcile_active + reconcile_terminal < active + terminal:
+                    raise TerminalExecutionError("job_queue_counts_regressed") from exc
+                durable_progress = reconcile_terminal > terminal
+                drain_rounds.append(
+                    {
+                        "elapsed_seconds": round(time.monotonic() - drain_started_at, 3),
+                        "before_counts": normalized_counts,
+                        "after_counts": reconcile_counts,
+                        "before_state_sha256": active_state_sha256,
+                        "after_state_sha256": _canonical_sha(reconcile_counts),
+                        "active_before": active,
+                        "active_after": reconcile_active,
+                        "terminal_before": terminal,
+                        "terminal_after": reconcile_terminal,
+                        "action": "timeout_reconciled",
+                        "durable_progress": durable_progress,
+                        "transport_error_code": "staging_http_request_timeout",
+                    }
+                )
+                last_counts = dict(reconcile_counts)
+                previous_counts = dict(reconcile_counts)
+                if not durable_progress:
                     raise TerminalExecutionError("job_queue_drain_timeout") from exc
-                raise
+                drain_timeout_reconciled_count += 1
+                drain_deadline = time.monotonic() + max(1.0, float(job_timeout_seconds))
+                last_progress_elapsed_seconds = round(time.monotonic() - drain_started_at, 3)
+                continue
             run_items = run_payload.get("items")
             valid_items = (
                 list(run_items)
@@ -3863,11 +4196,6 @@ def run_terminal(
                         "run_terminal[job_queue_run_once]"
                     ),
                 )
-            if attempted > 0:
-                drain_deadline = time.monotonic() + max(
-                    1.0,
-                    float(job_timeout_seconds),
-                )
             safe_items = [
                 {
                     "job_id": str(item.get("job_id") or ""),
@@ -3891,6 +4219,9 @@ def run_terminal(
                     "items": safe_items,
                 }
             )
+            if any(status in _TERMINAL_QUEUE_STATES for status in item_statuses):
+                drain_deadline = time.monotonic() + max(1.0, float(job_timeout_seconds))
+                last_progress_elapsed_seconds = round(time.monotonic() - drain_started_at, 3)
             if time.monotonic() >= drain_deadline:
                 raise TerminalExecutionError("job_queue_drain_timeout")
             if attempted == 0:
@@ -3909,45 +4240,58 @@ def run_terminal(
             "last_counts": last_counts,
             "rounds": drain_rounds,
             "round_count": len(drain_rounds),
+            "timeout_reconciled_count": drain_timeout_reconciled_count,
+            "last_progress_elapsed_seconds": last_progress_elapsed_seconds,
             "error": detail,
         }
 
-    try:
-        views = _view_receipts(http, postgres, scenario)
-        for row in views:
-            if not row.get("passed"):
-                failures.append(f"view:{row.get('view_key', '')}:view_terminal_red")
-                error = row.get("error")
-                if isinstance(error, dict):
-                    failure_details.append(enforce_red_evidence_completeness(error))
-                else:
-                    failure_details.append(
-                        _error_evidence(
-                            f"view:{row.get('view_key', '')}",
-                            TerminalExecutionError(
-                                "view_terminal_red_missing_evidence",
-                                diagnostic={
-                                    "item": f"view:{row.get('view_key', '')}",
-                                    "field": "error",
-                                    "expected": {"diagnostic_complete": True},
-                                    "actual": {"error": safe_evidence_value(error)},
-                                    "provenance": {
-                                        "producer": "_view_receipts",
-                                        "row": safe_evidence_value(row),
+    if job_drain_evidence.get("passed") is not True:
+        views = [
+            {
+                "view_key": view_key,
+                "passed": False,
+                "blocked": True,
+                "blocked_by": ["job_queue_drain"],
+            }
+            for view_key in contract["views"]
+        ]
+    else:
+        try:
+            views = _view_receipts(http, postgres, scenario)
+            for row in views:
+                if not row.get("passed"):
+                    failures.append(f"view:{row.get('view_key', '')}:view_terminal_red")
+                    error = row.get("error")
+                    if isinstance(error, dict):
+                        failure_details.append(enforce_red_evidence_completeness(error))
+                    else:
+                        failure_details.append(
+                            _error_evidence(
+                                f"view:{row.get('view_key', '')}",
+                                TerminalExecutionError(
+                                    "view_terminal_red_missing_evidence",
+                                    diagnostic={
+                                        "item": f"view:{row.get('view_key', '')}",
+                                        "field": "error",
+                                        "expected": {"diagnostic_complete": True},
+                                        "actual": {"error": safe_evidence_value(error)},
+                                        "provenance": {
+                                            "producer": "_view_receipts",
+                                            "row": safe_evidence_value(row),
+                                        },
+                                        "blocked_by": [],
                                     },
-                                    "blocked_by": [],
-                                },
-                                first_failure_code_location=(
-                                    "scripts/phase9_full_cloud_authority_terminal.py:"
-                                    "run_terminal[view_fan_in]"
+                                    first_failure_code_location=(
+                                        "scripts/phase9_full_cloud_authority_terminal.py:"
+                                        "run_terminal[view_fan_in]"
+                                    ),
                                 ),
-                            ),
+                            )
                         )
-                    )
-    except Exception as exc:
-        detail = _error_evidence("view_batch", exc)
-        failure_details.append(detail)
-        failures.append(f"view_batch:{detail['stable_error_code']}")
+        except Exception as exc:
+            detail = _error_evidence("view_batch", exc)
+            failure_details.append(detail)
+            failures.append(f"view_batch:{detail['stable_error_code']}")
 
     if trace:
         try:
@@ -4111,6 +4455,11 @@ def run_terminal(
             if not trace
             else []
         ),
+        *[
+            f"view:{row.get('view_key', '')}"
+            for row in views
+            if row.get("blocked") is True and str(row.get("view_key") or "")
+        ],
     ]
     visited_ids = list(dict.fromkeys(visited_ids))
     blocked_ids = list(dict.fromkeys(blocked_ids))

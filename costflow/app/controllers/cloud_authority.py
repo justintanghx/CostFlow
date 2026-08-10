@@ -3036,8 +3036,28 @@ class CloudAuthorityMixin:
     def _v2_retain_cloud_worker(self, worker) -> None:
         """Keep Qt threads alive until their terminal signal; never block the UI."""
         workers = self.__dict__.setdefault("_v2_cloud_workers", [])
-        workers[:] = [candidate for candidate in workers if candidate.isRunning()]
         workers.append(worker)
+        finished = getattr(worker, "finished", None)
+        if finished is None or not callable(getattr(finished, "connect", None)):
+            return
+
+        finished.connect(self._v2_queue_finished_cloud_worker_release)
+
+    def _v2_queue_finished_cloud_worker_release(self) -> None:
+        """Release a finished worker on the next owner-thread event-loop turn."""
+        from PyQt6.QtCore import QTimer
+
+        worker = self.sender()
+        if worker is None:
+            return
+        QTimer.singleShot(0, lambda worker=worker: self._v2_release_finished_cloud_worker(worker))
+
+    def _v2_release_finished_cloud_worker(self, worker) -> None:
+        workers = self.__dict__.setdefault("_v2_cloud_workers", [])
+        try:
+            workers.remove(worker)
+        except ValueError:
+            pass
 
 
 def _display_value(value: Any) -> str:

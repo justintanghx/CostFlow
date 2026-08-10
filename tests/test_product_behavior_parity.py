@@ -1514,9 +1514,11 @@ def test_static_inventory_expands_declared_menu_helper_action_ids(monkeypatch) -
                     "    copy_action = menu.addAction('Copy')\n"
                     "    copy_action.setProperty('costflow_action_id', "
                     "'clipboard.copy_cell')\n"
-                    "    return GridContextMenuSection(actions=[\n"
+                    "    download_actions = []\n"
+                    "    download_actions.extend([\n"
                     "        ('Open link', callback, True, 'source_row.open_link'),\n"
-                    "    ])\n",
+                    "    ])\n"
+                    "    return GridContextMenuSection(actions=download_actions)\n",
                 ),
             ]
         ),
@@ -1849,6 +1851,83 @@ def test_candidate_behavior_is_independently_green_without_old_runtime_signed_or
     current_evidence["release_version"] = "2.2.2"
     current_evidence["release_binding"] = release_binding
     current_evidence["business_evidence"] = business_evidence
+    runtime_contract_path = tmp_path / "candidate-semantic-runtime.json"
+    runtime_contract_path.write_text(
+        json.dumps(
+            {
+                "schema": "costflow.semantic_loopback_runtime.v1",
+                "formal_terminal": True,
+                "dsn_env": "COSTFLOW_PRODUCT_BEHAVIOR_RUNTIME_DSN",
+                "database_fingerprint": "9" * 64,
+                "release_identity": {
+                    **release_binding,
+                    "commit": current_commit,
+                    "tree": current_tree,
+                    "source_archive_sha256": release_binding["source_archive_sha256"],
+                    "database_fingerprint": "9" * 64,
+                    "canonical_snapshot_row_count": 30_685,
+                },
+                "api_url": "http://127.0.0.1:63514",
+                "org_id": "local",
+                "project_id": "project-1",
+                "identities": {
+                    "account_a": {
+                        "user_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                        "role": "super_admin",
+                        "token_env": "SEMANTIC_TOKEN_A",
+                        "session_id": "11111111-1111-4111-8111-111111111111",
+                    },
+                    "account_b": {
+                        "user_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+                        "role": "editor",
+                        "token_env": "SEMANTIC_TOKEN_B",
+                        "session_id": "22222222-2222-4222-8222-222222222222",
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    content_proof = {
+        "active_source": {
+            "row_count": 3,
+            "partitions": {"payment_lark": 1, "ramp": 1, "speed_lark": 1},
+        },
+        "canonical_split": {"joined_active_rows": 3, "canonical_sha256": "a" * 64},
+        "migration": {
+            "generated_expression_sha256": "b" * 64,
+            "index_definition_sha256": "c" * 64,
+            "ledger_readback_sha256": "d" * 64,
+            "schema_identity_count": 1,
+            "schema_identity_sha256": "e" * 64,
+        },
+    }
+    current_evidence["candidate_runtime_lifecycle"] = {
+        "working_database": "costflow_semantic_candidate_working",
+        "template_database": "costflow_semantic_candidate_template",
+        "expected_content_proof": content_proof,
+        "content_proof_before": content_proof,
+        "release_content_proof_before": content_proof,
+        "release_content_proof_after": content_proof,
+        "semantic_runtime_contract": {
+            "path": str(runtime_contract_path),
+            "bytes": runtime_contract_path.stat().st_size,
+            "sha256": hashlib.sha256(runtime_contract_path.read_bytes()).hexdigest(),
+        },
+        "cleanup_steps": [
+            {"step": step, "status": "GREEN", "code": f"{step}_ok"}
+            for step in (
+                "driver_tree",
+                "taskkill_tree",
+                "parent_wait",
+                "listener_absence",
+                "candidate_clone_drop",
+                "release_content_proof",
+            )
+        ],
+        "lifecycle_entered": True,
+        "lifecycle_exited": True,
+    }
     for operation in current_evidence["entry_operations"]:
         for field in (
             "measurements",
@@ -1868,32 +1947,7 @@ def test_candidate_behavior_is_independently_green_without_old_runtime_signed_or
         phase="candidate_behavior",
     )
     current_evidence["entry_operation_summary"] = candidate_summary
-    decisions = {
-        "approved_changes": [
-            {
-                "pattern": "static:view_mode:*payment*",
-                "reason": "Cloud plan adds the payment authority view",
-                "user_instruction_ref": "cloud-plan-view-coverage",
-            },
-            {
-                "pattern": "static:qaction:stable:shell.open:*",
-                "reason": "Public cloud action wording",
-                "user_instruction_ref": "public-domain-cutover",
-            },
-            {
-                "pattern": "static:export_definition:*export_columns*",
-                "reason": "Cloud export adds the vendor field",
-                "user_instruction_ref": "cloud-export-contract",
-            },
-        ],
-        "known_bug_fixes": [
-            {
-                "pattern": "static:table_schema:*amount*",
-                "reason": "Approved visible width correction",
-                "user_instruction_ref": "known-ui-width-bug",
-            }
-        ],
-    }
+    decisions = {"approved_changes": [], "known_bug_fixes": []}
 
     report = gate.evaluate_product_behavior(
         repo=repo,
@@ -1934,6 +1988,13 @@ def test_candidate_behavior_is_independently_green_without_old_runtime_signed_or
     assert report["business_evidence"] == business_evidence
     assert report["coverage"]["operations"]["percent"] == 100
     assert report["coverage"]["scenarios"]["percent"] == 100
+    assert all(row.get("old_fingerprint") is None for row in report["classifications"])
+    raw_inventory_ids = {
+        row["inventory_id"]
+        for row in _load_entry_inventory(current_evidence)["operations"]
+        if "inventory_id" in row
+    }
+    assert raw_inventory_ids.isdisjoint({row["id"] for row in report["classifications"]})
     assert report["references"]["feature_inventory"]["version"] == "2.2.0"
     assert report["references"]["feature_inventory"]["evidence_mode"] == ("STATIC_REFERENCE_ONLY")
     assert report["references"]["recognition"]["version"] == "2.1.27"
@@ -1954,6 +2015,90 @@ def test_candidate_behavior_is_independently_green_without_old_runtime_signed_or
     assert "performance_ready" not in candidate_keys
     assert "performance_target" not in candidate_keys
     assert "slowest_top_n" not in candidate_keys
+
+    current_evidence["candidate_runtime_lifecycle"]["cleanup_steps"][0]["status"] = "RED"
+    lifecycle_tampered = gate.evaluate_product_behavior(
+        repo=repo,
+        old_ref=old_commit,
+        current_ref=current_commit,
+        oracle_identity={
+            **_confirmed_identity(repo, old_commit, old_tree, old_asset),
+            "assets": [],
+        },
+        old_evidence={},
+        current_evidence=current_evidence,
+        decisions=decisions,
+        contract=contract,
+    )
+    assert lifecycle_tampered["ready"] is False
+    assert {
+        "scenario": "<candidate_runtime_lifecycle>",
+        "missing_path": "candidate_runtime_lifecycle.closed_task_owned_clone",
+    } in lifecycle_tampered["runtime_evidence_errors"]
+    current_evidence["candidate_runtime_lifecycle"]["cleanup_steps"][0]["status"] = "GREEN"
+
+    proof_fields = (
+        "expected_content_proof",
+        "content_proof_before",
+        "release_content_proof_before",
+        "release_content_proof_after",
+    )
+    invalid_content_proof = json.loads(json.dumps(content_proof))
+    invalid_content_proof["canonical_split"]["joined_active_rows"] = -1
+    invalid_content_proof["canonical_split"]["canonical_sha256"] = "z" * 64
+    for field in proof_fields:
+        current_evidence["candidate_runtime_lifecycle"][field] = invalid_content_proof
+    invalid_proofs = gate.evaluate_product_behavior(
+        repo=repo,
+        old_ref=old_commit,
+        current_ref=current_commit,
+        oracle_identity={
+            **_confirmed_identity(repo, old_commit, old_tree, old_asset),
+            "assets": [],
+        },
+        old_evidence={},
+        current_evidence=current_evidence,
+        decisions=decisions,
+        contract=contract,
+    )
+    assert invalid_proofs["ready"] is False
+    assert {
+        "scenario": "<candidate_runtime_lifecycle>",
+        "missing_path": "candidate_runtime_lifecycle.closed_task_owned_clone",
+    } in invalid_proofs["runtime_evidence_errors"]
+    for field in proof_fields:
+        current_evidence["candidate_runtime_lifecycle"][field] = content_proof
+
+    runtime_contract_payload = json.loads(runtime_contract_path.read_text(encoding="utf-8"))
+    runtime_contract_payload["identities"]["account_b"]["role"] = "super_admin"
+    runtime_contract_path.write_text(json.dumps(runtime_contract_payload), encoding="utf-8")
+    runtime_descriptor = current_evidence["candidate_runtime_lifecycle"][
+        "semantic_runtime_contract"
+    ]
+    runtime_descriptor["bytes"] = runtime_contract_path.stat().st_size
+    runtime_descriptor["sha256"] = hashlib.sha256(runtime_contract_path.read_bytes()).hexdigest()
+    authority_tampered = gate.evaluate_product_behavior(
+        repo=repo,
+        old_ref=old_commit,
+        current_ref=current_commit,
+        oracle_identity={
+            **_confirmed_identity(repo, old_commit, old_tree, old_asset),
+            "assets": [],
+        },
+        old_evidence={},
+        current_evidence=current_evidence,
+        decisions=decisions,
+        contract=contract,
+    )
+    assert authority_tampered["ready"] is False
+    assert {
+        "scenario": "<candidate_runtime_lifecycle>",
+        "missing_path": "candidate_runtime_lifecycle.semantic_runtime_contract.binding",
+    } in authority_tampered["runtime_evidence_errors"]
+    runtime_contract_payload["identities"]["account_b"]["role"] = "editor"
+    runtime_contract_path.write_text(json.dumps(runtime_contract_payload), encoding="utf-8")
+    runtime_descriptor["bytes"] = runtime_contract_path.stat().st_size
+    runtime_descriptor["sha256"] = hashlib.sha256(runtime_contract_path.read_bytes()).hexdigest()
 
     Path(business_evidence["producer_inputs"]["canonical_snapshot"]["path"]).write_bytes(
         b"tampered\n"

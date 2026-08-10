@@ -1085,15 +1085,163 @@ def test_collector_emits_independent_candidate_behavior_without_signed_or_perfor
         "postgresql://costflow_business:temporary-secret@127.0.0.1:5432/costflow_semantic_candidate"
     )
     monkeypatch.setenv("COSTFLOW_SEMANTIC_CLOUD_DSN", candidate_dsn)
+    monkeypatch.setenv(
+        "COSTFLOW_PRODUCT_BEHAVIOR_ADMIN_DSN",
+        "postgresql://admin:temporary-admin@127.0.0.1:5432/postgres",
+    )
     monkeypatch.setenv("COSTFLOW_TEST_ACCESS_TOKEN", "ambient-token")
+    portable = Path(sys.executable).resolve()
+    monkeypatch.setattr(
+        runner,
+        "PORTABLE_PYTHON_IDENTITY",
+        {
+            "path": str(portable),
+            "version": platform.python_version(),
+            "sha256": hashlib.sha256(portable.read_bytes()).hexdigest(),
+        },
+    )
+    clone_calls = []
+    drop_calls = []
+    monkeypatch.setattr(
+        runner,
+        "_create_fresh_performance_databases",
+        lambda admin_dsn, **kwargs: (
+            clone_calls.append((admin_dsn, kwargs)) or tuple(kwargs["working_databases"])
+        ),
+    )
+    monkeypatch.setattr(
+        runner,
+        "_drop_task_databases",
+        lambda admin_dsn, databases: drop_calls.append((admin_dsn, tuple(databases))),
+    )
+    monkeypatch.setattr(
+        runner,
+        "_inspect_clone_content",
+        lambda _dsn, **_kwargs: _content_proof(1),
+    )
+
+    import psycopg
+
+    class _FingerprintCursor:
+        def __init__(self, database):
+            self.database = database
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def execute(self, _sql):
+            return None
+
+        def fetchone(self):
+            return self.database, "PostgreSQL 16 test"
+
+    class _FingerprintConnection:
+        def __init__(self, database):
+            self.database = database
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def cursor(self):
+            return _FingerprintCursor(self.database)
+
+    monkeypatch.setattr(
+        psycopg,
+        "connect",
+        lambda dsn: _FingerprintConnection(dsn.rsplit("/", 1)[1]),
+    )
+
+    class _Connection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+    socket_calls = 0
+
+    def create_connection(*_args, **_kwargs):
+        nonlocal socket_calls
+        socket_calls += 1
+        if socket_calls == 2:
+            return _Connection()
+        raise OSError("listener absent")
+
+    monkeypatch.setattr(runner.socket, "create_connection", create_connection)
     real_popen = runner.subprocess.Popen
     child_envs: list[dict[str, str]] = []
+    business_processes = []
+    driver_processes = []
+
+    class _BusinessProcess:
+        pid = 900_101
+
+        def __init__(self, kwargs):
+            self.kwargs = kwargs
+            self.exited = False
+
+        def poll(self):
+            return 0 if self.exited else None
+
+        @staticmethod
+        def wait(**_kwargs):
+            return 0
+
+        def kill(self):
+            self.exited = True
+
+    class _DriverProcess:
+        def __init__(self, process):
+            process.wait(timeout=30)
+            self.pid = process.pid
+            self.returncode = 0
+            self.fallback_killed = False
+            self.first_poll = True
+
+        def poll(self):
+            if self.first_poll:
+                self.first_poll = False
+                return 0
+            return 0 if self.fallback_killed else None
+
+        def wait(self, *, timeout):
+            if not self.fallback_killed:
+                raise runner.subprocess.TimeoutExpired("driver", timeout)
+            return 0
+
+        def kill(self):
+            self.fallback_killed = True
 
     def popen(command, *args, **kwargs):
-        child_envs.append(dict(kwargs["env"]))
+        if command[1:3] == ["-m", "scripts.phase9_semantic_parity_cloud_adapter"]:
+            process = _BusinessProcess(kwargs)
+            business_processes.append(process)
+            return process
+        if "COSTFLOW_PRODUCT_BEHAVIOR_EVIDENCE_PHASE" in kwargs.get("env", {}):
+            child_envs.append(dict(kwargs["env"]))
+            process = _DriverProcess(real_popen(command, *args, **kwargs))
+            driver_processes.append(process)
+            return process
         return real_popen(command, *args, **kwargs)
 
     monkeypatch.setattr(runner.subprocess, "Popen", popen)
+    real_run = runner.subprocess.run
+
+    def run(command, *args, **kwargs):
+        if command and command[0] == "taskkill":
+            if driver_processes and str(driver_processes[0].pid) in command:
+                return runner.subprocess.CompletedProcess(command, 1, b"", b"")
+            business_processes[0].exited = True
+            return runner.subprocess.CompletedProcess(command, 0, b"", b"")
+        return real_run(command, *args, **kwargs)
+
+    monkeypatch.setattr(runner.subprocess, "run", run)
 
     result = runner.main(
         [
@@ -1149,8 +1297,35 @@ def test_collector_emits_independent_candidate_behavior_without_signed_or_perfor
     }
     assert len(child_envs) == 1
     assert {name: child_envs[0][name] for name in expected_tokens} == expected_tokens
-    assert child_envs[0]["COSTFLOW_SEMANTIC_CLOUD_DSN"] == candidate_dsn
+    assert "candidate_" in child_envs[0]["COSTFLOW_SEMANTIC_CLOUD_DSN"]
+    assert child_envs[0]["COSTFLOW_SEMANTIC_CLOUD_DSN"] != candidate_dsn
     assert "COSTFLOW_TEST_ACCESS_TOKEN" not in child_envs[0]
+    assert len(clone_calls) == 1
+    assert clone_calls[0][1]["dataset_sequence"] == ("candidate",)
+    assert len(drop_calls) == 1
+    lifecycle = payload["candidate_runtime_lifecycle"]
+    assert lifecycle["lifecycle_entered"] is True
+    assert lifecycle["lifecycle_exited"] is True
+    assert lifecycle["cleanup_steps"][0] == {
+        "step": "driver_tree",
+        "status": "GREEN",
+        "code": "driver_tree_fallback_stopped",
+    }
+    assert lifecycle["release_content_proof_before"] == lifecycle["release_content_proof_after"]
+    assert lifecycle["cleanup_steps"][-2:] == [
+        {
+            "step": "candidate_clone_drop",
+            "status": "GREEN",
+            "code": "candidate_clone_remaining_zero",
+        },
+        {
+            "step": "release_content_proof",
+            "status": "GREEN",
+            "code": "release_content_proof_match",
+        },
+    ]
+    assert len(business_processes) == 1
+    assert business_processes[0].kwargs["env"]["COSTFLOW_SEMANTIC_LOOPBACK_WORKERS"] == "1"
     keys = _nested_keys(payload)
     assert "signature" not in keys
     assert "runtime_asset" not in keys

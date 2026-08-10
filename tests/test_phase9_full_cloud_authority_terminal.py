@@ -2494,7 +2494,274 @@ def test_full_terminal_uses_real_job_collector_without_changing_import_or_mutati
     assert red_result["sections"]["typed_mutations_jobs"]["mutation_job_pump"]["passed"] is True
     assert "job_queue_drain" in red_result["coverage"]["failed_ids"]
     assert red_result["sections"]["typed_mutations_jobs"]["queue_drain"]["round_count"] == 1
+    assert view_calls == 1
+    assert len(red_result["coverage"]["blocked_ids"]) == len(CLOUD_VIEW_PATHS)
+
+    class PumpTimeoutHttp(Http):
+        def __init__(self):
+            super().__init__()
+            self.pump_timeouts = []
+
+        def request(self, method, path, **kwargs):
+            if method == "POST" and path.endswith("wait_ms=100"):
+                self.pump_timeouts.append(float(kwargs["timeout_seconds"]))
+                self.pump_requests += 1
+                if self.pump_requests == 1:
+                    pump_started.set()
+                    self.state = "done"
+                    raise authority.TerminalExecutionError("staging_http_request_timeout")
+                if mutation_started.is_set() and not mutation_job_done.is_set():
+                    mutation_job_done.set()
+                    return 200, {
+                        "attempted": 1,
+                        "completed": 1,
+                        "failed": 0,
+                        "items": [
+                            {
+                                "job_id": "mutation-job",
+                                "job_type": "recalculate_project_rollups",
+                                "status": "succeeded",
+                                "output_revision": 1,
+                            }
+                        ],
+                    }
+                return 200, {
+                    "attempted": 0,
+                    "completed": 0,
+                    "failed": 0,
+                    "items": [],
+                }
+            return super().request(method, path, **kwargs)
+
+    class QueuePostgres(Postgres):
+        def __init__(self, http):
+            self.http = http
+
+        def queue_counts(self):
+            return {
+                "queued": int(self.http.state in {"queued", "transitive"}),
+                "leased": int(self.http.state == "leased"),
+                "running": int(self.http.state == "running"),
+                "failed": int(self.http.state == "failed"),
+                "dead": len(fault_job_ids),
+                "succeeded": 10 + int(self.http.state == "done"),
+                "done": 0,
+                "cancelled": 0,
+            }
+
+    pump_started.clear()
+    mutation_started.clear()
+    mutation_job_done.clear()
+    pump_http = PumpTimeoutHttp()
+    pump_result = run_terminal(
+        scenario,
+        output_dir=tmp_path / "terminal-pump-timeout-green",
+        http=pump_http,
+        postgres=QueuePostgres(pump_http),
+        ui=Ui(),
+    )
+    pump_evidence = pump_result["sections"]["typed_mutations_jobs"]["mutation_job_pump"]
+    assert pump_result["ready"] is True
+    assert pump_evidence["timeout_reconciled_count"] == 1
+    assert pump_evidence["rounds"][0]["action"] == "timeout_reconciled"
+    assert pump_evidence["rounds"][0]["durable_progress"] is True
+    assert pump_evidence["executed_job_count"] == 1
+    assert pump_evidence["request_count"] >= 2
+    assert pump_evidence["last_counts"]["succeeded"] == 11
+    assert pump_http.pump_timeouts[0] > 119.0
     assert view_calls == 2
+
+    class ReconciledHttp(Http):
+        def __init__(self):
+            super().__init__()
+            self.drain_timeouts = []
+            self.drain_timeout_started = False
+
+        def request(self, method, path, **kwargs):
+            if (
+                method == "POST"
+                and path.startswith("/jobs/run-once?")
+                and not path.endswith("wait_ms=100")
+            ):
+                self.drain_timeout_started = True
+                self.drain_timeouts.append(float(kwargs["timeout_seconds"]))
+                self.state = "done"
+                raise authority.TerminalExecutionError("staging_http_request_timeout")
+            return super().request(method, path, **kwargs)
+
+    pump_started.clear()
+    mutation_started.clear()
+    mutation_job_done.clear()
+    reconciled_http = ReconciledHttp()
+    reconciled_result = run_terminal(
+        scenario,
+        output_dir=tmp_path / "terminal-drain-timeout-green",
+        http=reconciled_http,
+        postgres=QueuePostgres(reconciled_http),
+        ui=Ui(),
+    )
+    reconciled_drain = reconciled_result["sections"]["typed_mutations_jobs"]["queue_drain"]
+    assert reconciled_result["ready"] is True
+    assert reconciled_drain["passed"] is True
+    assert reconciled_drain["timeout_reconciled_count"] == 1
+    assert reconciled_drain["rounds"][0]["action"] == "timeout_reconciled"
+    assert reconciled_drain["rounds"][0]["durable_progress"] is True
+    assert reconciled_drain["strict_postgres_partition_verified"] is True
+    assert reconciled_http.drain_timeouts[0] > 119.0
+    assert view_calls == 3
+
+    class NoProgressHttp(Http):
+        def __init__(self):
+            super().__init__()
+            self.drain_timeout_started = False
+
+        def request(self, method, path, **kwargs):
+            if (
+                method == "POST"
+                and path.startswith("/jobs/run-once?")
+                and not path.endswith("wait_ms=100")
+            ):
+                self.drain_timeout_started = True
+                raise authority.TerminalExecutionError("staging_http_request_timeout")
+            return super().request(method, path, **kwargs)
+
+    pump_started.clear()
+    mutation_started.clear()
+    mutation_job_done.clear()
+    no_progress_http = NoProgressHttp()
+    no_progress_result = run_terminal(
+        scenario,
+        output_dir=tmp_path / "terminal-drain-timeout-red",
+        http=no_progress_http,
+        postgres=QueuePostgres(no_progress_http),
+        ui=Ui(),
+    )
+    no_progress_drain = no_progress_result["sections"]["typed_mutations_jobs"]["queue_drain"]
+    assert no_progress_result["ready"] is False
+    assert no_progress_drain["error"]["stable_error_code"] == "job_queue_drain_timeout"
+    assert no_progress_drain["rounds"][-1]["durable_progress"] is False
+    assert view_calls == 3
+    assert set(no_progress_result["coverage"]["blocked_ids"]) == {
+        f"view:{view_key}" for view_key in CLOUD_VIEW_PATHS
+    }
+    assert no_progress_result["coverage"]["missing_ids"] == []
+    assert no_progress_result["coverage"]["collect_all"] is True
+    assert not set(no_progress_result["coverage"]["failed_ids"]) & {
+        f"view:{view_key}" for view_key in CLOUD_VIEW_PATHS
+    }
+
+    class MissingCountsPostgres(QueuePostgres):
+        def queue_counts(self):
+            counts = super().queue_counts()
+            if self.http.drain_timeout_started:
+                counts.pop("queued")
+            return counts
+
+    missing_http = NoProgressHttp()
+    missing_result = run_terminal(
+        scenario,
+        output_dir=tmp_path / "terminal-drain-missing-count-red",
+        http=missing_http,
+        postgres=MissingCountsPostgres(missing_http),
+        ui=Ui(),
+    )
+    assert missing_result["ready"] is False
+    assert (
+        missing_result["sections"]["typed_mutations_jobs"]["queue_drain"]["error"][
+            "stable_error_code"
+        ]
+        == "job_queue_counts_invalid"
+    )
+
+    class DisappearedCountsPostgres(QueuePostgres):
+        def queue_counts(self):
+            counts = super().queue_counts()
+            if self.http.drain_timeout_started:
+                counts["queued"] = 0
+            return counts
+
+    disappeared_http = NoProgressHttp()
+    disappeared_result = run_terminal(
+        scenario,
+        output_dir=tmp_path / "terminal-drain-regressed-count-red",
+        http=disappeared_http,
+        postgres=DisappearedCountsPostgres(disappeared_http),
+        ui=Ui(),
+    )
+    assert disappeared_result["ready"] is False
+    assert (
+        disappeared_result["sections"]["typed_mutations_jobs"]["queue_drain"]["error"][
+            "stable_error_code"
+        ]
+        == "job_queue_counts_regressed"
+    )
+
+    class UnknownPartitionPostgres(QueuePostgres):
+        def queue_counts(self):
+            counts = super().queue_counts()
+            if self.http.drain_timeout_started:
+                counts["unknown"] = 1
+            return counts
+
+    unknown_http = ReconciledHttp()
+    unknown_result = run_terminal(
+        scenario,
+        output_dir=tmp_path / "terminal-drain-unknown-status-red",
+        http=unknown_http,
+        postgres=UnknownPartitionPostgres(unknown_http),
+        ui=Ui(),
+    )
+    assert unknown_result["ready"] is False
+    assert (
+        unknown_result["sections"]["typed_mutations_jobs"]["queue_drain"]["error"][
+            "stable_error_code"
+        ]
+        == "job_queue_counts_invalid"
+    )
+
+    clock = {"value": 0.0}
+
+    class FailedAttemptHttp(Http):
+        def request(self, method, path, **kwargs):
+            if (
+                method == "POST"
+                and path.startswith("/jobs/run-once?")
+                and not path.endswith("wait_ms=100")
+            ):
+                self.state = "failed"
+                clock["value"] = 121.0
+                return 200, {
+                    "attempted": 1,
+                    "completed": 0,
+                    "failed": 1,
+                    "items": [
+                        {
+                            "job_id": "retryable-job",
+                            "job_type": "recalculate_project_rollups",
+                            "status": "failed",
+                            "output_revision": None,
+                        }
+                    ],
+                }
+            return super().request(method, path, **kwargs)
+
+    monkeypatch.setattr(authority.time, "monotonic", lambda: clock["value"])
+    failed_attempt_result = run_terminal(
+        scenario,
+        output_dir=tmp_path / "terminal-failed-attempt-red",
+        http=FailedAttemptHttp(),
+        postgres=Postgres(),
+        ui=Ui(),
+    )
+    assert failed_attempt_result["ready"] is False
+    assert (
+        failed_attempt_result["sections"]["typed_mutations_jobs"]["queue_drain"]["error"][
+            "stable_error_code"
+        ]
+        == "job_queue_drain_timeout"
+    )
+
+    clock["value"] = 0.0
 
     class LateHttp(Http):
         def request(self, method, path, **kwargs):
@@ -2504,6 +2771,7 @@ def test_full_terminal_uses_real_job_collector_without_changing_import_or_mutati
                 and not path.endswith("wait_ms=100")
             ):
                 self.state = "done"
+                clock["value"] = 121.0
                 return 200, {
                     "attempted": 1,
                     "completed": 1,
@@ -2519,15 +2787,9 @@ def test_full_terminal_uses_real_job_collector_without_changing_import_or_mutati
                 }
             return super().request(method, path, **kwargs)
 
-    monotonic_values = iter((0.0, 0.0, 0.0, 0.0, 0.0, 121.0))
-    monkeypatch.setattr(
-        authority.time,
-        "monotonic",
-        lambda: next(monotonic_values, 121.0),
-    )
     late_result = run_terminal(
         scenario,
-        output_dir=tmp_path / "terminal-late-red",
+        output_dir=tmp_path / "terminal-late-green",
         http=LateHttp(),
         postgres=Postgres(),
         ui=Ui(),
@@ -2536,7 +2798,7 @@ def test_full_terminal_uses_real_job_collector_without_changing_import_or_mutati
     assert late_result["ready"] is True
     assert late_drain["passed"] is True
     assert late_drain["round_count"] == 2
-    assert view_calls == 3
+    assert view_calls == 4
 
 
 def test_import_loop_visits_all_eleven_and_collects_early_middle_late_failures(

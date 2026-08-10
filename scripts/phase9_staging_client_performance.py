@@ -3773,6 +3773,7 @@ def _measure_task(
     task: Mapping[str, Any],
     run_id: str,
     timeout_seconds: float,
+    executor: ThreadPoolExecutor | None = None,
 ) -> tuple[list[float], float]:
     deadline = time.monotonic() + timeout_seconds
     proof_attempt = 0
@@ -3784,6 +3785,8 @@ def _measure_task(
         if not task_id:
             raise SamplingError("task start returned an empty identity")
         substitutions["TASK_ID"] = task_id
+        task_job_type = str(started.get("job_type") or "").strip()
+        execution_future = None
         progress_intervals: list[float] = []
         last_progress_current: int | None = None
         last_progress_total = 0
@@ -3793,7 +3796,29 @@ def _measure_task(
         terminal_observed = False
         parallel_progress_observed = False
         try:
+            if executor is not None and not task_job_type:
+                raise SamplingError("task start omitted its job type")
+            if executor is not None:
+                execution_future = executor.submit(
+                    client.request,
+                    {
+                        "service": "business",
+                        "method": "POST",
+                        "path": "/jobs/run-once?"
+                        + urlencode({"max_jobs": "1", "job_ids": task_id}),
+                    },
+                    dict(substitutions),
+                )
+                owned_futures = getattr(executor, "_costflow_owned_futures", None)
+                if owned_futures is None:
+                    owned_futures = set()
+                    executor._costflow_owned_futures = owned_futures
+                owned_futures.add(execution_future)
             while not parallel_progress_observed:
+                if execution_future is not None and execution_future.done():
+                    execution_error = execution_future.exception()
+                    if execution_error is not None:
+                        raise SamplingError("task worker execution failed") from execution_error
                 status, _, _ = client.request(task["status"], substitutions)
                 status_value = str(_pointer(status, str(task["status_pointer"])))
                 if status_value == "running":
@@ -3886,20 +3911,63 @@ def _measure_task(
             cancellation_confirmed = True
             return progress_intervals, cancel_ms
         finally:
+            primary_error = sys.exception()
+            cleanup_failures = list(getattr(primary_error, "cleanup_failures", []))
             if not cancellation_confirmed and not terminal_observed:
-                primary_error = sys.exception()
                 try:
                     client.request(task["cancel"], substitutions)
                 except Exception as exc:
-                    cleanup_failure = safe_exception_evidence("task_cleanup", exc)
-                    if primary_error is not None:
-                        cleanup_failures = list(getattr(primary_error, "cleanup_failures", []))
-                        cleanup_failures.append(cleanup_failure)
-                        primary_error.cleanup_failures = cleanup_failures
-                    else:
-                        cleanup_error = SamplingError("staging task cleanup failed")
-                        cleanup_error.cleanup_failures = [cleanup_failure]
-                        raise cleanup_error from exc
+                    cleanup_failures.append(safe_exception_evidence("task_cleanup", exc))
+            if execution_future is not None:
+                try:
+                    execution_result = execution_future.result(
+                        timeout=max(0.01, float(timeout_seconds))
+                    )
+                    execution_payload = (
+                        execution_result[0]
+                        if isinstance(execution_result, tuple) and execution_result
+                        else execution_result
+                    )
+                    execution_items = (
+                        execution_payload.get("items")
+                        if isinstance(execution_payload, Mapping)
+                        else None
+                    )
+                    execution_item = (
+                        execution_items[0]
+                        if isinstance(execution_items, list)
+                        and len(execution_items) == 1
+                        and isinstance(execution_items[0], Mapping)
+                        else None
+                    )
+                    execution_status = str(
+                        execution_item.get("status") if execution_item is not None else ""
+                    )
+                    if (
+                        not isinstance(execution_payload, Mapping)
+                        or execution_payload.get("ok") is not True
+                        or int(execution_payload.get("attempted") or 0) != 1
+                        or int(execution_payload.get("failed") or 0) != 0
+                        or execution_item is None
+                        or str(execution_item.get("job_id") or "") != task_id
+                        or str(execution_item.get("job_type") or "") != task_job_type
+                        or execution_status not in {"succeeded", "done", "cancelled"}
+                        or int(execution_payload.get("completed") or 0)
+                        != int(execution_status in {"succeeded", "done"})
+                    ):
+                        raise SamplingError("task worker execution receipt is invalid")
+                except Exception as exc:
+                    execution_future.cancel()
+                    cleanup_failures.append(
+                        safe_exception_evidence("task_worker_fan_in", exc)
+                    )
+            if cleanup_failures:
+                if primary_error is not None:
+                    primary_error.cleanup_failures = cleanup_failures
+                else:
+                    cleanup_error = SamplingError("staging task cleanup/fan-in failed")
+                    cleanup_error.cleanup_failures = cleanup_failures
+                    raise cleanup_error
     raise SamplingError("task did not provide independent progress/cancel proof")
 
 
@@ -5108,16 +5176,47 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
             )
             samples["second_client_sse_weak_ms"].append(weak_result["second_client_sse_ms"])
 
-            (progress_intervals, cancel_ms), _, _ = _measure_nonblocking(
-                executor,
-                app,
-                lambda index=sample_index: _measure_task(
-                    client=normal_a,
-                    task=scenario["task"],
-                    run_id=f"{run_id}-task-{index}",
-                    timeout_seconds=args.timeout_seconds,
-                ),
+            task_worker_executor = ThreadPoolExecutor(
+                max_workers=1,
+                thread_name_prefix="costflow-task-worker",
             )
+            task_worker_executor._costflow_owned_futures = set()
+            try:
+                (progress_intervals, cancel_ms), _, _ = _measure_nonblocking(
+                    executor,
+                    app,
+                    lambda index=sample_index, task_executor=task_worker_executor: _measure_task(
+                        client=normal_a,
+                        task=scenario["task"],
+                        run_id=f"{run_id}-task-{index}",
+                        timeout_seconds=args.timeout_seconds,
+                        executor=task_executor,
+                    ),
+                )
+            finally:
+                task_primary_error = sys.exception()
+                try:
+                    _shutdown_executor(
+                        task_worker_executor,
+                        timeout_seconds=max(1.0, float(args.timeout_seconds)),
+                    )
+                except Exception as exc:
+                    cleanup_failure = safe_exception_evidence(
+                        "task_worker_executor_shutdown",
+                        exc,
+                    )
+                    if task_primary_error is not None:
+                        cleanup_failures = list(
+                            getattr(task_primary_error, "cleanup_failures", [])
+                        )
+                        cleanup_failures.append(cleanup_failure)
+                        task_primary_error.cleanup_failures = cleanup_failures
+                    else:
+                        cleanup_error = SamplingError(
+                            "task worker executor shutdown failed"
+                        )
+                        cleanup_error.cleanup_failures = [cleanup_failure]
+                        raise cleanup_error from exc
             samples["task_progress_interval_ms"].extend(progress_intervals)
             samples["task_cancel_ms"].append(cancel_ms)
 

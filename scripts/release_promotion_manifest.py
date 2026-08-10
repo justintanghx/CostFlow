@@ -2581,10 +2581,14 @@ def _load_prepared_gate_evidence(
         shipping = shipping if isinstance(shipping, dict) else {}
         expected_excludes = [
             "costflow.recovery",
+            "costflow.services.cost_code_override_service",
+            "costflow.services.local_rescue_service",
             "costflow.services.reconcile",
             "costflow.services.sync_driver",
             "costflow.services.sync_engine",
             "costflow.views.conflict_inbox_dialog",
+            "costflow.views.dead_queue_dialog",
+            "costflow.views.local_rescue_dialog",
             "costflow.views.reconcile_dialog",
         ]
         spec_path = (ROOT / "CostFlow.spec").resolve()

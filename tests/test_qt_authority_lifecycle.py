@@ -188,6 +188,7 @@ class _FakeWorker:
 class _MappingHarness(ProjectMappingMixin):
     def __init__(self) -> None:
         self.statuses = []
+        self.signal_sender = None
 
     def _v2_publish_project_mapping_status(self, text: str, *, error: bool) -> None:
         self.statuses.append((text, error))
@@ -345,6 +346,7 @@ class _BlockingMappingWorker:
         self.loaded = _Signal()
         self.completed = _Signal()
         self.failed = _Signal()
+        self.finished = _Signal()
         self.started = False
         self.cancelled = False
         self.wait_calls = []
@@ -398,6 +400,15 @@ class _MappingLifecycleHarness(ProjectMappingMixin):
     def _v2_retain_cloud_worker(self, worker) -> None:
         MainWindow._v2_retain_cloud_worker(self, worker)
 
+    def sender(self):
+        return self.signal_sender
+
+    def _v2_queue_finished_cloud_worker_release(self) -> None:
+        MainWindow._v2_queue_finished_cloud_worker_release(self)
+
+    def _v2_release_finished_cloud_worker(self, worker) -> None:
+        MainWindow._v2_release_finished_cloud_worker(self, worker)
+
     def _v2_on_cloud_session_lost(self, reason: str) -> None:
         self.session_loss_reasons.append(str(reason))
 
@@ -431,6 +442,11 @@ def test_mapping_workers_remain_retained_when_read_is_replaced_then_window_close
         _BlockingMappingWorker,
     )
     harness = _MappingLifecycleHarness()
+    queued_releases = []
+    monkeypatch.setattr(
+        "PyQt6.QtCore.QTimer.singleShot",
+        lambda delay, callback: queued_releases.append((delay, callback)),
+    )
 
     assert harness._v2_start_project_mapping_mutation(
         lambda: None,
@@ -441,11 +457,19 @@ def test_mapping_workers_remain_retained_when_read_is_replaced_then_window_close
     mutation_worker = harness._v2_project_mapping_mutation_worker
     harness._v2_open_mapping_editor("row-1")
     first_read_worker = harness._v2_project_mapping_read_worker
+    first_read_worker.started = False
     harness._v2_open_mapping_editor("row-2")
     second_read_worker = harness._v2_project_mapping_read_worker
 
     assert first_read_worker.cancelled
-    assert first_read_worker.isRunning()
+    assert first_read_worker in harness._v2_cloud_workers
+    harness.signal_sender = first_read_worker
+    for callback in first_read_worker.finished.connections:
+        callback()
+    assert first_read_worker in harness._v2_cloud_workers
+    assert queued_releases and queued_releases[0][0] == 0
+    queued_releases.pop(0)[1]()
+    assert first_read_worker not in harness._v2_cloud_workers
     harness._v2_clear_project_mapping_workers(
         reason="session boundary",
         notify=False,
@@ -458,20 +482,14 @@ def test_mapping_workers_remain_retained_when_read_is_replaced_then_window_close
             second_read_worker,
         )
     )
-    assert all(
-        worker.isRunning()
-        for worker in (
-            mutation_worker,
-            first_read_worker,
-            second_read_worker,
-        )
-    )
+    assert not first_read_worker.isRunning()
+    assert mutation_worker.isRunning()
+    assert second_read_worker.isRunning()
 
     MainWindow._v2_stop_running_qthreads_for_close(harness)
 
     assert set(harness.waited_workers) == {
         mutation_worker,
-        first_read_worker,
         second_read_worker,
     }
     assert all(worker.cancelled for worker in harness.waited_workers)

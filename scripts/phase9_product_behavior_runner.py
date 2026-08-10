@@ -527,6 +527,7 @@ def _create_fresh_performance_databases(
     *,
     templates: Mapping[str, str],
     working_databases: Sequence[str],
+    dataset_sequence: Sequence[str] | None = None,
 ) -> tuple[str, ...]:
     import psycopg
     from psycopg import sql
@@ -565,9 +566,13 @@ def _create_fresh_performance_databases(
                         f"missing_templates={sorted(missing_templates)}; "
                         f"existing_working={sorted(existing_working)}"
                     )
-                matrix = performance_run_matrix()
-                for spec, working in zip(matrix, working_databases, strict=True):
-                    template = templates[str(spec["dataset"])]
+                datasets = (
+                    tuple(dataset_sequence)
+                    if dataset_sequence is not None
+                    else tuple(str(spec["dataset"]) for spec in performance_run_matrix())
+                )
+                for dataset, working in zip(datasets, working_databases, strict=True):
+                    template = templates[dataset]
                     cursor.execute(
                         sql.SQL("create database {} template {}").format(
                             sql.Identifier(working),
@@ -834,16 +839,21 @@ def _validated_content_proof(value: Mapping[str, Any]) -> dict[str, Any]:
         raise EvidenceError("performance clone content proof is incomplete")
     partitions = active.get("partitions")
     if (
-        not isinstance(active.get("row_count"), int)
+        set(active) != {"row_count", "partitions"}
+        or type(active.get("row_count")) is not int
+        or active["row_count"] < 0
         or not isinstance(partitions, Mapping)
         or set(partitions) != {"payment_lark", "ramp", "speed_lark"}
-        or any(not isinstance(count, int) for count in partitions.values())
+        or any(type(count) is not int or count < 0 for count in partitions.values())
         or sum(partitions.values()) != active["row_count"]
     ):
         raise EvidenceError("performance clone active-source proof is invalid")
     if (
-        not isinstance(split.get("joined_active_rows"), int)
-        or len(str(split.get("canonical_sha256") or "")) != 64
+        set(split) != {"joined_active_rows", "canonical_sha256"}
+        or type(split.get("joined_active_rows")) is not int
+        or split["joined_active_rows"] < 0
+        or re.fullmatch(r"[0-9a-f]{64}", str(split.get("canonical_sha256") or "").lower())
+        is None
     ):
         raise EvidenceError("performance clone canonical-split proof is invalid")
     migration_keys = {
@@ -855,9 +865,10 @@ def _validated_content_proof(value: Mapping[str, Any]) -> dict[str, Any]:
     }
     if (
         set(migration) != migration_keys
-        or not isinstance(migration.get("schema_identity_count"), int)
+        or type(migration.get("schema_identity_count")) is not int
+        or migration["schema_identity_count"] < 0
         or any(
-            len(str(migration.get(key) or "")) != 64
+            re.fullmatch(r"[0-9a-f]{64}", str(migration.get(key) or "").lower()) is None
             for key in migration_keys - {"schema_identity_count"}
         )
     ):
@@ -2318,6 +2329,11 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
     semantic_runtime_contract_env = ""
     candidate_runtime_tokens: dict[str, str] = {}
     candidate_business_dsn = ""
+    candidate_admin_dsn = ""
+    candidate_template_database = ""
+    candidate_proof_dsn = ""
+    candidate_working_database = ""
+    candidate_release_proof: dict[str, Any] | None = None
     if phase == "candidate_behavior":
         for name in (
             "COSTFLOW_PRODUCT_BEHAVIOR_TOKEN",
@@ -2328,7 +2344,7 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
             if not value:
                 raise EvidenceError("candidate runtime token environment is incomplete")
             candidate_runtime_tokens[name] = value
-    if performance_plan is not None:
+    if performance_plan is not None or phase == "candidate_behavior":
         executable = Path(PORTABLE_PYTHON_IDENTITY["path"]).resolve()
         if not executable.is_file():
             raise EvidenceError("portable Python runtime is missing")
@@ -2434,12 +2450,42 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
             or not parsed_candidate_dsn.path.lstrip("/").startswith("costflow_semantic_")
         ):
             raise EvidenceError("candidate BUSINESS runtime DSN is not least-privilege loopback")
+        candidate_template_database = parsed_candidate_dsn.path.lstrip("/")
+        candidate_admin_dsn = str(os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_ADMIN_DSN") or "")
+        parsed_candidate_admin = urlsplit(candidate_admin_dsn)
+        try:
+            candidate_admin_port = parsed_candidate_admin.port
+        except ValueError:
+            candidate_admin_port = None
+        if (
+            parsed_candidate_admin.scheme not in {"postgres", "postgresql"}
+            or str(parsed_candidate_admin.hostname or "").lower() not in {"127.0.0.1", "localhost"}
+            or candidate_admin_port != candidate_port
+            or not str(parsed_candidate_admin.username or "")
+            or str(parsed_candidate_admin.username or "") == "costflow_business"
+            or parsed_candidate_admin.path.lstrip("/") == candidate_template_database
+        ):
+            raise EvidenceError("candidate clone admin DSN is not isolated loopback PostgreSQL")
+        candidate_proof_dsn = parsed_candidate_admin._replace(
+            path=f"/{candidate_template_database}", query="", fragment=""
+        ).geturl()
+        candidate_working_database = (
+            f"costflow_semantic_p8_{source['commit'][:8]}_candidate_"
+            + hashlib.sha256(str(args.output.resolve()).encode()).hexdigest()[:8]
+        )
+        candidate_release_proof = _inspect_clone_content(
+            candidate_proof_dsn,
+            expected_database=candidate_template_database,
+            runtime_dsn=candidate_business_dsn,
+            required_session_pairs=semantic_runtime_session_pairs,
+        )
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     commands: list[list[str]] = []
     validated_children: list[dict[str, Any]] = []
     child_failures: list[dict[str, Any]] = []
     performance_runtime_lifecycles: list[dict[str, Any]] = []
+    candidate_runtime_lifecycle: dict[str, Any] = {}
     progress_logs: list[dict[str, Any]] = []
     with tempfile.TemporaryDirectory(prefix="costflow-product-behavior-") as temp_dir:
         child_runs: Sequence[Mapping[str, Any] | None] = (
@@ -2514,14 +2560,50 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
             business_process: subprocess.Popen[bytes] | None = None
             driver_process: subprocess.Popen[str] | None = None
             proof_dsn = ""
+            candidate_clone_created = False
             try:
-                if performance_run is not None:
+                runtime_run = performance_run
+                if phase == "candidate_behavior":
+                    assert candidate_release_proof is not None
+                    _create_fresh_performance_databases(
+                        candidate_admin_dsn,
+                        templates={"candidate": candidate_template_database},
+                        working_databases=(candidate_working_database,),
+                        dataset_sequence=("candidate",),
+                    )
+                    candidate_clone_created = True
+                    parsed_candidate_admin = urlsplit(candidate_admin_dsn)
+                    proof_dsn = parsed_candidate_admin._replace(
+                        path=f"/{candidate_working_database}", query="", fragment=""
+                    ).geturl()
+                    parsed_candidate_business = urlsplit(candidate_business_dsn)
+                    business_dsn = parsed_candidate_business._replace(
+                        path=f"/{candidate_working_database}", query="", fragment=""
+                    ).geturl()
+                    clone_proof = _inspect_clone_content(
+                        proof_dsn,
+                        expected_database=candidate_working_database,
+                        runtime_dsn=business_dsn,
+                        required_session_pairs=semantic_runtime_session_pairs,
+                    )
+                    if clone_proof != candidate_release_proof:
+                        raise EvidenceError("candidate clone content proof mismatch")
+                    runtime_run = {
+                        "run_index": 1,
+                        "working_database": candidate_working_database,
+                        "origin_url": (
+                            f"http://{BUSINESS_ENDPOINT['host']}:{BUSINESS_ENDPOINT['port']}"
+                        ),
+                        "fresh_clone": {"content_proof": clone_proof},
+                    }
+                if runtime_run is not None:
                     assert semantic_runtime_template is not None
-                    proof_dsn_env = str(performance_run["runtime_dsn_env"])
-                    business_dsn_env = str(performance_run["business_runtime_dsn_env"])
-                    proof_dsn = str(os.environ.get(proof_dsn_env) or "")
-                    business_dsn = str(os.environ.get(business_dsn_env) or "")
-                    working_database = str(performance_run["working_database"])
+                    if performance_run is not None:
+                        proof_dsn_env = str(performance_run["runtime_dsn_env"])
+                        business_dsn_env = str(performance_run["business_runtime_dsn_env"])
+                        proof_dsn = str(os.environ.get(proof_dsn_env) or "")
+                        business_dsn = str(os.environ.get(business_dsn_env) or "")
+                    working_database = str(runtime_run["working_database"])
                     dsn_ports: list[int] = []
                     dsn_users: list[str] = []
                     for label, dsn in (
@@ -2553,7 +2635,7 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                             "performance runtime Business role is not least-privilege isolated"
                         )
                     expected_proof = _validated_content_proof(
-                        performance_run["fresh_clone"]["content_proof"]
+                        runtime_run["fresh_clone"]["content_proof"]
                     )
                     before_proof = _inspect_clone_content(
                         proof_dsn,
@@ -2611,12 +2693,26 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                         runtime_contract_path,
                         label="performance semantic runtime contract",
                     )
-                    runtime_tokens = {
-                        name: secrets.token_urlsafe(48)
-                        for name in semantic_runtime_template["identities"]
-                    }
+                    runtime_tokens = (
+                        {
+                            "account_a": candidate_runtime_tokens[
+                                "COSTFLOW_PRODUCT_BEHAVIOR_TOKEN"
+                            ],
+                            "account_b": candidate_runtime_tokens[
+                                "COSTFLOW_PRODUCT_BEHAVIOR_TOKEN_B"
+                            ],
+                            "denied": candidate_runtime_tokens[
+                                "COSTFLOW_PRODUCT_BEHAVIOR_DENIED_TOKEN"
+                            ],
+                        }
+                        if phase == "candidate_behavior"
+                        else {
+                            name: secrets.token_urlsafe(48)
+                            for name in semantic_runtime_template["identities"]
+                        }
+                    )
                     identities = semantic_runtime_template["identities"]
-                    origin_url = str(performance_run["origin_url"])
+                    origin_url = str(runtime_run["origin_url"])
                     env.update(
                         {
                             "COSTFLOW_SEMANTIC_CLOUD_DSN": business_dsn,
@@ -2653,7 +2749,7 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                     )
                     runtime_receipt.update(
                         {
-                            "run_index": performance_run["run_index"],
+                            "run_index": runtime_run["run_index"],
                             "working_database": working_database,
                             "expected_content_proof": expected_proof,
                             "content_proof_before": before_proof,
@@ -2667,6 +2763,15 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                             "cleanup_steps": [],
                             "lifecycle_entered": False,
                             "lifecycle_exited": False,
+                            **(
+                                {
+                                    "template_database": candidate_template_database,
+                                    "release_content_proof_before": candidate_release_proof,
+                                    "release_content_proof_after": None,
+                                }
+                                if phase == "candidate_behavior"
+                                else {}
+                            ),
                         }
                     )
                     if before_proof != expected_proof:
@@ -2849,9 +2954,60 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                         stderr=b"",
                     )
                 finally:
+                    primary_error = sys.exception()
+                    cleanup_failures: list[str] = []
+                    cleanup_steps = runtime_receipt.setdefault("cleanup_steps", [])
+                    if driver_process is not None:
+                        try:
+                            driver_code = "driver_tree_already_exited"
+                            if driver_process.poll() is None:
+                                try:
+                                    if os.name == "nt":
+                                        taskkill = subprocess.run(
+                                            [
+                                                "taskkill",
+                                                "/PID",
+                                                str(driver_process.pid),
+                                                "/T",
+                                                "/F",
+                                            ],
+                                            check=False,
+                                            capture_output=True,
+                                            timeout=30,
+                                        )
+                                        if (
+                                            taskkill.returncode != 0
+                                            and driver_process.poll() is None
+                                        ):
+                                            raise EvidenceError(
+                                                "driver taskkill returned nonzero"
+                                            )
+                                    else:
+                                        driver_process.kill()
+                                    driver_process.wait(timeout=30)
+                                    driver_code = "driver_tree_stopped"
+                                except Exception:
+                                    if driver_process.poll() is not None:
+                                        driver_code = "driver_tree_stopped"
+                                    else:
+                                        driver_process.kill()
+                                        driver_process.wait(timeout=30)
+                                        driver_code = "driver_tree_fallback_stopped"
+                            if driver_process.poll() is None:
+                                raise EvidenceError("driver process remained live after cleanup")
+                            cleanup_steps.append(
+                                {"step": "driver_tree", "status": "GREEN", "code": driver_code}
+                            )
+                        except Exception:
+                            cleanup_failures.append("driver_tree_failed")
+                            cleanup_steps.append(
+                                {
+                                    "step": "driver_tree",
+                                    "status": "RED",
+                                    "code": "driver_tree_failed",
+                                }
+                            )
                     if business_process is not None:
-                        cleanup_failures: list[str] = []
-                        cleanup_steps = runtime_receipt["cleanup_steps"]
                         try:
                             cleanup_code = "task_tree_already_exited"
                             if business_process.poll() is None:
@@ -2869,11 +3025,9 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                                     capture_output=True,
                                     timeout=30,
                                 )
-                                if taskkill.returncode != 0:
-                                    if business_process.poll() is None:
-                                        raise EvidenceError("taskkill returned nonzero")
-                                else:
-                                    cleanup_code = "taskkill_tree_ok"
+                                if taskkill.returncode != 0 and business_process.poll() is None:
+                                    raise EvidenceError("taskkill returned nonzero")
+                                cleanup_code = "taskkill_tree_ok"
                             cleanup_steps.append(
                                 {
                                     "step": "taskkill_tree",
@@ -2936,6 +3090,48 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                                     "code": "listener_absence_failed",
                                 }
                             )
+                    if phase == "candidate_behavior" and candidate_clone_created:
+                        try:
+                            _drop_task_databases(
+                                candidate_admin_dsn,
+                                (candidate_working_database,),
+                            )
+                            candidate_clone_created = False
+                            cleanup_steps.append(
+                                {
+                                    "step": "candidate_clone_drop",
+                                    "status": "GREEN",
+                                    "code": "candidate_clone_remaining_zero",
+                                }
+                            )
+                            release_after = _inspect_clone_content(
+                                candidate_proof_dsn,
+                                expected_database=candidate_template_database,
+                                runtime_dsn=candidate_business_dsn,
+                                required_session_pairs=semantic_runtime_session_pairs,
+                            )
+                            runtime_receipt["release_content_proof_after"] = release_after
+                            if release_after != candidate_release_proof:
+                                raise EvidenceError(
+                                    "candidate release database content changed during run"
+                                )
+                            cleanup_steps.append(
+                                {
+                                    "step": "release_content_proof",
+                                    "status": "GREEN",
+                                    "code": "release_content_proof_match",
+                                }
+                            )
+                        except Exception:
+                            cleanup_failures.append("candidate_clone_cleanup_failed")
+                            cleanup_steps.append(
+                                {
+                                    "step": "candidate_clone_cleanup",
+                                    "status": "RED",
+                                    "code": "candidate_clone_cleanup_failed",
+                                }
+                            )
+                    elif business_process is not None and phase != "candidate_behavior":
                         try:
                             after_proof = _inspect_clone_content(
                                 proof_dsn,
@@ -2963,17 +3159,45 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                                     "code": "after_content_proof_failed",
                                 }
                             )
+                    if runtime_receipt:
                         runtime_receipt["lifecycle_exited"] = not cleanup_failures
-                        if cleanup_failures:
+                    if cleanup_failures:
+                        if primary_error is not None:
+                            primary_error.cleanup_failures = cleanup_failures
+                        else:
                             raise EvidenceError(
                                 "Business runtime cleanup failed:" + ",".join(cleanup_failures)
                             )
-            except (EvidenceError, OSError, subprocess.TimeoutExpired) as exc:
+            except Exception as exc:
+                if candidate_clone_created:
+                    try:
+                        _drop_task_databases(
+                            candidate_admin_dsn,
+                            (candidate_working_database,),
+                        )
+                        candidate_clone_created = False
+                        release_after = _inspect_clone_content(
+                            candidate_proof_dsn,
+                            expected_database=candidate_template_database,
+                            runtime_dsn=candidate_business_dsn,
+                            required_session_pairs=semantic_runtime_session_pairs,
+                        )
+                        if release_after != candidate_release_proof:
+                            raise EvidenceError(
+                                "candidate release database changed after child setup error"
+                            )
+                    except EvidenceError as cleanup_exc:
+                        exc = EvidenceError(
+                            "candidate clone cleanup failed after child error:"
+                            f"primary={type(exc).__name__};cleanup={type(cleanup_exc).__name__}"
+                        )
                 progress_state = _progress_log_state(progress_log_path)
                 if progress_state not in progress_logs:
                     progress_logs.append(progress_state)
                 if performance_run is not None and runtime_receipt:
                     performance_runtime_lifecycles.append(runtime_receipt)
+                elif phase == "candidate_behavior" and runtime_receipt:
+                    candidate_runtime_lifecycle = runtime_receipt
                 failure = (
                     safe_subprocess_evidence(
                         "product_real_ui",
@@ -2991,6 +3215,8 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                 continue
             if performance_run is not None:
                 performance_runtime_lifecycles.append(runtime_receipt)
+            elif phase == "candidate_behavior":
+                candidate_runtime_lifecycle = runtime_receipt
             child_output: Any = None
             if raw_path.is_file():
                 try:
@@ -3054,6 +3280,7 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
             "execution_failure": child_failures[0],
             "execution_failures": child_failures,
             "performance_runtime_lifecycles": performance_runtime_lifecycles,
+            "candidate_runtime_lifecycle": candidate_runtime_lifecycle,
             "driver_progress_logs": progress_logs,
         }
         with args.output.open("x", encoding="utf-8") as handle:
@@ -3097,6 +3324,13 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
         }
     else:
         observations = validated_children[0]
+    if phase == "candidate_behavior" and (
+        candidate_runtime_lifecycle.get("lifecycle_entered") is not True
+        or candidate_runtime_lifecycle.get("lifecycle_exited") is not True
+        or candidate_runtime_lifecycle.get("release_content_proof_before")
+        != candidate_runtime_lifecycle.get("release_content_proof_after")
+    ):
+        raise EvidenceError("candidate task-owned runtime lifecycle is not closed")
     command = commands if len(commands) > 1 else commands[0]
 
     command_sha256 = hashlib.sha256(
@@ -3132,6 +3366,7 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
         payload["release_version"] = RELEASE_VERSION
         payload["release_binding"] = release_binding
         payload["business_evidence"] = business_evidence
+        payload["candidate_runtime_lifecycle"] = candidate_runtime_lifecycle
     elif phase == "product_operation_performance":
         performance_contract = contract.get("performance_contract")
         if not isinstance(performance_contract, Mapping):

@@ -44,9 +44,11 @@ from costflow.app.signed_gui_acceptance import (  # noqa: E402, I001
 try:
     from scripts.phase9_product_behavior_runner import (
         EvidenceError,
+        _validated_content_proof,
         validate_entry_operations,
         validate_formal_business_evidence,
     )
+    from scripts.phase9_semantic_parity_cloud_adapter import _semantic_runtime_contract
     from scripts.product_behavior_runtime_required import (
         SCHEMA as RUNTIME_REQUIRED_SCHEMA,
     )
@@ -57,9 +59,11 @@ try:
 except ModuleNotFoundError:  # direct ``python scripts/...`` execution
     from phase9_product_behavior_runner import (
         EvidenceError,
+        _validated_content_proof,
         validate_entry_operations,
         validate_formal_business_evidence,
     )
+    from phase9_semantic_parity_cloud_adapter import _semantic_runtime_contract
     from product_behavior_runtime_required import (
         SCHEMA as RUNTIME_REQUIRED_SCHEMA,
     )
@@ -231,6 +235,7 @@ class _InventoryVisitor(ast.NodeVisitor):
         self.entries: list[_InventoryEntry] = []
         self._occurrences: dict[tuple[str, str], int] = {}
         self._stable_control_ids: list[dict[str, dict[str, str]]] = []
+        self._context_menu_action_lists: list[dict[str, list[ast.AST]]] = []
         self._handled_control_calls: set[int] = set()
 
     @property
@@ -278,7 +283,55 @@ class _InventoryVisitor(ast.NodeVisitor):
     def _visit_function(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
         self.stack.append(node.name)
         stable_ids: dict[str, dict[str, str]] = {}
-        for child in ast.walk(node):
+        scope_nodes: list[ast.AST] = []
+        pending_nodes = list(reversed(node.body))
+        while pending_nodes:
+            child = pending_nodes.pop()
+            scope_nodes.append(child)
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+                continue
+            nested = list(ast.iter_child_nodes(child))
+            pending_nodes.extend(reversed(nested))
+        context_menu_names = {
+            keyword.value.id
+            for child in scope_nodes
+            if isinstance(child, ast.Call) and _call_name(child.func) == "GridContextMenuSection"
+            for keyword in child.keywords
+            if keyword.arg == "actions" and isinstance(keyword.value, ast.Name)
+        }
+        context_menu_actions = {name: [] for name in context_menu_names}
+        initialized_action_lists: set[str] = set()
+        for child in scope_nodes:
+            if isinstance(child, (ast.Assign, ast.AnnAssign)):
+                targets = child.targets if isinstance(child, ast.Assign) else [child.target]
+                value = child.value
+                for target in targets:
+                    if (
+                        isinstance(target, ast.Name)
+                        and target.id in context_menu_actions
+                        and isinstance(value, (ast.List, ast.Tuple))
+                    ):
+                        if target.id in initialized_action_lists:
+                            raise ValueError(
+                                f"ambiguous context-menu action-list reassignment: {target.id}"
+                            )
+                        initialized_action_lists.add(target.id)
+                        context_menu_actions[target.id] = list(value.elts)
+            elif (
+                isinstance(child, ast.Call)
+                and isinstance(child.func, ast.Attribute)
+                and isinstance(child.func.value, ast.Name)
+                and child.func.value.id in context_menu_actions
+                and child.args
+            ):
+                name = child.func.value.id
+                if child.func.attr == "extend" and isinstance(child.args[0], (ast.List, ast.Tuple)):
+                    context_menu_actions[name].extend(child.args[0].elts)
+                elif child.func.attr == "append" and isinstance(
+                    child.args[0], (ast.List, ast.Tuple)
+                ):
+                    context_menu_actions[name].append(child.args[0])
+        for child in scope_nodes:
             if not isinstance(child, ast.Call) or not isinstance(child.func, ast.Attribute):
                 continue
             owner = ast.unparse(child.func.value)
@@ -292,6 +345,7 @@ class _InventoryVisitor(ast.NodeVisitor):
                 if key == "costflow_action_id" and value:
                     stable_ids.setdefault(owner, {})["action_id"] = value
         self._stable_control_ids.append(stable_ids)
+        self._context_menu_action_lists.append(context_menu_actions)
         if self.path.startswith("tests/") and node.name.startswith("test_"):
             self._add(
                 "ui_test",
@@ -311,6 +365,7 @@ class _InventoryVisitor(ast.NodeVisitor):
                 },
             )
         self.generic_visit(node)
+        self._context_menu_action_lists.pop()
         self._stable_control_ids.pop()
         self.stack.pop()
 
@@ -407,28 +462,34 @@ class _InventoryVisitor(ast.NodeVisitor):
                 (keyword.value for keyword in node.keywords if keyword.arg == "actions"),
                 None,
             )
-            if isinstance(actions_node, (ast.List, ast.Tuple)):
-                for entry in actions_node.elts:
-                    if not isinstance(entry, (ast.List, ast.Tuple)) or len(entry.elts) < 4:
-                        continue
-                    action_id = _string_literal(entry.elts[3])
-                    if not action_id:
-                        continue
-                    self._add(
-                        "context_menu",
-                        action_id,
-                        {
-                            "path": self.path,
-                            "owner": self.owner,
-                            "label_or_key": _literal(entry.elts[0]),
-                            "action_id": action_id,
-                            "definition": ast.dump(
-                                entry,
-                                annotate_fields=True,
-                                include_attributes=False,
-                            ),
-                        },
-                    )
+            action_entries = (
+                list(actions_node.elts)
+                if isinstance(actions_node, (ast.List, ast.Tuple))
+                else list(self._context_menu_action_lists[-1].get(actions_node.id, ()))
+                if isinstance(actions_node, ast.Name) and self._context_menu_action_lists
+                else []
+            )
+            for entry in action_entries:
+                if not isinstance(entry, (ast.List, ast.Tuple)) or len(entry.elts) < 4:
+                    continue
+                action_id = _string_literal(entry.elts[3])
+                if not action_id:
+                    continue
+                self._add(
+                    "context_menu",
+                    action_id,
+                    {
+                        "path": self.path,
+                        "owner": self.owner,
+                        "label_or_key": _literal(entry.elts[0]),
+                        "action_id": action_id,
+                        "definition": ast.dump(
+                            entry,
+                            annotate_fields=True,
+                            include_attributes=False,
+                        ),
+                    },
+                )
         if call_name == "QAction" and id(node) not in self._handled_control_calls:
             self._add(
                 "qaction",
@@ -1479,6 +1540,121 @@ def _validate_runner_evidence(
         if isolation.get(field) is not expected:
             errors.append({"scenario": "<harness>", "missing_path": f"isolation.{field}"})
 
+    if candidate_behavior:
+        lifecycle = (
+            evidence.get("candidate_runtime_lifecycle")
+            if isinstance(evidence.get("candidate_runtime_lifecycle"), Mapping)
+            else {}
+        )
+        working_database = str(lifecycle.get("working_database") or "")
+        template_database = str(lifecycle.get("template_database") or "")
+        proofs = [
+            lifecycle.get("expected_content_proof"),
+            lifecycle.get("content_proof_before"),
+            lifecycle.get("release_content_proof_before"),
+            lifecycle.get("release_content_proof_after"),
+        ]
+        validated_proofs: list[dict[str, Any]] = []
+        try:
+            validated_proofs = [
+                _validated_content_proof(proof)
+                for proof in proofs
+                if isinstance(proof, Mapping)
+            ]
+        except EvidenceError:
+            validated_proofs = []
+        cleanup_steps = lifecycle.get("cleanup_steps")
+        expected_cleanup_steps = [
+            "driver_tree",
+            "taskkill_tree",
+            "parent_wait",
+            "listener_absence",
+            "candidate_clone_drop",
+            "release_content_proof",
+        ]
+        if (
+            lifecycle.get("lifecycle_entered") is not True
+            or lifecycle.get("lifecycle_exited") is not True
+            or not working_database.startswith("costflow_semantic_")
+            or not template_database.startswith("costflow_semantic_")
+            or working_database == template_database
+            or len(validated_proofs) != len(proofs)
+            or not all(proof == validated_proofs[0] for proof in validated_proofs[1:])
+            or not isinstance(cleanup_steps, list)
+            or [str(row.get("step") or "") for row in cleanup_steps if isinstance(row, Mapping)]
+            != expected_cleanup_steps
+            or any(
+                not isinstance(row, Mapping) or row.get("status") != "GREEN"
+                for row in (cleanup_steps if isinstance(cleanup_steps, list) else [])
+            )
+        ):
+            errors.append(
+                {
+                    "scenario": "<candidate_runtime_lifecycle>",
+                    "missing_path": "candidate_runtime_lifecycle.closed_task_owned_clone",
+                }
+            )
+        runtime_contract = (
+            lifecycle.get("semantic_runtime_contract")
+            if isinstance(lifecycle.get("semantic_runtime_contract"), Mapping)
+            else {}
+        )
+        runtime_contract_path = Path(str(runtime_contract.get("path") or ""))
+        if (
+            not runtime_contract_path.is_file()
+            or int(runtime_contract.get("bytes") or -1)
+            != (runtime_contract_path.stat().st_size if runtime_contract_path.is_file() else -1)
+            or str(runtime_contract.get("sha256") or "").lower()
+            != (
+                hashlib.sha256(runtime_contract_path.read_bytes()).hexdigest()
+                if runtime_contract_path.is_file()
+                else ""
+            )
+        ):
+            errors.append(
+                {
+                    "scenario": "<candidate_runtime_lifecycle>",
+                    "missing_path": "candidate_runtime_lifecycle.semantic_runtime_contract",
+                }
+            )
+        try:
+            runtime_contract_payload = _semantic_runtime_contract(runtime_contract_path)
+        except Exception:
+            runtime_contract_payload = {}
+        runtime_release_identity = (
+            runtime_contract_payload.get("release_identity")
+            if isinstance(runtime_contract_payload, Mapping)
+            and isinstance(runtime_contract_payload.get("release_identity"), Mapping)
+            else {}
+        )
+        runtime_database_fingerprint = str(
+            runtime_contract_payload.get("database_fingerprint")
+            if isinstance(runtime_contract_payload, Mapping)
+            else ""
+        ).lower()
+        if (
+            not isinstance(runtime_contract_payload, Mapping)
+            or runtime_contract_payload.get("schema")
+            != "costflow.semantic_loopback_runtime.v1"
+            or runtime_contract_payload.get("formal_terminal") is not True
+            or runtime_contract_payload.get("dsn_env")
+            != "COSTFLOW_PRODUCT_BEHAVIOR_RUNTIME_DSN"
+            or any(
+                str(runtime_release_identity.get(field) or "")
+                != str(release_binding.get(field) or "")
+                for field in ("commit", "tree", "source_archive_sha256")
+            )
+            or re.fullmatch(r"[0-9a-f]{64}", runtime_database_fingerprint) is None
+            or str(runtime_release_identity.get("database_fingerprint") or "").lower()
+            != runtime_database_fingerprint
+        ):
+            errors.append(
+                {
+                    "scenario": "<candidate_runtime_lifecycle>",
+                    "missing_path": "candidate_runtime_lifecycle.semantic_runtime_contract.binding",
+                }
+            )
+
     entry_descriptor = (
         evidence.get("entry_inventory")
         if isinstance(evidence.get("entry_inventory"), Mapping)
@@ -1724,7 +1900,8 @@ def evaluate_product_behavior(
                 decisions=decisions,
             )
         )
-    for identity in sorted(set(old_entries) | set(current_entries)):
+    entry_identities = set() if candidate_behavior else set(old_entries) | set(current_entries)
+    for identity in sorted(entry_identities):
         if identity in aligned_old or identity in aligned_current:
             continue
         old = old_entries.get(identity)
@@ -1881,9 +2058,14 @@ def evaluate_product_behavior(
             [row.get("operation_id")] if row.get("operation_id") else row.get("operation_ids", [])
         )
     }
+    operation_inventories = (
+        (expected_current_entry_inventory,)
+        if candidate_behavior
+        else (expected_old_entry_inventory, expected_current_entry_inventory)
+    )
     all_operation_ids = {
         str(row.get("operation_id") or "")
-        for inventory in (expected_old_entry_inventory, expected_current_entry_inventory)
+        for inventory in operation_inventories
         for row in inventory.get("operations", [])
         if isinstance(row, Mapping)
     }
@@ -1898,22 +2080,42 @@ def evaluate_product_behavior(
         for row in expected_current_entry_inventory.get("not_applicable_operations", [])
         if isinstance(row, Mapping)
     }
-    for operation_id in sorted(set(old_not_applicable) | set(current_not_applicable)):
+    not_applicable_ids = (
+        set(current_not_applicable)
+        if candidate_behavior
+        else set(old_not_applicable) | set(current_not_applicable)
+    )
+    for operation_id in sorted(not_applicable_ids):
         old_exclusion = old_not_applicable.get(operation_id)
         current_exclusion = current_not_applicable.get(operation_id)
-        matches = old_exclusion is not None and old_exclusion == current_exclusion
+        matches = (
+            current_exclusion is not None
+            if candidate_behavior
+            else old_exclusion is not None and old_exclusion == current_exclusion
+        )
+        exclusion = current_exclusion if candidate_behavior else old_exclusion
         classification = {
             "id": f"operation:{operation_id}",
             "category": "entry_operation",
             "status": STATUS_APPROVED if matches else STATUS_UNRESOLVED,
-            "old_fingerprint": _fingerprint(old_exclusion) if old_exclusion else None,
-            "current_fingerprint": _fingerprint(current_exclusion) if current_exclusion else None,
-            "decision": (
-                str(old_exclusion.get("user_instruction_ref") or "")
-                if matches and old_exclusion
+            "old_fingerprint": (
+                None
+                if candidate_behavior
+                else _fingerprint(old_exclusion)
+                if old_exclusion
                 else None
             ),
-            "evidence": "confirmed_not_applicable" if matches else "applicability_mismatch",
+            "current_fingerprint": _fingerprint(current_exclusion) if current_exclusion else None,
+            "decision": (
+                str(exclusion.get("user_instruction_ref") or "") if matches and exclusion else None
+            ),
+            "evidence": (
+                "current_candidate_not_applicable"
+                if matches and candidate_behavior
+                else "confirmed_not_applicable"
+                if matches
+                else "applicability_mismatch"
+            ),
         }
         classifications.append(classification)
         operation_matrix.append(
@@ -1921,10 +2123,8 @@ def evaluate_product_behavior(
                 "operation_id": operation_id,
                 "status": classification["status"],
                 "applicability": "NOT_APPLICABLE" if matches else "MISMATCH",
-                "reason": str((old_exclusion or {}).get("reason") or ""),
-                "user_instruction_ref": str(
-                    (old_exclusion or {}).get("user_instruction_ref") or ""
-                ),
+                "reason": str((exclusion or {}).get("reason") or ""),
+                "user_instruction_ref": str((exclusion or {}).get("user_instruction_ref") or ""),
             }
         )
     for operation_id in sorted(all_operation_ids):
@@ -2079,9 +2279,9 @@ def evaluate_product_behavior(
     for item in classifications:
         counts[item["status"]] += 1
     scan_errors = [
-        *old_inventory["errors"],
+        *([] if candidate_behavior else old_inventory["errors"]),
         *current_inventory["errors"],
-        *expected_old_entry_inventory.get("scan_errors", []),
+        *([] if candidate_behavior else expected_old_entry_inventory.get("scan_errors", [])),
         *expected_current_entry_inventory.get("scan_errors", []),
     ]
     accepted_statuses = {
