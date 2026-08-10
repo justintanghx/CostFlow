@@ -1502,6 +1502,18 @@ def test_authoritative_runtime_operations_classify_into_exact_shared_families() 
                 "translation_key": "",
             },
         },
+        {
+            "operation_id": "inventory:static:button:translated",
+            "source": "static_inventory",
+            "inventory_id": "static:button:translated",
+            "static_category": "button",
+            "static_attributes": {
+                "owner": "AnalysisMixin._v2_open_scoped_profile_picker",
+                "action_id": "",
+                "object_name": "",
+                "translation_key": "common.cancel",
+            },
+        },
     ]
 
     specs = [harness._operation_family_spec(operation) for operation in operations]
@@ -1554,6 +1566,7 @@ def test_authoritative_runtime_operations_classify_into_exact_shared_families() 
     assert {spec.resource_path for spec in specs if spec.family.startswith("static.")} == {
         "phase5_behavior_only/not_performance_applicable"
     }
+    assert specs[-1].family == "static.stable_button_translation_key"
     with pytest.raises(FrozenInstanceError):
         specs[0].family = "changed"
 

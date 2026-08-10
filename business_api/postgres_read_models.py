@@ -56,6 +56,9 @@ _FLOW_METADATA_ONLY_EVENTS = frozenset(
         ("upsert", "ai_cost_analysis"),
         ("delete", "ai_cost_analysis"),
         ("restore", "ai_cost_analysis"),
+        ("upsert", "source_version_record"),
+        ("delete", "source_version_record"),
+        ("restore", "source_version_record"),
     }
 )
 

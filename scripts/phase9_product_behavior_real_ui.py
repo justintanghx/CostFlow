@@ -433,6 +433,10 @@ def _operation_family_spec(operation: Mapping[str, Any]) -> _OperationFamilySpec
             family = "static.stable_button_object_name"
             strategy = "static.exact_button_object_name"
             interaction = "modal_cancel_click"
+        elif category == "button" and translation_key:
+            family = "static.stable_button_translation_key"
+            strategy = "static.exact_button_translation_key"
+            interaction = "modal_cancel_click"
         elif category == "context_menu" and owner and str(attributes.get("path") or "").strip():
             family = "static.source_hierarchy_context_menu"
             strategy = "static.source_hierarchy"

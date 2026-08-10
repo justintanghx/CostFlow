@@ -518,10 +518,10 @@ async def _capture_job_fixture_state(
             "vendor_resolution",
         ]
         await cur.execute(
-            """select to_jsonb(revision) as payload
-            from business_projection_revisions revision
-            where revision.projection_key=any(%s::text[])
-            order by revision.projection_key""",
+            """select to_jsonb(projection_revision) as payload
+            from business_projection_revisions projection_revision
+            where projection_revision.projection_key=any(%s::text[])
+            order by projection_revision.projection_key""",
             (projection_keys,),
         )
         projection_revisions = [dict(row["payload"]) for row in await cur.fetchall()]

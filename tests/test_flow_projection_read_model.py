@@ -412,6 +412,36 @@ def test_flow_projection_uses_keyset_cursor_and_stable_revision_hash() -> None:
         )
     ] == ["row-a", "row-b", "row-c"]
 
+    from unittest.mock import Mock
+
+    for operation in ("upsert", "delete", "restore"):
+        metadata_runner = Mock(
+            return_value=[
+                {
+                    "event_sequence": 11,
+                    "operation": operation,
+                    "entity_type": "source_version_record",
+                    "field_key": "",
+                    "authoritative_result": {},
+                }
+            ]
+        )
+        advanced = PostgresReadModelProvider(
+            "postgresql://example",
+            query_runner=metadata_runner,
+        )._advance_flow_content_cache(
+            {"event_sequence": 10, "full_content_hash": "stable-flow-hash"},
+            unpaged_detail_query="select 1",
+            detail_params=(),
+            project_ids=(),
+            event_sequence=11,
+        )
+        assert advanced == {
+            "event_sequence": 11,
+            "full_content_hash": "stable-flow-hash",
+        }
+        assert metadata_runner.call_count == 1
+
 
 def test_flow_projection_user_without_edit_scope_still_reads_non_hidden_rows() -> None:
     runner = _ProjectionRunner()
