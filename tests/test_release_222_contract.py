@@ -2456,10 +2456,21 @@ def test_release_script_never_mutates_committed_version() -> None:
     assert "--untracked-files=no" not in text
     assert "git rev-parse 'HEAD^{tree}'" in text
     assert 'Join-Path $portableStage ".portable"' in text
-    assert "Compress-Archive -LiteralPath $portableInputs" in text
+    assert "function New-PortableZip" in text
+    assert '.Replace("\\", "/")' in text
+    assert "$archive.CreateEntry(" in text
+    assert "Compress-Archive" not in text
+    assert "New-PortableZip -SourceRoot $portableStage -DestinationPath $portableZip" in text
+    assert '$_.FullName -ceq "lib/app/CostFlow.exe"' in text
+    assert "$nupkgMainExeEntries.Count -ne 1" in text
+    assert "$appDistMainExeSha256 -ne $nupkgMainExeSha256" in text
+    assert '$_.FullName -ceq "current/CostFlow.exe"' in text
+    assert "$portableEntries.Count -ne 1" in text
+    assert "$portableExeSha256 -ne $appDistMainExeSha256" in text
+    assert '$preFullSetupSignature.Status -ne "Valid"' in text
     assert "$fullSetupSignature" in text
     assert (
-        '[ValidateSet("PreFreeze", "Build", "PrepareAndPromote", "PostPromoteFloor", "Finalize", "Terminal")]'
+        '[ValidateSet("PreFreeze", "Build", "ControlledRelease", "PrepareAndPromote", "PostPromoteFloor", "Finalize", "Terminal")]'
         in text
     )
     assert "--completion-matrix" in text

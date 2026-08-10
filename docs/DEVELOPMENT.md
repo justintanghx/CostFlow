@@ -2487,7 +2487,13 @@ worktree, records commit/tree/source-archive identity, builds an explicit true
 Portable `.portable` + `current/` layout, requires matching valid Authenticode
 signers for the main executable, Setup and required Full Setup, and produces all
 of them in the one no-cache build invocation. Full Setup has a separate
-fresh-install/start/login/signature acceptance receipt. Before the first
+fresh-install/start/login/signature acceptance receipt. The narrowly scoped
+`ControlledRelease` recovery entry may
+replace unavailable same-H formal inputs only with a complete GREEN non-formal
+Gate whose P/T manifests bind the direct parent. The clean successor may change
+only `release.ps1`, its existing contract test and this release documentation;
+the entry reuses frozen GREEN business hashes and still requires a fresh
+workspace, source archive, Full Setup and one signed no-cache asset set. Before the first
 production write, deployment verifies identity/size/hash/reference/readback for
 the production database, service source/image, environment, Compose, Kong,
 feed and firewall backups. It then applies ordered migrations 042 and 043,

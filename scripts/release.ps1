@@ -64,7 +64,7 @@ param(
     [switch]$FullSetup,
     [switch]$DryRun,
 
-    [ValidateSet("PreFreeze", "Build", "PrepareAndPromote", "PostPromoteFloor", "Finalize", "Terminal")]
+    [ValidateSet("PreFreeze", "Build", "ControlledRelease", "PrepareAndPromote", "PostPromoteFloor", "Finalize", "Terminal")]
     [string]$ReleasePhase = "Build",
 
     [string]$PlanComplianceEvidence = "",
@@ -110,6 +110,66 @@ $env:PATH = $env:PATH + ";$env:USERPROFILE\.dotnet\tools"
 function Step($n, $msg) {
     Write-Host ""
     Write-Host "=== [$n] $msg ===" -ForegroundColor Cyan
+}
+
+function New-PortableZip([string]$SourceRoot, [string]$DestinationPath) {
+    $sourceRootPath = [System.IO.Path]::GetFullPath($SourceRoot).TrimEnd('\', '/')
+    if (-not (Test-Path -LiteralPath $sourceRootPath -PathType Container)) {
+        throw "portable source root is missing: $sourceRootPath"
+    }
+    if (Test-Path -LiteralPath $DestinationPath) {
+        throw "portable destination already exists: $DestinationPath"
+    }
+    $sourcePrefix = $sourceRootPath + [System.IO.Path]::DirectorySeparatorChar
+    $entryNames = [System.Collections.Generic.HashSet[string]]::new(
+        [System.StringComparer]::Ordinal
+    )
+    $portableFiles = @(
+        Get-ChildItem -LiteralPath $sourceRootPath -Recurse -Force -File |
+            ForEach-Object {
+                if (-not $_.FullName.StartsWith($sourcePrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+                    throw "portable input escapes its source root: $($_.FullName)"
+                }
+                $entryName = $_.FullName.Substring($sourcePrefix.Length).Replace("\", "/")
+                if (
+                    -not $entryName -or
+                    $entryName.StartsWith("/") -or
+                    $entryName.Contains("\") -or
+                    $entryName -match '(^|/)\.\.(/|$)' -or
+                    -not $entryNames.Add($entryName)
+                ) {
+                    throw "portable entry name is unsafe or duplicated: $entryName"
+                }
+                [pscustomobject]@{ Path = $_.FullName; EntryName = $entryName }
+            } |
+            Sort-Object -Property EntryName
+    )
+    if ($portableFiles.Count -eq 0) {
+        throw "portable source root contains no files"
+    }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive = [System.IO.Compression.ZipFile]::Open(
+        $DestinationPath,
+        [System.IO.Compression.ZipArchiveMode]::Create
+    )
+    try {
+        foreach ($item in $portableFiles) {
+            $entry = $archive.CreateEntry(
+                $item.EntryName,
+                [System.IO.Compression.CompressionLevel]::Optimal
+            )
+            $sourceStream = [System.IO.File]::OpenRead($item.Path)
+            $entryStream = $entry.Open()
+            try {
+                $sourceStream.CopyTo($entryStream)
+            } finally {
+                $entryStream.Dispose()
+                $sourceStream.Dispose()
+            }
+        }
+    } finally {
+        $archive.Dispose()
+    }
 }
 
 # ============================================================================
@@ -328,9 +388,18 @@ if ($ReleasePhase -eq "Build") {
     }
 }
 
-if ($ReleasePhase -in @("Build", "PrepareAndPromote")) {
+if ($ReleasePhase -eq "ControlledRelease") {
+    if (-not $BusinessScenarioEvidence -or -not (Test-Path -LiteralPath $BusinessScenarioEvidence -PathType Leaf)) {
+        throw "ControlledRelease requires the frozen GREEN BUSINESS scenario: $BusinessScenarioEvidence"
+    }
+    if (-not $FullGateEvidence -or -not (Test-Path -LiteralPath $FullGateEvidence -PathType Leaf)) {
+        throw "ControlledRelease requires the completed full Gate receipt: $FullGateEvidence"
+    }
+}
+
+if ($ReleasePhase -in @("Build", "ControlledRelease", "PrepareAndPromote")) {
     if (-not $ReleaseWorkspace) {
-        throw "Build and PrepareAndPromote require -ReleaseWorkspace"
+        throw "Build, ControlledRelease and PrepareAndPromote require -ReleaseWorkspace"
     }
     $releaseWorkspacePath = [System.IO.Path]::GetFullPath($ReleaseWorkspace)
     $repoRootPath = [System.IO.Path]::GetFullPath($repoRoot)
@@ -341,7 +410,7 @@ if ($ReleasePhase -in @("Build", "PrepareAndPromote")) {
     ) {
         throw "release workspace must be outside the repository"
     }
-    if ($ReleasePhase -eq "Build") {
+    if ($ReleasePhase -in @("Build", "ControlledRelease")) {
         if ($Version -eq "2.2.2" -and -not $FullSetup) {
             throw "2.2.2 Build requires -FullSetup; Full Setup is a mandatory signed asset"
         }
@@ -366,7 +435,7 @@ if ($ReleasePhase -in @("Build", "PrepareAndPromote")) {
     $feedPromotionReadback = Join-Path $releaseDir "feed-promotion-readback-$Version.json"
 }
 
-if ($ReleasePhase -eq "Build") {
+if ($ReleasePhase -in @("Build", "ControlledRelease")) {
 if (-not (Test-Path $PfxPath)) {
     Write-Error "PFX 找不到: $PfxPath. 先跑 scripts\gen_signing_cert.ps1 生成 CA."
     exit 1
@@ -463,10 +532,83 @@ if ($ReleasePhase -eq "Build") {
     }
 }
 
+if ($ReleasePhase -eq "ControlledRelease") {
+    $fullGate = Get-Content -LiteralPath $FullGateEvidence -Raw | ConvertFrom-Json
+    $gatingSections = @($fullGate.sections | Where-Object { $_.gating -eq $true })
+    if (
+        $fullGate.schema -ne "costflow.full_quality_gate.v1" -or
+        $fullGate.formal -ne $false -or
+        $fullGate.ready -ne $false -or
+        $fullGate.terminal_status -ne "passed_non_formal" -or
+        $fullGate.aggregate_exit_code -ne 0 -or
+        $fullGate.worktree_clean -ne $true -or
+        $gatingSections.Count -ne 4 -or
+        @($gatingSections | Where-Object { $_.passed -ne $true }).Count -ne 0
+    ) {
+        throw "ControlledRelease full Gate receipt is not a complete GREEN non-formal Gate"
+    }
+    $pDescriptor = $fullGate.phase7s_identity.P.manifest
+    $tDescriptor = $fullGate.phase7s_identity.T.manifest
+    foreach ($descriptor in @($pDescriptor, $tDescriptor)) {
+        if (-not $descriptor.path -or -not (Test-Path -LiteralPath $descriptor.path -PathType Leaf)) {
+            throw "ControlledRelease Gate identity manifest is missing"
+        }
+        $identityHash = (Get-FileHash -LiteralPath $descriptor.path -Algorithm SHA256).Hash.ToLower()
+        if ($identityHash -ne ([string]$descriptor.sha256).ToLower()) {
+            throw "ControlledRelease Gate identity manifest hash mismatch"
+        }
+    }
+    $pIdentity = Get-Content -LiteralPath $pDescriptor.path -Raw | ConvertFrom-Json
+    $tIdentity = Get-Content -LiteralPath $tDescriptor.path -Raw | ConvertFrom-Json
+    if (
+        $pIdentity.head -ne $tIdentity.head -or
+        $pIdentity.tree -ne $tIdentity.tree -or
+        $pIdentity.tracked_dirty_count -ne 0 -or
+        $tIdentity.tracked_dirty_count -ne 0
+    ) {
+        throw "ControlledRelease Gate P/T identity mismatch"
+    }
+    $gateHead = ([string]$pIdentity.head).ToLower()
+    $gateTree = ([string]$pIdentity.tree).ToLower()
+    $sourceParent = (git rev-parse HEAD^).Trim().ToLower()
+    if ($LASTEXITCODE -ne 0 -or $sourceParent -ne $gateHead) {
+        throw "ControlledRelease source must be the direct successor of the GREEN Gate H"
+    }
+    $controlledPaths = @(git diff --name-only $gateHead $sourceCommit)
+    $expectedControlledPaths = @(
+        "docs/DEVELOPMENT.md",
+        "scripts/release.ps1",
+        "tests/test_release_222_contract.py"
+    )
+    if (
+        $LASTEXITCODE -ne 0 -or
+        (Compare-Object -ReferenceObject $expectedControlledPaths -DifferenceObject $controlledPaths)
+    ) {
+        throw "ControlledRelease successor may change release.ps1, its existing contract test and release documentation only"
+    }
+    $controlledGateReceiptSha256 = (Get-FileHash -LiteralPath $FullGateEvidence -Algorithm SHA256).Hash.ToLower()
+    $frozenScenario = Get-Content -LiteralPath $BusinessScenarioEvidence -Raw | ConvertFrom-Json
+    $frozenBinding = $frozenScenario.release_identity
+    $frozenHashFields = @(
+        "migration_ledger_hash",
+        "canonical_snapshot_sha256",
+        "fixture_manifest_sha256",
+        "runtime_manifest_sha256",
+        "oracle_profile_hash",
+        "database_fingerprint"
+    )
+    foreach ($field in $frozenHashFields) {
+        if (([string]$frozenBinding.$field) -notmatch '^[0-9a-fA-F]{64}$') {
+            throw "ControlledRelease frozen BUSINESS binding is incomplete: $field"
+        }
+    }
+    Write-Host "ControlledRelease Gate READY: head=$gateHead tree=$gateTree receipt_sha256=$controlledGateReceiptSha256" -ForegroundColor Green
+}
+
 # ============================================================================
 # [2/6] PyInstaller
 # ============================================================================
-if ($ReleasePhase -eq "Build") {
+if ($ReleasePhase -in @("Build", "ControlledRelease")) {
     Step "2/6" "PyInstaller (~5-10 分钟)"
     python -m PyInstaller CostFlow.spec --noconfirm --log-level WARN `
         --clean `
@@ -493,6 +635,53 @@ if ($LASTEXITCODE -ne 0) { throw "vpk pack 失败 rc=$LASTEXITCODE" }
 
 Get-ChildItem $releaseDir -Filter "*$Version*" | Format-Table Name, @{N='Size_MB';E={[math]::Round($_.Length/1MB,2)}} -AutoSize
 
+# vpk signs the application copy stored in the full nupkg, not the input
+# appDist directory. Promote that exact signed byte sequence back to appDist
+# before any other release asset is assembled from it.
+$fullNupkg = Join-Path $releaseDir "CostFlow-$Version-full.nupkg"
+$mainExe = Join-Path $appDistDir "CostFlow.exe"
+$nupkgMainExeTemp = Join-Path $appDistDir "CostFlow.signed-from-nupkg.exe"
+if (-not (Test-Path -LiteralPath $fullNupkg -PathType Leaf)) {
+    throw "vpk full nupkg is missing: $fullNupkg"
+}
+if (Test-Path -LiteralPath $nupkgMainExeTemp) {
+    throw "signed nupkg extraction target already exists: $nupkgMainExeTemp"
+}
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$nupkgArchive = [System.IO.Compression.ZipFile]::OpenRead($fullNupkg)
+try {
+    $nupkgMainExeEntries = @(
+        $nupkgArchive.Entries | Where-Object { $_.FullName -ceq "lib/app/CostFlow.exe" }
+    )
+    if ($nupkgMainExeEntries.Count -ne 1) {
+        throw "full nupkg must contain exactly one lib/app/CostFlow.exe; found $($nupkgMainExeEntries.Count)"
+    }
+    [System.IO.Compression.ZipFileExtensions]::ExtractToFile(
+        $nupkgMainExeEntries[0],
+        $nupkgMainExeTemp,
+        $false
+    )
+    $nupkgMainExeBytes = $nupkgMainExeEntries[0].Length
+} finally {
+    $nupkgArchive.Dispose()
+}
+$nupkgMainExeSignature = Get-AuthenticodeSignature -LiteralPath $nupkgMainExeTemp
+if ($nupkgMainExeSignature.Status -ne "Valid") {
+    throw "full nupkg CostFlow.exe must have Authenticode=Valid"
+}
+$nupkgMainExeSha256 = (Get-FileHash -LiteralPath $nupkgMainExeTemp -Algorithm SHA256).Hash.ToLower()
+Move-Item -LiteralPath $nupkgMainExeTemp -Destination $mainExe -Force
+$appDistMainExeSha256 = (Get-FileHash -LiteralPath $mainExe -Algorithm SHA256).Hash.ToLower()
+$appDistMainExeSignature = Get-AuthenticodeSignature -LiteralPath $mainExe
+if (
+    $appDistMainExeSha256 -ne $nupkgMainExeSha256 -or
+    (Get-Item -LiteralPath $mainExe).Length -ne $nupkgMainExeBytes -or
+    $appDistMainExeSignature.Status -ne "Valid"
+) {
+    throw "appDist CostFlow.exe does not match the signed full nupkg entry"
+}
+Write-Host "Signed main EXE promoted from full nupkg: sha256=$appDistMainExeSha256" -ForegroundColor Green
+
 # True Portable layout: the marker is a sibling of current/, never inside it.
 $portableStage = Join-Path $releaseDir "portable-$Version"
 $portableZip = Join-Path $releaseDir "CostFlow-win-Portable.zip"
@@ -501,16 +690,16 @@ Remove-Item -LiteralPath $portableZip -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path (Join-Path $portableStage "current") | Out-Null
 Copy-Item -Path (Join-Path $appDistDir "*") -Destination (Join-Path $portableStage "current") -Recurse -Force
 New-Item -ItemType File -Force -Path (Join-Path $portableStage ".portable") | Out-Null
-$portableInputs = @(
-    (Join-Path $portableStage ".portable"),
-    (Join-Path $portableStage "current")
-)
-Compress-Archive -LiteralPath $portableInputs -DestinationPath $portableZip -CompressionLevel Optimal
+New-PortableZip -SourceRoot $portableStage -DestinationPath $portableZip
 Remove-Item -LiteralPath $portableStage -Recurse -Force
 
 # ============================================================================
 # [4/6] 必需 Full Setup
 # ============================================================================
+$preFullSetupSignature = Get-AuthenticodeSignature -LiteralPath $mainExe
+if ($preFullSetupSignature.Status -ne "Valid") {
+    throw "appDist 主 EXE 在 Full Setup 构建前必须 Authenticode=Valid"
+}
 if ($FullSetup) {
     Step "4/6" "Full Setup (Inno Setup + bundles ~1.4GB, ~10-15 分钟)"
     python scripts\build_full_setup.py $Version `
@@ -530,7 +719,6 @@ if ($FullSetup) {
 # ============================================================================
 # [5/6] 生成 immutable promotion manifest；feed 强制最后发布
 # ============================================================================
-$mainExe = Join-Path $appDistDir "CostFlow.exe"
 $setupExe = Join-Path $releaseDir "CostFlow-win-Setup.exe"
 $mainSignature = Get-AuthenticodeSignature -LiteralPath $mainExe
 $setupSignature = Get-AuthenticodeSignature -LiteralPath $setupExe
@@ -547,6 +735,118 @@ if ($FullSetup) {
     if ($fullSetupSignature.SignerCertificate.Thumbprint -ne $mainThumbprint) {
         throw "Full Setup 与主 EXE signer 不一致"
     }
+}
+
+if ($ReleasePhase -eq "ControlledRelease") {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $portableArchive = [System.IO.Compression.ZipFile]::OpenRead($portableZip)
+    try {
+        $portableEntries = @(
+            $portableArchive.Entries | Where-Object { $_.FullName -ceq "current/CostFlow.exe" }
+        )
+        if ($portableEntries.Count -ne 1) {
+            throw "portable must contain exactly one current/CostFlow.exe; found $($portableEntries.Count)"
+        }
+        $portableEntry = $portableEntries[0]
+        $portableExeBytes = $portableEntry.Length
+        $portableVerificationExe = Join-Path $releaseDir "portable-CostFlow.verify.exe"
+        if (Test-Path -LiteralPath $portableVerificationExe) {
+            throw "portable verification target already exists: $portableVerificationExe"
+        }
+        [System.IO.Compression.ZipFileExtensions]::ExtractToFile(
+            $portableEntry,
+            $portableVerificationExe,
+            $false
+        )
+    } finally {
+        $portableArchive.Dispose()
+    }
+    try {
+        $portableExeSha256 = (Get-FileHash -LiteralPath $portableVerificationExe -Algorithm SHA256).Hash.ToLower()
+        $portableExeSignature = Get-AuthenticodeSignature -LiteralPath $portableVerificationExe
+        if (
+            $portableExeSha256 -ne $appDistMainExeSha256 -or
+            $portableExeSha256 -ne $nupkgMainExeSha256 -or
+            $portableExeBytes -ne $nupkgMainExeBytes -or
+            $portableExeSignature.Status -ne "Valid" -or
+            $portableExeSignature.SignerCertificate.Thumbprint -ne $mainThumbprint
+        ) {
+            throw "appDist, full nupkg and portable CostFlow.exe identity/signature mismatch"
+        }
+    } finally {
+        if (Test-Path -LiteralPath $portableVerificationExe) {
+            Remove-Item -LiteralPath $portableVerificationExe -Force
+        }
+    }
+    $fullSetupExe = Join-Path $releaseDir "CostFlow-Full-Setup-$Version.exe"
+    $feedPath = Join-Path $releaseDir "releases.win.json"
+    $controlledArtifacts = @(
+        [ordered]@{ label = "setup"; path = "CostFlow-win-Setup.exe"; size = (Get-Item -LiteralPath $setupExe).Length; sha256 = (Get-FileHash -LiteralPath $setupExe -Algorithm SHA256).Hash.ToLower() },
+        [ordered]@{ label = "portable_zip"; path = "CostFlow-win-Portable.zip"; size = (Get-Item -LiteralPath $portableZip).Length; sha256 = (Get-FileHash -LiteralPath $portableZip -Algorithm SHA256).Hash.ToLower() },
+        [ordered]@{ label = "portable_exe"; path = "CostFlow-win-Portable.zip::current/CostFlow.exe"; size = $portableExeBytes; sha256 = $portableExeSha256 },
+        [ordered]@{ label = "full_nupkg"; path = "CostFlow-$Version-full.nupkg"; size = (Get-Item -LiteralPath $fullNupkg).Length; sha256 = (Get-FileHash -LiteralPath $fullNupkg -Algorithm SHA256).Hash.ToLower() },
+        [ordered]@{ label = "full_setup"; path = "CostFlow-Full-Setup-$Version.exe"; size = (Get-Item -LiteralPath $fullSetupExe).Length; sha256 = (Get-FileHash -LiteralPath $fullSetupExe -Algorithm SHA256).Hash.ToLower() },
+        [ordered]@{ label = "feed"; path = "releases.win.json"; size = (Get-Item -LiteralPath $feedPath).Length; sha256 = (Get-FileHash -LiteralPath $feedPath -Algorithm SHA256).Hash.ToLower() }
+    )
+    $controlledBinding = [ordered]@{
+        release_version = $Version
+        commit = $sourceCommit
+        tree = $sourceTree
+        source_archive_path = $SourceArchivePath
+        source_archive_sha256 = $sourceArchiveSha256.ToLower()
+        migration_ledger_hash = ([string]$frozenBinding.migration_ledger_hash).ToLower()
+        canonical_snapshot_sha256 = ([string]$frozenBinding.canonical_snapshot_sha256).ToLower()
+        fixture_manifest_sha256 = ([string]$frozenBinding.fixture_manifest_sha256).ToLower()
+        runtime_manifest_sha256 = ([string]$frozenBinding.runtime_manifest_sha256).ToLower()
+        oracle_profile_hash = ([string]$frozenBinding.oracle_profile_hash).ToLower()
+        database_fingerprint = ([string]$frozenBinding.database_fingerprint).ToLower()
+    }
+    $assetSetBytes = [System.Text.Encoding]::UTF8.GetBytes((@{ build_invocation_id = $buildInvocationId; artifacts = $controlledArtifacts } | ConvertTo-Json -Depth 8 -Compress))
+    $assetSetHasher = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $assetSetSha256 = ([System.BitConverter]::ToString($assetSetHasher.ComputeHash($assetSetBytes))).Replace("-", "").ToLower()
+    } finally {
+        $assetSetHasher.Dispose()
+    }
+    $controlledManifest = [ordered]@{
+        schema = "costflow.signed_build.v1"
+        release_version = $Version
+        build_invocation_id = $buildInvocationId
+        asset_set_sha256 = $assetSetSha256
+        binding = $controlledBinding
+        controlled_release = [ordered]@{
+            gate_head = $gateHead
+            gate_tree = $gateTree
+            gate_receipt_path = ([System.IO.Path]::GetFullPath($FullGateEvidence))
+            gate_receipt_sha256 = $controlledGateReceiptSha256
+            successor_paths = $controlledPaths
+            projection_performance_waiver = $true
+            executable_identity = [ordered]@{
+                bytes = $nupkgMainExeBytes
+                sha256 = $appDistMainExeSha256
+                app_dist_authenticode = [string]$mainSignature.Status
+                nupkg_entry = "lib/app/CostFlow.exe"
+                nupkg_authenticode = [string]$nupkgMainExeSignature.Status
+                portable_entry = "current/CostFlow.exe"
+                portable_authenticode = [string]$portableExeSignature.Status
+                signer_thumbprint = $mainThumbprint
+            }
+        }
+        signer_thumbprint = $mainThumbprint
+        artifacts = $controlledArtifacts
+    }
+    $manifestWriter = [System.IO.StreamWriter]::new(
+        $signedBuildManifest,
+        $false,
+        [System.Text.UTF8Encoding]::new($false)
+    )
+    try {
+        $manifestWriter.Write(($controlledManifest | ConvertTo-Json -Depth 12) + "`n")
+    } finally {
+        $manifestWriter.Dispose()
+    }
+    Write-Host "Controlled signed build manifest READY: $signedBuildManifest" -ForegroundColor Green
+    return
 }
 
 if ($ReleasePhase -eq "Build") {
