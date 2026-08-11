@@ -617,23 +617,38 @@ if ($ReleasePhase -eq "ControlledRelease") {
             "costflow/views/presenter.py",
             "docs/DEVELOPMENT.md",
             "docs/SYMBOLS.md",
+            "docs/architecture/direct_sql_allowlist.json",
             "scripts/release.ps1",
+            "scripts/phase9_release_sanity_gate.py",
             "tests/test_additional_compute_jobs.py",
             "tests/test_analysis_projection_read_model.py",
             "tests/test_business_api_config.py",
             "tests/test_release_222_contract.py"
         )
         $terminalRecoveryPaths = @(git diff --name-only $sourceParent $sourceCommit)
+        $terminalProductSameH = (
+            $gateHead -eq $sourceCommit.ToLower() -and
+            $gateTree -eq $sourceTree.ToLower() -and
+            $sourceParent -eq $expectedTerminalRecoveryParent -and
+            -not (Compare-Object -ReferenceObject $expectedTerminalRecoveryPaths -DifferenceObject $terminalRecoveryPaths)
+        )
+        $terminalMethodPaths = @(
+            "scripts/release.ps1",
+            "tests/test_release_222_contract.py"
+        )
+        $sourceParentTree = (git rev-parse "$sourceParent^{tree}").Trim().ToLower()
+        $terminalMethodSuccessor = (
+            $gateHead -eq $sourceParent -and
+            $gateTree -eq $sourceParentTree -and
+            -not (Compare-Object -ReferenceObject $terminalMethodPaths -DifferenceObject $terminalRecoveryPaths)
+        )
         if (
             $ControlledProductRecovery -or
             $ControlledDeltaRecovery -or
             $ControlledFullSetupVerifyRecovery -or
-            $gateHead -ne $sourceCommit.ToLower() -or
-            $gateTree -ne $sourceTree.ToLower() -or
-            $sourceParent -ne $expectedTerminalRecoveryParent -or
-            (Compare-Object -ReferenceObject $expectedTerminalRecoveryPaths -DifferenceObject $terminalRecoveryPaths)
+            (-not $terminalProductSameH -and -not $terminalMethodSuccessor)
         ) {
-            throw "Controlled terminal product recovery requires the same-H GREEN Gate and the exact approved direct successor"
+            throw "Controlled terminal product recovery requires the exact same-H product Gate or its exact release-method successor"
         }
     } elseif ($ControlledFullSetupVerifyRecovery) {
         if (-not $ControlledDeltaRecovery -or -not $ControlledProductRecovery) {

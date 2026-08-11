@@ -2942,11 +2942,15 @@ def test_release_build_is_no_cache_and_uses_frozen_source_archive() -> None:
     assert '"scripts/build_full_setup.py"' in text
     assert "full_setup_verify_recovery = [bool]$ControlledFullSetupVerifyRecovery" in text
     assert "[switch]$ControlledTerminalProductRecovery" in text
-    assert "$gateHead -ne $sourceCommit.ToLower()" in text
-    assert "$gateTree -ne $sourceTree.ToLower()" in text
-    assert "$sourceParent -ne $expectedTerminalRecoveryParent" in text
+    assert "$gateHead -eq $sourceCommit.ToLower()" in text
+    assert "$gateTree -eq $sourceTree.ToLower()" in text
+    assert "$sourceParent -eq $expectedTerminalRecoveryParent" in text
     assert '"business_api/compute_projection_jobs.py"' in text
     assert "terminal_product_recovery = [bool]$ControlledTerminalProductRecovery" in text
+    assert "$gateHead -eq $sourceParent" in text
+    assert "$gateTree -eq $sourceParentTree" in text
+    assert '"tests/test_release_222_contract.py"' in text
+    assert "-not $terminalProductSameH -and -not $terminalMethodSuccessor" in text
 
 
 def test_repository_release_version_contract_is_single_source_and_complete() -> None:
