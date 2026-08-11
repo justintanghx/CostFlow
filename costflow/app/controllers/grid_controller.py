@@ -1492,7 +1492,7 @@ class GridMixin:
             project_id = str(self.__dict__.get("_v2_cloud_project_id") or "")
             if project_id == "__org__":
                 authorized = sorted(
-                    self.__dict__.get("_v2_cloud_authorized_project_ids") or ()
+                    self.__dict__.get("_v2_cloud_project_catalog_ids") or ()
                 )
                 if not authorized:
                     QMessageBox.warning(

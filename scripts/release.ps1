@@ -99,7 +99,8 @@ param(
     [string]$PfxPath = "C:\CostFlowSigningCerts\code-signing.pfx",
     [string]$CaCerPath = "C:\CostFlowSigningCerts\costflow_ca.cer",
     [string]$BundleDir = "dist\CostFlow_bundles",
-    [string]$CosPrefix = "costflow/velopack"
+    [string]$CosPrefix = "costflow/velopack",
+    [switch]$ControlledProductRecovery
 )
 
 $ErrorActionPreference = "Stop"
@@ -571,20 +572,55 @@ if ($ReleasePhase -eq "ControlledRelease") {
     $gateHead = ([string]$pIdentity.head).ToLower()
     $gateTree = ([string]$pIdentity.tree).ToLower()
     $sourceParent = (git rev-parse HEAD^).Trim().ToLower()
-    if ($LASTEXITCODE -ne 0 -or $sourceParent -ne $gateHead) {
-        throw "ControlledRelease source must be the direct successor of the GREEN Gate H"
-    }
+    if ($LASTEXITCODE -ne 0) { throw "ControlledRelease source parent is unavailable" }
     $controlledPaths = @(git diff --name-only $gateHead $sourceCommit)
-    $expectedControlledPaths = @(
+    $methodPaths = @(
         "docs/DEVELOPMENT.md",
         "scripts/release.ps1",
         "tests/test_release_222_contract.py"
     )
-    if (
+    if ($ControlledProductRecovery) {
+        & git merge-base --is-ancestor $gateHead $sourceCommit
+        if ($LASTEXITCODE -ne 0) {
+            throw "Controlled product recovery must descend from the GREEN Gate H"
+        }
+        $controlledCommits = @(git rev-list --reverse "$gateHead..$sourceCommit")
+        $firstControlledCommit = if ($controlledCommits.Count -ge 1) {
+            ([string]$controlledCommits[0]).ToLower()
+        } else { "" }
+        $secondControlledCommit = if ($controlledCommits.Count -ge 2) {
+            ([string]$controlledCommits[1]).ToLower()
+        } else { "" }
+        $firstControlledPaths = @(git diff --name-only $gateHead $firstControlledCommit)
+        $recoveryPaths = @(git diff --name-only $sourceParent $sourceCommit)
+        $expectedRecoveryPaths = @(
+            "costflow/app/controllers/cloud_authority.py",
+            "costflow/app/controllers/grid_controller.py",
+            "costflow/services/cloud_runtime.py",
+            "costflow/views/cloud_login_dialog.py",
+            "docs/DEVELOPMENT.md",
+            "docs/SYMBOLS.md",
+            "scripts/release.ps1",
+            "tests/test_business_api_contracts.py",
+            "tests/test_login_gate.py",
+            "tests/test_release_222_contract.py"
+        )
+        if (
+            $LASTEXITCODE -ne 0 -or
+            $controlledCommits.Count -ne 2 -or
+            $firstControlledCommit -ne $sourceParent -or
+            $secondControlledCommit -ne $sourceCommit.ToLower() -or
+            (Compare-Object -ReferenceObject $methodPaths -DifferenceObject $firstControlledPaths) -or
+            (Compare-Object -ReferenceObject $expectedRecoveryPaths -DifferenceObject $recoveryPaths)
+        ) {
+            throw "Controlled product recovery must be the exact second successor with the approved product/test/release paths"
+        }
+    } elseif (
+        $sourceParent -ne $gateHead -or
         $LASTEXITCODE -ne 0 -or
-        (Compare-Object -ReferenceObject $expectedControlledPaths -DifferenceObject $controlledPaths)
+        (Compare-Object -ReferenceObject $methodPaths -DifferenceObject $controlledPaths)
     ) {
-        throw "ControlledRelease successor may change release.ps1, its existing contract test and release documentation only"
+        throw "ControlledRelease source must be the exact release-method successor of the GREEN Gate H"
     }
     $controlledGateReceiptSha256 = (Get-FileHash -LiteralPath $FullGateEvidence -Algorithm SHA256).Hash.ToLower()
     $frozenScenario = Get-Content -LiteralPath $BusinessScenarioEvidence -Raw | ConvertFrom-Json
@@ -821,6 +857,7 @@ if ($ReleasePhase -eq "ControlledRelease") {
             gate_receipt_sha256 = $controlledGateReceiptSha256
             successor_paths = $controlledPaths
             projection_performance_waiver = $true
+            product_recovery = [bool]$ControlledProductRecovery
             executable_identity = [ordered]@{
                 bytes = $nupkgMainExeBytes
                 sha256 = $appDistMainExeSha256

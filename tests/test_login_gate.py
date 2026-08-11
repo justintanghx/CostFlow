@@ -995,27 +995,60 @@ def test_login_gate_fails_closed_when_cloud_authority_controller_is_missing(qapp
     assert window._costflow_session_readonly_reason
 
 
-def test_cloud_authority_composition_rejects_empty_server_project_scope():
-    import pytest
-
+def test_cloud_authority_composition_accepts_empty_edit_scope_for_org_snapshot(monkeypatch):
+    from costflow.services.cloud_runtime import CloudScope, SessionReady
     from costflow.views.cloud_login_dialog import _configure_cloud_authority
+
+    class _Runtime:
+        def ensure_session_ready(self):
+            return SessionReady(user_id="u1", session_id="s1", active=True)
+
+        def load_authoritative_snapshot(self, scope):
+            assert scope == CloudScope(
+                account_id="u1",
+                org_id="org1",
+                project_id="__org__",
+                view_key="cost_summary",
+            )
+            return {"revision": "cost-summary-r1", "rows": ["authoritative-row"]}
+
+    runtime = _Runtime()
+    monkeypatch.setattr(
+        "costflow.services.cloud_runtime.build_cloud_runtime",
+        lambda _db, _cloud: runtime,
+    )
 
     class _Window:
         _costflow_db = None
 
-        def _v2_configure_cloud_runtime(self, *_args, **_kwargs):
-            raise AssertionError("empty project authority must fail before composition")
+        def _v2_configure_cloud_runtime(self, configured_runtime, **kwargs):
+            assert kwargs["project_id"] == "__org__"
+            assert kwargs["authorized_project_ids"] == ()
+            scope = CloudScope(
+                account_id=kwargs["account_id"],
+                org_id=kwargs["org_id"],
+                project_id=kwargs["project_id"],
+                view_key="cost_summary",
+            )
+            self.first_snapshot = configured_runtime.load_authoritative_snapshot(scope)
 
-    with pytest.raises(RuntimeError, match="project scope is empty"):
+    for role in ("guest", "admin"):
+        window = _Window()
         _configure_cloud_authority(
-            _Window(),
+            window,
             object(),
             {
+                "active": True,
                 "user_id": "u1",
+                "role": role,
                 "org_id": "org1",
                 "project_ids": [],
             },
         )
+        assert window.first_snapshot == {
+            "revision": "cost-summary-r1",
+            "rows": ["authoritative-row"],
+        }
 
 
 def test_run_login_gate_returns_false_when_dialog_cancelled(qapp, tmp_path, monkeypatch):

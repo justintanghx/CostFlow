@@ -56,6 +56,13 @@ class FakeAuthBackend:
                 display_name="Admin",
                 project_ids=["project-1"],
             )
+        if token == "guest-token":
+            return UserContext(
+                user_id="guest-1",
+                role="guest",
+                display_name="Guest",
+                project_ids=[],
+            )
         if token != "valid-token":
             from business_api.auth import AuthError
 
@@ -856,19 +863,13 @@ def test_business_api_commit_mutation_rejects_forbidden_project_idor() -> None:
     assert response.json()["code"] == "project_access_denied"
 
 
-def test_business_api_commit_mutation_respects_editor_edit_scope() -> None:
+def test_business_api_commit_mutation_rejects_guest_with_empty_edit_scope() -> None:
     app = _app()
-    repo: InMemoryBusinessRepository = app.state.repository
-    repo.user_permission_rules[("user-1", "edit_scope")] = [
-        PermissionRule(
-            action="edit_scope", effect="allow", scope_type="project", scope_value="project-2"
-        )
-    ]
     client = TestClient(app)
 
     response = client.post(
         "/mutations",
-        headers=_headers(),
+        headers=_headers() | {"Authorization": "Bearer guest-token"},
         json={
             "operation": "upsert",
             "entity_type": "project_profile",
@@ -881,8 +882,8 @@ def test_business_api_commit_mutation_respects_editor_edit_scope() -> None:
 
     assert response.status_code == 403
     body = response.json()
-    assert body["code"] == "business_permission_denied"
-    assert "outside" in body["message"]
+    assert body["code"] == "project_access_denied"
+    assert "missing project access" in body["message"]
 
 
 def test_business_api_commit_mutation_respects_project_type_edit_scope_allow() -> None:

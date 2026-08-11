@@ -644,8 +644,6 @@ def _configure_cloud_authority(window, cloud, login_result: dict[str, object]) -
             if str(project_id or "").strip()
         )
     )
-    if not project_ids:
-        raise RuntimeError("authoritative project scope is empty")
     configure = getattr(window, "_v2_configure_cloud_runtime", None)
     if not callable(configure):
         raise RuntimeError("cloud authority controller is unavailable")
@@ -660,6 +658,8 @@ def _configure_cloud_authority(window, cloud, login_result: dict[str, object]) -
         account_id=account_id,
         org_id=org_id,
         project_id="__org__",
+        # Legacy token project ids are edit-scope hints only.  The first
+        # verified organization snapshot supplies the readable project catalog.
         authorized_project_ids=project_ids,
     )
 

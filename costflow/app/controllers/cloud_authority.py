@@ -117,6 +117,7 @@ class CloudAuthorityMixin:
         self._v2_cloud_selected_project_ids = (
             () if clean_project_id == "__org__" else (clean_project_id,)
         )
+        self._v2_cloud_project_catalog_ids = frozenset()
         self._v2_cloud_authorized_project_ids = authorized
         self._v2_cloud_scope_factory = scope_factory
         self._v2_cloud_mutation_factory = mutation_factory
@@ -637,6 +638,33 @@ class CloudAuthorityMixin:
             **kwargs,
         )
 
+    def _v2_accept_cloud_project_catalog(self, snapshot) -> None:
+        """Publish the readable project directory from one verified org snapshot."""
+
+        scope = getattr(snapshot, "scope", None)
+        if (
+            str(getattr(scope, "project_id", "") or "") != "__org__"
+            or tuple(getattr(scope, "project_ids", ()) or ())
+        ):
+            return
+        presentation = getattr(snapshot, "presentation", {}) or {}
+        metadata = presentation.get("metadata") if isinstance(presentation, dict) else None
+        raw_project_ids = metadata.get("project_ids") if isinstance(metadata, dict) else None
+        if not isinstance(raw_project_ids, list):
+            raise SnapshotVerificationError(
+                "verified organization snapshot omitted its project catalog"
+            )
+        project_ids = tuple(str(value or "").strip() for value in raw_project_ids)
+        if (
+            not project_ids
+            or any(not project_id for project_id in project_ids)
+            or len(project_ids) != len(set(project_ids))
+        ):
+            raise SnapshotVerificationError(
+                "verified organization project catalog is empty or duplicated"
+            )
+        self._v2_cloud_project_catalog_ids = frozenset(project_ids)
+
     def _v2_reset_flow_paging(self) -> None:
         self._v2_cloud_flow_scope = None
         self._v2_cloud_flow_generation = 0
@@ -1024,6 +1052,12 @@ class CloudAuthorityMixin:
                     f"Cloud financial contract is invalid; local fallback disabled: {exc}",
                 )
                 return
+            try:
+                self._v2_accept_cloud_project_catalog(snapshot)
+            except SnapshotVerificationError as exc:
+                state.discard(scope, generation)
+                self._v2_publish_cloud_candidate_error(mode, str(exc))
+                return
             if self._v2_publish_authoritative_composite(snapshot, mode):
                 self._v2_cloud_snapshot = snapshot
                 self._v2_cloud_financial_display = display
@@ -1067,6 +1101,12 @@ class CloudAuthorityMixin:
                 mode,
                 f"Cloud financial contract is invalid; local fallback disabled: {exc}",
             )
+            return
+        try:
+            self._v2_accept_cloud_project_catalog(snapshot)
+        except SnapshotVerificationError as exc:
+            state.discard(scope, generation)
+            self._v2_publish_cloud_candidate_error(mode, str(exc))
             return
         stack = getattr(self, "_v2_center_stack", None)
         if stack is not None:

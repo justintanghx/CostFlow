@@ -2814,8 +2814,13 @@ def _validate_presentation_project_identity(
     raw_project_ids = metadata.get("project_ids")
     if not isinstance(raw_project_ids, list):
         raise SnapshotVerificationError("cloud UI snapshot project identity is malformed")
-    project_ids = {str(item or "").strip() for item in raw_project_ids if str(item or "").strip()}
-    if not project_ids:
+    normalized_project_ids = tuple(str(item or "").strip() for item in raw_project_ids)
+    project_ids = set(normalized_project_ids)
+    if (
+        not project_ids
+        or any(not project_id for project_id in normalized_project_ids)
+        or len(project_ids) != len(normalized_project_ids)
+    ):
         raise SnapshotVerificationError("cloud UI snapshot project identity is empty")
     if expected_project_ids and project_ids != expected_project_ids:
         raise SnapshotVerificationError(

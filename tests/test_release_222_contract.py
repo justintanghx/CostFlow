@@ -2461,6 +2461,12 @@ def test_release_script_never_mutates_committed_version() -> None:
     assert "$archive.CreateEntry(" in text
     assert "Compress-Archive" not in text
     assert "New-PortableZip -SourceRoot $portableStage -DestinationPath $portableZip" in text
+    assert "[switch]$ControlledProductRecovery" in text
+    assert "$controlledCommits.Count -ne 2" in text
+    assert "$firstControlledCommit -ne $sourceParent" in text
+    assert "$secondControlledCommit -ne $sourceCommit.ToLower()" in text
+    assert '"costflow/views/cloud_login_dialog.py"' in text
+    assert "product_recovery = [bool]$ControlledProductRecovery" in text
     assert '$_.FullName -ceq "lib/app/CostFlow.exe"' in text
     assert "$nupkgMainExeEntries.Count -ne 1" in text
     assert "$appDistMainExeSha256 -ne $nupkgMainExeSha256" in text
