@@ -752,6 +752,7 @@ class BusinessApiClient:
         self._notify_session_boundary(registered)
         retry_headers = dict(headers)
         retry_headers["Authorization"] = f"Bearer {token}"
+        retry_headers["X-CostFlow-Actor-Session-Id"] = self._actor_session()
         return self._raw_request(
             method,
             url,

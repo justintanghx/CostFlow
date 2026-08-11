@@ -642,13 +642,31 @@ if ($ReleasePhase -eq "ControlledRelease") {
             $gateTree -eq $sourceParentTree -and
             -not (Compare-Object -ReferenceObject $terminalMethodPaths -DifferenceObject $terminalRecoveryPaths)
         )
+        $terminalSignedGuiRecoveryPaths = @(
+            "costflow/app/signed_gui_acceptance.py",
+            "costflow/services/business_api_client.py",
+            "docs/SYMBOLS.md",
+            "scripts/release.ps1",
+            "tests/test_business_api_client.py",
+            "tests/test_release_222_contract.py",
+            "tests/test_signed_gui_acceptance.py"
+        )
+        $sourceGrandParent = (git rev-parse "$sourceParent^").Trim().ToLower()
+        $sourceGrandParentTree = (git rev-parse "$sourceGrandParent^{tree}").Trim().ToLower()
+        $parentRecoveryPaths = @(git diff --name-only $sourceGrandParent $sourceParent)
+        $terminalSignedGuiRecovery = (
+            $gateHead -eq $sourceGrandParent -and
+            $gateTree -eq $sourceGrandParentTree -and
+            -not (Compare-Object -ReferenceObject $terminalMethodPaths -DifferenceObject $parentRecoveryPaths) -and
+            -not (Compare-Object -ReferenceObject $terminalSignedGuiRecoveryPaths -DifferenceObject $terminalRecoveryPaths)
+        )
         if (
             $ControlledProductRecovery -or
             $ControlledDeltaRecovery -or
             $ControlledFullSetupVerifyRecovery -or
-            (-not $terminalProductSameH -and -not $terminalMethodSuccessor)
+            (-not $terminalProductSameH -and -not $terminalMethodSuccessor -and -not $terminalSignedGuiRecovery)
         ) {
-            throw "Controlled terminal product recovery requires the exact same-H product Gate or its exact release-method successor"
+            throw "Controlled terminal product recovery requires the exact same-H product Gate or its exact approved recovery successor"
         }
     } elseif ($ControlledFullSetupVerifyRecovery) {
         if (-not $ControlledDeltaRecovery -or -not $ControlledProductRecovery) {

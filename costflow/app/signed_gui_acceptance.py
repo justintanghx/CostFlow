@@ -2062,7 +2062,9 @@ def _drive_real_signed_window(
     receipts: list[dict[str, Any]] = []
     with tempfile.TemporaryDirectory(prefix="costflow-signed-gui-") as temp_dir:
         profile_root = Path(temp_dir).resolve()
+        print("SIGNED_GUI_STAGE main_window_construct", flush=True)
         window = MainWindow()
+        print("SIGNED_GUI_STAGE main_window_ready", flush=True)
         window.script_dir = lambda: str(profile_root)  # type: ignore[method-assign]
         database = open_db(profile_root / "device-settings.db", device_settings_only=True)
         cloud = CloudClient(
@@ -2089,14 +2091,34 @@ def _drive_real_signed_window(
             "empty_error_observed": False,
             "submit_signal_count": 0,
         }
+        login_modal_deadline = time.monotonic() + 30.0
 
         def automate_login_with_qt_enum() -> None:
             from costflow.views.shell.login_window import LoginWindow
 
             modal = QApplication.activeModalWidget()
             if not isinstance(modal, LoginWindow):
+                modal = next(
+                    (
+                        candidate
+                        for candidate in QApplication.topLevelWidgets()
+                        if isinstance(candidate, LoginWindow) and candidate.isVisible()
+                    ),
+                    None,
+                )
+            if not isinstance(modal, LoginWindow):
+                if time.monotonic() >= login_modal_deadline:
+                    login_state["modal_timeout"] = True
+                    active = QApplication.activeModalWidget()
+                    reject = getattr(active, "reject", None)
+                    if callable(reject):
+                        reject()
+                    else:
+                        QApplication.quit()
+                    return
                 QTimer.singleShot(10, automate_login_with_qt_enum)
                 return
+            print("SIGNED_GUI_STAGE login_window_ready", flush=True)
             form = modal.form
             QTest.mouseClick(form.btn_login, Qt.MouseButton.LeftButton)
             QApplication.processEvents()
@@ -2118,6 +2140,8 @@ def _drive_real_signed_window(
         QTimer.singleShot(0, automate_login_with_qt_enum)
         admitted = run_cloud_startup_gate(window)
         if not admitted:
+            if login_state.get("modal_timeout") is True:
+                raise SignedGuiAcceptanceError("real_login_window_not_observed")
             raise SignedGuiAcceptanceError("real_login_gate_rejected")
         if (
             login_state["empty_error_observed"] is not True
@@ -2158,6 +2182,8 @@ def _drive_real_signed_window(
             for action in plan.actions:
                 if action in login_receipts:
                     continue
+                receipt_id = str(action["receipt_id"])
+                print(f"SIGNED_GUI_ACTION start {receipt_id}", flush=True)
                 target = action.get("target")
                 target = target if isinstance(target, Mapping) else {}
                 import_fixture = None
@@ -2167,18 +2193,36 @@ def _drive_real_signed_window(
                     if import_type == "source_ramp" and not form_key:
                         form_key = "other_ramp"
                     import_fixture = plan.import_fixtures.get((import_type, form_key))
-                receipts.append(
-                    _perform_qt_action(
-                        window,
-                        action,
-                        import_fixture=import_fixture,
-                    )
+                receipt = _perform_qt_action(
+                    window,
+                    action,
+                    import_fixture=import_fixture,
                 )
+                receipts.append(receipt)
+                print(f"SIGNED_GUI_ACTION done {receipt_id}", flush=True)
         finally:
+            workers = list(window.__dict__.get("_v2_cloud_workers") or ())
+            stop_authority = getattr(window, "_v2_on_cloud_session_lost", None)
+            if callable(stop_authority):
+                stop_authority("window closed")
             try:
                 window._v2_cancel_cloud_change_listener()
             except Exception:
                 pass
+            worker_deadline = time.monotonic() + 35.0
+            while time.monotonic() < worker_deadline:
+                running = [
+                    worker
+                    for worker in workers
+                    if bool(getattr(worker, "isRunning", lambda: False)())
+                ]
+                if not running:
+                    break
+                app.processEvents()
+                for worker in running:
+                    wait = getattr(worker, "wait", None)
+                    if callable(wait):
+                        wait(10)
             window.close()
             app.processEvents()
             try:
@@ -2289,11 +2333,19 @@ def run_signed_gui_acceptance(
         raise SignedGuiAcceptanceError("output_path_already_exists")
     if sys.platform != "win32" or not bool(getattr(sys, "frozen", False)):
         raise SignedGuiAcceptanceError("signed_gui_requires_frozen_windows_process")
+    try:
+        import pyi_splash
+
+        pyi_splash.close()
+    except Exception:
+        pass
+    print("SIGNED_GUI_STAGE plan_load", flush=True)
     plan = load_plan(
         plan_path=plan_path,
         expected_sha256=plan_sha256,
         challenge=challenge,
     )
+    print("SIGNED_GUI_STAGE plan_ready", flush=True)
     credentials = {
         label: _resolve_credential(reference, label=label)
         for label, reference in plan.credential_refs.items()
@@ -2332,7 +2384,8 @@ def run_cli(argv: Sequence[str]) -> int:
             challenge=args.signed_gui_challenge,
             output_path=args.signed_gui_receipt,
         )
-    except SignedGuiAcceptanceError:
+    except SignedGuiAcceptanceError as exc:
+        print(f"SIGNED_GUI_ERROR {exc}", file=sys.stderr, flush=True)
         return 2
     return 0
 

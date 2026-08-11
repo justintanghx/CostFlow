@@ -2950,7 +2950,15 @@ def test_release_build_is_no_cache_and_uses_frozen_source_archive() -> None:
     assert "$gateHead -eq $sourceParent" in text
     assert "$gateTree -eq $sourceParentTree" in text
     assert '"tests/test_release_222_contract.py"' in text
-    assert "-not $terminalProductSameH -and -not $terminalMethodSuccessor" in text
+    assert '"costflow/app/signed_gui_acceptance.py"' in text
+    assert '"costflow/services/business_api_client.py"' in text
+    assert '"tests/test_business_api_client.py"' in text
+    assert '"tests/test_signed_gui_acceptance.py"' in text
+    assert "$gateHead -eq $sourceGrandParent" in text
+    assert (
+        "-not $terminalProductSameH -and -not $terminalMethodSuccessor -and "
+        "-not $terminalSignedGuiRecovery"
+    ) in text
 
 
 def test_repository_release_version_contract_is_single_source_and_complete() -> None:

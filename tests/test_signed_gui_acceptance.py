@@ -588,6 +588,16 @@ def test_signed_gui_driver_uses_supported_cloud_startup_gate_arguments() -> None
     assert len(calls) == 1
     supported = set(inspect.signature(run_cloud_startup_gate).parameters)
     assert {keyword.arg for keyword in calls[0].keywords} <= supported
+    source = inspect.getsource(signed_gui._drive_real_signed_window)
+    assert "QApplication.topLevelWidgets()" in source
+    assert "real_login_window_not_observed" in source
+    assert 'print(f"SIGNED_GUI_ACTION start {receipt_id}", flush=True)' in source
+    assert 'print(f"SIGNED_GUI_ACTION done {receipt_id}", flush=True)' in source
+    assert 'stop_authority("window closed")' in source
+    acceptance_source = inspect.getsource(signed_gui.run_signed_gui_acceptance)
+    assert "pyi_splash.close()" in acceptance_source
+    cli_source = inspect.getsource(signed_gui.run_cli)
+    assert 'print(f"SIGNED_GUI_ERROR {exc}", file=sys.stderr, flush=True)' in cli_source
 
 
 def test_perform_qt_action_drives_real_context_menu_by_semantic_id(qapp) -> None:

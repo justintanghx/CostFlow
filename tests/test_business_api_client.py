@@ -1057,19 +1057,20 @@ def test_business_api_client_does_not_retry_repeated_session_unknown() -> None:
 def test_cloud_business_api_builder_injects_active_session_reregistration() -> None:
     class _Cloud:
         token = "token-before"
+        active_session_id = "session-before"
         registrations = 0
 
         def _access_token(self):
             return self.token
 
-        @staticmethod
-        def session_id():
-            return "session-1"
+        def session_id(self):
+            return self.active_session_id
 
         def ensure_active_session(self, *, force):
             assert force is True
             self.registrations += 1
             self.token = "token-after"
+            self.active_session_id = "session-after"
             return {"active": True}
 
     cloud = _Cloud()
@@ -1077,7 +1078,12 @@ def test_cloud_business_api_builder_injects_active_session_reregistration() -> N
 
     def transport(method: str, url: str, headers: dict[str, str], body: bytes | None):
         del method, url, body
-        calls.append(headers["Authorization"])
+        calls.append(
+            (
+                headers["Authorization"],
+                headers["X-CostFlow-Actor-Session-Id"],
+            )
+        )
         if len(calls) == 1:
             return 401, '{"code":"session_unknown"}'
         return 200, '{"payload":[]}'
@@ -1086,7 +1092,10 @@ def test_cloud_business_api_builder_injects_active_session_reregistration() -> N
 
     assert client.read_projects()["payload"] == []
     assert cloud.registrations == 1
-    assert calls == ["Bearer token-before", "Bearer token-after"]
+    assert calls == [
+        ("Bearer token-before", "session-before"),
+        ("Bearer token-after", "session-after"),
+    ]
 
 
 def test_conditional_read_reregisters_session_unknown_and_retries_once() -> None:

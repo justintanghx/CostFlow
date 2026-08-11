@@ -1124,10 +1124,10 @@ _Fail-closed signed-process GUI acceptance driver.._
 | function | `_perform_import_preview_action `(private)`` | 1386 |  |
 | function | `_perform_qt_action `(private)`` | 1857 | Perform one manifest-bound Qt interaction and return its raw receipt. |
 | function | `_drive_real_signed_window `(private)`` | 2034 | Construct the real cloud-authoritative MainWindow and drive its Qt entries. |
-| function | `_process_receipt `(private)`` | 2192 |  |
-| function | `run_signed_gui_acceptance` | 2278 | Run once from the actual frozen process and atomically create its receipt. |
-| function | `build_parser` | 2314 |  |
-| function | `run_cli` | 2324 |  |
+| function | `_process_receipt `(private)`` | 2236 |  |
+| function | `run_signed_gui_acceptance` | 2322 | Run once from the actual frozen process and atomically create its receipt. |
+| function | `build_parser` | 2366 |  |
+| function | `run_cli` | 2376 |  |
 
 ## Cluster: `costflow/app/controllers` {#cluster-costflow-app-controllers}
 
@@ -2761,19 +2761,19 @@ _Desktop client for the CostFlow business API.._
 | method | `BusinessApiClient._request `(private)`` | 531 |  |
 | method | `BusinessApiClient._request_multipart `(private)`` | 629 |  |
 | method | `BusinessApiClient._retry_session_unknown_once `(private)`` | 714 | Re-register exactly once for the server's explicit session_unknown code. |
-| method | `BusinessApiClient._raw_request `(private)`` | 763 |  |
-| method | `BusinessApiClient._handle `(private)`` | 839 |  |
-| method | `BusinessApiClient._notify_session_boundary `(private)`` | 855 |  |
-| method | `BusinessApiClient._auth_error `(private)`` | 867 |  |
-| method | `BusinessApiClient._record_api_event `(private)`` | 887 |  |
-| function | `build_business_api_client` | 930 |  |
-| function | `build_business_api_client_from_cloud` | 959 |  |
-| function | `bind_business_api_session_callbacks` | 1004 | Bind every CloudClient-derived Business API client to one UI session boundary. |
-| function | `_default_version `(private)`` | 1019 |  |
-| function | `_detail_message `(private)`` | 1028 |  |
-| function | `_error_code `(private)`` | 1041 |  |
-| function | `_error_diagnostics_id `(private)`` | 1054 |  |
-| function | `_decode_http_body `(private)`` | 1067 |  |
+| method | `BusinessApiClient._raw_request `(private)`` | 764 |  |
+| method | `BusinessApiClient._handle `(private)`` | 840 |  |
+| method | `BusinessApiClient._notify_session_boundary `(private)`` | 856 |  |
+| method | `BusinessApiClient._auth_error `(private)`` | 868 |  |
+| method | `BusinessApiClient._record_api_event `(private)`` | 888 |  |
+| function | `build_business_api_client` | 931 |  |
+| function | `build_business_api_client_from_cloud` | 960 |  |
+| function | `bind_business_api_session_callbacks` | 1005 | Bind every CloudClient-derived Business API client to one UI session boundary. |
+| function | `_default_version `(private)`` | 1020 |  |
+| function | `_detail_message `(private)`` | 1029 |  |
+| function | `_error_code `(private)`` | 1042 |  |
+| function | `_error_diagnostics_id `(private)`` | 1055 |  |
+| function | `_decode_http_body `(private)`` | 1068 |  |
 
 ### `costflow/services/business_api_master_mutations.py`
 
