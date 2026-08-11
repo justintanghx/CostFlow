@@ -21,4 +21,7 @@ def test_diagnostics_retention_config_matches_binding_180_day_contract(monkeypat
         encoding="utf-8"
     )
     assert 'DIAGNOSTICS_RETENTION_DAYS: "${DIAGNOSTICS_RETENTION_DAYS:-180}"' in compose
+    assert "projection_job_executor:" in compose
+    assert "business_api.compute_projection_jobs" in compose
+    assert "restart: unless-stopped" in compose
     assert "interval '180 days'" in migration

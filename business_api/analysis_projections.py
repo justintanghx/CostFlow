@@ -740,29 +740,6 @@ def _load_cost_scope(
     if min(flow_revision, project_rollup_revision, contract_rollup_revision) <= 0:
         raise ReadModelUnavailable("analysis projection revision binding is incomplete")
 
-    project_rows = list(
-        fetchall(
-            """
-            select project_id,values,output_revision
-            from business_project_rollup_rows
-            where org_id=%s and project_id=any(%s)
-              and output_revision=%s
-            order by project_id
-            limit %s
-            """,
-            (
-                org_id,
-                list(project_ids),
-                project_rollup_revision,
-                len(project_ids) + 1,
-            ),
-        )
-    )
-    if len(project_rows) != len(project_ids) or {
-        _text(row.get("project_id")) for row in project_rows
-    } != set(project_ids):
-        raise ReadModelUnavailable("project rollup facts are incomplete for the analysis scope")
-
     cost_code_rows = list(
         fetchall(
             """
@@ -1081,12 +1058,6 @@ def _load_cost_scope(
                 "level": code_level(raw_code),
                 "sort_index": _ANALYSIS_INPUT_ROW_LIMIT,
             }
-    facts = _financial_facts_by_code(
-        project_rows,
-        project_ids=project_ids,
-        entries=entries,
-        expected_revision=project_rollup_revision,
-    )
     normalized_flows: list[dict[str, Any]] = []
     for raw_row in flow_rows:
         row = dict(raw_row)
@@ -1103,7 +1074,6 @@ def _load_cost_scope(
     )
     return {
         "entries": entries,
-        "facts": facts,
         "flows": normalized_flows,
         "cost_code_rows": [dict(row) for row in cost_code_rows],
         "contract_rows": [dict(row) for row in contract_rows],

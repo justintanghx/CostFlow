@@ -42,6 +42,23 @@ services:
     expose:
       - "8080"
 
+  projection_job_executor:
+    build:
+      context: .
+      dockerfile: business_api/Dockerfile
+    container_name: costflow-projection-job-executor
+    command:
+      - python
+      - -m
+      - business_api.compute_projection_jobs
+      - --loop
+    restart: unless-stopped
+    stop_grace_period: 70s
+    environment:
+      BUSINESS_DB_DSN: "${BUSINESS_DB_DSN}"
+      BUSINESS_API_POSTGRES_ASYNC_POOL_MAX_SIZE: "${BUSINESS_API_POSTGRES_ASYNC_POOL_MAX_SIZE:-8}"
+      BUSINESS_API_POSTGRES_ASYNC_POOL_TIMEOUT_SECONDS: "${BUSINESS_API_POSTGRES_ASYNC_POOL_TIMEOUT_SECONDS:-5}"
+
   diagnostics_retention:
     build:
       context: .

@@ -103,7 +103,8 @@ param(
     [string]$CosPrefix = "costflow/velopack",
     [switch]$ControlledProductRecovery,
     [switch]$ControlledDeltaRecovery,
-    [switch]$ControlledFullSetupVerifyRecovery
+    [switch]$ControlledFullSetupVerifyRecovery,
+    [switch]$ControlledTerminalProductRecovery
 )
 
 $ErrorActionPreference = "Stop"
@@ -603,7 +604,38 @@ if ($ReleasePhase -eq "ControlledRelease") {
         "scripts/release.ps1",
         "tests/test_release_222_contract.py"
     )
-    if ($ControlledFullSetupVerifyRecovery) {
+    if ($ControlledTerminalProductRecovery) {
+        $expectedTerminalRecoveryParent = "4748579ae6dd17f9a9882dce9fd98cc63e08a8a7"
+        $expectedTerminalRecoveryPaths = @(
+            "business_api/analysis_projections.py",
+            "business_api/compute_projection_jobs.py",
+            "business_api/docker-compose.snippet.yml",
+            "business_api/postgres_read_models.py",
+            "costflow/views/grid.py",
+            "costflow/views/grid_columns.py",
+            "costflow/views/metrics_view.py",
+            "costflow/views/presenter.py",
+            "docs/DEVELOPMENT.md",
+            "docs/SYMBOLS.md",
+            "scripts/release.ps1",
+            "tests/test_additional_compute_jobs.py",
+            "tests/test_analysis_projection_read_model.py",
+            "tests/test_business_api_config.py",
+            "tests/test_release_222_contract.py"
+        )
+        $terminalRecoveryPaths = @(git diff --name-only $sourceParent $sourceCommit)
+        if (
+            $ControlledProductRecovery -or
+            $ControlledDeltaRecovery -or
+            $ControlledFullSetupVerifyRecovery -or
+            $gateHead -ne $sourceCommit.ToLower() -or
+            $gateTree -ne $sourceTree.ToLower() -or
+            $sourceParent -ne $expectedTerminalRecoveryParent -or
+            (Compare-Object -ReferenceObject $expectedTerminalRecoveryPaths -DifferenceObject $terminalRecoveryPaths)
+        ) {
+            throw "Controlled terminal product recovery requires the same-H GREEN Gate and the exact approved direct successor"
+        }
+    } elseif ($ControlledFullSetupVerifyRecovery) {
         if (-not $ControlledDeltaRecovery -or -not $ControlledProductRecovery) {
             throw "Controlled Full Setup verify recovery requires the product and delta recovery switches"
         }
@@ -1034,6 +1066,7 @@ if ($ReleasePhase -eq "ControlledRelease") {
             product_recovery = [bool]$ControlledProductRecovery
             delta_recovery = [bool]$ControlledDeltaRecovery
             full_setup_verify_recovery = [bool]$ControlledFullSetupVerifyRecovery
+            terminal_product_recovery = [bool]$ControlledTerminalProductRecovery
             delta = [ordered]@{
                 baseline_version = $requiredDeltaBaselineVersion
                 baseline_path = "CostFlow-$requiredDeltaBaselineVersion-full.nupkg"

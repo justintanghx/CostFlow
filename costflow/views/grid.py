@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import os
 import time
-from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 # 修#10 (卡顿·2026-06-24): 自 2026-06-20 单控件 frozen-column refactor 后, self._frozen_view
@@ -93,6 +92,7 @@ from .grid_columns import (
     GROUP_BY_ID,
     GridColumn,
     GridGroup,
+    GridRow,
     ViewMode,
     collapsed_total_label,
     visible_columns,
@@ -113,47 +113,6 @@ def _resolve_group(group_id: str) -> Optional[GridGroup]:
     if grp is not None:
         return grp
     return GROUP_BY_ID.get(group_id)
-
-
-# ---------------------------------------------------------------------------
-# Row payload schema (built by presenter)
-# ---------------------------------------------------------------------------
-
-
-@dataclass
-class GridRow:
-    row_id: str
-    record_id: int
-    level: int  # 0=无需拆分行, 1=流程行, 3=拆分科目行(叶子); 2=遗留拆分项目行
-    is_group: bool = False  # cost-code or contract grouping row
-    background: Optional[str] = None  # cell background override
-    cells: Dict[str, str] = field(default_factory=dict)  # rendered text
-    raw_cells: Dict[str, Any] = field(default_factory=dict)  # underlying typed value
-    editable_override: Set[str] = field(default_factory=set)  # additional editable keys
-    readonly_override: Set[str] = field(default_factory=set)  # 强制只读列(胜过列级 editable)
-    cell_backgrounds: Dict[str, str] = field(default_factory=dict)  # per-cell color
-    cell_fg: Dict[str, str] = field(default_factory=dict)
-    cell_bold: Set[str] = field(default_factory=set)
-    tooltips: Dict[str, str] = field(default_factory=dict)
-    # for cell merging: rows that should be considered "same" for these keys.
-    merge_group: Optional[str] = None  # rows with same merge_group merge in shared columns
-    shared_columns: Set[str] = field(default_factory=set)  # which columns are inherited
-    # 动态成本大改造 M6/D9: 块内"按子组"竖向合并。col_key → 子合并组 id; 同 merge_group 块内
-    # 连续且同 id 的行, 在该列各自合并(用于科目嵌套块: Cost Code/动态列跨整块=shared_columns,
-    # 合同名列按合同各自合并=span_overrides, 预算明细列逐行不合并=两者皆无)。
-    span_overrides: Dict[str, str] = field(default_factory=dict)
-    # 大改造III B1b: 该行科目层级(1/2/3, 0=非科目层级行), 供主网格 Excel 式 +/− 行折叠。
-    cost_code_level: int = 0
-    # 科目视角重做 Step B: 该行作为可折叠开关时是否「默认收起」(如预算明细子节默认收起、可展开
-    # 对比)。仅当本行恰好是 compute_outline_groups 算出的开关行才生效; 其余行此标记无效。
-    default_collapsed: bool = False
-    # Cloud runtime identity/hierarchy is carried independently from ``row_id``
-    # (the stable display key used by selection/edit metadata).
-    source_key: str = ""
-    record_key: str = ""
-    source_row_id: str = ""
-    parent_row_key: str = ""
-    footer_own: Dict[str, Any] = field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------

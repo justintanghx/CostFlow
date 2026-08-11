@@ -1288,7 +1288,7 @@ def _check_server_side_permission_model_static() -> GateCheck:
         ("postgres_repository.py", "async def project_cost_owner", postgres),
         (
             "test_business_api_contracts.py",
-            "test_business_api_commit_mutation_respects_editor_edit_scope",
+            "test_business_api_commit_mutation_rejects_guest_with_empty_edit_scope",
             tests,
         ),
         (

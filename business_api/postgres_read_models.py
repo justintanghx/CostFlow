@@ -2050,6 +2050,7 @@ class PostgresReadModelProvider:
         granularity: str = "month",
         record_keys: tuple[str, ...] = (),
         max_limit: int = 250,
+        _include_payment_widget: bool = True,
     ) -> dict[str, Any]:
         try:
             payload = read_analysis_projection(
@@ -2077,7 +2078,7 @@ class PostgresReadModelProvider:
                 payload["base_projection_revision"] = base_revision
                 payload["projection_revision"] = projection_revision
                 payload["contract_links"] = contract_links
-            elif view_key == "payment":
+            elif view_key == "payment" and _include_payment_widget:
                 payload["widget_payload"] = self._revision_bound_payment_widget(
                     project_ids=project_ids,
                     projection_revision=_text(payload.get("projection_revision")),
@@ -2136,6 +2137,7 @@ class PostgresReadModelProvider:
             limit=limit,
             cursor=cursor,
             max_limit=1_000,
+            _include_payment_widget=not bool(str(cursor or "").strip()),
         )
 
     def _revision_bound_payment_widget(

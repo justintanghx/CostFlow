@@ -443,7 +443,7 @@ def test_shipping_claim_uses_shared_terminal_gate_and_exact_target() -> None:
 
     sql, params = cursor.calls[0]
     assert f"pg_try_advisory_xact_lock_shared({TERMINAL_JOB_RECEIPT_LOCK})" in sql
-    assert "and job_id=%s" in sql
+    assert "and candidate_job.job_id=%s" in sql
     assert params[0] == "target-job"
 
 
@@ -460,6 +460,8 @@ def test_shipping_claim_orders_projection_dependencies_before_uuid_ties() -> Non
     project = sql.index("when 'recalculate_project_rollups'")
 
     assert fingerprint < split < vendor < supplier < project
+    assert "dependency.operation_id=candidate_job.operation_id" in sql
+    assert "dependency.status not in ('succeeded','done')" in sql
 
 
 def test_shipping_exact_target_set_preflight_is_read_only() -> None:
@@ -541,9 +543,9 @@ def test_exact_target_runner_never_falls_back_to_global_claim_after_race() -> No
         "target-a",
         "target-b",
     ]
-    assert all("and job_id=%s" in sql for sql, _params in claim_calls)
+    assert all("and candidate_job.job_id=%s" in sql for sql, _params in claim_calls)
     assert not any(
-        "with candidate as" in sql.lower() and "and job_id=%s" not in sql
+        "with candidate as" in sql.lower() and "and candidate_job.job_id=%s" not in sql
         for sql, _params in cursor.calls
     )
 

@@ -12,14 +12,40 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
+from .. import ui_colors
 from ..cost_logic import area_value, compute_area_metric
+from ..cost_rollup import code_ancestors
 from ..services.outline import classify_cost_code_level
-from .grid import GridRow
-from .grid_columns import GridColumn, ViewMode
+from .grid_columns import GridColumn
 
 G_FIXED = "mx_fixed"  # 固定信息列组(Cost Code/描述/基准指标)
 G_CONTRACT = "mx_contract"  # 合同单方竖表列组
+
+
+@dataclass
+class _MetricRow:
+    """Transport-neutral subset of the grid row contract used by metrics."""
+
+    row_id: str
+    record_id: int
+    level: int
+    is_group: bool = False
+    background: str | None = None
+    cells: dict[str, str] = field(default_factory=dict)
+    raw_cells: dict[str, Any] = field(default_factory=dict)
+    editable_override: set[str] = field(default_factory=set)
+    readonly_override: set[str] = field(default_factory=set)
+    cell_backgrounds: dict[str, str] = field(default_factory=dict)
+    cell_fg: dict[str, str] = field(default_factory=dict)
+    cell_bold: set[str] = field(default_factory=set)
+    tooltips: dict[str, str] = field(default_factory=dict)
+    merge_group: str | None = None
+    shared_columns: set[str] = field(default_factory=set)
+    span_overrides: dict[str, str] = field(default_factory=dict)
+    cost_code_level: int = 0
+    default_collapsed: bool = False
 
 
 def _proj_group(pid: str) -> str:
@@ -47,7 +73,7 @@ class MetricTable:
     """
 
     columns: list[GridColumn]
-    rows: list[GridRow]
+    rows: list[_MetricRow]
     group_labels: dict[str, str] = field(default_factory=dict)
     mid_labels: dict[str, tuple[str, str]] = field(default_factory=dict)
     project_meta: dict[str, dict[str, str]] = field(default_factory=dict)
@@ -106,12 +132,69 @@ def _append_metric_total(rows: list, columns: list) -> None:
     (widget 据此置不可编辑)、cost_code_level=0(永不折叠)。无金额列则不加。"""
     if not rows:
         return
-    from costflow.views.presenter import build_footer_row  # 延迟导入: 防循环
+    amount_keys = {
+        column.key
+        for column in columns
+        if column.is_amount and not column.is_percent and not column.no_footer_sum
+    }
+    if not amount_keys:
+        return
+    footer = _MetricRow(
+        row_id="__metric_total__",
+        record_id=-1,
+        level=0,
+        is_group=True,
+        background=ui_colors.FOOTER_BG,
+    )
+    first_key = columns[0].key if columns else ""
+    if first_key:
+        footer.cells[first_key] = "合计（当前筛选）"
+        footer.cell_bold.add(first_key)
+        footer.cell_fg[first_key] = ui_colors.FOOTER_FG
+        try:
+            from costflow.services.i18n import current_language, label_for_language
 
-    footer = build_footer_row(rows, columns, ViewMode.METRICS)
-    if footer is not None:
-        footer.row_id = "__metric_total__"
-        rows.append(footer)
+            footer.cells[first_key] = label_for_language(
+                "合计（当前筛选）", current_language()
+            )
+        except Exception:
+            pass
+
+    codes = {
+        str(row.raw_cells.get("cost_code") or "")
+        for row in rows
+        if row.row_id != "__metric_total__"
+    }
+    codes.discard("")
+    parent_codes = {
+        ancestor
+        for code in codes
+        for ancestor in code_ancestors(code)
+        if ancestor in codes
+    }
+    for key in amount_keys:
+        total = 0.0
+        has_value = False
+        for row in rows:
+            if row.row_id == "__metric_total__":
+                continue
+            if key.endswith("::dynamic"):
+                code = str(row.raw_cells.get("cost_code") or "")
+                if code and code in parent_codes:
+                    continue
+            value = row.cells.get(key, "")
+            if value in ("", None):
+                continue
+            try:
+                total += float(str(value).replace(",", ""))
+            except (TypeError, ValueError):
+                continue
+            has_value = True
+        if has_value:
+            footer.cells[key] = f"{total:,.2f}"
+            footer.cell_bold.add(key)
+            footer.cell_fg[key] = ui_colors.FOOTER_FG
+    rows.append(footer)
 
 
 def build_building_matrix(
@@ -178,7 +261,7 @@ def build_building_matrix(
                 mid_labels[key] = (b_txt, f"mid::{pid}::b")
             else:
                 mid_labels[key] = (l_txt, f"mid::{pid}::l")
-    rows: list[GridRow] = []
+    rows: list[_MetricRow] = []
     for code, level in _code_rows(code_list, per_project, project_order):
         cells = {
             # item6(第二验收批): Code 列显 combined「code␠英文描述」, 与科目视角完全一致(不再只显数字码)。
@@ -189,7 +272,7 @@ def build_building_matrix(
             rec = (per_project.get(pid) or {}).get(code) or {}
             for suffix, _label, src in per_proj_specs:
                 cells[f"{pid}::{suffix}"] = _fmt_num(rec.get(src))
-        brow = GridRow(
+        brow = _MetricRow(
             row_id=f"mx-build-{code}",
             record_id=-1,
             level=0,
@@ -259,7 +342,7 @@ def build_benchmark_matrix(
                     no_footer_sum=suffix not in ("budget", "dynamic"),
                 )
             )
-    rows: list[GridRow] = []
+    rows: list[_MetricRow] = []
     for code, level in _code_rows(code_list, per_project_amounts, project_order):
         benchmark = str(benchmark_by_code.get(code) or default_benchmark)
         cells = {
@@ -280,7 +363,7 @@ def build_benchmark_matrix(
             cells[f"{pid}::dynamic_per_benchmark"] = _fmt_num(
                 compute_area_metric(dynamic, qty).value
             )
-        row = GridRow(
+        row = _MetricRow(
             row_id=f"mx-bench-{code}",
             record_id=-1,
             level=0,
@@ -370,7 +453,7 @@ def build_contract_table(contract_rows: list) -> MetricTable:
                 width=130 if key in ("mc_scope", "mc_amount") else 100,
             )
         )
-    rows: list[GridRow] = []
+    rows: list[_MetricRow] = []
     for i, r in enumerate(contract_rows or []):
         cells = {
             "mc_seq": str(i + 1),
@@ -393,7 +476,7 @@ def build_contract_table(contract_rows: list) -> MetricTable:
         pid = str(r.get("project_id") or "")
         contract_ids = [str(x) for x in (r.get("contract_ids") or []) if str(x or "")]
         metric_key = str(r.get("metric_key") or f"{pid}|{r.get('cost_code') or ''}")
-        row = GridRow(
+        row = _MetricRow(
             row_id=f"mc-{metric_key}-{i}",
             record_id=-1,
             level=0,

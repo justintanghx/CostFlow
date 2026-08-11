@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import json
+import os
+import signal
 import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any
@@ -375,7 +378,7 @@ async def claim_compute_job(
         if bypass_terminal_gate
         else f"pg_try_advisory_xact_lock_shared({TERMINAL_JOB_RECEIPT_LOCK})"
     )
-    target_clause = "and job_id=%s" if clean_target else ""
+    target_clause = "and candidate_job.job_id=%s" if clean_target else ""
     params: tuple[Any, ...] = (
         *((clean_target,) if clean_target else ()),
         worker_id,
@@ -385,18 +388,33 @@ async def claim_compute_job(
     await cur.execute(
         f"""
         with candidate as (
-          select job_id
-          from business_compute_jobs
+          select candidate_job.job_id
+          from business_compute_jobs candidate_job
           where {terminal_gate}
-            and attempts < max_attempts
-            and cancel_requested_at is null
+            and candidate_job.attempts < candidate_job.max_attempts
+            and candidate_job.cancel_requested_at is null
             {target_clause}
             and (
-              (status in ('queued','failed') and not_before <= now())
-              or (status in ('leased','running') and lease_expires_at < now())
+              (
+                candidate_job.status in ('queued','failed')
+                and candidate_job.not_before <= now()
+              )
+              or (
+                candidate_job.status in ('leased','running')
+                and candidate_job.lease_expires_at < now()
+              )
             )
-          order by not_before,created_at,
-                   {_compute_job_dependency_order_sql("job_type")},job_id
+            and not exists (
+              select 1
+              from business_compute_jobs dependency
+              where dependency.operation_id=candidate_job.operation_id
+                and {_compute_job_dependency_order_sql("dependency.job_type")}
+                    < {_compute_job_dependency_order_sql("candidate_job.job_type")}
+                and dependency.status not in ('succeeded','done')
+            )
+          order by candidate_job.not_before,candidate_job.created_at,
+                   {_compute_job_dependency_order_sql("candidate_job.job_type")},
+                   candidate_job.job_id
           for update skip locked
           limit 1
         )
@@ -988,6 +1006,26 @@ async def _dead_letter_expired_compute_jobs(
     params: tuple[Any, ...] = (list(clean_targets),) if clean_targets else ()
     await cur.execute(
         f"""
+        update business_compute_jobs dependent
+        set status='dead',finished_at=now(),
+            last_error='upstream compute dependency did not succeed',
+            lease_owner=null,lease_token=null,lease_expires_at=null
+        where dependent.status in ('queued','failed')
+          and dependent.cancel_requested_at is null
+          {target_clause.replace("job_id", "dependent.job_id")}
+          and exists (
+            select 1
+            from business_compute_jobs dependency
+            where dependency.operation_id=dependent.operation_id
+              and {_compute_job_dependency_order_sql("dependency.job_type")}
+                  < {_compute_job_dependency_order_sql("dependent.job_type")}
+              and dependency.status in ('dead','cancelled')
+          )
+        """,
+        params,
+    )
+    await cur.execute(
+        f"""
         update business_compute_jobs
         set status='dead',finished_at=now(),
             last_error='lease expired after maximum attempts',
@@ -1009,3 +1047,110 @@ def _json_list_value(value: Any) -> list[Any]:
         parsed = json.loads(value or "[]")
         return list(parsed) if isinstance(parsed, list) else []
     return []
+
+
+async def run_compute_projection_worker(
+    dsn: str,
+    *,
+    max_jobs: int = 50,
+    poll_interval_seconds: float = 0.25,
+    lease_seconds: int = 60,
+    retry_delay_seconds: int = 5,
+    worker_id: str = "",
+    stop_event: asyncio.Event | None = None,
+) -> None:
+    """Continuously drain the durable compute queue through the shipping lease path."""
+    clean_dsn = str(dsn or "").strip()
+    if not clean_dsn:
+        raise ValueError("BUSINESS_DB_DSN is required")
+    from .job_control import PostgresJobRuntimeControl
+    from .postgres_pool import AsyncPostgresPool
+
+    pool_max = max(2, int(os.environ.get("BUSINESS_API_POSTGRES_ASYNC_POOL_MAX_SIZE", "8")))
+    pool_timeout = max(
+        0.1,
+        float(os.environ.get("BUSINESS_API_POSTGRES_ASYNC_POOL_TIMEOUT_SECONDS", "5")),
+    )
+    pool = AsyncPostgresPool(
+        clean_dsn,
+        min_size=1,
+        max_size=pool_max,
+        timeout_seconds=pool_timeout,
+        name="costflow-projection-worker",
+    )
+    stopping = stop_event or asyncio.Event()
+    clean_worker_id = str(worker_id or "").strip() or f"projection-worker-{uuid.uuid4().hex}"
+    control = PostgresJobRuntimeControl(pool, lease_seconds=lease_seconds)
+    try:
+        while not stopping.is_set():
+            connection = await pool.acquire()
+            async with connection as conn:
+                result = await run_compute_projection_jobs(
+                    conn,
+                    max_jobs=max_jobs,
+                    worker_id=clean_worker_id,
+                    lease_seconds=lease_seconds,
+                    retry_delay_seconds=retry_delay_seconds,
+                    control=control,
+                )
+            if result.attempted:
+                print(
+                    json.dumps(
+                        {
+                            "event": "compute_jobs_drained",
+                            "worker_id": clean_worker_id,
+                            "attempted": result.attempted,
+                            "completed": result.completed,
+                            "failed": result.failed,
+                        },
+                        separators=(",", ":"),
+                    ),
+                    flush=True,
+                )
+                continue
+            try:
+                await asyncio.wait_for(
+                    stopping.wait(),
+                    timeout=max(0.05, float(poll_interval_seconds)),
+                )
+            except TimeoutError:
+                pass
+    finally:
+        await pool.close()
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Run the CostFlow projection job executor")
+    parser.add_argument("--loop", action="store_true", help="continuously drain queued jobs")
+    parser.add_argument("--max-jobs", type=int, default=50)
+    parser.add_argument("--poll-interval-seconds", type=float, default=0.25)
+    parser.add_argument("--lease-seconds", type=int, default=60)
+    parser.add_argument("--retry-delay-seconds", type=int, default=5)
+    args = parser.parse_args(argv)
+    if not args.loop:
+        parser.error("--loop is required")
+
+    stopping = asyncio.Event()
+
+    async def run() -> None:
+        loop = asyncio.get_running_loop()
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            try:
+                loop.add_signal_handler(signum, stopping.set)
+            except (NotImplementedError, RuntimeError):
+                pass
+        await run_compute_projection_worker(
+            os.environ.get("BUSINESS_DB_DSN", ""),
+            max_jobs=args.max_jobs,
+            poll_interval_seconds=args.poll_interval_seconds,
+            lease_seconds=args.lease_seconds,
+            retry_delay_seconds=args.retry_delay_seconds,
+            stop_event=stopping,
+        )
+
+    asyncio.run(run())
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

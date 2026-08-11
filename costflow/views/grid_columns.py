@@ -42,6 +42,35 @@ class ViewMode(str, Enum):
     OFF_PROCESS_COST = "off_process_cost"  # 无流程成本 (手动录入没走流程的费用, 计入动态成本)
 
 
+@dataclass
+class GridRow:
+    """Transport-neutral row payload shared by presenters and the Qt grid."""
+
+    row_id: str
+    record_id: int
+    level: int
+    is_group: bool = False
+    background: str | None = None
+    cells: dict[str, str] = field(default_factory=dict)
+    raw_cells: dict[str, object] = field(default_factory=dict)
+    editable_override: set[str] = field(default_factory=set)
+    readonly_override: set[str] = field(default_factory=set)
+    cell_backgrounds: dict[str, str] = field(default_factory=dict)
+    cell_fg: dict[str, str] = field(default_factory=dict)
+    cell_bold: set[str] = field(default_factory=set)
+    tooltips: dict[str, str] = field(default_factory=dict)
+    merge_group: str | None = None
+    shared_columns: set[str] = field(default_factory=set)
+    span_overrides: dict[str, str] = field(default_factory=dict)
+    cost_code_level: int = 0
+    default_collapsed: bool = False
+    source_key: str = ""
+    record_key: str = ""
+    source_row_id: str = ""
+    parent_row_key: str = ""
+    footer_own: dict[str, object] = field(default_factory=dict)
+
+
 # Group ids
 G_COST_CODE = "cost_code_band"  # 科目代码栏  (cost_code view only)
 G_BUDGET = "budget_band"  # 预算栏       (cost_code view only)

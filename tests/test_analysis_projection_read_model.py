@@ -794,6 +794,7 @@ def test_supplier_projection_is_scoped_keyset_revisioned_and_cacheable() -> None
 
 def test_cost_code_analysis_projection_is_bounded_revisioned_and_keyset_paginated() -> None:
     runner = _AnalysisRunner()
+    runner.project_financial_rows.clear()
     client = _client(runner)
 
     first = client.get(
@@ -858,8 +859,8 @@ def test_cost_code_analysis_projection_is_bounded_revisioned_and_keyset_paginate
     assert detail["footer_own"] == {}
     data_sql = [sql for sql, _params in runner.calls if "select scope.project_id" in sql]
     assert len(data_sql) == 1
-    assert (
-        sum("select project_id,values,output_revision" in sql for sql, _params in runner.calls) == 1
+    assert not any(
+        "select project_id,values,output_revision" in sql for sql, _params in runner.calls
     )
     assert (
         sum(
@@ -1522,12 +1523,27 @@ def test_payment_provider_reuses_revision_bound_widget_across_pages(
         project_ids=("project-2",),
         limit=1,
     )
+    revision = 9
+    complete_first = provider.complete_analysis_projection(
+        view_key="payment",
+        project_ids=("project-1",),
+        limit=1,
+    )
+    complete_second = provider.complete_analysis_projection(
+        view_key="payment",
+        project_ids=("project-1",),
+        limit=1,
+        cursor=complete_first["next_cursor"],
+    )
 
     assert first["widget_payload"] == second["widget_payload"]
+    assert complete_first["widget_payload"]["schema_version"] == "payment_widget.v1"
+    assert "widget_payload" not in complete_second
     assert widget_calls == [
         ("local", ("project-1",)),
         ("local", ("project-1",)),
         ("local", ("project-2",)),
+        ("local", ("project-1",)),
     ]
 
 

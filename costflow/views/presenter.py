@@ -48,8 +48,7 @@ from ..split_engine import (
 )
 from ..text_utils import attachment_display
 from ..project_map import normalize_address_core
-from .grid import GridRow
-from .grid_columns import ViewMode
+from .grid_columns import GridRow, ViewMode
 
 if TYPE_CHECKING:
     from costflow.services.project_views import PresentedView
