@@ -73,6 +73,7 @@ param(
     [string]$BusinessScenarioEvidence = "",
     [string]$BusinessGateEvidence = "",
     [string]$ReleaseWorkspace = "",
+    [string]$DeltaBaselineNupkgPath = "",
     [string]$FullGateEvidence = "",
     [string]$BusinessTerminalEvidence = "",
     [string]$CandidateBehaviorEvidence = "",
@@ -100,13 +101,17 @@ param(
     [string]$CaCerPath = "C:\CostFlowSigningCerts\costflow_ca.cer",
     [string]$BundleDir = "dist\CostFlow_bundles",
     [string]$CosPrefix = "costflow/velopack",
-    [switch]$ControlledProductRecovery
+    [switch]$ControlledProductRecovery,
+    [switch]$ControlledDeltaRecovery
 )
 
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Definition)
 Set-Location $repoRoot
 $env:PATH = $env:PATH + ";$env:USERPROFILE\.dotnet\tools"
+$requiredDeltaBaselineVersion = "2.2.1"
+$requiredDeltaBaselineBytes = 173251001
+$requiredDeltaBaselineSha256 = "23040d967ecb41ce7f9a041fcc66f1052436171c53e6dd738a578299a9c0bc28"
 
 function Step($n, $msg) {
     Write-Host ""
@@ -415,6 +420,23 @@ if ($ReleasePhase -in @("Build", "ControlledRelease", "PrepareAndPromote")) {
         if ($Version -eq "2.2.2" -and -not $FullSetup) {
             throw "2.2.2 Build requires -FullSetup; Full Setup is a mandatory signed asset"
         }
+        if (-not $DeltaBaselineNupkgPath) {
+            throw "2.2.2 Build requires -DeltaBaselineNupkgPath"
+        }
+        $deltaBaselineSourcePath = [System.IO.Path]::GetFullPath($DeltaBaselineNupkgPath)
+        if (-not (Test-Path -LiteralPath $deltaBaselineSourcePath -PathType Leaf)) {
+            throw "delta baseline full nupkg is missing: $deltaBaselineSourcePath"
+        }
+        if (
+            [System.IO.Path]::GetFileName($deltaBaselineSourcePath) -cne "CostFlow-$requiredDeltaBaselineVersion-full.nupkg" -or
+            (Get-Item -LiteralPath $deltaBaselineSourcePath).Length -ne $requiredDeltaBaselineBytes
+        ) {
+            throw "delta baseline identity or bytes do not match the accepted 2.2.1 full nupkg"
+        }
+        $deltaBaselineSourceSha256 = (Get-FileHash -LiteralPath $deltaBaselineSourcePath -Algorithm SHA256).Hash.ToLower()
+        if ($deltaBaselineSourceSha256 -ne $requiredDeltaBaselineSha256) {
+            throw "delta baseline SHA256 does not match the accepted 2.2.1 full nupkg"
+        }
         if (Test-Path -LiteralPath $releaseWorkspacePath) {
             throw "release workspace must not already exist"
         }
@@ -431,6 +453,7 @@ if ($ReleasePhase -in @("Build", "ControlledRelease", "PrepareAndPromote")) {
     $releaseDir = Join-Path $releaseWorkspacePath "release"
     $fullSetupStage = Join-Path $releaseWorkspacePath "full-setup"
     $appDistDir = Join-Path $distRoot "CostFlow"
+    $deltaBaselineReleasePath = Join-Path $releaseDir "CostFlow-$requiredDeltaBaselineVersion-full.nupkg"
     $signedBuildManifest = Join-Path $releaseDir "signed-build-$Version.json"
     $signedBuildPreflight = Join-Path $releaseDir "signed-build-preflight-$Version.json"
     $feedPromotionReadback = Join-Path $releaseDir "feed-promotion-readback-$Version.json"
@@ -579,7 +602,54 @@ if ($ReleasePhase -eq "ControlledRelease") {
         "scripts/release.ps1",
         "tests/test_release_222_contract.py"
     )
-    if ($ControlledProductRecovery) {
+    if ($ControlledDeltaRecovery) {
+        if (-not $ControlledProductRecovery) {
+            throw "Controlled delta recovery requires -ControlledProductRecovery"
+        }
+        & git merge-base --is-ancestor $gateHead $sourceCommit
+        if ($LASTEXITCODE -ne 0) {
+            throw "Controlled delta recovery must descend from the GREEN Gate H"
+        }
+        $controlledCommits = @(git rev-list --reverse "$gateHead..$sourceCommit")
+        $firstControlledCommit = if ($controlledCommits.Count -ge 1) {
+            ([string]$controlledCommits[0]).ToLower()
+        } else { "" }
+        $secondControlledCommit = if ($controlledCommits.Count -ge 2) {
+            ([string]$controlledCommits[1]).ToLower()
+        } else { "" }
+        $thirdControlledCommit = if ($controlledCommits.Count -ge 3) {
+            ([string]$controlledCommits[2]).ToLower()
+        } else { "" }
+        $firstControlledPaths = @(git diff --name-only $gateHead $firstControlledCommit)
+        $productRecoveryPaths = @(git diff --name-only $firstControlledCommit $secondControlledCommit)
+        $deltaRecoveryPaths = @(git diff --name-only $secondControlledCommit $thirdControlledCommit)
+        $expectedProductRecoveryPaths = @(
+            "costflow/app/controllers/cloud_authority.py",
+            "costflow/app/controllers/grid_controller.py",
+            "costflow/services/cloud_runtime.py",
+            "costflow/views/cloud_login_dialog.py",
+            "docs/DEVELOPMENT.md",
+            "docs/SYMBOLS.md",
+            "scripts/release.ps1",
+            "tests/test_business_api_contracts.py",
+            "tests/test_login_gate.py",
+            "tests/test_release_222_contract.py"
+        )
+        $expectedDeltaRecoveryPaths = @(
+            "scripts/release.ps1",
+            "tests/test_release_222_contract.py"
+        )
+        if (
+            $LASTEXITCODE -ne 0 -or
+            $controlledCommits.Count -ne 3 -or
+            $thirdControlledCommit -ne $sourceCommit.ToLower() -or
+            (Compare-Object -ReferenceObject $methodPaths -DifferenceObject $firstControlledPaths) -or
+            (Compare-Object -ReferenceObject $expectedProductRecoveryPaths -DifferenceObject $productRecoveryPaths) -or
+            (Compare-Object -ReferenceObject $expectedDeltaRecoveryPaths -DifferenceObject $deltaRecoveryPaths)
+        ) {
+            throw "Controlled delta recovery must be the exact third successor with only the approved release/test paths"
+        }
+    } elseif ($ControlledProductRecovery) {
         & git merge-base --is-ancestor $gateHead $sourceCommit
         if ($LASTEXITCODE -ne 0) {
             throw "Controlled product recovery must descend from the GREEN Gate H"
@@ -657,6 +727,19 @@ if ($ReleasePhase -in @("Build", "ControlledRelease")) {
 # ============================================================================
 Step "3/6" "vpk pack (Velopack 打包 + 签名 + delta, ~30 秒)"
 
+$deltaBaselineReleasePath = Join-Path $releaseDir "CostFlow-$requiredDeltaBaselineVersion-full.nupkg"
+if (Test-Path -LiteralPath $deltaBaselineReleasePath) {
+    throw "delta baseline destination already exists: $deltaBaselineReleasePath"
+}
+Copy-Item -LiteralPath $deltaBaselineSourcePath -Destination $deltaBaselineReleasePath
+$deltaBaselineReleaseSha256 = (Get-FileHash -LiteralPath $deltaBaselineReleasePath -Algorithm SHA256).Hash.ToLower()
+if (
+    (Get-Item -LiteralPath $deltaBaselineReleasePath).Length -ne $requiredDeltaBaselineBytes -or
+    $deltaBaselineReleaseSha256 -ne $requiredDeltaBaselineSha256
+) {
+    throw "copied delta baseline does not match the accepted 2.2.1 full nupkg"
+}
+
 $signParams = "/a /f `"$PfxPath`" /p `"$pfxPwd`" /td sha256 /fd sha256 /tr http://timestamp.digicert.com"
 & $vpk pack `
     --packId CostFlow `
@@ -666,15 +749,55 @@ $signParams = "/a /f `"$PfxPath`" /p `"$pfxPwd`" /td sha256 /fd sha256 /tr http:
     --outputDir $releaseDir `
     --packTitle "CostFlow" `
     --packAuthors "汤怀鑫·Cost工作室" `
+    --delta BestSpeed `
     --signParams $signParams
 if ($LASTEXITCODE -ne 0) { throw "vpk pack 失败 rc=$LASTEXITCODE" }
 
 Get-ChildItem $releaseDir -Filter "*$Version*" | Format-Table Name, @{N='Size_MB';E={[math]::Round($_.Length/1MB,2)}} -AutoSize
 
+$fullNupkg = Join-Path $releaseDir "CostFlow-$Version-full.nupkg"
+$deltaNupkg = Join-Path $releaseDir "CostFlow-$Version-delta.nupkg"
+$feedPath = Join-Path $releaseDir "releases.win.json"
+foreach ($requiredReleaseAsset in @($fullNupkg, $deltaNupkg, $feedPath)) {
+    if (-not (Test-Path -LiteralPath $requiredReleaseAsset -PathType Leaf)) {
+        throw "vpk required release asset is missing: $requiredReleaseAsset"
+    }
+}
+$deltaNupkgBytes = (Get-Item -LiteralPath $deltaNupkg).Length
+if ($deltaNupkgBytes -le 0) {
+    throw "vpk delta nupkg is empty: $deltaNupkg"
+}
+$deltaNupkgSha256 = (Get-FileHash -LiteralPath $deltaNupkg -Algorithm SHA256).Hash.ToLower()
+$feedPayload = Get-Content -LiteralPath $feedPath -Raw | ConvertFrom-Json
+$feedAssets = @($feedPayload.Assets)
+$deltaFeedEntries = @(
+    $feedAssets | Where-Object {
+        $_.FileName -ceq "CostFlow-$Version-delta.nupkg" -and
+        $_.Version -ceq $Version -and
+        $_.Type -ceq "Delta"
+    }
+)
+$baselineFeedEntries = @(
+    $feedAssets | Where-Object {
+        $_.FileName -ceq "CostFlow-$requiredDeltaBaselineVersion-full.nupkg" -and
+        $_.Version -ceq $requiredDeltaBaselineVersion -and
+        $_.Type -ceq "Full"
+    }
+)
+if (
+    $deltaFeedEntries.Count -ne 1 -or
+    [int64]$deltaFeedEntries[0].Size -ne $deltaNupkgBytes -or
+    ([string]$deltaFeedEntries[0].SHA256).ToLower() -ne $deltaNupkgSha256 -or
+    $baselineFeedEntries.Count -ne 1 -or
+    [int64]$baselineFeedEntries[0].Size -ne $requiredDeltaBaselineBytes -or
+    ([string]$baselineFeedEntries[0].SHA256).ToLower() -ne $requiredDeltaBaselineSha256
+) {
+    throw "releases.win.json does not bind the accepted delta baseline and generated delta"
+}
+
 # vpk signs the application copy stored in the full nupkg, not the input
 # appDist directory. Promote that exact signed byte sequence back to appDist
 # before any other release asset is assembled from it.
-$fullNupkg = Join-Path $releaseDir "CostFlow-$Version-full.nupkg"
 $mainExe = Join-Path $appDistDir "CostFlow.exe"
 $nupkgMainExeTemp = Join-Path $appDistDir "CostFlow.signed-from-nupkg.exe"
 if (-not (Test-Path -LiteralPath $fullNupkg -PathType Leaf)) {
@@ -815,12 +938,13 @@ if ($ReleasePhase -eq "ControlledRelease") {
         }
     }
     $fullSetupExe = Join-Path $releaseDir "CostFlow-Full-Setup-$Version.exe"
-    $feedPath = Join-Path $releaseDir "releases.win.json"
     $controlledArtifacts = @(
         [ordered]@{ label = "setup"; path = "CostFlow-win-Setup.exe"; size = (Get-Item -LiteralPath $setupExe).Length; sha256 = (Get-FileHash -LiteralPath $setupExe -Algorithm SHA256).Hash.ToLower() },
         [ordered]@{ label = "portable_zip"; path = "CostFlow-win-Portable.zip"; size = (Get-Item -LiteralPath $portableZip).Length; sha256 = (Get-FileHash -LiteralPath $portableZip -Algorithm SHA256).Hash.ToLower() },
         [ordered]@{ label = "portable_exe"; path = "CostFlow-win-Portable.zip::current/CostFlow.exe"; size = $portableExeBytes; sha256 = $portableExeSha256 },
+        [ordered]@{ label = "delta_baseline_full_nupkg"; path = "CostFlow-$requiredDeltaBaselineVersion-full.nupkg"; size = $requiredDeltaBaselineBytes; sha256 = $requiredDeltaBaselineSha256 },
         [ordered]@{ label = "full_nupkg"; path = "CostFlow-$Version-full.nupkg"; size = (Get-Item -LiteralPath $fullNupkg).Length; sha256 = (Get-FileHash -LiteralPath $fullNupkg -Algorithm SHA256).Hash.ToLower() },
+        [ordered]@{ label = "delta_nupkg"; path = "CostFlow-$Version-delta.nupkg"; size = $deltaNupkgBytes; sha256 = $deltaNupkgSha256 },
         [ordered]@{ label = "full_setup"; path = "CostFlow-Full-Setup-$Version.exe"; size = (Get-Item -LiteralPath $fullSetupExe).Length; sha256 = (Get-FileHash -LiteralPath $fullSetupExe -Algorithm SHA256).Hash.ToLower() },
         [ordered]@{ label = "feed"; path = "releases.win.json"; size = (Get-Item -LiteralPath $feedPath).Length; sha256 = (Get-FileHash -LiteralPath $feedPath -Algorithm SHA256).Hash.ToLower() }
     )
@@ -858,6 +982,17 @@ if ($ReleasePhase -eq "ControlledRelease") {
             successor_paths = $controlledPaths
             projection_performance_waiver = $true
             product_recovery = [bool]$ControlledProductRecovery
+            delta_recovery = [bool]$ControlledDeltaRecovery
+            delta = [ordered]@{
+                baseline_version = $requiredDeltaBaselineVersion
+                baseline_path = "CostFlow-$requiredDeltaBaselineVersion-full.nupkg"
+                baseline_bytes = $requiredDeltaBaselineBytes
+                baseline_sha256 = $requiredDeltaBaselineSha256
+                package_path = "CostFlow-$Version-delta.nupkg"
+                package_bytes = $deltaNupkgBytes
+                package_sha256 = $deltaNupkgSha256
+                feed_entry_verified = $true
+            }
             executable_identity = [ordered]@{
                 bytes = $nupkgMainExeBytes
                 sha256 = $appDistMainExeSha256

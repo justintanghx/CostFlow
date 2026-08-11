@@ -2467,6 +2467,22 @@ def test_release_script_never_mutates_committed_version() -> None:
     assert "$secondControlledCommit -ne $sourceCommit.ToLower()" in text
     assert '"costflow/views/cloud_login_dialog.py"' in text
     assert "product_recovery = [bool]$ControlledProductRecovery" in text
+    assert '[string]$DeltaBaselineNupkgPath = ""' in text
+    assert "[switch]$ControlledDeltaRecovery" in text
+    assert '$requiredDeltaBaselineVersion = "2.2.1"' in text
+    assert "$requiredDeltaBaselineBytes = 173251001" in text
+    assert (
+        '$requiredDeltaBaselineSha256 = "23040d967ecb41ce7f9a041fcc66f1052436171c53e6dd738a578299a9c0bc28"'
+        in text
+    )
+    assert 'Join-Path $releaseDir "CostFlow-$Version-delta.nupkg"' in text
+    assert 'throw "vpk required release asset is missing:' in text
+    assert "$deltaFeedEntries.Count -ne 1" in text
+    assert 'label = "delta_baseline_full_nupkg"' in text
+    assert 'label = "delta_nupkg"' in text
+    assert "feed_entry_verified = $true" in text
+    assert "$controlledCommits.Count -ne 3" in text
+    assert "delta_recovery = [bool]$ControlledDeltaRecovery" in text
     assert '$_.FullName -ceq "lib/app/CostFlow.exe"' in text
     assert "$nupkgMainExeEntries.Count -ne 1" in text
     assert "$appDistMainExeSha256 -ne $nupkgMainExeSha256" in text
