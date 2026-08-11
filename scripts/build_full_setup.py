@@ -241,19 +241,24 @@ def main(argv: list[str]) -> int:
         if src != 0:
             print(f"[ERROR] signtool 签名失败(所有时间戳服务器都不可达) rc={src}")
             return 6
-        # 验证真签上了(用 PowerShell Get-AuthenticodeSignature 取 SignerCertificate)
-        ps = (
-            "$s=Get-AuthenticodeSignature -LiteralPath "
-            f"'{setup_exe}'; if($s.SignerCertificate){{Write-Output $s.SignerCertificate.Subject}}else{{Write-Output 'UNSIGNED'}}"
+        # 用完成签名的同一 signtool 验证，避免大文件签名后的 PowerShell
+        # certificate provider 瞬时返回空 signer。
+        verify_cmd = [signtool, "verify", "/pa", "/all", setup_exe]
+        print(f"  $ {signtool} verify /pa /all {setup_exe}")
+        verify_result = subprocess.run(
+            verify_cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
         )
-        out = subprocess.run(
-            ["powershell", "-NoProfile", "-Command", ps],
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
-        ).stdout.strip()
-        if "UNSIGNED" in out or not out:
-            print(f"[ERROR] 签名后校验仍未签上: {out!r} → 中止。")
+        if verify_result.returncode != 0:
+            detail = (verify_result.stdout + verify_result.stderr).strip()
+            print(
+                f"[ERROR] 签名后 signtool 校验失败 rc={verify_result.returncode}: {detail!r} → 中止。"
+            )
             return 7
-        print(f"[ok] 已签名, 发布者: {out}")
+        print("[ok] signtool verify /pa /all 通过")
     return 0
 
 

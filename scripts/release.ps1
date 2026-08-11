@@ -102,7 +102,8 @@ param(
     [string]$BundleDir = "dist\CostFlow_bundles",
     [string]$CosPrefix = "costflow/velopack",
     [switch]$ControlledProductRecovery,
-    [switch]$ControlledDeltaRecovery
+    [switch]$ControlledDeltaRecovery,
+    [switch]$ControlledFullSetupVerifyRecovery
 )
 
 $ErrorActionPreference = "Stop"
@@ -602,7 +603,56 @@ if ($ReleasePhase -eq "ControlledRelease") {
         "scripts/release.ps1",
         "tests/test_release_222_contract.py"
     )
-    if ($ControlledDeltaRecovery) {
+    if ($ControlledFullSetupVerifyRecovery) {
+        if (-not $ControlledDeltaRecovery -or -not $ControlledProductRecovery) {
+            throw "Controlled Full Setup verify recovery requires the product and delta recovery switches"
+        }
+        & git merge-base --is-ancestor $gateHead $sourceCommit
+        if ($LASTEXITCODE -ne 0) {
+            throw "Controlled Full Setup verify recovery must descend from the GREEN Gate H"
+        }
+        $controlledCommits = @(git rev-list --reverse "$gateHead..$sourceCommit")
+        $firstControlledCommit = ([string]$controlledCommits[0]).ToLower()
+        $secondControlledCommit = ([string]$controlledCommits[1]).ToLower()
+        $thirdControlledCommit = ([string]$controlledCommits[2]).ToLower()
+        $fourthControlledCommit = ([string]$controlledCommits[3]).ToLower()
+        $firstControlledPaths = @(git diff --name-only $gateHead $firstControlledCommit)
+        $productRecoveryPaths = @(git diff --name-only $firstControlledCommit $secondControlledCommit)
+        $deltaRecoveryPaths = @(git diff --name-only $secondControlledCommit $thirdControlledCommit)
+        $fullSetupVerifyRecoveryPaths = @(git diff --name-only $thirdControlledCommit $fourthControlledCommit)
+        $expectedProductRecoveryPaths = @(
+            "costflow/app/controllers/cloud_authority.py",
+            "costflow/app/controllers/grid_controller.py",
+            "costflow/services/cloud_runtime.py",
+            "costflow/views/cloud_login_dialog.py",
+            "docs/DEVELOPMENT.md",
+            "docs/SYMBOLS.md",
+            "scripts/release.ps1",
+            "tests/test_business_api_contracts.py",
+            "tests/test_login_gate.py",
+            "tests/test_release_222_contract.py"
+        )
+        $expectedDeltaRecoveryPaths = @(
+            "scripts/release.ps1",
+            "tests/test_release_222_contract.py"
+        )
+        $expectedFullSetupVerifyRecoveryPaths = @(
+            "scripts/build_full_setup.py",
+            "scripts/release.ps1",
+            "tests/test_release_222_contract.py"
+        )
+        if (
+            $LASTEXITCODE -ne 0 -or
+            $controlledCommits.Count -ne 4 -or
+            $fourthControlledCommit -ne $sourceCommit.ToLower() -or
+            (Compare-Object -ReferenceObject $methodPaths -DifferenceObject $firstControlledPaths) -or
+            (Compare-Object -ReferenceObject $expectedProductRecoveryPaths -DifferenceObject $productRecoveryPaths) -or
+            (Compare-Object -ReferenceObject $expectedDeltaRecoveryPaths -DifferenceObject $deltaRecoveryPaths) -or
+            (Compare-Object -ReferenceObject $expectedFullSetupVerifyRecoveryPaths -DifferenceObject $fullSetupVerifyRecoveryPaths)
+        ) {
+            throw "Controlled Full Setup verify recovery must be the exact fourth successor with only the approved release/test paths"
+        }
+    } elseif ($ControlledDeltaRecovery) {
         if (-not $ControlledProductRecovery) {
             throw "Controlled delta recovery requires -ControlledProductRecovery"
         }
@@ -983,6 +1033,7 @@ if ($ReleasePhase -eq "ControlledRelease") {
             projection_performance_waiver = $true
             product_recovery = [bool]$ControlledProductRecovery
             delta_recovery = [bool]$ControlledDeltaRecovery
+            full_setup_verify_recovery = [bool]$ControlledFullSetupVerifyRecovery
             delta = [ordered]@{
                 baseline_version = $requiredDeltaBaselineVersion
                 baseline_path = "CostFlow-$requiredDeltaBaselineVersion-full.nupkg"
