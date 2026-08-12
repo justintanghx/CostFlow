@@ -34,6 +34,29 @@ TransportResponse = tuple[int, str] | tuple[int, str, dict[str, str]]
 Transport = Callable[[str, str, dict[str, str], bytes | None], TransportResponse]
 
 
+class _LazyHTTPSHandler(urllib.request.BaseHandler):
+    """Defer platform TLS initialization until an HTTPS URL is actually opened."""
+
+    def https_open(self, request):
+        return urllib.request.HTTPSHandler().https_open(request)
+
+
+def _plain_http_opener() -> urllib.request.OpenerDirector:
+    """Build an HTTP-only opener without touching the platform TLS store."""
+    opener = urllib.request.OpenerDirector()
+    for handler in (
+        urllib.request.ProxyHandler(),
+        urllib.request.UnknownHandler(),
+        urllib.request.HTTPHandler(),
+        _LazyHTTPSHandler(),
+        urllib.request.HTTPDefaultErrorHandler(),
+        urllib.request.HTTPRedirectHandler(),
+        urllib.request.HTTPErrorProcessor(),
+    ):
+        opener.add_handler(handler)
+    return opener
+
+
 @dataclass(frozen=True)
 class RawHttpResponse:
     status: int
@@ -380,7 +403,9 @@ class BusinessApiClient:
             raise ValueError("file_path is required")
         if not os.path.isfile(clean_file_path):
             raise FileNotFoundError(clean_file_path)
-        clean_client_import_id = str(client_import_id or "").strip() or f"file-import-{uuid.uuid4().hex}"
+        clean_client_import_id = (
+            str(client_import_id or "").strip() or f"file-import-{uuid.uuid4().hex}"
+        )
         fields = {
             "import_type": clean_import_type,
             "client_import_id": clean_client_import_id,
@@ -446,17 +471,13 @@ class BusinessApiClient:
         bounded = int(max_jobs)
         if bounded < 1 or bounded > 200:
             raise ValueError("max_jobs must be between 1 and 200")
-        clean_targets = tuple(
-            str(job_id or "").strip() for job_id in target_job_ids
-        )
+        clean_targets = tuple(str(job_id or "").strip() for job_id in target_job_ids)
         if clean_targets and (
             any(not job_id for job_id in clean_targets)
             or len(set(clean_targets)) != len(clean_targets)
             or len(clean_targets) > bounded
         ):
-            raise ValueError(
-                "target_job_ids must be unique, non-empty and within max_jobs"
-            )
+            raise ValueError("target_job_ids must be unique, non-empty and within max_jobs")
         bounded_timeout = float(timeout_seconds)
         if bounded_timeout <= 0:
             raise ValueError("timeout_seconds must be positive")
@@ -651,9 +672,7 @@ class BusinessApiClient:
         body_parts: list[bytes] = []
         for key, value in fields.items():
             body_parts.append(f"--{boundary}\r\n".encode())
-            body_parts.append(
-                f'Content-Disposition: form-data; name="{key}"\r\n\r\n'.encode()
-            )
+            body_parts.append(f'Content-Disposition: form-data; name="{key}"\r\n\r\n'.encode())
             body_parts.append(str(value).encode("utf-8"))
             body_parts.append(b"\r\n")
         filename = os.path.basename(file_path)
@@ -792,8 +811,11 @@ class BusinessApiClient:
                 context.check_hostname = True
             elif not self._verify_tls:
                 context = ssl._create_unverified_context()
-        handlers = [urllib.request.HTTPSHandler(context=context)] if context is not None else []
-        opener = urllib.request.build_opener(*handlers)
+        if url.lower().startswith("http://"):
+            opener = _plain_http_opener()
+        else:
+            handlers = [urllib.request.HTTPSHandler(context=context)] if context is not None else []
+            opener = urllib.request.build_opener(*handlers)
         response_lock = Lock()
         response_holder: list[Any] = []
 
@@ -990,9 +1012,7 @@ def build_business_api_client_from_cloud(
                 "_costflow_business_api_auth_failure_callback",
                 None,
             )
-    bound_base_url = str(
-        getattr(cloud, "_costflow_verified_business_api_url", "") or ""
-    ).strip()
+    bound_base_url = str(getattr(cloud, "_costflow_verified_business_api_url", "") or "").strip()
     return build_business_api_client(
         db,
         token_provider,

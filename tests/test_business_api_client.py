@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import gzip
+import http.server
 import json
+import threading
 
 import pytest
 
@@ -17,6 +19,111 @@ from costflow.services.business_api_client import (
     build_business_api_client_from_cloud,
     load_business_api_url,
 )
+
+
+def test_plain_http_transport_does_not_initialize_https_handler(monkeypatch) -> None:
+    requested: list[str] = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            requested.append(self.path)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"ok": true}')
+
+        def log_message(self, _format, *_args) -> None:
+            pass
+
+    monkeypatch.setattr(
+        "costflow.services.business_api_client.urllib.request.HTTPSHandler",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("plain HTTP must not initialize the HTTPS handler")
+        ),
+    )
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        port = server.server_address[1]
+        client = BusinessApiClient(
+            base_url=f"http://127.0.0.1:{port}",
+            token_provider=lambda: "token-1",
+        )
+        response = client._raw_request(
+            "GET",
+            f"http://127.0.0.1:{port}/health",
+            headers={},
+            body=None,
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert response.status == 200
+    assert response.text == '{"ok": true}'
+    assert requested == ["/health"]
+
+
+def test_plain_http_transport_lazily_handles_https_redirect(monkeypatch) -> None:
+    opened: list[str] = []
+
+    class Response:
+        status = 200
+        code = 200
+        msg = "OK"
+        headers = {"content-type": "application/json"}
+
+        def read(self) -> bytes:
+            return b'{"ok": true}'
+
+        def close(self) -> None:
+            pass
+
+        def info(self):
+            return self.headers
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(302)
+            self.send_header("Location", "https://example.test/health")
+            self.end_headers()
+
+        def log_message(self, _format, *_args) -> None:
+            pass
+
+    def https_open(_self, request):
+        opened.append(request.full_url)
+        return Response()
+
+    monkeypatch.setattr(
+        "costflow.services.business_api_client._LazyHTTPSHandler.https_open",
+        https_open,
+    )
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        port = server.server_address[1]
+        client = BusinessApiClient(
+            base_url=f"http://127.0.0.1:{port}",
+            token_provider=lambda: "token-1",
+        )
+        response = client._raw_request(
+            "GET",
+            f"http://127.0.0.1:{port}/upgrade",
+            headers={},
+            body=None,
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert response.status == 200
+    assert response.text == '{"ok": true}'
+    assert opened == ["https://example.test/health"]
 
 
 def test_business_api_client_reads_projects_and_sets_headers(tmp_path, monkeypatch) -> None:
