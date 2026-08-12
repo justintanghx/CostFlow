@@ -1475,7 +1475,8 @@ def test_refresh_worker_uses_business_api_adapter_without_local_source_authority
     worker = window._create_source_refresh_worker("speed_lark")
 
     assert adapter_calls == [(window._costflow_db, window._costflow_cloud, "local")]
-    assert isinstance(worker.import_adapter, _ApiImportAdapter)
+    assert worker.import_adapter is None
+    assert worker.defer_import is True
 
 
 def test_refresh_adapter_failure_marks_source_unavailable_without_local_fallback(

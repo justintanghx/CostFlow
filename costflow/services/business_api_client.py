@@ -934,6 +934,7 @@ def build_business_api_client(
     db,
     token_provider: Callable[[], str | None] | None = None,
     *,
+    base_url: str | None = None,
     version_provider: Callable[[], str] | None = None,
     transport: Transport | None = None,
     timeout: int = 30,
@@ -945,7 +946,7 @@ def build_business_api_client(
     auth_failure_callback: Callable[[BusinessApiAuthError], None] | None = None,
 ) -> BusinessApiClient:
     return BusinessApiClient(
-        base_url=load_business_api_url(db),
+        base_url=base_url or load_business_api_url(db),
         token_provider=token_provider,
         version_provider=version_provider,
         transport=transport,
@@ -989,9 +990,13 @@ def build_business_api_client_from_cloud(
                 "_costflow_business_api_auth_failure_callback",
                 None,
             )
+    bound_base_url = str(
+        getattr(cloud, "_costflow_verified_business_api_url", "") or ""
+    ).strip()
     return build_business_api_client(
         db,
         token_provider,
+        base_url=bound_base_url or None,
         version_provider=version_provider,
         transport=transport,
         timeout=timeout,

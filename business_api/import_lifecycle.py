@@ -239,6 +239,141 @@ class PostgresImportLifecycleStore:
         result["_created"] = created
         return result
 
+    async def reserve_preview(
+        self,
+        *,
+        org_id: str,
+        user_id: str,
+        actor_session_id: str,
+        import_type: str,
+        project_ids: tuple[str, ...],
+        idempotency_key: str,
+        base_revision: int,
+        file_hash: str,
+        file_bytes: int,
+        request_metadata: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Reserve a queryable/cancellable identity before parsing or reconcile."""
+        run_id = str(uuid.uuid4())
+        conn = await self._connection()
+        async with conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    f"""
+                    /* lifecycle:reserve_preview */
+                    insert into file_import_runs(
+                        run_id, org_id, user_id, actor_session_id, import_type,
+                        project_ids, idempotency_key, base_revision, file_hash,
+                        file_bytes, parser_version, status, preview_token_hash,
+                        preview_report, preview_metadata, upload_payload, parsed_state
+                    )
+                    values (
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                        %s, %s, 'validating', '', '{{}}'::jsonb, %s, '', '{{}}'::jsonb
+                    )
+                    on conflict (org_id, user_id, import_type, idempotency_key) do nothing
+                    returning {self._SELECT_COLUMNS}
+                    """,
+                    (
+                        run_id, str(org_id), str(user_id), str(actor_session_id),
+                        str(import_type), self._json_param(list(project_ids)),
+                        str(idempotency_key), int(base_revision), str(file_hash),
+                        int(file_bytes), "reserved",
+                        self._json_param({"request": request_metadata}),
+                    ),
+                )
+                row = await cur.fetchone()
+        if row is None:
+            existing = await self.find_idempotent_preview(
+                org_id=org_id,
+                user_id=user_id,
+                import_type=import_type,
+                idempotency_key=idempotency_key,
+            )
+            if existing is None:
+                raise RuntimeError("reserved preview row disappeared")
+            if not self._matches_reservation(
+                existing,
+                project_ids=project_ids,
+                base_revision=int(base_revision),
+                file_hash=str(file_hash),
+                file_bytes=int(file_bytes),
+                request_metadata=request_metadata,
+            ):
+                raise RuntimeError(
+                    "idempotency key was already used for different preview input"
+                )
+            existing["_created"] = False
+            return existing
+        result = self._run(row)
+        result["_created"] = True
+        return result
+
+    async def complete_reserved_preview(
+        self,
+        *,
+        run_id: str,
+        org_id: str,
+        user_id: str,
+        preview_token: str,
+        parser_version: str,
+        preview_report: dict[str, Any],
+        preview_metadata: dict[str, Any],
+        upload_payload: bytes,
+        parsed_state: dict[str, Any],
+    ) -> dict[str, Any]:
+        conn = await self._connection()
+        async with conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    f"""
+                    /* lifecycle:complete_reserved_preview */
+                    update file_import_runs
+                    set status = 'awaiting_confirmation', preview_token_hash = %s,
+                        parser_version = %s, preview_report = %s,
+                        preview_metadata = %s, upload_payload = %s,
+                        parsed_state = %s, updated_at = now()
+                    where run_id = %s and org_id = %s and user_id = %s
+                      and status = 'validating'
+                    returning {self._SELECT_COLUMNS}
+                    """,
+                    (
+                        self._token_hash(preview_token), str(parser_version),
+                        self._json_param(preview_report), self._json_param(preview_metadata),
+                        bytes(upload_payload), self._json_param(parsed_state),
+                        str(run_id), str(org_id), str(user_id),
+                    ),
+                )
+                row = await cur.fetchone()
+        if row is None:
+            current = await self.load(run_id, org_id=org_id, user_id=user_id)
+            if str(current.get("status") or "") == "cancelled":
+                return current
+            raise RuntimeError("reserved import state changed before preview completion")
+        return self._run(row)
+
+    async def fail_reserved_preview(
+        self, *, run_id: str, org_id: str, user_id: str, error: str
+    ) -> dict[str, Any]:
+        conn = await self._connection()
+        async with conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    f"""
+                    /* lifecycle:fail_reserved_preview */
+                    update file_import_runs
+                    set status = 'failed', error = %s, updated_at = now()
+                    where run_id = %s and org_id = %s and user_id = %s
+                      and status = 'validating'
+                    returning {self._SELECT_COLUMNS}
+                    """,
+                    (str(error or "")[:4000], str(run_id), str(org_id), str(user_id)),
+                )
+                row = await cur.fetchone()
+        if row is None:
+            return await self.load(run_id, org_id=org_id, user_id=user_id)
+        return self._run(row)
+
     async def claim_confirmation(
         self,
         *,
@@ -565,6 +700,64 @@ class PostgresImportLifecycleStore:
                 row = await cur.fetchone()
         return self._run(row) if row is not None else None
 
+    async def resume_preview(
+        self,
+        *,
+        org_id: str,
+        user_id: str,
+        import_type: str,
+        idempotency_key: str,
+        replacement_token: str,
+    ) -> dict[str, Any]:
+        """Rotate the secret for an owned pending preview without recomputation."""
+        if not str(replacement_token or "").strip():
+            raise ValueError("replacement preview token is required")
+        conn = await self._connection()
+        async with conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    f"""
+                    /* lifecycle:resume_idempotency */
+                    update file_import_runs
+                    set preview_token_hash = %s, updated_at = now()
+                    where org_id = %s and user_id = %s
+                      and import_type = %s and idempotency_key = %s
+                      and status = 'awaiting_confirmation'
+                    returning {self._SELECT_COLUMNS}
+                    """,
+                    (
+                        self._token_hash(replacement_token), str(org_id),
+                        str(user_id), str(import_type), str(idempotency_key),
+                    ),
+                )
+                row = await cur.fetchone()
+        if row is None:
+            existing = await self.find_idempotent_preview(
+                org_id=org_id,
+                user_id=user_id,
+                import_type=import_type,
+                idempotency_key=idempotency_key,
+            )
+            if existing is None:
+                raise KeyError(idempotency_key)
+            return existing
+        return self._run(row)
+
+    async def cancel_idempotent_preview(
+        self, *, org_id: str, user_id: str, import_type: str, idempotency_key: str
+    ) -> dict[str, Any]:
+        existing = await self.find_idempotent_preview(
+            org_id=org_id,
+            user_id=user_id,
+            import_type=import_type,
+            idempotency_key=idempotency_key,
+        )
+        if existing is None:
+            raise KeyError(idempotency_key)
+        return await self.cancel(
+            str(existing["run_id"]), org_id=org_id, user_id=user_id
+        )
+
     async def _connection(self):
         if self._connect is not None:
             return await self._connect(self.dsn)
@@ -622,6 +815,40 @@ class PostgresImportLifecycleStore:
                 dict(row.get("preview_metadata") or {}), sort_keys=True, separators=(",", ":")
             )
             == json.dumps(dict(preview_metadata), sort_keys=True, separators=(",", ":"), default=str)
+        )
+
+    @staticmethod
+    def _matches_reservation(
+        row: dict[str, Any],
+        *,
+        project_ids: tuple[str, ...],
+        base_revision: int,
+        file_hash: str,
+        file_bytes: int,
+        request_metadata: dict[str, Any],
+    ) -> bool:
+        """Match immutable input while allowing recovery from a new session."""
+
+        stored_request = dict(
+            dict(row.get("preview_metadata") or {}).get("request") or {}
+        )
+        protocol_fields = (
+            "import_mode",
+            "form_key",
+            "snapshot_mode",
+            "identity_version",
+        )
+        return (
+            tuple(str(item) for item in (row.get("project_ids") or []))
+            == tuple(project_ids)
+            and int(row.get("base_revision") or 0) == base_revision
+            and str(row.get("file_hash") or "") == file_hash
+            and int(row.get("file_bytes") or 0) == file_bytes
+            and all(
+                str(stored_request.get(field) or "")
+                == str(request_metadata.get(field) or "")
+                for field in protocol_fields
+            )
         )
 
     @staticmethod

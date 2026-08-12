@@ -1829,6 +1829,10 @@ class Grid(QTableView):
         self._frozen_view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self._frozen_view.setAlternatingRowColors(True)
         self._frozen_view.setEditTriggers(self.editTriggers())
+        self._frozen_view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self._frozen_view.doubleClicked.connect(self._on_double_click)
+        self._frozen_view.clicked.connect(self._on_click)
+        self._frozen_view.customContextMenuRequested.connect(self._on_frozen_context)
         self._frozen_view.verticalHeader().hide()
         # ★冻结列错乱根治(2026-06-18, 多代理调查): 冻结 overlay 纵向表头从未设默认行高, 停在 Qt
         # 默认 30px, 而主视图是 22px(上方 1127)。平时靠 _sync_frozen_view 逐行强制对齐, 但它的
@@ -3249,6 +3253,18 @@ class Grid(QTableView):
         row = self._model.rows()[ix.row()]
         col = self._model.columns()[ix.column()]
         self.contextRequest.emit(row.row_id, col.key, self.viewport().mapToGlobal(pos))
+
+    def _on_frozen_context(self, pos: QPoint) -> None:
+        ix = self._frozen_view.indexAt(pos)
+        if not ix.isValid():
+            return
+        row = self._model.rows()[ix.row()]
+        col = self._model.columns()[ix.column()]
+        self.contextRequest.emit(
+            row.row_id,
+            col.key,
+            self._frozen_view.viewport().mapToGlobal(pos),
+        )
 
     def _on_header_clicked(self, section: int) -> None:
         """Phase 8.2 — bubble up so the main window can build the menu with

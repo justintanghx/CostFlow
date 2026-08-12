@@ -49,6 +49,57 @@ def create_secure_file_import_router(
                 status_code=400, detail={"code": "invalid_import_file", "message": str(exc)}
             ) from exc
 
+    @router.post("/imports/files/resume")
+    async def resume_secure_import(request: Request) -> dict[str, Any]:
+        try:
+            metadata = _import_request_from_headers(request)
+            user = await resolve_user(request)
+            await require_session(user, metadata.actor_session_id)
+            return await service.resume_preview(user=user, request=metadata)
+        except KeyError as exc:
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "import_not_found", "message": str(exc)},
+            ) from exc
+        except ImportAuthorizationError as exc:
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "business_permission_denied", "message": str(exc)},
+            ) from exc
+        except ImportConflictError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "revision_conflict", "message": str(exc)},
+            ) from exc
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "invalid_import_file", "message": str(exc)},
+            ) from exc
+
+    @router.post("/imports/files/cancel-by-idempotency")
+    async def cancel_secure_import_identity(request: Request) -> dict[str, Any]:
+        try:
+            metadata = _import_request_from_headers(request)
+            user = await resolve_user(request)
+            await require_session(user, metadata.actor_session_id)
+            return await service.cancel_preview_identity(user=user, request=metadata)
+        except KeyError as exc:
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "import_not_found", "message": str(exc)},
+            ) from exc
+        except ImportAuthorizationError as exc:
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "business_permission_denied", "message": str(exc)},
+            ) from exc
+        except (ImportConflictError, RuntimeError) as exc:
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "import_conflict", "message": str(exc)},
+            ) from exc
+
     return router
 
 

@@ -98,6 +98,10 @@ class BusinessApiSourceImportWorker(QThread):
             preview = lifecycle.preview(
                 progress=self._emit_progress
             )
+            if str(preview.get("status") or "") == "succeeded":
+                self._confirmed_result = dict(preview)
+                self.confirmed.emit(preview)
+                return
             if self.close_cancel_requested:
                 self._cancel_preview_after_close()
                 return

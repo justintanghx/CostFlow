@@ -381,15 +381,24 @@ class RefreshMixin:
         elif clicked == btn_both:
             self.start_lark_data_refresh(update_lark=True, update_ramp=True)
 
-    def _import_source_artifact_manual(self, source_key: str) -> bool:
+    def _import_source_artifact_manual(
+        self,
+        source_key: str,
+        *,
+        artifact_path: str = "",
+        refresh_after: bool = True,
+    ) -> bool:
         """Run the explicit server preview/confirm/cancel lifecycle for a source file."""
         from PyQt6.QtCore import QEventLoop, Qt
-        from PyQt6.QtWidgets import QFileDialog, QMessageBox
+        from PyQt6.QtWidgets import QFileDialog, QMessageBox, QProgressDialog
 
         if getattr(self, "_costflow_db", None) is None:
             QMessageBox.warning(self, "导入数据源", "数据库未初始化。")
             return False
-        if self.refresh_active() or getattr(self, "download_active", False):
+        if (
+            not artifact_path
+            and (self.refresh_active() or getattr(self, "download_active", False))
+        ):
             QMessageBox.information(self, "导入数据源", "当前有下载/刷新任务在进行，请稍后再导入。")
             return False
         if getattr(self, "_manual_source_import_active", False):
@@ -409,9 +418,11 @@ class RefreshMixin:
             file_filter = "数据文件 (*.xlsx *.xlsm *.csv *.zip);;所有文件 (*.*)"
         else:
             file_filter = "Excel (*.xlsx *.xlsm);;CSV (*.csv);;所有文件 (*.*)"
-        path, _ = QFileDialog.getOpenFileName(
-            self, f"选择 {label} 数据文件", self.script_dir(), file_filter
-        )
+        path = str(artifact_path or "").strip()
+        if not path:
+            path, _ = QFileDialog.getOpenFileName(
+                self, f"选择 {label} 数据文件", self.script_dir(), file_filter
+            )
         if not path:
             return False
         import_mode = "snapshot" if source_key == SOURCE_RAMP else "incremental"
@@ -450,7 +461,26 @@ class RefreshMixin:
         self._manual_source_import_preview_response = {}
         self._manual_source_import_confirmed_response = {}
         self._manual_source_import_terminal = False
+        progress_dialog = QProgressDialog(
+            f"Uploading {label}…",
+            "Cancel",
+            0,
+            0,
+            self,
+        )
+        progress_dialog.setObjectName("costflow_source_import_progress")
+        progress_dialog.setWindowTitle("Import Data Source")
+        progress_dialog.setWindowModality(Qt.WindowModality.WindowModal)
+        progress_dialog.setMinimumDuration(0)
+        progress_dialog.setAutoClose(False)
+        progress_dialog.setAutoReset(False)
+        self._manual_source_import_progress_dialog = progress_dialog
         queued = Qt.ConnectionType.QueuedConnection
+        worker.progress.connect(
+            self._on_manual_source_import_progress,
+            queued,
+        )
+        progress_dialog.canceled.connect(self._cancel_manual_source_import)
         worker.preview_ready.connect(
             self._on_manual_source_import_preview_signal,
             queued,
@@ -472,18 +502,55 @@ class RefreshMixin:
             queued,
         )
         try:
+            progress_dialog.show()
             worker.start()
             loop.exec()
             worker.wait()
             accepted = bool(self._manual_source_import_result)
-            if accepted:
+            if accepted and refresh_after:
                 self._refresh_after_manual_source_import()
             return accepted
         finally:
+            self._close_manual_source_import_progress()
             self._manual_source_import_active = False
             self._manual_source_import_loop = None
             self._manual_source_import_worker = None
             worker.deleteLater()
+            self._start_next_collected_source_import()
+
+    def _on_manual_source_import_progress(self, sent: int, total: int) -> None:
+        dialog = getattr(self, "_manual_source_import_progress_dialog", None)
+        if dialog is None:
+            return
+        sent = max(0, int(sent))
+        total = max(0, int(total))
+        if total and sent < total:
+            dialog.setRange(0, total)
+            dialog.setValue(min(sent, total))
+            dialog.setLabelText(
+                f"Uploading {getattr(self, '_manual_source_import_label', 'data source')}…"
+            )
+            return
+        dialog.setRange(0, 0)
+        dialog.setLabelText("Upload complete; validating and reconciling on the server…")
+
+    def _cancel_manual_source_import(self) -> None:
+        dialog = getattr(self, "_manual_source_import_progress_dialog", None)
+        if dialog is not None:
+            dialog.setRange(0, 0)
+            dialog.setLabelText("Cancelling import preview…")
+        worker = getattr(self, "_manual_source_import_worker", None)
+        if worker is not None:
+            worker.cancel()
+
+    def _close_manual_source_import_progress(self) -> None:
+        dialog = getattr(self, "_manual_source_import_progress_dialog", None)
+        self._manual_source_import_progress_dialog = None
+        if dialog is None:
+            return
+        dialog.blockSignals(True)
+        dialog.close()
+        dialog.deleteLater()
 
     def _choose_ramp_form(self) -> str:
         """Select the complete Ramp form whose provenance scope is being replaced."""
@@ -664,6 +731,7 @@ class RefreshMixin:
             return
         if bool(getattr(worker, "close_cancel_requested", False)):
             return
+        self._close_manual_source_import_progress()
         self._manual_source_import_preview_response = (
             dict(preview) if isinstance(preview, dict) else {}
         )
@@ -713,6 +781,7 @@ class RefreshMixin:
             return
         if bool(getattr(worker, "close_cancel_requested", False)):
             return
+        self._close_manual_source_import_progress()
         self._manual_source_import_terminal = True
         self._manual_source_import_result = True
         self._manual_import_done = True
@@ -734,6 +803,7 @@ class RefreshMixin:
             return
         if bool(getattr(worker, "close_cancel_requested", False)):
             return
+        self._close_manual_source_import_progress()
         self._manual_source_import_terminal = True
         self._manual_source_import_result = False
         QMessageBox.information(
@@ -755,6 +825,7 @@ class RefreshMixin:
             return
         if bool(getattr(worker, "close_cancel_requested", False)):
             return
+        self._close_manual_source_import_progress()
         self._manual_source_import_terminal = True
         self._manual_source_import_result = False
         QMessageBox.warning(
@@ -773,7 +844,17 @@ class RefreshMixin:
         if worker is not getattr(self, "_manual_source_import_worker", None):
             return
         if not getattr(self, "_manual_source_import_terminal", False):
+            if bool(getattr(worker, "close_cancel_requested", False)):
+                from PyQt6.QtWidgets import QMessageBox
+
+                self._manual_source_import_terminal = True
+                QMessageBox.information(
+                    self,
+                    "Import Cancelled",
+                    "The import preview was cancelled. CostFlow data was not refreshed.",
+                )
             self._manual_source_import_result = False
+            self._close_manual_source_import_progress()
             self._quit_manual_source_import_loop()
 
     def _on_manual_source_import_worker_finished_signal(self) -> None:
@@ -909,38 +990,33 @@ class RefreshMixin:
             self.load_default_excel(startup=True)
             return
 
-        if (
+        cloud_authority_active = (
             hasattr(self, "_v2_cloud_authority_active")
             and self._v2_cloud_authority_active()
-        ):
-            # The legacy browser refresh workers take local snapshots and read
-            # local flow keys before uploading. In authoritative cloud mode
-            # each retained source entry instead uses the explicit server
-            # preview/confirm lifecycle, in deterministic UI order.
-            for source_key in (
-                SOURCE_SPEED_LARK,
-                SOURCE_PAYMENT_LARK,
-                SOURCE_RAMP,
-            ):
-                if source_key in selected_sources:
-                    self._import_source_artifact_manual(source_key)
-            return
+        )
 
-        # 刷新前先生成一份完整快照，便于事后查看保护单元格/冲突或回滚。
-        try:
-            cache = getattr(self, "_costflow_cache", None)
-            if cache is not None:
-                cache.snapshot_async()
-        except Exception as e:
-            print(f"pre-refresh snapshot warning: {e}")
+        if not cloud_authority_active:
+            # 刷新前先生成一份完整快照，便于事后查看保护单元格/冲突或回滚。
+            try:
+                cache = getattr(self, "_costflow_cache", None)
+                if cache is not None:
+                    cache.snapshot_async()
+            except Exception as e:
+                print(f"pre-refresh snapshot warning: {e}")
 
         self.refresh_failures = []
         self.refresh_successes = []
         self.refresh_pending = set(selected_sources)
         self.refresh_results = {}
         self.source_refresh_workers = {}
+        self._source_import_artifact_queue = []
         # R13: 刷新前记录流程 record_key 快照, 完成后 diff 出"新增几条/涉及项目"告知用户。
-        self._r13_keys_before = self._r13_all_flow_keys()
+        # Browser collection remains a desktop concern in cloud mode. The
+        # workers upload their raw artifacts through the Business API adapter,
+        # so no local shared-business snapshot or flow-key read is authoritative.
+        self._r13_keys_before = (
+            None if cloud_authority_active else self._r13_all_flow_keys()
+        )
         self.defer_excel_calculation_for_batch = len(selected_sources) > 1
         self.pending_lark_sources = [
             key for key in (SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK) if key in selected_sources
@@ -1047,11 +1123,23 @@ class RefreshMixin:
                 message = f"{message}: {import_adapter_error}"
             raise RuntimeError(message)
         if source_key == SOURCE_SPEED_LARK:
-            return SpeedLarkRefreshWorker(self.script_dir(), import_adapter=import_adapter)
+            return SpeedLarkRefreshWorker(
+                self.script_dir(),
+                import_adapter=None if business_api_mode else import_adapter,
+                defer_import=business_api_mode,
+            )
         if source_key == SOURCE_PAYMENT_LARK:
-            return PaymentLarkRefreshWorker(self.script_dir(), import_adapter=import_adapter)
+            return PaymentLarkRefreshWorker(
+                self.script_dir(),
+                import_adapter=None if business_api_mode else import_adapter,
+                defer_import=business_api_mode,
+            )
         if source_key == SOURCE_RAMP:
-            return RampDataRefreshWorker(self.script_dir(), import_adapter=import_adapter)
+            return RampDataRefreshWorker(
+                self.script_dir(),
+                import_adapter=None if business_api_mode else import_adapter,
+                defer_import=business_api_mode,
+            )
         return None
 
     def set_refresh_ui(self, refreshing, text=None, show_lark=None, show_ramp=None):
@@ -1171,6 +1259,35 @@ class RefreshMixin:
 
     def on_source_refresh_succeeded(self, source_key, target_path, artifact_path):
         label = SOURCE_LABELS.get(source_key, source_key)
+        db = getattr(self, "_costflow_db", None)
+        if db is not None:
+            from costflow.services.business_api_read_models import (
+                business_api_read_models_enabled,
+            )
+
+            if business_api_read_models_enabled(db):
+                if getattr(self, "_manual_source_import_active", False):
+                    self._source_import_artifact_queue.append(
+                        (source_key, target_path, artifact_path)
+                    )
+                    return
+                imported = self._import_source_artifact_manual(
+                    source_key,
+                    artifact_path=artifact_path,
+                    refresh_after=False,
+                )
+                if not imported:
+                    self.on_source_refresh_failed(
+                        source_key,
+                        "downloaded artifact was not confirmed for cloud import",
+                    )
+                    self._start_next_collected_source_import()
+                    return
+                if source_key == SOURCE_RAMP:
+                    worker = getattr(self, "source_refresh_workers", {}).get(source_key)
+                    cleanup = getattr(worker, "cleanup_success_files", None)
+                    if callable(cleanup):
+                        cleanup()
         self.refresh_pending.discard(source_key)
         self.refresh_successes.append(label)
         self.refresh_results[source_key] = ("success", target_path, artifact_path)
@@ -1188,7 +1305,6 @@ class RefreshMixin:
             self.update_lark_refresh_stage(f"{label} 数据已保存", 100)
             self.set_source_refresh_progress(source_key, "数据已保存", 100, visible=True)
             self._start_next_lark_source_refresh()
-        db = getattr(self, "_costflow_db", None)
         if db is not None:
             from costflow.services.business_api_read_models import business_api_read_models_enabled
 
@@ -1198,6 +1314,16 @@ class RefreshMixin:
                 self._start_business_api_flow_projection_refresh()
         self.schedule_refresh_reload()
         self.finish_combined_refresh_if_ready()
+        self._start_next_collected_source_import()
+
+    def _start_next_collected_source_import(self) -> None:
+        if getattr(self, "_manual_source_import_active", False):
+            return
+        queue = getattr(self, "_source_import_artifact_queue", None)
+        if not queue:
+            return
+        source_key, target_path, artifact_path = queue.pop(0)
+        self.on_source_refresh_succeeded(source_key, target_path, artifact_path)
 
     def on_source_refresh_failed(self, source_key, error):
         label = SOURCE_LABELS.get(source_key, source_key)

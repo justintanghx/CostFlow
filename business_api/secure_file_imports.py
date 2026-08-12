@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 from io import BytesIO
 from typing import Any, BinaryIO
 
+from .diagnostics_events import sanitize_exception_message
 from .file_imports import (
     BUSINESS_IMPORT_ENTITY_TYPES,
     MAX_IMPORT_FILE_BYTES,
@@ -266,6 +267,60 @@ class SecureImportService:
                     run.error = str(exc)
                 raise
 
+    async def resume_preview(
+        self, *, user: UserContext, request: ImportRequest
+    ) -> dict[str, Any]:
+        """Recover an owned durable preview without reading its upload again."""
+        await self.authorize(user=user, request=request)
+        if self._durable_lifecycle is None:
+            raise KeyError(request.idempotency_key)
+        existing = await self._durable_lifecycle.find_idempotent_preview(
+            org_id=request.org_id,
+            user_id=user.user_id,
+            import_type=request.import_type,
+            idempotency_key=request.idempotency_key,
+        )
+        if existing is None:
+            raise KeyError(request.idempotency_key)
+        status = str(existing.get("status") or "")
+        if status in {"validating", "failed", "cancelled", "succeeded"}:
+            return {
+                "run_id": str(existing["run_id"]),
+                "status": status,
+                "report": dict(existing.get("preview_report") or {}),
+                "result": dict(existing.get("result") or {}),
+                "error": str(existing.get("error") or ""),
+            }
+        if status != "awaiting_confirmation":
+            raise ImportConflictError(f"import preview cannot resume from {status}")
+        replacement_token = secrets.token_urlsafe(24)
+        resumed = await self._durable_lifecycle.resume_preview(
+            org_id=request.org_id,
+            user_id=user.user_id,
+            import_type=request.import_type,
+            idempotency_key=request.idempotency_key,
+            replacement_token=replacement_token,
+        )
+        return {
+            "run_id": str(resumed["run_id"]),
+            "status": str(resumed["status"]),
+            "preview_token": replacement_token,
+            "report": dict(resumed.get("preview_report") or {}),
+        }
+
+    async def cancel_preview_identity(
+        self, *, user: UserContext, request: ImportRequest
+    ) -> dict[str, Any]:
+        await self.authorize(user=user, request=request)
+        if self._durable_lifecycle is None:
+            raise KeyError(request.idempotency_key)
+        return await self._durable_lifecycle.cancel_idempotent_preview(
+            org_id=request.org_id,
+            user_id=user.user_id,
+            import_type=request.import_type,
+            idempotency_key=request.idempotency_key,
+        )
+
     async def confirm(
         self,
         *,
@@ -360,7 +415,7 @@ class SecureImportService:
                     org_id=org_id,
                     user_id=user.user_id,
                     claim_id=claim_id,
-                    error=str(exc),
+                    error=sanitize_exception_message(exc),
                 )
                 raise
             persisted = await self._durable_lifecycle.mark_succeeded(
@@ -630,52 +685,81 @@ class SecureImportService:
         file_hash: str,
         byte_count: int,
     ) -> dict[str, Any]:
-        parsed = parse_import_path(
-            import_type=request.import_type,
-            filename=request.filename,
-            upload_path=staged,
-            form_key=request.form_key,
-            snapshot_mode=request.snapshot_mode,
-            identity_version=request.identity_version,
-            import_mode=request.import_mode,
-        )
         with open(staged, "rb") as source:
             payload = source.read()
-        report = await self._preview_report(
-            request=request,
-            parsed=parsed,
-            payload=payload,
-        )
-        _ramp_plan_hash_from_report(request=request, report=report)
-        preview_token = secrets.token_urlsafe(24)
         request_metadata = asdict(request)
-        parsed_fingerprint = _parsed_fingerprint(parsed)
-        persisted = await self._durable_lifecycle.persist_preview(
-            org_id=request.org_id,
-            user_id=user.user_id,
-            actor_session_id=request.actor_session_id,
-            import_type=request.import_type,
-            project_ids=request.project_ids,
-            idempotency_key=request.idempotency_key,
-            base_revision=request.base_revision,
-            file_hash=file_hash,
-            file_bytes=byte_count,
-            parser_version=PARSER_VERSION,
-            preview_token=preview_token,
-            preview_report=report,
-            preview_metadata={
-                "request": request_metadata,
-                "parsed_fingerprint": parsed_fingerprint,
-            },
-            upload_payload=payload,
-            parsed_state=asdict(parsed),
-        )
-        if not persisted.pop("_created", False):
-            if persisted["status"] == "succeeded" and persisted["result"] is not None:
-                return dict(persisted["result"])
-            raise ImportConflictError(
-                "idempotent import preview already exists; use its original confirmation token"
+        try:
+            reserved = await self._durable_lifecycle.reserve_preview(
+                org_id=request.org_id,
+                user_id=user.user_id,
+                actor_session_id=request.actor_session_id,
+                import_type=request.import_type,
+                project_ids=request.project_ids,
+                idempotency_key=request.idempotency_key,
+                base_revision=request.base_revision,
+                file_hash=file_hash,
+                file_bytes=byte_count,
+                request_metadata=request_metadata,
             )
+        except RuntimeError as exc:
+            if str(exc) == "idempotency key was already used for different preview input":
+                raise ImportConflictError(str(exc)) from exc
+            raise
+        if not reserved.pop("_created", False):
+            status = str(reserved.get("status") or "")
+            if status == "succeeded" and reserved["result"] is not None:
+                return {"run_id": reserved["run_id"], "status": status, **dict(reserved["result"])}
+            return {
+                "run_id": str(reserved["run_id"]),
+                "status": status,
+                "report": dict(reserved.get("preview_report") or {}),
+                "error": str(reserved.get("error") or ""),
+            }
+        try:
+            parsed = parse_import_path(
+                import_type=request.import_type,
+                filename=request.filename,
+                upload_path=staged,
+                form_key=request.form_key,
+                snapshot_mode=request.snapshot_mode,
+                identity_version=request.identity_version,
+                import_mode=request.import_mode,
+            )
+            report = await self._preview_report(
+                request=request,
+                parsed=parsed,
+                payload=payload,
+            )
+            _ramp_plan_hash_from_report(request=request, report=report)
+            preview_token = secrets.token_urlsafe(24)
+            persisted = await self._durable_lifecycle.complete_reserved_preview(
+                run_id=str(reserved["run_id"]),
+                org_id=request.org_id,
+                user_id=user.user_id,
+                preview_token=preview_token,
+                parser_version=PARSER_VERSION,
+                preview_report=report,
+                preview_metadata={
+                    "request": request_metadata,
+                    "parsed_fingerprint": _parsed_fingerprint(parsed),
+                },
+                upload_payload=payload,
+                parsed_state=asdict(parsed),
+            )
+        except Exception as exc:
+            await self._durable_lifecycle.fail_reserved_preview(
+                run_id=str(reserved["run_id"]),
+                org_id=request.org_id,
+                user_id=user.user_id,
+                error=sanitize_exception_message(exc),
+            )
+            raise
+        if str(persisted.get("status") or "") == "cancelled":
+            return {
+                "run_id": str(persisted["run_id"]),
+                "status": "cancelled",
+                "report": {},
+            }
         return {
             "run_id": persisted["run_id"],
             "status": persisted["status"],

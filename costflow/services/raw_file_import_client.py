@@ -30,6 +30,8 @@ class HttpxRawImportTransport:
 
     def __init__(self, *, verify: Any = True) -> None:
         self._verify = verify
+        self._active_lock = threading.Lock()
+        self._active_client = None
 
     def __call__(
         self,
@@ -42,13 +44,28 @@ class HttpxRawImportTransport:
         import httpx
 
         with httpx.Client(verify=self._verify, timeout=timeout_seconds) as client:
-            response = client.request(
-                method,
-                url,
-                headers=headers,
-                content=body_chunks,
-            )
+            with self._active_lock:
+                self._active_client = client
+            try:
+                response = client.request(
+                    method,
+                    url,
+                    headers=headers,
+                    content=body_chunks,
+                )
+            finally:
+                with self._active_lock:
+                    if self._active_client is client:
+                        self._active_client = None
         return int(response.status_code), bytes(response.content)
+
+    def cancel_active(self) -> None:
+        """Interrupt the current socket wait without retrying the preview POST."""
+
+        with self._active_lock:
+            client = self._active_client
+        if client is not None:
+            client.close()
 
 
 class ImportCancelled(RuntimeError):
@@ -147,8 +164,73 @@ class RawFileImportClient:
             body_chunks=lambda: self._chunks(
                 request.file_path, total, cancelled, progress
             ),
+            retry_limit=0,
+            allow_session_retry=False,
+            cancelled=cancelled,
         )
         return _validate_preview(response, operation_id=operation_id, diagnostics_id=diagnostics_id)
+
+    def resume(
+        self,
+        request: RawImportRequest,
+        *,
+        cancelled: Callable[[], bool] | None = None,
+    ) -> dict[str, Any]:
+        """Recover one existing preview identity without uploading its file again."""
+
+        self._validate_request(request)
+        operation_id, diagnostics_id = _request_ids()
+        headers = self._headers(
+            request,
+            content_type="application/json",
+            operation_id=operation_id,
+            diagnostics_id=diagnostics_id,
+        )
+        response = self._send(
+            method="POST",
+            path="/imports/files/resume",
+            headers=headers,
+            body_chunks=lambda: (b"{}",),
+            retry_limit=0,
+            allow_session_retry=False,
+            cancelled=cancelled,
+        )
+        status = str(response.get("status") or "").strip()
+        if status == "validating":
+            raise RawImportFailed(
+                "import preview is still validating",
+                code="preview_validating",
+                operation_id=operation_id,
+                diagnostics_id=diagnostics_id,
+                retryable=True,
+            )
+        if status in {"failed", "cancelled"}:
+            raise RawImportFailed(
+                str(response.get("error") or f"import preview is {status}"),
+                code=f"preview_{status}",
+            )
+        if status == "succeeded":
+            return response
+        if str(response.get("status") or "") == "succeeded":
+            return response
+        return _validate_preview(
+            response,
+            operation_id=operation_id,
+            diagnostics_id=diagnostics_id,
+        )
+
+    def cancel_active(self) -> None:
+        cancel = getattr(self._transport, "cancel_active", None)
+        if callable(cancel):
+            cancel()
+
+    def cancel_identity(self, request: RawImportRequest) -> dict[str, Any]:
+        self._validate_request(request)
+        return self._send_json(
+            request,
+            path="/imports/files/cancel-by-idempotency",
+            body=_json_body({"idempotency_key": request.idempotency_key}),
+        )
 
     def confirm(
         self,
@@ -236,15 +318,25 @@ class RawFileImportClient:
         headers: dict[str, str],
         body_chunks: Callable[[], Iterable[bytes]],
         timeout_seconds: float | None = None,
+        retry_limit: int | None = None,
+        allow_session_retry: bool = True,
+        cancelled: Callable[[], bool] | None = None,
     ) -> dict[str, Any]:
         attempt = 0
         session_retried = False
+        effective_retries = (
+            self._retries
+            if retry_limit is None
+            else max(0, int(retry_limit))
+        )
         effective_timeout = (
             self._timeout_seconds
             if timeout_seconds is None
             else float(timeout_seconds)
         )
-        while attempt <= self._retries:
+        while attempt <= effective_retries:
+            if cancelled and cancelled():
+                raise ImportCancelled("file import cancelled")
             try:
                 status, body = self._transport(
                     method,
@@ -256,13 +348,15 @@ class RawFileImportClient:
             except ImportCancelled:
                 raise
             except Exception as exc:
-                if attempt < self._retries:
+                if cancelled and cancelled():
+                    raise ImportCancelled("file import cancelled") from exc
+                if attempt < effective_retries:
                     attempt += 1
                     continue
                 raise RawImportFailed(
                     (
                         "secure import network failed after "
-                        f"{self._retries + 1} attempt(s): {exc}"
+                        f"{effective_retries + 1} attempt(s): {exc}"
                     ),
                     code="network_error",
                     operation_id=headers["X-CostFlow-Operation-Id"],
@@ -275,6 +369,7 @@ class RawFileImportClient:
             if (
                 status == 401
                 and failure.code == "session_unknown"
+                and allow_session_retry
                 and not session_retried
                 and self._session_registrar is not None
             ):
@@ -321,7 +416,7 @@ class RawFileImportClient:
                 headers["Authorization"] = f"Bearer {token}"
                 session_retried = True
                 continue
-            if attempt < self._retries and _retryable_status(status):
+            if attempt < effective_retries and _retryable_status(status):
                 attempt += 1
                 continue
             if status == 401:
@@ -469,8 +564,11 @@ def build_raw_file_import_client_from_cloud(
         if cloud is not None
         else None
     )
+    bound_base_url = str(
+        getattr(cloud, "_costflow_verified_business_api_url", "") or ""
+    ).strip()
     return RawFileImportClient(
-        base_url=load_business_api_url(db),
+        base_url=bound_base_url or load_business_api_url(db),
         token_provider=token_provider,
         session_registrar=session_registrar,
         session_boundary_callback=session_boundary_callback,
@@ -485,14 +583,22 @@ def build_raw_file_import_client_from_cloud(
 class RawFileImportWorker:
     """Cooperative worker facade for callers that need cancel/progress state."""
 
-    def __init__(self, client: RawFileImportClient, request: RawImportRequest) -> None:
+    def __init__(
+        self,
+        client: RawFileImportClient,
+        request: RawImportRequest,
+        *,
+        resume_existing: bool = False,
+    ) -> None:
         self._client = client
         self._request = request
         self._cancelled = threading.Event()
         self._preview: dict[str, Any] | None = None
+        self._resume_existing = bool(resume_existing)
 
     def cancel(self) -> None:
         self._cancelled.set()
+        self._client.cancel_active()
 
     def run(self, *, progress: Callable[[int, int], None] | None = None) -> dict[str, Any]:
         return self.preview(progress=progress)
@@ -500,11 +606,40 @@ class RawFileImportWorker:
     def preview(
         self, *, progress: Callable[[int, int], None] | None = None
     ) -> dict[str, Any]:
-        self._preview = self._client.upload(
-            self._request,
-            cancelled=self._cancelled.is_set,
-            progress=progress,
-        )
+        if self._resume_existing:
+            try:
+                self._preview = self._client.resume(
+                    self._request,
+                    cancelled=self._cancelled.is_set,
+                )
+            except ImportCancelled:
+                try:
+                    self._client.cancel_identity(self._request)
+                except RawImportFailed:
+                    pass
+                raise
+            except RawImportFailed as exc:
+                if exc.status != 404 or exc.code != "import_not_found":
+                    raise
+                self._resume_existing = False
+                self._preview = self._client.upload(
+                    self._request,
+                    cancelled=self._cancelled.is_set,
+                    progress=progress,
+                )
+        else:
+            try:
+                self._preview = self._client.upload(
+                    self._request,
+                    cancelled=self._cancelled.is_set,
+                    progress=progress,
+                )
+            except ImportCancelled:
+                try:
+                    self._client.cancel_identity(self._request)
+                except RawImportFailed:
+                    pass
+                raise
         return dict(self._preview)
 
     def confirm(

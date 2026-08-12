@@ -304,7 +304,15 @@ class PostgresChangeEventStore:
         stop_requested = asyncio.Event()
 
         async def bounded_wait() -> bool:
-            async with self._pool.connection() as conn:
+            # LISTEN is a long-lived wait.  It must not occupy the bounded pool
+            # shared by manifests, sessions, and mutations for the whole SSE
+            # heartbeat window.
+            connection_factory = getattr(
+                self._pool,
+                "dedicated_connection",
+                self._pool.connection,
+            )
+            async with connection_factory() as conn:
                 async with conn.cursor() as cur:
                     await cur.execute("listen costflow_business_events")
                 await conn.commit()

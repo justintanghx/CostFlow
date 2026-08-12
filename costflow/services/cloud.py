@@ -510,7 +510,9 @@ class CloudClient:
         from .business_api_client import build_business_api_client
 
         client = build_business_api_client(self.db, lambda: "")
-        return client.auth_login(username, password)
+        payload = client.auth_login(username, password)
+        self._costflow_verified_business_api_url = client._base_url
+        return payload
 
     def _validate_session_scope(
         self,
@@ -693,7 +695,19 @@ class CloudClient:
                 from .business_api_client import build_business_api_client
 
                 build_business_api_client(
-                    self.db, lambda: self._business_access_token
+                    self.db,
+                    lambda: self._business_access_token,
+                    base_url=(
+                        str(
+                            getattr(
+                                self,
+                                "_costflow_verified_business_api_url",
+                                "",
+                            )
+                            or ""
+                        ).strip()
+                        or None
+                    ),
                 ).auth_logout()
             except Exception:
                 pass

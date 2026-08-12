@@ -71,6 +71,53 @@ class _FakeCursor:
         self.connection.database.queries.append((normalized, params))
         if "lifecycle:insert_preview" in sql:
             self._insert_preview(params)
+        elif "lifecycle:reserve_preview" in sql:
+            self._reserve_preview(params)
+        elif "lifecycle:complete_reserved_preview" in sql:
+            (
+                token_hash,
+                parser_version,
+                preview_report,
+                preview_metadata,
+                upload_payload,
+                parsed_state,
+                run_id,
+                org_id,
+                user_id,
+            ) = params
+            row = self._owned_row(str(run_id), org_id=str(org_id), user_id=str(user_id))
+            if row is not None and row["status"] == "validating":
+                row.update(
+                    status="awaiting_confirmation",
+                    preview_token_hash=str(token_hash),
+                    parser_version=str(parser_version),
+                    preview_report=dict(_plain(preview_report)),
+                    preview_metadata=dict(_plain(preview_metadata)),
+                    upload_payload=bytes(upload_payload),
+                    parsed_state=dict(_plain(parsed_state)),
+                )
+                self.result = dict(row)
+            else:
+                self.result = None
+        elif "lifecycle:fail_reserved_preview" in sql:
+            error, run_id, org_id, user_id = params
+            row = self._owned_row(str(run_id), org_id=str(org_id), user_id=str(user_id))
+            if row is not None and row["status"] == "validating":
+                row.update(status="failed", error=str(error))
+                self.result = dict(row)
+            else:
+                self.result = None
+        elif "lifecycle:resume_idempotency" in sql:
+            token_hash, org_id, user_id, import_type, key = params
+            run_id = self.connection.database.keys.get(
+                (str(org_id), str(user_id), str(import_type), str(key))
+            )
+            row = self.connection.database.rows.get(str(run_id)) if run_id else None
+            if row is not None and row["status"] == "awaiting_confirmation":
+                row["preview_token_hash"] = str(token_hash)
+                self.result = dict(row)
+            else:
+                self.result = None
         elif "lifecycle:select_idempotency" in sql:
             key = tuple(str(value) for value in params)
             run_id = self.connection.database.keys.get(key)
@@ -231,6 +278,53 @@ class _FakeCursor:
             "preview_metadata": dict(_plain(preview_metadata)),
             "upload_payload": bytes(upload_payload),
             "parsed_state": dict(_plain(parsed_state)),
+            "result": None,
+            "error": None,
+            "apply_claim_id": None,
+            "apply_lease_until": None,
+            "apply_attempt_count": 0,
+        }
+        self.connection.database.rows[str(run_id)] = row
+        self.connection.database.keys[key] = str(run_id)
+        self.result = dict(row)
+
+    def _reserve_preview(self, params: tuple[Any, ...]) -> None:
+        (
+            run_id,
+            org_id,
+            user_id,
+            actor_session_id,
+            import_type,
+            project_ids,
+            idempotency_key,
+            base_revision,
+            file_hash,
+            file_bytes,
+            parser_version,
+            preview_metadata,
+        ) = params
+        key = (str(org_id), str(user_id), str(import_type), str(idempotency_key))
+        if key in self.connection.database.keys:
+            self.result = None
+            return
+        row = {
+            "run_id": str(run_id),
+            "org_id": str(org_id),
+            "user_id": str(user_id),
+            "actor_session_id": str(actor_session_id),
+            "import_type": str(import_type),
+            "project_ids": list(_plain(project_ids)),
+            "idempotency_key": str(idempotency_key),
+            "base_revision": int(base_revision),
+            "file_hash": str(file_hash),
+            "file_bytes": int(file_bytes),
+            "parser_version": str(parser_version),
+            "status": "validating",
+            "preview_token_hash": "",
+            "preview_report": {},
+            "preview_metadata": dict(_plain(preview_metadata)),
+            "upload_payload": b"",
+            "parsed_state": {},
             "result": None,
             "error": None,
             "apply_claim_id": None,
@@ -994,7 +1088,7 @@ def test_production_app_restart_persists_apply_failure_once(
     assert replay.status_code == 409
     assert attempts == ["failure-restart"]
     assert stored["status"] == "failed"
-    assert stored["error"] == "apply failed after restart"
+    assert stored["error"] == "RuntimeError: apply failed after restart"
 
 
 def test_development_app_keeps_explicit_in_memory_lifecycle() -> None:
@@ -1002,3 +1096,47 @@ def test_development_app_keeps_explicit_in_memory_lifecycle() -> None:
 
     assert app.state.import_lifecycle_store is None
     assert app.state.secure_import_service._durable_lifecycle is None
+
+
+def test_reservation_rejects_same_key_with_different_immutable_input() -> None:
+    database = _FakeDatabase()
+    store = _store(database)
+    common = {
+        "org_id": "org-1",
+        "user_id": "user-1",
+        "actor_session_id": "session-1",
+        "import_type": "source_ramp",
+        "project_ids": ("project-1",),
+        "idempotency_key": "stable-key",
+        "base_revision": 7,
+        "file_hash": "a" * 64,
+        "file_bytes": 3100,
+        "request_metadata": {
+            "import_mode": "snapshot",
+            "form_key": "construction_ramp",
+            "snapshot_mode": "complete_form",
+            "identity_version": "ramp.identity.v2",
+        },
+    }
+
+    first = asyncio.run(store.reserve_preview(**common))
+    same_from_new_session = asyncio.run(
+        store.reserve_preview(**{**common, "actor_session_id": "session-2"})
+    )
+
+    assert first["_created"] is True
+    assert same_from_new_session["_created"] is False
+    with pytest.raises(RuntimeError, match="different preview input"):
+        asyncio.run(store.reserve_preview(**{**common, "file_hash": "b" * 64}))
+    with pytest.raises(RuntimeError, match="different preview input"):
+        asyncio.run(
+            store.reserve_preview(
+                **{
+                    **common,
+                    "request_metadata": {
+                        **common["request_metadata"],
+                        "form_key": "other_ramp",
+                    },
+                }
+            )
+        )

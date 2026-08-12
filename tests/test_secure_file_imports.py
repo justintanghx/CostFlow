@@ -269,6 +269,51 @@ def test_ramp_contract_is_persisted_in_durable_preview_metadata(monkeypatch) -> 
     asyncio.run(_ramp_contract_is_persisted_in_durable_preview_metadata(monkeypatch))
 
 
+def test_durable_preview_resume_rotates_token_without_parse_or_reconcile() -> None:
+    async def scenario() -> None:
+        calls = []
+
+        class _Lifecycle:
+            async def find_idempotent_preview(self, **kwargs):
+                calls.append(("find", kwargs))
+                return {
+                    "run_id": "run-1",
+                    "status": "awaiting_confirmation",
+                    "base_revision": 4,
+                }
+
+            async def resume_preview(self, **kwargs):
+                calls.append(("resume", kwargs))
+                return {
+                    "run_id": "run-1",
+                    "status": "awaiting_confirmation",
+                    "preview_report": {"rows": 3100},
+                }
+
+        service = SecureImportService(
+            repository=InMemoryBusinessRepository(),
+            org_id="org-1",
+            lifecycle_store=_Lifecycle(),
+        )
+        result = await service.resume_preview(
+            user=UserContext(user_id="u1", role="editor"),
+            request=ImportRequest(
+                import_type="source_speed_lark",
+                filename="speed.xlsx",
+                org_id="org-1",
+                actor_session_id="session-1",
+                idempotency_key="stable-key",
+                base_revision=4,
+            ),
+        )
+
+        assert result["run_id"] == "run-1"
+        assert result["preview_token"]
+        assert [name for name, _kwargs in calls] == ["find", "find", "resume"]
+
+    asyncio.run(scenario())
+
+
 async def _ramp_contract_is_persisted_in_durable_preview_metadata(monkeypatch) -> None:
     captured = {}
 
@@ -276,14 +321,20 @@ async def _ramp_contract_is_persisted_in_durable_preview_metadata(monkeypatch) -
         async def find_idempotent_preview(self, **_kwargs):
             return None
 
-        async def persist_preview(self, **kwargs):
+        async def reserve_preview(self, **kwargs):
+            captured["reservation"] = kwargs
+            return {"_created": True, "run_id": "run-ramp", "status": "validating"}
+
+        async def complete_reserved_preview(self, **kwargs):
             captured.update(kwargs)
             return {
-                "_created": True,
                 "run_id": "run-ramp",
                 "status": "awaiting_confirmation",
                 "preview_report": kwargs["preview_report"],
             }
+
+        async def fail_reserved_preview(self, **_kwargs):
+            raise AssertionError("valid preview must not fail")
 
     def parse(**kwargs):
         assert kwargs["form_key"] == "construction_ramp"
@@ -346,6 +397,7 @@ async def _ramp_contract_is_persisted_in_durable_preview_metadata(monkeypatch) -
     assert persisted_request["identity_version"] == "ramp.identity.v2"
     assert persisted_request["base_revision"] == 12
     assert persisted_request["idempotency_key"] == "ramp-import-1"
+    assert captured["reservation"]["base_revision"] == 12
     assert captured["parsed_state"]["form_key"] == "construction_ramp"
     reconciliation = captured["preview_report"]["identity_reconciliation"]
     assert reconciliation["source_revision"] == 12

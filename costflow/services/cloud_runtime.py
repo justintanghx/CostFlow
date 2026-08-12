@@ -2399,8 +2399,11 @@ def build_cloud_runtime(
             active=result.get("active") is True,
         )
 
+    bound_base_url = str(
+        getattr(cloud, "_costflow_verified_business_api_url", "") or ""
+    ).strip()
     adapter = HttpxCloudRuntimeAdapter(
-        base_url=base_url or load_business_api_url(db),
+        base_url=base_url or bound_base_url or load_business_api_url(db),
         token_provider=lambda: str(cloud._access_token() if cloud is not None else ""),
         session_id_provider=lambda: str(cloud.session_id() if cloud is not None else ""),
         session_registrar=reregister,

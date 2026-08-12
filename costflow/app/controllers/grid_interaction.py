@@ -284,7 +284,8 @@ class GridInteractionMixin:
             copy_fn = grid.copy_selection
             paste_fn = grid.paste_clipboard
         if hide_columns_fn is None and grid is self._v2_dyn_grid:
-            hide_columns_fn = lambda: self._v2_hide_selected_columns(col_key)
+            def hide_columns_fn() -> None:
+                self._v2_hide_selected_columns(col_key)
 
         return build_grid_context_menu(
             GridContextMenuRequest(
@@ -358,7 +359,8 @@ class GridInteractionMixin:
             copy_fn = grid.copy_selection
             paste_fn = grid.paste_clipboard
         if hide_columns_fn is None and grid is self._v2_dyn_grid:
-            hide_columns_fn = lambda: self._v2_hide_selected_columns(col_key)
+            def hide_columns_fn() -> None:
+                self._v2_hide_selected_columns(col_key)
 
         show_standard_grid_context_menu(
             GridContextMenuRequest(
@@ -501,6 +503,29 @@ class GridInteractionMixin:
                 "attributed_contract",
             }:
                 return [contract_link_section]
+            try:
+                from costflow.views.grid_columns import ViewMode
+
+                _cloud_link_ok = getattr(self, "_v2_view_mode", None) in (
+                    ViewMode.FLOW,
+                    ViewMode.COST_CODE,
+                )
+            except Exception:
+                _cloud_link_ok = False
+            if _cloud_link_ok:
+                return [
+                    GridContextMenuSection(
+                        actions=[
+                            (
+                                _lbl("打开此行链接"),
+                                lambda: self._v2_on_row_double_clicked(row_id, "attachment"),
+                                True,
+                                "source_row.open_link",
+                            )
+                        ],
+                        separator_before=True,
+                    )
+                ]
             return []
         sections: list[GridContextMenuSection] = []
         summary_actions: list[tuple[str, Callable[[], None], bool]] = []

@@ -192,6 +192,7 @@ def build_top_bar(window) -> QWidget:
 
     # 语言切换(地球图标 + 目标语言)
     lang = _TopBarButton(_lang_toggle_label(), "globe", bar)
+    lang.setProperty("costflow_action_id", "language.toggle")
     fn_lang = getattr(window, "_v2_toggle_language", None)
     if fn_lang is not None:
         lang.clicked.connect(lambda _=False, f=fn_lang: f())

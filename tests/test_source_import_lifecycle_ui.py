@@ -956,7 +956,12 @@ def test_resolved_ramp_preview_submits_bound_resolution_to_worker(
 def test_manual_source_button_runs_preview_confirm_off_ui_thread_then_refreshes(
     loaded_window, qapp, qtbot, tmp_path, monkeypatch
 ) -> None:
-    from PyQt6.QtWidgets import QDialogButtonBox, QMessageBox, QPushButton
+    from PyQt6.QtWidgets import (
+        QDialogButtonBox,
+        QMessageBox,
+        QProgressDialog,
+        QPushButton,
+    )
 
     from costflow.constants import (
         SOURCE_PAYMENT_LARK,
@@ -973,6 +978,7 @@ def test_manual_source_button_runs_preview_confirm_off_ui_thread_then_refreshes(
     ui_thread = threading.get_ident()
     prompts: list[tuple[int, str]] = []
     refreshes: list[tuple[str, int]] = []
+    progress_events: list[tuple[str, object]] = []
     _select_file(monkeypatch, path)
     _install_adapter(window, monkeypatch, adapter)
     _forbid_local_authority(monkeypatch)
@@ -982,6 +988,16 @@ def test_manual_source_button_runs_preview_confirm_off_ui_thread_then_refreshes(
         return QMessageBox.StandardButton.Yes
 
     monkeypatch.setattr(QMessageBox, "question", staticmethod(confirm_prompt))
+    monkeypatch.setattr(
+        QProgressDialog,
+        "setObjectName",
+        lambda _dialog, value: progress_events.append(("object_name", value)),
+    )
+    monkeypatch.setattr(
+        window,
+        "_on_manual_source_import_progress",
+        lambda sent, total: progress_events.append(("progress", (sent, total))),
+    )
     monkeypatch.setattr(
         window,
         "_v2_refresh_all_views",
@@ -1014,6 +1030,8 @@ def test_manual_source_button_runs_preview_confirm_off_ui_thread_then_refreshes(
     assert [name for name, _thread in lifecycle.calls] == ["preview", "confirm"]
     assert all(thread_id != ui_thread for _name, thread_id in lifecycle.calls)
     assert prompts and prompts[0][0] == ui_thread
+    assert ("object_name", "costflow_source_import_progress") in progress_events
+    assert ("progress", (4, 4)) in progress_events
     assert "4" in prompts[0][1]
     assert "1" in prompts[0][1]
     assert refreshes == [("load:True", ui_thread), ("repaint", ui_thread)]

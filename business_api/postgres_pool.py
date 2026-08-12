@@ -110,6 +110,17 @@ class AsyncPostgresPool:
                 self._record_acquire_failure(time.perf_counter() - started)
             raise
 
+    @asynccontextmanager
+    async def dedicated_connection(self) -> AsyncIterator[Any]:
+        """Open one scoped connection for a long-lived PostgreSQL wait."""
+
+        from psycopg import AsyncConnection
+        from psycopg.rows import dict_row
+
+        connection = await AsyncConnection.connect(self._dsn, row_factory=dict_row)
+        async with connection:
+            yield connection
+
     async def acquire(self) -> _AcquiredConnection:
         context = self.connection()
         connection = await context.__aenter__()

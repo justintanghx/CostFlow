@@ -6,6 +6,7 @@ from business_api.diagnostics_events import (
     DiagnosticsEventStore,
     run_diagnostics_retention,
     sanitize_event,
+    sanitize_exception_message,
 )
 
 
@@ -21,6 +22,33 @@ def test_server_sanitizes_client_claims_and_bounds_values() -> None:
     assert event.context["nested"]["password"] == "[redacted]"
     assert len(event.message) == 1000
     assert len(event.context["safe"]) == 300
+
+
+def test_exception_message_keeps_type_and_redacts_credentials() -> None:
+    message = sanitize_exception_message(
+        RuntimeError("parse failed password=hunter2 token:abc123 row 7")
+    )
+
+    assert message == ("RuntimeError: parse failed password=[redacted] token:[redacted] row 7")
+
+    complex_message = sanitize_exception_message(
+        RuntimeError(
+            "request failed Authorization: Bearer super-secret-token "
+            "postgresql://alice:hunter2@db/prod row 7"
+        )
+    )
+    assert complex_message == (
+        "RuntimeError: request failed Authorization: [redacted] "
+        "postgresql://[redacted]@db/prod row 7"
+    )
+    assert "super-secret-token" not in complex_message
+    assert "hunter2" not in complex_message
+
+    boundary_message = sanitize_exception_message(
+        RuntimeError("x" * 275 + " postgresql://alice:hunter2@db/prod")
+    )
+    assert "hunter2" not in boundary_message
+    assert "postgresql://[redacted]@" in boundary_message
 
 
 def test_correlation_admin_audit_and_retention() -> None:

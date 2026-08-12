@@ -12,6 +12,17 @@ MAX_MESSAGE_LENGTH = 1000
 MAX_CONTEXT_VALUE_LENGTH = 300
 MAX_CONTEXT_ITEMS = 50
 SENSITIVE_KEY_PARTS = ("authorization", "cookie", "dsn", "jwt", "key", "password", "secret", "token")
+SENSITIVE_MESSAGE_PATTERN = re.compile(
+    r"(?i)(dsn|jwt|key|password|passwd|secret|token)"
+    r"(\s*[:=]\s*)([^\s;,]+)"
+)
+AUTHORIZATION_PATTERN = re.compile(
+    r"(?i)(\bauthorization\s*[:=]\s*)(?:(?:bearer|basic)\s+)?[^\s,;]+"
+)
+COOKIE_PATTERN = re.compile(r"(?i)(\bcookie\s*[:=]\s*)[^,]+")
+URI_USERINFO_PATTERN = re.compile(
+    r"(?i)\b((?:postgres(?:ql)?|https?|redis|amqps?)://)[^/@\s]+@"
+)
 
 
 @dataclass(frozen=True)
@@ -58,6 +69,21 @@ class DiagnosticsEventStore:
 def run_diagnostics_retention(store: DiagnosticsEventStore, *, now: datetime | None = None) -> int:
     """Scheduler/worker callable entry point for the 180-day prune contract."""
     return store.prune(now=now, retention_days=180)
+
+
+def sanitize_exception_message(error: BaseException) -> str:
+    """Return diagnosable exception evidence without persisting credential values."""
+
+    message = re.sub(r"\s+", " ", str(error or "")).strip()
+    clean = AUTHORIZATION_PATTERN.sub(r"\1[redacted]", message)
+    clean = COOKIE_PATTERN.sub(r"\1[redacted]", clean)
+    clean = URI_USERINFO_PATTERN.sub(r"\1[redacted]@", clean)
+    clean = SENSITIVE_MESSAGE_PATTERN.sub(
+        lambda match: f"{match.group(1)}{match.group(2)}[redacted]",
+        clean,
+    )
+    bounded = clean[:MAX_CONTEXT_VALUE_LENGTH]
+    return f"{type(error).__name__}: {bounded or '[empty exception message]'}"
 
 
 def _sanitize(value: Any) -> Any:

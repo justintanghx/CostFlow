@@ -253,6 +253,8 @@ def test_secure_router_exposes_only_raw_body_import_path() -> None:
         if getattr(route, "path", "").startswith("/imports/")
     ]
     assert [(route.path, route.methods) for route in import_routes] == [
-        ("/imports/files", {"POST"})
+        ("/imports/files", {"POST"}),
+        ("/imports/files/resume", {"POST"}),
+        ("/imports/files/cancel-by-idempotency", {"POST"}),
     ]
     assert all(not getattr(route, "dependant", None).body_params for route in import_routes)

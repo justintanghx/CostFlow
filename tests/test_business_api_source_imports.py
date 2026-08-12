@@ -240,6 +240,27 @@ def test_business_adapter_explicit_lifecycle_invalidates_only_after_confirm(
     assert events[-2:] == ["preview", "cancel"]
 
 
+def test_resumed_terminal_success_invalidates_and_clears_pending_identity() -> None:
+    from costflow.services.business_api_source_imports import (
+        BusinessApiSourceImportLifecycle,
+    )
+
+    events = []
+    worker = type(
+        "Worker",
+        (),
+        {"preview": lambda self, **_kwargs: {"status": "succeeded", "revision": 9}},
+    )()
+    lifecycle = BusinessApiSourceImportLifecycle(
+        worker,
+        invalidate_caches=lambda: events.append("invalidate"),
+        clear_pending_identity=lambda: events.append("clear"),
+    )
+
+    assert lifecycle.preview() == {"status": "succeeded", "revision": 9}
+    assert events == ["invalidate", "clear"]
+
+
 def test_ramp_adapter_builds_fixed_complete_form_request(tmp_path, monkeypatch) -> None:
     from costflow.services import business_api_source_imports as module
 
@@ -296,9 +317,56 @@ def test_ramp_adapter_builds_fixed_complete_form_request(tmp_path, monkeypatch) 
     assert request.base_revision == 19
     assert request.idempotency_key.startswith("source_ramp-")
     assert builder_kwargs == [
-        {"confirm_timeout_seconds": (module.SOURCE_IMPORT_CONFIRM_TIMEOUT_SECONDS)}
+        {
+            "timeout_seconds": module.SOURCE_IMPORT_CONFIRM_TIMEOUT_SECONDS,
+            "confirm_timeout_seconds": module.SOURCE_IMPORT_CONFIRM_TIMEOUT_SECONDS,
+        }
     ]
     assert revision_client.calls == [{"source_kind": "source_rows", "source_key": "ramp"}]
 
     with pytest.raises(ValueError, match="form_key"):
         adapter.begin_import(source_key="ramp", file_path=str(path))
+
+
+def test_source_adapter_reuses_unknown_preview_identity_until_terminal(
+    tmp_path, monkeypatch
+) -> None:
+    from costflow.services import business_api_source_imports as module
+    from costflow.services.raw_file_import_client import RawImportFailed
+
+    path = tmp_path / "speed.xlsx"
+    path.write_bytes(b"same-source-file")
+    requests = []
+    resume_flags = []
+
+    class _RawClient:
+        def upload(self, request, **_kwargs):
+            requests.append(request)
+            raise RawImportFailed("response lost", code="network_error", retryable=True)
+
+    class _Worker(module.RawFileImportWorker):
+        def __init__(self, client, request, *, resume_existing=False):
+            super().__init__(client, request, resume_existing=resume_existing)
+            resume_flags.append(resume_existing)
+
+    monkeypatch.setattr(module, "RawFileImportWorker", _Worker)
+    monkeypatch.setattr(
+        module,
+        "build_raw_file_import_client_from_cloud",
+        lambda _db, _cloud, **_kwargs: _RawClient(),
+    )
+    monkeypatch.setattr(
+        module,
+        "build_business_api_client_from_cloud",
+        lambda _db, _cloud: _Client({}, revision=7),
+    )
+    cloud = type("Cloud", (), {"session_id": lambda self: "session-1"})()
+    adapter = module.BusinessApiFlowSourceImportAdapter(object(), cloud, org_id="org-1")
+
+    first = adapter.begin_import(source_key="speed_lark", file_path=str(path))
+    with pytest.raises(RawImportFailed, match="response lost"):
+        first.preview()
+    second = adapter.begin_import(source_key="speed_lark", file_path=str(path))
+
+    assert resume_flags == [False, True]
+    assert first._worker._request.idempotency_key == second._worker._request.idempotency_key

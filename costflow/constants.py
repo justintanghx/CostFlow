@@ -99,6 +99,7 @@ CLOUD_AUTHORITY_DEVICE_SETTING_ALLOWLIST = frozenset(
 )
 CLOUD_AUTHORITY_DEVICE_SETTING_PREFIX_ALLOWLIST = (
     "diagnostics.",
+    "imports.",
     "perf.",
     "ui.",
     "update.",

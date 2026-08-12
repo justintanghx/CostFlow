@@ -71,6 +71,19 @@ def test_business_api_client_reads_projects_and_sets_headers(tmp_path, monkeypat
         )
         with pytest.raises(BusinessApiUnavailable, match="endpoint could not be read"):
             load_business_api_url(db)
+        cloud = type(
+            "Cloud",
+            (),
+            {
+                "_costflow_verified_business_api_url": "http://127.0.0.1:60930",
+                "_access_token": lambda self: "token-1",
+                "session_id": lambda self: "session-1",
+                "ensure_active_session": lambda self, *, force: {"active": True},
+            },
+        )()
+        rebound = build_business_api_client_from_cloud(db, cloud, transport=transport)
+        rebound.read_projects()
+        assert seen["url"] == "http://127.0.0.1:60930/read-models/projects"
     finally:
         db.close()
 

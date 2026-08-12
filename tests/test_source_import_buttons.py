@@ -205,8 +205,8 @@ def test_create_source_refresh_worker_uses_flow_api_adapter_when_enabled(
             pass
 
     class _FakeWorker:
-        def __init__(self, script_dir, *, import_adapter=None):
-            captured.append((script_dir, import_adapter))
+        def __init__(self, script_dir, *, import_adapter=None, defer_import=False):
+            captured.append((script_dir, import_adapter, defer_import))
 
     monkeypatch.setattr(
         "costflow.services.business_api_read_models.business_api_read_models_enabled",
@@ -225,8 +225,9 @@ def test_create_source_refresh_worker_uses_flow_api_adapter_when_enabled(
     window._create_source_refresh_worker(SOURCE_RAMP)
 
     assert len(captured) == 3
-    assert all(script_dir == window.script_dir() for script_dir, _adapter in captured)
-    assert all(isinstance(adapter, _FakeAdapter) for _script_dir, adapter in captured)
+    assert all(script_dir == window.script_dir() for script_dir, _adapter, _defer in captured)
+    assert all(adapter is None for _script_dir, adapter, _defer in captured)
+    assert all(defer is True for _script_dir, _adapter, defer in captured)
 
 
 def test_analysis_online_source_import_method_is_retired(loaded_window):

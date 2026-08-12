@@ -3058,24 +3058,52 @@ def test_cloud_runtime_default_load_does_not_initialize_legacy_business_caches(
         qapp.processEvents()
 
 
-def test_cloud_source_refresh_entry_routes_all_three_sources_to_preview_lifecycle(
+def test_cloud_source_refresh_entry_starts_desktop_collectors_with_api_adapter(
     main_window, monkeypatch
 ) -> None:
-    """Cloud source refresh must not snapshot/read local shared-business state."""
+    """Cloud source refresh downloads on desktop, then uploads through the API."""
     from costflow.constants import (
-        SOURCE_PAYMENT_LARK,
         SOURCE_RAMP,
         SOURCE_SPEED_LARK,
     )
 
     window = main_window
     window._v2_cloud_runtime = object()
-    selected = {SOURCE_PAYMENT_LARK, SOURCE_RAMP, SOURCE_SPEED_LARK}
-    calls = []
+    selected = {SOURCE_RAMP, SOURCE_SPEED_LARK}
+    created = []
+    started = []
+
+    class _Signal:
+        def connect(self, _callback):
+            return None
+
+    class _Worker:
+        def __init__(self, source_key):
+            self.source_key = source_key
+            self.progress = _Signal()
+            self.require_action_signal = _Signal()
+            self.require_login_signal = _Signal()
+            self.succeeded = _Signal()
+            self.failed = _Signal()
+            self.defer_excel_calculation = False
+
+        def start(self):
+            started.append(self.source_key)
+
+        def isRunning(self):
+            return False
+
+    def create_worker(source_key):
+        created.append(source_key)
+        return _Worker(source_key)
+
+    monkeypatch.setattr(window, "_create_source_refresh_worker", create_worker)
     monkeypatch.setattr(
         window,
         "_import_source_artifact_manual",
-        lambda source_key: calls.append(source_key) or True,
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("automatic collection must not open the manual file picker")
+        ),
     )
     monkeypatch.setattr(
         window._costflow_cache,
@@ -3094,7 +3122,68 @@ def test_cloud_source_refresh_entry_routes_all_three_sources_to_preview_lifecycl
 
     window.start_lark_data_refresh(sources=selected)
 
-    assert calls == [SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK, SOURCE_RAMP]
+    assert created == [SOURCE_RAMP, SOURCE_SPEED_LARK]
+    assert started == [SOURCE_RAMP, SOURCE_SPEED_LARK]
+    assert window._r13_keys_before is None
+
+
+def test_cloud_collector_success_runs_exact_artifact_through_preview_lifecycle(
+    main_window, monkeypatch
+) -> None:
+    from costflow.constants import SOURCE_SPEED_LARK
+
+    window = main_window
+    window._v2_cloud_runtime = object()
+    imported = []
+    completed = []
+    monkeypatch.setattr(
+        window,
+        "_import_source_artifact_manual",
+        lambda source_key, *, artifact_path="", refresh_after=True: (
+            imported.append((source_key, artifact_path, refresh_after)) or True
+        ),
+    )
+    monkeypatch.setattr(window, "schedule_refresh_reload", lambda: completed.append(True))
+    monkeypatch.setattr(window, "finish_combined_refresh_if_ready", lambda: None)
+    window.refresh_pending = {SOURCE_SPEED_LARK}
+    window.refresh_successes = []
+    window.refresh_results = {}
+    window.source_refresh_workers = {}
+
+    window.on_source_refresh_succeeded(
+        SOURCE_SPEED_LARK,
+        "business_api:source_transactions",
+        r"C:\\tmp\\speed.xlsx",
+    )
+
+    assert imported == [(SOURCE_SPEED_LARK, r"C:\\tmp\\speed.xlsx", False)]
+    assert completed == [True]
+
+
+def test_cloud_collector_completions_queue_while_import_dialog_is_active(
+    main_window, monkeypatch
+) -> None:
+    from costflow.constants import SOURCE_PAYMENT_LARK, SOURCE_SPEED_LARK
+
+    window = main_window
+    window._manual_source_import_active = True
+    window._source_import_artifact_queue = []
+    window.refresh_pending = {SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK}
+
+    window.on_source_refresh_succeeded(
+        SOURCE_PAYMENT_LARK,
+        "business_api:source_transactions",
+        r"C:\\tmp\\payment.xlsx",
+    )
+
+    assert window._source_import_artifact_queue == [
+        (
+            SOURCE_PAYMENT_LARK,
+            "business_api:source_transactions",
+            r"C:\\tmp\\payment.xlsx",
+        )
+    ]
+    assert SOURCE_PAYMENT_LARK in window.refresh_pending
 
 
 def test_all_eight_business_import_ui_entries_route_to_cloud_preview_lifecycle(

@@ -133,6 +133,26 @@ class FrozenSingleControlTest(unittest.TestCase):
         self.assertEqual(ix.column(), vis[0])
         self.assertEqual(ix.row(), 0)
 
+    def test_frozen_overlay_forwards_click_double_click_and_context(self):
+        self.g.set_frozen_count(1)
+        overlay = self.g._frozen_view
+        index = self.g._model.index(2, self.g._visible_logical_columns()[0])
+        clicks = []
+        doubles = []
+        contexts = []
+        self.g.rowClicked.connect(lambda row_id, key: clicks.append((row_id, key)))
+        self.g.rowDoubleClicked.connect(lambda row_id, key: doubles.append((row_id, key)))
+        self.g.contextRequest.connect(lambda row_id, key, _pos: contexts.append((row_id, key)))
+
+        overlay.clicked.emit(index)
+        overlay.doubleClicked.emit(index)
+        self.g._on_frozen_context(overlay.visualRect(index).center())
+
+        expected = ("1-L1", "cc_code")
+        self.assertEqual(clicks, [expected])
+        self.assertEqual(doubles, [expected])
+        self.assertEqual(contexts, [expected])
+
     def test_render_paints_frozen_divider(self):
         self.g.set_frozen_count(2)
         self._scroll_to_right()

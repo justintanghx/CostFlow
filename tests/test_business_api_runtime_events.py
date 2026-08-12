@@ -887,6 +887,55 @@ def test_postgres_event_wait_uses_native_bounded_notification_iteration() -> Non
     assert all(timeout > 0 and stop_after == 1 for timeout, stop_after in calls)
 
 
+def test_postgres_event_wait_prefers_and_closes_dedicated_connection() -> None:
+    calls = []
+
+    class Cursor:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def execute(self, _query):
+            calls.append("listen")
+
+    class Connection:
+        def cursor(self):
+            return Cursor()
+
+        async def commit(self):
+            return None
+
+        async def notifies(self, *, timeout, stop_after):
+            del timeout, stop_after
+            if False:
+                yield None
+
+    class Pool:
+        @asynccontextmanager
+        async def connection(self):
+            raise AssertionError("LISTEN must not lease the bounded pool")
+            yield
+
+        @asynccontextmanager
+        async def dedicated_connection(self):
+            calls.append("open")
+            try:
+                yield Connection()
+            finally:
+                calls.append("close")
+
+    changed = asyncio.run(
+        PostgresChangeEventStore("postgresql://unused", connection_pool=Pool()).wait_for_change(
+            after_event_id=1, timeout=0.01
+        )
+    )
+
+    assert changed is False
+    assert calls == ["open", "listen", "close"]
+
+
 def test_postgres_event_wait_finishes_native_slice_before_cancel_returns() -> None:
     async def scenario() -> tuple[list[bool], bool, int, float]:
         entered = asyncio.Event()

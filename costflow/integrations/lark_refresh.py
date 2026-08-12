@@ -268,6 +268,7 @@ class SingleLarkSourceRefreshWorker(LarkDataRefreshWorker):
         select_download_range=True,
         download_range_scope="current_table",
         import_adapter=None,
+        defer_import=False,
     ):
         super().__init__(script_dir)
         self.source_key = source_key
@@ -287,6 +288,7 @@ class SingleLarkSourceRefreshWorker(LarkDataRefreshWorker):
         self.select_download_range = select_download_range
         self.download_range_scope = download_range_scope
         self.import_adapter = import_adapter
+        self.defer_import = bool(defer_import)
 
     def run(self):
         try:
@@ -305,16 +307,19 @@ class SingleLarkSourceRefreshWorker(LarkDataRefreshWorker):
                     self.require_login_signal.emit()
                     downloaded_path = self.export_lark_excel_with_source_browser(p, headless=False)
             target_path = workbook_path(self.script_dir)
-            self.emit_stage_progress("正在写入工作簿", 70)
-            report = ingest_source_artifact_for_root(
-                self.source_key,
-                downloaded_path,
-                self.script_dir,
-                import_adapter=self.import_adapter,
-            )
-            if not report.ok:
-                raise RuntimeError("; ".join(report.errors))
-            self.emit_progress(f"{self.page_label} 已上传云端导入：{report.rows_imported} 行。")
+            self.emit_stage_progress("正在准备云端预览", 70)
+            if not self.defer_import:
+                report = ingest_source_artifact_for_root(
+                    self.source_key,
+                    downloaded_path,
+                    self.script_dir,
+                    import_adapter=self.import_adapter,
+                )
+                if not report.ok:
+                    raise RuntimeError("; ".join(report.errors))
+                self.emit_progress(
+                    f"{self.page_label} 已上传云端导入：{report.rows_imported} 行。"
+                )
             self.emit_stage_progress("等待自动刷新展示", 95)
             self.succeeded.emit(self.source_key, target_path, downloaded_path)
         except Exception as e:
@@ -363,7 +368,7 @@ class SingleLarkSourceRefreshWorker(LarkDataRefreshWorker):
 
 
 class SpeedLarkRefreshWorker(SingleLarkSourceRefreshWorker):
-    def __init__(self, script_dir, *, import_adapter=None):
+    def __init__(self, script_dir, *, import_adapter=None, defer_import=False):
         super().__init__(
             script_dir,
             source_key=SOURCE_SPEED_LARK,
@@ -380,11 +385,12 @@ class SpeedLarkRefreshWorker(SingleLarkSourceRefreshWorker):
             fill_geturl=True,
             download_range_scope="all_tables",
             import_adapter=import_adapter,
+            defer_import=defer_import,
         )
 
 
 class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
-    def __init__(self, script_dir, *, import_adapter=None):
+    def __init__(self, script_dir, *, import_adapter=None, defer_import=False):
         super().__init__(
             script_dir,
             source_key=SOURCE_PAYMENT_LARK,
@@ -403,6 +409,7 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
             require_data_rows=False,
             select_download_range=False,
             import_adapter=import_adapter,
+            defer_import=defer_import,
         )
 
     def export_lark_data_with_browser(self, playwright, headless):

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import uuid
 from typing import Any
@@ -14,6 +16,7 @@ from costflow.constants import (
     SOURCE_RAMP,
     SOURCE_SPEED_LARK,
 )
+from costflow.db import SettingsDAO
 from costflow.master_data_sync import LOCAL_ORG_ID
 
 from .business_api_client import (
@@ -22,6 +25,7 @@ from .business_api_client import (
     build_business_api_client_from_cloud,
 )
 from .raw_file_import_client import (
+    ImportCancelled,
     RawFileImportWorker,
     RawImportRequest,
     build_raw_file_import_client_from_cloud,
@@ -63,12 +67,33 @@ def _require_terminal_import_success(response: dict[str, Any]) -> dict[str, Any]
 class BusinessApiSourceImportLifecycle:
     """Preview-first source import with post-confirm-only cache invalidation."""
 
-    def __init__(self, worker: RawFileImportWorker, *, invalidate_caches) -> None:
+    def __init__(
+        self,
+        worker: RawFileImportWorker,
+        *,
+        invalidate_caches,
+        clear_pending_identity=lambda: None,
+    ) -> None:
         self._worker = worker
         self._invalidate_caches = invalidate_caches
+        self._clear_pending_identity = clear_pending_identity
 
     def preview(self, *, progress=None) -> dict[str, Any]:
-        return self._worker.preview(progress=progress)
+        try:
+            response = self._worker.preview(progress=progress)
+            if (
+                str(response.get("status") or "").strip().casefold()
+                == "succeeded"
+            ):
+                self._invalidate_caches()
+                self._clear_pending_identity()
+            return response
+        except Exception as exc:
+            if not isinstance(exc, ImportCancelled) and not bool(
+                getattr(exc, "retryable", False)
+            ):
+                self._clear_pending_identity()
+            raise
 
     def confirm(
         self,
@@ -88,10 +113,13 @@ class BusinessApiSourceImportLifecycle:
         ):
             response.setdefault("status", "succeeded")
             self._invalidate_caches()
+            self._clear_pending_identity()
         return response
 
     def cancel_preview(self) -> dict[str, Any]:
-        return self._worker.cancel_preview()
+        response = self._worker.cancel_preview()
+        self._clear_pending_identity()
+        return response
 
     def request_cancel(self) -> None:
         self._worker.cancel()
@@ -109,6 +137,7 @@ class BusinessApiFlowSourceImportAdapter:
         self._org_id = str(org_id or "").strip()
         if not self._org_id:
             raise ValueError("business API source import requires an explicit org_id")
+        self._pending_import_identities: dict[str, str] = {}
 
     def import_file(
         self,
@@ -178,13 +207,23 @@ class BusinessApiFlowSourceImportAdapter:
             snapshot_mode=snapshot_mode,
             identity_version=identity_version,
         )
+        base_revision = self._source_base_revision(clean_source_key)
+        identity_slot = self._identity_slot(
+            import_type=import_type,
+            file_path=file_path,
+            import_mode=normalized_import_mode,
+            form_key=normalized_form_key,
+        )
+        pending = self._load_pending_identity(identity_slot)
+        pending_key = str(pending.get("idempotency_key") or "").strip()
+        request_revision = int(pending.get("base_revision", base_revision))
         request = RawImportRequest(
             import_type=import_type,
             file_path=str(file_path),
             org_id=self._org_id,
             actor_session_id=actor_session_id,
-            idempotency_key=f"{import_type}-{uuid.uuid4().hex}",
-            base_revision=self._source_base_revision(clean_source_key),
+            idempotency_key=pending_key or f"{import_type}-{uuid.uuid4().hex}",
+            base_revision=request_revision,
             client_version=str(__version__),
             import_mode=normalized_import_mode,
             form_key=normalized_form_key,
@@ -195,6 +234,7 @@ class BusinessApiFlowSourceImportAdapter:
             raw_client = build_raw_file_import_client_from_cloud(
                 self._db,
                 self._cloud,
+                timeout_seconds=SOURCE_IMPORT_CONFIRM_TIMEOUT_SECONDS,
                 confirm_timeout_seconds=(
                     SOURCE_IMPORT_CONFIRM_TIMEOUT_SECONDS
                 ),
@@ -204,11 +244,76 @@ class BusinessApiFlowSourceImportAdapter:
                 self._db,
                 self._cloud,
             )
-        raw_worker = RawFileImportWorker(raw_client, request)
+        if not pending_key:
+            self._save_pending_identity(
+                identity_slot,
+                {
+                    "idempotency_key": request.idempotency_key,
+                    "base_revision": request.base_revision,
+                },
+            )
+        raw_worker = RawFileImportWorker(
+            raw_client,
+            request,
+            resume_existing=bool(pending_key),
+        )
         return BusinessApiSourceImportLifecycle(
             raw_worker,
             invalidate_caches=self._invalidate_caches,
+            clear_pending_identity=lambda: self._clear_pending_identity(identity_slot),
         )
+
+    def _identity_slot(
+        self,
+        *,
+        import_type: str,
+        file_path: str,
+        import_mode: str,
+        form_key: str,
+    ) -> str:
+        digest = hashlib.sha256()
+        with open(file_path, "rb") as source:
+            for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                digest.update(chunk)
+        binding = "|".join(
+            (
+                self._org_id,
+                import_type,
+                digest.hexdigest(),
+                import_mode,
+                form_key,
+            )
+        )
+        slot = hashlib.sha256(binding.encode("utf-8")).hexdigest()
+        return f"imports.pending_preview.{slot}"
+
+    def _load_pending_identity(self, slot: str) -> dict[str, Any]:
+        try:
+            raw = str(SettingsDAO(self._db).get(slot, "") or "").strip()
+            value = json.loads(raw) if raw else {}
+            return dict(value) if isinstance(value, dict) else {}
+        except Exception:
+            raw = self._pending_import_identities.get(slot, "")
+            try:
+                value = json.loads(raw) if raw else {}
+            except json.JSONDecodeError:
+                value = {}
+            return dict(value) if isinstance(value, dict) else {}
+
+    def _save_pending_identity(self, slot: str, value: dict[str, Any]) -> None:
+        encoded = json.dumps(value, sort_keys=True, separators=(",", ":"))
+        self._pending_import_identities[slot] = encoded
+        try:
+            SettingsDAO(self._db).set(slot, encoded)
+        except Exception:
+            pass
+
+    def _clear_pending_identity(self, slot: str) -> None:
+        self._pending_import_identities.pop(slot, None)
+        try:
+            SettingsDAO(self._db).set(slot, "")
+        except Exception:
+            pass
 
     def _source_base_revision(self, source_key: str) -> int:
         client = build_business_api_client_from_cloud(self._db, self._cloud)

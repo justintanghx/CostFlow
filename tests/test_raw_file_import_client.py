@@ -217,20 +217,133 @@ def test_raw_import_cancellation_stops_before_next_chunk(tmp_path) -> None:
         worker.run(progress=lambda sent, total: worker.cancel())
 
 
-def test_raw_import_retries_with_same_idempotency_key(tmp_path) -> None:
+def test_cancel_interrupts_inflight_transport_wait(tmp_path) -> None:
+    path = tmp_path / "source.csv"
+    path.write_bytes(b"payload")
+
+    class Transport:
+        cancelled = False
+
+        def __call__(self, *_args, **_kwargs):
+            raise RuntimeError("socket closed")
+
+        def cancel_active(self):
+            self.cancelled = True
+
+    transport = Transport()
+    client = RawFileImportClient(
+        base_url="https://api.example",
+        token_provider=lambda: "token",
+        transport=transport,
+    )
+    worker = RawFileImportWorker(client, _request(str(path)))
+    worker.cancel()
+
+    assert transport.cancelled is True
+    with pytest.raises(ImportCancelled):
+        worker.preview()
+
+
+def test_reused_identity_resumes_without_second_preview_post(tmp_path) -> None:
+    path = tmp_path / "source.csv"
+    path.write_bytes(b"payload")
+    paths = []
+
+    def transport(_method, url, _headers, _body, _timeout):
+        paths.append(url)
+        return (
+            200,
+            b'{"run_id":"run-1","preview_token":"rotated","status":"awaiting_confirmation","report":{"rows":1}}',
+        )
+
+    client = RawFileImportClient(
+        base_url="https://api.example",
+        token_provider=lambda: "token",
+        transport=transport,
+    )
+    worker = RawFileImportWorker(
+        client,
+        _request(str(path), "stable-preview"),
+        resume_existing=True,
+    )
+
+    assert worker.preview()["preview_token"] == "rotated"
+    assert paths == ["https://api.example/imports/files/resume"]
+
+
+def test_resume_validating_is_retryable_and_never_reposts(tmp_path) -> None:
+    path = tmp_path / "upload.xlsx"
+    path.write_bytes(b"xlsx")
+    paths = []
+
+    def transport(_method, url, _headers, _body, _timeout):
+        paths.append(url)
+        return 200, b'{"run_id":"run-1","status":"validating"}'
+
+    worker = RawFileImportWorker(
+        RawFileImportClient(
+            base_url="https://api.example",
+            token_provider=lambda: "token",
+            transport=transport,
+        ),
+        _request(str(path), "stable-preview"),
+        resume_existing=True,
+    )
+
+    with pytest.raises(RawImportFailed) as caught:
+        worker.preview()
+
+    assert caught.value.code == "preview_validating"
+    assert caught.value.retryable is True
+    assert paths == ["https://api.example/imports/files/resume"]
+
+
+def test_cancel_during_resume_cancels_same_identity(tmp_path) -> None:
+    path = tmp_path / "upload.xlsx"
+    path.write_bytes(b"xlsx")
+    cancelled = []
+
+    class Client:
+        def resume(self, _request, **_kwargs):
+            raise ImportCancelled("cancelled")
+
+        def cancel_identity(self, request):
+            cancelled.append(request.idempotency_key)
+            return {"status": "cancelled"}
+
+        def cancel_active(self):
+            return None
+
+    worker = RawFileImportWorker(
+        Client(),
+        _request(str(path), "stable-preview"),
+        resume_existing=True,
+    )
+
+    with pytest.raises(ImportCancelled):
+        worker.preview()
+
+    assert cancelled == ["stable-preview"]
+
+
+def test_raw_import_preview_never_reposts_after_transport_failure(tmp_path) -> None:
     path = tmp_path / "upload.xlsx"
     path.write_bytes(b"abcdef")
     seen = []
 
     def transport(_method, _url, headers, body_chunks, _timeout):
         seen.append((headers["Idempotency-Key"], b"".join(body_chunks)))
-        return (503, b"unavailable") if len(seen) == 1 else (200, _preview_body())
+        raise TimeoutError("preview connection dropped")
 
     client = RawFileImportClient(
         base_url="https://api.test", token_provider=lambda: "token", transport=transport, retries=1
     )
-    assert client.upload(_request(str(path), "stable-key"))["run_id"] == "run-1"
-    assert seen == [("stable-key", b"abcdef"), ("stable-key", b"abcdef")]
+    with pytest.raises(RawImportFailed) as caught:
+        client.upload(_request(str(path), "stable-key"))
+
+    assert caught.value.code == "network_error"
+    assert caught.value.retryable is True
+    assert seen == [("stable-key", b"abcdef")]
 
 
 def test_raw_import_error_never_returns_local_success(tmp_path) -> None:
@@ -605,7 +718,7 @@ def test_cloud_import_builder_uses_public_hostname_verifying_tls(tmp_path) -> No
         db.close()
 
 
-def test_raw_import_reregisters_session_unknown_and_retries_once(tmp_path) -> None:
+def test_raw_import_preview_does_not_repost_after_session_unknown(tmp_path) -> None:
     path = tmp_path / "upload.xlsx"
     path.write_bytes(b"xlsx")
     tokens = ["token-before"]
@@ -631,15 +744,15 @@ def test_raw_import_reregisters_session_unknown_and_retries_once(tmp_path) -> No
         retries=0,
     )
 
-    assert client.upload(_request(str(path)))["run_id"] == "run-1"
-    assert registrations == ["register"]
-    assert calls == [
-        ("Bearer token-before", b"xlsx"),
-        ("Bearer token-after", b"xlsx"),
-    ]
+    with pytest.raises(RawImportFailed) as caught:
+        client.upload(_request(str(path)))
+
+    assert caught.value.code == "session_unknown"
+    assert registrations == []
+    assert calls == [("Bearer token-before", b"xlsx")]
 
 
-@pytest.mark.parametrize("action", ["upload", "confirm", "cancel"])
+@pytest.mark.parametrize("action", ["confirm", "cancel"])
 def test_raw_import_session_reregistration_publishes_boundary_before_retry(
     tmp_path,
     action: str,
@@ -686,11 +799,7 @@ def test_raw_import_session_reregistration_publishes_boundary_before_retry(
     )
     request = _request(str(path))
 
-    if action == "upload":
-        expected_body = b"xlsx"
-        result = client.upload(request)
-        assert result["run_id"] == "run-1"
-    elif action == "confirm":
+    if action == "confirm":
         expected_body = json.dumps(
             {"preview_token": "preview-token", "base_revision": 7},
             separators=(",", ":"),
@@ -743,10 +852,19 @@ def test_raw_import_session_boundary_failure_stops_before_retry(tmp_path) -> Non
     )
 
     with pytest.raises(RawImportFailed) as caught:
-        client.upload(_request(str(path)))
+        client.confirm(
+            _request(str(path)),
+            run_id="run-1",
+            preview_token="preview-token",
+        )
 
     assert caught.value.code == "session_boundary_unavailable"
-    assert calls == [b"xlsx"]
+    assert calls == [
+        json.dumps(
+            {"preview_token": "preview-token", "base_revision": 7},
+            separators=(",", ":"),
+        ).encode()
+    ]
     assert auth_failures == [caught.value]
 
 
@@ -772,7 +890,7 @@ def test_raw_import_final_auth_failure_publishes_auth_failure(tmp_path) -> None:
     assert auth_failures == [caught.value]
 
 
-def test_raw_import_does_not_reregister_repeated_session_unknown(tmp_path) -> None:
+def test_raw_import_preview_does_not_reregister_session_unknown(tmp_path) -> None:
     path = tmp_path / "upload.xlsx"
     path.write_bytes(b"xlsx")
     registrations = []
@@ -798,10 +916,10 @@ def test_raw_import_does_not_reregister_repeated_session_unknown(tmp_path) -> No
         client.upload(_request(str(path)))
 
     assert caught.value.code == "session_unknown"
-    assert registrations == ["register"]
-    assert boundaries == [{"active": True}]
+    assert registrations == []
+    assert boundaries == []
     assert auth_failures == [caught.value]
-    assert calls == [b"xlsx", b"xlsx"]
+    assert calls == [b"xlsx"]
 
 
 def test_cloud_raw_import_builder_injects_active_session_reregistration(tmp_path) -> None:
@@ -834,7 +952,7 @@ def test_cloud_raw_import_builder_injects_active_session_reregistration(tmp_path
         calls.append((headers["Authorization"], b"".join(body_chunks)))
         if len(calls) == 1:
             return 401, b'{"code":"session_unknown"}'
-        return 200, _preview_body()
+        return 200, b'{"ok":true,"revision":8}'
 
     try:
         client = build_raw_file_import_client_from_cloud(
@@ -843,14 +961,22 @@ def test_cloud_raw_import_builder_injects_active_session_reregistration(tmp_path
             transport=transport,
             retries=0,
         )
-        assert client.upload(_request(str(path)))["run_id"] == "run-1"
+        assert client.confirm(
+            _request(str(path)),
+            run_id="run-1",
+            preview_token="preview-token",
+        ) == {"ok": True, "revision": 8}
     finally:
         db.close()
 
     assert cloud.registrations == 1
+    expected_body = json.dumps(
+        {"preview_token": "preview-token", "base_revision": 7},
+        separators=(",", ":"),
+    ).encode()
     assert calls == [
-        ("Bearer token-before", b"xlsx"),
-        ("Bearer token-after", b"xlsx"),
+        ("Bearer token-before", expected_body),
+        ("Bearer token-after", expected_body),
     ]
     assert cloud.boundaries == [{"active": True, "session_id": "session-1", "user_id": "user-1"}]
     assert cloud.auth_failures == []
