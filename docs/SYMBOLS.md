@@ -2721,59 +2721,59 @@ _Desktop client for the CostFlow business API.._
 | method | `BusinessApiAuthError.__init__ `(private)`` | 63 |  |
 | class | `BusinessApiClientVersionError` | 75 | Raised when the desktop client is older than the API minimum version. |
 | function | `load_business_api_url` | 79 |  |
-| class | `BusinessApiClient` | 89 |  |
-| method | `BusinessApiClient.__init__ `(private)`` | 90 |  |
-| method | `BusinessApiClient.set_session_boundary_callback` | 122 |  |
-| method | `BusinessApiClient.set_auth_failure_callback` | 128 |  |
-| method | `BusinessApiClient._actor_session `(private)`` | 134 |  |
-| method | `BusinessApiClient.is_available` | 141 |  |
-| method | `BusinessApiClient.health` | 144 |  |
-| method | `BusinessApiClient.meta_version` | 147 |  |
-| method | `BusinessApiClient.auth_login` | 150 |  |
-| method | `BusinessApiClient.auth_me` | 158 |  |
-| method | `BusinessApiClient.auth_logout` | 161 |  |
-| method | `BusinessApiClient.read_projects` | 164 |  |
-| method | `BusinessApiClient.read_vendors` | 167 |  |
-| method | `BusinessApiClient.read_self_permissions` | 170 |  |
-| method | `BusinessApiClient.read_project_info` | 174 |  |
-| method | `BusinessApiClient.read_project_mapping` | 177 | Read one canonical project-mapping decision conditionally. |
-| method | `BusinessApiClient.read_project_mappings` | 193 | Read one authoritative metadata snapshot for the complete token scope. |
-| method | `BusinessApiClient.read_cost_summary` | 209 |  |
-| method | `BusinessApiClient.read_off_process_costs` | 226 |  |
-| method | `BusinessApiClient.read_source_transactions` | 229 |  |
-| method | `BusinessApiClient.read_flow_projection_page` | 243 | Read one authorized keyset page of the durable flow projection. |
-| method | `BusinessApiClient.read_analysis_projection_page` | 263 | Read one authorized keyset page of a supported analysis projection. |
-| method | `BusinessApiClient.read_model_conditional` | 287 | Read a scoped model using gzip and optional ``If-None-Match``. |
-| method | `BusinessApiClient.validate_mutation` | 359 |  |
-| method | `BusinessApiClient.commit_mutation` | 362 |  |
-| method | `BusinessApiClient.import_file` | 365 |  |
-| method | `BusinessApiClient.source_revision` | 396 |  |
-| method | `BusinessApiClient.list_jobs` | 404 |  |
-| method | `BusinessApiClient.read_job` | 429 |  |
-| method | `BusinessApiClient.cancel_job` | 433 |  |
-| method | `BusinessApiClient.run_jobs_once` | 437 |  |
-| method | `BusinessApiClient.generate_report_snapshot` | 470 |  |
-| method | `BusinessApiClient.list_report_snapshots` | 473 |  |
-| method | `BusinessApiClient.read_report_snapshot` | 495 |  |
-| method | `BusinessApiClient.record_client_diagnostic` | 499 |  |
-| method | `BusinessApiClient.list_client_diagnostics` | 502 |  |
-| method | `BusinessApiClient._token `(private)`` | 525 |  |
-| method | `BusinessApiClient._request `(private)`` | 531 |  |
-| method | `BusinessApiClient._request_multipart `(private)`` | 629 |  |
-| method | `BusinessApiClient._retry_session_unknown_once `(private)`` | 714 | Re-register exactly once for the server's explicit session_unknown code. |
-| method | `BusinessApiClient._raw_request `(private)`` | 764 |  |
-| method | `BusinessApiClient._handle `(private)`` | 840 |  |
-| method | `BusinessApiClient._notify_session_boundary `(private)`` | 856 |  |
-| method | `BusinessApiClient._auth_error `(private)`` | 868 |  |
-| method | `BusinessApiClient._record_api_event `(private)`` | 888 |  |
-| function | `build_business_api_client` | 931 |  |
-| function | `build_business_api_client_from_cloud` | 960 |  |
-| function | `bind_business_api_session_callbacks` | 1005 | Bind every CloudClient-derived Business API client to one UI session boundary. |
-| function | `_default_version `(private)`` | 1020 |  |
-| function | `_detail_message `(private)`` | 1029 |  |
-| function | `_error_code `(private)`` | 1042 |  |
-| function | `_error_diagnostics_id `(private)`` | 1055 |  |
-| function | `_decode_http_body `(private)`` | 1068 |  |
+| class | `BusinessApiClient` | 91 |  |
+| method | `BusinessApiClient.__init__ `(private)`` | 92 |  |
+| method | `BusinessApiClient.set_session_boundary_callback` | 124 |  |
+| method | `BusinessApiClient.set_auth_failure_callback` | 130 |  |
+| method | `BusinessApiClient._actor_session `(private)`` | 136 |  |
+| method | `BusinessApiClient.is_available` | 143 |  |
+| method | `BusinessApiClient.health` | 146 |  |
+| method | `BusinessApiClient.meta_version` | 149 |  |
+| method | `BusinessApiClient.auth_login` | 152 |  |
+| method | `BusinessApiClient.auth_me` | 160 |  |
+| method | `BusinessApiClient.auth_logout` | 163 |  |
+| method | `BusinessApiClient.read_projects` | 166 |  |
+| method | `BusinessApiClient.read_vendors` | 169 |  |
+| method | `BusinessApiClient.read_self_permissions` | 172 |  |
+| method | `BusinessApiClient.read_project_info` | 176 |  |
+| method | `BusinessApiClient.read_project_mapping` | 179 | Read one canonical project-mapping decision conditionally. |
+| method | `BusinessApiClient.read_project_mappings` | 195 | Read one authoritative metadata snapshot for the complete token scope. |
+| method | `BusinessApiClient.read_cost_summary` | 211 |  |
+| method | `BusinessApiClient.read_off_process_costs` | 228 |  |
+| method | `BusinessApiClient.read_source_transactions` | 231 |  |
+| method | `BusinessApiClient.read_flow_projection_page` | 245 | Read one authorized keyset page of the durable flow projection. |
+| method | `BusinessApiClient.read_analysis_projection_page` | 265 | Read one authorized keyset page of a supported analysis projection. |
+| method | `BusinessApiClient.read_model_conditional` | 289 | Read a scoped model using gzip and optional ``If-None-Match``. |
+| method | `BusinessApiClient.validate_mutation` | 361 |  |
+| method | `BusinessApiClient.commit_mutation` | 364 |  |
+| method | `BusinessApiClient.import_file` | 367 |  |
+| method | `BusinessApiClient.source_revision` | 398 |  |
+| method | `BusinessApiClient.list_jobs` | 406 |  |
+| method | `BusinessApiClient.read_job` | 431 |  |
+| method | `BusinessApiClient.cancel_job` | 435 |  |
+| method | `BusinessApiClient.run_jobs_once` | 439 |  |
+| method | `BusinessApiClient.generate_report_snapshot` | 472 |  |
+| method | `BusinessApiClient.list_report_snapshots` | 475 |  |
+| method | `BusinessApiClient.read_report_snapshot` | 497 |  |
+| method | `BusinessApiClient.record_client_diagnostic` | 501 |  |
+| method | `BusinessApiClient.list_client_diagnostics` | 504 |  |
+| method | `BusinessApiClient._token `(private)`` | 527 |  |
+| method | `BusinessApiClient._request `(private)`` | 533 |  |
+| method | `BusinessApiClient._request_multipart `(private)`` | 631 |  |
+| method | `BusinessApiClient._retry_session_unknown_once `(private)`` | 716 | Re-register exactly once for the server's explicit session_unknown code. |
+| method | `BusinessApiClient._raw_request `(private)`` | 766 |  |
+| method | `BusinessApiClient._handle `(private)`` | 842 |  |
+| method | `BusinessApiClient._notify_session_boundary `(private)`` | 858 |  |
+| method | `BusinessApiClient._auth_error `(private)`` | 870 |  |
+| method | `BusinessApiClient._record_api_event `(private)`` | 890 |  |
+| function | `build_business_api_client` | 933 |  |
+| function | `build_business_api_client_from_cloud` | 962 |  |
+| function | `bind_business_api_session_callbacks` | 1007 | Bind every CloudClient-derived Business API client to one UI session boundary. |
+| function | `_default_version `(private)`` | 1022 |  |
+| function | `_detail_message `(private)`` | 1031 |  |
+| function | `_error_code `(private)`` | 1044 |  |
+| function | `_error_diagnostics_id `(private)`` | 1057 |  |
+| function | `_decode_http_body `(private)`` | 1070 |  |
 
 ### `costflow/services/business_api_master_mutations.py`
 

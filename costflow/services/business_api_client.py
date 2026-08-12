@@ -77,13 +77,15 @@ class BusinessApiClientVersionError(BusinessApiError):
 
 
 def load_business_api_url(db) -> str:
+    if db is None:
+        return DEFAULT_BUSINESS_API_URL
     try:
         from ..db import SettingsDAO
 
         configured = str(SettingsDAO(db).get(SETTING_BUSINESS_API_URL) or "").strip()
-        return configured or DEFAULT_BUSINESS_API_URL
-    except Exception:
-        return DEFAULT_BUSINESS_API_URL
+    except Exception as exc:
+        raise BusinessApiUnavailable("configured business API endpoint could not be read") from exc
+    return configured or DEFAULT_BUSINESS_API_URL
 
 
 class BusinessApiClient:

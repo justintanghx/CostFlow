@@ -7,6 +7,7 @@ import pytest
 
 from costflow.db import open_db
 from costflow.services.business_api_client import (
+    SETTING_BUSINESS_API_URL,
     BusinessApiAuthError,
     BusinessApiClient,
     BusinessApiClientVersionError,
@@ -14,10 +15,11 @@ from costflow.services.business_api_client import (
     _decode_http_body,
     build_business_api_client,
     build_business_api_client_from_cloud,
+    load_business_api_url,
 )
 
 
-def test_business_api_client_reads_projects_and_sets_headers() -> None:
+def test_business_api_client_reads_projects_and_sets_headers(tmp_path, monkeypatch) -> None:
     seen: dict[str, object] = {}
 
     def transport(method: str, url: str, headers: dict[str, str], body: bytes | None):
@@ -55,6 +57,22 @@ def test_business_api_client_reads_projects_and_sets_headers() -> None:
     assert seen["headers"]["X-CostFlow-Operation-Id"]
     assert seen["headers"]["X-CostFlow-Diagnostics-Id"]
     assert seen["headers"]["X-CostFlow-Actor-Session-Id"]
+
+    db = open_db(tmp_path / "device-settings.db", device_settings_only=True)
+    try:
+        from costflow.db import SettingsDAO
+
+        SettingsDAO(db).set(SETTING_BUSINESS_API_URL, "http://127.0.0.1:60930")
+        assert load_business_api_url(db) == "http://127.0.0.1:60930"
+        monkeypatch.setattr(
+            SettingsDAO,
+            "get",
+            lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("db busy")),
+        )
+        with pytest.raises(BusinessApiUnavailable, match="endpoint could not be read"):
+            load_business_api_url(db)
+    finally:
+        db.close()
 
 
 def test_business_api_client_reads_project_mapping_conditionally() -> None:
