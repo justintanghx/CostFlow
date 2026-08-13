@@ -1892,6 +1892,8 @@ def _controlled_phase8_evidence(tmp_path: Path) -> tuple[dict[str, Path], dict[s
                 "release_version": "2.2.2",
                 "terminal_status": "passed",
                 "ready": True,
+                "execution_boundary": "repository_external",
+                "internal_product_driver": False,
                 "binding": current_binding,
                 "signer_thumbprint": "B" * 40,
                 "input_manifest": descriptor(signed_build),
@@ -2905,6 +2907,10 @@ def test_controlled_signed_manifest_reaches_phase8_evaluator_and_tampering_fails
         result["evidence"]["signed_build"]["controlled_release"]["delta"]["feed_entry_verified"]
         is True
     )
+    assert (
+        result["evidence"]["signed_gui_acceptance"]["execution_boundary"] == "repository_external"
+    )
+    assert result["evidence"]["signed_gui_acceptance"]["internal_product_driver"] is False
 
     signed_path = evidence["signed_build_manifest"]
     pristine = signed_path.read_text(encoding="utf-8")
@@ -2957,6 +2963,92 @@ def test_controlled_signed_manifest_reaches_phase8_evaluator_and_tampering_fails
         lambda payload: payload.__setitem__("signer_thumbprint", "A" * 40),
         "signer",
     )
+
+    signed_gui_path = evidence["signed_gui_acceptance"]
+    external = json.loads(signed_gui_path.read_text(encoding="utf-8"))
+    external["internal_product_driver"] = True
+    signed_gui_path.write_text(json.dumps(external), encoding="utf-8")
+    with pytest.raises(ValueError, match="external controller boundary"):
+        module.build_phase8_final_evaluator(
+            release_dir,
+            version="2.2.2",
+            source_commit=binding["commit"],
+            source_tree=binding["tree"],
+            source_archive_sha256=binding["source_archive_sha256"],
+            signer_thumbprint="B" * 40,
+            evidence_paths=evidence,
+        )
+
+
+def test_controlled_frozen_internal_signed_gui_reaches_phase8_evaluator_and_requires_41_actions(
+    tmp_path: Path,
+) -> None:
+    module = _load_promotion_module()
+    evidence, binding = _controlled_phase8_evidence(tmp_path)
+    release_dir = tmp_path / "release"
+    signed_gui_path = evidence["signed_gui_acceptance"]
+    signed_gui = json.loads(signed_gui_path.read_text(encoding="utf-8"))
+    process_path = Path(signed_gui["process_receipt"]["path"])
+    process = json.loads(process_path.read_text(encoding="utf-8"))
+
+    process.pop("controller")
+    for action in process["actions"]:
+        action.pop("diagnostics_observation")
+        action["interaction"] = "qt_qtest"
+        action["signal_count"] = 1
+    process["actions_sha256"] = _canonical_sha256(process["actions"])
+    process["challenge_response_payload"]["actions_sha256"] = process["actions_sha256"]
+    process["challenge_response"] = _canonical_sha256(process["challenge_response_payload"])
+    process_path.write_text(json.dumps(process), encoding="utf-8")
+    signed_gui["execution_boundary"] = "frozen_signed_release_acceptance"
+    signed_gui["internal_product_driver"] = True
+    signed_gui["process_receipt"] = {
+        "path": str(process_path.resolve()),
+        "size": process_path.stat().st_size,
+        "sha256": hashlib.sha256(process_path.read_bytes()).hexdigest(),
+    }
+    signed_gui_path.write_text(json.dumps(signed_gui), encoding="utf-8")
+
+    result = module.build_phase8_final_evaluator(
+        release_dir,
+        version="2.2.2",
+        source_commit=binding["commit"],
+        source_tree=binding["tree"],
+        source_archive_sha256=binding["source_archive_sha256"],
+        signer_thumbprint="B" * 40,
+        evidence_paths=evidence,
+    )
+    assert result["ready"] is True
+    assert (
+        result["evidence"]["signed_gui_acceptance"]["execution_boundary"]
+        == "frozen_signed_release_acceptance"
+    )
+    assert result["evidence"]["signed_gui_acceptance"]["internal_product_driver"] is True
+
+    removed = process["actions"].pop()
+    category = removed["category"]
+    process["matrix"][category]["required"].remove(removed["receipt_id"])
+    process["matrix"][category]["passed"].remove(removed["receipt_id"])
+    process["actions_sha256"] = _canonical_sha256(process["actions"])
+    process["challenge_response_payload"]["actions_sha256"] = process["actions_sha256"]
+    process["challenge_response"] = _canonical_sha256(process["challenge_response_payload"])
+    process_path.write_text(json.dumps(process), encoding="utf-8")
+    signed_gui["process_receipt"] = {
+        "path": str(process_path.resolve()),
+        "size": process_path.stat().st_size,
+        "sha256": hashlib.sha256(process_path.read_bytes()).hexdigest(),
+    }
+    signed_gui_path.write_text(json.dumps(signed_gui), encoding="utf-8")
+    with pytest.raises(ValueError, match="41-action inventory"):
+        module.build_phase8_final_evaluator(
+            release_dir,
+            version="2.2.2",
+            source_commit=binding["commit"],
+            source_tree=binding["tree"],
+            source_archive_sha256=binding["source_archive_sha256"],
+            signer_thumbprint="B" * 40,
+            evidence_paths=evidence,
+        )
 
 
 def test_prepared_manifest_requires_full_cloud_zero_runtime_and_shipping_sections(

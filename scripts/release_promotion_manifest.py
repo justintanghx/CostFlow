@@ -1948,19 +1948,31 @@ def _load_signed_gui_acceptance(
     controlled = signed_build.get("controlled_release")
     controlled = controlled if isinstance(controlled, dict) else None
     controlled_action_mappings: set[tuple[str, str, str]] | None = None
+    execution_boundary = "uncontrolled"
+    internal_product_driver = False
     if controlled is not None:
         controller = process_receipt.get("controller")
         controller = controller if isinstance(controller, dict) else {}
-        if (
-            controller.get("schema") != "costflow.external_windows_ui_controller.v1"
-            or controller.get("execution_boundary") != "repository_external"
-            or controller.get("internal_product_driver") is not False
-            or controller.get("pid") != process.get("pid")
-            or str(controller.get("image_path") or "").strip().casefold()
-            != str(process.get("image_path") or "").strip().casefold()
-            or str(controller.get("image_sha256") or "").strip().lower() != expected_image_sha
-        ):
-            raise ValueError("controlled signed GUI external controller boundary is invalid")
+        execution_boundary = str(payload.get("execution_boundary") or "").strip()
+        internal_product_driver = payload.get("internal_product_driver") is True
+        if execution_boundary == "repository_external":
+            if (
+                payload.get("internal_product_driver") is not False
+                or controller.get("schema") != "costflow.external_windows_ui_controller.v1"
+                or controller.get("execution_boundary") != "repository_external"
+                or controller.get("internal_product_driver") is not False
+                or controller.get("pid") != process.get("pid")
+                or str(controller.get("image_path") or "").strip().casefold()
+                != str(process.get("image_path") or "").strip().casefold()
+                or str(controller.get("image_sha256") or "").strip().lower()
+                != expected_image_sha
+            ):
+                raise ValueError("controlled signed GUI external controller boundary is invalid")
+        elif execution_boundary == "frozen_signed_release_acceptance":
+            if payload.get("internal_product_driver") is not True or controller:
+                raise ValueError("controlled signed GUI frozen internal boundary is invalid")
+        else:
+            raise ValueError("controlled signed GUI execution boundary is invalid")
         inventory = controlled.get("candidate_action_inventory")
         inventory = inventory if isinstance(inventory, dict) else {}
         inventory_payload = _load_json_object(Path(str(inventory.get("path") or "")))
@@ -2009,10 +2021,13 @@ def _load_signed_gui_acceptance(
             or row.get("result") != "PASS"
             or not operation_id
             or not semantic_control_id
-            or (controlled is None and int(row.get("signal_count") or 0) < 1)
+            or (
+                (controlled is None or execution_boundary == "frozen_signed_release_acceptance")
+                and int(row.get("signal_count") or 0) < 1
+            )
         ):
             raise ValueError(f"signed GUI process action receipt is invalid: {index}")
-        if controlled is not None:
+        if controlled is not None and execution_boundary == "repository_external":
             observation_descriptor, observation = _load_hashed_json_descriptor(
                 row.get("diagnostics_observation"),
                 label=f"controlled signed GUI diagnostics observation {index}",
@@ -2033,6 +2048,7 @@ def _load_signed_gui_acceptance(
                 )
             if row.get("diagnostics_observation") != observation_descriptor:
                 raise ValueError(f"controlled signed GUI diagnostics descriptor changed: {index}")
+        if controlled is not None:
             observed_action_mappings.add((receipt_id, operation_id, semantic_control_id))
         receipt_ids.add(receipt_id)
         categories[category].add(receipt_id)
@@ -2138,6 +2154,8 @@ def _load_signed_gui_acceptance(
         "source": release_binding,
         "signer_thumbprint": signer,
         "version_identity": version_identity,
+        "execution_boundary": execution_boundary,
+        "internal_product_driver": internal_product_driver,
         "high_risk_matrix": dict(high_risk_matrix),
         "process_receipt": process_descriptor,
         "artifacts": [

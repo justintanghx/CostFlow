@@ -2515,11 +2515,18 @@ The signed manifest binds the 2.2.1 delta baseline, current full/delta packages
 and feed by bytes, SHA-256 and feed relation. The controlled evaluator alone
 understands this split authority: current evidence remains strict same-H,
 frozen evidence is rehashed against its immutable original descriptor, and the
-installed signed GUI receipt must come from a repository-external Windows UI
-controller. All 41 actions must match the current inventory and each action must
-carry a rehashed product-diagnostics observation for the witnessed PID and
-signed image; an internal Qt-driver signal count is not accepted for this
-controlled path. Ordinary Build/formal validation is unchanged. Historical
+installed signed GUI receipt must declare one of two fail-closed execution
+boundaries. `repository_external` preserves the repository-external Windows UI
+controller contract: all 41 actions match the current inventory and each action
+carries a rehashed product-diagnostics observation for the witnessed PID and
+signed image. `frozen_signed_release_acceptance` is the release-only fallback
+when ordinary interactive login cannot safely bind the loopback Admin endpoint;
+it truthfully declares `internal_product_driver=true` and accepts only the
+installed signed frozen process's one-use challenge/plan response, loopback
+Business/Admin/Supabase endpoints, exact 41 receipt/operation/control mappings,
+positive per-action signal counts, complete matrix and canonical actions hash.
+It must not include or impersonate an external-controller descriptor. Ordinary
+Build/formal validation is unchanged. Historical
 explicitly authorized recovery switches remain fail-closed compatibility paths.
 Every controlled entry still requires a clean workspace, source archive, Full
 Setup and one signed no-cache asset set. Before the first production write,
