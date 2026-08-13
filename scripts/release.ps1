@@ -70,6 +70,7 @@ param(
     [string]$PlanComplianceEvidence = "",
     [string]$PreFreezeCompletionMatrix = "",
     [string]$SourceArchivePath = "",
+    [string]$DatabaseFingerprint = "",
     [string]$BusinessScenarioEvidence = "",
     [string]$BusinessGateEvidence = "",
     [string]$ReleaseWorkspace = "",
@@ -398,6 +399,9 @@ if ($ReleasePhase -eq "Build") {
 }
 
 if ($ReleasePhase -eq "ControlledRelease") {
+    if ($DatabaseFingerprint -notmatch '^[0-9a-fA-F]{64}$') {
+        throw "ControlledRelease requires the current task-stack database fingerprint"
+    }
     if (-not $BusinessScenarioEvidence -or -not (Test-Path -LiteralPath $BusinessScenarioEvidence -PathType Leaf)) {
         throw "ControlledRelease requires the frozen GREEN BUSINESS scenario: $BusinessScenarioEvidence"
     }
@@ -834,6 +838,7 @@ if ($ReleasePhase -eq "ControlledRelease") {
         --source-commit $sourceCommit `
         --source-tree $sourceTree `
         --source-archive $SourceArchivePath `
+        --database-fingerprint $DatabaseFingerprint `
         --build-invocation-id $buildInvocationId `
         --business-scenario $BusinessScenarioEvidence `
         --business-gate $BusinessGateEvidence `
@@ -1102,6 +1107,7 @@ if ($ReleasePhase -eq "ControlledRelease") {
         --source-commit $sourceCommit `
         --source-tree $sourceTree `
         --source-archive $SourceArchivePath `
+        --database-fingerprint $DatabaseFingerprint `
         --build-invocation-id $buildInvocationId `
         --business-scenario $BusinessScenarioEvidence `
         --business-gate $BusinessGateEvidence `

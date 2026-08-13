@@ -836,6 +836,131 @@ def _load_controlled_action_inventory(
     }
 
 
+def _controlled_projection_waiver() -> dict[str, Any]:
+    return {
+        "decision": "accepted_projection_performance_debt",
+        "authority": "phase8_controlled_product_release_user_instruction",
+        "production_seconds": 31.6,
+        "synthetic_2x_seconds": 61.2,
+        "scope": "projection_performance_only",
+    }
+
+
+def _load_controlled_frozen_evidence(
+    path: Path,
+    *,
+    evidence_type: str,
+    business_evidence: dict[str, Any],
+    invariant_binding: dict[str, str],
+) -> dict[str, Any]:
+    """Validate an immutable historical GREEN without rebinding it to current H."""
+
+    resolved = Path(path).resolve()
+    payload = _load_json_object(resolved)
+    raw_binding: Any
+    if evidence_type == "business_terminal":
+        raw_binding = payload.get("release_identity")
+        expected_gate = business_evidence.get("gate")
+        expected_gate = expected_gate if isinstance(expected_gate, dict) else {}
+        if (
+            payload.get("gate") != "BUSINESS_SEMANTIC_PARITY_GATE"
+            or payload.get("ready") is not True
+            or resolved != Path(str(expected_gate.get("path") or "")).resolve()
+            or _sha256(resolved) != str(expected_gate.get("sha256") or "").lower()
+        ):
+            raise ValueError("controlled BUSINESS terminal evidence is not immutable GREEN")
+    elif evidence_type == "candidate_behavior":
+        raw_binding = payload.get("release_binding")
+        if (
+            payload.get("schema") != "costflow.product_candidate_behavior.report.v1"
+            or payload.get("release_version") != "2.2.2"
+            or payload.get("status") != "GREEN"
+            or payload.get("candidate_behavior_ready") is not True
+            or payload.get("ready") is not True
+        ):
+            raise ValueError("controlled candidate_behavior evidence is not GREEN")
+    elif evidence_type == "full_cloud_authority":
+        raw_binding = payload.get("binding")
+        if (
+            payload.get("schema") != "costflow.full_cloud_authority_terminal.v1"
+            or payload.get("ready") is not True
+            or payload.get("terminal_status") != "passed"
+            or payload.get("blocking_failures") not in ([], None)
+        ):
+            raise ValueError("controlled FULL-CLOUD evidence is not terminal GREEN")
+    elif evidence_type == "application_restore":
+        raw_binding = payload.get("binding")
+        checks = payload.get("checks")
+        checks = checks if isinstance(checks, dict) else {}
+        if (
+            payload.get("schema_version") != 1
+            or payload.get("evidence_type") != "costflow.application_restore_gate.v1"
+            or payload.get("status") != "passed"
+            or payload.get("ready") is not True
+            or not checks
+            or any(value is not True for value in checks.values())
+        ):
+            raise ValueError("controlled application_restore evidence is not GREEN")
+    elif evidence_type == "current_source_performance":
+        raw_binding = payload.get("binding")
+        if payload.get("schema") == "costflow.current_source_performance.v1":
+            green = (
+                payload.get("evidence_type") == "current_source_performance"
+                and payload.get("ready") is True
+                and payload.get("blocking_failures") in ([], None)
+                and not revalidate_current_source_performance_receipts(payload)
+            )
+        else:
+            performance = payload.get("performance")
+            performance = performance if isinstance(performance, dict) else {}
+            gates = performance.get("gates")
+            gates = gates if isinstance(gates, dict) else {}
+            green = (
+                payload.get("schema") == "costflow.staging_machine_evidence.v1"
+                and payload.get("evidence_type") == "performance"
+                and payload.get("terminal_status") == "passed"
+                and payload.get("ready") is True
+                and payload.get("blocking_failures") in ([], None)
+                and performance.get("passed") is True
+                and gates.get("status") == "green"
+                and gates.get("passed") is True
+                and gates.get("release_allowed") is True
+            )
+        if not green:
+            raise ValueError("controlled projection performance evidence is not GREEN")
+    else:
+        raise ValueError(f"unsupported controlled frozen evidence: {evidence_type}")
+
+    original_binding = _normalized_release_binding(
+        raw_binding,
+        label=f"controlled release {evidence_type} original binding",
+    )
+    for field in (
+        "migration_ledger_hash",
+        "canonical_snapshot_sha256",
+        "fixture_manifest_sha256",
+        "runtime_manifest_sha256",
+        "oracle_profile_hash",
+    ):
+        if original_binding[field] != invariant_binding[field]:
+            raise ValueError(f"controlled release {evidence_type} invariant {field} changed")
+    return {
+        **_direct_evidence_descriptor(
+            resolved,
+            evidence_type=evidence_type,
+            schema=str(payload.get("schema") or payload.get("evidence_type") or ""),
+            release_binding=original_binding,
+        ),
+        "original_binding": original_binding,
+        "provenance": "immutable_phase2_7_green",
+        "waiver": (
+            _controlled_projection_waiver()
+            if evidence_type == "current_source_performance"
+            else {"decision": "reuse_frozen_green", "scope": "phase2_7"}
+        ),
+    }
+
+
 def build_controlled_signed_build_manifest(
     release_dir: Path,
     *,
@@ -843,6 +968,7 @@ def build_controlled_signed_build_manifest(
     source_commit: str,
     source_tree: str,
     source_archive_path: Path,
+    database_fingerprint: str,
     build_invocation_id: str,
     business_scenario_path: Path,
     business_gate_path: Path,
@@ -871,33 +997,22 @@ def build_controlled_signed_build_manifest(
         label="controlled release frozen BUSINESS binding",
         require_archive_file=True,
     )
-    for field in RELEASE_BINDING_FIELDS[5:]:
+    for field in RELEASE_BINDING_FIELDS[5:-1]:
         current[field] = historical[field]
+    current["database_fingerprint"] = _require_hex(
+        database_fingerprint, 64, field="database_fingerprint"
+    )
     current = _normalized_release_binding(
         current, label="controlled release current binding", require_archive_file=True
     )
-    context = {
-        "business_evidence": formal["business_evidence"],
-        "business_host_validation": formal["host_validation"],
-    }
     frozen: dict[str, Any] = {}
     for evidence_type in PRE_SIGN_EVIDENCE_TYPES[:-1]:
-        descriptor = _load_prepared_gate_evidence(
+        frozen[evidence_type] = _load_controlled_frozen_evidence(
             evidence_paths[evidence_type],
             evidence_type=evidence_type,
-            release_binding=historical,
-            signed_build=context,
+            business_evidence=formal["business_evidence"],
+            invariant_binding=historical,
         )
-        frozen[evidence_type] = {
-            **descriptor,
-            "original_binding": historical,
-            "provenance": "immutable_phase2_7_green",
-            "waiver": (
-                "accepted_projection_31_6s_61_2s"
-                if evidence_type == "current_source_performance"
-                else "phase2_7_frozen_green_reuse"
-            ),
-        }
     frozen["full_gate"] = _load_controlled_full_gate(
         evidence_paths["full_gate"], current_binding=current
     )
@@ -951,7 +1066,7 @@ def build_controlled_signed_build_manifest(
         "gate_head": current["commit"],
         "gate_tree": current["tree"],
         "successor_paths": [],
-        "projection_performance_waiver": "accepted_projection_31_6s_61_2s",
+        "projection_performance_waiver": _controlled_projection_waiver(),
         "candidate_action_inventory": action_inventory,
         "action_count": 41,
         "delta": {
@@ -994,6 +1109,7 @@ def build_controlled_signed_build_preflight(
     source_commit: str,
     source_tree: str,
     source_archive_path: Path,
+    database_fingerprint: str,
     build_invocation_id: str,
     business_scenario_path: Path,
     business_gate_path: Path,
@@ -1020,32 +1136,21 @@ def build_controlled_signed_build_preflight(
         "tree": _require_hex(source_tree, 40, field="source_tree"),
         "source_archive_path": str(archive),
         "source_archive_sha256": _sha256(archive),
+        "database_fingerprint": _require_hex(
+            database_fingerprint, 64, field="database_fingerprint"
+        ),
     }
     current = _normalized_release_binding(
         current, label="controlled release current binding", require_archive_file=True
     )
-    context = {
-        "business_evidence": formal["business_evidence"],
-        "business_host_validation": formal["host_validation"],
-    }
     evidence: dict[str, Any] = {}
     for evidence_type in PRE_SIGN_EVIDENCE_TYPES[:-1]:
-        descriptor = _load_prepared_gate_evidence(
+        evidence[evidence_type] = _load_controlled_frozen_evidence(
             evidence_paths[evidence_type],
             evidence_type=evidence_type,
-            release_binding=historical,
-            signed_build=context,
+            business_evidence=formal["business_evidence"],
+            invariant_binding=historical,
         )
-        evidence[evidence_type] = {
-            **descriptor,
-            "original_binding": historical,
-            "provenance": "immutable_phase2_7_green",
-            "waiver": (
-                "accepted_projection_31_6s_61_2s"
-                if evidence_type == "current_source_performance"
-                else "phase2_7_frozen_green_reuse"
-            ),
-        }
     evidence["full_gate"] = _load_controlled_full_gate(
         evidence_paths["full_gate"], current_binding=current
     )
@@ -1066,7 +1171,7 @@ def build_controlled_signed_build_preflight(
             "successor_paths": [],
             "candidate_action_inventory": inventory,
             "action_count": 41,
-            "projection_performance_waiver": "accepted_projection_31_6s_61_2s",
+            "projection_performance_waiver": _controlled_projection_waiver(),
         },
         "ready": True,
     }
@@ -1548,7 +1653,6 @@ def _load_signed_build_evidence(
         business_expected = _normalized_release_binding(
             business_terminal.get("original_binding"),
             label="controlled release frozen BUSINESS binding",
-            require_archive_file=True,
         )
     verified_binding, verified_descriptors, verified_host_validation = _business_release_binding(
         Path(str(scenario_descriptor.get("path") or "")),
@@ -1576,34 +1680,20 @@ def _load_signed_build_evidence(
                 Path(str(declared.get("path") or "")), current_binding=binding
             )
         else:
-            evidence_binding = binding
             if controlled is not None:
-                evidence_binding = _normalized_release_binding(
-                    declared.get("original_binding"),
-                    label=f"controlled release {evidence_type} original binding",
-                    require_archive_file=True,
+                actual = _load_controlled_frozen_evidence(
+                    Path(str(declared.get("path") or "")),
+                    evidence_type=evidence_type,
+                    business_evidence=business_evidence,
+                    invariant_binding=business_expected,
                 )
-                if evidence_binding != business_expected:
-                    raise ValueError(
-                        f"controlled release {evidence_type} historical binding changed"
-                    )
-            actual = _load_prepared_gate_evidence(
-                Path(str(declared.get("path") or "")),
-                evidence_type=evidence_type,
-                release_binding=evidence_binding,
-                signed_build=payload,
-            )
-            if controlled is not None:
-                actual = {
-                    **actual,
-                    "original_binding": evidence_binding,
-                    "provenance": "immutable_phase2_7_green",
-                    "waiver": (
-                        "accepted_projection_31_6s_61_2s"
-                        if evidence_type == "current_source_performance"
-                        else "phase2_7_frozen_green_reuse"
-                    ),
-                }
+            else:
+                actual = _load_prepared_gate_evidence(
+                    Path(str(declared.get("path") or "")),
+                    evidence_type=evidence_type,
+                    release_binding=binding,
+                    signed_build=payload,
+                )
         if actual != declared:
             raise ValueError(f"signed build manifest {evidence_type} changed after signing")
         verified_pre_sign[evidence_type] = actual
@@ -4688,6 +4778,7 @@ def main(argv: list[str] | None = None) -> int:
     controlled_signed_build.add_argument("--source-commit", required=True)
     controlled_signed_build.add_argument("--source-tree", required=True)
     controlled_signed_build.add_argument("--source-archive", type=Path, required=True)
+    controlled_signed_build.add_argument("--database-fingerprint", required=True)
     controlled_signed_build.add_argument("--build-invocation-id", required=True)
     controlled_signed_build.add_argument("--business-scenario", type=Path, required=True)
     controlled_signed_build.add_argument("--business-gate", type=Path, required=True)
@@ -4827,6 +4918,7 @@ def main(argv: list[str] | None = None) -> int:
             "source_commit": args.source_commit,
             "source_tree": args.source_tree,
             "source_archive_path": args.source_archive,
+            "database_fingerprint": args.database_fingerprint,
             "build_invocation_id": args.build_invocation_id,
             "business_scenario_path": args.business_scenario,
             "business_gate_path": args.business_gate,

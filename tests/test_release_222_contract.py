@@ -1753,6 +1753,16 @@ def _controlled_phase8_evidence(tmp_path: Path) -> tuple[dict[str, Path], dict[s
         gate=gate,
         binding=historical_binding,
     )
+    candidate_payload = json.loads(historical["candidate_behavior"].read_text(encoding="utf-8"))
+    candidate_payload["release_binding"] = {
+        **candidate_payload["release_binding"],
+        "commit": "7" * 40,
+        "tree": "8" * 40,
+        "source_archive_path": str((tmp_path / "frozen-candidate-source.tar").resolve()),
+        "source_archive_sha256": "6" * 64,
+        "database_fingerprint": "5" * 64,
+    }
+    historical["candidate_behavior"].write_text(json.dumps(candidate_payload), encoding="utf-8")
     current_archive = tmp_path / "current-source.tar"
     current_archive.write_bytes(b"current controlled source")
     current_binding = {
@@ -1761,6 +1771,7 @@ def _controlled_phase8_evidence(tmp_path: Path) -> tuple[dict[str, Path], dict[s
         "tree": "b" * 40,
         "source_archive_path": str(current_archive.resolve()),
         "source_archive_sha256": hashlib.sha256(current_archive.read_bytes()).hexdigest(),
+        "database_fingerprint": "9" * 64,
     }
     p_identity = tmp_path / "gate-p.json"
     t_identity = tmp_path / "gate-t.json"
@@ -1851,6 +1862,7 @@ def _controlled_phase8_evidence(tmp_path: Path) -> tuple[dict[str, Path], dict[s
                 source_commit=current_binding["commit"],
                 source_tree=current_binding["tree"],
                 source_archive_path=current_archive,
+                database_fingerprint=current_binding["database_fingerprint"],
                 build_invocation_id="3" * 32,
                 business_scenario_path=scenario,
                 business_gate_path=gate,
@@ -2882,6 +2894,12 @@ def test_controlled_signed_manifest_reaches_phase8_evaluator_and_tampering_fails
 
     assert result["ready"] is True
     assert result["terminal_status"] == "passed"
+    assert (
+        result["evidence"]["signed_build"]["required_pre_sign_evidence"]["candidate_behavior"][
+            "original_binding"
+        ]["commit"]
+        == "7" * 40
+    )
     assert result["evidence"]["signed_build"]["controlled_release"]["action_count"] == 41
     assert (
         result["evidence"]["signed_build"]["controlled_release"]["delta"]["feed_entry_verified"]

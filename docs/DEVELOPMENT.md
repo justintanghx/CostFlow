@@ -2505,7 +2505,9 @@ fresh-install/start/login/signature acceptance receipt. The narrowly scoped
 (`formal=false`, `ready=false`, `terminal_status=passed_non_formal`) whose clean
 P/T manifests bind the exact source commit and tree being built; the same-H
 source diff must be empty. Its signed-build preflight rehashes that current Gate
-and the current 41-action operation/control inventory before any packaging,
+and the current 41-action operation/control inventory before any packaging;
+the active task-stack database fingerprint is a required current-H input rather
+than being copied from historical evidence,
 while frozen Phase 2–7 GREEN evidence retains its original path, SHA-256, H and
 explicit provenance/waiver instead of being rewritten as current-H evidence.
 The signed manifest binds the 2.2.1 delta baseline, current full/delta packages
