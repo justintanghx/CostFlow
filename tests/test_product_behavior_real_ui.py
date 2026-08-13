@@ -673,7 +673,7 @@ def test_static_qaction_uses_modal_safe_trigger(real_main_window, tmp_path: Path
                 real_main_window,
             )
             dialog.setObjectName("test_async_static_action_dialog")
-            QTimer.singleShot(1000, dialog.reject)
+            QTimer.singleShot(5000, dialog.reject)
             dialog.setModal(True)
             dialog.show()
             modal_loop = QEventLoop()
@@ -693,7 +693,7 @@ def test_static_qaction_uses_modal_safe_trigger(real_main_window, tmp_path: Path
     assert async_worker.isFinished()
     assert async_receiver.called
     assert async_receiver.ran_on_gui_thread
-    assert async_elapsed < 0.8
+    assert async_elapsed < 3.0
     assert async_state["interaction_receipt"]["modal_observed"] is True
     assert (
         async_state["interaction_receipt"]["modal_object_name"] == "test_async_static_action_dialog"

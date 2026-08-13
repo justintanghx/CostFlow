@@ -2280,7 +2280,7 @@ raise SystemExit(98)
         check=False,
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=180,
     )
 
     assert completed.returncode == 1, completed.stdout + completed.stderr

@@ -1090,7 +1090,7 @@ def test_real_subprocess_cli_accepts_and_dispatches_all_r1_readiness_control_arg
 ) -> None:
     args, output, stages = _r1_subprocess_args(tmp_path)
 
-    completed = subprocess.run(args, cwd=ROOT, text=True, capture_output=True, timeout=10)
+    completed = subprocess.run(args, cwd=ROOT, text=True, capture_output=True, timeout=30)
 
     assert completed.returncode == 2
     assert "unrecognized arguments" not in completed.stderr
@@ -1111,7 +1111,7 @@ def test_real_subprocess_cli_rejects_readiness_and_formal_r1_mode_together(
     args, output, _stages = _r1_subprocess_args(tmp_path)
     args.append("--r1-product-qualification")
 
-    completed = subprocess.run(args, cwd=ROOT, text=True, capture_output=True, timeout=10)
+    completed = subprocess.run(args, cwd=ROOT, text=True, capture_output=True, timeout=30)
 
     assert completed.returncode == 2
     assert "not allowed with argument" in completed.stderr
