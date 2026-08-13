@@ -815,15 +815,16 @@ def _load_controlled_action_inventory(
         raise ValueError(
             "controlled release candidate action inventory is not the exact 41-action manifest"
         )
+    receipt_ids = [str(row.get("receipt_id") or "") for row in actions if isinstance(row, dict)]
     operation_ids = [str(row.get("operation_id") or "") for row in actions if isinstance(row, dict)]
     control_ids = [
         str(row.get("semantic_control_id") or "") for row in actions if isinstance(row, dict)
     ]
     if (
-        len(operation_ids) != 41
-        or any(not value for value in operation_ids + control_ids)
-        or len(set(operation_ids)) != 41
-        or len(set(control_ids)) != 41
+        len(receipt_ids) != 41
+        or len(operation_ids) != 41
+        or any(not value for value in receipt_ids + operation_ids + control_ids)
+        or len(set(receipt_ids)) != 41
     ):
         raise ValueError("controlled release action operation/control mapping is incomplete")
     return {
@@ -1856,7 +1857,7 @@ def _load_signed_gui_acceptance(
 
     controlled = signed_build.get("controlled_release")
     controlled = controlled if isinstance(controlled, dict) else None
-    controlled_action_pairs: set[tuple[str, str]] | None = None
+    controlled_action_mappings: set[tuple[str, str, str]] | None = None
     if controlled is not None:
         controller = process_receipt.get("controller")
         controller = controller if isinstance(controller, dict) else {}
@@ -1875,15 +1876,16 @@ def _load_signed_gui_acceptance(
         inventory_payload = _load_json_object(Path(str(inventory.get("path") or "")))
         inventory_actions = inventory_payload.get("actions")
         inventory_actions = inventory_actions if isinstance(inventory_actions, list) else []
-        controlled_action_pairs = {
+        controlled_action_mappings = {
             (
+                str(row.get("receipt_id") or "").strip(),
                 str(row.get("operation_id") or "").strip(),
                 str(row.get("semantic_control_id") or "").strip(),
             )
             for row in inventory_actions
             if isinstance(row, dict)
         }
-        if len(controlled_action_pairs) != 41:
+        if len(controlled_action_mappings) != 41:
             raise ValueError("controlled signed GUI action inventory is incomplete")
 
     plan = process_receipt.get("plan")
@@ -1902,7 +1904,7 @@ def _load_signed_gui_acceptance(
     if not isinstance(actions, list) or not actions:
         raise ValueError("signed GUI process action receipts are missing")
     receipt_ids: set[str] = set()
-    observed_action_pairs: set[tuple[str, str]] = set()
+    observed_action_mappings: set[tuple[str, str, str]] = set()
     categories: dict[str, set[str]] = {category: set() for category in SIGNED_GUI_INNER_MATRIX}
     for index, raw in enumerate(actions):
         row = raw if isinstance(raw, dict) else {}
@@ -1941,10 +1943,13 @@ def _load_signed_gui_acceptance(
                 )
             if row.get("diagnostics_observation") != observation_descriptor:
                 raise ValueError(f"controlled signed GUI diagnostics descriptor changed: {index}")
-            observed_action_pairs.add((operation_id, semantic_control_id))
+            observed_action_mappings.add((receipt_id, operation_id, semantic_control_id))
         receipt_ids.add(receipt_id)
         categories[category].add(receipt_id)
-    if controlled_action_pairs is not None and observed_action_pairs != controlled_action_pairs:
+    if (
+        controlled_action_mappings is not None
+        and observed_action_mappings != controlled_action_mappings
+    ):
         raise ValueError("controlled signed GUI actions do not match the 41-action inventory")
     actions_sha = str(process_receipt.get("actions_sha256") or "").strip().lower()
     if not re.fullmatch(r"[0-9a-f]{64}", actions_sha) or actions_sha != _canonical_sha256(actions):

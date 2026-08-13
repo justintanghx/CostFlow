@@ -1825,6 +1825,8 @@ def _controlled_phase8_evidence(tmp_path: Path) -> tuple[dict[str, Path], dict[s
         }
         for index in range(41)
     ]
+    actions[1]["operation_id"] = actions[0]["operation_id"]
+    actions[1]["semantic_control_id"] = actions[0]["semantic_control_id"]
     action_inventory.write_text(
         json.dumps(
             {
