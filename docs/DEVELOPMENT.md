@@ -2504,7 +2504,8 @@ fresh-install/start/login/signature acceptance receipt. The narrowly scoped
 `ControlledRelease` recovery entry uses a complete GREEN non-formal Gate
 (`formal=false`, `ready=false`, `terminal_status=passed_non_formal`) whose clean
 P/T manifests bind the exact source commit and tree being built; the same-H
-source diff must be empty. Its signed-build preflight rehashes that current Gate
+source diff must be empty. The evaluator consumes the Gate's emitted `sections`
+array and requires exactly four gating rows, all GREEN. Its signed-build preflight rehashes that current Gate
 and the current 41-action operation/control inventory before any packaging;
 the active task-stack database fingerprint is a required current-H input rather
 than being copied from historical evidence,

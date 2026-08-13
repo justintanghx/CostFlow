@@ -1804,10 +1804,10 @@ def _controlled_phase8_evidence(tmp_path: Path) -> tuple[dict[str, Path], dict[s
                 "terminal_status": "passed_non_formal",
                 "aggregate_exit_code": 0,
                 "worktree_clean": True,
-                "sections": {
-                    name: {"gating": True, "passed": True}
-                    for name in ("compile_pytest", "ruff", "generated_docs", "advisory_lint")
-                },
+                "sections": [
+                    {"name": name, "gating": True, "passed": True}
+                    for name in ("compile", "pytest", "ruff", "generated_docs")
+                ],
                 "phase7s_identity": {
                     "P": {
                         "manifest": {

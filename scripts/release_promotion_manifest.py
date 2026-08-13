@@ -748,8 +748,8 @@ def _load_controlled_full_gate(path: Path, *, current_binding: dict[str, str]) -
     resolved = Path(path).resolve()
     payload = _load_json_object(resolved)
     sections = payload.get("sections")
-    sections = sections if isinstance(sections, dict) else {}
-    gating = [row for row in sections.values() if isinstance(row, dict) and row.get("gating")]
+    sections = sections if isinstance(sections, list) else []
+    gating = [row for row in sections if isinstance(row, dict) and row.get("gating")]
     if (
         payload.get("schema") != "costflow.full_quality_gate.v1"
         or payload.get("formal") is not False
