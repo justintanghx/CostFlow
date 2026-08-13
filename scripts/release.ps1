@@ -81,6 +81,7 @@ param(
     [string]$ApplicationRestoreEvidence = "",
     [string]$CurrentSourcePerformanceEvidence = "",
     [string]$SignedGuiAcceptanceEvidence = "",
+    [string]$CandidateActionInventory = "",
     [string]$DeployedSourceEvidence = "",
     [string]$ProductionSmokeEvidence = "",
     [string]$PublicIngressCutoverEvidence = "",
@@ -403,6 +404,9 @@ if ($ReleasePhase -eq "ControlledRelease") {
     if (-not $FullGateEvidence -or -not (Test-Path -LiteralPath $FullGateEvidence -PathType Leaf)) {
         throw "ControlledRelease requires the completed full Gate receipt: $FullGateEvidence"
     }
+    if (-not $CandidateActionInventory -or -not (Test-Path -LiteralPath $CandidateActionInventory -PathType Leaf)) {
+        throw "ControlledRelease requires the current 41-action inventory: $CandidateActionInventory"
+    }
 }
 
 if ($ReleasePhase -in @("Build", "ControlledRelease", "PrepareAndPromote")) {
@@ -596,9 +600,9 @@ if ($ReleasePhase -eq "ControlledRelease") {
     }
     $gateHead = ([string]$pIdentity.head).ToLower()
     $gateTree = ([string]$pIdentity.tree).ToLower()
+    $controlledPaths = @(git diff --name-only $gateHead $sourceCommit)
     $sourceParent = (git rev-parse HEAD^).Trim().ToLower()
     if ($LASTEXITCODE -ne 0) { throw "ControlledRelease source parent is unavailable" }
-    $controlledPaths = @(git diff --name-only $gateHead $sourceCommit)
     $methodPaths = @(
         "docs/DEVELOPMENT.md",
         "scripts/release.ps1",
@@ -801,11 +805,11 @@ if ($ReleasePhase -eq "ControlledRelease") {
             throw "Controlled product recovery must be the exact second successor with the approved product/test/release paths"
         }
     } elseif (
-        $sourceParent -ne $gateHead -or
-        $LASTEXITCODE -ne 0 -or
-        (Compare-Object -ReferenceObject $methodPaths -DifferenceObject $controlledPaths)
+        $gateHead -ne $sourceCommit.ToLower() -or
+        $gateTree -ne $sourceTree.ToLower() -or
+        $controlledPaths.Count -ne 0
     ) {
-        throw "ControlledRelease source must be the exact release-method successor of the GREEN Gate H"
+        throw "ControlledRelease Gate P/T must be same-H with source commit/tree and an empty diff"
     }
     $controlledGateReceiptSha256 = (Get-FileHash -LiteralPath $FullGateEvidence -Algorithm SHA256).Hash.ToLower()
     $frozenScenario = Get-Content -LiteralPath $BusinessScenarioEvidence -Raw | ConvertFrom-Json
@@ -824,6 +828,35 @@ if ($ReleasePhase -eq "ControlledRelease") {
         }
     }
     Write-Host "ControlledRelease Gate READY: head=$gateHead tree=$gateTree receipt_sha256=$controlledGateReceiptSha256" -ForegroundColor Green
+    python scripts\release_promotion_manifest.py controlled-signed-build `
+        --release-dir $releaseDir `
+        --version $Version `
+        --source-commit $sourceCommit `
+        --source-tree $sourceTree `
+        --source-archive $SourceArchivePath `
+        --build-invocation-id $buildInvocationId `
+        --business-scenario $BusinessScenarioEvidence `
+        --business-gate $BusinessGateEvidence `
+        --business-terminal-evidence $BusinessTerminalEvidence `
+        --candidate-behavior-evidence $CandidateBehaviorEvidence `
+        --full-cloud-authority-evidence $FullCloudAuthorityEvidence `
+        --application-restore-evidence $ApplicationRestoreEvidence `
+        --current-source-performance-evidence $CurrentSourcePerformanceEvidence `
+        --full-gate-evidence $FullGateEvidence `
+        --candidate-action-inventory $CandidateActionInventory `
+        --preflight-only `
+        --json-out $signedBuildPreflight
+    if ($LASTEXITCODE -ne 0) { throw "controlled signed-build preflight failed before build" }
+    $controlledPreflight = Get-Content -LiteralPath $signedBuildPreflight -Raw | ConvertFrom-Json
+    if (
+        $controlledPreflight.schema -ne "costflow.signed_build_preflight.v1" -or
+        $controlledPreflight.ready -ne $true -or
+        $controlledPreflight.binding.commit -ne $sourceCommit -or
+        $controlledPreflight.binding.tree -ne $sourceTree -or
+        $controlledPreflight.controlled_release.action_count -ne 41
+    ) {
+        throw "controlled signed-build preflight identity mismatch"
+    }
 }
 
 # ============================================================================
@@ -1063,76 +1096,34 @@ if ($ReleasePhase -eq "ControlledRelease") {
         [ordered]@{ label = "full_setup"; path = "CostFlow-Full-Setup-$Version.exe"; size = (Get-Item -LiteralPath $fullSetupExe).Length; sha256 = (Get-FileHash -LiteralPath $fullSetupExe -Algorithm SHA256).Hash.ToLower() },
         [ordered]@{ label = "feed"; path = "releases.win.json"; size = (Get-Item -LiteralPath $feedPath).Length; sha256 = (Get-FileHash -LiteralPath $feedPath -Algorithm SHA256).Hash.ToLower() }
     )
-    $controlledBinding = [ordered]@{
-        release_version = $Version
-        commit = $sourceCommit
-        tree = $sourceTree
-        source_archive_path = $SourceArchivePath
-        source_archive_sha256 = $sourceArchiveSha256.ToLower()
-        migration_ledger_hash = ([string]$frozenBinding.migration_ledger_hash).ToLower()
-        canonical_snapshot_sha256 = ([string]$frozenBinding.canonical_snapshot_sha256).ToLower()
-        fixture_manifest_sha256 = ([string]$frozenBinding.fixture_manifest_sha256).ToLower()
-        runtime_manifest_sha256 = ([string]$frozenBinding.runtime_manifest_sha256).ToLower()
-        oracle_profile_hash = ([string]$frozenBinding.oracle_profile_hash).ToLower()
-        database_fingerprint = ([string]$frozenBinding.database_fingerprint).ToLower()
-    }
-    $assetSetBytes = [System.Text.Encoding]::UTF8.GetBytes((@{ build_invocation_id = $buildInvocationId; artifacts = $controlledArtifacts } | ConvertTo-Json -Depth 8 -Compress))
-    $assetSetHasher = [System.Security.Cryptography.SHA256]::Create()
-    try {
-        $assetSetSha256 = ([System.BitConverter]::ToString($assetSetHasher.ComputeHash($assetSetBytes))).Replace("-", "").ToLower()
-    } finally {
-        $assetSetHasher.Dispose()
-    }
-    $controlledManifest = [ordered]@{
-        schema = "costflow.signed_build.v1"
-        release_version = $Version
-        build_invocation_id = $buildInvocationId
-        asset_set_sha256 = $assetSetSha256
-        binding = $controlledBinding
-        controlled_release = [ordered]@{
-            gate_head = $gateHead
-            gate_tree = $gateTree
-            gate_receipt_path = ([System.IO.Path]::GetFullPath($FullGateEvidence))
-            gate_receipt_sha256 = $controlledGateReceiptSha256
-            successor_paths = $controlledPaths
-            projection_performance_waiver = $true
-            product_recovery = [bool]$ControlledProductRecovery
-            delta_recovery = [bool]$ControlledDeltaRecovery
-            full_setup_verify_recovery = [bool]$ControlledFullSetupVerifyRecovery
-            terminal_product_recovery = [bool]$ControlledTerminalProductRecovery
-            delta = [ordered]@{
-                baseline_version = $requiredDeltaBaselineVersion
-                baseline_path = "CostFlow-$requiredDeltaBaselineVersion-full.nupkg"
-                baseline_bytes = $requiredDeltaBaselineBytes
-                baseline_sha256 = $requiredDeltaBaselineSha256
-                package_path = "CostFlow-$Version-delta.nupkg"
-                package_bytes = $deltaNupkgBytes
-                package_sha256 = $deltaNupkgSha256
-                feed_entry_verified = $true
-            }
-            executable_identity = [ordered]@{
-                bytes = $nupkgMainExeBytes
-                sha256 = $appDistMainExeSha256
-                app_dist_authenticode = [string]$mainSignature.Status
-                nupkg_entry = "lib/app/CostFlow.exe"
-                nupkg_authenticode = [string]$nupkgMainExeSignature.Status
-                portable_entry = "current/CostFlow.exe"
-                portable_authenticode = [string]$portableExeSignature.Status
-                signer_thumbprint = $mainThumbprint
-            }
-        }
-        signer_thumbprint = $mainThumbprint
-        artifacts = $controlledArtifacts
-    }
-    $manifestWriter = [System.IO.StreamWriter]::new(
-        $signedBuildManifest,
-        $false,
-        [System.Text.UTF8Encoding]::new($false)
-    )
-    try {
-        $manifestWriter.Write(($controlledManifest | ConvertTo-Json -Depth 12) + "`n")
-    } finally {
-        $manifestWriter.Dispose()
+    python scripts\release_promotion_manifest.py controlled-signed-build `
+        --release-dir $releaseDir `
+        --version $Version `
+        --source-commit $sourceCommit `
+        --source-tree $sourceTree `
+        --source-archive $SourceArchivePath `
+        --build-invocation-id $buildInvocationId `
+        --business-scenario $BusinessScenarioEvidence `
+        --business-gate $BusinessGateEvidence `
+        --business-terminal-evidence $BusinessTerminalEvidence `
+        --candidate-behavior-evidence $CandidateBehaviorEvidence `
+        --full-cloud-authority-evidence $FullCloudAuthorityEvidence `
+        --application-restore-evidence $ApplicationRestoreEvidence `
+        --current-source-performance-evidence $CurrentSourcePerformanceEvidence `
+        --full-gate-evidence $FullGateEvidence `
+        --candidate-action-inventory $CandidateActionInventory `
+        --signer-thumbprint $mainThumbprint `
+        --json-out $signedBuildManifest
+    if ($LASTEXITCODE -ne 0) { throw "controlled signed build manifest generation failed" }
+    $controlledManifest = Get-Content -LiteralPath $signedBuildManifest -Raw | ConvertFrom-Json
+    if (
+        $controlledManifest.schema -ne "costflow.signed_build.v1" -or
+        $controlledManifest.binding.commit -ne $sourceCommit -or
+        $controlledManifest.binding.tree -ne $sourceTree -or
+        $controlledManifest.controlled_release.action_count -ne 41 -or
+        $controlledManifest.artifacts.Count -ne 8
+    ) {
+        throw "controlled signed build manifest identity mismatch"
     }
     Write-Host "Controlled signed build manifest READY: $signedBuildManifest" -ForegroundColor Green
     return

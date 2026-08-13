@@ -291,21 +291,13 @@ def _write_signed_gui_process_receipt(
     image_path: str,
     image_sha256: str,
     pid: int,
+    controlled_actions: list[dict] | None = None,
 ) -> Path:
     challenge = "9" * 64
     plan = tmp_path / "signed_gui_plan.json"
     plan.write_text('{"schema":"costflow.signed_gui_acceptance.plan.v1"}\n', encoding="utf-8")
-    actions = [
-        {
-            "receipt_id": f"{category}-receipt",
-            "category": category,
-            "operation_id": f"operation:{category}",
-            "semantic_control_id": f"control:{category}",
-            "interaction": "click",
-            "signal_count": 1,
-            "repaint_count": 1,
-            "result": "PASS",
-        }
+    inner_categories = [
+        category
         for category in SIGNED_GUI_REQUIRED_MATRIX
         if category
         not in {
@@ -315,6 +307,57 @@ def _write_signed_gui_process_receipt(
             "lightweight_performance",
         }
     ]
+    if controlled_actions is None:
+        actions = [
+            {
+                "receipt_id": f"{category}-receipt",
+                "category": category,
+                "operation_id": f"operation:{category}",
+                "semantic_control_id": f"control:{category}",
+                "interaction": "click",
+                "signal_count": 1,
+                "repaint_count": 1,
+                "result": "PASS",
+            }
+            for category in inner_categories
+        ]
+    else:
+        actions = []
+        for index, source in enumerate(controlled_actions):
+            operation_id = str(source["operation_id"])
+            semantic_control_id = str(source["semantic_control_id"])
+            diagnostic = tmp_path / f"signed_gui_diagnostic_{index:02d}.json"
+            diagnostic.write_text(
+                json.dumps(
+                    {
+                        "schema": "costflow.signed_gui_action_diagnostic.v1",
+                        "terminal_status": "passed",
+                        "pid": pid,
+                        "image_sha256": image_sha256,
+                        "operation_id": operation_id,
+                        "semantic_control_id": semantic_control_id,
+                        "observed_state_sha256": hashlib.sha256(
+                            f"observed:{operation_id}:{semantic_control_id}".encode()
+                        ).hexdigest(),
+                    }
+                ),
+                encoding="utf-8",
+            )
+            actions.append(
+                {
+                    "receipt_id": str(source["receipt_id"]),
+                    "category": inner_categories[index % len(inner_categories)],
+                    "operation_id": operation_id,
+                    "semantic_control_id": semantic_control_id,
+                    "interaction": "external_windows_ui",
+                    "diagnostics_observation": {
+                        "path": str(diagnostic.resolve()),
+                        "size": diagnostic.stat().st_size,
+                        "sha256": hashlib.sha256(diagnostic.read_bytes()).hexdigest(),
+                    },
+                    "result": "PASS",
+                }
+            )
     actions_sha256 = _canonical_sha256(actions)
     plan_sha256 = hashlib.sha256(plan.read_bytes()).hexdigest()
     response_payload = {
@@ -324,14 +367,16 @@ def _write_signed_gui_process_receipt(
         "image_sha256": image_sha256,
         "actions_sha256": actions_sha256,
     }
-    matrix = {
-        action["category"]: {
-            "required": [action["receipt_id"]],
-            "passed": [action["receipt_id"]],
+    matrix = {}
+    for category in inner_categories:
+        category_receipts = [
+            action["receipt_id"] for action in actions if action["category"] == category
+        ]
+        matrix[category] = {
+            "required": category_receipts,
+            "passed": category_receipts,
             "ready": True,
         }
-        for action in actions
-    }
     receipt = tmp_path / "signed_gui_process_receipt.json"
     receipt.write_text(
         json.dumps(
@@ -355,6 +400,20 @@ def _write_signed_gui_process_receipt(
                     "image_sha256": image_sha256,
                     "frozen": True,
                 },
+                **(
+                    {
+                        "controller": {
+                            "schema": "costflow.external_windows_ui_controller.v1",
+                            "execution_boundary": "repository_external",
+                            "internal_product_driver": False,
+                            "pid": pid,
+                            "image_path": image_path,
+                            "image_sha256": image_sha256,
+                        }
+                    }
+                    if controlled_actions is not None
+                    else {}
+                ),
                 "candidate_endpoint": {
                     "business_api_url": "http://127.0.0.1:18080/business-api",
                     "supabase_url": "http://localhost:18080",
@@ -1669,6 +1728,191 @@ def _prepared_evidence(tmp_path: Path) -> dict[str, Path]:
     return evidence
 
 
+def _controlled_phase8_evidence(tmp_path: Path) -> tuple[dict[str, Path], dict[str, str]]:
+    module = _load_promotion_module()
+    release_dir = tmp_path / "release"
+    _write_release_assets(release_dir)
+    (release_dir / "CostFlow-2.2.1-full.nupkg").write_bytes(b"delta baseline")
+    (release_dir / "CostFlow-2.2.2-delta.nupkg").write_bytes(b"delta package")
+    feed_path = release_dir / "releases.win.json"
+    feed = json.loads(feed_path.read_text(encoding="utf-8"))
+    feed["Assets"].append(
+        {
+            "PackageId": "CostFlow",
+            "Version": "2.2.2",
+            "Type": "Delta",
+            "FileName": "CostFlow-2.2.2-delta.nupkg",
+        }
+    )
+    feed_path.write_text(json.dumps(feed), encoding="utf-8")
+
+    scenario, gate, historical_binding = _write_business_release_evidence(tmp_path)
+    historical = _write_pre_sign_evidence(
+        tmp_path,
+        scenario=scenario,
+        gate=gate,
+        binding=historical_binding,
+    )
+    current_archive = tmp_path / "current-source.tar"
+    current_archive.write_bytes(b"current controlled source")
+    current_binding = {
+        **historical_binding,
+        "commit": "a" * 40,
+        "tree": "b" * 40,
+        "source_archive_path": str(current_archive.resolve()),
+        "source_archive_sha256": hashlib.sha256(current_archive.read_bytes()).hexdigest(),
+    }
+    p_identity = tmp_path / "gate-p.json"
+    t_identity = tmp_path / "gate-t.json"
+    for path in (p_identity, t_identity):
+        path.write_text(
+            json.dumps(
+                {
+                    "head": current_binding["commit"],
+                    "tree": current_binding["tree"],
+                    "tracked_dirty_count": 0,
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    def descriptor(path: Path) -> dict[str, object]:
+        return {
+            "path": str(path.resolve()),
+            "size": path.stat().st_size,
+            "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        }
+
+    full_gate = tmp_path / "current-full-quality-gate.json"
+    full_gate.write_text(
+        json.dumps(
+            {
+                "schema": "costflow.full_quality_gate.v1",
+                "formal": False,
+                "ready": False,
+                "terminal_status": "passed_non_formal",
+                "aggregate_exit_code": 0,
+                "worktree_clean": True,
+                "sections": {
+                    name: {"gating": True, "passed": True}
+                    for name in ("compile_pytest", "ruff", "generated_docs", "advisory_lint")
+                },
+                "phase7s_identity": {
+                    "P": {
+                        "manifest": {
+                            **descriptor(p_identity),
+                            "bytes": p_identity.stat().st_size,
+                        }
+                    },
+                    "T": {
+                        "manifest": {
+                            **descriptor(t_identity),
+                            "bytes": t_identity.stat().st_size,
+                        }
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    action_inventory = tmp_path / "current-action-inventory.json"
+    actions = [
+        {
+            "receipt_id": f"receipt-{index:02d}",
+            "category": "controlled_release",
+            "operation_id": f"operation:{index:02d}",
+            "semantic_control_id": f"control:{index:02d}",
+        }
+        for index in range(41)
+    ]
+    action_inventory.write_text(
+        json.dumps(
+            {
+                "schema": "costflow.signed_gui_action_manifest.v1",
+                "actions": actions,
+                "content_sha256": _canonical_sha256(
+                    {
+                        "schema": "costflow.signed_gui_action_manifest.v1",
+                        "actions": actions,
+                    }
+                ),
+            }
+        ),
+        encoding="utf-8",
+    )
+    signed_build = release_dir / "signed-build-2.2.2.json"
+    signed_build.write_text(
+        json.dumps(
+            module.build_controlled_signed_build_manifest(
+                release_dir,
+                version="2.2.2",
+                source_commit=current_binding["commit"],
+                source_tree=current_binding["tree"],
+                source_archive_path=current_archive,
+                build_invocation_id="3" * 32,
+                business_scenario_path=scenario,
+                business_gate_path=gate,
+                evidence_paths={**historical, "full_gate": full_gate},
+                candidate_action_inventory_path=action_inventory,
+                signer_thumbprint="B" * 40,
+            )
+        ),
+        encoding="utf-8",
+    )
+    with zipfile.ZipFile(release_dir / "CostFlow-win-Portable.zip") as archive:
+        launched_hash = hashlib.sha256(archive.read("current/CostFlow.exe")).hexdigest()
+    process_receipt = _write_signed_gui_process_receipt(
+        tmp_path,
+        binding=current_binding,
+        image_path="C:/Program Files/CostFlow/CostFlow.exe",
+        image_sha256=launched_hash,
+        pid=4321,
+        controlled_actions=actions,
+    )
+    signed_gui = tmp_path / "controlled-signed-gui.json"
+    signed_gui.write_text(
+        json.dumps(
+            {
+                "schema": "costflow.signed_gui_acceptance.v1",
+                "evidence_type": "signed_gui_acceptance",
+                "release_version": "2.2.2",
+                "terminal_status": "passed",
+                "ready": True,
+                "binding": current_binding,
+                "signer_thumbprint": "B" * 40,
+                "input_manifest": descriptor(signed_build),
+                "version_identity": {
+                    "about_version": "2.2.2",
+                    "installer_version": "2.2.2",
+                },
+                "checks": _signed_gui_checks(),
+                "process_receipt": descriptor(process_receipt),
+                "launched_image": {
+                    "pid": 4321,
+                    "path": "C:/Program Files/CostFlow/CostFlow.exe",
+                    "sha256": launched_hash,
+                    "expected_sha256": launched_hash,
+                    "path_matches_installed": True,
+                    "hash_matches_signed_manifest": True,
+                    "authenticode_status": "Valid",
+                    "signer_thumbprint": "B" * 40,
+                    "signature_valid": True,
+                    "error": None,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    evidence = {
+        **historical,
+        "full_gate": full_gate,
+        "signed_build_manifest": signed_build,
+        "actual_launched_image": signed_gui,
+        "signed_gui_acceptance": signed_gui,
+    }
+    return evidence, current_binding
+
+
 def test_r0_qt_reliability_runner_freezes_exact_sample_contract() -> None:
     from scripts import r0_qt_reliability as r0
 
@@ -2466,7 +2710,11 @@ def test_release_script_never_mutates_committed_version() -> None:
     assert "$firstControlledCommit -ne $sourceParent" in text
     assert "$secondControlledCommit -ne $sourceCommit.ToLower()" in text
     assert '"costflow/views/cloud_login_dialog.py"' in text
-    assert "product_recovery = [bool]$ControlledProductRecovery" in text
+    assert "ControlledRelease Gate P/T must be same-H" in text
+    assert "$controlledPaths.Count -ne 0" in text
+    assert "controlled-signed-build" in text
+    assert "--candidate-action-inventory $CandidateActionInventory" in text
+    assert "$controlledPreflight.controlled_release.action_count -ne 41" in text
     assert '[string]$DeltaBaselineNupkgPath = ""' in text
     assert "[switch]$ControlledDeltaRecovery" in text
     assert '$requiredDeltaBaselineVersion = "2.2.1"' in text
@@ -2480,9 +2728,10 @@ def test_release_script_never_mutates_committed_version() -> None:
     assert "$deltaFeedEntries.Count -ne 1" in text
     assert 'label = "delta_baseline_full_nupkg"' in text
     assert 'label = "delta_nupkg"' in text
-    assert "feed_entry_verified = $true" in text
+    assert "controlled signed build manifest generation failed" in text
+    assert "$controlledManifest.artifacts.Count -ne 8" in text
     assert "$controlledCommits.Count -ne 3" in text
-    assert "delta_recovery = [bool]$ControlledDeltaRecovery" in text
+    assert "[switch]$ControlledDeltaRecovery" in text
     assert '$_.FullName -ceq "lib/app/CostFlow.exe"' in text
     assert "$nupkgMainExeEntries.Count -ne 1" in text
     assert "$appDistMainExeSha256 -ne $nupkgMainExeSha256" in text
@@ -2610,6 +2859,84 @@ def test_prepared_manifest_accepts_each_explicit_raw_terminal_only_when_same_bin
     )
     assert manifest["evidence"]["actual_launched_image"]["launched_image"]["pid"] == 1234
     assert Path(scenario).is_file()
+
+
+def test_controlled_signed_manifest_reaches_phase8_evaluator_and_tampering_fails_closed(
+    tmp_path: Path,
+) -> None:
+    module = _load_promotion_module()
+    evidence, binding = _controlled_phase8_evidence(tmp_path)
+    release_dir = tmp_path / "release"
+
+    result = module.build_phase8_final_evaluator(
+        release_dir,
+        version="2.2.2",
+        source_commit=binding["commit"],
+        source_tree=binding["tree"],
+        source_archive_sha256=binding["source_archive_sha256"],
+        signer_thumbprint="B" * 40,
+        evidence_paths=evidence,
+    )
+
+    assert result["ready"] is True
+    assert result["terminal_status"] == "passed"
+    assert result["evidence"]["signed_build"]["controlled_release"]["action_count"] == 41
+    assert (
+        result["evidence"]["signed_build"]["controlled_release"]["delta"]["feed_entry_verified"]
+        is True
+    )
+
+    signed_path = evidence["signed_build_manifest"]
+    pristine = signed_path.read_text(encoding="utf-8")
+
+    def reject(mutator, expected: str) -> None:
+        payload = json.loads(pristine)
+        mutator(payload)
+        signed_path.write_text(json.dumps(payload), encoding="utf-8")
+        signed_gui_path = evidence["signed_gui_acceptance"]
+        signed_gui = json.loads(signed_gui_path.read_text(encoding="utf-8"))
+        signed_gui["input_manifest"]["size"] = signed_path.stat().st_size
+        signed_gui["input_manifest"]["sha256"] = hashlib.sha256(
+            signed_path.read_bytes()
+        ).hexdigest()
+        signed_gui_path.write_text(json.dumps(signed_gui), encoding="utf-8")
+        with pytest.raises(ValueError, match=expected):
+            module.build_phase8_final_evaluator(
+                release_dir,
+                version="2.2.2",
+                source_commit=binding["commit"],
+                source_tree=binding["tree"],
+                source_archive_sha256=binding["source_archive_sha256"],
+                signer_thumbprint="B" * 40,
+                evidence_paths=evidence,
+            )
+        signed_path.write_text(pristine, encoding="utf-8")
+        signed_gui["input_manifest"]["size"] = signed_path.stat().st_size
+        signed_gui["input_manifest"]["sha256"] = hashlib.sha256(
+            signed_path.read_bytes()
+        ).hexdigest()
+        signed_gui_path.write_text(json.dumps(signed_gui), encoding="utf-8")
+
+    reject(
+        lambda payload: payload["controlled_release"].__setitem__("gate_head", "c" * 40),
+        "same-H",
+    )
+    reject(
+        lambda payload: payload["required_pre_sign_evidence"]["candidate_behavior"].__setitem__(
+            "sha256", "d" * 64
+        ),
+        "candidate_behavior.*changed|descriptor",
+    )
+    reject(
+        lambda payload: payload["controlled_release"]["delta"].__setitem__(
+            "package_sha256", "e" * 64
+        ),
+        "delta",
+    )
+    reject(
+        lambda payload: payload.__setitem__("signer_thumbprint", "A" * 40),
+        "signer",
+    )
 
 
 def test_prepared_manifest_requires_full_cloud_zero_runtime_and_shipping_sections(
@@ -2940,13 +3267,13 @@ def test_release_build_is_no_cache_and_uses_frozen_source_archive() -> None:
     assert "[switch]$ControlledFullSetupVerifyRecovery" in text
     assert "$controlledCommits.Count -ne 4" in text
     assert '"scripts/build_full_setup.py"' in text
-    assert "full_setup_verify_recovery = [bool]$ControlledFullSetupVerifyRecovery" in text
+    assert "$controlledManifest.artifacts.Count -ne 8" in text
     assert "[switch]$ControlledTerminalProductRecovery" in text
     assert "$gateHead -eq $sourceCommit.ToLower()" in text
     assert "$gateTree -eq $sourceTree.ToLower()" in text
     assert "$sourceParent -eq $expectedTerminalRecoveryParent" in text
     assert '"business_api/compute_projection_jobs.py"' in text
-    assert "terminal_product_recovery = [bool]$ControlledTerminalProductRecovery" in text
+    assert "Controlled terminal product recovery requires the exact same-H product Gate" in text
     assert "$gateHead -eq $sourceParent" in text
     assert "$gateTree -eq $sourceParentTree" in text
     assert '"tests/test_release_222_contract.py"' in text

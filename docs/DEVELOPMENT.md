@@ -2051,6 +2051,12 @@ of the superseded harness and is not an acceptable 2.2.2 release contract.
 | Retired local save | — | **Not a 2.2.2 product operation** - shared-business writes use typed API mutations and PostgreSQL authority. |
 | Crash guard | — | **None** |
 
+Controlled-release test coverage constructs the consumable signed-build and
+Phase 8 evaluator inputs, then fail-closes on current-H, immutable historical
+descriptor, delta bytes/SHA and signer tampering. Its positive path carries all
+41 external-controller action/diagnostics descriptors through evaluator
+readback; string-only script assertions are not release reachability evidence.
+
 Focused projection/cancellation coverage in
 `test_leaf_flow_projection_jobs.py`, `test_compute_job_cancel_progress.py` and
 `test_phase9_staging_client_performance.py` proves that every configured
@@ -2495,15 +2501,26 @@ Portable `.portable` + `current/` layout, requires matching valid Authenticode
 signers for the main executable, Setup and required Full Setup, and produces all
 of them in the one no-cache build invocation. Full Setup has a separate
 fresh-install/start/login/signature acceptance receipt. The narrowly scoped
-`ControlledRelease` recovery entry may
-replace unavailable same-H formal inputs only with a complete GREEN non-formal
-Gate whose P/T manifests bind the direct parent. The clean successor may change
-only `release.ps1`, its existing contract test and this release documentation;
-an explicitly authorized product-recovery invocation may add exactly one second
-successor whose cumulative and per-commit paths match the fixed client/read-scope
-allowlist. Both entries reuse frozen GREEN business hashes and still require a fresh
-workspace, source archive, Full Setup and one signed no-cache asset set. Before the first
-production write, deployment verifies identity/size/hash/reference/readback for
+`ControlledRelease` recovery entry uses a complete GREEN non-formal Gate
+(`formal=false`, `ready=false`, `terminal_status=passed_non_formal`) whose clean
+P/T manifests bind the exact source commit and tree being built; the same-H
+source diff must be empty. Its signed-build preflight rehashes that current Gate
+and the current 41-action operation/control inventory before any packaging,
+while frozen Phase 2–7 GREEN evidence retains its original path, SHA-256, H and
+explicit provenance/waiver instead of being rewritten as current-H evidence.
+The signed manifest binds the 2.2.1 delta baseline, current full/delta packages
+and feed by bytes, SHA-256 and feed relation. The controlled evaluator alone
+understands this split authority: current evidence remains strict same-H,
+frozen evidence is rehashed against its immutable original descriptor, and the
+installed signed GUI receipt must come from a repository-external Windows UI
+controller. All 41 actions must match the current inventory and each action must
+carry a rehashed product-diagnostics observation for the witnessed PID and
+signed image; an internal Qt-driver signal count is not accepted for this
+controlled path. Ordinary Build/formal validation is unchanged. Historical
+explicitly authorized recovery switches remain fail-closed compatibility paths.
+Every controlled entry still requires a clean workspace, source archive, Full
+Setup and one signed no-cache asset set. Before the first production write,
+deployment verifies identity/size/hash/reference/readback for
 the production database, service source/image, environment, Compose, Kong,
 feed and firewall backups. It then applies ordered migrations 042 and 043,
 reads back their ledger, generated expressions and index definitions, upgrades

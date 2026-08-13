@@ -426,25 +426,19 @@ def _tracked_deploy_migration_expectations() -> dict[str, Any]:
 
     contracts = deploy._migration_contracts()
     schema_tokens = set().union(
-        *(
-            deploy._MIGRATION_SCHEMA_TOKENS[contract["version"]]
-            for contract in contracts
-        )
+        *(deploy._MIGRATION_SCHEMA_TOKENS[contract["version"]] for contract in contracts)
     )
     ledger_stdout = "".join(
-        f"{contract['version']}|{contract['filename']}|"
-        f"{contract['ledger_sha256']}\n"
+        f"{contract['version']}|{contract['filename']}|{contract['ledger_sha256']}\n"
         for contract in contracts
     )
     ledger_command = (
         "docker exec supabase-db psql -X -At -v ON_ERROR_STOP=1 "
-        "-U postgres -d postgres -c "
-        + shlex.quote(deploy._migration_ledger_readback_sql())
+        "-U postgres -d postgres -c " + shlex.quote(deploy._migration_ledger_readback_sql())
     )
     schema_command = (
         "docker exec supabase-db psql -X -At -v ON_ERROR_STOP=1 "
-        "-U postgres -d postgres -c "
-        + shlex.quote(deploy._migration_schema_readback_sql())
+        "-U postgres -d postgres -c " + shlex.quote(deploy._migration_schema_readback_sql())
     )
     return {
         "ordered_versions": [contract["version"] for contract in contracts],
@@ -455,13 +449,9 @@ def _tracked_deploy_migration_expectations() -> dict[str, Any]:
                 "migration_raw_sha256": contract["raw_sha256"],
                 "migration_ledger_sha256": contract["ledger_sha256"],
                 "schema_identity_sha256": deploy._canonical_sha256(
-                    sorted(
-                        deploy._MIGRATION_SCHEMA_TOKENS[contract["version"]]
-                    )
+                    sorted(deploy._MIGRATION_SCHEMA_TOKENS[contract["version"]])
                 ),
-                "schema_identity_count": len(
-                    deploy._MIGRATION_SCHEMA_TOKENS[contract["version"]]
-                ),
+                "schema_identity_count": len(deploy._MIGRATION_SCHEMA_TOKENS[contract["version"]]),
             }
             for contract in contracts
         ],
@@ -754,6 +744,333 @@ def build_signed_build_manifest(
     }
 
 
+def _load_controlled_full_gate(path: Path, *, current_binding: dict[str, str]) -> dict[str, Any]:
+    resolved = Path(path).resolve()
+    payload = _load_json_object(resolved)
+    sections = payload.get("sections")
+    sections = sections if isinstance(sections, dict) else {}
+    gating = [row for row in sections.values() if isinstance(row, dict) and row.get("gating")]
+    if (
+        payload.get("schema") != "costflow.full_quality_gate.v1"
+        or payload.get("formal") is not False
+        or payload.get("ready") is not False
+        or payload.get("terminal_status") != "passed_non_formal"
+        or payload.get("aggregate_exit_code") != 0
+        or payload.get("worktree_clean") is not True
+        or len(gating) != 4
+        or any(row.get("passed") is not True for row in gating)
+    ):
+        raise ValueError("controlled release full Gate is not terminal GREEN non-formal")
+    identities: list[dict[str, Any]] = []
+    phase7s = payload.get("phase7s_identity")
+    phase7s = phase7s if isinstance(phase7s, dict) else {}
+    for kind in ("P", "T"):
+        raw = phase7s.get(kind)
+        raw = raw if isinstance(raw, dict) else {}
+        manifest = raw.get("manifest")
+        manifest = dict(manifest) if isinstance(manifest, dict) else {}
+        if "size" not in manifest and "bytes" in manifest:
+            manifest["size"] = manifest["bytes"]
+        if "size" in manifest and "bytes" in manifest and manifest["size"] != manifest["bytes"]:
+            raise ValueError(f"controlled Gate {kind} identity size/bytes mismatch")
+        _descriptor, identity = _load_hashed_json_descriptor(
+            manifest, label=f"controlled Gate {kind} identity"
+        )
+        identities.append(identity)
+    expected = (current_binding["commit"], current_binding["tree"], 0)
+    if any(
+        (
+            str(identity.get("head") or "").lower(),
+            str(identity.get("tree") or "").lower(),
+            identity.get("tracked_dirty_count"),
+        )
+        != expected
+        for identity in identities
+    ):
+        raise ValueError("controlled release full Gate P/T is not same-H and clean")
+    return {
+        **_direct_evidence_descriptor(
+            resolved,
+            evidence_type="full_gate",
+            schema="costflow.full_quality_gate.v1",
+            release_binding=current_binding,
+        ),
+        "provenance": "current_h_non_formal_gate",
+    }
+
+
+def _load_controlled_action_inventory(
+    path: Path, *, current_binding: dict[str, str]
+) -> dict[str, Any]:
+    resolved = Path(path).resolve()
+    payload = _load_json_object(resolved)
+    actions = payload.get("actions")
+    actions = actions if isinstance(actions, list) else []
+    unsigned = {"schema": payload.get("schema"), "actions": actions}
+    if (
+        payload.get("schema") != "costflow.signed_gui_action_manifest.v1"
+        or payload.get("content_sha256") != _canonical_sha256(unsigned)
+        or len(actions) != 41
+    ):
+        raise ValueError(
+            "controlled release candidate action inventory is not the exact 41-action manifest"
+        )
+    operation_ids = [str(row.get("operation_id") or "") for row in actions if isinstance(row, dict)]
+    control_ids = [
+        str(row.get("semantic_control_id") or "") for row in actions if isinstance(row, dict)
+    ]
+    if (
+        len(operation_ids) != 41
+        or any(not value for value in operation_ids + control_ids)
+        or len(set(operation_ids)) != 41
+        or len(set(control_ids)) != 41
+    ):
+        raise ValueError("controlled release action operation/control mapping is incomplete")
+    return {
+        **_artifact_descriptor(resolved),
+        "schema": str(payload["schema"]),
+        "binding": current_binding,
+        "action_count": 41,
+        "content_sha256": str(payload["content_sha256"]),
+    }
+
+
+def build_controlled_signed_build_manifest(
+    release_dir: Path,
+    *,
+    version: str,
+    source_commit: str,
+    source_tree: str,
+    source_archive_path: Path,
+    build_invocation_id: str,
+    business_scenario_path: Path,
+    business_gate_path: Path,
+    evidence_paths: dict[str, Path],
+    candidate_action_inventory_path: Path,
+    signer_thumbprint: str,
+) -> dict[str, Any]:
+    """Build the Phase 8 controlled-release manifest without rewriting frozen evidence H."""
+
+    if str(version or "").strip() != "2.2.2" or set(evidence_paths) != set(PRE_SIGN_EVIDENCE_TYPES):
+        raise ValueError("controlled release pre-sign evidence matrix is incomplete")
+    invocation = str(build_invocation_id or "").strip().lower()
+    if re.fullmatch(r"[0-9a-f]{32}", invocation) is None:
+        raise ValueError("signed build invocation id is invalid")
+    archive = Path(source_archive_path).resolve()
+    current = {
+        "release_version": "2.2.2",
+        "commit": _require_hex(source_commit, 40, field="source_commit"),
+        "tree": _require_hex(source_tree, 40, field="source_tree"),
+        "source_archive_path": str(archive),
+        "source_archive_sha256": _sha256(archive),
+    }
+    formal = load_business_performance_binding(business_scenario_path, business_gate_path)
+    historical = _normalized_release_binding(
+        formal.get("binding"),
+        label="controlled release frozen BUSINESS binding",
+        require_archive_file=True,
+    )
+    for field in RELEASE_BINDING_FIELDS[5:]:
+        current[field] = historical[field]
+    current = _normalized_release_binding(
+        current, label="controlled release current binding", require_archive_file=True
+    )
+    context = {
+        "business_evidence": formal["business_evidence"],
+        "business_host_validation": formal["host_validation"],
+    }
+    frozen: dict[str, Any] = {}
+    for evidence_type in PRE_SIGN_EVIDENCE_TYPES[:-1]:
+        descriptor = _load_prepared_gate_evidence(
+            evidence_paths[evidence_type],
+            evidence_type=evidence_type,
+            release_binding=historical,
+            signed_build=context,
+        )
+        frozen[evidence_type] = {
+            **descriptor,
+            "original_binding": historical,
+            "provenance": "immutable_phase2_7_green",
+            "waiver": (
+                "accepted_projection_31_6s_61_2s"
+                if evidence_type == "current_source_performance"
+                else "phase2_7_frozen_green_reuse"
+            ),
+        }
+    frozen["full_gate"] = _load_controlled_full_gate(
+        evidence_paths["full_gate"], current_binding=current
+    )
+    action_inventory = _load_controlled_action_inventory(
+        candidate_action_inventory_path, current_binding=current
+    )
+    root = Path(release_dir).resolve()
+    portable = root / "CostFlow-win-Portable.zip"
+    with zipfile.ZipFile(portable) as portable_archive:
+        portable_exe = portable_archive.read("current/CostFlow.exe")
+    artifact_paths = (
+        ("setup", "CostFlow-win-Setup.exe"),
+        ("portable_zip", portable.name),
+        ("delta_baseline_full_nupkg", "CostFlow-2.2.1-full.nupkg"),
+        ("full_nupkg", "CostFlow-2.2.2-full.nupkg"),
+        ("delta_nupkg", "CostFlow-2.2.2-delta.nupkg"),
+        ("full_setup", "CostFlow-Full-Setup-2.2.2.exe"),
+        ("feed", FEED_NAME),
+    )
+    artifacts = [
+        {
+            "label": label,
+            "path": name,
+            "size": (root / name).stat().st_size,
+            "sha256": _sha256(root / name),
+        }
+        for label, name in artifact_paths
+    ]
+    artifacts.insert(
+        2,
+        {
+            "label": "portable_exe",
+            "path": f"{portable.name}::current/CostFlow.exe",
+            "size": len(portable_exe),
+            "sha256": hashlib.sha256(portable_exe).hexdigest(),
+        },
+    )
+    feed = _load_json_object(root / FEED_NAME)
+    delta_entries = [
+        row
+        for row in (feed.get("Assets") if isinstance(feed.get("Assets"), list) else [])
+        if isinstance(row, dict)
+        and row.get("Version") == "2.2.2"
+        and row.get("Type") == "Delta"
+        and row.get("FileName") == "CostFlow-2.2.2-delta.nupkg"
+    ]
+    if len(delta_entries) != 1:
+        raise ValueError("controlled release delta feed relation is invalid")
+    by_label = {row["label"]: row for row in artifacts}
+    controlled = {
+        "gate_head": current["commit"],
+        "gate_tree": current["tree"],
+        "successor_paths": [],
+        "projection_performance_waiver": "accepted_projection_31_6s_61_2s",
+        "candidate_action_inventory": action_inventory,
+        "action_count": 41,
+        "delta": {
+            "baseline_version": "2.2.1",
+            "baseline_path": by_label["delta_baseline_full_nupkg"]["path"],
+            "baseline_bytes": by_label["delta_baseline_full_nupkg"]["size"],
+            "baseline_sha256": by_label["delta_baseline_full_nupkg"]["sha256"],
+            "full_path": by_label["full_nupkg"]["path"],
+            "full_bytes": by_label["full_nupkg"]["size"],
+            "full_sha256": by_label["full_nupkg"]["sha256"],
+            "package_path": by_label["delta_nupkg"]["path"],
+            "package_bytes": by_label["delta_nupkg"]["size"],
+            "package_sha256": by_label["delta_nupkg"]["sha256"],
+            "feed_path": by_label["feed"]["path"],
+            "feed_bytes": by_label["feed"]["size"],
+            "feed_sha256": by_label["feed"]["sha256"],
+            "feed_entry_verified": True,
+        },
+    }
+    return {
+        "schema": SIGNED_BUILD_SCHEMA,
+        "release_version": "2.2.2",
+        "build_invocation_id": invocation,
+        "asset_set_sha256": _canonical_sha256(
+            {"build_invocation_id": invocation, "artifacts": artifacts}
+        ),
+        "binding": current,
+        "business_evidence": formal["business_evidence"],
+        "business_host_validation": formal["host_validation"],
+        "required_pre_sign_evidence": frozen,
+        "controlled_release": controlled,
+        "signer_thumbprint": _require_hex(signer_thumbprint, 40, field="signer_thumbprint").upper(),
+        "artifacts": artifacts,
+    }
+
+
+def build_controlled_signed_build_preflight(
+    *,
+    version: str,
+    source_commit: str,
+    source_tree: str,
+    source_archive_path: Path,
+    build_invocation_id: str,
+    business_scenario_path: Path,
+    business_gate_path: Path,
+    evidence_paths: dict[str, Path],
+    candidate_action_inventory_path: Path,
+) -> dict[str, Any]:
+    """Prove the controlled evidence graph is consumable before signing starts."""
+
+    if str(version or "").strip() != "2.2.2" or set(evidence_paths) != set(PRE_SIGN_EVIDENCE_TYPES):
+        raise ValueError("controlled release pre-sign evidence matrix is incomplete")
+    invocation = str(build_invocation_id or "").strip().lower()
+    if re.fullmatch(r"[0-9a-f]{32}", invocation) is None:
+        raise ValueError("signed build invocation id is invalid")
+    archive = Path(source_archive_path).resolve()
+    formal = load_business_performance_binding(business_scenario_path, business_gate_path)
+    historical = _normalized_release_binding(
+        formal.get("binding"),
+        label="controlled release frozen BUSINESS binding",
+        require_archive_file=True,
+    )
+    current = {
+        **historical,
+        "commit": _require_hex(source_commit, 40, field="source_commit"),
+        "tree": _require_hex(source_tree, 40, field="source_tree"),
+        "source_archive_path": str(archive),
+        "source_archive_sha256": _sha256(archive),
+    }
+    current = _normalized_release_binding(
+        current, label="controlled release current binding", require_archive_file=True
+    )
+    context = {
+        "business_evidence": formal["business_evidence"],
+        "business_host_validation": formal["host_validation"],
+    }
+    evidence: dict[str, Any] = {}
+    for evidence_type in PRE_SIGN_EVIDENCE_TYPES[:-1]:
+        descriptor = _load_prepared_gate_evidence(
+            evidence_paths[evidence_type],
+            evidence_type=evidence_type,
+            release_binding=historical,
+            signed_build=context,
+        )
+        evidence[evidence_type] = {
+            **descriptor,
+            "original_binding": historical,
+            "provenance": "immutable_phase2_7_green",
+            "waiver": (
+                "accepted_projection_31_6s_61_2s"
+                if evidence_type == "current_source_performance"
+                else "phase2_7_frozen_green_reuse"
+            ),
+        }
+    evidence["full_gate"] = _load_controlled_full_gate(
+        evidence_paths["full_gate"], current_binding=current
+    )
+    inventory = _load_controlled_action_inventory(
+        candidate_action_inventory_path, current_binding=current
+    )
+    return {
+        "schema": SIGNED_BUILD_PREFLIGHT_SCHEMA,
+        "release_version": "2.2.2",
+        "build_invocation_id": invocation,
+        "binding": current,
+        "business_evidence": formal["business_evidence"],
+        "business_host_validation": formal["host_validation"],
+        "required_evidence": evidence,
+        "controlled_release": {
+            "gate_head": current["commit"],
+            "gate_tree": current["tree"],
+            "successor_paths": [],
+            "candidate_action_inventory": inventory,
+            "action_count": 41,
+            "projection_performance_waiver": "accepted_projection_31_6s_61_2s",
+        },
+        "ready": True,
+    }
+
+
 def _metadata_issues(root: Path, *, version: str, asset_names: set[str]) -> list[str]:
     issues: list[str] = []
     referenced: set[str] = set()
@@ -844,9 +1161,7 @@ def _validated_production_smoke(
     _validate_full_entry_smoke(payload)
     if payload.get("blocking_failures") != []:
         raise ValueError("production_smoke contains blocking failures")
-    if {str(item.get("label") or "") for item in artifacts} != {
-        "production_smoke_machine_result"
-    }:
+    if {str(item.get("label") or "") for item in artifacts} != {"production_smoke_machine_result"}:
         raise ValueError("production_smoke must bind exactly one machine result")
     machine_path = Path(artifacts[0]["path"])
     machine = _load_json_object(machine_path)
@@ -867,8 +1182,7 @@ def _validated_production_smoke(
     formal = formal if isinstance(formal, dict) else {}
     if (
         formal.get("schema") != "costflow.production_smoke_machine.v1"
-        or formal.get("required_static_checks")
-        != sorted(PRODUCTION_SMOKE_REQUIRED_STATIC_CHECKS)
+        or formal.get("required_static_checks") != sorted(PRODUCTION_SMOKE_REQUIRED_STATIC_CHECKS)
         or formal.get("passed") is not True
         or formal.get("failures") != []
     ):
@@ -1002,14 +1316,11 @@ def _validated_public_ingress_machine_proofs(
             and item.get("enabled") is True
         ]
         if (
-            snapshot.get("schema")
-            != "costflow.public_8443_ingress_snapshot.v1"
+            snapshot.get("schema") != "costflow.public_8443_ingress_snapshot.v1"
             or snapshot.get("phase") != phase
             or bool(public_8443) is not expected_open
         ):
-            raise ValueError(
-                f"public_ingress_cutover {label} does not prove expected 8443 state"
-            )
+            raise ValueError(f"public_ingress_cutover {label} does not prove expected 8443 state")
         snapshot_rule_states[label] = rules
     before_rules = snapshot_rule_states["before_snapshot"]
     reopened_rules = snapshot_rule_states["reopened_snapshot"]
@@ -1034,9 +1345,7 @@ def _validated_public_ingress_machine_proofs(
             or legacy.get("port") != 8443
             or legacy.get("reachable") is not expected_reachable
         ):
-            raise ValueError(
-                f"public_ingress_cutover {label} does not prove expected reachability"
-            )
+            raise ValueError(f"public_ingress_cutover {label} does not prove expected reachability")
         _validate_full_entry_smoke({"full_entry_smoke": probe.get("domain_https")})
 
 
@@ -1215,47 +1524,87 @@ def _load_signed_build_evidence(
     signer = str(payload.get("signer_thumbprint") or "").strip().upper()
     if signer != signer_thumbprint:
         raise ValueError("signed build manifest signer does not match prepared signer")
+    controlled = payload.get("controlled_release")
+    controlled = controlled if isinstance(controlled, dict) else None
+    if controlled is not None and (
+        str(controlled.get("gate_head") or "").lower() != binding["commit"]
+        or str(controlled.get("gate_tree") or "").lower() != binding["tree"]
+        or controlled.get("successor_paths") != []
+    ):
+        raise ValueError("controlled release Gate is not same-H with an empty diff")
     business_evidence = payload.get("business_evidence")
     business_evidence = business_evidence if isinstance(business_evidence, dict) else {}
     scenario_descriptor = business_evidence.get("scenario")
     gate_descriptor = business_evidence.get("gate")
     if not isinstance(scenario_descriptor, dict) or not isinstance(gate_descriptor, dict):
         raise ValueError("signed build manifest BUSINESS evidence descriptors are missing")
+    business_expected = binding
+    if controlled is not None:
+        declared_matrix = payload.get("required_pre_sign_evidence")
+        declared_matrix = declared_matrix if isinstance(declared_matrix, dict) else {}
+        business_terminal = declared_matrix.get("business_terminal")
+        business_terminal = business_terminal if isinstance(business_terminal, dict) else {}
+        business_expected = _normalized_release_binding(
+            business_terminal.get("original_binding"),
+            label="controlled release frozen BUSINESS binding",
+            require_archive_file=True,
+        )
     verified_binding, verified_descriptors, verified_host_validation = _business_release_binding(
         Path(str(scenario_descriptor.get("path") or "")),
         Path(str(gate_descriptor.get("path") or "")),
-        expected_commit=binding["commit"],
-        expected_tree=binding["tree"],
+        expected_commit=business_expected["commit"],
+        expected_tree=business_expected["tree"],
     )
     if (
-        verified_binding != binding
+        verified_binding != business_expected
         or verified_descriptors != business_evidence
         or verified_host_validation != payload.get("business_host_validation")
     ):
         raise ValueError("signed build manifest BUSINESS evidence changed after signing")
     declared_pre_sign = payload.get("required_pre_sign_evidence")
-    declared_pre_sign = (
-        declared_pre_sign if isinstance(declared_pre_sign, dict) else {}
-    )
+    declared_pre_sign = declared_pre_sign if isinstance(declared_pre_sign, dict) else {}
     if set(declared_pre_sign) != set(PRE_SIGN_EVIDENCE_TYPES):
         raise ValueError("signed build manifest pre-sign evidence matrix is incomplete")
     verified_pre_sign: dict[str, Any] = {}
     for evidence_type in PRE_SIGN_EVIDENCE_TYPES:
         declared = declared_pre_sign.get(evidence_type)
         if not isinstance(declared, dict):
-            raise ValueError(
-                f"signed build manifest {evidence_type} descriptor is missing"
+            raise ValueError(f"signed build manifest {evidence_type} descriptor is missing")
+        if controlled is not None and evidence_type == "full_gate":
+            actual = _load_controlled_full_gate(
+                Path(str(declared.get("path") or "")), current_binding=binding
             )
-        actual = _load_prepared_gate_evidence(
-            Path(str(declared.get("path") or "")),
-            evidence_type=evidence_type,
-            release_binding=binding,
-            signed_build=payload,
-        )
+        else:
+            evidence_binding = binding
+            if controlled is not None:
+                evidence_binding = _normalized_release_binding(
+                    declared.get("original_binding"),
+                    label=f"controlled release {evidence_type} original binding",
+                    require_archive_file=True,
+                )
+                if evidence_binding != business_expected:
+                    raise ValueError(
+                        f"controlled release {evidence_type} historical binding changed"
+                    )
+            actual = _load_prepared_gate_evidence(
+                Path(str(declared.get("path") or "")),
+                evidence_type=evidence_type,
+                release_binding=evidence_binding,
+                signed_build=payload,
+            )
+            if controlled is not None:
+                actual = {
+                    **actual,
+                    "original_binding": evidence_binding,
+                    "provenance": "immutable_phase2_7_green",
+                    "waiver": (
+                        "accepted_projection_31_6s_61_2s"
+                        if evidence_type == "current_source_performance"
+                        else "phase2_7_frozen_green_reuse"
+                    ),
+                }
         if actual != declared:
-            raise ValueError(
-                f"signed build manifest {evidence_type} changed after signing"
-            )
+            raise ValueError(f"signed build manifest {evidence_type} changed after signing")
         verified_pre_sign[evidence_type] = actual
 
     raw_artifacts = payload.get("artifacts")
@@ -1343,11 +1692,46 @@ def _load_signed_build_evidence(
         "full_setup",
         "feed",
     }
+    if controlled is not None:
+        required |= {"delta_baseline_full_nupkg", "delta_nupkg"}
     if set(seen) != required:
         raise ValueError(
             f"signed build artifact matrix mismatch: missing={sorted(required - seen)}, "
             f"extra={sorted(seen - required)}"
         )
+    controlled_descriptor = None
+    if controlled is not None:
+        inventory = controlled.get("candidate_action_inventory")
+        inventory = inventory if isinstance(inventory, dict) else {}
+        verified_inventory = _load_controlled_action_inventory(
+            Path(str(inventory.get("path") or "")), current_binding=binding
+        )
+        if verified_inventory != inventory or controlled.get("action_count") != 41:
+            raise ValueError("controlled release candidate action inventory changed")
+        delta = controlled.get("delta")
+        delta = delta if isinstance(delta, dict) else {}
+        artifact_by_label = {row["label"]: row for row in artifacts}
+        expected_delta = {
+            "baseline_version": "2.2.1",
+            "baseline_path": artifact_by_label["delta_baseline_full_nupkg"]["path"],
+            "baseline_bytes": artifact_by_label["delta_baseline_full_nupkg"]["size"],
+            "baseline_sha256": artifact_by_label["delta_baseline_full_nupkg"]["sha256"],
+            "full_path": artifact_by_label["full_nupkg"]["path"],
+            "full_bytes": artifact_by_label["full_nupkg"]["size"],
+            "full_sha256": artifact_by_label["full_nupkg"]["sha256"],
+            "package_path": artifact_by_label["delta_nupkg"]["path"],
+            "package_bytes": artifact_by_label["delta_nupkg"]["size"],
+            "package_sha256": artifact_by_label["delta_nupkg"]["sha256"],
+            "feed_path": artifact_by_label["feed"]["path"],
+            "feed_bytes": artifact_by_label["feed"]["size"],
+            "feed_sha256": artifact_by_label["feed"]["sha256"],
+            "feed_entry_verified": True,
+        }
+        for field in ("baseline_path", "full_path", "package_path", "feed_path"):
+            expected_delta[field] = Path(str(expected_delta[field])).name
+        if delta != expected_delta:
+            raise ValueError("controlled release delta bytes/SHA/feed relation changed")
+        controlled_descriptor = {**controlled, "candidate_action_inventory": verified_inventory}
     return (
         {
             "path": str(resolved),
@@ -1364,6 +1748,7 @@ def _load_signed_build_evidence(
             "business_host_validation": verified_host_validation,
             "required_pre_sign_evidence": verified_pre_sign,
             "artifacts": artifacts,
+            **({"controlled_release": controlled_descriptor} if controlled_descriptor else {}),
         },
         binding,
     )
@@ -1458,19 +1843,48 @@ def _load_signed_gui_acceptance(
         raise ValueError("signed GUI process challenge is invalid")
 
     process = (
-        process_receipt.get("process")
-        if isinstance(process_receipt.get("process"), dict)
-        else {}
+        process_receipt.get("process") if isinstance(process_receipt.get("process"), dict) else {}
     )
     if (
         process.get("frozen") is not True
         or process.get("pid") != launched.get("pid")
         or str(process.get("image_path") or "").strip().casefold()
         != str(launched.get("path") or "").strip().casefold()
-        or str(process.get("image_sha256") or "").strip().lower()
-        != expected_image_sha
+        or str(process.get("image_sha256") or "").strip().lower() != expected_image_sha
     ):
         raise ValueError("signed GUI process image does not match the outer witness")
+
+    controlled = signed_build.get("controlled_release")
+    controlled = controlled if isinstance(controlled, dict) else None
+    controlled_action_pairs: set[tuple[str, str]] | None = None
+    if controlled is not None:
+        controller = process_receipt.get("controller")
+        controller = controller if isinstance(controller, dict) else {}
+        if (
+            controller.get("schema") != "costflow.external_windows_ui_controller.v1"
+            or controller.get("execution_boundary") != "repository_external"
+            or controller.get("internal_product_driver") is not False
+            or controller.get("pid") != process.get("pid")
+            or str(controller.get("image_path") or "").strip().casefold()
+            != str(process.get("image_path") or "").strip().casefold()
+            or str(controller.get("image_sha256") or "").strip().lower() != expected_image_sha
+        ):
+            raise ValueError("controlled signed GUI external controller boundary is invalid")
+        inventory = controlled.get("candidate_action_inventory")
+        inventory = inventory if isinstance(inventory, dict) else {}
+        inventory_payload = _load_json_object(Path(str(inventory.get("path") or "")))
+        inventory_actions = inventory_payload.get("actions")
+        inventory_actions = inventory_actions if isinstance(inventory_actions, list) else []
+        controlled_action_pairs = {
+            (
+                str(row.get("operation_id") or "").strip(),
+                str(row.get("semantic_control_id") or "").strip(),
+            )
+            for row in inventory_actions
+            if isinstance(row, dict)
+        }
+        if len(controlled_action_pairs) != 41:
+            raise ValueError("controlled signed GUI action inventory is incomplete")
 
     plan = process_receipt.get("plan")
     plan = plan if isinstance(plan, dict) else {}
@@ -1488,36 +1902,56 @@ def _load_signed_gui_acceptance(
     if not isinstance(actions, list) or not actions:
         raise ValueError("signed GUI process action receipts are missing")
     receipt_ids: set[str] = set()
-    categories: dict[str, set[str]] = {
-        category: set() for category in SIGNED_GUI_INNER_MATRIX
-    }
+    observed_action_pairs: set[tuple[str, str]] = set()
+    categories: dict[str, set[str]] = {category: set() for category in SIGNED_GUI_INNER_MATRIX}
     for index, raw in enumerate(actions):
         row = raw if isinstance(raw, dict) else {}
         receipt_id = str(row.get("receipt_id") or "").strip()
         category = str(row.get("category") or "").strip()
+        operation_id = str(row.get("operation_id") or "").strip()
+        semantic_control_id = str(row.get("semantic_control_id") or "").strip()
         if (
             not receipt_id
             or receipt_id in receipt_ids
             or category not in categories
             or row.get("result") != "PASS"
-            or not str(row.get("operation_id") or "").strip()
-            or not str(row.get("semantic_control_id") or "").strip()
-            or int(row.get("signal_count") or 0) < 1
+            or not operation_id
+            or not semantic_control_id
+            or (controlled is None and int(row.get("signal_count") or 0) < 1)
         ):
             raise ValueError(f"signed GUI process action receipt is invalid: {index}")
+        if controlled is not None:
+            observation_descriptor, observation = _load_hashed_json_descriptor(
+                row.get("diagnostics_observation"),
+                label=f"controlled signed GUI diagnostics observation {index}",
+                base_dir=resolved.parent,
+            )
+            observation_state_sha = str(observation.get("observed_state_sha256") or "").lower()
+            if (
+                observation.get("schema") != "costflow.signed_gui_action_diagnostic.v1"
+                or observation.get("terminal_status") != "passed"
+                or observation.get("pid") != process.get("pid")
+                or str(observation.get("image_sha256") or "").lower() != expected_image_sha
+                or observation.get("operation_id") != operation_id
+                or observation.get("semantic_control_id") != semantic_control_id
+                or not re.fullmatch(r"[0-9a-f]{64}", observation_state_sha)
+            ):
+                raise ValueError(
+                    f"controlled signed GUI diagnostics observation is invalid: {index}"
+                )
+            if row.get("diagnostics_observation") != observation_descriptor:
+                raise ValueError(f"controlled signed GUI diagnostics descriptor changed: {index}")
+            observed_action_pairs.add((operation_id, semantic_control_id))
         receipt_ids.add(receipt_id)
         categories[category].add(receipt_id)
+    if controlled_action_pairs is not None and observed_action_pairs != controlled_action_pairs:
+        raise ValueError("controlled signed GUI actions do not match the 41-action inventory")
     actions_sha = str(process_receipt.get("actions_sha256") or "").strip().lower()
-    if (
-        not re.fullmatch(r"[0-9a-f]{64}", actions_sha)
-        or actions_sha != _canonical_sha256(actions)
-    ):
+    if not re.fullmatch(r"[0-9a-f]{64}", actions_sha) or actions_sha != _canonical_sha256(actions):
         raise ValueError("signed GUI process action receipt hash mismatch")
 
     process_matrix = (
-        process_receipt.get("matrix")
-        if isinstance(process_receipt.get("matrix"), dict)
-        else {}
+        process_receipt.get("matrix") if isinstance(process_receipt.get("matrix"), dict) else {}
     )
     if set(process_matrix) != set(SIGNED_GUI_INNER_MATRIX):
         raise ValueError("signed GUI process matrix is incomplete")
@@ -1565,8 +1999,7 @@ def _load_signed_gui_acceptance(
         parsed = urlsplit(str(endpoint.get(field) or ""))
         if (
             parsed.scheme not in {"http", "https"}
-            or str(parsed.hostname or "").casefold()
-            not in {"127.0.0.1", "localhost", "::1"}
+            or str(parsed.hostname or "").casefold() not in {"127.0.0.1", "localhost", "::1"}
             or not parsed.port
         ):
             raise ValueError(f"signed GUI candidate endpoint is not loopback: {field}")
@@ -1583,18 +2016,12 @@ def _load_signed_gui_acceptance(
     if set(high_risk_matrix) != set(SIGNED_GUI_REQUIRED_MATRIX):
         raise ValueError("signed GUI high-risk matrix is incomplete")
     failed_high_risk = sorted(
-        field
-        for field in SIGNED_GUI_REQUIRED_MATRIX
-        if high_risk_matrix.get(field) is not True
+        field for field in SIGNED_GUI_REQUIRED_MATRIX if high_risk_matrix.get(field) is not True
     )
     if failed_high_risk:
-        raise ValueError(
-            f"signed GUI high-risk matrix is not GREEN: {failed_high_risk}"
-        )
+        raise ValueError(f"signed GUI high-risk matrix is not GREEN: {failed_high_risk}")
     for category in SIGNED_GUI_INNER_MATRIX:
-        if high_risk_matrix.get(category) is not bool(
-            process_matrix[category].get("ready")
-        ):
+        if high_risk_matrix.get(category) is not bool(process_matrix[category].get("ready")):
             raise ValueError(
                 f"signed GUI high-risk matrix is not derived from process receipt: {category}"
             )
@@ -1682,19 +2109,28 @@ def build_phase8_final_evaluator(
         signer_thumbprint=signer,
     )
     declared_pre_sign = signed_build["required_pre_sign_evidence"]
-    verified_pre_sign = {
-        evidence_type: _load_prepared_gate_evidence(
-            evidence_paths[evidence_type],
-            evidence_type=evidence_type,
-            release_binding=release_binding,
-            signed_build=signed_build,
-        )
-        for evidence_type in PRE_SIGN_EVIDENCE_TYPES
-    }
+    if signed_build.get("controlled_release"):
+        for evidence_type in PRE_SIGN_EVIDENCE_TYPES:
+            if (
+                Path(str(declared_pre_sign[evidence_type].get("path") or "")).resolve()
+                != Path(evidence_paths[evidence_type]).resolve()
+            ):
+                raise ValueError(
+                    f"Phase 8 controlled {evidence_type} path differs from the signed manifest"
+                )
+        verified_pre_sign = declared_pre_sign
+    else:
+        verified_pre_sign = {
+            evidence_type: _load_prepared_gate_evidence(
+                evidence_paths[evidence_type],
+                evidence_type=evidence_type,
+                release_binding=release_binding,
+                signed_build=signed_build,
+            )
+            for evidence_type in PRE_SIGN_EVIDENCE_TYPES
+        }
     if verified_pre_sign != declared_pre_sign:
-        raise ValueError(
-            "Phase 8 evaluator pre-sign evidence differs from the signed manifest"
-        )
+        raise ValueError("Phase 8 evaluator pre-sign evidence differs from the signed manifest")
     signed_gui, actual_launched = _load_signed_gui_acceptance(
         evidence_paths["signed_gui_acceptance"],
         release_binding=release_binding,
@@ -1724,9 +2160,7 @@ def build_phase8_final_evaluator(
             "candidate_behavior": verified_pre_sign["candidate_behavior"],
             "full_cloud_authority": verified_pre_sign["full_cloud_authority"],
             "application_restore": verified_pre_sign["application_restore"],
-            "current_source_performance": verified_pre_sign[
-                "current_source_performance"
-            ],
+            "current_source_performance": verified_pre_sign["current_source_performance"],
             "quality": verified_pre_sign["full_gate"],
             "signed_build": signed_build,
             "actual_image": actual_launched,
@@ -1797,8 +2231,7 @@ def _validated_post_promote(
         "feed_readback": dict(feed),
         "min_client_floor": dict(floor),
         "client_update_matrix": {
-            context: dict(matrix[context])
-            for context in ("host", "windows_sandbox")
+            context: dict(matrix[context]) for context in ("host", "windows_sandbox")
         },
         "production_smoke_ready": True,
     }
@@ -1866,9 +2299,7 @@ def _validated_deployed_source(
         != source
         or not re.fullmatch(
             r"[0-9a-f]{64}",
-            str(backup_receipt.get("production_identity_sha256") or "")
-            .strip()
-            .lower(),
+            str(backup_receipt.get("production_identity_sha256") or "").strip().lower(),
         )
     ):
         raise ValueError("production pre-write backup artifact is not ready or bound")
@@ -1879,9 +2310,7 @@ def _validated_deployed_source(
     expected_migration = _tracked_deploy_migration_expectations()
     expected_migrations = expected_migration["migrations"]
     observed_migrations = migration.get("migrations")
-    observed_migrations = (
-        observed_migrations if isinstance(observed_migrations, list) else []
-    )
+    observed_migrations = observed_migrations if isinstance(observed_migrations, list) else []
     if (
         migration.get("ordered_versions") != expected_migration["ordered_versions"]
         or len(observed_migrations) != len(expected_migrations)
@@ -1894,16 +2323,12 @@ def _validated_deployed_source(
                 strict=True,
             )
         )
-        or migration.get("ledger_readback_sha256")
-        != expected_migration["ledger_readback_sha256"]
-        or migration.get("schema_identity_count")
-        != expected_migration["schema_identity_count"]
-        or migration.get("schema_identity_sha256")
-        != expected_migration["schema_identity_sha256"]
+        or migration.get("ledger_readback_sha256") != expected_migration["ledger_readback_sha256"]
+        or migration.get("schema_identity_count") != expected_migration["schema_identity_count"]
+        or migration.get("schema_identity_sha256") != expected_migration["schema_identity_sha256"]
         or migration.get("generated_expression_sha256")
         != expected_migration["generated_expression_sha256"]
-        or migration.get("index_definition_sha256")
-        != expected_migration["index_definition_sha256"]
+        or migration.get("index_definition_sha256") != expected_migration["index_definition_sha256"]
         or migration.get("verified") is not True
     ):
         raise ValueError("production migration 042+043 ledger/schema readback is not GREEN")
@@ -1922,8 +2347,7 @@ def _validated_deployed_source(
             or upgrade.get("mismatch_count") != 0
             or coverage.get("authority") != "active_leaf_source_identity"
             or coverage.get("verified") is not True
-            or coverage.get("active_identity_count")
-            != coverage.get("current_resolution_count")
+            or coverage.get("active_identity_count") != coverage.get("current_resolution_count")
             or any(
                 coverage.get(key) != 0
                 for key in (
@@ -1935,9 +2359,7 @@ def _validated_deployed_source(
                 )
             )
         ):
-            raise ValueError(
-                f"production vendor resolution upgrade is not GREEN: {stage}"
-            )
+            raise ValueError(f"production vendor resolution upgrade is not GREEN: {stage}")
     receipts = deployment.get("command_receipts")
     receipts = receipts if isinstance(receipts, list) else []
     required_receipt_stages = (
@@ -1954,13 +2376,10 @@ def _validated_deployed_source(
         "readback:containers",
     )
     observed_receipt_stages = [
-        str(item.get("stage") or "") if isinstance(item, dict) else ""
-        for item in receipts
+        str(item.get("stage") or "") if isinstance(item, dict) else "" for item in receipts
     ]
     if observed_receipt_stages != list(required_receipt_stages):
-        raise ValueError(
-            "production deploy command receipt sequence is not exact"
-        )
+        raise ValueError("production deploy command receipt sequence is not exact")
     expected_command_hashes = expected_migration["command_sha256"]
     for stage, receipt in zip(required_receipt_stages, receipts, strict=True):
         if (
@@ -1972,8 +2391,7 @@ def _validated_deployed_source(
             )
             or (
                 stage in expected_command_hashes
-                and receipt.get("command_sha256")
-                != expected_command_hashes[stage]
+                and receipt.get("command_sha256") != expected_command_hashes[stage]
             )
         ):
             raise ValueError(f"production migration command receipt is not GREEN: {stage}")
@@ -2169,10 +2587,8 @@ def _load_bound_evidence(
                 or isinstance(receipt.get("stderr_bytes"), bool)
                 or int(receipt["stdout_bytes"]) < 0
                 or int(receipt["stderr_bytes"]) < 0
-                or re.fullmatch(r"[0-9a-f]{64}", str(receipt.get("stdout_sha256") or ""))
-                is None
-                or re.fullmatch(r"[0-9a-f]{64}", str(receipt.get("stderr_sha256") or ""))
-                is None
+                or re.fullmatch(r"[0-9a-f]{64}", str(receipt.get("stdout_sha256") or "")) is None
+                or re.fullmatch(r"[0-9a-f]{64}", str(receipt.get("stderr_sha256") or "")) is None
             ):
                 raise ValueError("focused_static command receipt is invalid or RED")
         extras["command_receipts"] = [dict(receipt) for receipt in receipts]
@@ -2357,9 +2773,7 @@ def _load_local_dump_restore_receipt(
         "commit": release_binding["commit"],
         "tree": release_binding["tree"],
         "source_archive_sha256": release_binding["source_archive_sha256"],
-        "canonical_snapshot_sha256": release_binding[
-            "canonical_snapshot_sha256"
-        ],
+        "canonical_snapshot_sha256": release_binding["canonical_snapshot_sha256"],
         "active_source_count": 30_685,
     }
     if raw_binding != expected_binding:
@@ -2412,8 +2826,7 @@ def _load_local_dump_restore_receipt(
         or not isinstance(container.get("port"), int)
         or isinstance(container.get("port"), bool)
         or container.get("port", 0) < 1
-        or re.fullmatch(r"[0-9a-f]{64}", str(container.get("id") or ""))
-        is None
+        or re.fullmatch(r"[0-9a-f]{64}", str(container.get("id") or "")) is None
         or not str(container.get("run_id") or "")
         or not str(container.get("name") or "").startswith("costflow-restore-")
     ):
@@ -2433,10 +2846,8 @@ def _load_local_dump_restore_receipt(
         verification.get("requested") is not True
         or verification.get("status") != "passed"
         or verification.get("returncode") != 0
-        or verification.get("artifact_bytes")
-        != application_restore.get("size")
-        or verification.get("artifact_sha256")
-        != application_restore.get("sha256")
+        or verification.get("artifact_bytes") != application_restore.get("size")
+        or verification.get("artifact_sha256") != application_restore.get("sha256")
     ):
         raise ValueError("local dump restore application verification link mismatch")
     cleanup = payload.get("cleanup")
@@ -2630,8 +3041,7 @@ def _load_prepared_gate_evidence(
             if (
                 descriptor.get("label") != section_name
                 or not machine_path.is_file()
-                or str(descriptor.get("sha256") or "").strip().lower()
-                != _sha256(machine_path)
+                or str(descriptor.get("sha256") or "").strip().lower() != _sha256(machine_path)
             ):
                 raise ValueError(f"FULL-CLOUD {section_name} machine artifact is invalid")
             machine = _load_json_object(machine_path)
@@ -2655,14 +3065,11 @@ def _load_prepared_gate_evidence(
             or payload.get("blocking_failures") not in ([], None)
         ):
             raise ValueError("current_source_performance evidence is not GREEN")
-        raw_receipt_failures = revalidate_current_source_performance_receipts(
-            payload
-        )
+        raw_receipt_failures = revalidate_current_source_performance_receipts(payload)
         if raw_receipt_failures:
             raise ValueError(
                 "current_source_performance raw receipts are missing, "
-                "tampered, or RED: "
-                + "; ".join(raw_receipt_failures)
+                "tampered, or RED: " + "; ".join(raw_receipt_failures)
             )
         if (
             _normalized_release_binding(
@@ -2695,12 +3102,11 @@ def _load_prepared_gate_evidence(
         schema = str(payload["schema"])
     elif evidence_type == "full_gate":
         command_receipts = payload.get("commands")
-        command_receipts = (
-            command_receipts if isinstance(command_receipts, list) else []
-        )
+        command_receipts = command_receipts if isinstance(command_receipts, list) else []
         commands_valid = bool(command_receipts) and all(
             isinstance(receipt, dict)
-            and set(receipt) == {
+            and set(receipt)
+            == {
                 "command",
                 "arguments",
                 "exit_code",
@@ -2710,10 +3116,7 @@ def _load_prepared_gate_evidence(
             and isinstance(receipt.get("arguments"), list)
             and type(receipt.get("exit_code")) is int
             and type(receipt.get("advisory")) is bool
-            and (
-                receipt.get("advisory") is True
-                or receipt.get("exit_code") == 0
-            )
+            and (receipt.get("advisory") is True or receipt.get("exit_code") == 0)
             for receipt in command_receipts
         )
         pytest_receipts = [
@@ -2757,9 +3160,7 @@ def _load_prepared_gate_evidence(
         receipts = receipts if isinstance(receipts, dict) else {}
         qt_client = receipts.get("qt_client")
         qt_client = qt_client if isinstance(qt_client, dict) else {}
-        descriptor["event_loop_contract"] = qt_client.get(
-            "event_loop_contract"
-        )
+        descriptor["event_loop_contract"] = qt_client.get("event_loop_contract")
     return descriptor
 
 
@@ -3149,7 +3550,8 @@ def prepare_pre_freeze_completion_inputs(
             stage = "ruff_check"
             targets = command[4:]
             if not targets or any(
-                target.startswith("-") or not (ROOT / target).resolve().exists()
+                target.startswith("-")
+                or not (ROOT / target).resolve().exists()
                 or (
                     (ROOT / target).resolve() != ROOT
                     and ROOT not in (ROOT / target).resolve().parents
@@ -3161,7 +3563,8 @@ def prepare_pre_freeze_completion_inputs(
             stage = "ruff_format_check"
             targets = command[5:]
             if not targets or any(
-                target.startswith("-") or not (ROOT / target).resolve().exists()
+                target.startswith("-")
+                or not (ROOT / target).resolve().exists()
                 or (
                     (ROOT / target).resolve() != ROOT
                     and ROOT not in (ROOT / target).resolve().parents
@@ -3173,7 +3576,8 @@ def prepare_pre_freeze_completion_inputs(
             stage = "compileall"
             targets = command[5:]
             if not targets or any(
-                target.startswith("-") or not (ROOT / target).resolve().exists()
+                target.startswith("-")
+                or not (ROOT / target).resolve().exists()
                 or (
                     (ROOT / target).resolve() != ROOT
                     and ROOT not in (ROOT / target).resolve().parents
@@ -3829,9 +4233,7 @@ def finalize_release_identity(
         if not isinstance(raw_assets, list):
             raise ValueError("GitHub Release readback assets are missing")
         actual_assets = {
-            str(item.get("name") or ""): item
-            for item in raw_assets
-            if isinstance(item, dict)
+            str(item.get("name") or ""): item for item in raw_assets if isinstance(item, dict)
         }
         if len(actual_assets) != len(raw_assets):
             raise ValueError("GitHub Release readback contains duplicate or invalid assets")
@@ -3841,8 +4243,7 @@ def finalize_release_identity(
             actual = actual_assets[name]
             if (
                 actual.get("size") != expected["size"]
-                or str(actual.get("digest") or "").lower()
-                != f"sha256:{expected['sha256']}"
+                or str(actual.get("digest") or "").lower() != f"sha256:{expected['sha256']}"
             ):
                 raise ValueError(f"GitHub Release asset readback mismatch: {name}")
         return result
@@ -4161,9 +4562,7 @@ def promote(
         )
     feed = readbacks[-1]
     ready = (
-        feed["name"] == FEED_NAME
-        and feed["cache_bypassed"] is True
-        and bool(feed["verified_at"])
+        feed["name"] == FEED_NAME and feed["cache_bypassed"] is True and bool(feed["verified_at"])
     )
     return {
         "schema": "costflow.feed_promotion_readback.v1",
@@ -4278,6 +4677,26 @@ def main(argv: list[str] | None = None) -> int:
     signed_build.add_argument("--preflight-only", action="store_true")
     signed_build.add_argument("--json-out", type=Path, required=True)
 
+    controlled_signed_build = subparsers.add_parser("controlled-signed-build")
+    controlled_signed_build.add_argument("--release-dir", type=Path, required=True)
+    controlled_signed_build.add_argument("--version", required=True)
+    controlled_signed_build.add_argument("--source-commit", required=True)
+    controlled_signed_build.add_argument("--source-tree", required=True)
+    controlled_signed_build.add_argument("--source-archive", type=Path, required=True)
+    controlled_signed_build.add_argument("--build-invocation-id", required=True)
+    controlled_signed_build.add_argument("--business-scenario", type=Path, required=True)
+    controlled_signed_build.add_argument("--business-gate", type=Path, required=True)
+    for evidence_type in PRE_SIGN_EVIDENCE_TYPES:
+        controlled_signed_build.add_argument(
+            f"--{evidence_type.replace('_', '-')}-evidence",
+            type=Path,
+            required=True,
+        )
+    controlled_signed_build.add_argument("--candidate-action-inventory", type=Path, required=True)
+    controlled_signed_build.add_argument("--signer-thumbprint", default="")
+    controlled_signed_build.add_argument("--preflight-only", action="store_true")
+    controlled_signed_build.add_argument("--json-out", type=Path, required=True)
+
     phase8_evaluate = subparsers.add_parser("phase8-evaluate")
     phase8_evaluate.add_argument("--release-dir", type=Path, required=True)
     phase8_evaluate.add_argument("--version", required=True)
@@ -4386,6 +4805,34 @@ def main(argv: list[str] | None = None) -> int:
             payload = build_signed_build_manifest(
                 args.release_dir,
                 version=args.version,
+                signer_thumbprint=args.signer_thumbprint,
+                **common,
+            )
+        _write_manifest(args.json_out, payload)
+        print(args.json_out)
+        return 0
+
+    if args.command == "controlled-signed-build":
+        evidence_paths = {
+            evidence_type: getattr(args, f"{evidence_type}_evidence")
+            for evidence_type in PRE_SIGN_EVIDENCE_TYPES
+        }
+        common = {
+            "version": args.version,
+            "source_commit": args.source_commit,
+            "source_tree": args.source_tree,
+            "source_archive_path": args.source_archive,
+            "build_invocation_id": args.build_invocation_id,
+            "business_scenario_path": args.business_scenario,
+            "business_gate_path": args.business_gate,
+            "evidence_paths": evidence_paths,
+            "candidate_action_inventory_path": args.candidate_action_inventory,
+        }
+        if args.preflight_only:
+            payload = build_controlled_signed_build_preflight(**common)
+        else:
+            payload = build_controlled_signed_build_manifest(
+                args.release_dir,
                 signer_thumbprint=args.signer_thumbprint,
                 **common,
             )

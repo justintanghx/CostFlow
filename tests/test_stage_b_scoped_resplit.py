@@ -134,6 +134,7 @@ def test_staleness_recognition_only_guard():
 def _arm_sync_window(window, monkeypatch):
     """让 _v2_on_background_sync_finished 走到源重拆分支而不真重载: 捕获 load_default_excel。"""
     calls: list = []
+    import_calls: list[tuple[str, str]] = []
     from costflow.db import SettingsDAO
 
     SettingsDAO(window._costflow_db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
@@ -154,9 +155,16 @@ def _arm_sync_window(window, monkeypatch):
     )
     monkeypatch.setattr(window, "_v2_refresh_conflict_badge", lambda *a, **k: None, raising=False)
     monkeypatch.setattr(window, "_v2_schedule_master_propagation", lambda *a, **k: None)
+    monkeypatch.setattr(
+        window,
+        "_import_source_artifact_manual",
+        lambda source_key, *, artifact_path, refresh_after: (
+            import_calls.append((source_key, artifact_path)) or True
+        ),
+    )
     # 强制走重载路径(源指纹「未加载」→ 不提前 return)。
     window._v2_loaded_source_fingerprint = None
-    return calls
+    return calls, import_calls
 
 
 def _set_master_baseline(window):
@@ -166,7 +174,7 @@ def _set_master_baseline(window):
 
 def test_sync_sets_hint_when_only_non_recognition_master_changed(main_window, monkeypatch):
     win = main_window
-    calls = _arm_sync_window(win, monkeypatch)
+    calls, import_calls = _arm_sync_window(win, monkeypatch)
     _set_master_baseline(win)
     # 别机只改了「预算」(不是识别输入: budget 仅影响金额, 不影响识别码)+ 改了 speed 源数据。
     # (审计 A2: contract/worker 已纳入识别输入——它们影响向合同对齐/工种码——故不能再当非识别示例。)
@@ -175,6 +183,7 @@ def test_sync_sets_hint_when_only_non_recognition_master_changed(main_window, mo
     monkeypatch.setattr(win, "_v2_master_data_fingerprints", lambda: changed)
 
     win.on_source_refresh_succeeded("speed", "", "")
+    assert import_calls == [("speed", "")]
     assert calls == ["projection", "reload"]
     # 识别输入(项目/供应商/字典/合同/工人)没变 → 设窄化提示, 只重拆 speed。
     assert not hasattr(win, "_v2_on_background_sync_finished")
@@ -182,7 +191,7 @@ def test_sync_sets_hint_when_only_non_recognition_master_changed(main_window, mo
 
 def test_sync_no_hint_when_recognition_input_master_changed(main_window, monkeypatch):
     win = main_window
-    calls = _arm_sync_window(win, monkeypatch)
+    calls, import_calls = _arm_sync_window(win, monkeypatch)
     _set_master_baseline(win)
     # 别机改了「供应商」(识别输入)+ 改了 speed 源 → 未变来源的识别也可能变 → 必须全量。
     changed = dict(win._v2_loaded_master_fingerprints)
@@ -190,13 +199,14 @@ def test_sync_no_hint_when_recognition_input_master_changed(main_window, monkeyp
     monkeypatch.setattr(win, "_v2_master_data_fingerprints", lambda: changed)
 
     win.on_source_refresh_succeeded("speed", "", "")
+    assert import_calls == [("speed", "")]
     assert calls == ["projection", "reload"]
     assert not hasattr(win, "_v2_on_background_sync_finished")
 
 
 def test_sync_no_hint_on_first_sync_without_baseline(main_window, monkeypatch):
     win = main_window
-    calls = _arm_sync_window(win, monkeypatch)
+    calls, import_calls = _arm_sync_window(win, monkeypatch)
     win._v2_loaded_master_fingerprints = None  # 首次同步, 无基线
     monkeypatch.setattr(
         win,
@@ -204,6 +214,7 @@ def test_sync_no_hint_on_first_sync_without_baseline(main_window, monkeypatch):
         lambda: {et: f"{et}0" for et in ("project", "vendor", "cost_code_dict")},
     )
     win.on_source_refresh_succeeded("speed", "", "")
+    assert import_calls == [("speed", "")]
     assert calls == ["projection", "reload"]
 
 

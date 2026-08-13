@@ -5,6 +5,7 @@ from __future__ import annotations
 
 def _arm_cloud_completion(window, monkeypatch):
     calls = []
+    import_calls: list[tuple[str, str]] = []
     window.refresh_pending = {"speed"}
     window.refresh_successes = []
     window.refresh_results = {}
@@ -20,7 +21,14 @@ def _arm_cloud_completion(window, monkeypatch):
         window, "_start_business_api_flow_projection_refresh", lambda: calls.append("projection")
     )
     monkeypatch.setattr(window, "schedule_refresh_reload", lambda: calls.append("reload"))
-    return calls
+    monkeypatch.setattr(
+        window,
+        "_import_source_artifact_manual",
+        lambda source_key, *, artifact_path, refresh_after: (
+            import_calls.append((source_key, artifact_path)) or True
+        ),
+    )
+    return calls, import_calls
 
 
 def test_master_fingerprints_cover_all_types(loaded_window):
@@ -29,16 +37,18 @@ def test_master_fingerprints_cover_all_types(loaded_window):
 
 
 def test_sync_down_master_change_propagates_only_changed_types(loaded_window, monkeypatch):
-    calls = _arm_cloud_completion(loaded_window, monkeypatch)
+    calls, import_calls = _arm_cloud_completion(loaded_window, monkeypatch)
     loaded_window.on_source_refresh_succeeded("speed", "", "")
+    assert import_calls == [("speed", "")]
     assert calls == ["projection", "reload"]
     assert not hasattr(loaded_window, "_v2_on_background_sync_finished")
 
 
 def test_first_sync_records_baseline_without_propagating(loaded_window, monkeypatch):
-    calls = _arm_cloud_completion(loaded_window, monkeypatch)
+    calls, import_calls = _arm_cloud_completion(loaded_window, monkeypatch)
     loaded_window._v2_loaded_master_fingerprints = None
     loaded_window.on_source_refresh_succeeded("speed", "", "")
+    assert import_calls == [("speed", "")]
     assert calls == ["projection", "reload"]
     assert not hasattr(loaded_window, "_v2_on_background_sync_finished")
 

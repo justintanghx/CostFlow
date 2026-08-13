@@ -9,6 +9,18 @@ or split rows.
 from __future__ import annotations
 
 
+def _accept_confirmed_source_import(win, monkeypatch):
+    calls: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        win,
+        "_import_source_artifact_manual",
+        lambda source_key, *, artifact_path, refresh_after: (
+            calls.append((source_key, artifact_path)) or True
+        ),
+    )
+    return calls
+
+
 def _insert_manual_split(db, row_id: str, updated_at: float) -> None:
     db.execute(
         "INSERT INTO split_rows(row_id, record_id, level, sort_order, updated_at, is_user_modified) "
@@ -57,6 +69,7 @@ def test_c0_skips_redundant_reload_when_unchanged(main_window):
 def test_aux_refresh_on_cost_code_override_pull(main_window, monkeypatch):
     win = main_window
     calls: list[str] = []
+    import_calls = _accept_confirmed_source_import(win, monkeypatch)
     monkeypatch.setattr(
         win, "_start_business_api_flow_projection_refresh", lambda: calls.append("projection")
     )
@@ -65,12 +78,14 @@ def test_aux_refresh_on_cost_code_override_pull(main_window, monkeypatch):
 
     win.on_source_refresh_succeeded("lark", "source.xlsx", "artifact.xlsx")
 
+    assert import_calls == [("lark", "artifact.xlsx")]
     assert calls == ["projection", "reload", "finish"]
 
 
 def test_aux_refresh_on_off_process_pull(main_window, monkeypatch):
     win = main_window
     calls: list[str] = []
+    import_calls = _accept_confirmed_source_import(win, monkeypatch)
     monkeypatch.setattr(
         win, "_start_business_api_flow_projection_refresh", lambda: calls.append("projection")
     )
@@ -79,6 +94,7 @@ def test_aux_refresh_on_off_process_pull(main_window, monkeypatch):
 
     win.on_source_refresh_succeeded("ramp", "source.xlsx", "artifact.xlsx")
 
+    assert import_calls == [("ramp", "artifact.xlsx")]
     assert calls == ["projection", "reload", "finish"]
 
 
@@ -101,6 +117,7 @@ def test_no_aux_refresh_for_irrelevant_entity(main_window, monkeypatch):
 def test_no_double_refresh_when_source_also_reloads(main_window, monkeypatch):
     win = main_window
     calls: list[str] = []
+    import_calls = _accept_confirmed_source_import(win, monkeypatch)
     monkeypatch.setattr(
         win, "_start_business_api_flow_projection_refresh", lambda: calls.append("projection")
     )
@@ -109,5 +126,6 @@ def test_no_double_refresh_when_source_also_reloads(main_window, monkeypatch):
 
     win.on_source_refresh_succeeded("lark", "source.xlsx", "artifact.xlsx")
 
+    assert import_calls == [("lark", "artifact.xlsx")]
     assert calls.count("projection") == 1
     assert calls.count("reload") == 1
