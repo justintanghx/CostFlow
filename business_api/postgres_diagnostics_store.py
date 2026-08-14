@@ -7,6 +7,8 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from psycopg.types.json import Jsonb
+
 from .diagnostics_events import DiagnosticsEvent, sanitize_event
 from .diagnostics_retention_scheduler import RetentionExecution, RetentionRunResult
 
@@ -20,7 +22,7 @@ class PostgresDiagnosticsEventStore:
         conn = await self._connection_factory()
         async with conn:
             async with conn.cursor() as cur:
-                await cur.execute("""insert into business_diagnostics_events (diagnostics_id,request_id,operation_id,user_id,session_id,event_type,severity,message,context,created_at) values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""", (clean.diagnostics_id, clean.request_id, clean.operation_id, clean.user_id, clean.session_id, clean.event_type, clean.severity, clean.message, clean.context, clean.created_at))
+                await cur.execute("""insert into business_diagnostics_events (diagnostics_id,request_id,operation_id,user_id,session_id,event_type,severity,message,context,created_at) values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""", (clean.diagnostics_id, clean.request_id, clean.operation_id, clean.user_id, clean.session_id, clean.event_type, clean.severity, clean.message, Jsonb(clean.context), clean.created_at))
         return clean
 
     async def related(self, diagnostics_id: str, *, user_id: str = "", limit: int = 100, offset: int = 0) -> list[dict[str, Any]]:

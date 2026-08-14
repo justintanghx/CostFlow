@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 from datetime import UTC, datetime, timedelta
 
+from psycopg.types.json import Jsonb
+
 from business_api.diagnostics_events import sanitize_event
 from business_api.diagnostics_retention_scheduler import RetentionRunResult
 from business_api.postgres_diagnostics_store import (
@@ -62,6 +64,9 @@ async def _store_redacts_and_queries_parameterized():
         )
     )
     assert event.context["token"] == "[redacted]" and "%s" in c.calls[0][0]
+    context_param = c.calls[0][1][8]
+    assert isinstance(context_param, Jsonb)
+    assert context_param.obj == {"token": "[redacted]"}
     assert (await store.related("d1", user_id="u1"))[0]["audit_id"] == "a1"
 
 
@@ -238,7 +243,9 @@ async def _scheduler_result_audit():
 
     insert_call = cursor.calls[-1]
     assert "insert into business_diagnostics_events" in insert_call[0]
-    rendered = str(insert_call[1]).lower()
-    assert "retention_execution_failed" in rendered
+    context_param = insert_call[1][8]
+    assert isinstance(context_param, Jsonb)
+    assert context_param.obj["error_code"] == "retention_execution_failed"
+    rendered = str(context_param.obj).lower()
     assert "password" not in rendered
     assert "postgresql://" not in rendered
