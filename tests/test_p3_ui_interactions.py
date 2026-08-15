@@ -13,6 +13,14 @@ from PyQt6.QtWidgets import QApplication
 _app = QApplication.instance() or QApplication([])
 
 
+def _dispose(widget) -> None:
+    """Drain deferred Qt deletion before the next widget test starts."""
+    widget.close()
+    widget.deleteLater()
+    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    _app.processEvents()
+
+
 def _enter_event() -> QEnterEvent:
     p = QPointF(1.0, 1.0)
     return QEnterEvent(p, p, p)
@@ -33,7 +41,7 @@ def test_sidebar_hover_expands_then_collapses_when_unpinned():
         assert sb.is_collapsed()
         assert not sb._hover_expanded
     finally:
-        sb.deleteLater()
+        _dispose(sb)
 
 
 def test_sidebar_pinned_open_not_collapsed_by_hover_leave():
@@ -49,7 +57,7 @@ def test_sidebar_pinned_open_not_collapsed_by_hover_leave():
         sb._hover_collapse_check()  # 钉住 → 绝不被悬停离开收起
         assert not sb.is_collapsed()
     finally:
-        sb.deleteLater()
+        _dispose(sb)
 
 
 # ── #20 CheckableComboBox 一键清空 ────────────────────────────────────────
@@ -66,7 +74,7 @@ def test_checkable_combo_clear_shows_and_clears():
         assert c.checked_data() == []
         assert not c._clear_action.isVisible()  # 清空后 ✕ 隐藏
     finally:
-        c.deleteLater()
+        _dispose(c)
 
 
 def test_checkable_combo_clear_hidden_when_nothing_checked():
@@ -77,7 +85,7 @@ def test_checkable_combo_clear_hidden_when_nothing_checked():
         c.add_check_item("A", "a", checked=False)
         assert not c._clear_action.isVisible()  # 无勾选 → 不显示清空
     finally:
-        c.deleteLater()
+        _dispose(c)
 
 
 # ── #16b 冻结按钮 view-aware: 指标分析路由到自带冻结; 付款/预算/报告禁用; 主 grid 视图照旧 ──

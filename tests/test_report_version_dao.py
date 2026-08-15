@@ -73,13 +73,21 @@ class ReportVersionDAOTest(unittest.TestCase):
 
 class CostReportWidgetVersionViewTest(unittest.TestCase):
     def test_show_report_version_switches_tab(self):
+        from PyQt6.QtCore import QEvent
         from PyQt6.QtWidgets import QApplication
 
         from costflow.views.cost_report_widget import CostReportWidget
 
-        _app = QApplication.instance() or QApplication([])
+        self._app = QApplication.instance() or QApplication([])
         w = CostReportWidget()
-        self.addCleanup(w.deleteLater)
+
+        def _dispose() -> None:
+            w.close()
+            w.deleteLater()
+            QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            self._app.processEvents()
+
+        self.addCleanup(_dispose)
         w.show_report_version(
             "post_eval",
             "<div>后评估历史版本</div>",

@@ -140,12 +140,15 @@ class GroupedMergedHeaderPaintTest(unittest.TestCase):
         calls = []
         orig = hdr._draw_label
 
-        def _spy(painter, rect, text):
+        def _spy(painter, rect, text, **kwargs):
             calls.append((rect.width(), text))
-            return orig(painter, rect, text)
+            return orig(painter, rect, text, **kwargs)
 
         hdr._draw_label = _spy  # type: ignore[assignment]
-        hdr.grab()
+        try:
+            hdr.grab()
+        finally:
+            hdr._draw_label = orig  # type: ignore[assignment]
         single_col_w = max(int(getattr(c, "width", 110) or 110) for c in cols)
         wide = [w for (w, t) in calls if t and w > single_col_w + 40]
         self.assertTrue(wide, "没有任何类别名画进跨列合并矩形(合并 band 未生效)")
@@ -193,10 +196,10 @@ class FrozenHeaderBandOrderTest(unittest.TestCase):
             finally:
                 in_frozen[0] = False
 
-        def draw_spy(painter, rect, text):
+        def draw_spy(painter, rect, text, **kwargs):
             if in_frozen[0]:
                 last_label[0] = text
-            return orig_draw(painter, rect, text)
+            return orig_draw(painter, rect, text, **kwargs)
 
         def icon_spy(painter, rect, collapsed, fg):
             if in_frozen[0]:
@@ -206,7 +209,12 @@ class FrozenHeaderBandOrderTest(unittest.TestCase):
         hdr._paint_frozen_region = region_spy
         hdr._draw_label = draw_spy
         hdr._draw_group_toggle_icon = icon_spy
-        hdr.grab()
+        try:
+            hdr.grab()
+        finally:
+            hdr._paint_frozen_region = orig_region
+            hdr._draw_label = orig_draw
+            hdr._draw_group_toggle_icon = orig_icon
         return band_labels
 
     def test_column_level_then_freeze_no_duplicate_bands(self):
