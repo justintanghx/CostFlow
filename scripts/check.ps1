@@ -180,6 +180,11 @@ if (Test-Path -LiteralPath $summaryPath -PathType Leaf) {
 }
 $trackedDirty = @(git status --porcelain --untracked-files=no)
 $statusExit = $LASTEXITCODE
+$sourceCommit = (git rev-parse HEAD).Trim().ToLower()
+$sourceTree = (git rev-parse 'HEAD^{tree}').Trim().ToLower()
+if ($LASTEXITCODE -ne 0) {
+  throw "unable to resolve quality Gate source commit/tree"
+}
 $receipt = [ordered]@{
   schema = "costflow.quality_gate.v2"
   terminal_status = if ($aggregateExit -eq 0) { "passed" } else { "failed" }
@@ -189,6 +194,8 @@ $receipt = [ordered]@{
     [string]$laneSummary.postgres_binding_mode
   } else { "unknown" }
   tracked_worktree_clean = ($statusExit -eq 0 -and $trackedDirty.Count -eq 0)
+  source_commit = $sourceCommit
+  source_tree = $sourceTree
   commands = @($commands)
   sections = @($sections)
   pytest_summary = Observed-File $summaryPath

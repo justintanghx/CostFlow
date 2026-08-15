@@ -56,7 +56,7 @@ def _formal_report(*, ready: bool = True) -> mod.SmokeReport:
 
 
 def test_default_smoke_client_version_matches_committed_release() -> None:
-    assert __version__ == "2.2.2"
+    assert __version__ == "2.2.3"
     assert mod.DEFAULT_CLIENT_VERSION == __version__
 
 

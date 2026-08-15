@@ -10,6 +10,7 @@ is_newer 恒真 → 无限弹更新。对抗审查进一步指出: 只看「源�
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 import pytest
 
@@ -17,6 +18,7 @@ from costflow import __version__
 from scripts.make_update_package import build_package
 
 _SENTINEL = object()
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def _fake_dist(tmp_path, baked=_SENTINEL):
@@ -98,3 +100,29 @@ def test_manifest_sha_matches_zip(tmp_path):
     with open(zip_path, "rb") as fh:
         h.update(fh.read())
     assert m["sha256"] == h.hexdigest()
+
+
+def test_223_release_is_exact_gate_and_certificate_store_only() -> None:
+    release = (ROOT / "scripts" / "release.ps1").read_text(encoding="utf-8-sig")
+    full_setup = (ROOT / "scripts" / "build_full_setup.py").read_text(encoding="utf-8")
+    check = (ROOT / "scripts" / "check.ps1").read_text(encoding="utf-8-sig")
+
+    recovery = release.split("function Invoke-ProductRecoveryBuild", 1)[1].split(
+        "if ($productRecoveryRelease)", 1
+    )[0]
+    assert 'schema = "costflow.product_recovery_signed_build.v1"' in recovery
+    assert '$gate.source_commit -ne $sourceCommit' in recovery
+    assert '$gate.source_tree -ne $sourceTree' in recovery
+    assert 'Get-ChildItem -LiteralPath "Cert:\\CurrentUser\\My\\$thumbprint"' in recovery
+    assert '"/sha1 $thumbprint' in recovery
+    assert '--cert-thumbprint $thumbprint' in recovery
+    assert 'SetEnvironmentVariable("COSTFLOW_PFX_PASSWORD", $null, "Process")' in recovery
+    assert "$PfxPath" not in recovery
+    assert "$pfxPwd" not in recovery
+    assert 'remote_writes = $false' in recovery
+    assert 'pfx_used = $false' in recovery
+    assert 'source_commit = $sourceCommit' in check
+    assert 'source_tree = $sourceTree' in check
+    assert '"--cert-thumbprint"' in full_setup
+    assert '"/sha1"' in full_setup
+    assert "证书库签名与 PFX 签名参数不能同时使用" in full_setup

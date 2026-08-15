@@ -12,9 +12,8 @@
 Full Setup 只在 bundles 或 CA 更新时才需要重建.
 
 用法:
-    python scripts/build_full_setup.py 2.1.12 \\
-        --pfx C:\\CostFlowSigningCerts\\code-signing.pfx \\
-        --pfx-password <password> \\
+    python scripts/build_full_setup.py 2.2.3 \\
+        --cert-thumbprint <Windows CurrentUser\\My certificate thumbprint> \\
         --ca-cer C:\\CostFlowSigningCerts\\costflow_ca.cer \\
         --bundle-dir dist/CostFlow_bundles  # 已含 translation_model + ollama_runtime
 
@@ -94,12 +93,30 @@ def main(argv: list[str]) -> int:
     )
     ap.add_argument("--pfx", default="", help="可选: 签产物 .exe 的 pfx 路径")
     ap.add_argument("--pfx-password", default="", help="可选: pfx 密码")
+    ap.add_argument(
+        "--cert-thumbprint",
+        default="",
+        help="可选: 用 Windows CurrentUser\\My 证书库中的 SHA1 thumbprint 签名",
+    )
     ap.add_argument("--skip-bundle", action="store_true", help="跳过打 bundles.7z (复用上次的)")
     ap.add_argument(
         "--no-bundle", action="store_true",
         help="精简迁移包: 完全不打包/不内嵌大文件 (老用户从本地老 Inno 目录就地复制); 配 installer/CostFlow-Migrate-Setup.iss",
     )
     args = ap.parse_args(argv[1:])
+    cert_thumbprint = "".join(str(args.cert_thumbprint or "").split()).upper()
+    if cert_thumbprint and (
+        len(cert_thumbprint) != 40
+        or any(character not in "0123456789ABCDEF" for character in cert_thumbprint)
+    ):
+        print("[ERROR] --cert-thumbprint 必须是 40 位十六进制 SHA1 thumbprint")
+        return 2
+    if cert_thumbprint and (args.pfx or args.pfx_password):
+        print("[ERROR] 证书库签名与 PFX 签名参数不能同时使用")
+        return 2
+    if bool(args.pfx) != bool(args.pfx_password):
+        print("[ERROR] --pfx 与 --pfx-password 必须同时提供")
+        return 2
 
     iscc_path = find_iscc()
     if not iscc_path:
@@ -214,8 +231,9 @@ def main(argv: list[str]) -> int:
         return 0
     print(f"[ok] 安装器 → {setup_exe} ({os.path.getsize(setup_exe) // (1 << 20)} MB)")
 
-    # ★构建后签名(post-build): pfx 含 CA+子证书俩, 必须 /a 否则 'Multiple certificates' 静默不签。
-    if args.pfx and args.pfx_password:
+    # 构建后签名。2.2.3 正式发布只使用 Windows 证书库 thumbprint；
+    # PFX 分支仅保留给历史 2.2.2 回滚构建。
+    if cert_thumbprint or (args.pfx and args.pfx_password):
         signtool = find_signtool()
         if not signtool:
             print("[ERROR] signtool.exe 找不到(vpk vendor / Windows SDK 都没有) → 无法签名, 中止。")
@@ -229,11 +247,45 @@ def main(argv: list[str]) -> int:
         ]
         src = 1
         for ts in timestamp_servers:
-            sign_cmd = [
-                signtool, "sign", "/a", "/fd", "sha256", "/td", "sha256",
-                "/tr", ts, "/f", args.pfx, "/p", args.pfx_password, setup_exe,
-            ]
-            print(f"  $ {signtool} sign /a /fd sha256 /td sha256 /tr {ts} /f <pfx> /p *** {setup_exe}")
+            if cert_thumbprint:
+                sign_cmd = [
+                    signtool,
+                    "sign",
+                    "/sha1",
+                    cert_thumbprint,
+                    "/fd",
+                    "sha256",
+                    "/td",
+                    "sha256",
+                    "/tr",
+                    ts,
+                    setup_exe,
+                ]
+                print(
+                    f"  $ {signtool} sign /sha1 {cert_thumbprint} "
+                    f"/fd sha256 /td sha256 /tr {ts} {setup_exe}"
+                )
+            else:
+                sign_cmd = [
+                    signtool,
+                    "sign",
+                    "/a",
+                    "/fd",
+                    "sha256",
+                    "/td",
+                    "sha256",
+                    "/tr",
+                    ts,
+                    "/f",
+                    args.pfx,
+                    "/p",
+                    args.pfx_password,
+                    setup_exe,
+                ]
+                print(
+                    f"  $ {signtool} sign /a /fd sha256 /td sha256 "
+                    f"/tr {ts} /f <pfx> /p *** {setup_exe}"
+                )
             src = subprocess.call(sign_cmd)
             if src == 0:
                 break

@@ -1,5 +1,36 @@
 # CostFlow_X 版本演进
 
+## 2.2.3
+
+### Product recovery
+
+- Make all fourteen cloud views publish an explicit authoritative state instead
+  of presenting building, incomplete, failed, stale, or unverified data as an
+  empty success page. Fields, aliases, footer aggregates, widgets, cache
+  invalidation, and exports now share the same presentation contract.
+- Complete Chinese and English system UI coverage while preserving company
+  dictionary descriptions and imported business values byte-for-byte. Internal
+  revision/hash identities remain available to diagnostics but are hidden from
+  normal status text.
+- Route password changes through the Business API with current-password and
+  server-enforced AAL2 verification, revoke other sessions, and clear the old
+  remembered DPAPI password after success. Add audited operator-only recovery
+  without a public reset backdoor.
+- Close authoritative edit, delete/restore, clipboard/link, import preview,
+  cancel, exactly-once, progress, projection, SSE, and independent-client
+  terminals. Website acquisition keeps its browser profile and credentials on
+  the desktop and visibly distinguishes manual upload fallback.
+
+### Release safety
+
+- Replace the retired 2.2.2 formal/41-action release control with the retained
+  product Gate and one componentized release manifest. Production-equivalent
+  PostgreSQL entrypoints and rollback are rehearsed before release.
+- Sign 2.2.3 only through a Windows certificate-store thumbprint; PFX passwords
+  are not accepted by the 2.2.3 release path.
+- The accepted full-projection performance debt remains 31.6s/61.2s. Ordinary
+  edits use incremental projection and must not trigger that full rebuild.
+
 ## 2.2.2
 
 This entry describes the frozen release scope. Release completion is determined

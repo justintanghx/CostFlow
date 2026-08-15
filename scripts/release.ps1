@@ -100,6 +100,7 @@ param(
     [string]$MainRef = "main",
 
     [string]$PfxPath = "C:\CostFlowSigningCerts\code-signing.pfx",
+    [string]$SignerThumbprint = "",
     [string]$CaCerPath = "C:\CostFlowSigningCerts\costflow_ca.cer",
     [string]$BundleDir = "dist\CostFlow_bundles",
     [string]$CosPrefix = "costflow/velopack",
@@ -111,12 +112,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $requestedReleaseVersion = [version]$Version
-if ($requestedReleaseVersion -ge [version]"2.2.3") {
-    throw (
-        "The legacy 2.2.2 formal release workflow is retired for 2.2.3+. " +
-        "The lean 2.2.3 release path must be enabled only after product recovery is GREEN."
-    )
-}
+$productRecoveryRelease = $requestedReleaseVersion -ge [version]"2.2.3"
 $repoRoot = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Definition)
 Set-Location $repoRoot
 $env:PATH = $env:PATH + ";$env:USERPROFILE\.dotnet\tools"
@@ -187,6 +183,223 @@ function New-PortableZip([string]$SourceRoot, [string]$DestinationPath) {
     } finally {
         $archive.Dispose()
     }
+}
+
+function Get-Sha256([string]$Path) {
+    $stream = [System.IO.File]::OpenRead([System.IO.Path]::GetFullPath($Path))
+    try {
+        $hasher = [System.Security.Cryptography.SHA256]::Create()
+        try {
+            return [System.BitConverter]::ToString($hasher.ComputeHash($stream)).Replace("-", "").ToLower()
+        } finally {
+            $hasher.Dispose()
+        }
+    } finally {
+        $stream.Dispose()
+    }
+}
+
+function Invoke-ProductRecoveryBuild {
+    if ($ReleasePhase -ne "Build") {
+        throw "2.2.3+ uses the lean Build entry; promotion is a separately authorized release-tail transaction"
+    }
+    if (-not $DryRun) {
+        throw "2.2.3+ Build creates local signed bytes only; remote upload is never implicit"
+    }
+    if (-not $FullSetup) {
+        throw "2.2.3+ Build requires -FullSetup"
+    }
+    if (-not $ReleaseWorkspace) {
+        throw "2.2.3+ Build requires a new repository-external -ReleaseWorkspace"
+    }
+    if (-not $SourceArchivePath -or -not (Test-Path -LiteralPath $SourceArchivePath -PathType Leaf)) {
+        throw "2.2.3+ Build requires the frozen source archive"
+    }
+    if (-not $FullGateEvidence -or -not (Test-Path -LiteralPath $FullGateEvidence -PathType Leaf)) {
+        throw "2.2.3+ Build requires the retained quality Gate result"
+    }
+    if (-not $DeltaBaselineNupkgPath -or -not (Test-Path -LiteralPath $DeltaBaselineNupkgPath -PathType Leaf)) {
+        throw "2.2.3+ Build requires the preceding full nupkg as delta baseline"
+    }
+    $thumbprint = ($SignerThumbprint -replace '\s', '').ToUpper()
+    if ($thumbprint -notmatch '^[0-9A-F]{40}$') {
+        throw "2.2.3+ Build requires a 40-hex -SignerThumbprint"
+    }
+    $certificate = Get-ChildItem -LiteralPath "Cert:\CurrentUser\My\$thumbprint" -ErrorAction SilentlyContinue
+    if ($null -eq $certificate -or -not $certificate.HasPrivateKey) {
+        throw "the selected CurrentUser certificate/private key is unavailable"
+    }
+    [Environment]::SetEnvironmentVariable("COSTFLOW_PFX_PASSWORD", $null, "Process")
+
+    $trackedDirty = @(git status --porcelain --untracked-files=no)
+    if ($LASTEXITCODE -ne 0 -or $trackedDirty.Count -ne 0) {
+        throw "tracked worktree must be clean before 2.2.3+ Build"
+    }
+    $sourceCommit = (git rev-parse HEAD).Trim().ToLower()
+    $sourceTree = (git rev-parse 'HEAD^{tree}').Trim().ToLower()
+    $versionSource = Get-Content -LiteralPath "costflow\__init__.py" -Raw
+    $versionMatch = [regex]::Match($versionSource, '__version__\s*=\s*"([^"]+)"')
+    if (-not $versionMatch.Success -or $versionMatch.Groups[1].Value -ne $Version) {
+        throw "release parameter and committed costflow.__version__ differ"
+    }
+    $gate = Get-Content -LiteralPath $FullGateEvidence -Raw | ConvertFrom-Json
+    $gatingSections = @($gate.sections | Where-Object { $_.gating -eq $true })
+    if (
+        $gate.schema -ne "costflow.quality_gate.v2" -or
+        $gate.terminal_status -ne "passed" -or
+        $gate.aggregate_exit_code -ne 0 -or
+        $gate.tracked_worktree_clean -ne $true -or
+        $gate.source_commit -ne $sourceCommit -or
+        $gate.source_tree -ne $sourceTree -or
+        $gatingSections.Count -lt 4 -or
+        @($gatingSections | Where-Object { $_.passed -ne $true }).Count -ne 0
+    ) {
+        throw "retained quality Gate is not GREEN for this exact source commit/tree"
+    }
+
+    $workspace = [System.IO.Path]::GetFullPath($ReleaseWorkspace)
+    $repoPath = [System.IO.Path]::GetFullPath($repoRoot)
+    $repoPrefix = $repoPath.TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
+    if (
+        $workspace.Equals($repoPath, [System.StringComparison]::OrdinalIgnoreCase) -or
+        $workspace.StartsWith($repoPrefix, [System.StringComparison]::OrdinalIgnoreCase)
+    ) {
+        throw "release workspace must be outside the repository"
+    }
+    if (Test-Path -LiteralPath $workspace) {
+        throw "release workspace must not already exist"
+    }
+    New-Item -ItemType Directory -Path $workspace | Out-Null
+    $buildRoot = New-Item -ItemType Directory -Path (Join-Path $workspace "build")
+    $distRoot = New-Item -ItemType Directory -Path (Join-Path $workspace "dist")
+    $releaseDir = New-Item -ItemType Directory -Path (Join-Path $workspace "release")
+    $fullSetupStage = Join-Path $workspace "full-setup"
+    $appDistDir = Join-Path $distRoot.FullName "CostFlow"
+
+    $sourceArchive = [System.IO.Path]::GetFullPath($SourceArchivePath)
+    if ($sourceArchive.StartsWith($repoPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "source archive must be outside the repository"
+    }
+    $sourceArchiveSha256 = Get-Sha256 $sourceArchive
+    $baseline = [System.IO.Path]::GetFullPath($DeltaBaselineNupkgPath)
+    if ([System.IO.Path]::GetFileName($baseline) -cne "CostFlow-2.2.2-full.nupkg") {
+        throw "2.2.3 delta baseline must be CostFlow-2.2.2-full.nupkg"
+    }
+    $baselineCopy = Join-Path $releaseDir.FullName "CostFlow-2.2.2-full.nupkg"
+    Copy-Item -LiteralPath $baseline -Destination $baselineCopy
+    if ((Get-Sha256 $baselineCopy) -ne (Get-Sha256 $baseline)) {
+        throw "delta baseline copy hash mismatch"
+    }
+
+    Step "1/4" "Build immutable desktop bytes"
+    python -m PyInstaller CostFlow.spec --noconfirm --log-level WARN --clean `
+        --workpath $buildRoot.FullName --distpath $distRoot.FullName
+    if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed rc=$LASTEXITCODE" }
+    $vpk = "$env:USERPROFILE\.dotnet\tools\vpk.exe"
+    if (-not (Test-Path -LiteralPath $vpk -PathType Leaf)) {
+        throw "vpk.exe is unavailable"
+    }
+    $signParams = "/sha1 $thumbprint /fd sha256 /td sha256 /tr http://timestamp.digicert.com"
+    & $vpk pack --packId CostFlow --packVersion $Version --packDir $appDistDir `
+        --mainExe CostFlow.exe --outputDir $releaseDir.FullName --packTitle "CostFlow" `
+        --packAuthors "汤怀鑫·Cost工作室" --delta BestSpeed --signParams $signParams
+    if ($LASTEXITCODE -ne 0) { throw "vpk pack failed rc=$LASTEXITCODE" }
+
+    Step "2/4" "Bind the signed application byte to portable and installers"
+    $fullNupkg = Join-Path $releaseDir.FullName "CostFlow-$Version-full.nupkg"
+    $deltaNupkg = Join-Path $releaseDir.FullName "CostFlow-$Version-delta.nupkg"
+    $feedPath = Join-Path $releaseDir.FullName "releases.win.json"
+    foreach ($asset in @($fullNupkg, $deltaNupkg, $feedPath)) {
+        if (-not (Test-Path -LiteralPath $asset -PathType Leaf)) { throw "missing release asset: $asset" }
+    }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $signedExeTemp = Join-Path $workspace "CostFlow.signed-from-nupkg.exe"
+    $archive = [System.IO.Compression.ZipFile]::OpenRead($fullNupkg)
+    try {
+        $entries = @($archive.Entries | Where-Object { $_.FullName -ceq "lib/app/CostFlow.exe" })
+        if ($entries.Count -ne 1) { throw "full nupkg must contain one signed CostFlow.exe" }
+        [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entries[0], $signedExeTemp, $false)
+    } finally {
+        $archive.Dispose()
+    }
+    $signedExeSignature = Get-AuthenticodeSignature -LiteralPath $signedExeTemp
+    if (
+        $signedExeSignature.Status -ne "Valid" -or
+        $signedExeSignature.SignerCertificate.Thumbprint -ne $thumbprint
+    ) { throw "signed nupkg executable signature mismatch" }
+    $mainExe = Join-Path $appDistDir "CostFlow.exe"
+    Copy-Item -LiteralPath $signedExeTemp -Destination $mainExe -Force
+    $portableStage = Join-Path $workspace "portable"
+    New-Item -ItemType Directory -Path (Join-Path $portableStage "current") -Force | Out-Null
+    Copy-Item -Path (Join-Path $appDistDir "*") -Destination (Join-Path $portableStage "current") -Recurse -Force
+    New-Item -ItemType File -Path (Join-Path $portableStage ".portable") | Out-Null
+    $portableZip = Join-Path $releaseDir.FullName "CostFlow-win-Portable.zip"
+    New-PortableZip -SourceRoot $portableStage -DestinationPath $portableZip
+
+    Step "3/4" "Build and certificate-store-sign Full Setup"
+    python scripts\build_full_setup.py $Version `
+        --velopack-setup (Join-Path $releaseDir.FullName "CostFlow-win-Setup.exe") `
+        --ca-cer $CaCerPath --bundle-dir $BundleDir --output-dir $releaseDir.FullName `
+        --staging-dir $fullSetupStage --cert-thumbprint $thumbprint
+    if ($LASTEXITCODE -ne 0) { throw "Full Setup build failed rc=$LASTEXITCODE" }
+
+    Step "4/4" "Verify hashes, signatures and write one componentized manifest"
+    $setupExe = Join-Path $releaseDir.FullName "CostFlow-win-Setup.exe"
+    $fullSetupExe = Join-Path $releaseDir.FullName "CostFlow-Full-Setup-$Version.exe"
+    foreach ($signedAsset in @($mainExe, $setupExe, $fullSetupExe)) {
+        $signature = Get-AuthenticodeSignature -LiteralPath $signedAsset
+        if (
+            $signature.Status -ne "Valid" -or
+            $signature.SignerCertificate.Thumbprint -ne $thumbprint
+        ) { throw "Authenticode signer mismatch: $signedAsset" }
+    }
+    $assets = @(
+        [ordered]@{ label="setup"; path=$setupExe },
+        [ordered]@{ label="portable"; path=$portableZip },
+        [ordered]@{ label="full_setup"; path=$fullSetupExe },
+        [ordered]@{ label="baseline_full_nupkg"; path=$baselineCopy },
+        [ordered]@{ label="full_nupkg"; path=$fullNupkg },
+        [ordered]@{ label="delta_nupkg"; path=$deltaNupkg },
+        [ordered]@{ label="feed"; path=$feedPath }
+    )
+    foreach ($asset in $assets) {
+        $item = Get-Item -LiteralPath $asset.path
+        $asset.bytes = [int64]$item.Length
+        $asset.sha256 = Get-Sha256 $item.FullName
+        $asset.path = $item.FullName
+    }
+    $manifestPath = Join-Path $releaseDir.FullName "signed-build-$Version.json"
+    $manifest = [ordered]@{
+        schema = "costflow.product_recovery_signed_build.v1"
+        ready = $true
+        release_version = $Version
+        binding = [ordered]@{
+            commit = $sourceCommit
+            tree = $sourceTree
+            source_archive_path = $sourceArchive
+            source_archive_sha256 = $sourceArchiveSha256
+        }
+        signer_thumbprint = $thumbprint
+        full_gate = [ordered]@{
+            path = [System.IO.Path]::GetFullPath($FullGateEvidence)
+            sha256 = Get-Sha256 $FullGateEvidence
+        }
+        assets = $assets
+        remote_writes = $false
+        pfx_used = $false
+    }
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText(
+        $manifestPath,
+        ($manifest | ConvertTo-Json -Depth 8) + "`n",
+        $utf8
+    )
+    Write-Host "CostFlow $Version signed local build READY: $manifestPath" -ForegroundColor Green
+}
+
+if ($productRecoveryRelease) {
+    Invoke-ProductRecoveryBuild
+    return
 }
 
 # ============================================================================

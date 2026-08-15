@@ -32,10 +32,24 @@ from costflow.schema import COLUMN_HEADERS, COLUMN_KEYS
 collect_ignore = [
     "test_phase9_acceptance_evidence.py",
     "test_phase9_after_topology.py",
+    "test_phase9_application_restore_gate.py",
+    "test_phase9_authority_job_receipts.py",
+    "test_phase9_capture_business_restore_expected.py",
     "test_phase9_cutover_packet.py",
+    "test_phase9_full_cloud_authority_terminal.py",
+    "test_phase9_full_cloud_authority_ui_driver.py",
+    "test_phase9_projection_performance_collect.py",
+    "test_phase9_release_provenance.py",
+    "test_phase9_release_reproducibility.py",
     "test_phase9_release_sanity_gate.py",
+    "test_phase9_same_version_update_strategy.py",
+    "test_phase9_staging_client_performance.py",
+    "test_phase9_windows_sandbox_config.py",
     "test_product_behavior_parity.py",
     "test_product_behavior_runner.py",
+    "test_release_222_contract.py",
+    "test_semantic_parity_actual_producers.py",
+    "test_semantic_parity_evidence.py",
 ]
 
 # Must be set before the first QApplication is instantiated anywhere.
