@@ -77,3 +77,71 @@ def test_toolbar_visible_is_ready(worker):
     # 工具栏元素可见 → 就绪(happy path 不受影响)。
     page = _FakePage("https://t.sg.larksuite.com/base/whatever", visible={".bitable-toolbar"})
     assert worker.wait_for_bitable_ready(page, timeout=5, interactive_login=False) is True
+
+
+def test_website_capture_profiles_are_task_data_paths(qapp, tmp_path) -> None:
+    from costflow.integrations.ramp_refresh import RampDataRefreshWorker
+    from costflow.paths import chrome_profile_dir
+
+    lark = SpeedLarkRefreshWorker(str(tmp_path))
+    ramp = RampDataRefreshWorker(str(tmp_path))
+    expected_root = chrome_profile_dir(str(tmp_path))
+
+    assert lark.profile_dir == str(tmp_path / "data" / "chrome_profile" / "lark")
+    assert ramp.profile_dir == str(tmp_path / "data" / "chrome_profile" / "ramp_manual")
+    assert ramp.lark_link_profile_dir == str(tmp_path / "data" / "chrome_profile" / "lark")
+    assert lark.profile_dir.startswith(expected_root)
+    assert ramp.profile_dir.startswith(expected_root)
+
+
+def test_ramp_capture_uses_persistent_playwright_after_human_authentication(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    from costflow.integrations.ramp_refresh import RampDataRefreshWorker
+
+    worker = RampDataRefreshWorker(str(tmp_path))
+    context = object()
+    initial_page = object()
+    ready_page = object()
+    calls = []
+    monkeypatch.setattr(
+        worker,
+        "get_ramp_browser_page",
+        lambda playwright: calls.append(("persistent", playwright))
+        or (context, initial_page),
+    )
+    monkeypatch.setattr(
+        worker,
+        "open_ramp_transactions_page",
+        lambda seen_context, page: calls.append(("open", seen_context, page))
+        or ready_page,
+    )
+    monkeypatch.setattr(
+        worker,
+        "ensure_ramp_transactions_ready",
+        lambda page, playwright, timeout: calls.append(
+            ("wait_for_human_auth", page, playwright, timeout)
+        )
+        or True,
+    )
+    monkeypatch.setattr(
+        worker,
+        "click_ramp_export",
+        lambda page: calls.append(("export", page)),
+    )
+    monkeypatch.setattr(
+        worker,
+        "wait_for_ramp_export_confirmation",
+        lambda page: calls.append(("confirmation", page)) or True,
+    )
+
+    trigger_time = worker.trigger_ramp_export("playwright-runtime")
+
+    assert trigger_time.tzinfo is not None
+    assert calls == [
+        ("persistent", "playwright-runtime"),
+        ("open", context, initial_page),
+        ("wait_for_human_auth", ready_page, "playwright-runtime", None),
+        ("export", ready_page),
+        ("confirmation", ready_page),
+    ]

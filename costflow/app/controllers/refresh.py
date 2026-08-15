@@ -59,6 +59,8 @@ def format_ingest_summary(
 
 def format_source_import_preview(label: str, preview: dict) -> str:
     """Render aggregate durable-preview facts for the confirm prompt."""
+    from costflow.services.i18n import t
+
     report = preview.get("report") if isinstance(preview, dict) else None
     report = report if isinstance(report, dict) else {}
     rows = report.get("rows", report.get("rows_imported", report.get("rows_parsed", 0)))
@@ -87,60 +89,50 @@ def format_source_import_preview(label: str, preview: dict) -> str:
     retired = counts.get("retire", reconciliation.get("missing_rows", 0))
     confirm_allowed = reconciliation.get("confirm_allowed", True) is True
     lines = [
-        f"{label} was uploaded and parsed as a durable server preview.\n\n"
-        f"Rows in preview: {int(rows or 0)}\n"
-        f"Rows skipped: {int(rows_skipped or 0)}\n"
-        f"Import mode: {import_mode}\n"
-        f"Ramp form: {str(report.get('form_key') or '')}\n"
-        f"Exact existing rows: {int(exact_existing or 0)}\n"
-        f"New rows: {int(new_rows or 0)}\n"
-        f"Amount-only changes: {int(counts.get('amount_only_change') or 0)}\n"
-        f"Rows retired in this form: {int(retired or 0)}\n"
-        f"Rows reactivated: {int(counts.get('reactivate') or 0)}\n"
-        f"Ambiguous groups: {len(ambiguous)}\n"
-        f"Manual-overlay impacts: {len(manual_impacts)}\n"
-        f"Mapped headers: {len(matched_columns)}\n"
-        f"Preview ID: {run_id}\n"
+        t("import.preview.summary").format(
+            label=label,
+            rows=int(rows or 0),
+            rows_skipped=int(rows_skipped or 0),
+            import_mode=import_mode,
+            form_key=str(report.get("form_key") or ""),
+            exact_existing=int(exact_existing or 0),
+            new_rows=int(new_rows or 0),
+            amount_changes=int(counts.get("amount_only_change") or 0),
+            retired=int(retired or 0),
+            reactivated=int(counts.get("reactivate") or 0),
+            ambiguous=len(ambiguous),
+            manual_impacts=len(manual_impacts),
+            mapped_headers=len(matched_columns),
+            run_id=run_id,
+        )
     ]
     if unsafe:
-        lines.append(
-            "\nManual state cannot be migrated safely for these omitted identities:\n"
-            + "\n".join(str(key) for key in unsafe)
-            + "\n"
-        )
+        lines.append(t("import.preview.unsafe").format(items="\n".join(map(str, unsafe))))
     if retired_keys:
-        lines.append(
-            "\nSource rows to retire from this complete form:\n"
-            + "\n".join(retired_keys)
-            + "\n"
-        )
+        lines.append(t("import.preview.retired").format(items="\n".join(retired_keys)))
     impact_lines = []
+    yes_word = t("common.yes_word")
+    no_word = t("common.no_word")
     for impact in manual_impacts:
         if not isinstance(impact, dict):
             continue
         impact_lines.append(
-            f"{str(impact.get('record_key') or '')}: "
-            f"kind={str(impact.get('kind') or '')}; "
-            f"manual overlay hash={str(impact.get('manual_overlay_hash') or '')}; "
-            "manual overlay becomes inactive="
-            + (
-                "yes"
-                if bool(impact.get("manual_overlay_becomes_inactive"))
-                else "no"
-            )
-            + "; manual rebase required="
-            + (
-                "yes"
-                if bool(impact.get("manual_rebase_required"))
-                else "no"
+            t("import.preview.manual_impact.line").format(
+                record_key=str(impact.get("record_key") or ""),
+                kind=str(impact.get("kind") or ""),
+                overlay_hash=str(impact.get("manual_overlay_hash") or ""),
+                inactive=(
+                    yes_word
+                    if bool(impact.get("manual_overlay_becomes_inactive"))
+                    else no_word
+                ),
+                rebase=(
+                    yes_word if bool(impact.get("manual_rebase_required")) else no_word
+                ),
             )
         )
     if impact_lines:
-        lines.append(
-            "\nManual overlay impacts:\n"
-            + "\n".join(impact_lines)
-            + "\n"
-        )
+        lines.append(t("import.preview.manual_impacts").format(items="\n".join(impact_lines)))
     rebase_lines = []
     for impact in manual_impacts:
         if not isinstance(impact, dict):
@@ -149,10 +141,12 @@ def format_source_import_preview(label: str, preview: dict) -> str:
         if not isinstance(rebase, dict):
             continue
         rebase_lines.append(
-            f"{str(impact.get('record_key') or '')}: "
-            f"{str(rebase.get('old_amount') or '')} → "
-            f"{str(rebase.get('new_amount') or '')} "
-            f"(ratio {str(rebase.get('ratio') or '')})"
+            t("import.preview.rebase.line").format(
+                record_key=str(impact.get("record_key") or ""),
+                old_amount=str(rebase.get("old_amount") or ""),
+                new_amount=str(rebase.get("new_amount") or ""),
+                ratio=str(rebase.get("ratio") or ""),
+            )
         )
         for leaf in list(rebase.get("leaves") or []):
             if not isinstance(leaf, dict):
@@ -163,26 +157,17 @@ def format_source_import_preview(label: str, preview: dict) -> str:
                 f"{str(leaf.get('new_amount') or '')}"
             )
         rebase_lines.append(
-            f"  Residual {str(rebase.get('residual') or '')} assigned to "
-            f"{str(rebase.get('residual_row_id') or '')}"
+            t("import.preview.rebase.residual").format(
+                residual=str(rebase.get("residual") or ""),
+                row_id=str(rebase.get("residual_row_id") or ""),
+            )
         )
     if rebase_lines:
-        lines.append(
-            "\nManual amount rebases to apply after confirmation:\n"
-            + "\n".join(rebase_lines)
-            + "\n"
-        )
+        lines.append(t("import.preview.rebases").format(items="\n".join(rebase_lines)))
     if ambiguous or not confirm_allowed:
-        lines.append(
-            "\nThis preview is blocked because one or more Ramp rows cannot be "
-            "matched without risking user-edited content. Nothing will be imported "
-            "unless every group is explicitly paired or treated as new."
-        )
+        lines.append(t("import.preview.blocked"))
     else:
-        lines.append(
-            "\nConfirm this import? Cancel will discard the server preview without "
-            "refreshing CostFlow."
-        )
+        lines.append(t("import.preview.question"))
     return "".join(lines)
 
 
@@ -190,19 +175,21 @@ def format_source_import_failure(error: Exception) -> str:
     """Expose safe lifecycle diagnostics without credentials or payloads."""
     import uuid
 
+    from costflow.services.i18n import t
+
     code = str(getattr(error, "code", "") or type(error).__name__).strip()
     diagnostics_id = str(getattr(error, "diagnostics_id", "") or uuid.uuid4().hex).strip()
     operation_id = str(getattr(error, "operation_id", "") or "").strip()
     status = int(getattr(error, "status", 0) or 0)
     lines = [
-        "The server import lifecycle did not complete.",
-        f"Code: {code}",
-        f"Diagnostics ID: {diagnostics_id}",
+        t("import.failed.lifecycle"),
+        t("import.failed.code").format(code=code),
+        t("import.failed.diagnostics").format(diagnostics_id=diagnostics_id),
     ]
     if operation_id:
-        lines.append(f"Operation ID: {operation_id}")
+        lines.append(t("import.failed.operation").format(operation_id=operation_id))
     if status:
-        lines.append(f"HTTP status: {status}")
+        lines.append(t("import.failed.http").format(status=status))
     return "\n".join(lines)
 
 
@@ -392,20 +379,22 @@ class RefreshMixin:
         from PyQt6.QtCore import QEventLoop, Qt
         from PyQt6.QtWidgets import QFileDialog, QMessageBox, QProgressDialog
 
+        from costflow.services.i18n import t
+
         if getattr(self, "_costflow_db", None) is None:
-            QMessageBox.warning(self, "导入数据源", "数据库未初始化。")
+            QMessageBox.warning(self, t("import.title"), t("import.database_unavailable"))
             return False
         if (
             not artifact_path
             and (self.refresh_active() or getattr(self, "download_active", False))
         ):
-            QMessageBox.information(self, "导入数据源", "当前有下载/刷新任务在进行，请稍后再导入。")
+            QMessageBox.information(self, t("import.title"), t("import.busy"))
             return False
         if getattr(self, "_manual_source_import_active", False):
             QMessageBox.information(
                 self,
-                "Import Data Source",
-                "A source import preview is already in progress.",
+                t("import.title"),
+                t("import.preview_active"),
             )
             return False
         label = SOURCE_LABELS.get(source_key, source_key)
@@ -421,7 +410,10 @@ class RefreshMixin:
         path = str(artifact_path or "").strip()
         if not path:
             path, _ = QFileDialog.getOpenFileName(
-                self, f"选择 {label} 数据文件", self.script_dir(), file_filter
+                self,
+                t("import.select_source_file").format(label=label),
+                self.script_dir(),
+                file_filter,
             )
         if not path:
             return False
@@ -430,10 +422,10 @@ class RefreshMixin:
             self._build_flow_source_import_adapter()
         )
         if import_adapter is None:
-            message = "cloud source import setup failed"
-            if import_adapter_error is not None:
-                message = f"{message}:\n{import_adapter_error}"
-            QMessageBox.warning(self, "Import Data Source", message)
+            message = t("import.setup_failed").format(
+                error=str(import_adapter_error or "unavailable")
+            )
+            QMessageBox.warning(self, t("import.title"), message)
             return False
         begin_kwargs = {
             "source_key": source_key,
@@ -457,19 +449,20 @@ class RefreshMixin:
         self._manual_source_import_loop = loop
         self._manual_source_import_worker = worker
         self._manual_source_import_label = label
+        self._manual_source_import_source_key = source_key
         self._manual_source_import_result = False
         self._manual_source_import_preview_response = {}
         self._manual_source_import_confirmed_response = {}
         self._manual_source_import_terminal = False
         progress_dialog = QProgressDialog(
-            f"Uploading {label}…",
-            "Cancel",
+            t("import.progress.uploading").format(file=label),
+            t("common.cancel"),
             0,
             0,
             self,
         )
         progress_dialog.setObjectName("costflow_source_import_progress")
-        progress_dialog.setWindowTitle("Import Data Source")
+        progress_dialog.setWindowTitle(t("import.title"))
         progress_dialog.setWindowModality(Qt.WindowModality.WindowModal)
         progress_dialog.setMinimumDuration(0)
         progress_dialog.setAutoClose(False)
@@ -515,6 +508,7 @@ class RefreshMixin:
             self._manual_source_import_active = False
             self._manual_source_import_loop = None
             self._manual_source_import_worker = None
+            self._manual_source_import_source_key = ""
             worker.deleteLater()
             self._start_next_collected_source_import()
 
@@ -527,21 +521,33 @@ class RefreshMixin:
         if total and sent < total:
             dialog.setRange(0, total)
             dialog.setValue(min(sent, total))
+            from costflow.services.i18n import t
+
             dialog.setLabelText(
-                f"Uploading {getattr(self, '_manual_source_import_label', 'data source')}…"
+                t("import.progress.uploading").format(
+                    file=getattr(self, "_manual_source_import_label", "data source")
+                )
             )
             return
+        from costflow.services.i18n import t
+
         dialog.setRange(0, 0)
-        dialog.setLabelText("Upload complete; validating and reconciling on the server…")
+        dialog.setLabelText(t("import.progress.server_preview"))
 
     def _cancel_manual_source_import(self) -> None:
         dialog = getattr(self, "_manual_source_import_progress_dialog", None)
         if dialog is not None:
+            from costflow.services.i18n import t
+
             dialog.setRange(0, 0)
-            dialog.setLabelText("Cancelling import preview…")
+            dialog.setLabelText(t("import.progress.cancelling"))
         worker = getattr(self, "_manual_source_import_worker", None)
         if worker is not None:
-            worker.cancel()
+            request_user_cancel = getattr(worker, "request_user_cancel", None)
+            if callable(request_user_cancel):
+                request_user_cancel()
+            else:
+                worker.cancel()
 
     def _close_manual_source_import_progress(self) -> None:
         dialog = getattr(self, "_manual_source_import_progress_dialog", None)
@@ -556,14 +562,16 @@ class RefreshMixin:
         """Select the complete Ramp form whose provenance scope is being replaced."""
         from PyQt6.QtWidgets import QInputDialog
 
+        from costflow.services.i18n import t
+
         options = (
-            "Other Ramp",
-            "Construction Ramp",
+            t("import.ramp.form.other"),
+            t("import.ramp.form.construction"),
         )
         choice, accepted = QInputDialog.getItem(
             self,
-            "Ramp Form",
-            "Choose the Ramp form represented by this complete file:",
+            t("import.ramp.form.title"),
+            t("import.ramp.form.prompt"),
             options,
             0,
             False,
@@ -727,6 +735,8 @@ class RefreshMixin:
     def _on_manual_source_import_preview(self, worker, preview: dict) -> None:
         from PyQt6.QtWidgets import QMessageBox
 
+        from costflow.services.i18n import t
+
         if worker is not getattr(self, "_manual_source_import_worker", None):
             return
         if bool(getattr(worker, "close_cancel_requested", False)):
@@ -740,7 +750,15 @@ class RefreshMixin:
         report = report if isinstance(report, dict) else {}
         reconciliation = report.get("identity_reconciliation")
         reconciliation = reconciliation if isinstance(reconciliation, dict) else {}
-        if reconciliation and reconciliation.get("confirm_allowed") is not True:
+        is_ramp = (
+            str(getattr(self, "_manual_source_import_source_key", "") or "").strip()
+            == SOURCE_RAMP
+        )
+        if (
+            is_ramp
+            and reconciliation
+            and reconciliation.get("confirm_allowed") is not True
+        ):
             preview_text = format_source_import_preview(label, preview)
             resolutions = self._choose_ramp_ambiguity_resolutions(
                 reconciliation,
@@ -749,7 +767,7 @@ class RefreshMixin:
             if resolutions is None:
                 QMessageBox.warning(
                     self,
-                    "Ramp Import Blocked",
+                    t("import.preview.blocked.title"),
                     preview_text,
                 )
                 worker.cancel_preview()
@@ -759,7 +777,7 @@ class RefreshMixin:
         try:
             decision = QMessageBox.question(
                 self,
-                "Confirm Data Source Import",
+                t("import.preview.confirm.title"),
                 format_source_import_preview(label, preview),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
                 QMessageBox.StandardButton.Cancel,
@@ -799,6 +817,8 @@ class RefreshMixin:
     def _on_manual_source_import_cancelled(self, worker, _response: dict) -> None:
         from PyQt6.QtWidgets import QMessageBox
 
+        from costflow.services.i18n import t
+
         if worker is not getattr(self, "_manual_source_import_worker", None):
             return
         if bool(getattr(worker, "close_cancel_requested", False)):
@@ -808,8 +828,8 @@ class RefreshMixin:
         self._manual_source_import_result = False
         QMessageBox.information(
             self,
-            "Import Cancelled",
-            "The server preview was cancelled. CostFlow data was not refreshed.",
+            t("import.cancelled.title"),
+            t("import.cancelled.no_change"),
         )
         self._quit_manual_source_import_loop()
 
@@ -821,6 +841,8 @@ class RefreshMixin:
     def _on_manual_source_import_failed(self, worker, error: Exception) -> None:
         from PyQt6.QtWidgets import QMessageBox
 
+        from costflow.services.i18n import t
+
         if worker is not getattr(self, "_manual_source_import_worker", None):
             return
         if bool(getattr(worker, "close_cancel_requested", False)):
@@ -830,7 +852,7 @@ class RefreshMixin:
         self._manual_source_import_result = False
         QMessageBox.warning(
             self,
-            "Import Failed",
+            t("import.failed.title"),
             format_source_import_failure(error),
         )
         self._quit_manual_source_import_loop()
@@ -847,11 +869,13 @@ class RefreshMixin:
             if bool(getattr(worker, "close_cancel_requested", False)):
                 from PyQt6.QtWidgets import QMessageBox
 
+                from costflow.services.i18n import t
+
                 self._manual_source_import_terminal = True
                 QMessageBox.information(
                     self,
-                    "Import Cancelled",
-                    "The import preview was cancelled. CostFlow data was not refreshed.",
+                    t("import.cancelled.title"),
+                    t("import.cancelled.no_change"),
                 )
             self._manual_source_import_result = False
             self._close_manual_source_import_progress()
@@ -1028,10 +1052,10 @@ class RefreshMixin:
             self.set_source_refresh_progress(SOURCE_SPEED_LARK, "本次跳过", 0, visible=False)
             self.set_source_refresh_progress(SOURCE_PAYMENT_LARK, "本次跳过", 0, visible=False)
         if show_ramp:
-            self.update_ramp_refresh_stage("正在等待用户导出/链接", 0)
+            self.update_ramp_refresh_stage("正在打开 Ramp 采集浏览器", 0)
             if hasattr(self, "btn_ramp_manual_done"):
-                self.btn_ramp_manual_done.setVisible(True)
-                self.btn_ramp_manual_done.setEnabled(True)
+                self.btn_ramp_manual_done.setVisible(False)
+                self.btn_ramp_manual_done.setEnabled(False)
         else:
             self.lbl_ramp_refresh_status.setText("Ramp: 本次跳过")
             self.lbl_ramp_refresh_status.setStyleSheet("color: #5f6368; font-weight: bold;")
@@ -1231,11 +1255,9 @@ class RefreshMixin:
     def show_ramp_refresh_action_warning(self, message):
         self.lbl_ramp_refresh_status.setText(f"Ramp: {message}")
         self.lbl_ramp_refresh_status.setStyleSheet("color: #6f42c1; font-weight: bold;")
-        if hasattr(self, "btn_ramp_manual_done") and SOURCE_RAMP in getattr(
-            self, "refresh_pending", set()
-        ):
-            self.btn_ramp_manual_done.setVisible(True)
-            self.btn_ramp_manual_done.setEnabled(True)
+        if hasattr(self, "btn_ramp_manual_done"):
+            self.btn_ramp_manual_done.setVisible(False)
+            self.btn_ramp_manual_done.setEnabled(False)
 
     def confirm_ramp_manual_download_link(self):
         worker = getattr(self, "source_refresh_workers", {}).get(SOURCE_RAMP)

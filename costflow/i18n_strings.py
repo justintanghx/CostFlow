@@ -1166,6 +1166,175 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "zh": "服务器导入已确认，CostFlow 正在刷新权威数据。",
         "en": "The server import was confirmed and CostFlow is refreshing authoritative data.",
     },
+    "import.title": {"zh": "导入数据", "en": "Import Data"},
+    "import.progress.uploading": {
+        "zh": "正在上传 {file}…",
+        "en": "Uploading {file}…",
+    },
+    "import.progress.server_preview": {
+        "zh": "上传完成；服务器正在解析并核对预览…",
+        "en": "Upload complete; the server is parsing and reconciling the preview…",
+    },
+    "import.progress.cancelling": {
+        "zh": "正在取消导入预览…",
+        "en": "Cancelling the import preview…",
+    },
+    "import.preview.confirm.title": {
+        "zh": "确认导入预览",
+        "en": "Confirm Import Preview",
+    },
+    "import.preview.summary": {
+        "zh": (
+            "{label} 已上传并生成可恢复的服务器预览。\n\n"
+            "预览行数：{rows}\n跳过行数：{rows_skipped}\n导入模式：{import_mode}\n"
+            "Ramp 表单：{form_key}\n精确匹配旧行：{exact_existing}\n新增行：{new_rows}\n"
+            "仅金额变化：{amount_changes}\n本表单将停用：{retired}\n重新启用：{reactivated}\n"
+            "歧义组：{ambiguous}\n人工覆盖影响：{manual_impacts}\n已映射表头：{mapped_headers}\n"
+            "预览编号：{run_id}\n"
+        ),
+        "en": (
+            "{label} was uploaded and parsed as a durable server preview.\n\n"
+            "Rows in preview: {rows}\nRows skipped: {rows_skipped}\nImport mode: {import_mode}\n"
+            "Ramp form: {form_key}\nExact existing rows: {exact_existing}\nNew rows: {new_rows}\n"
+            "Amount-only changes: {amount_changes}\nRows retired in this form: {retired}\n"
+            "Rows reactivated: {reactivated}\nAmbiguous groups: {ambiguous}\n"
+            "Manual-overlay impacts: {manual_impacts}\nMapped headers: {mapped_headers}\n"
+            "Preview ID: {run_id}\n"
+        ),
+    },
+    "import.preview.unsafe": {
+        "zh": "\n以下缺失身份无法安全迁移人工状态：\n{items}\n",
+        "en": "\nManual state cannot be migrated safely for these omitted identities:\n{items}\n",
+    },
+    "import.preview.retired": {
+        "zh": "\n本次完整表单将停用以下源数据行：\n{items}\n",
+        "en": "\nSource rows to retire from this complete form:\n{items}\n",
+    },
+    "import.preview.manual_impacts": {
+        "zh": "\n人工覆盖影响：\n{items}\n",
+        "en": "\nManual overlay impacts:\n{items}\n",
+    },
+    "import.preview.manual_impact.line": {
+        "zh": (
+            "{record_key}：类型={kind}；人工覆盖哈希={overlay_hash}；"
+            "人工覆盖将停用={inactive}；需要人工重定基={rebase}"
+        ),
+        "en": (
+            "{record_key}: kind={kind}; manual overlay hash={overlay_hash}; "
+            "manual overlay becomes inactive={inactive}; manual rebase required={rebase}"
+        ),
+    },
+    "import.preview.rebases": {
+        "zh": "\n确认后将执行的人工金额重定基：\n{items}\n",
+        "en": "\nManual amount rebases to apply after confirmation:\n{items}\n",
+    },
+    "import.preview.rebase.line": {
+        "zh": "{record_key}：{old_amount} → {new_amount}（比例 {ratio}）",
+        "en": "{record_key}: {old_amount} → {new_amount} (ratio {ratio})",
+    },
+    "import.preview.rebase.residual": {
+        "zh": "  余量 {residual} 分配到 {row_id}",
+        "en": "  Residual {residual} assigned to {row_id}",
+    },
+    "common.yes_word": {"zh": "是", "en": "yes"},
+    "common.no_word": {"zh": "否", "en": "no"},
+    "import.preview.blocked": {
+        "zh": (
+            "\n此预览已阻止确认：一个或多个 Ramp 行无法在不危及用户编辑内容的情况下匹配。"
+            "只有逐组明确配对或标记为新行后才可导入。"
+        ),
+        "en": (
+            "\nThis preview is blocked because one or more Ramp rows cannot be matched "
+            "without risking user-edited content. Nothing will be imported unless every "
+            "group is explicitly paired or treated as new."
+        ),
+    },
+    "import.preview.question": {
+        "zh": "\n确认导入吗？取消只会丢弃服务器预览，不会刷新或修改 CostFlow 数据。",
+        "en": (
+            "\nConfirm this import? Cancel discards the server preview without refreshing "
+            "or changing CostFlow data."
+        ),
+    },
+    "import.failed.lifecycle": {
+        "zh": "服务器导入流程未完成。",
+        "en": "The server import lifecycle did not complete.",
+    },
+    "import.failed.code": {"zh": "错误代码：{code}", "en": "Code: {code}"},
+    "import.failed.diagnostics": {
+        "zh": "诊断编号：{diagnostics_id}",
+        "en": "Diagnostics ID: {diagnostics_id}",
+    },
+    "import.failed.operation": {
+        "zh": "操作编号：{operation_id}",
+        "en": "Operation ID: {operation_id}",
+    },
+    "import.failed.http": {"zh": "HTTP 状态：{status}", "en": "HTTP status: {status}"},
+    "import.cancelled.title": {"zh": "导入已取消", "en": "Import Cancelled"},
+    "import.cancelled.no_change": {
+        "zh": "服务器预览已取消，CostFlow 数据没有变化。",
+        "en": "The server preview was cancelled. CostFlow data was not changed.",
+    },
+    "import.failed.title": {"zh": "导入失败", "en": "Import Failed"},
+    "import.preview.blocked.title": {
+        "zh": "Ramp 导入已阻止",
+        "en": "Ramp Import Blocked",
+    },
+    "import.setup_failed": {
+        "zh": "云端导入初始化失败：\n{error}",
+        "en": "Cloud import setup failed:\n{error}",
+    },
+    "import.database_unavailable": {
+        "zh": "数据库尚未初始化。",
+        "en": "The database is not initialized.",
+    },
+    "import.busy": {
+        "zh": "当前有下载或刷新任务正在运行，请稍后再导入。",
+        "en": "A download or refresh is in progress. Try the import again later.",
+    },
+    "import.preview_active": {
+        "zh": "已有一个导入预览正在进行。",
+        "en": "An import preview is already in progress.",
+    },
+    "import.select_source_file": {
+        "zh": "选择 {label} 数据文件",
+        "en": "Select {label} Data File",
+    },
+    "import.ramp.form.title": {"zh": "Ramp 表单", "en": "Ramp Form"},
+    "import.ramp.form.prompt": {
+        "zh": "请选择此完整文件对应的 Ramp 表单：",
+        "en": "Choose the Ramp form represented by this complete file:",
+    },
+    "import.ramp.form.other": {"zh": "其他 Ramp", "en": "Other Ramp"},
+    "import.ramp.form.construction": {
+        "zh": "施工 Ramp",
+        "en": "Construction Ramp",
+    },
+    "import.batch.preview_active": {
+        "zh": "已有一个云端文件导入预览正在进行。",
+        "en": "A cloud file import preview is already in progress.",
+    },
+    "import.batch.summary": {
+        "zh": (
+            "云端导入流程已结束。选择={selected} 已确认={confirmed} 已取消={cancelled} "
+            "失败={failed} 导入行={rows} 跳过行={skipped}"
+        ),
+        "en": (
+            "Cloud import lifecycle finished. selected={selected} confirmed={confirmed} "
+            "cancelled={cancelled} failed={failed} rows={rows} skipped={skipped}"
+        ),
+    },
+    "import.type.contract_ledger": {"zh": "导入合同台账", "en": "Import Contract Ledger"},
+    "import.type.project_area": {"zh": "导入项目面积", "en": "Import Project Area"},
+    "import.type.worker_roster": {"zh": "导入工人名单", "en": "Import Worker Roster"},
+    "import.type.off_process_cost": {
+        "zh": "导入无流程成本",
+        "en": "Import Off-Process Cost",
+    },
+    "import.type.project_master": {"zh": "导入项目主数据", "en": "Import Project Master"},
+    "import.type.vendor_master": {"zh": "导入供应商主数据", "en": "Import Vendor Master"},
+    "import.type.cost_code_dict": {"zh": "导入科目释义", "en": "Import Cost Code Dictionary"},
+    "import.type.project_budget": {"zh": "导入项目预算", "en": "Import Project Budget"},
     "dlg.cloud_conflict.title": {"zh": "云端数据已更新", "en": "Cloud Data Updated"},
     "dlg.cloud_conflict.explanation": {
         "zh": "同一字段已被其他用户更新。请选择采用云端值，或明确覆盖云端值。",

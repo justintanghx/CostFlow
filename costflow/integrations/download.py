@@ -44,7 +44,7 @@ class DownloadWorker(QThread):
         self.skipped_tasks = 0
         self.start_time = 0
 
-        self.profile_dir = os.path.join(os.path.expanduser("~"), "Documents", "Lark_Auto_Profile")
+        self.profile_dir = os.path.join(chrome_profile_dir(), "lark")
         self.ramp_profile_dir = os.path.join(chrome_profile_dir(), "ramp_manual")
         os.makedirs(self.profile_dir, exist_ok=True)
         os.makedirs(self.ramp_profile_dir, exist_ok=True)

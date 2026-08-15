@@ -16,7 +16,6 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-import webbrowser
 import zipfile
 from datetime import UTC, datetime, timedelta, timezone
 
@@ -86,7 +85,7 @@ class RampDataRefreshWorker(LarkDataRefreshWorker):
         # Reuse the normal Lark browser profile so the Ramp-link sheet can use
         # the same logged-in Feishu/Lark session instead of asking again.
         self.lark_link_profile_dir = os.path.join(
-            os.path.expanduser("~"), "Documents", "Lark_Auto_Profile"
+            chrome_profile_dir(self.script_dir), "lark"
         )
         self.downloaded_zip_path = ""
         self.extracted_csv_path = ""
@@ -196,24 +195,31 @@ class RampDataRefreshWorker(LarkDataRefreshWorker):
         finally:
             self.cleanup_link_exports()
             self.close_lark_link_context()
+            self.close_ramp_context()
 
     def trigger_ramp_export(self, playwright):
-        self.emit_progress(
-            "正在用你的默认浏览器打开 Ramp 页面，请自行登录并手动点击导出/下载链接。"
-        )
-        try:
-            webbrowser.open(RAMP_TRANSACTIONS_URL)
-        except Exception as e:
-            raise RuntimeError(f"无法用默认浏览器打开 Ramp 页面: {e}")
-        self.require_action_signal.emit(
-            "已使用你的默认浏览器打开 Ramp 页面。\n\n请在你平时使用的浏览器中自行登录 Ramp，并手动点击导出/下载链接。"
-            "\n完成后请回到程序点击“已手动发送下载链接，程序继续操作”。"
-        )
-        while not self.manual_download_link_sent.wait(0.5):
-            pass
+        """Use the task-owned persistent browser after any human authentication."""
+
+        _context, page = self.get_ramp_browser_page(playwright)
+        page = self.open_ramp_transactions_page(_context, page)
+        self.ramp_page = page
+        if not self.ensure_ramp_transactions_ready(page, playwright, timeout=None):
+            raise RuntimeError("Ramp transactions page did not become ready")
+        self.emit_progress("Ramp 交易页面已就绪，正在触发导出。")
+        self.click_ramp_export(page)
+        self.wait_for_ramp_export_confirmation(page)
         trigger_time = datetime.now(UTC)
         self.emit_progress("已开始等待飞书 Ramp 链接表出现本次下载链接。")
         return trigger_time
+
+    def close_ramp_context(self):
+        if self.ramp_context:
+            try:
+                self.ramp_context.close()
+            except Exception:
+                pass
+        self.ramp_context = None
+        self.ramp_page = None
 
     def confirm_manual_download_link_sent(self):
         self.manual_download_link_sent.set()

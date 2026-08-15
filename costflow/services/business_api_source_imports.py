@@ -50,6 +50,66 @@ BUSINESS_FILE_IMPORT_TYPES = {
 }
 
 
+def _pending_identity_slot(
+    *,
+    org_id: str,
+    import_type: str,
+    file_path: str,
+    import_mode: str = "incremental",
+    form_key: str = "",
+) -> str:
+    """Bind one recoverable preview identity to its exact import input."""
+
+    digest = hashlib.sha256()
+    with open(file_path, "rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    binding = "|".join(
+        (
+            str(org_id),
+            str(import_type),
+            digest.hexdigest(),
+            str(import_mode),
+            str(form_key),
+        )
+    )
+    return f"imports.pending_preview.{hashlib.sha256(binding.encode('utf-8')).hexdigest()}"
+
+
+def _load_pending_identity(db, fallback: dict[str, str], slot: str) -> dict[str, Any]:
+    try:
+        raw = str(SettingsDAO(db).get(slot, "") or "").strip()
+    except Exception:
+        raw = fallback.get(slot, "")
+    try:
+        value = json.loads(raw) if raw else {}
+    except json.JSONDecodeError:
+        value = {}
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _save_pending_identity(
+    db,
+    fallback: dict[str, str],
+    slot: str,
+    value: dict[str, Any],
+) -> None:
+    encoded = json.dumps(value, sort_keys=True, separators=(",", ":"))
+    fallback[slot] = encoded
+    try:
+        SettingsDAO(db).set(slot, encoded)
+    except Exception:
+        pass
+
+
+def _clear_pending_identity(db, fallback: dict[str, str], slot: str) -> None:
+    fallback.pop(slot, None)
+    try:
+        SettingsDAO(db).set(slot, "")
+    except Exception:
+        pass
+
+
 class BusinessApiImportConfirmationRequired(BusinessApiError):
     """Raised when a legacy immediate-import caller receives a server preview."""
 
@@ -271,49 +331,35 @@ class BusinessApiFlowSourceImportAdapter:
         import_mode: str,
         form_key: str,
     ) -> str:
-        digest = hashlib.sha256()
-        with open(file_path, "rb") as source:
-            for chunk in iter(lambda: source.read(1024 * 1024), b""):
-                digest.update(chunk)
-        binding = "|".join(
-            (
-                self._org_id,
-                import_type,
-                digest.hexdigest(),
-                import_mode,
-                form_key,
-            )
+        return _pending_identity_slot(
+            org_id=self._org_id,
+            import_type=import_type,
+            file_path=file_path,
+            import_mode=import_mode,
+            form_key=form_key,
         )
-        slot = hashlib.sha256(binding.encode("utf-8")).hexdigest()
-        return f"imports.pending_preview.{slot}"
 
     def _load_pending_identity(self, slot: str) -> dict[str, Any]:
-        try:
-            raw = str(SettingsDAO(self._db).get(slot, "") or "").strip()
-            value = json.loads(raw) if raw else {}
-            return dict(value) if isinstance(value, dict) else {}
-        except Exception:
-            raw = self._pending_import_identities.get(slot, "")
-            try:
-                value = json.loads(raw) if raw else {}
-            except json.JSONDecodeError:
-                value = {}
-            return dict(value) if isinstance(value, dict) else {}
+        return _load_pending_identity(
+            self._db,
+            self._pending_import_identities,
+            slot,
+        )
 
     def _save_pending_identity(self, slot: str, value: dict[str, Any]) -> None:
-        encoded = json.dumps(value, sort_keys=True, separators=(",", ":"))
-        self._pending_import_identities[slot] = encoded
-        try:
-            SettingsDAO(self._db).set(slot, encoded)
-        except Exception:
-            pass
+        _save_pending_identity(
+            self._db,
+            self._pending_import_identities,
+            slot,
+            value,
+        )
 
     def _clear_pending_identity(self, slot: str) -> None:
-        self._pending_import_identities.pop(slot, None)
-        try:
-            SettingsDAO(self._db).set(slot, "")
-        except Exception:
-            pass
+        _clear_pending_identity(
+            self._db,
+            self._pending_import_identities,
+            slot,
+        )
 
     def _source_base_revision(self, source_key: str) -> int:
         client = build_business_api_client_from_cloud(self._db, self._cloud)
@@ -345,6 +391,7 @@ class BusinessApiFileImportAdapter:
         self._org_id = str(org_id or "").strip()
         if not self._org_id:
             raise ValueError("business API file import requires an explicit org_id")
+        self._pending_import_identities: dict[str, str] = {}
 
     def import_file(
         self,
@@ -391,22 +438,50 @@ class BusinessApiFileImportAdapter:
             raise BusinessApiUnavailable("business api import requires an active cloud session")
         from costflow import __version__
 
+        base_revision = self._import_base_revision(clean_import_type)
+        identity_slot = _pending_identity_slot(
+            org_id=self._org_id,
+            import_type=clean_import_type,
+            file_path=file_path,
+        )
+        pending = _load_pending_identity(
+            self._db,
+            self._pending_import_identities,
+            identity_slot,
+        )
+        pending_key = str(pending.get("idempotency_key") or "").strip()
         request = RawImportRequest(
             import_type=clean_import_type,
             file_path=str(file_path),
             org_id=self._org_id,
             actor_session_id=actor_session_id,
-            idempotency_key=f"{clean_import_type}-{uuid.uuid4().hex}",
-            base_revision=self._import_base_revision(clean_import_type),
+            idempotency_key=pending_key or f"{clean_import_type}-{uuid.uuid4().hex}",
+            base_revision=int(pending.get("base_revision", base_revision)),
             client_version=str(__version__),
         )
+        if not pending_key:
+            _save_pending_identity(
+                self._db,
+                self._pending_import_identities,
+                identity_slot,
+                {
+                    "idempotency_key": request.idempotency_key,
+                    "base_revision": request.base_revision,
+                },
+            )
         raw_worker = RawFileImportWorker(
             build_raw_file_import_client_from_cloud(self._db, self._cloud),
             request,
+            resume_existing=bool(pending_key),
         )
         return BusinessApiSourceImportLifecycle(
             raw_worker,
             invalidate_caches=self._invalidate_caches,
+            clear_pending_identity=lambda: _clear_pending_identity(
+                self._db,
+                self._pending_import_identities,
+                identity_slot,
+            ),
         )
 
     def _import_base_revision(self, import_type: str) -> int:

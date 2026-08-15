@@ -9,6 +9,8 @@ from typing import Protocol
 
 from PyQt6.QtCore import QThread, pyqtSignal
 
+from costflow.services.raw_file_import_client import ImportCancelled
+
 
 class SourceImportLifecycle(Protocol):
     def preview(self, *, progress=None) -> dict: ...
@@ -51,6 +53,7 @@ class BusinessApiSourceImportWorker(QThread):
         self._confirmed_result: dict = {}
         self._cancelled_result: dict = {}
         self._close_cancel_requested = threading.Event()
+        self._user_cancel_requested = threading.Event()
 
     @property
     def failure(self) -> Exception | None:
@@ -82,7 +85,18 @@ class BusinessApiSourceImportWorker(QThread):
         self._submit_decision("cancel")
 
     def cancel(self) -> None:
+        """Cancel because the owning window is closing; suppress late UI signals."""
+
         self._close_cancel_requested.set()
+        self._interrupt_active_preview()
+
+    def request_user_cancel(self) -> None:
+        """Cancel the visible preview while preserving an observable terminal signal."""
+
+        self._user_cancel_requested.set()
+        self._interrupt_active_preview()
+
+    def _interrupt_active_preview(self) -> None:
         request_cancel = getattr(self._lifecycle, "request_cancel", None)
         if callable(request_cancel):
             request_cancel()
@@ -140,6 +154,17 @@ class BusinessApiSourceImportWorker(QThread):
                         self._cancelled_result = dict(result)
                         self.cancelled.emit(result)
                 return
+        except ImportCancelled:
+            if self.close_cancel_requested:
+                return
+            if self._user_cancel_requested.is_set():
+                result = {"status": "cancelled", "stage": "preview"}
+                self._cancelled_result = result
+                self.cancelled.emit(result)
+                return
+            exc = ImportCancelled("file import cancelled")
+            self._failure = exc
+            self.failed.emit(exc)
         except Exception as exc:  # noqa: BLE001 - surface lifecycle diagnostics to UI
             if self.close_cancel_requested:
                 return

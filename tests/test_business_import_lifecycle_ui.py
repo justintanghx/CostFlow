@@ -216,12 +216,21 @@ def test_project_info_toolbar_import_preserves_project_and_area_choice(
 def test_business_import_ui_entries_share_explicit_background_lifecycle(
     loaded_window, qapp, tmp_path, monkeypatch
 ) -> None:
-    from PyQt6.QtWidgets import QFileDialog, QMessageBox, QPushButton
+    from PyQt6.QtWidgets import QFileDialog, QMessageBox, QProgressDialog, QPushButton
 
     from costflow.services import business_api_source_imports as imports
+    from costflow.services import i18n
 
     window = loaded_window
     ui_thread = threading.get_ident()
+    progress_objects: list[str] = []
+    original_set_object_name = QProgressDialog.setObjectName
+
+    def record_progress_object(dialog, value):
+        progress_objects.append(str(value))
+        return original_set_object_name(dialog, value)
+
+    monkeypatch.setattr(QProgressDialog, "setObjectName", record_progress_object)
     paths = {
         name: str(tmp_path / name)
         for name in (
@@ -340,7 +349,15 @@ def test_business_import_ui_entries_share_explicit_background_lifecycle(
     assert [name for name, _thread in contract.calls] == ["preview", "confirm"]
     assert all(thread_id != ui_thread for _name, thread_id in contract.calls)
     assert refreshes == [("recalc", ui_thread)]
-    assert "confirmed=1" in information[-1]
+    assert "costflow_business_import_progress" in progress_objects
+    assert information[-1] == i18n.t("import.batch.summary").format(
+        selected=1,
+        confirmed=1,
+        cancelled=0,
+        failed=0,
+        rows=2,
+        skipped=1,
+    )
 
     # Representative cancel: server cancel runs off-thread and master refresh never runs.
     refreshes.clear()
@@ -351,7 +368,14 @@ def test_business_import_ui_entries_share_explicit_background_lifecycle(
     assert [name for name, _thread in area.calls] == ["preview", "cancel"]
     assert all(thread_id != ui_thread for _name, thread_id in area.calls)
     assert refreshes == []
-    assert "cancelled=1" in information[-1]
+    assert information[-1] == i18n.t("import.batch.summary").format(
+        selected=1,
+        confirmed=0,
+        cancelled=1,
+        failed=0,
+        rows=0,
+        skipped=0,
+    )
 
     # Representative failure: diagnostics are visible and no cost-code refresh occurs.
     refreshes.clear()
@@ -360,7 +384,14 @@ def test_business_import_ui_entries_share_explicit_background_lifecycle(
     assert refreshes == []
     assert warnings and "network_error" in warnings[-1]
     assert "diag-business" in warnings[-1]
-    assert "failed=1" in information[-1]
+    assert information[-1] == i18n.t("import.batch.summary").format(
+        selected=1,
+        confirmed=0,
+        cancelled=0,
+        failed=1,
+        rows=0,
+        skipped=0,
+    )
 
     # The seven generic UI entries route through the one shared lifecycle method.
     routed = []

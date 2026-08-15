@@ -2970,9 +2970,11 @@ class AnalysisMixin:
             return
         from PyQt6.QtWidgets import QFileDialog, QMessageBox
 
+        from costflow.services.i18n import t
+
         if getattr(self, "_v2_business_import_batch_active", False):
             QMessageBox.information(
-                self, title, "A cloud file import preview is already in progress."
+                self, title, t("import.batch.preview_active")
             )
             return
 
@@ -3047,9 +3049,14 @@ class AnalysisMixin:
         QMessageBox.information(
             self,
             title,
-            "Cloud import lifecycle finished. "
-            f"selected={len(paths)} confirmed={confirmed} cancelled={cancelled} "
-            f"failed={failed} rows={imported} skipped={skipped}",
+            t("import.batch.summary").format(
+                selected=len(paths),
+                confirmed=confirmed,
+                cancelled=cancelled,
+                failed=failed,
+                rows=imported,
+                skipped=skipped,
+            ),
         )
 
     def _v2_run_business_import_file_lifecycle(
@@ -3061,6 +3068,8 @@ class AnalysisMixin:
         title: str,
     ) -> tuple[str, object]:
         from PyQt6.QtCore import QEventLoop
+
+        from costflow.services.i18n import t
 
         def build_lifecycle():
             return adapter.begin_import(
@@ -3083,6 +3092,30 @@ class AnalysisMixin:
             RuntimeError("business import worker finished without a terminal result"),
         )
         self._v2_business_import_terminal = False
+        progress = QProgressDialog(
+            t("import.progress.uploading").format(file=os.path.basename(file_path)),
+            t("common.cancel"),
+            0,
+            0,
+            self,
+        )
+        progress.setObjectName("costflow_business_import_progress")
+        progress.setWindowTitle(t("import.title"))
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        progress.setMinimumDuration(0)
+        progress.setAutoClose(False)
+        progress.setAutoReset(False)
+        self._v2_business_import_progress_dialog = progress
+        progress.canceled.connect(
+            lambda active_worker=worker: self._v2_cancel_business_import(active_worker)
+        )
+        worker.progress.connect(
+            lambda sent, total, active_worker=worker: self._v2_on_business_import_progress(
+                active_worker,
+                sent,
+                total,
+            )
+        )
         worker.preview_ready.connect(
             lambda preview, active_worker=worker: self._v2_on_business_import_preview(
                 active_worker, preview
@@ -3107,26 +3140,71 @@ class AnalysisMixin:
             lambda active_worker=worker: self._v2_on_business_import_worker_finished(active_worker)
         )
         try:
+            progress.show()
             worker.start()
             loop.exec()
             worker.wait()
             return self._v2_business_import_result
         finally:
+            self._v2_close_business_import_progress()
             self._v2_business_import_loop = None
             self._v2_business_import_worker = None
             worker.deleteLater()
 
+    def _v2_on_business_import_progress(self, worker, sent: int, total: int) -> None:
+        if worker is not getattr(self, "_v2_business_import_worker", None):
+            return
+        dialog = getattr(self, "_v2_business_import_progress_dialog", None)
+        if dialog is None:
+            return
+        from costflow.services.i18n import t
+
+        sent = max(0, int(sent))
+        total = max(0, int(total))
+        if total and sent < total:
+            dialog.setRange(0, total)
+            dialog.setValue(min(sent, total))
+            return
+        dialog.setRange(0, 0)
+        dialog.setLabelText(t("import.progress.server_preview"))
+
+    def _v2_cancel_business_import(self, worker) -> None:
+        if worker is not getattr(self, "_v2_business_import_worker", None):
+            return
+        from costflow.services.i18n import t
+
+        dialog = getattr(self, "_v2_business_import_progress_dialog", None)
+        if dialog is not None:
+            dialog.setRange(0, 0)
+            dialog.setLabelText(t("import.progress.cancelling"))
+        request_user_cancel = getattr(worker, "request_user_cancel", None)
+        if callable(request_user_cancel):
+            request_user_cancel()
+        else:
+            worker.cancel()
+
+    def _v2_close_business_import_progress(self) -> None:
+        dialog = getattr(self, "_v2_business_import_progress_dialog", None)
+        self._v2_business_import_progress_dialog = None
+        if dialog is None:
+            return
+        dialog.blockSignals(True)
+        dialog.close()
+        dialog.deleteLater()
+
     def _v2_on_business_import_preview(self, worker, preview: dict) -> None:
         from costflow.app.controllers.refresh import format_source_import_preview
+        from costflow.services.i18n import t
 
         if worker is not getattr(self, "_v2_business_import_worker", None):
             return
         if bool(getattr(worker, "close_cancel_requested", False)):
             return
+        self._v2_close_business_import_progress()
         try:
             decision = QMessageBox.question(
                 self,
-                "Confirm Cloud File Import",
+                t("import.preview.confirm.title"),
                 format_source_import_preview(
                     str(getattr(self, "_v2_business_import_preview_label", "Cloud import")),
                     preview,
@@ -3146,6 +3224,7 @@ class AnalysisMixin:
             return
         if bool(getattr(worker, "close_cancel_requested", False)):
             return
+        self._v2_close_business_import_progress()
         self._v2_business_import_terminal = True
         self._v2_business_import_result = ("confirmed", response)
         self._v2_quit_business_import_loop()
@@ -3155,6 +3234,7 @@ class AnalysisMixin:
             return
         if bool(getattr(worker, "close_cancel_requested", False)):
             return
+        self._v2_close_business_import_progress()
         self._v2_business_import_terminal = True
         self._v2_business_import_result = ("cancelled", response)
         self._v2_quit_business_import_loop()
@@ -3164,6 +3244,7 @@ class AnalysisMixin:
             return
         if bool(getattr(worker, "close_cancel_requested", False)):
             return
+        self._v2_close_business_import_progress()
         self._v2_business_import_terminal = True
         self._v2_business_import_result = ("failed", error)
         self._v2_quit_business_import_loop()
@@ -3171,6 +3252,7 @@ class AnalysisMixin:
     def _v2_on_business_import_worker_finished(self, worker) -> None:
         if worker is not getattr(self, "_v2_business_import_worker", None):
             return
+        self._v2_close_business_import_progress()
         if not getattr(self, "_v2_business_import_terminal", False):
             if bool(getattr(worker, "close_cancel_requested", False)):
                 self._v2_business_import_terminal = True
@@ -3226,43 +3308,47 @@ class AnalysisMixin:
             continue_import()
 
     def _v2_import_contract_ledger(self) -> None:
+        from costflow.services.i18n import t
         from costflow.services.permission_contract import ACTION_IMPORT_CONTRACT_LEDGER
 
         self._v2_run_guarded_cloud_file_import(
             ACTION_IMPORT_CONTRACT_LEDGER,
             "contract ledger import",
             import_type="contract_ledger",
-            title="Import contract ledger",
+            title=t("import.type.contract_ledger"),
         )
 
     def _v2_import_project_areas(self) -> None:
+        from costflow.services.i18n import t
         from costflow.services.permission_contract import ACTION_IMPORT_PROJECT_AREA
 
         self._v2_run_guarded_cloud_file_import(
             ACTION_IMPORT_PROJECT_AREA,
             "project area import",
             import_type="project_area",
-            title="Import project area",
+            title=t("import.type.project_area"),
         )
 
     def _v2_import_worker_roster(self) -> None:
+        from costflow.services.i18n import t
         from costflow.services.permission_contract import ACTION_IMPORT_WORKER_ROSTER
 
         self._v2_run_guarded_cloud_file_import(
             ACTION_IMPORT_WORKER_ROSTER,
             "worker roster import",
             import_type="worker_roster",
-            title="Import worker roster",
+            title=t("import.type.worker_roster"),
         )
 
     def _v2_import_off_process_cost(self) -> None:
+        from costflow.services.i18n import t
         from costflow.services.permission_contract import ACTION_IMPORT_OFF_PROCESS_COST
 
         self._v2_run_guarded_cloud_file_import(
             ACTION_IMPORT_OFF_PROCESS_COST,
             "off-process cost import",
             import_type="off_process_cost",
-            title="Import off-process cost",
+            title=t("import.type.off_process_cost"),
         )
 
     def _v2_master_import_excel(self) -> None:
@@ -3309,33 +3395,36 @@ class AnalysisMixin:
                     ACTION_IMPORT_PROJECT_MASTER,
                     "project master import",
                     import_type="project_master",
-                    title="Import project master",
+                    title=t("import.type.project_master"),
                 )
             return
         if kind == "vendor":
+            from costflow.services.i18n import t
             from costflow.services.permission_contract import ACTION_IMPORT_VENDOR_MASTER
 
             self._v2_run_guarded_cloud_file_import(
                 ACTION_IMPORT_VENDOR_MASTER,
                 "vendor master import",
                 import_type="vendor_master",
-                title="Import vendor master",
+                title=t("import.type.vendor_master"),
             )
             return
         QMessageBox.information(self, "Import", "This view has no supported cloud file import.")
 
     def _v2_import_scope_file(self) -> None:
+        from costflow.services.i18n import t
         from costflow.services.permission_contract import ACTION_IMPORT_COST_CODE_DICT
 
         self._v2_run_guarded_cloud_file_import(
             ACTION_IMPORT_COST_CODE_DICT,
             "cost-code dictionary import",
             import_type="cost_code_dict",
-            title="Import cost-code dictionary",
+            title=t("import.type.cost_code_dict"),
         )
 
     def _v2_import_project_budget(self) -> None:
         """Import budget workbooks through the authoritative version mutation seam."""
+        from costflow.services.i18n import t
         from costflow.services.permission_contract import ACTION_IMPORT_BUDGET
 
         if self._v2_cloud_authority_active():
@@ -3343,7 +3432,7 @@ class AnalysisMixin:
                 ACTION_IMPORT_BUDGET,
                 "project budget import",
                 import_type="project_budget",
-                title="Import project budget",
+                title=t("import.type.project_budget"),
                 allow_multiple=True,
             )
             return

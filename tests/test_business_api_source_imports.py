@@ -370,3 +370,59 @@ def test_source_adapter_reuses_unknown_preview_identity_until_terminal(
 
     assert resume_flags == [False, True]
     assert first._worker._request.idempotency_key == second._worker._request.idempotency_key
+
+
+@pytest.mark.parametrize(
+    "import_type",
+    [
+        "contract_ledger",
+        "cost_code_dict",
+        "off_process_cost",
+        "project_area",
+        "project_budget",
+        "project_master",
+        "vendor_master",
+        "worker_roster",
+    ],
+)
+def test_business_adapter_reuses_unknown_preview_identity_until_terminal(
+    tmp_path, monkeypatch, import_type: str
+) -> None:
+    from costflow.services import business_api_source_imports as module
+    from costflow.services.raw_file_import_client import RawImportFailed
+
+    path = tmp_path / f"{import_type}.xlsx"
+    path.write_bytes(b"same-business-import")
+    resume_flags = []
+
+    class _RawClient:
+        def upload(self, _request, **_kwargs):
+            raise RawImportFailed("response lost", code="network_error", retryable=True)
+
+    class _Worker(module.RawFileImportWorker):
+        def __init__(self, client, request, *, resume_existing=False):
+            super().__init__(client, request, resume_existing=resume_existing)
+            resume_flags.append(resume_existing)
+
+    monkeypatch.setattr(module, "RawFileImportWorker", _Worker)
+    monkeypatch.setattr(
+        module,
+        "build_raw_file_import_client_from_cloud",
+        lambda _db, _cloud, **_kwargs: _RawClient(),
+    )
+    monkeypatch.setattr(
+        module,
+        "build_business_api_client_from_cloud",
+        lambda _db, _cloud: _Client({}, revision=11),
+    )
+    cloud = type("Cloud", (), {"session_id": lambda self: "session-business"})()
+    adapter = module.BusinessApiFileImportAdapter(object(), cloud, org_id="org-1")
+
+    first = adapter.begin_import(import_type=import_type, file_path=str(path))
+    with pytest.raises(RawImportFailed, match="response lost"):
+        first.preview()
+    second = adapter.begin_import(import_type=import_type, file_path=str(path))
+
+    assert resume_flags == [False, True]
+    assert first._worker._request.idempotency_key == second._worker._request.idempotency_key
+    assert first._worker._request.base_revision == second._worker._request.base_revision == 11

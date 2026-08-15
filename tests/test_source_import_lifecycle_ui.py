@@ -316,6 +316,52 @@ def test_source_import_worker_close_cancel_unblocks_inflight_preview(
     assert cancel_thread != main_thread
 
 
+def test_source_import_worker_user_cancel_is_observable_during_preview(qapp) -> None:
+    from costflow.services.raw_file_import_client import ImportCancelled
+    from costflow.workers.business_api_source_import_worker import (
+        BusinessApiSourceImportWorker,
+    )
+
+    class Lifecycle:
+        def __init__(self) -> None:
+            self.preview_started = threading.Event()
+            self.preview_release = threading.Event()
+
+        def preview(self, *, progress=None):
+            del progress
+            self.preview_started.set()
+            assert self.preview_release.wait(2)
+            raise ImportCancelled("preview cancelled")
+
+        def request_cancel(self) -> None:
+            self.preview_release.set()
+
+        def cancel_preview(self):
+            raise AssertionError("the raw preview identity was already cancelled")
+
+    lifecycle = Lifecycle()
+    worker = BusinessApiSourceImportWorker(lifecycle)
+    cancelled = []
+    failures = []
+    worker.cancelled.connect(lambda result: cancelled.append(dict(result)))
+    worker.failed.connect(failures.append)
+    worker.start()
+    assert lifecycle.preview_started.wait(1)
+
+    worker.request_user_cancel()
+
+    deadline = time.monotonic() + 3
+    while worker.isRunning() and time.monotonic() < deadline:
+        qapp.processEvents()
+        time.sleep(0.01)
+    worker.wait(1000)
+    qapp.processEvents()
+
+    assert cancelled == [{"status": "cancelled", "stage": "preview"}]
+    assert failures == []
+    assert worker.close_cancel_requested is False
+
+
 def test_source_import_worker_close_cancel_releases_preview_decision_wait(
     qapp,
 ) -> None:
@@ -542,6 +588,8 @@ def _install_adapter(window, monkeypatch, adapter: _Adapter) -> None:
 def test_ramp_form_uses_one_dropdown_and_returns_fixed_form_key(loaded_window, monkeypatch) -> None:
     from PyQt6.QtWidgets import QInputDialog
 
+    from costflow.services import i18n
+
     captured = {}
 
     def choose(_parent, title, prompt, options, current, editable):
@@ -554,12 +602,17 @@ def test_ramp_form_uses_one_dropdown_and_returns_fixed_form_key(loaded_window, m
                 "editable": editable,
             }
         )
-        return "Construction Ramp", True
+        return options[1], True
 
     monkeypatch.setattr(QInputDialog, "getItem", staticmethod(choose))
 
     assert loaded_window._choose_ramp_form() == "construction_ramp"
-    assert captured["options"] == ("Other Ramp", "Construction Ramp")
+    assert captured["title"] == i18n.t("import.ramp.form.title")
+    assert captured["prompt"] == i18n.t("import.ramp.form.prompt")
+    assert captured["options"] == (
+        i18n.t("import.ramp.form.other"),
+        i18n.t("import.ramp.form.construction"),
+    )
     assert captured["editable"] is False
 
 
@@ -567,6 +620,8 @@ def test_ambiguous_ramp_preview_is_cancelled_without_confirm_prompt(
     loaded_window, monkeypatch
 ) -> None:
     from PyQt6.QtWidgets import QMessageBox
+
+    from costflow.services import i18n
 
     class Worker:
         cancelled = 0
@@ -577,6 +632,7 @@ def test_ambiguous_ramp_preview_is_cancelled_without_confirm_prompt(
     worker = Worker()
     loaded_window._manual_source_import_worker = worker
     loaded_window._manual_source_import_label = "Ramp"
+    loaded_window._manual_source_import_source_key = "ramp"
     monkeypatch.setattr(
         loaded_window,
         "_choose_ramp_ambiguity_resolutions",
@@ -600,27 +656,80 @@ def test_ambiguous_ramp_preview_is_cancelled_without_confirm_prompt(
         ),
     )
 
-    loaded_window._on_manual_source_import_preview(
-        worker,
-        {
-            "run_id": "run-ambiguous",
-            "report": {
-                "rows": 2,
-                "form_key": "other_ramp",
-                "identity_reconciliation": {
-                    "confirm_allowed": False,
-                    "counts": {"ambiguous": 1},
-                    "ambiguous_matches": [{"reason": "duplicate_content_change"}],
-                    "manual_overlay_impacts": [{"record_key": "ramp:manual"}],
+    original_language = i18n.current_language()
+    try:
+        i18n.set_language("en")
+        loaded_window._on_manual_source_import_preview(
+            worker,
+            {
+                "run_id": "run-ambiguous",
+                "report": {
+                    "rows": 2,
+                    "form_key": "other_ramp",
+                    "identity_reconciliation": {
+                        "confirm_allowed": False,
+                        "counts": {"ambiguous": 1},
+                        "ambiguous_matches": [{"reason": "duplicate_content_change"}],
+                        "manual_overlay_impacts": [{"record_key": "ramp:manual"}],
+                    },
                 },
             },
-        },
-    )
+        )
+    finally:
+        i18n.set_language(original_language)
 
     assert worker.cancelled == 1
     assert warnings and warnings[0][0] == "Ramp Import Blocked"
     assert "Ambiguous groups: 1" in warnings[0][1]
     assert "Manual-overlay impacts: 1" in warnings[0][1]
+
+
+def test_non_ramp_reconciliation_preview_uses_normal_confirmation(
+    loaded_window, monkeypatch
+) -> None:
+    from PyQt6.QtWidgets import QMessageBox
+
+    class Worker:
+        confirmed = 0
+
+        def confirm_preview(self):
+            self.confirmed += 1
+
+        def cancel_preview(self):
+            raise AssertionError("accepted Speed preview must not be cancelled")
+
+    worker = Worker()
+    loaded_window._manual_source_import_worker = worker
+    loaded_window._manual_source_import_label = "Speed Lark"
+    loaded_window._manual_source_import_source_key = "speed_lark"
+    monkeypatch.setattr(
+        loaded_window,
+        "_choose_ramp_ambiguity_resolutions",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("non-Ramp preview must not enter Ramp resolution")
+        ),
+    )
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        staticmethod(lambda *_args, **_kwargs: QMessageBox.StandardButton.Yes),
+    )
+
+    loaded_window._on_manual_source_import_preview(
+        worker,
+        {
+            "run_id": "speed-preview",
+            "report": {
+                "rows": 1,
+                "identity_reconciliation": {
+                    "confirm_allowed": False,
+                    "counts": {"new": 1},
+                },
+            },
+        },
+    )
+
+    assert worker.confirmed == 1
 
 
 def test_ramp_ambiguity_dialog_supports_pair_and_treat_as_new(loaded_window, monkeypatch) -> None:
@@ -743,45 +852,51 @@ def test_ramp_ambiguity_dialog_hides_forbidden_pair_and_shows_summaries(
 
 def test_ramp_preview_displays_manual_rebase_plan() -> None:
     from costflow.app.controllers.refresh import format_source_import_preview
+    from costflow.services import i18n
 
-    text = format_source_import_preview(
-        "Ramp",
-        {
-            "run_id": "run-rebase",
-            "report": {
-                "rows": 1,
-                "form_key": "other_ramp",
-                "identity_reconciliation": {
-                    "confirm_allowed": True,
-                    "counts": {"amount_only_change": 1},
-                    "manual_overlay_impacts": [
-                        {
-                            "record_key": "ramp:stable",
-                            "manual_rebase_plan": {
-                                "old_amount": "10.00",
-                                "new_amount": "20.00",
-                                "ratio": "2",
-                                "residual": "0.01",
-                                "residual_row_id": "leaf-b",
-                                "leaves": [
-                                    {
-                                        "row_id": "leaf-a",
-                                        "old_amount": "4.00",
-                                        "new_amount": "8.00",
-                                    },
-                                    {
-                                        "row_id": "leaf-b",
-                                        "old_amount": "6.00",
-                                        "new_amount": "12.00",
-                                    },
-                                ],
+    original_language = i18n.current_language()
+    try:
+        i18n.set_language("en")
+        text = format_source_import_preview(
+            "Ramp",
+            {
+                "run_id": "run-rebase",
+                "report": {
+                    "rows": 1,
+                    "form_key": "other_ramp",
+                    "identity_reconciliation": {
+                        "confirm_allowed": True,
+                        "counts": {"amount_only_change": 1},
+                        "manual_overlay_impacts": [
+                            {
+                                "record_key": "ramp:stable",
+                                "manual_rebase_plan": {
+                                    "old_amount": "10.00",
+                                    "new_amount": "20.00",
+                                    "ratio": "2",
+                                    "residual": "0.01",
+                                    "residual_row_id": "leaf-b",
+                                    "leaves": [
+                                        {
+                                            "row_id": "leaf-a",
+                                            "old_amount": "4.00",
+                                            "new_amount": "8.00",
+                                        },
+                                        {
+                                            "row_id": "leaf-b",
+                                            "old_amount": "6.00",
+                                            "new_amount": "12.00",
+                                        },
+                                    ],
+                                },
                             },
-                        }
-                    ],
+                        ],
+                    },
                 },
             },
-        },
-    )
+        )
+    finally:
+        i18n.set_language(original_language)
 
     assert "ramp:stable: 10.00 → 20.00 (ratio 2)" in text
     assert "leaf-a: 4.00 → 8.00" in text
@@ -791,39 +906,45 @@ def test_ramp_preview_displays_manual_rebase_plan() -> None:
 
 def test_ramp_preview_itemizes_retirements_and_all_manual_impacts() -> None:
     from costflow.app.controllers.refresh import format_source_import_preview
+    from costflow.services import i18n
 
-    text = format_source_import_preview(
-        "Ramp",
-        {
-            "run_id": "run-retire",
-            "report": {
-                "rows": 1,
-                "form_key": "other_ramp",
-                "identity_reconciliation": {
-                    "confirm_allowed": True,
-                    "counts": {"retire": 2},
-                    "missing_record_keys": [
-                        "ramp:retired-manual",
-                        "ramp:retired-plain",
-                    ],
-                    "manual_overlay_impacts": [
-                        {
-                            "kind": "retire",
-                            "record_key": "ramp:retired-manual",
-                            "manual_overlay_hash": "a" * 64,
-                            "manual_overlay_becomes_inactive": True,
-                        },
-                        {
-                            "kind": "amount_only_change",
-                            "record_key": "ramp:rebased",
-                            "manual_overlay_hash": "b" * 64,
-                            "manual_rebase_required": True,
-                        },
-                    ],
+    original_language = i18n.current_language()
+    try:
+        i18n.set_language("en")
+        text = format_source_import_preview(
+            "Ramp",
+            {
+                "run_id": "run-retire",
+                "report": {
+                    "rows": 1,
+                    "form_key": "other_ramp",
+                    "identity_reconciliation": {
+                        "confirm_allowed": True,
+                        "counts": {"retire": 2},
+                        "missing_record_keys": [
+                            "ramp:retired-manual",
+                            "ramp:retired-plain",
+                        ],
+                        "manual_overlay_impacts": [
+                            {
+                                "kind": "retire",
+                                "record_key": "ramp:retired-manual",
+                                "manual_overlay_hash": "a" * 64,
+                                "manual_overlay_becomes_inactive": True,
+                            },
+                            {
+                                "kind": "amount_only_change",
+                                "record_key": "ramp:rebased",
+                                "manual_overlay_hash": "b" * 64,
+                                "manual_rebase_required": True,
+                            },
+                        ],
+                    },
                 },
             },
-        },
-    )
+        )
+    finally:
+        i18n.set_language(original_language)
 
     assert "Rows retired in this form: 2" in text
     assert "ramp:retired-manual" in text
@@ -832,6 +953,43 @@ def test_ramp_preview_itemizes_retirements_and_all_manual_impacts() -> None:
     assert "manual overlay becomes inactive=yes" in text
     assert "ramp:rebased" in text
     assert "manual rebase required=yes" in text
+
+
+def test_import_preview_critical_text_is_bilingual_without_translating_business_values() -> None:
+    from costflow.app.controllers.refresh import format_source_import_preview
+    from costflow.services import i18n
+
+    payload = {
+        "run_id": "run-bilingual",
+        "report": {
+            "rows": 1,
+            "identity_reconciliation": {
+                "confirm_allowed": True,
+                "manual_overlay_impacts": [
+                    {
+                        "kind": "retire",
+                        "record_key": "Company-Standard-Row-甲",
+                        "manual_overlay_hash": "a" * 64,
+                    }
+                ],
+            },
+        },
+    }
+    original_language = i18n.current_language()
+    try:
+        i18n.set_language("zh")
+        chinese = format_source_import_preview("Ramp", payload)
+        i18n.set_language("en")
+        english = format_source_import_preview("Ramp", payload)
+    finally:
+        i18n.set_language(original_language)
+
+    assert "预览行数：1" in chinese
+    assert "确认导入吗" in chinese
+    assert "Rows in preview: 1" in english
+    assert "Confirm this import" in english
+    assert "Company-Standard-Row-甲" in chinese
+    assert "Company-Standard-Row-甲" in english
 
 
 def test_ramp_retire_only_preview_uses_one_total_confirmation(
@@ -853,6 +1011,7 @@ def test_ramp_retire_only_preview_uses_one_total_confirmation(
     worker = Worker()
     loaded_window._manual_source_import_worker = worker
     loaded_window._manual_source_import_label = "Ramp"
+    loaded_window._manual_source_import_source_key = "ramp"
     questions = []
     monkeypatch.setattr(
         QInputDialog,
@@ -897,7 +1056,9 @@ def test_ramp_retire_only_preview_uses_one_total_confirmation(
     assert worker.confirmed == 1
     assert worker.cancelled == 0
     assert len(questions) == 1
-    assert questions[0][0] == "Confirm Data Source Import"
+    from costflow.services.i18n import t
+
+    assert questions[0][0] == t("import.preview.confirm.title")
     assert "legacy-manual" in questions[0][1]
 
 
@@ -923,6 +1084,7 @@ def test_resolved_ramp_preview_submits_bound_resolution_to_worker(
     worker = Worker()
     loaded_window._manual_source_import_worker = worker
     loaded_window._manual_source_import_label = "Ramp"
+    loaded_window._manual_source_import_source_key = "ramp"
     monkeypatch.setattr(
         loaded_window,
         "_choose_ramp_ambiguity_resolutions",

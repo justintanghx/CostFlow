@@ -38,6 +38,7 @@ from costflow.integrations.source_ingestion import ingest_source_artifact_for_ro
 from costflow.locks import EXCEL_WRITE_LOCK, LARK_BROWSER_PROFILE_LOCK
 from costflow.paths import (
     backups_dir,
+    chrome_profile_dir,
     downloads_dir,
     is_drive_root,
     resolve_script_dir,
@@ -176,7 +177,7 @@ class LarkDataRefreshWorker(QThread):
             if script_dir and os.path.isdir(script_dir) and not is_drive_root(script_dir)
             else resolve_script_dir()
         )
-        self.profile_dir = os.path.join(os.path.expanduser("~"), "Documents", "Lark_Auto_Profile")
+        self.profile_dir = os.path.join(chrome_profile_dir(self.script_dir), "lark")
         self.download_dir = downloads_dir(self.script_dir)
         self.backup_dir = backups_dir(self.script_dir)
         self.downloaded_path = ""
