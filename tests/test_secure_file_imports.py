@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import time
 from dataclasses import asdict
 from io import BytesIO
 
@@ -402,6 +403,73 @@ async def _ramp_contract_is_persisted_in_durable_preview_metadata(monkeypatch) -
     reconciliation = captured["preview_report"]["identity_reconciliation"]
     assert reconciliation["source_revision"] == 12
     assert len(reconciliation["reconciliation_plan_hash"]) == 64
+
+
+def test_durable_preview_parsing_does_not_block_server_event_loop(
+    monkeypatch,
+) -> None:
+    class _Lifecycle:
+        async def find_idempotent_preview(self, **_kwargs):
+            return None
+
+        async def reserve_preview(self, **_kwargs):
+            return {
+                "_created": True,
+                "run_id": "run-background-parse",
+                "status": "validating",
+            }
+
+        async def complete_reserved_preview(self, **kwargs):
+            return {
+                "run_id": "run-background-parse",
+                "status": "awaiting_confirmation",
+                "preview_report": kwargs["preview_report"],
+            }
+
+        async def fail_reserved_preview(self, **_kwargs):
+            raise AssertionError("valid preview must not fail")
+
+    def slow_parse(**_kwargs):
+        time.sleep(0.25)
+        return ParsedImportFile(
+            import_type="source_speed_lark",
+            entity_type="source_rows",
+            source_kind="source_rows",
+            source_key="speed_lark",
+            rows=[{"record_key": "speed_lark:one"}],
+        )
+
+    async def scenario() -> None:
+        monkeypatch.setattr(
+            "business_api.secure_file_imports.parse_import_path",
+            slow_parse,
+        )
+        service = SecureImportService(
+            repository=InMemoryBusinessRepository(),
+            org_id="org-1",
+            lifecycle_store=_Lifecycle(),
+        )
+        payload = _speed_upload()
+        loop = asyncio.get_running_loop()
+        started = time.perf_counter()
+        callback_elapsed: list[float] = []
+        loop.call_later(
+            0.02,
+            lambda: callback_elapsed.append(time.perf_counter() - started),
+        )
+
+        preview = await service.preview_async_stream(
+            user=UserContext(user_id="u1", role="editor"),
+            request=_request(key="background-parse"),
+            stream=_chunks(payload),
+            apply=_apply,
+        )
+        await asyncio.sleep(0.03)
+
+        assert preview["status"] == "awaiting_confirmation"
+        assert callback_elapsed and callback_elapsed[0] < 0.15
+
+    asyncio.run(scenario())
 
 
 @pytest.mark.parametrize(

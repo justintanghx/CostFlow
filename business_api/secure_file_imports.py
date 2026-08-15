@@ -208,7 +208,8 @@ class SecureImportService:
                 )
             run = None
             try:
-                parsed = parse_import_path(
+                parsed = await asyncio.to_thread(
+                    parse_import_path,
                     import_type=request.import_type,
                     filename=request.filename,
                     upload_path=staged,
@@ -716,7 +717,8 @@ class SecureImportService:
                 "error": str(reserved.get("error") or ""),
             }
         try:
-            parsed = parse_import_path(
+            parsed = await asyncio.to_thread(
+                parse_import_path,
                 import_type=request.import_type,
                 filename=request.filename,
                 upload_path=staged,
@@ -777,7 +779,7 @@ class SecureImportService:
     ) -> dict[str, Any]:
         suffix = os.path.splitext(request.filename)[1].casefold()
         if suffix in {".xlsx", ".xlsm", ".zip"}:
-            report = inspect_archive(payload)
+            report = await asyncio.to_thread(inspect_archive, payload)
         else:
             report = {
                 "sha256": hashlib.sha256(payload).hexdigest(),
@@ -920,7 +922,8 @@ class SecureImportService:
             if run.status == "succeeded" and run.result is not None:
                 return dict(run.result)
             try:
-                parsed = parse_import_path(
+                parsed = await asyncio.to_thread(
+                    parse_import_path,
                     import_type=request.import_type,
                     filename=request.filename,
                     upload_path=staged,
@@ -969,7 +972,8 @@ class SecureImportService:
             if run.status == "succeeded" and run.result is not None:
                 return dict(run.result)
             try:
-                parsed = parse_import_path(
+                parsed = await asyncio.to_thread(
+                    parse_import_path,
                     import_type=request.import_type,
                     filename=request.filename,
                     upload_path=staged,

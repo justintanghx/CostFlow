@@ -395,7 +395,7 @@ class PostgresImportLifecycleStore:
         async with conn:
             async with conn.cursor() as cur:
                 await cur.execute(
-                    f"""
+                    """
                     /* lifecycle:complete_reserved_preview */
                     update file_import_runs
                     set status = 'awaiting_confirmation', preview_token_hash = %s,
@@ -404,7 +404,7 @@ class PostgresImportLifecycleStore:
                         parsed_state = %s, updated_at = now()
                     where run_id = %s and org_id = %s and user_id = %s
                       and status = 'validating'
-                    returning {self._SELECT_COLUMNS}
+                    returning run_id::text as run_id, status, preview_report
                     """,
                     (
                         self._token_hash(preview_token), str(parser_version),
