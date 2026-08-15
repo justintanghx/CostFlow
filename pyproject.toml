@@ -22,9 +22,9 @@ markers = [
     "io: filesystem, workbook, subprocess, browser, network, or external process boundary tests",
     "slow: intentionally slow or end-to-end tests excluded from fast feedback",
     "timeout: existing long-running test timeout marker",
-    "gate_a: Phase 7S offline, headless, xdist-safe quality lane",
-    "gate_b: Phase 7S serial Qt modal, watchdog, and TLS timing lane",
-    "gate_c: Phase 7S serial disposable PostgreSQL integration lane",
+    "gate_a: offline, headless, xdist-safe product quality lane",
+    "gate_b: serial Qt modal, watchdog, and TLS timing lane",
+    "gate_c: serial disposable PostgreSQL integration lane",
     "real_qt_input_dialog: test requires the real QInputDialog modal lifecycle",
 ]
 # Note: headless Qt (QT_QPA_PLATFORM=offscreen) is set in tests/conftest.py

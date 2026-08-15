@@ -110,6 +110,13 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$requestedReleaseVersion = [version]$Version
+if ($requestedReleaseVersion -ge [version]"2.2.3") {
+    throw (
+        "The legacy 2.2.2 formal release workflow is retired for 2.2.3+. " +
+        "The lean 2.2.3 release path must be enabled only after product recovery is GREEN."
+    )
+}
 $repoRoot = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Definition)
 Set-Location $repoRoot
 $env:PATH = $env:PATH + ";$env:USERPROFILE\.dotnet\tools"

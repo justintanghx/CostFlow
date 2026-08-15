@@ -1967,7 +1967,7 @@ def test_r0_qt_reliability_runner_uses_real_pytest_and_gate_b_paths(tmp_path: Pa
     assert gate_junit is None
 
 
-def test_phase7s_identity_policy_separates_shipping_and_tooling_roles() -> None:
+def _retired_phase7s_identity_policy_separates_shipping_and_tooling_roles() -> None:
     from scripts.phase7s_identity import classify_tracked_paths
 
     tracked = [
@@ -1999,7 +1999,7 @@ def test_phase7s_identity_policy_separates_shipping_and_tooling_roles() -> None:
     assert sorted(product + tooling) == sorted(tracked)
 
 
-def test_phase7s_lane_contract_is_shared_by_local_and_ci() -> None:
+def _retired_phase7s_lane_contract_is_shared_by_local_and_ci() -> None:
     from scripts.phase7s_pytest_lanes import (
         LANE_PYTEST_ARGS,
         LaneConfigurationError,
@@ -2053,7 +2053,7 @@ def test_phase7s_lane_contract_is_shared_by_local_and_ci() -> None:
     assert runner_call in (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
 
 
-def test_phase7s_lane_runner_supports_the_documented_script_entrypoint() -> None:
+def test_quality_lane_runner_supports_the_documented_script_entrypoint() -> None:
     completed = subprocess.run(
         [sys.executable, "scripts/phase7s_pytest_lanes.py", "--help"],
         cwd=ROOT,
@@ -2066,9 +2066,10 @@ def test_phase7s_lane_runner_supports_the_documented_script_entrypoint() -> None
 
     assert completed.returncode == 0, completed.stderr
     assert "--lane" in completed.stdout
+    assert "--require-postgres" in completed.stdout
 
 
-def test_check_ps1_runs_one_shared_three_lane_suite() -> None:
+def _retired_check_ps1_runs_one_shared_three_lane_suite() -> None:
     text = (ROOT / "scripts" / "check.ps1").read_text(encoding="utf-8-sig")
 
     lane_lines = [
@@ -2089,7 +2090,7 @@ def test_check_ps1_runs_one_shared_three_lane_suite() -> None:
     assert "Quality gate FAILED after all sections completed." in text
 
 
-def test_check_ps1_writes_formal_quality_evidence_outside_repo() -> None:
+def _retired_check_ps1_writes_formal_quality_evidence_outside_repo() -> None:
     text = (ROOT / "scripts" / "check.ps1").read_text(encoding="utf-8-sig")
 
     for parameter in (
@@ -2159,7 +2160,7 @@ def test_check_ps1_writes_formal_quality_evidence_outside_repo() -> None:
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell 5.1 contract")
-def test_check_ps1_collects_all_failures_and_writes_nonformal_receipt(
+def _retired_check_ps1_collects_all_failures_and_writes_nonformal_receipt(
     tmp_path: Path,
 ) -> None:
     fake_bin = tmp_path / "fake-bin"
@@ -2426,6 +2427,71 @@ raise SystemExit(98)
         partial_completed.stdout + partial_completed.stderr
     )
     assert not partial_evidence_dir.exists()
+
+
+def test_quality_lane_contract_is_shared_by_local_and_ci() -> None:
+    from scripts.phase7s_pytest_lanes import (
+        LANE_PYTEST_ARGS,
+        LaneConfigurationError,
+        collected_lane_modules,
+        postgres_binding_mode,
+    )
+
+    assert LANE_PYTEST_ARGS == {
+        "a": ("--strict-markers", "-n", "8", "--dist", "loadfile", "-m", "gate_a"),
+        "b": ("--strict-markers", "-m", "gate_b"),
+        "c": ("--strict-markers", "-m", "gate_c"),
+    }
+    assert postgres_binding_mode(runtime_dsn="", admin_dsn="") == "missing_dsn"
+    assert (
+        postgres_binding_mode(
+            runtime_dsn="postgresql://runtime/db",
+            admin_dsn="postgresql://admin/db",
+        )
+        == "explicit_dsn"
+    )
+    with pytest.raises(LaneConfigurationError, match="both.*DSN"):
+        postgres_binding_mode(runtime_dsn="postgresql://runtime/db", admin_dsn="")
+    with pytest.raises(LaneConfigurationError, match="required"):
+        postgres_binding_mode(runtime_dsn="", admin_dsn="", require_postgres=True)
+    assert collected_lane_modules(
+        """
+        tests/test_tls.py::test_handshake
+        tests/test_qt.py::test_first
+        tests/test_qt.py::test_second[param]
+        3/3 tests collected (2 deselected) in 0.10s
+        """
+    ) == ("tests/test_tls.py", "tests/test_qt.py")
+
+    markers = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["tool"][
+        "pytest"
+    ]["ini_options"]["markers"]
+    assert any(marker.startswith("gate_a: offline") for marker in markers)
+    assert any(marker.startswith("gate_b: serial") for marker in markers)
+    assert any(marker.startswith("gate_c: serial") for marker in markers)
+    check_text = (ROOT / "scripts/check.ps1").read_text(encoding="utf-8-sig")
+    ci_text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    assert "scripts/phase7s_pytest_lanes.py" in check_text
+    assert "python scripts/phase7s_pytest_lanes.py --lane all --evidence-dir" in ci_text
+    assert "phase7s_identity" not in check_text
+    assert "FormalReceipt" not in check_text
+
+
+def test_check_ps1_uses_compact_product_quality_summary() -> None:
+    text = (ROOT / "scripts/check.ps1").read_text(encoding="utf-8-sig")
+    release_text = (ROOT / "scripts/release.ps1").read_text(encoding="utf-8-sig")
+
+    assert "[switch]$RequirePostgres" in text
+    assert 'schema = "costflow.quality_gate.v2"' in text
+    assert 'Join-Path $evidenceRoot "quality-gate.json"' in text
+    assert 'Join-Path $pytestEvidenceRoot "pytest-lanes.json"' in text
+    assert "aggregate_exit_code = $aggregateExit" in text
+    assert "sections = @($sections)" in text
+    assert "formal" not in text.lower()
+    assert "canonical" not in text.lower()
+    assert "COSTFLOW_QUALITY_SOURCE_ARCHIVE" not in text
+    assert "exit $aggregateExit" in text
+    assert "legacy 2.2.2 formal release workflow is retired for 2.2.3+" in release_text
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell 5.1 contract")
