@@ -113,7 +113,7 @@ def test_223_release_is_exact_gate_and_certificate_store_only() -> None:
     assert 'schema = "costflow.product_recovery_signed_build.v1"' in recovery
     assert '$gate.source_commit -ne $sourceCommit' in recovery
     assert '$gate.source_tree -ne $sourceTree' in recovery
-    assert 'Get-ChildItem -LiteralPath "Cert:\\CurrentUser\\My\\$thumbprint"' in recovery
+    assert 'Get-Item -LiteralPath "Cert:\\CurrentUser\\My\\$thumbprint"' in recovery
     assert '"/sha1 $thumbprint' in recovery
     assert '--cert-thumbprint $thumbprint' in recovery
     assert 'SetEnvironmentVariable("COSTFLOW_PFX_PASSWORD", $null, "Process")' in recovery

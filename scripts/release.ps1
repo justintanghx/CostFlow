@@ -225,7 +225,7 @@ function Invoke-ProductRecoveryBuild {
     if ($thumbprint -notmatch '^[0-9A-F]{40}$') {
         throw "2.2.3+ Build requires a 40-hex -SignerThumbprint"
     }
-    $certificate = Get-ChildItem -LiteralPath "Cert:\CurrentUser\My\$thumbprint" -ErrorAction SilentlyContinue
+    $certificate = Get-Item -LiteralPath "Cert:\CurrentUser\My\$thumbprint" -ErrorAction SilentlyContinue
     if ($null -eq $certificate -or -not $certificate.HasPrivateKey) {
         throw "the selected CurrentUser certificate/private key is unavailable"
     }
