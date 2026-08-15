@@ -218,6 +218,57 @@ def test_workbook_widget_builds(qapp, db):
         wb.deleteLater()
 
 
+def test_authoritative_org_workbook_renders_each_project_current_budget(qapp, db):
+    import types
+
+    from costflow.views.budget_workbook import ProjectBudgetWorkbookWidget
+
+    versions = [
+        {
+            "project_id": project_id,
+            "version_id": f"{project_id}-v1",
+            "is_current": 1,
+            "revision": 1,
+        }
+        for project_id in ("P1", "P2")
+    ]
+    payload = {
+        "schema_version": "project_budget_widget.v1",
+        "project_id": "__org__",
+        "project_ids": ["P1", "P2"],
+        "versions": versions,
+        "tabs": [],
+        "current_version_id": "",
+        "current_version": None,
+        "current_versions": versions,
+        "summary": {"budget_amount": 0.0},
+    }
+    actions = {
+        version["version_id"]: {
+            "entity_type": "project_budget_version",
+            "entity_id": version["project_id"],
+            "expected_revision": 1,
+            "operations": ["update_current"],
+            "payload": {
+                "project_id": version["project_id"],
+                "version_id": version["version_id"],
+            },
+        }
+        for version in versions
+    }
+    wb = ProjectBudgetWorkbookWidget(window=types.SimpleNamespace(_costflow_db=db))
+    try:
+        wb.load_authoritative(payload, action_descriptors=actions, submit_action=lambda *_: None)
+        assert wb.tabs.count() == 3
+        assert wb.tabs.isTabVisible(0)
+        assert [wb.tabs.widget(index).property("project_id") for index in (1, 2)] == [
+            "P1",
+            "P2",
+        ]
+    finally:
+        wb.deleteLater()
+
+
 def test_workbook_retranslate_updates_summary_labels(qapp, db, monkeypatch):
     import types
 

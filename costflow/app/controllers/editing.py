@@ -27,6 +27,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
+from costflow.services.i18n import t
 from costflow.text_utils import clean_text, parse_amount
 from costflow.views.app_widgets import SearchDialog
 
@@ -511,7 +512,7 @@ class EditingMixin:
             )
             if not submitted:
                 self._v2_reject_local_business_authority(
-                    "Cloud session is unavailable; edit rejected."
+                    t("status.cloud.session_edit_rejected")
                 )
             return
         import time as _t
@@ -684,8 +685,7 @@ class EditingMixin:
             and self._v2_cloud_authority_active()
         ):
             self._v2_reject_local_business_authority(
-                "Legacy undo/edit state is not authoritative in cloud mode; "
-                "edit rejected."
+                t("status.cloud.legacy_undo_edit_rejected")
             )
             return
         rid = str(row_id or "")

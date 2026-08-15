@@ -22,6 +22,7 @@ from costflow.services.cloud_view_authority import (
     CloudAuthorityState,
     SnapshotValidationError,
 )
+from costflow.services.i18n import t
 from costflow.services.runtime_presentation import (
     PRESENTATION_CONTRACT_VERSION,
     RUNTIME_PRESENTATION_SCHEMA,
@@ -97,6 +98,7 @@ class _Runtime:
     def __init__(self, envelopes: dict[str, _Envelope]) -> None:
         self.envelopes = envelopes
         self.scopes = []
+        self.discarded = []
         self.session_calls = 0
         self.mutations = []
         self.jobs = []
@@ -108,6 +110,9 @@ class _Runtime:
     def load_authoritative_snapshot(self, scope):
         self.scopes.append(scope)
         return self.envelopes[scope.view_key]
+
+    def discard_candidate(self, scope):
+        self.discarded.append(scope)
 
     def submit_mutation(self, command):
         self.mutations.append(command)
@@ -383,6 +388,7 @@ def _envelope(scope: _Scope, *, marker: str = "cloud") -> _Envelope:
             "tabs": [],
             "current_version_id": "",
             "current_version": None,
+            "current_versions": [],
             "summary": {
                 "budget_amount": 0.0,
                 "source_file_name": "",
@@ -606,6 +612,7 @@ def _populated_composite_envelope(scope: _Scope) -> _Envelope:
             tabs=[{"project_id": "project", "tab_alias": "Project"}],
             current_version_id="budget-v1",
             current_version=version,
+            current_versions=[version],
             summary={
                 "budget_amount": 20.0,
                 "source_file_name": "budget.xlsx",
@@ -1102,6 +1109,8 @@ def test_cloud_flow_aliases_fill_visible_stable_keys_without_overwriting_server_
                     "desc_details": "Source details",
                     "flow_details": "Stable details",
                     "flow_detail": "Visible details",
+                    "cost_code": "alias-code",
+                    "sw_cost_code": "canonical-code",
                 },
             ),
             _row(
@@ -1276,6 +1285,7 @@ def test_cloud_flow_aliases_fill_visible_stable_keys_without_overwriting_server_
     rows = {row.row_id: row for row in window._v2_cloud_flow_base_rows}
     assert rows["flow-visible"].cells["flow_detail"] == "Visible details"
     assert rows["flow-visible"].raw_cells["flow_detail"] == "Visible details"
+    assert rows["flow-visible"].cells["sw_cost_code"] == "canonical-code"
     assert rows["flow-stable"].cells["flow_detail"] == "Stable details"
     assert rows["flow-stable"].raw_cells["flow_detail"] == ""
     assert rows["flow-stable"].raw_cells["flow_details"] == "Stable details"
@@ -1320,11 +1330,13 @@ def test_cloud_grid_fails_closed_when_financial_contract_is_missing(
     assert window._v2_request_authoritative_view()
     assert _wait_until(
         qapp,
-        lambda: "financial contract is invalid" in window.lbl_table_hint.text(),
+        lambda: t("status.cloud.financial_invalid").split("{error}", 1)[0]
+        in window.lbl_table_hint.text(),
         timeout=8.0,
     )
     assert window._v2_dyn_grid.grid_model().rowCount() == 0
     assert window._v2_dyn_grid._footer_model.rowCount() == 0
+    assert runtime.discarded == [scope]
 
 
 @pytest.mark.parametrize(
@@ -1361,7 +1373,8 @@ def test_composite_views_fail_closed_without_financial_contract(
     assert window._v2_request_authoritative_view()
     assert _wait_until(
         qapp,
-        lambda: "financial contract is invalid" in window.lbl_table_hint.text(),
+        lambda: t("status.cloud.financial_invalid").split("{error}", 1)[0]
+        in window.lbl_table_hint.text(),
         timeout=8.0,
     )
     assert window._v2_cloud_snapshot is None
@@ -1483,24 +1496,26 @@ def test_main_window_refuses_unscoped_cloud_runtime_composition(
     assert main_window._v2_cloud_runtime_instance() is None
 
 
-def test_org_scope_budget_fails_closed_until_explicit_server_validated_project_selection(
-    main_window,
+def test_org_scope_budget_loads_server_validated_organization_projection(
+    main_window, qapp
 ) -> None:
+    scope = _Scope("acct", "org", "__org__", "project_budget")
+    runtime = _Runtime({"project_budget": _populated_composite_envelope(scope)})
     main_window._v2_configure_cloud_runtime(
-        object(),
+        runtime,
         account_id="acct",
         org_id="org",
         project_id="__org__",
         authorized_project_ids=("P1", "P2"),
+        scope_factory=_Scope,
+        mutation_factory=SimpleNamespace,
     )
     main_window._v2_view_mode = ViewMode.PROJECT_BUDGET
 
     assert main_window._v2_request_authoritative_view() is True
-    assert main_window._v2_cloud_snapshot is None
-    assert "Select one authorized project" in main_window.lbl_table_hint.text()
-    main_window._v2_request_authoritative_view = lambda: True
-    main_window._v2_set_cloud_project_scope("P3")
-    assert main_window._v2_cloud_project_id == "P3"
+    assert _wait_until(qapp, lambda: main_window._v2_cloud_snapshot is not None)
+    assert runtime.scopes == [scope]
+    assert main_window._v2_center_stack.currentWidget() is main_window._v2_budget_workbook
 
 
 def test_non_org_scope_defers_project_membership_to_server(main_window) -> None:
@@ -1691,6 +1706,42 @@ def test_snapshot_contract_rejects_native_partial_or_untyped_payloads(case) -> N
     assert state.current(scope) is None
 
 
+def test_ready_flow_rejects_an_empty_first_page_when_total_count_is_nonzero() -> None:
+    scope = _Scope("acct", "org", "project", "flow")
+    payload = _payload(scope, rows=[])
+    payload["state"] = "ready"
+    payload["total_count"] = 1
+    payload["presentation"]["authority_evidence"]["empty_query_complete"] = False
+    payload["paging"] = {
+        "cursor": "",
+        "next_cursor": "cursor-2",
+        "has_more": True,
+        "page_count": 0,
+        "total_count": 1,
+        "base_total_count": 1,
+        "logical_hash": "flow-logical-r1",
+        "base_logical_hash": "flow-logical-r1",
+        "query_hash": "",
+        "full_content_hash": "flow-full-r1",
+        "result_content_hash": "flow-full-r1",
+    }
+    runtime = _Runtime(
+        {
+            "flow": _Envelope(
+                _Manifest(scope, "flow:projection-r1", _hash(payload), 7),
+                payload,
+            )
+        }
+    )
+    state = CloudAuthorityState()
+
+    with pytest.raises(SnapshotValidationError, match="first page is empty"):
+        state.load(runtime, scope, generation=state.begin(scope))
+
+    assert runtime.discarded == [scope]
+    assert state.current(scope) is None
+
+
 @pytest.mark.parametrize("widget_payload", [None, {}, []])
 def test_composite_snapshot_requires_nonempty_server_widget_payload(
     widget_payload,
@@ -1716,6 +1767,37 @@ def test_composite_snapshot_requires_nonempty_server_widget_payload(
 
     with pytest.raises(SnapshotValidationError, match="composite widget payload"):
         state.load(runtime, scope, generation=state.begin(scope))
+
+
+def test_composite_snapshot_accepts_semantic_total_larger_than_transport_rows() -> None:
+    scope = _Scope("acct", "org", "project", "payment")
+    widget_payload = _envelope(scope).payload["presentation"]["widget_payload"]
+    payload = _payload(
+        scope,
+        rows=[],
+        presentation={
+            "kind": "payment",
+            "source_schema_version": "payment_widget.v1",
+            "metadata": {},
+            "widget_payload": widget_payload,
+        },
+    )
+    payload["state"] = "ready"
+    payload["total_count"] = 1
+    runtime = _Runtime(
+        {
+            "payment": _Envelope(
+                _Manifest(scope, "payment-r1", _hash(payload), 7),
+                payload,
+            )
+        }
+    )
+    state = CloudAuthorityState()
+
+    loaded = state.load(runtime, scope, generation=state.begin(scope))
+
+    assert loaded.total_count == 1
+    assert loaded.rows == ()
 
 
 @pytest.mark.parametrize(
@@ -1962,7 +2044,7 @@ def test_snapshot_refresh_hides_previous_revision_until_atomic_publish(loaded_wi
 
     assert window._v2_cloud_snapshot is None
     assert window._v2_dyn_grid.grid_model().rows() == []
-    assert "Loading authoritative" in window.lbl_table_hint.text()
+    assert window.lbl_table_hint.text() == t("status.cloud.loading_snapshot")
 
     runtime.release_snapshot.set()
     assert _wait_until(
@@ -2083,7 +2165,7 @@ def test_grid_cell_edit_entry_submits_cloud_mutation_and_never_writes_local_busi
         operation_probe.record(probe_now)
 
     assert pending_ms < 100
-    assert any("Saving project_name" in message for message in status_messages)
+    assert t("status.cloud.saving_field").format(field="project_name") in status_messages
     assert _wait_until(qapp, lambda: len(runtime.mutations) == 1)
     command = runtime.mutations[0]
     assert command.operation == "upsert"
@@ -2140,7 +2222,7 @@ def test_grid_cell_edit_session_loss_rejects_without_local_override_fallback(
 
     assert local_edit_calls == []
     assert window._v2_dyn_grid.grid_model().rows() == []
-    assert "edit rejected" in window.lbl_table_hint.text().lower()
+    assert window.lbl_table_hint.text() == t("status.cloud.session_edit_rejected")
 
 
 def test_cloud_analysis_local_sinks_fail_closed_before_any_sqlite_access(
@@ -2494,6 +2576,7 @@ def test_project_budget_lifecycle_uses_server_descriptor_without_local_dao(
                 "tabs": [{"project_id": "project", "tab_alias": "Project"}],
                 "current_version_id": "budget-v1",
                 "current_version": version,
+                "current_versions": [version],
                 "summary": {
                     "budget_amount": 20.0,
                     "source_file_name": "budget.xlsx",
@@ -2651,7 +2734,11 @@ def test_failed_cloud_view_entry_clears_prior_rows_and_disables_editing(
     )
 
     assert window._v2_request_authoritative_view()
-    assert _wait_until(qapp, lambda: "local fallback disabled" in window.lbl_table_hint.text())
+    assert _wait_until(
+        qapp,
+        lambda: t("status.cloud.data_unavailable").split("{error}", 1)[0]
+        in window.lbl_table_hint.text(),
+    )
 
     assert window._v2_dyn_grid.grid_model().rows() == []
     assert window._v2_cloud_snapshot is None
@@ -2659,7 +2746,7 @@ def test_failed_cloud_view_entry_clears_prior_rows_and_disables_editing(
     window._v2_submit_authoritative_cell_edit("flow-1", "project_name", "Old", "New")
     qapp.processEvents()
     assert runtime.mutations == []
-    assert "edit rejected" in window.lbl_table_hint.text()
+    assert window.lbl_table_hint.text() == t("status.cloud.snapshot_edit_rejected")
     assert _wait_until(
         qapp,
         lambda: not any(worker.isRunning() for worker in window._v2_cloud_workers),
@@ -2697,8 +2784,9 @@ def test_incomplete_authoritative_view_clears_stale_rows_and_explains_reason(
     )
 
     assert window._v2_request_authoritative_view()
-    assert _wait_until(qapp, lambda: "scope.project_coverage" in window.lbl_table_hint.text())
-    assert "incomplete" in window.lbl_table_hint.text().casefold()
+    assert _wait_until(qapp, lambda: "当前项目范围尚未完整" in window.lbl_table_hint.text())
+    assert "云端数据不完整" in window.lbl_table_hint.text()
+    assert "scope.project_coverage" not in window.lbl_table_hint.text()
     assert window._v2_dyn_grid.grid_model().rows() == []
     assert window._v2_cloud_snapshot is None
     assert window._v2_grid_summary_bar.text() == ""
@@ -2740,6 +2828,30 @@ def test_verified_empty_authoritative_view_is_distinct_from_incomplete(
     assert window._v2_dyn_grid.grid_model().rows() == []
 
 
+def test_cloud_recalc_discards_the_verified_scope_before_online_reload(
+    loaded_window, qapp
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _editable_flow_envelope(scope)})
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+
+    window._v2_recalc_and_refresh()
+
+    assert runtime.discarded == [scope]
+    assert _wait_until(qapp, lambda: len(runtime.scopes) == 2)
+
+
 def test_failed_cross_view_load_clears_old_rows_and_rejects_create(loaded_window, qapp) -> None:
     window = loaded_window
     flow_scope = _Scope("acct", "org", "project", "flow")
@@ -2759,7 +2871,11 @@ def test_failed_cross_view_load_clears_old_rows_and_rejects_create(loaded_window
 
     window._v2_view_mode = ViewMode.SUPPLIER
     assert window._v2_request_authoritative_view()
-    assert _wait_until(qapp, lambda: "local fallback disabled" in window.lbl_table_hint.text())
+    assert _wait_until(
+        qapp,
+        lambda: t("status.cloud.data_unavailable").split("{error}", 1)[0]
+        in window.lbl_table_hint.text(),
+    )
 
     assert window._v2_cloud_snapshot is None
     assert window._v2_dyn_grid.grid_model().rows() == []
@@ -2812,7 +2928,7 @@ def test_invalid_composite_revision_clears_snapshot_and_prior_action_descriptors
     assert window._v2_request_authoritative_view()
     assert _wait_until(
         qapp,
-        lambda: "presentation is incomplete" in window.lbl_table_hint.text(),
+        lambda: "成本报告显示数据不完整" in window.lbl_table_hint.text(),
     )
 
     assert window._v2_cloud_snapshot is None
@@ -3635,7 +3751,7 @@ def test_rapid_server_job_entry_rejects_second_without_cancelling_active_poller(
         window._v2_force_recalc()
         assert not _wait_until(qapp, lambda: len(runtime.jobs) > 1, timeout=0.2)
         assert not first_worker._cancelled.is_set()
-        assert "already running" in window.lbl_table_hint.text().casefold()
+        assert window.lbl_table_hint.text() == t("status.cloud.job_already_running")
     finally:
         runtime.release_first_job.set()
 

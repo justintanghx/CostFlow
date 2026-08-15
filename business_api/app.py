@@ -236,7 +236,11 @@ def _runtime_scope_project_rows(
 ) -> Any:
     """Filter a runtime payload by canonical project identity at the API boundary."""
 
+    complete_sequence = not isinstance(payload, dict)
     container = dict(payload) if isinstance(payload, dict) else {"rows": list(payload or ())}
+    if complete_sequence:
+        container["source_complete"] = True
+        container["empty_authority_verified"] = not container["rows"]
     expected = {str(value or "").strip() for value in project_ids if str(value or "").strip()}
     active = {
         str(value or "").strip()
@@ -1038,6 +1042,7 @@ async def _runtime_org_project_budget_payload(
     revisions: dict[str, str] = {}
     generated_at = ""
     source_schema = "a8_project_budget.v1"
+    source_complete = True
     for project_id in project_ids:
         pages: list[dict[str, Any]] = []
         page_cursor = ""
@@ -1063,6 +1068,7 @@ async def _runtime_org_project_budget_payload(
         else:
             raise ReadModelUnavailable("project budget snapshot exceeded the maximum page count")
         merged = merge_runtime_pages("project_budget", pages)
+        source_complete = source_complete and bool(merged.get("source_complete"))
         source_schema = str(merged.get("schema_version") or source_schema)
         revisions[project_id] = str(merged.get("projection_revision") or "0")
         generated_at = max(generated_at, str(merged.get("generated_at") or ""))
@@ -1086,6 +1092,8 @@ async def _runtime_org_project_budget_payload(
         "next_cursor": "",
         "projection_revision": f"project_budget:{canonical_content_hash(revisions)[:24]}",
         "generated_at": generated_at,
+        "source_complete": source_complete,
+        "empty_authority_verified": bool(source_complete and not versions and not tabs),
     }
     widget_payload = project_budget_widget_payload({**payload, "project_id": ORG_SCOPE_KEY})
     payload["widget_payload"] = widget_payload
@@ -1167,15 +1175,18 @@ async def _runtime_complete_snapshot_payload(
             raise ReadModelUnavailable("runtime snapshot exceeded the maximum page count")
         merged = merge_runtime_pages(view_key, pages)
     if not isinstance(merged, dict):
-        merged = {"rows": list(merged or [])}
+        rows = list(merged or [])
+        merged = {
+            "rows": rows,
+            "source_complete": True,
+            "empty_authority_verified": not rows,
+        }
     else:
         merged = dict(merged)
     if scope_key == ORG_SCOPE_KEY:
         merged["project_ids"] = list(project_ids)
     else:
         merged["project_id"] = scope_key
-    merged.setdefault("source_complete", True)
-    merged.setdefault("empty_authority_verified", True)
     if clean_view == "cost_summary":
         financial = build_financial_contract(
             (
@@ -1201,7 +1212,7 @@ async def _runtime_complete_snapshot_payload(
         financial,
         scope_key=scope_key,
         project_ids=project_ids,
-        allow_financial_project_subset=implicit_org_scope,
+        allow_financial_project_subset=(implicit_org_scope or clean_view == "cost_summary"),
     )
     if preferences is None:
         preference_reader = getattr(provider, "user_column_preferences", None)
@@ -2047,6 +2058,13 @@ def create_app(
                 status_code=400,
                 detail={"code": "invalid_runtime_snapshot", "message": str(exc)},
             ) from exc
+        presentation = payload.get("presentation") if isinstance(payload, dict) else None
+        metadata = presentation.get("metadata") if isinstance(presentation, dict) else None
+        authoritative_footer = (
+            dict(metadata.get("authoritative_footer") or {})
+            if isinstance(metadata, dict)
+            else {}
+        )
         return RuntimeSnapshotEnvelope(
             view_key=str(view_key),
             scope_key=scope,
@@ -2065,6 +2083,7 @@ def create_app(
             ),
             logical_hash=str((payload.get("paging") or {}).get("logical_hash") or ""),
             next_cursor=str((payload.get("paging") or {}).get("next_cursor") or ""),
+            authoritative_footer=authoritative_footer,
             payload=payload,
         )
 

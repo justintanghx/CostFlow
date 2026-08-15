@@ -318,6 +318,8 @@ class PostgresReadModelProvider:
         return {
             "view_key": "project_info",
             "rows": rows,
+            "source_complete": True,
+            "empty_authority_verified": not rows,
             "hidden_columns": self._hidden_columns("local", "project_info"),
             "custom_columns": active_custom_columns,
             "all_custom_columns": all_custom_columns,
@@ -359,6 +361,12 @@ class PostgresReadModelProvider:
             project_id = _text(row.get("project_id"))
             values = _json_dict(row.get("values"))
             if requested_project_ids and project_id not in requested_project_ids:
+                continue
+            # Older snapshots only contain display-eligible rows.  Newer
+            # snapshots retain every project's financial authority and carry
+            # this explicit presentation flag; only the Cost Summary view
+            # filters it out.
+            if values.get("summary_show_in_cost_summary") is False:
                 continue
             if (
                 requested_project_types
@@ -404,6 +412,9 @@ class PostgresReadModelProvider:
         return {
             "view_key": "cost_summary",
             "rows": rows,
+            "source_complete": True,
+            "empty_authority_verified": not rows,
+            "eligible_project_ids": included_project_ids,
             "hidden_columns": self._hidden_columns(user.user_id, "cost_summary"),
             "custom_columns": active_custom_columns,
             "all_custom_columns": all_custom_columns,
@@ -557,7 +568,11 @@ class PostgresReadModelProvider:
                 2,
             )
             payload_rows.append(normalized)
-        return {"rows": payload_rows}
+        return {
+            "rows": payload_rows,
+            "source_complete": True,
+            "empty_authority_verified": not payload_rows,
+        }
 
     def source_transactions(
         self,
@@ -729,6 +744,8 @@ class PostgresReadModelProvider:
             "limit": clean_limit,
             "has_more": has_more,
             "next_cursor": next_cursor,
+            "source_complete": True,
+            "empty_authority_verified": not page_rows and not has_more and not cursor,
             "source_keys": list(clean_source_keys),
             "projection_revision": projection_revision,
             "aggregate_hash": aggregate_hash,
@@ -956,6 +973,8 @@ class PostgresReadModelProvider:
             "rows": page_rows,
             "has_more": has_more,
             "next_cursor": next_cursor,
+            "source_complete": True,
+            "empty_authority_verified": not page_rows and not has_more and not cursor,
             "projection_revision": projection_revision,
             "component_revisions": {
                 "worker": _int(revisions.get("worker_revision")),
@@ -1027,6 +1046,8 @@ class PostgresReadModelProvider:
             "rows": page_rows,
             "has_more": has_more,
             "next_cursor": next_cursor,
+            "source_complete": True,
+            "empty_authority_verified": not page_rows and not has_more and not cursor,
             "projection_revision": projection_revision,
             "generated_at": generated_at,
         }
@@ -1801,6 +1822,8 @@ class PostgresReadModelProvider:
             },
             "has_more": has_more,
             "next_cursor": next_cursor,
+            "source_complete": True,
+            "empty_authority_verified": not details and not has_more and not cursor,
         }
         payload["canonical_hash"] = _flow_canonical_hash(payload)
         return payload
@@ -1874,6 +1897,8 @@ class PostgresReadModelProvider:
             "tabs": [_row_dict(row) for row in tabs],
             "has_more": has_more,
             "next_cursor": next_cursor,
+            "source_complete": True,
+            "empty_authority_verified": not page_rows and not tabs and not has_more and not cursor,
             "projection_revision": projection_revision,
             "generated_at": _text(revision_row.get("generated_at")),
         }
@@ -2073,6 +2098,8 @@ class PostgresReadModelProvider:
             rows_key: page_rows,
             "has_more": has_more,
             "next_cursor": next_cursor,
+            "source_complete": True,
+            "empty_authority_verified": not page_rows and not has_more and not cursor,
             "projection_revision": projection_revision,
             "generated_at": _text(revision_row.get("generated_at")),
         }

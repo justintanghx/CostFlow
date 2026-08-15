@@ -239,6 +239,7 @@ class ProjectBudgetWorkbookWidget(QWidget):
         tabs = payload.get("tabs")
         current_version_id = str(payload.get("current_version_id") or "")
         current_version = payload.get("current_version")
+        current_versions = payload.get("current_versions")
         summary = payload.get("summary")
         if (
             not project_id
@@ -247,6 +248,8 @@ class ProjectBudgetWorkbookWidget(QWidget):
             or not isinstance(tabs, list)
             or any(not isinstance(tab, dict) for tab in tabs)
             or (current_version is not None and not isinstance(current_version, dict))
+            or not isinstance(current_versions, list)
+            or any(not isinstance(version, dict) for version in current_versions)
             or not isinstance(summary, dict)
         ):
             raise TypeError("project budget widget fields are malformed")
@@ -260,12 +263,23 @@ class ProjectBudgetWorkbookWidget(QWidget):
                 raise ValueError("current project budget version identity mismatch")
         elif current_version is not None:
             raise ValueError("current project budget version id is missing")
+        current_version_ids = {
+            str(version.get("version_id") or "") for version in current_versions
+        }
+        if "" in current_version_ids or not current_version_ids.issubset(version_ids):
+            raise ValueError("current project budget versions are not in history")
+        version_projects = {
+            str(version.get("version_id") or ""): str(
+                version.get("project_id") or project_id
+            )
+            for version in versions
+        }
         if set(action_descriptors) - version_ids:
             raise ValueError("project budget action identity mismatch")
         for version_id, descriptor in action_descriptors.items():
             if not _valid_budget_action_descriptor(
                 descriptor,
-                project_id=project_id,
+                project_id=version_projects[version_id],
                 version_id=version_id,
             ):
                 raise ValueError("project budget action descriptor is malformed")
@@ -278,6 +292,7 @@ class ProjectBudgetWorkbookWidget(QWidget):
             "current_version": (
                 dict(current_version) if current_version is not None else None
             ),
+            "current_versions": [dict(version) for version in current_versions],
             "summary": dict(summary),
         }
         self._authoritative_actions = {
@@ -310,10 +325,11 @@ class ProjectBudgetWorkbookWidget(QWidget):
         summary.load_authoritative(payload)
         self.tabs.addTab(summary, _t("wd.budget.summary_tab"))
         project_id = str(payload["project_id"])
-        current = payload.get("current_version")
+        current_versions = list(payload.get("current_versions") or ())
         count = 0
-        if isinstance(current, dict):
+        for current in current_versions:
             version_id = str(current.get("version_id") or "")
+            current_project_id = str(current.get("project_id") or project_id)
             descriptor = self._authoritative_actions.get(version_id)
             editable = bool(
                 descriptor
@@ -335,19 +351,20 @@ class ProjectBudgetWorkbookWidget(QWidget):
                 org_id="cloud",
                 editable=editable,
             )
-            sheet.setProperty("project_id", project_id)
-            full = self._tab_label(project_id, "")
+            sheet.setProperty("project_id", current_project_id)
+            full = self._tab_label(current_project_id, "")
             fm = QFontMetrics(self.tabs.font())
             index = self.tabs.addTab(
                 sheet,
                 fm.elidedText(full, Qt.TextElideMode.ElideRight, 160),
             )
             self.tabs.setTabToolTip(index, full)
-            count = 1
-        self.tabs.setTabVisible(0, current is None)
-        self.btn_summary.setVisible(current is None)
-        if current is not None:
-            self.tabs.setCurrentIndex(1)
+            count += 1
+        organization_scope = project_id == "__org__"
+        self.tabs.setTabVisible(0, organization_scope or not current_versions)
+        self.btn_summary.setVisible(organization_scope or not current_versions)
+        if current_versions:
+            self.tabs.setCurrentIndex(0 if organization_scope else 1)
         self.btn_restore.setEnabled(False)
         self._status.setText(
             _t("wd.budget.status_count").format(n=count)

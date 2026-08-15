@@ -129,6 +129,29 @@ class LabelTranslateTest(unittest.TestCase):
         assert label_for_language("中文描述", "en") == "Description (CN)"
         assert label_for_language("范围", "en") == "Scope"
 
+    def test_cloud_terminal_statuses_are_explicitly_bilingual(self):
+        import costflow.i18n_strings  # noqa: F401
+        from costflow.services.i18n import t_for_language
+
+        assert t_for_language("status.cloud.data_incomplete", "zh") == (
+            "云端数据不完整；请刷新重试。"
+        )
+        assert t_for_language("status.cloud.data_incomplete", "en") == (
+            "Cloud data is incomplete; refresh to retry."
+        )
+        assert t_for_language("status.cloud.requirement_scope", "zh") == (
+            "当前项目范围尚未完整"
+        )
+        assert t_for_language("status.cloud.requirement_scope", "en") == (
+            "the current project scope is incomplete"
+        )
+        assert "云端权威付款数据" in t_for_language(
+            "status.cloud.authoritative_payment", "zh"
+        ).format(count=2)
+        assert "Cloud authoritative payment" in t_for_language(
+            "status.cloud.authoritative_payment", "en"
+        ).format(count=2)
+
 
 if __name__ == "__main__":
     unittest.main()

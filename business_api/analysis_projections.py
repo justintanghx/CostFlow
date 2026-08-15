@@ -16,6 +16,7 @@ from typing import Any
 
 from costflow.cost_rollup import code_ancestors, code_level
 from costflow.services.runtime_presentation import (
+    COST_CODE_BUDGET_SPAN_FIELDS,
     COST_CODE_DISPLAY_FIELDS,
     COST_CODE_SHARED_COLUMNS,
     COST_CODE_SOURCE_SHARED_COLUMNS,
@@ -443,6 +444,8 @@ def read_analysis_projection(
         "record_keys": list(clean_record_keys) if view_key == "payment" else [],
         "has_more": has_more,
         "next_cursor": next_cursor,
+        "source_complete": True,
+        "empty_authority_verified": not page and not has_more and not cursor,
     }
     if view_key == "supplier":
         payload["authority"] = {
@@ -844,6 +847,33 @@ def _load_cost_scope(
     if len(flow_rows) > _ANALYSIS_INPUT_ROW_LIMIT:
         raise ReadModelUnavailable("flow projection exceeds the bounded analysis input")
 
+    project_rows: list[Mapping[str, Any]] = []
+    if not flow_rows:
+        project_rows = list(
+            fetchall(
+                """
+                select project_id,values,output_revision
+                from business_project_rollup_rows
+                where org_id=%s and project_id=any(%s)
+                  and output_revision=%s
+                order by project_id
+                limit %s
+                """,
+                (
+                    org_id,
+                    list(project_ids),
+                    project_rollup_revision,
+                    len(project_ids) + 1,
+                ),
+            )
+        )
+        if len(project_rows) != len(project_ids) or {
+            _text(row.get("project_id")) for row in project_rows
+        } != set(project_ids):
+            raise ReadModelUnavailable(
+                "project rollup facts are incomplete for the empty-flow analysis scope"
+            )
+
     contract_rows = list(
         fetchall(
             """
@@ -1058,6 +1088,16 @@ def _load_cost_scope(
                 "level": code_level(raw_code),
                 "sort_index": _ANALYSIS_INPUT_ROW_LIMIT,
             }
+    facts = (
+        _financial_facts_by_code(
+            project_rows,
+            project_ids=project_ids,
+            entries=entries,
+            expected_revision=project_rollup_revision,
+        )
+        if project_rows
+        else {}
+    )
     normalized_flows: list[dict[str, Any]] = []
     for raw_row in flow_rows:
         row = dict(raw_row)
@@ -1074,6 +1114,7 @@ def _load_cost_scope(
     )
     return {
         "entries": entries,
+        "facts": facts,
         "flows": normalized_flows,
         "cost_code_rows": [dict(row) for row in cost_code_rows],
         "contract_rows": [dict(row) for row in contract_rows],
@@ -1122,10 +1163,8 @@ def _financial_facts_by_code(
         values = _json_object(project_row.get("values"))
         if values.get("financial_authority_profile") != "calculation_2_2_0_p1":
             raise ReadModelUnavailable("project rollup P1 financial profile is missing")
-        if not _text(values.get("budget_version_id")):
-            raise ReadModelUnavailable("project rollup current budget binding is missing")
         by_code = values.get("financial_by_cost_code")
-        if not isinstance(by_code, list) or not by_code:
+        if not isinstance(by_code, list):
             raise ReadModelUnavailable("project rollup cost-code financial facts are missing")
         for raw_fact in by_code:
             if not isinstance(raw_fact, Mapping) or not required.issubset(raw_fact):
@@ -1159,6 +1198,20 @@ def _financial_facts_by_code(
                     )
     if seen_projects != set(project_ids):
         raise ReadModelUnavailable("project rollup scope is incomplete")
+    # A project may legitimately have neither a current budget nor Flow rows.
+    # The Cost Code and Fee Category views still have an authoritative company
+    # dictionary to present; publish its complete zero-valued hierarchy instead
+    # of turning a valid project into an indistinguishable blank/error page.
+    for code, entry in entries.items():
+        out.setdefault(
+            code,
+            {
+                "cost_code": code,
+                "level": _int(entry.get("level")) or code_level(code),
+                **{field: 0.0 for field in numeric_fields},
+                **{field: None for field in optional_fields},
+            },
+        )
     return out
 
 
@@ -1473,6 +1526,8 @@ def _cost_code_source_values(flow: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
+    if not scope.get("flows"):
+        return _build_empty_flow_cost_code_rows(scope)
     presenter_rows, flow_by_row_id = _p1_presenter_rows(scope, view_key="cost_code")
     entries = dict(scope.get("entries") or {})
     rows: list[dict[str, Any]] = []
@@ -1624,7 +1679,116 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
     return rows
 
 
+def _build_empty_flow_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Render authoritative budget facts when a project legitimately has no Flow rows."""
+
+    entries = dict(scope.get("entries") or {})
+    facts = dict(scope.get("facts") or {})
+    contracts = dict(scope.get("contract_displays") or {})
+    codes = sorted(facts, key=lambda code: _cost_code_sort_key(code, entries))
+    rows: list[dict[str, Any]] = []
+    for index, code in enumerate(codes):
+        fact = dict(facts[code])
+        entry = entries.get(code, {})
+        unmatched = code == "(unrecognized)"
+        display_code = "" if unmatched else code
+        parent_code = next(
+            (ancestor for ancestor in code_ancestors(code) if ancestor in facts),
+            "",
+        )
+        level = 1 if unmatched else (_int(fact.get("level")) or 3)
+        pending = _to_float(fact.get("pending_amount")) if level == 2 else 0.0
+        overrun = _to_float(fact.get("budget_overrun")) if level == 2 else 0.0
+        surplus = _to_float(fact.get("budget_surplus")) if level == 2 else 0.0
+        own_incurred = _to_float(fact.get("own_incurred_amount"))
+        contract = contracts.get(
+            code,
+            {"names": "", "amount": "", "commitment": 0.0},
+        )
+        values = {
+            "row_kind": "header",
+            "parent_row_key": f"scope:{parent_code}" if parent_code else "",
+            "row_id": f"cc-{display_code or '__unmatched__'}",
+            "level": 0,
+            "cost_code_level": level,
+            "is_group": True,
+            "merge_group": f"cc-{display_code or '__unmatched__'}",
+            "shared_columns": sorted(COST_CODE_SHARED_COLUMNS),
+            "span_overrides": {
+                field: f"bgcc-{display_code or '__unmatched__'}"
+                for field in sorted(COST_CODE_BUDGET_SPAN_FIELDS)
+            },
+            "default_collapsed": False,
+            "scope_cost_code": display_code,
+            "cost_code_description": _text(entry.get("description")),
+            "cost_code_description_zh": _text(entry.get("desc_zh")),
+            "bg_amount": _fmt_amount(fact.get("budget_amount")),
+            "subject_dynamic_cost": _fmt_amount(fact.get("dynamic_amount")),
+            "subject_incurred_dynamic_cost": _fmt_amount(fact.get("incurred_amount")),
+            "subject_unincurred_dynamic_cost": _fmt_optional_amount(
+                fact.get("pending_amount")
+            ),
+            "subject_unincurred_remark": "",
+            "subject_budget_overrun": _fmt_optional_amount(fact.get("budget_overrun")),
+            "subject_budget_surplus": _fmt_optional_amount(fact.get("budget_surplus")),
+            "subject_contract_names": _text(contract.get("names")),
+            "subject_contract_amount": _text(contract.get("amount")),
+            "subject_contract_commitment": _to_float(fact.get("own_contract_amount")),
+            "footer_own": {
+                "bg_amount": _to_float(fact.get("own_budget_amount")),
+                "subject_incurred_dynamic_cost": own_incurred,
+                "subject_unincurred_dynamic_cost": pending,
+                "subject_dynamic_cost": round(own_incurred + pending, 2),
+                "subject_budget_overrun": overrun,
+                "subject_budget_surplus": surplus,
+                "subject_contract_amount": _to_float(fact.get("own_contract_amount")),
+            },
+            "flow_count": 0,
+            "flow_amount": "",
+            "split_amount": "",
+            **_empty_cost_code_source_values(),
+            **{field: "" for field in COST_CODE_DISPLAY_FIELDS},
+            "_exact_p1_display": True,
+        }
+        # Explicit authority values win over the empty display-field defaults.
+        values.update(
+            {
+                "cc_code": display_code or "(未分类)",
+                "cc_desc_zh": _text(entry.get("desc_zh")),
+                "scope_cost_code": display_code,
+                "cost_code_description": _text(entry.get("description")),
+                "cost_code_description_zh": _text(entry.get("desc_zh")),
+                "bg_amount": _fmt_amount(fact.get("budget_amount")),
+                "subject_dynamic_cost": _fmt_amount(fact.get("dynamic_amount")),
+                "subject_incurred_dynamic_cost": _fmt_amount(fact.get("incurred_amount")),
+                "subject_unincurred_dynamic_cost": _fmt_optional_amount(
+                    fact.get("pending_amount")
+                ),
+                "subject_budget_overrun": _fmt_optional_amount(
+                    fact.get("budget_overrun")
+                ),
+                "subject_budget_surplus": _fmt_optional_amount(
+                    fact.get("budget_surplus")
+                ),
+                "subject_contract_names": _text(contract.get("names")),
+                "subject_contract_amount": _text(contract.get("amount")),
+            }
+        )
+        rows.append(
+            {
+                "_sort_key": f"{index:08d}",
+                "row_key": f"scope:{display_code or '__unmatched__'}",
+                "section": "unmatched_scope" if unmatched else "confirmed",
+                "group_key": display_code or "__unmatched__",
+                "values": values,
+            }
+        )
+    return rows
+
+
 def _build_fee_category_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
+    if not scope.get("flows"):
+        return _build_empty_flow_fee_category_rows(scope)
     presenter_rows, _flow_by_row_id = _p1_presenter_rows(
         scope,
         view_key="fee_category",
@@ -1716,6 +1880,128 @@ def _build_fee_category_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
                 "values": values,
             }
         )
+    return rows
+
+
+def _build_empty_flow_fee_category_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Aggregate the same project-rollup facts used by the empty-flow Cost Code view."""
+
+    from costflow.cost_logic import FEE_CATEGORIES, classify_fee_category
+    from costflow.cost_rollup import compute_three_cols
+
+    entries = dict(scope.get("entries") or {})
+    buckets: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for code, raw_fact in dict(scope.get("facts") or {}).items():
+        fact = dict(raw_fact)
+        entry = entries.get(code, {})
+        category = classify_fee_category(
+            "" if code == "(unrecognized)" else code,
+            _text(entry.get("description")),
+            fact.get("own_contract_amount"),
+        )
+        buckets[category].append(fact)
+
+    rows: list[dict[str, Any]] = []
+    for category_index, category in enumerate(FEE_CATEGORIES):
+        code_facts = sorted(
+            buckets.get(category, ()),
+            key=lambda fact: _cost_code_sort_key(_text(fact.get("cost_code")), entries),
+        )
+        if not code_facts:
+            continue
+        budget = round(sum(_to_float(f.get("own_budget_amount")) for f in code_facts), 2)
+        incurred = round(
+            sum(_to_float(f.get("own_incurred_amount")) for f in code_facts), 2
+        )
+        pending, overrun, surplus = compute_three_cols(
+            incurred,
+            budget,
+            has_budget=bool(budget),
+        )
+        dynamic = round(incurred + (pending or 0.0), 2)
+        header_key = f"fee:{category}"
+        header_values = {
+            "row_kind": "header",
+            "parent_row_key": "",
+            "row_id": f"fee-{category}",
+            "record_id": -1,
+            "level": 0,
+            "cost_code_level": 1,
+            "is_group": True,
+            "merge_group": header_key,
+            "shared_columns": ["fee_category"],
+            "span_overrides": {},
+            "default_collapsed": False,
+            "footer_own": {},
+            "source_key": "",
+            "record_key": "",
+            "fee_category": category,
+            "scope_cost_code": "",
+            "cost_code_description": "",
+            "cost_code_description_zh": "",
+            "fee_budget_amount": _fmt_amount(budget),
+            "fee_incurred_dynamic_cost": _fmt_amount(incurred),
+            "fee_unincurred_dynamic_cost": _fmt_optional_amount(pending),
+            "fee_dynamic_cost": _fmt_amount(dynamic),
+            "fee_budget_overrun": _fmt_optional_amount(overrun),
+            "fee_budget_surplus": _fmt_optional_amount(surplus),
+            **{field: "" for field in FEE_CATEGORY_DISPLAY_FIELDS},
+            "_exact_p1_display": True,
+        }
+        header_values.update(
+            {
+                "fee_category": category,
+                "fee_budget_amount": _fmt_amount(budget),
+                "fee_incurred_dynamic_cost": _fmt_amount(incurred),
+                "fee_unincurred_dynamic_cost": _fmt_optional_amount(pending),
+                "fee_dynamic_cost": _fmt_amount(dynamic),
+                "fee_budget_overrun": _fmt_optional_amount(overrun),
+                "fee_budget_surplus": _fmt_optional_amount(surplus),
+            }
+        )
+        rows.append(
+            {
+                "_sort_key": f"{category_index:02d}:0",
+                "row_key": header_key,
+                "section": "confirmed",
+                "group_key": category,
+                "values": header_values,
+            }
+        )
+        for detail_index, fact in enumerate(code_facts):
+            code = _text(fact.get("cost_code"))
+            display_code = "" if code == "(unrecognized)" else code
+            entry = entries.get(code, {})
+            values = {
+                **header_values,
+                "row_kind": "detail",
+                "parent_row_key": header_key,
+                "row_id": f"fee-{category}-{display_code or '__unmatched__'}",
+                "cost_code_level": 2,
+                "is_group": False,
+                "scope_cost_code": display_code,
+                "cost_code_description": _text(entry.get("description")),
+                "cost_code_description_zh": _text(entry.get("desc_zh")),
+                "fee_budget_amount": _fmt_amount(fact.get("own_budget_amount")),
+                "fee_incurred_dynamic_cost": _fmt_amount(
+                    fact.get("own_incurred_amount")
+                ),
+                "fee_unincurred_dynamic_cost": _fmt_optional_amount(
+                    fact.get("pending_amount")
+                ),
+                "fee_dynamic_cost": _fmt_amount(fact.get("dynamic_amount")),
+                "fee_budget_overrun": _fmt_optional_amount(fact.get("budget_overrun")),
+                "fee_budget_surplus": _fmt_optional_amount(fact.get("budget_surplus")),
+            }
+            rows.append(
+                {
+                    "_sort_key": f"{category_index:02d}:1:{detail_index:08d}:{display_code}",
+                    "row_key": f"fee:{category}:scope:{display_code or '__unmatched__'}",
+                    "section": "unmatched_scope" if not display_code else "confirmed",
+                    "group_key": category,
+                    "values": values,
+                }
+            )
     return rows
 
 

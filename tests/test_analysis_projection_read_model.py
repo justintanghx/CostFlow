@@ -907,6 +907,78 @@ def test_cost_code_analysis_projection_is_bounded_revisioned_and_keyset_paginate
     assert sum("select scope.project_id" in sql for sql, _params in runner.calls) == 2
 
 
+def test_empty_flow_scope_uses_project_rollup_facts_instead_of_publishing_blank_views() -> None:
+    runner = _AnalysisRunner()
+    runner.flow_rows.clear()
+
+    cost_code = read_analysis_projection(
+        runner,
+        org_id="local",
+        view_key="cost_code",
+        project_ids=("project-1",),
+        limit=250,
+        cursor="",
+    )
+    fee_category = read_analysis_projection(
+        runner,
+        org_id="local",
+        view_key="fee_category",
+        project_ids=("project-1",),
+        limit=250,
+        cursor="",
+    )
+
+    cost_rows = {row["row_key"]: row["values"] for row in cost_code["rows"]}
+    assert cost_rows["scope:01-00-0010"]["bg_amount"] == "30.00"
+    assert cost_rows["scope:01-00-0010"]["flow_count"] == 0
+    assert cost_rows["scope:01-00-0010"]["row_kind"] == "header"
+    assert fee_category["rows"]
+    assert any(
+        row["values"]["scope_cost_code"] == "01-00-0010"
+        for row in fee_category["rows"]
+    )
+    from business_api.runtime_snapshots import merge_runtime_pages, normalize_runtime_snapshot
+
+    cost_native = merge_runtime_pages("cost_code", [cost_code])
+    cost_native.update(
+        {
+            "project_id": "project-1",
+            "source_complete": True,
+            "empty_authority_verified": True,
+        }
+    )
+    fee_native = merge_runtime_pages("fee_category", [fee_category])
+    fee_native.update(
+        {
+            "project_id": "project-1",
+            "source_complete": True,
+            "empty_authority_verified": True,
+        }
+    )
+    normalized_cost = normalize_runtime_snapshot("cost_code", cost_native)
+    normalized_fee = normalize_runtime_snapshot("fee_category", fee_native)
+    assert normalized_cost["state"] == "ready"
+    assert normalized_fee["state"] == "ready"
+    assert sum(
+        "select project_id,values,output_revision" in sql
+        for sql, _params in runner.calls
+    ) == 2
+
+    runner.project_financial_rows["project-1"]["values"].update(
+        {"budget_version_id": "", "financial_by_cost_code": []}
+    )
+    dictionary_only = read_analysis_projection(
+        runner,
+        org_id="local",
+        view_key="cost_code",
+        project_ids=("project-1",),
+        limit=250,
+        cursor="",
+    )
+    assert len(dictionary_only["rows"]) == len(runner.cost_code_rows)
+    assert all(row["values"]["flow_count"] == 0 for row in dictionary_only["rows"])
+
+
 def test_cost_code_projection_leaves_missing_immediate_parent_unbound() -> None:
     runner = _AnalysisRunner()
     runner.cost_code_rows.extend(

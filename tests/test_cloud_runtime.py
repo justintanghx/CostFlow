@@ -444,8 +444,13 @@ def test_nonterminal_snapshot_is_revalidated_online_on_retry(tmp_path):
     from costflow.services.cloud_runtime import HttpCloudRuntime, VerifiedSnapshotStore
 
     incomplete = _ui_payload([])
+    incomplete["complete"] = False
     incomplete["state"] = "incomplete"
-    incomplete["missing_requirements"] = ["projection.pending"]
+    incomplete["missing_requirements"] = ["source.incomplete"]
+    incomplete["presentation"]["authority_evidence"] = {
+        "source_complete": False,
+        "empty_query_complete": False,
+    }
     incomplete_manifest = _manifest("r-building", incomplete, 1)
     ready = _ui_payload([{"id": "row-1", "flow_detail": "Ready"}])
     ready_manifest = _manifest("r-ready", ready, 1)
@@ -519,6 +524,74 @@ def test_flow_snapshot_rejects_footer_that_differs_from_online_manifest(tmp_path
 
     with pytest.raises(SnapshotVerificationError, match="manifest mismatch"):
         runtime.load_authoritative_snapshot(_scope())
+
+
+def test_manifest_download_race_recovers_through_atomic_snapshot_endpoint(tmp_path):
+    from costflow.services.cloud_runtime import HttpCloudRuntime, VerifiedSnapshotStore
+
+    stale_payload = _ui_payload([{"id": "row-1", "flow_detail": "stale"}])
+    fresh_payload = _ui_payload([{"id": "row-1", "flow_detail": "fresh"}])
+    stale_manifest = _manifest("r1", stale_payload, 1)
+    fresh_manifest = _manifest("r2", fresh_payload, 2)
+
+    class RacingAdapter(_Adapter):
+        atomic_calls = 0
+
+        def fetch_authoritative_snapshot(self, scope):
+            self.atomic_calls += 1
+            assert scope == _scope()
+            return _envelope(fresh_manifest, fresh_payload)
+
+    adapter = RacingAdapter(
+        [stale_manifest],
+        [_envelope(fresh_manifest, fresh_payload)],
+    )
+    runtime = HttpCloudRuntime(
+        adapter,
+        cache=VerifiedSnapshotStore(tmp_path / "race.sqlite", protector=_Protector()),
+    )
+
+    loaded = runtime.load_authoritative_snapshot(_scope())
+
+    assert loaded.manifest == fresh_manifest
+    assert loaded.payload == fresh_payload
+    assert adapter.atomic_calls == 1
+
+
+def test_manifest_download_race_preserves_atomic_flow_footer(tmp_path):
+    from dataclasses import replace
+
+    from costflow.services.cloud_runtime import HttpCloudRuntime, VerifiedSnapshotStore
+
+    stale_payload = _ui_payload([{"id": "row-1", "flow_detail": "stale"}])
+    fresh_payload = _ui_payload([{"id": "row-1", "flow_detail": "fresh"}])
+    footer = {"amount": "123.45", "row_count": 1}
+    stale_manifest = _manifest("r1", stale_payload, 1)
+    fresh_manifest = replace(
+        _manifest("r2", fresh_payload, 2),
+        authoritative_footer=footer,
+    )
+
+    class RacingAdapter(_Adapter):
+        def fetch_authoritative_snapshot(self, scope):
+            assert scope == _scope()
+            return _envelope(fresh_manifest, fresh_payload)
+
+    runtime = HttpCloudRuntime(
+        RacingAdapter(
+            [stale_manifest],
+            [_envelope(fresh_manifest, fresh_payload)],
+        ),
+        cache=VerifiedSnapshotStore(
+            tmp_path / "race-footer.sqlite",
+            protector=_Protector(),
+        ),
+    )
+
+    loaded = runtime.load_authoritative_snapshot(_scope())
+
+    assert loaded.manifest.authoritative_footer == footer
+    assert loaded.payload["presentation"]["metadata"]["authoritative_footer"] == footer
 
 
 @pytest.mark.parametrize(

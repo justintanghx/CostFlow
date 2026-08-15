@@ -865,26 +865,39 @@ class CloudClient:
         policy_error = validate_password_policy(self._username or "", new_password)
         if policy_error:
             raise CloudPasswordChangeError(policy_error)
-        factor_id = self.mfa_verified_totp_factor_id()
-        if factor_id:
-            if not str(mfa_totp_code or "").strip():
-                raise CloudPasswordChangeError("mfa_totp_required")
-            try:
-                self.mfa_verify_totp_code(factor_id, mfa_totp_code)
-            except Exception as exc:
-                raise CloudPasswordChangeError("mfa_totp_invalid") from exc
         from .business_api_client import BusinessApiError, build_business_api_client_from_cloud
 
+        api = build_business_api_client_from_cloud(self.db, self)
         try:
-            result = build_business_api_client_from_cloud(self.db, self).auth_change_password(
-                current_password,
-                new_password,
-            )
+            result = api.auth_change_password(current_password, new_password)
         except BusinessApiError as exc:
-            raise CloudPasswordChangeError(
-                getattr(exc, "code", "password_change_failed"),
-                diagnostics_id=getattr(exc, "diagnostics_id", ""),
-            ) from exc
+            if getattr(exc, "code", "") != "mfa_aal2_required":
+                raise CloudPasswordChangeError(
+                    getattr(exc, "code", "password_change_failed"),
+                    diagnostics_id=getattr(exc, "diagnostics_id", ""),
+                ) from exc
+            factor_id = self.mfa_verified_totp_factor_id()
+            if not str(mfa_totp_code or "").strip():
+                raise CloudPasswordChangeError(
+                    "mfa_totp_required",
+                    diagnostics_id=getattr(exc, "diagnostics_id", ""),
+                ) from exc
+            if not factor_id:
+                raise CloudPasswordChangeError(
+                    "mfa_aal2_required",
+                    diagnostics_id=getattr(exc, "diagnostics_id", ""),
+                ) from exc
+            try:
+                self.mfa_verify_totp_code(factor_id, mfa_totp_code)
+            except Exception as verify_exc:
+                raise CloudPasswordChangeError("mfa_totp_invalid") from verify_exc
+            try:
+                result = api.auth_change_password(current_password, new_password)
+            except BusinessApiError as retry_exc:
+                raise CloudPasswordChangeError(
+                    getattr(retry_exc, "code", "password_change_failed"),
+                    diagnostics_id=getattr(retry_exc, "diagnostics_id", ""),
+                ) from retry_exc
         if result.get("ok") is not True:
             raise CloudPasswordChangeError("password_change_failed")
         self._user_metadata = {

@@ -443,6 +443,7 @@ class RuntimeSnapshotEnvelope(BaseModel):
     full_content_hash: str = ""
     logical_hash: str = ""
     next_cursor: str = ""
+    authoritative_footer: dict[str, Any] = Field(default_factory=dict)
     payload: Any
 
 

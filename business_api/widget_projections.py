@@ -65,11 +65,10 @@ def payment_widget_payload(
         )
         for granularity, timelines in projected_timelines.items()
     }
-    month_timelines = projected_timelines["month"]
     return {
         "schema_version": "payment_widget.v1",
         "granularity": "month",
-        "timelines": month_timelines,
+        "timelines": timelines_by_granularity["month"],
         "timelines_by_granularity": timelines_by_granularity,
         "desc_by_code": {code: value["desc"] for code, value in dictionaries.items()},
         "project_names": names,
@@ -170,11 +169,30 @@ def project_budget_widget_payload(native: Mapping[str, Any]) -> dict[str, Any]:
     versions = [dict(row) for row in native.get("versions") or []]
     tabs = [dict(row) for row in native.get("tabs") or []]
     project_id = _text(native.get("project_id"))
+    for row in versions:
+        row.setdefault("project_id", project_id)
+    for row in tabs:
+        row.setdefault("project_id", project_id)
     project_ids = [_text(value) for value in native.get("project_ids") or [] if _text(value)]
     if not project_ids and project_id and project_id != "__org__":
         project_ids = [project_id]
-    current = next((row for row in versions if bool(row.get("is_current"))), None)
-    current = current or (versions[0] if versions else None)
+    current_by_project: dict[str, dict[str, Any]] = {}
+    for row in versions:
+        row_project_id = _text(row.get("project_id"))
+        if not row_project_id:
+            continue
+        prior = current_by_project.get(row_project_id)
+        if prior is None or (bool(row.get("is_current")) and not bool(prior.get("is_current"))):
+            current_by_project[row_project_id] = row
+    current_versions = [
+        current_by_project[value]
+        for value in project_ids
+        if value in current_by_project
+    ]
+    if not current_versions:
+        current_versions = list(current_by_project.values())
+    current = current_versions[0] if len(current_versions) == 1 else None
+    summary_budget = sum(_float(row.get("budget_amount")) for row in current_versions)
     return {
         "schema_version": "project_budget_widget.v1",
         "project_id": project_id,
@@ -183,8 +201,9 @@ def project_budget_widget_payload(native: Mapping[str, Any]) -> dict[str, Any]:
         "tabs": tabs,
         "current_version_id": _text((current or {}).get("version_id")),
         "current_version": current,
+        "current_versions": current_versions,
         "summary": {
-            "budget_amount": _float((current or {}).get("budget_amount")),
+            "budget_amount": summary_budget,
             "source_file_name": _text((current or {}).get("source_file_name")),
             "source_sheet_name": _text((current or {}).get("source_sheet_name")),
             "imported_at": _text((current or {}).get("imported_at")),

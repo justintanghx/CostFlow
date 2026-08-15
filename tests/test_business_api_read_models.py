@@ -1819,8 +1819,20 @@ def test_postgres_cost_summary_reads_one_complete_immutable_projection() -> None
         "summary_budget_overrun": 0.0,
         "summary_budget_surplus": 1500.0,
         "summary_remaining_payment": 300.0,
+        "summary_show_in_cost_summary": True,
     }
-    content_hash = canonical_content_hash([{"project_id": "project-1", "values": values}])
+    hidden_values = {
+        **values,
+        "summary_project_id": "project-hidden",
+        "summary_project_name": "Hidden authority",
+        "summary_show_in_cost_summary": False,
+    }
+    content_hash = canonical_content_hash(
+        [
+            {"project_id": "project-1", "values": values},
+            {"project_id": "project-hidden", "values": hidden_values},
+        ]
+    )
     observed: list[str] = []
 
     def runner(query: str, params: tuple) -> list[dict]:
@@ -1830,12 +1842,20 @@ def test_postgres_cost_summary_reads_one_complete_immutable_projection() -> None
             return [
                 {
                     "output_revision": 19,
-                    "row_count": 1,
+                    "row_count": 2,
                     "content_hash": content_hash,
                     "generated_at": "2026-07-15T00:00:00Z",
                     "project_id": "project-1",
                     "values": values,
-                }
+                },
+                {
+                    "output_revision": 19,
+                    "row_count": 2,
+                    "content_hash": content_hash,
+                    "generated_at": "2026-07-15T00:00:00Z",
+                    "project_id": "project-hidden",
+                    "values": hidden_values,
+                },
             ]
         if "from cloud_custom_columns" in lowered:
             return []
@@ -1863,11 +1883,12 @@ def test_postgres_cost_summary_reads_one_complete_immutable_projection() -> None
     view = PostgresReadModelProvider(
         "postgresql://example",
         query_runner=runner,
-    ).cost_summary(user=user, project_ids=("project-1",))
+    ).cost_summary(user=user)
 
     assert view["projection_revision"] == "cost_summary:19"
     assert view["content_hash"] == content_hash
     assert view["rows"][0]["values"] == values
+    assert view["eligible_project_ids"] == ["project-1"]
     assert view["rows"][0]["project_revision"] == 19
     assert any("business_project_rollup_snapshot_rows" in query for query in observed)
 

@@ -1473,11 +1473,12 @@ def test_change_password_rejects_weak_password_before_reauth(tmp_path):
     db.close()
 
 
-def test_change_password_challenges_verified_totp_before_business_update(
+def test_change_password_verifies_current_password_before_totp_and_retries_with_aal2(
     tmp_path, monkeypatch
 ):
     import costflow.services.business_api_client as api_mod
     from costflow.db import open_db
+    from costflow.services.business_api_client import BusinessApiError
     from costflow.services.cloud import CloudClient
 
     db = open_db(str(tmp_path / "t.db"))
@@ -1507,12 +1508,18 @@ def test_change_password_challenges_verified_totp_before_business_update(
                     new_password,
                 )
             )
+            if client._access_token() == "aal1-token":
+                raise BusinessApiError(
+                    "MFA required",
+                    code="mfa_aal2_required",
+                )
             return {"ok": True}
 
     monkeypatch.setattr(api_mod, "build_business_api_client_from_cloud", lambda *_a, **_k: _Api())
 
     assert client.change_password("Current1!", "NewPass1!", mfa_totp_code="123456")
     assert events == [
+        ("business", "aal1-token", "Current1!", "NewPass1!"),
         ("mfa", "factor-1", "123456"),
         ("business", "aal2-token", "Current1!", "NewPass1!"),
     ]
@@ -1562,6 +1569,7 @@ def test_logout_then_successful_relogin_keeps_window_open(qapp, tmp_path, monkey
 
 def test_startup_login_exception_fails_closed_before_main_window_show(monkeypatch):
     import costflow.app.main_window as main_window_module
+    from costflow.services.i18n import t
 
     reports = []
 
@@ -1577,7 +1585,7 @@ def test_startup_login_exception_fails_closed_before_main_window_show(monkeypatc
     )
 
     assert admitted is False
-    assert reports == [("Cloud login failed", "database unavailable")]
+    assert reports == [(t("status.cloud.login_failed_title"), "database unavailable")]
 
 
 def test_cloud_startup_macro_arms_authority_before_show_and_close_fails_closed():

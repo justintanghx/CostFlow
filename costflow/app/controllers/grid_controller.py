@@ -50,6 +50,7 @@ class GridMixin:
         # 清掉所有派生缓存(刷新输入 budgets、按码合同、成本汇总)+ 提升代次, 确保
         # 「改了识别/台账/主数据/预算…」后下次刷新全部现算、不出旧数据(owner 关切)。
         if self._v2_cloud_authority_active():
+            self._v2_discard_authoritative_candidate(self._v2_view_mode)
             self._v2_request_authoritative_view()
             return
         if hasattr(self, "_v2_mark_db_dirty"):

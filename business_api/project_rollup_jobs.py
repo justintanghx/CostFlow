@@ -263,12 +263,12 @@ async def rebuild_project_rollup(cur: Any, job: dict[str, Any]) -> ProjectRollup
         ),
     )
     source_rows = [dict(row) for row in await cur.fetchall()]
-    active_rows = [
-        row
-        for row in source_rows
-        if not _project_is_sub_row(row)
-        and _effective_show_in_cost_summary(row) == YES_VALUE
-    ]
+    # The persisted project rollup is shared financial authority for FLOW,
+    # payment, metrics and every project-scoped view.  ``show_in_cost_summary``
+    # is a presentation choice, not permission to omit a project from that
+    # authority.  Persist every active project (including project sub-rows) and
+    # let ``cost_summary()`` apply the display flag when it publishes that view.
+    active_rows = source_rows
     active_project_ids = tuple(
         str(row.get("project_id") or "").strip()
         for row in active_rows
@@ -320,6 +320,10 @@ async def rebuild_project_rollup(cur: Any, job: dict[str, Any]) -> ProjectRollup
             paid_amount=float(facts.paid),
             pending_cost_override=pending_value,
             pending_cost_note=row.get("override_pending_cost_note"),
+        )
+        values["summary_show_in_cost_summary"] = bool(
+            not _project_is_sub_row(row)
+            and _effective_show_in_cost_summary(row) == YES_VALUE
         )
         values["summary_source_project_tokens"] = list(
             source_tokens_by_project.get(project_id, ())

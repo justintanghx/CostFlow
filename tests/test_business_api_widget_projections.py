@@ -28,8 +28,12 @@ def test_presentation_registry_covers_every_view_and_matches_grid_fields() -> No
     from costflow.views.grid_columns import ViewMode, visible_columns
 
     assert set(VIEW_PRESENTATION_CONTRACTS) == {mode.value for mode in ViewMode}
+    composite_views = {"metrics", "payment", "project_budget", "cost_report"}
     for mode in ViewMode:
         contract = VIEW_PRESENTATION_CONTRACTS[mode.value]
+        if mode.value in composite_views:
+            assert contract.widget_fields
+            continue
         assert contract.display_fields == tuple(
             column.key for column in visible_columns(mode, hidden_keys=set())
         )
@@ -197,6 +201,7 @@ def test_payment_and_metrics_widgets_are_complete_cloud_payloads() -> None:
         "half_month",
         "quarter",
     }
+    assert payment["timelines"] == payment["timelines_by_granularity"]["month"]
     benchmark = metrics["benchmark"]["rows"][0]
     assert metrics["schema_version"] == "metrics_widget.v1"
     assert benchmark["cells"]["mx_benchmark"] == "外墙面积"
@@ -219,6 +224,48 @@ def test_payment_and_metrics_widgets_are_complete_cloud_payloads() -> None:
     assert contract["cells"]["mc_per_benchmark"] == 12.5
     assert contract["field_mutations"]["mc_remark"]["entity_type"] == "contract_ledger"
     assert contract["field_mutations"]["mc_remark"]["expected_revision"] == 6
+
+    payment_snapshot = normalize_runtime_snapshot(
+        "payment",
+        {
+            "schema_version": "analysis_projection.v1",
+            "view_key": "payment",
+            "project_ids": ["p1"],
+            "rows": [],
+            "widget_payload": payment,
+            "source_complete": True,
+            "empty_authority_verified": True,
+            "projection_revision": "payment:1",
+        },
+    )
+    assert payment_snapshot["state"] == "ready"
+    assert payment_snapshot["total_count"] == 1
+    assert payment_snapshot["missing_requirements"] == []
+
+    metrics_snapshot = normalize_runtime_snapshot(
+        "metrics",
+        {
+            "schema_version": "analysis_projection.v1",
+            "view_key": "metrics",
+            "project_ids": ["p1"],
+            "rows": [
+                {
+                    "row_key": "metrics:p1",
+                    "values": {
+                        "project_id": "p1",
+                        "project_name": "Alpha",
+                    },
+                }
+            ],
+            "widget_payload": metrics,
+            "component_revisions": {"project_count": 1},
+            "source_complete": True,
+            "empty_authority_verified": True,
+            "projection_revision": "metrics:1",
+        },
+    )
+    assert metrics_snapshot["state"] == "ready"
+    assert metrics_snapshot["missing_requirements"] == []
 
 
 def test_dynamic_events_keep_each_leaf_amount_in_its_own_requested_project() -> None:
@@ -354,10 +401,12 @@ def test_org_budget_snapshot_matches_desktop_composite_contract() -> None:
                         "tab_alias": "Current",
                     }
                 ],
-                "has_more": False,
-                "next_cursor": "",
-                "generated_at": "2026-07-14T00:00:00Z",
-            }
+                    "has_more": False,
+                    "next_cursor": "",
+                    "source_complete": True,
+                    "empty_authority_verified": False,
+                    "generated_at": "2026-07-14T00:00:00Z",
+                }
 
     native = asyncio.run(
         _runtime_org_project_budget_payload(
@@ -389,6 +438,11 @@ def test_org_budget_snapshot_matches_desktop_composite_contract() -> None:
     widget_payload = validated.presentation["widget_payload"]
     assert frozenset(widget_payload) == COMPOSITE_WIDGET_FIELDS["project_budget"]
     assert widget_payload["project_ids"] == ["project-1", "project-2"]
+    assert [row["project_id"] for row in widget_payload["current_versions"]] == [
+        "project-1",
+        "project-2",
+    ]
+    assert widget_payload["current_version"] is None
     assert native["project_ids"] == ["project-1", "project-2"]
 
 

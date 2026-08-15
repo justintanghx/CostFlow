@@ -1312,6 +1312,234 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "zh": "云端权威分析数据：{count:,} 行（只读）",
         "en": "Cloud authoritative analysis data: {count:,} rows (read-only)",
     },
+    "status.cloud.data_building": {
+        "zh": "云端数据仍在生成；完成后将自动刷新。",
+        "en": "Cloud data is still building; this view will refresh when ready.",
+    },
+    "status.cloud.data_build_failed": {
+        "zh": "云端数据生成失败；请刷新重试。",
+        "en": "Cloud data build failed; refresh to retry.",
+    },
+    "status.cloud.data_incomplete": {
+        "zh": "云端数据不完整；请刷新重试。",
+        "en": "Cloud data is incomplete; refresh to retry.",
+    },
+    "status.cloud.missing_requirements": {
+        "zh": "{message} 缺少条件：{requirements}。",
+        "en": "{message} Missing: {requirements}.",
+    },
+    "status.cloud.requirement_source": {
+        "zh": "数据源尚未完整读取",
+        "en": "the source data is not fully loaded",
+    },
+    "status.cloud.requirement_scope": {
+        "zh": "当前项目范围尚未完整",
+        "en": "the current project scope is incomplete",
+    },
+    "status.cloud.requirement_rows": {
+        "zh": "必需字段尚未完整",
+        "en": "required fields are incomplete",
+    },
+    "status.cloud.requirement_widget": {
+        "zh": "汇总组件尚未完整",
+        "en": "summary data is incomplete",
+    },
+    "status.cloud.requirement_financial": {
+        "zh": "财务口径尚未完整",
+        "en": "financial authority data is incomplete",
+    },
+    "status.cloud.requirement_presentation": {
+        "zh": "视图显示合同尚未完整",
+        "en": "the view presentation contract is incomplete",
+    },
+    "status.cloud.requirement_contract": {
+        "zh": "权威数据合同尚未完整",
+        "en": "the authoritative data contract is incomplete",
+    },
+    "status.cloud.data_unavailable": {
+        "zh": "云端数据不可用；本地回退已禁用：{error}",
+        "en": "Cloud data unavailable; local fallback disabled: {error}",
+    },
+    "status.cloud.financial_invalid": {
+        "zh": "云端财务合同无效；本地回退已禁用：{error}",
+        "en": "Cloud financial contract is invalid; local fallback disabled: {error}",
+    },
+    "status.cloud.listener_unavailable": {
+        "zh": "云端变更监听暂不可用；正在在线重新验证权威数据：{error}",
+        "en": "Cloud change listener unavailable; validating authority online: {error}",
+    },
+    "status.cloud.presentation_missing": {
+        "zh": "云端 {view} 显示合同缺失；本地回退已禁用。",
+        "en": "Cloud {view} presentation contract is missing; local fallback disabled.",
+    },
+    "status.cloud.cost_report_incomplete": {
+        "zh": "云端成本报告显示数据不完整；本地回退已禁用。",
+        "en": "Cloud cost report presentation is incomplete; local fallback disabled.",
+    },
+    "status.cloud.cost_report_lifecycle_invalid": {
+        "zh": "云端成本报告生命周期合同无效；本地回退已禁用。",
+        "en": "Cloud cost report lifecycle is malformed; local fallback disabled.",
+    },
+    "status.cloud.cost_report_invalid": {
+        "zh": "云端成本报告显示数据无效；本地回退已禁用。",
+        "en": "Cloud cost report presentation is malformed; local fallback disabled.",
+    },
+    "status.cloud.cost_report_identity_mismatch": {
+        "zh": "云端成本报告身份不一致；本地回退已禁用。",
+        "en": "Cloud cost report identity mismatch; local fallback disabled.",
+    },
+    "status.cloud.cost_report_rows_incomplete": {
+        "zh": "云端成本报告行不完整；本地回退已禁用。",
+        "en": "Cloud cost report rows are incomplete; local fallback disabled.",
+    },
+    "status.cloud.authoritative_cost_reports": {
+        "zh": "云端权威成本报告：{count:,} 份",
+        "en": "Cloud authoritative cost reports: {count:,}",
+    },
+    "status.cloud.payment_incomplete": {
+        "zh": "云端付款显示数据不完整；本地回退已禁用。",
+        "en": "Cloud payment presentation is incomplete; local fallback disabled.",
+    },
+    "status.cloud.payment_invalid": {
+        "zh": "云端付款显示数据无效；本地回退已禁用：{error}",
+        "en": "Cloud payment presentation is invalid; local fallback disabled: {error}",
+    },
+    "status.cloud.authoritative_payment": {
+        "zh": "云端权威付款数据：{count:,} 个项目",
+        "en": "Cloud authoritative payment: {count:,} projects",
+    },
+    "status.cloud.metrics_incomplete": {
+        "zh": "云端指标显示数据不完整；本地回退已禁用。",
+        "en": "Cloud metrics presentation is incomplete; local fallback disabled.",
+    },
+    "status.cloud.metrics_invalid": {
+        "zh": "云端指标显示数据无效；本地回退已禁用：{error}",
+        "en": "Cloud metrics presentation is invalid; local fallback disabled: {error}",
+    },
+    "status.cloud.authoritative_metrics": {
+        "zh": "云端权威指标：{count:,} 行",
+        "en": "Cloud authoritative metrics: {count:,} rows",
+    },
+    "status.cloud.project_budget_incomplete": {
+        "zh": "云端项目预算显示数据不完整；本地回退已禁用。",
+        "en": "Cloud project budget presentation is incomplete; local fallback disabled.",
+    },
+    "status.cloud.project_budget_invalid": {
+        "zh": "云端项目预算显示数据无效；本地回退已禁用：{error}",
+        "en": "Cloud project budget presentation is invalid; local fallback disabled: {error}",
+    },
+    "status.cloud.authoritative_project_budget": {
+        "zh": "云端权威项目预算",
+        "en": "Cloud authoritative project budget",
+    },
+    "status.cloud.snapshot_edit_rejected": {
+        "zh": "云端快照尚未验证；编辑已拒绝。",
+        "en": "Cloud snapshot is not validated; edit rejected.",
+    },
+    "status.cloud.session_edit_rejected": {
+        "zh": "云端会话不可用；编辑已拒绝。",
+        "en": "Cloud session is unavailable; edit rejected.",
+    },
+    "status.cloud.legacy_undo_edit_rejected": {
+        "zh": "云端模式下本地撤销或编辑状态不是权威数据；编辑已拒绝。",
+        "en": "Legacy undo or edit state is not authoritative in cloud mode; edit rejected.",
+    },
+    "status.cloud.mutation_contract_missing": {
+        "zh": "云端变更合同缺失；编辑已拒绝。",
+        "en": "Cloud mutation contract is missing; edit rejected.",
+    },
+    "status.cloud.mutation_contract_invalid": {
+        "zh": "云端变更合同无效；编辑已拒绝。",
+        "en": "Cloud mutation contract is invalid; edit rejected.",
+    },
+    "status.cloud.preferences_rejected": {
+        "zh": "云端偏好设置尚未验证；更改已拒绝。",
+        "en": "Cloud preferences are not validated; preference change rejected.",
+    },
+    "status.cloud.business_action_rejected": {
+        "zh": "云端快照尚未验证；业务操作已拒绝。",
+        "en": "Cloud snapshot is not validated; business action rejected.",
+    },
+    "status.cloud.business_actions_rejected": {
+        "zh": "云端快照尚未验证；批量业务操作已拒绝。",
+        "en": "Cloud snapshot is not validated; business actions rejected.",
+    },
+    "status.cloud.login_failed_title": {"zh": "云端登录失败", "en": "Cloud Login Failed"},
+    "status.cloud.session_ended_title": {"zh": "云端会话已结束", "en": "Cloud Session Ended"},
+    "status.cloud.session_invalid_closed": {
+        "zh": "当前云端会话已失效。为防止使用过期数据，CostFlow 已关闭业务窗口。\n\n{reason}",
+        "en": "The active cloud session is no longer valid. CostFlow has closed the business window to prevent stale data use.\n\n{reason}",
+    },
+    "status.cloud.session_closed": {
+        "zh": "云端会话已关闭；本地业务回退仍被禁用：{reason}",
+        "en": "Cloud session closed; local business fallback remains disabled: {reason}",
+    },
+    "status.cloud.session_identity_changed": {
+        "zh": "自动注册期间云端会话身份发生变化。",
+        "en": "Cloud session identity changed during automatic registration.",
+    },
+    "status.cloud.session_no_active_view": {
+        "zh": "云端会话已恢复，但当前没有活动视图。",
+        "en": "Cloud session was re-established without an active view.",
+    },
+    "summary.card.projects": {"zh": "项目数", "en": "Projects"},
+    "summary.card.budget": {"zh": "预算", "en": "Budget"},
+    "summary.card.dynamic_cost": {"zh": "动态成本", "en": "Dynamic Cost"},
+    "summary.card.incurred": {"zh": "已发生", "en": "Incurred"},
+    "summary.card.pending": {"zh": "待发生", "en": "Pending"},
+    "summary.card.remaining_unpaid": {"zh": "剩余未付款", "en": "Remaining Unpaid"},
+    "status.cloud.flow_cursor_mismatch": {
+        "zh": "云端流程分页游标不一致；已丢弃过期行。",
+        "en": "Cloud flow page cursor mismatch; stale rows were discarded.",
+    },
+    "status.cloud.flow_count_too_small": {
+        "zh": "云端流程总行数小于已验证的第一页。",
+        "en": "Cloud flow count is smaller than the verified first page.",
+    },
+    "status.cloud.flow_query_invalid": {
+        "zh": "云端流程查询无法发布：{error}",
+        "en": "Cloud flow query cannot be published: {error}",
+    },
+    "status.cloud.flow_continuation_without_base": {
+        "zh": "云端流程后续页缺少已验证的第一页。",
+        "en": "Cloud flow continuation arrived without a verified first page.",
+    },
+    "status.cloud.flow_continuation_duplicate": {
+        "zh": "云端流程后续页包含重复的行身份。",
+        "en": "Cloud flow continuation contains duplicate row identities.",
+    },
+    "status.cloud.flow_continuation_parent_missing": {
+        "zh": "云端流程后续页的父行不在已验证的前序行中。",
+        "en": "Cloud flow continuation parent is absent from verified prior rows.",
+    },
+    "status.cloud.flow_continuation_count_mismatch": {
+        "zh": "云端流程后续页行数与权威快照不一致。",
+        "en": "Cloud flow continuation row count does not match its logical snapshot.",
+    },
+    "status.cloud.flow_continuation_hash_mismatch": {
+        "zh": "云端流程后续页无法通过完整内容哈希校验。",
+        "en": "Cloud flow continuation full content hash does not close.",
+    },
+    "status.cloud.flow_continuation_layout_invalid": {
+        "zh": "云端流程后续页不是可追加的平面数据。",
+        "en": "Cloud flow continuation is not a flat appendable page.",
+    },
+    "status.cloud.flow_continuation_invalid": {
+        "zh": "云端流程后续页无法发布：{error}",
+        "en": "Cloud flow continuation cannot be published: {error}",
+    },
+    "status.cloud.connection_mapping_cancelled": {
+        "zh": "云端连接中断；待处理的映射操作已取消。",
+        "en": "Cloud connection interrupted; pending mapping action was cancelled.",
+    },
+    "status.cloud.connection_scope_hidden": {
+        "zh": "云端连接中断；范围内业务数据已隐藏。",
+        "en": "Cloud connection interrupted; scoped business data is hidden.",
+    },
+    "status.cloud.connection_stale_hidden": {
+        "zh": "云端连接中断；过期业务数据已隐藏，等待在线权威重新验证。",
+        "en": "Cloud connection interrupted; stale business data is hidden until online authority is revalidated.",
+    },
     "status.grid.applying_filters": {"zh": "正在应用筛选…", "en": "Applying filters…"},
     "status.grid.rendering": {"zh": "正在渲染数据…", "en": "Rendering data…"},
     "status.grid.too_many": {
@@ -2304,7 +2532,6 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
 # 词条冲突时以手工版为准(install() 里本表先注册, 手工表后注册覆盖)。
 HARVESTED_LABELS: dict[str, str] = {
     "拍照人": "Snapshot Author",
-    "编制人": "Prepared By",
     "生成时间": "Generated At",
     "项目合计": "Project Total",
     "合计": "Total",
@@ -2329,7 +2556,6 @@ HARVESTED_LABELS: dict[str, str] = {
     "供应商主数据": "Vendor Master Data",
     "供应商映射": "Vendor Mapping",
     "科目释义": "Cost Code Definitions",
-    "自定义列": "Custom Columns",
     "合同台账": "Contract Ledger",
     "合同明细": "Contract Details",
     "工人名单": "Worker Roster",
@@ -3229,7 +3455,6 @@ HARVESTED_LABELS: dict[str, str] = {
     "项目太多时, 快速搜索并跳转到某个项目标签": "When there are many projects, quickly search and jump to a specific project tab",
     "项目太多时, 快速搜索并跳转到某个项目预算标签": "When there are many projects, quickly search and jump to a project budget tab",
     "项目无法对应标准库(多义/识别不出)，请确认。": "Project cannot be matched to standard library (ambiguous/unrecognized), please confirm.",
-    "项目映射": "Project Mapping",
     "项目筛选": "Project Filter",
     "项目筛选会基于 Name + Project ID 做模糊匹配；母项目可一键展开/折叠子项目。": "Project filtering is based on fuzzy matching of Name + Project ID; parent projects can expand/collapse sub-projects with one click.",
     "项目编号「": 'Project ID "',

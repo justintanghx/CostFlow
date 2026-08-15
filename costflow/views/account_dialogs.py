@@ -138,7 +138,7 @@ class ChangePasswordDialog(QDialog):
                 "session_not_ready": "dlg.account.change_password.err_unavailable",
             }
             key = messages.get(exc.code, "dlg.account.change_password.err_generic")
-            if exc.code == "mfa_aal2_required":
+            if exc.code in {"mfa_aal2_required", "mfa_totp_required"}:
                 self._mfa_required = True
                 self.lbl_mfa.setVisible(True)
                 self.edt_mfa.setVisible(True)

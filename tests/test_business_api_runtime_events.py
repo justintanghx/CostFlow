@@ -47,6 +47,7 @@ class _Provider:
     def cost_summary(self, *, user: UserContext, project_ids: tuple[str, ...]) -> dict:
         del user
         return {
+            "source_complete": True,
             "rows": [
                 {
                     "row_key": "p1",
@@ -64,11 +65,25 @@ class _Provider:
 
     def cost_code_dict(self, *, limit: int, cursor: str = "") -> dict:
         del limit, cursor
-        return {"rows": [], "has_more": False, "next_cursor": "", "projection_revision": 1}
+        return {
+            "rows": [],
+            "has_more": False,
+            "next_cursor": "",
+            "projection_revision": 1,
+            "source_complete": True,
+            "empty_authority_verified": True,
+        }
 
     def worker_roster(self, *, limit: int, cursor: str = "") -> dict:
         del limit, cursor
-        return {"rows": [], "has_more": False, "next_cursor": "", "projection_revision": 1}
+        return {
+            "rows": [],
+            "has_more": False,
+            "next_cursor": "",
+            "projection_revision": 1,
+            "source_complete": True,
+            "empty_authority_verified": True,
+        }
 
     def flow_projection(
         self, *, project_ids: tuple[str, ...], limit: int, cursor: str = ""
@@ -80,6 +95,8 @@ class _Provider:
             "has_more": False,
             "next_cursor": "",
             "projection_revision": 1,
+            "source_complete": True,
+            "empty_authority_verified": True,
         }
 
     def project_budget(self, *, project_id: str, limit: int, cursor: str = "") -> dict:
@@ -98,6 +115,7 @@ class _Provider:
             "has_more": False,
             "next_cursor": "",
             "projection_revision": 2,
+            "source_complete": True,
         }
 
     def contract_ledger(
@@ -111,6 +129,8 @@ class _Provider:
             "has_more": False,
             "next_cursor": "",
             "projection_revision": 1,
+            "source_complete": True,
+            "empty_authority_verified": True,
         }
 
     def cost_report(self, *, project_ids: tuple[str, ...], limit: int, cursor: str = "") -> dict:
@@ -121,6 +141,8 @@ class _Provider:
             "has_more": False,
             "next_cursor": "",
             "projection_revision": 1,
+            "source_complete": True,
+            "empty_authority_verified": True,
         }
 
     def analysis_projection(
@@ -138,6 +160,8 @@ class _Provider:
             "has_more": False,
             "next_cursor": "",
             "projection_revision": 1,
+            "source_complete": True,
+            "empty_authority_verified": True,
         }
         if view_key in {"metrics", "payment"}:
             payload["widget_payload"] = {"schema_version": f"{view_key}_widget.v1"}
@@ -212,7 +236,7 @@ def _client(
 
 
 def _headers() -> dict[str, str]:
-    return {
+                return {
         "Authorization": "Bearer valid",
         "X-CostFlow-Client-Version": "2.2.0",
         "X-CostFlow-Actor-Session-Id": "session-1",
@@ -532,9 +556,11 @@ def test_runtime_snapshot_aggregates_every_keyset_page_before_hashing() -> None:
                     {"code": f"CC-{index:04d}", "description": f"Code {index}", "revision": 11}
                     for index in range(start, stop)
                 ],
-                "has_more": stop < 620,
-                "next_cursor": str(stop) if stop < 620 else "",
-            }
+                    "has_more": stop < 620,
+                    "next_cursor": str(stop) if stop < 620 else "",
+                    "source_complete": True,
+                    "empty_authority_verified": False,
+                }
 
         def user_column_preferences(self, *, user_id: str, view_key: str) -> dict:
             assert user_id == "u1"
@@ -561,6 +587,36 @@ def test_runtime_snapshot_aggregates_every_keyset_page_before_hashing() -> None:
     assert payload["rows"][0]["row_key"] == "CC-0000"
     assert payload["rows"][-1]["row_key"] == "CC-0619"
     assert manifest.json()["content_hash"] == snapshot.json()["content_hash"]
+
+
+def test_runtime_snapshot_envelope_binds_flow_footer() -> None:
+    footer = {"amount": "123.45", "row_count": 0}
+
+    class FlowFooterProvider(_Provider):
+        def flow_projection(
+            self, *, project_ids: tuple[str, ...], limit: int, cursor: str = ""
+        ) -> dict:
+            payload = super().flow_projection(
+                project_ids=project_ids,
+                limit=limit,
+                cursor=cursor,
+            )
+            payload["authoritative_footer"] = footer
+            return payload
+
+    response = _client(
+        InMemoryChangeEventStore(),
+        provider=FlowFooterProvider(),
+    ).get(
+        "/runtime/snapshots",
+        params={"scope_key": "p1", "view_key": "flow"},
+        headers=_headers(),
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["authoritative_footer"] == footer
+    assert body["payload"]["presentation"]["metadata"]["authoritative_footer"] == footer
 
 
 def test_runtime_snapshot_rejects_nonadjacent_cursor_cycle() -> None:
@@ -739,6 +795,49 @@ def test_runtime_preserves_provider_incomplete_evidence() -> None:
     payload = response.json()["payload"]
     assert payload["state"] == "incomplete"
     assert "source.incomplete" in payload["missing_requirements"]
+
+
+def test_runtime_missing_provider_completion_evidence_is_incomplete() -> None:
+    class MissingEvidenceProvider(_Provider):
+        def off_process_costs(self) -> dict:
+            return {"rows": []}
+
+    response = _client(InMemoryChangeEventStore(), provider=MissingEvidenceProvider()).get(
+        "/runtime/snapshots",
+        params={"scope_key": "p1", "view_key": "off_process_cost"},
+        headers=_headers(),
+    )
+
+    assert response.status_code == 200
+    payload = response.json()["payload"]
+    assert payload["state"] == "incomplete"
+    assert payload["complete"] is False
+    assert "source.incomplete" in payload["missing_requirements"]
+    assert payload["presentation"]["authority_evidence"] == {
+        "source_complete": False,
+        "empty_query_complete": False,
+    }
+
+
+def test_runtime_derives_incomplete_evidence_from_provider_complete_flag() -> None:
+    class IncompleteProvider(_Provider):
+        def off_process_costs(self) -> dict:
+            return {"rows": [], "complete": False}
+
+    response = _client(InMemoryChangeEventStore(), provider=IncompleteProvider()).get(
+        "/runtime/snapshots",
+        params={"scope_key": "p1", "view_key": "off_process_cost"},
+        headers=_headers(),
+    )
+
+    assert response.status_code == 200
+    payload = response.json()["payload"]
+    assert payload["state"] == "incomplete"
+    assert "source.incomplete" in payload["missing_requirements"]
+    assert payload["presentation"]["authority_evidence"] == {
+        "source_complete": False,
+        "empty_query_complete": False,
+    }
 
 
 def test_runtime_org_scope_covers_all_cloud_ui_views_with_exact_project_identity() -> None:

@@ -1396,7 +1396,23 @@ class HttpCloudRuntime:
             self._mark_scope_validated(scope, invalidation_version)
             return cached
         downloaded = self._adapter.fetch_snapshot(manifest)
-        _verify_snapshot(downloaded, expected=manifest)
+        try:
+            _verify_snapshot(downloaded, expected=manifest)
+        except SnapshotVerificationError as exc:
+            # Manifest and payload are separate HTTP requests. A projection/event
+            # may publish between them, so recover only that precise race through
+            # the adapter's atomic snapshot endpoint. All other verification
+            # failures remain fail-closed.
+            atomic_fetch = getattr(self._adapter, "fetch_authoritative_snapshot", None)
+            if (
+                str(exc) != "downloaded snapshot manifest mismatch"
+                or not callable(atomic_fetch)
+            ):
+                raise
+            downloaded = atomic_fetch(scope)
+            _verify_snapshot(downloaded, expected=downloaded.manifest)
+            manifest = downloaded.manifest
+        downloaded = _bind_authoritative_footer(downloaded, manifest)
         _validate_authoritative_snapshot_payload(
             downloaded,
             expected_scope=scope,
@@ -2797,13 +2813,13 @@ def _validate_authoritative_snapshot_payload(
         raise SnapshotVerificationError("cloud UI snapshot schema is unsupported")
     if str(payload.get("view_key") or "") != view_key:
         raise SnapshotVerificationError("cloud UI snapshot view key mismatch")
-    if payload.get("complete") is not True:
-        raise SnapshotVerificationError("cloud UI snapshot is incomplete")
     state = str(payload.get("state") or "")
     contract_version = str(payload.get("presentation_contract_version") or "")
     raw_missing = payload.get("missing_requirements")
     if state not in RUNTIME_PRESENTATION_STATES:
         raise SnapshotVerificationError("cloud UI snapshot state is invalid")
+    if state in {"ready", "verified_empty"} and payload.get("complete") is not True:
+        raise SnapshotVerificationError("cloud UI snapshot is incomplete")
     if contract_version != PRESENTATION_CONTRACT_VERSION:
         raise SnapshotVerificationError("cloud UI snapshot presentation contract is unsupported")
     if not isinstance(raw_missing, list) or any(
@@ -2848,16 +2864,17 @@ def _validate_authoritative_snapshot_payload(
     if presentation.get("contract") != presentation_contract_payload(view_key):
         raise SnapshotVerificationError("cloud UI snapshot presentation contract mismatch")
     authority_evidence = presentation.get("authority_evidence")
-    if not isinstance(authority_evidence, dict) or authority_evidence.get(
-        "source_complete"
-    ) is not True:
+    if not isinstance(authority_evidence, dict):
+        raise SnapshotVerificationError("cloud UI snapshot completion evidence is missing")
+    source_complete = authority_evidence.get("source_complete") is True
+    if state in {"ready", "verified_empty"} and not source_complete:
         raise SnapshotVerificationError("cloud UI snapshot completion evidence is missing")
     expected_projects = (
         tuple(expected_scope.project_ids)
         if expected_scope.project_id == "__org__"
         else (expected_scope.project_id,)
     )
-    if expected_projects:
+    if expected_projects and source_complete:
         project_row_counts = authority_evidence.get("project_row_counts")
         if (
             not isinstance(project_row_counts, dict)
@@ -2924,7 +2941,7 @@ def _validate_authoritative_snapshot_payload(
             or has_more != bool(next_cursor)
         ):
             raise SnapshotVerificationError("cloud UI snapshot paging identity is invalid")
-    elif total_count != len(rows):
+    elif view_key not in COMPOSITE_WIDGET_VIEW_KEYS and total_count != len(rows):
         raise SnapshotVerificationError("cloud UI snapshot row count is invalid")
     preference_hash = str(preferences.get("content_hash") or "").strip()
     if not preference_hash or preference_hash != canonical_preferences_hash(preferences):

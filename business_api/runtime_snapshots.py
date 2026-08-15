@@ -260,9 +260,29 @@ def merge_runtime_pages(view_key: str, pages: Sequence[Any]) -> Any:
                 collection_key=key,
                 seen=seen_collection_identities[key],
             )
+    source_complete = all(
+        bool(page.get("source_complete", page.get("complete", False)))
+        for page in pages
+        if isinstance(page, dict)
+    )
     merged["has_more"] = False
     merged["next_cursor"] = ""
-    merged["complete"] = True
+    merged["complete"] = source_complete
+    if any("source_complete" in page for page in pages if isinstance(page, dict)):
+        merged["source_complete"] = source_complete
+    if any(
+        "empty_authority_verified" in page
+        for page in pages
+        if isinstance(page, dict)
+    ):
+        merged["empty_authority_verified"] = bool(
+            source_complete
+            and all(
+                bool(page.get("empty_authority_verified"))
+                for page in pages
+                if isinstance(page, dict)
+            )
+        )
     merged.pop("canonical_hash", None)
     if clean_view == "project_budget":
         widget_payload = project_budget_widget_payload(merged)
@@ -326,6 +346,18 @@ def normalize_runtime_snapshot(
     elif clean_view == "cost_report" and "widget_payload" not in native:
         native["widget_payload"] = cost_report_widget_payload(native)
     source_rows = _source_rows(clean_view, native)
+    native.setdefault(
+        "source_complete",
+        bool(native.get("complete", False)),
+    )
+    native.setdefault(
+        "empty_authority_verified",
+        bool(
+            native["source_complete"]
+            and not source_rows
+            and not bool(native.get("has_more"))
+        ),
+    )
     rows = [_normalize_row(clean_view, row, native) for row in source_rows]
     rows = list(
         validate_runtime_presentation_rows(
@@ -345,7 +377,7 @@ def normalize_runtime_snapshot(
     single_project_id = str(native.get("project_id") or "").strip()
     if not expected_project_ids and single_project_id and single_project_id != "__org__":
         expected_project_ids = (single_project_id,)
-    if expected_project_ids:
+    if expected_project_ids and native["source_complete"] is True:
         evidence = dict(presentation.get("authority_evidence") or {})
         evidence["project_row_counts"] = _runtime_project_row_counts(
             clean_view,
@@ -359,9 +391,7 @@ def normalize_runtime_snapshot(
         presentation,
         native,
     )
-    total_count = (
-        _int(native.get("total_count")) if clean_view == "flow" else len(rows)
-    )
+    total_count = _semantic_total_count(clean_view, native=native, rows=rows, presentation=presentation)
     state, missing_requirements = presentation_state(
         native,
         total_count=total_count,
@@ -380,7 +410,7 @@ def normalize_runtime_snapshot(
         "state": state,
         "missing_requirements": list(missing_requirements),
         "total_count": total_count,
-        "complete": bool(native.get("source_complete", native.get("complete", True))),
+        "complete": bool(native.get("source_complete", native.get("complete", False))),
         "projection_revision": (
             str(native.get("projection_revision"))
             if native.get("projection_revision") is not None
@@ -437,6 +467,25 @@ def _runtime_project_row_counts(
         if project_id in counts:
             counts[project_id] += 1
     return counts
+
+
+def _semantic_total_count(
+    view_key: str,
+    *,
+    native: Mapping[str, Any],
+    rows: Sequence[Mapping[str, Any]],
+    presentation: Mapping[str, Any],
+) -> int:
+    """Count the actual visible authority for grid and composite views."""
+
+    if view_key == "flow":
+        return _int(native.get("total_count"))
+    if view_key == "payment":
+        widget = presentation.get("widget_payload")
+        project_names = widget.get("project_names") if isinstance(widget, Mapping) else None
+        if isinstance(project_names, Mapping):
+            return len(project_names)
+    return len(rows)
 
 
 def _source_rows(view_key: str, native: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -1012,7 +1061,9 @@ def _presentation(view_key: str, native: Mapping[str, Any]) -> dict[str, Any]:
         "contract": presentation_contract_payload(view_key),
         "metadata": metadata,
         "authority_evidence": {
-            "source_complete": bool(native.get("source_complete", native.get("complete", True))),
+            "source_complete": bool(
+                native.get("source_complete", native.get("complete", False))
+            ),
             "empty_query_complete": bool(native.get("empty_authority_verified")),
         },
     }

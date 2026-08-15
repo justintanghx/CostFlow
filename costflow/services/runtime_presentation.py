@@ -225,6 +225,7 @@ _PROJECT_BUDGET_WIDGET_FIELDS = (
     "tabs",
     "current_version_id",
     "current_version",
+    "current_versions",
     "summary",
 )
 _PAYMENT_WIDGET_FIELDS = (
@@ -320,7 +321,7 @@ VIEW_PRESENTATION_CONTRACTS = MappingProxyType(
                 "cost_summary",
                 "project_or_org",
                 _COST_SUMMARY_FIELDS,
-                empty_policy="catalog_empty_only",
+                empty_policy="verified_query",
                 nonempty_fields=("summary_project_id",),
                 computed_fields=tuple(
                     field for field in _COST_SUMMARY_FIELDS if "amount" in field or "cost" in field
@@ -358,10 +359,8 @@ VIEW_PRESENTATION_CONTRACTS = MappingProxyType(
             ViewPresentationContract(
                 "metrics",
                 "global",
-                _METRICS_FIELDS,
-                _METRICS_WIDGET_FIELDS,
+                widget_fields=_METRICS_WIDGET_FIELDS,
                 empty_policy="catalog_empty_only",
-                nonempty_fields=("metric_cc_code",),
             ),
             ViewPresentationContract(
                 "fee_category",
@@ -519,8 +518,21 @@ def missing_presentation_requirements(
         missing.add("scope.unidentified_rows")
     if int(native.get("scope_excluded_row_count") or 0) > 0:
         missing.add("scope.rows_outside_active_catalog")
+    coverage_projects = expected_projects
+    if view_key == "cost_summary" and "eligible_project_ids" in native:
+        coverage_projects = tuple(
+            sorted(
+                {
+                    str(value or "").strip()
+                    for value in native.get("eligible_project_ids") or ()
+                    if str(value or "").strip()
+                }
+            )
+        )
+        if not set(coverage_projects).issubset(set(expected_projects)):
+            missing.add("scope.eligible_projects_outside_requested_scope")
     if view_key in {"cost_summary", "project_info"} and actual_projects != set(
-        expected_projects
+        coverage_projects
     ):
         missing.add("scope.project_coverage")
     if view_key in {"flow", "off_process_cost", "project_budget", "cost_report"} and not (
@@ -715,30 +727,8 @@ def _widget_consistency_requirements(
         project_names = widget.get("project_names")
         if isinstance(project_names, Mapping) and set(project_names) != expected_projects:
             missing.add("widget.project_coverage")
-        if not rows and any(
-            _contains_nonzero_number(widget.get(field))
-            for field in (
-                "timelines",
-                "timelines_by_granularity",
-                "amounts_by_project",
-                "budget_total_by_project",
-                "incurred_total_by_project",
-            )
-        ):
-            missing.add("widget.payment_nonempty_without_rows")
     return missing
 
-
-def _contains_nonzero_number(value: Any) -> bool:
-    if isinstance(value, Mapping):
-        return any(_contains_nonzero_number(item) for item in value.values())
-    if isinstance(value, (list, tuple)):
-        return any(_contains_nonzero_number(item) for item in value)
-    if isinstance(value, bool) or value is None:
-        return False
-    if isinstance(value, (int, float, Decimal)):
-        return value != 0
-    return False
 
 COST_CODE_SHARED_COLUMNS = frozenset(
     {
@@ -902,7 +892,7 @@ def flow_display_aliases(values: Mapping[str, Any]) -> dict[str, Any]:
     """Return the exact visible FLOW cells derived by the desktop presenter."""
 
     aliases = cost_code_display_aliases(values)
-    aliases["sw_cost_code"] = _text(values.get("cost_code") or values.get("sw_cost_code"))
+    aliases["sw_cost_code"] = _text(values.get("sw_cost_code") or values.get("cost_code"))
     return {field: aliases[field] for field in COST_CODE_DISPLAY_FIELDS[17:]}
 
 

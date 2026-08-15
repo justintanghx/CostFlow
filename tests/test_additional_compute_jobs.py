@@ -986,6 +986,7 @@ def test_project_rollup_persists_exact_cost_summary_values_and_revision() -> Non
     assert values["financial_authority_profile"] == "calculation_2_2_0_p1"
     assert values["budget_version_id"] == "budget-current"
     assert values["financial_by_cost_code"]
+    assert values["summary_show_in_cost_summary"] is True
     sql = "\n".join(statement.lower() for statement, _params in cursor.calls)
     assert "business_projection_revisions" in sql
     assert "scoped_flow as materialized" in sql
@@ -1008,6 +1009,30 @@ def test_project_rollup_persists_exact_cost_summary_values_and_revision() -> Non
     assert "from split_rows" not in sql
     assert "from cloud_cost_snapshots" not in sql
     assert "insert into business_project_rollup_outputs" in sql
+
+
+def test_project_rollup_keeps_hidden_project_financial_authority() -> None:
+    source = _project_source_row()
+    source["cost_owner"] = ""
+    source["show_in_cost_summary"] = "否"
+    cursor = _Cursor(
+        fetchones=[None, {"revision": 4}],
+        fetchalls=_project_rollup_fetchalls(source),
+    )
+
+    result = asyncio.run(rebuild_project_rollup(cursor, _job("recalculate_project_rollups")))
+
+    assert result == ProjectRollupResult(output_revision=5, row_count=1)
+    row_insert = next(
+        call
+        for call in cursor.calls
+        if "insert into business_project_rollup_snapshot_rows" in call[0].lower()
+        and "values(%s" in call[0].lower()
+    )
+    values = json.loads(row_insert[1][3])
+    assert values["summary_project_id"] == "project-1"
+    assert values["summary_show_in_cost_summary"] is False
+    assert values["financial_authority_profile"] == "calculation_2_2_0_p1"
 
 
 def test_project_rollup_fails_closed_with_multiple_current_budget_versions() -> None:

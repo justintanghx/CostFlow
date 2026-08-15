@@ -600,7 +600,17 @@ def validate_view_snapshot(
                 raise SnapshotValidationError("complete cloud flow row count is invalid")
             if canonical_flow_content_hash(validated_rows) != result_content_hash:
                 raise SnapshotValidationError("complete cloud flow content hash is invalid")
-    elif total_count != len(validated_rows):
+        elif (
+            not page_cursor
+            and snapshot_state == "ready"
+            and total_count > 0
+            and not validated_rows
+        ):
+            raise SnapshotValidationError("ready cloud flow first page is empty")
+    elif (
+        expected_view_key not in COMPOSITE_VIEW_KEYS
+        and total_count != len(validated_rows)
+    ):
         raise SnapshotValidationError("cloud snapshot row count is invalid")
     elif total_count != int(getattr(manifest, "total_count", total_count) or 0):
         raise SnapshotValidationError("cloud snapshot manifest row count is invalid")
