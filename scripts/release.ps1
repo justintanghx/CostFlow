@@ -329,12 +329,38 @@ function Invoke-ProductRecoveryBuild {
     ) { throw "signed nupkg executable signature mismatch" }
     $mainExe = Join-Path $appDistDir "CostFlow.exe"
     Copy-Item -LiteralPath $signedExeTemp -Destination $mainExe -Force
-    $portableStage = Join-Path $workspace "portable"
-    New-Item -ItemType Directory -Path (Join-Path $portableStage "current") -Force | Out-Null
-    Copy-Item -Path (Join-Path $appDistDir "*") -Destination (Join-Path $portableStage "current") -Recurse -Force
-    New-Item -ItemType File -Path (Join-Path $portableStage ".portable") | Out-Null
     $portableZip = Join-Path $releaseDir.FullName "CostFlow-win-Portable.zip"
-    New-PortableZip -SourceRoot $portableStage -DestinationPath $portableZip
+    if (-not (Test-Path -LiteralPath $portableZip -PathType Leaf)) {
+        throw "vpk portable asset is missing: $portableZip"
+    }
+    $portableArchive = [System.IO.Compression.ZipFile]::OpenRead($portableZip)
+    try {
+        $portableEntries = @(
+            $portableArchive.Entries |
+                Where-Object { $_.FullName -ceq "current/CostFlow.exe" }
+        )
+        if ($portableEntries.Count -ne 1) {
+            throw "vpk portable must contain one current/CostFlow.exe"
+        }
+        $portableExeStream = $portableEntries[0].Open()
+        try {
+            $portableHasher = [System.Security.Cryptography.SHA256]::Create()
+            try {
+                $portableExeSha256 = [System.BitConverter]::ToString(
+                    $portableHasher.ComputeHash($portableExeStream)
+                ).Replace("-", "").ToLower()
+            } finally {
+                $portableHasher.Dispose()
+            }
+        } finally {
+            $portableExeStream.Dispose()
+        }
+    } finally {
+        $portableArchive.Dispose()
+    }
+    if ($portableExeSha256 -ne (Get-Sha256 $mainExe)) {
+        throw "vpk portable executable does not match the signed application byte"
+    }
 
     Step "3/4" "Build and certificate-store-sign Full Setup"
     python scripts\build_full_setup.py $Version `
