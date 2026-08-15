@@ -3058,35 +3058,35 @@ _Desktop adapters for business-api-backed source file imports.._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `_pending_identity_slot `(private)`` | 53 | Bind one recoverable preview identity to its exact import input. |
-| function | `_load_pending_identity `(private)`` | 79 |  |
-| function | `_save_pending_identity `(private)`` | 91 |  |
-| function | `_clear_pending_identity `(private)`` | 105 |  |
-| class | `BusinessApiImportConfirmationRequired` | 113 | Raised when a legacy immediate-import caller receives a server preview. |
-| function | `_require_terminal_import_success `(private)`` | 117 |  |
-| class | `BusinessApiSourceImportLifecycle` | 127 | Preview-first source import with post-confirm-only cache invalidation. |
-| method | `BusinessApiSourceImportLifecycle.__init__ `(private)`` | 130 |  |
-| method | `BusinessApiSourceImportLifecycle.preview` | 141 |  |
-| method | `BusinessApiSourceImportLifecycle.confirm` | 158 |  |
-| method | `BusinessApiSourceImportLifecycle.cancel_preview` | 179 |  |
-| method | `BusinessApiSourceImportLifecycle.request_cancel` | 184 |  |
-| method | `BusinessApiSourceImportLifecycle.cancel` | 187 | Compatibility alias for callers outside the Qt worker boundary. |
-| class | `BusinessApiFlowSourceImportAdapter` | 193 |  |
-| method | `BusinessApiFlowSourceImportAdapter.__init__ `(private)`` | 194 |  |
-| method | `BusinessApiFlowSourceImportAdapter.import_file` | 202 |  |
-| method | `BusinessApiFlowSourceImportAdapter.begin_import` | 228 | Create an explicit preview/confirm/cancel lifecycle for one source file. |
-| method | `BusinessApiFlowSourceImportAdapter._identity_slot `(private)`` | 326 |  |
-| method | `BusinessApiFlowSourceImportAdapter._load_pending_identity `(private)`` | 342 |  |
-| method | `BusinessApiFlowSourceImportAdapter._save_pending_identity `(private)`` | 349 |  |
-| method | `BusinessApiFlowSourceImportAdapter._clear_pending_identity `(private)`` | 357 |  |
-| method | `BusinessApiFlowSourceImportAdapter._source_base_revision `(private)`` | 364 |  |
-| method | `BusinessApiFlowSourceImportAdapter._invalidate_caches `(private)`` | 372 |  |
-| class | `BusinessApiFileImportAdapter` | 387 |  |
-| method | `BusinessApiFileImportAdapter.__init__ `(private)`` | 388 |  |
-| method | `BusinessApiFileImportAdapter.import_file` | 396 |  |
-| method | `BusinessApiFileImportAdapter.begin_import` | 421 | Create an explicit preview/confirm/cancel lifecycle for a business file. |
-| method | `BusinessApiFileImportAdapter._import_base_revision `(private)`` | 487 |  |
-| method | `BusinessApiFileImportAdapter._invalidate_caches `(private)`` | 495 |  |
+| function | `_pending_identity_slot `(private)`` | 54 | Bind one recoverable preview identity to its exact import input. |
+| function | `_load_pending_identity `(private)`` | 80 |  |
+| function | `_save_pending_identity `(private)`` | 92 |  |
+| function | `_clear_pending_identity `(private)`` | 106 |  |
+| class | `BusinessApiImportConfirmationRequired` | 114 | Raised when a legacy immediate-import caller receives a server preview. |
+| function | `_require_terminal_import_success `(private)`` | 118 |  |
+| class | `BusinessApiSourceImportLifecycle` | 128 | Preview-first source import with post-confirm-only cache invalidation. |
+| method | `BusinessApiSourceImportLifecycle.__init__ `(private)`` | 131 |  |
+| method | `BusinessApiSourceImportLifecycle.preview` | 142 |  |
+| method | `BusinessApiSourceImportLifecycle.confirm` | 159 |  |
+| method | `BusinessApiSourceImportLifecycle.cancel_preview` | 180 |  |
+| method | `BusinessApiSourceImportLifecycle.request_cancel` | 185 |  |
+| method | `BusinessApiSourceImportLifecycle.cancel` | 188 | Compatibility alias for callers outside the Qt worker boundary. |
+| class | `BusinessApiFlowSourceImportAdapter` | 194 |  |
+| method | `BusinessApiFlowSourceImportAdapter.__init__ `(private)`` | 195 |  |
+| method | `BusinessApiFlowSourceImportAdapter.import_file` | 203 |  |
+| method | `BusinessApiFlowSourceImportAdapter.begin_import` | 229 | Create an explicit preview/confirm/cancel lifecycle for one source file. |
+| method | `BusinessApiFlowSourceImportAdapter._identity_slot `(private)`` | 324 |  |
+| method | `BusinessApiFlowSourceImportAdapter._load_pending_identity `(private)`` | 340 |  |
+| method | `BusinessApiFlowSourceImportAdapter._save_pending_identity `(private)`` | 347 |  |
+| method | `BusinessApiFlowSourceImportAdapter._clear_pending_identity `(private)`` | 355 |  |
+| method | `BusinessApiFlowSourceImportAdapter._source_base_revision `(private)`` | 362 |  |
+| method | `BusinessApiFlowSourceImportAdapter._invalidate_caches `(private)`` | 370 |  |
+| class | `BusinessApiFileImportAdapter` | 385 |  |
+| method | `BusinessApiFileImportAdapter.__init__ `(private)`` | 386 |  |
+| method | `BusinessApiFileImportAdapter.import_file` | 394 |  |
+| method | `BusinessApiFileImportAdapter.begin_import` | 419 | Create an explicit preview/confirm/cancel lifecycle for a business file. |
+| method | `BusinessApiFileImportAdapter._import_base_revision `(private)`` | 485 |  |
+| method | `BusinessApiFileImportAdapter._invalidate_caches `(private)`` | 493 |  |
 
 ### `costflow/services/business_edit_service.py`
 

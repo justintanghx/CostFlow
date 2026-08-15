@@ -196,7 +196,7 @@ def test_business_adapter_explicit_lifecycle_invalidates_only_after_confirm(
     monkeypatch.setattr(
         module,
         "build_raw_file_import_client_from_cloud",
-        lambda _db, _cloud: _RawClient(),
+        lambda _db, _cloud, **_kwargs: _RawClient(),
     )
     revision_client = _Client({}, revision=7)
     monkeypatch.setattr(
@@ -326,6 +326,43 @@ def test_ramp_adapter_builds_fixed_complete_form_request(tmp_path, monkeypatch) 
 
     with pytest.raises(ValueError, match="form_key"):
         adapter.begin_import(source_key="ramp", file_path=str(path))
+
+
+@pytest.mark.parametrize("source_key", ["speed_lark", "payment_lark"])
+def test_lark_adapter_uses_complete_source_import_budget(
+    tmp_path, monkeypatch, source_key
+) -> None:
+    from costflow.services import business_api_source_imports as module
+
+    path = tmp_path / f"{source_key}.xlsx"
+    path.write_bytes(b"source")
+    builder_kwargs = []
+
+    monkeypatch.setattr(
+        module,
+        "build_raw_file_import_client_from_cloud",
+        lambda _db, _cloud, **kwargs: (
+            builder_kwargs.append(dict(kwargs)),
+            object(),
+        )[1],
+    )
+    monkeypatch.setattr(
+        module,
+        "build_business_api_client_from_cloud",
+        lambda _db, _cloud: _Client({}, revision=11),
+    )
+    cloud = type("Cloud", (), {"session_id": lambda self: "session-lark"})()
+
+    module.BusinessApiFlowSourceImportAdapter(
+        object(), cloud, org_id="org-cloud"
+    ).begin_import(source_key=source_key, file_path=str(path))
+
+    assert builder_kwargs == [
+        {
+            "timeout_seconds": module.LARK_SOURCE_IMPORT_TIMEOUT_SECONDS,
+            "confirm_timeout_seconds": module.LARK_SOURCE_IMPORT_TIMEOUT_SECONDS,
+        }
+    ]
 
 
 def test_source_adapter_reuses_unknown_preview_identity_until_terminal(

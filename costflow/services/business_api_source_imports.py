@@ -9,6 +9,7 @@ import uuid
 from typing import Any
 
 from costflow.constants import (
+    LARK_SOURCE_IMPORT_TIMEOUT_SECONDS,
     RAMP_IDENTITY_VERSION,
     RAMP_SNAPSHOT_MODE,
     SOURCE_IMPORT_CONFIRM_TIMEOUT_SECONDS,
@@ -290,20 +291,17 @@ class BusinessApiFlowSourceImportAdapter:
             snapshot_mode=normalized_snapshot_mode,
             identity_version=normalized_identity_version,
         )
-        if clean_source_key == SOURCE_RAMP:
-            raw_client = build_raw_file_import_client_from_cloud(
-                self._db,
-                self._cloud,
-                timeout_seconds=SOURCE_IMPORT_CONFIRM_TIMEOUT_SECONDS,
-                confirm_timeout_seconds=(
-                    SOURCE_IMPORT_CONFIRM_TIMEOUT_SECONDS
-                ),
-            )
-        else:
-            raw_client = build_raw_file_import_client_from_cloud(
-                self._db,
-                self._cloud,
-            )
+        operation_timeout = (
+            SOURCE_IMPORT_CONFIRM_TIMEOUT_SECONDS
+            if clean_source_key == SOURCE_RAMP
+            else LARK_SOURCE_IMPORT_TIMEOUT_SECONDS
+        )
+        raw_client = build_raw_file_import_client_from_cloud(
+            self._db,
+            self._cloud,
+            timeout_seconds=operation_timeout,
+            confirm_timeout_seconds=operation_timeout,
+        )
         if not pending_key:
             self._save_pending_identity(
                 identity_slot,

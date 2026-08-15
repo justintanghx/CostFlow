@@ -6,7 +6,11 @@ from zipfile import ZIP_DEFLATED, ZipFile
 import pytest
 from openpyxl import Workbook
 
-from business_api.import_lifecycle import ImportArchiveRejected, ImportLifecycleStore
+from business_api.import_lifecycle import (
+    ImportArchiveRejected,
+    ImportLifecycleStore,
+    inspect_archive,
+)
 
 
 def _xlsx(*, sheets: int = 1, rows: int = 1, columns: int = 1) -> bytes:
@@ -65,7 +69,36 @@ def test_preview_rejects_sheet_row_column_limits(payload: bytes, limits: dict[st
         ImportLifecycleStore().preview(payload=payload, base_revision=0, limits=limits)
 
 
-def test_preview_rejects_zip_ratio_and_external_link() -> None:
+def test_archive_limits_ignore_stale_worksheet_dimension_metadata() -> None:
+    payload = _xlsx(rows=3, columns=3)
+    rewritten = BytesIO()
+    with ZipFile(BytesIO(payload), "r") as source, ZipFile(
+        rewritten, "w", ZIP_DEFLATED
+    ) as target:
+        for info in source.infolist():
+            data = source.read(info.filename)
+            if info.filename == "xl/worksheets/sheet1.xml":
+                data = data.replace(b'<dimension ref="A1:C3"/>', b'<dimension ref="A1"/>')
+            target.writestr(info, data)
+
+    report = inspect_archive(rewritten.getvalue())
+
+    assert report["rows"] == 3
+    assert report["columns"] == 3
+
+
+def _with_relationship(payload: bytes, relationship: bytes) -> bytes:
+    output = BytesIO()
+    with ZipFile(BytesIO(payload), "r") as source, ZipFile(
+        output, "w", ZIP_DEFLATED
+    ) as target:
+        for info in source.infolist():
+            target.writestr(info, source.read(info.filename))
+        target.writestr("xl/worksheets/_rels/sheet1.xml.rels", relationship)
+    return output.getvalue()
+
+
+def test_preview_rejects_zip_ratio_and_external_package_relationship() -> None:
     bomb = BytesIO()
     with ZipFile(bomb, "w", ZIP_DEFLATED) as archive:
         archive.writestr("xl/workbook.xml", b"x" * 10000)
@@ -73,16 +106,40 @@ def test_preview_rejects_zip_ratio_and_external_link() -> None:
         ImportLifecycleStore().preview(
             payload=bomb.getvalue(), base_revision=0, limits={"ratio": 2}
         )
-    linked = BytesIO()
-    with ZipFile(BytesIO(_xlsx()), "r") as source, ZipFile(linked, "w", ZIP_DEFLATED) as target:
-        for info in source.infolist():
-            target.writestr(info, source.read(info.filename))
-        target.writestr(
-            "xl/externalLinks/_rels/externalLink1.xml.rels",
-            b'<Relationship TargetMode="External"/>',
-        )
-    with pytest.raises(ImportArchiveRejected):
-        ImportLifecycleStore().preview(payload=linked.getvalue(), base_revision=0)
+    linked = _with_relationship(
+        _xlsx(),
+        b'<Relationships><Relationship Type="http://schemas.openxmlformats.org/'
+        b'officeDocument/2006/relationships/externalLink" Target="https://example.test/'
+        b'book.xlsx" TargetMode="External"/></Relationships>',
+    )
+    with pytest.raises(ImportArchiveRejected, match="external package"):
+        ImportLifecycleStore().preview(payload=linked, base_revision=0)
+
+
+def test_preview_allows_http_hyperlinks_but_rejects_file_hyperlinks() -> None:
+    relationship_type = (
+        b"http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink"
+    )
+    web_linked = _with_relationship(
+        _xlsx(),
+        b'<Relationships><Relationship Type="'
+        + relationship_type
+        + b'" Target="https://www.larksuite.com/base/record" '
+        b'TargetMode="External"/></Relationships>',
+    )
+    assert ImportLifecycleStore().preview(
+        payload=web_linked, base_revision=0
+    ).status == "awaiting_confirmation"
+
+    file_linked = _with_relationship(
+        _xlsx(),
+        b'<Relationships><Relationship Type="'
+        + relationship_type
+        + b'" Target="file:///C:/sensitive.xlsx" '
+        b'TargetMode="External"/></Relationships>',
+    )
+    with pytest.raises(ImportArchiveRejected, match="external package"):
+        ImportLifecycleStore().preview(payload=file_linked, base_revision=0)
 
 
 def test_preview_accepts_bounded_non_xlsx_source_archive() -> None:

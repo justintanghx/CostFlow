@@ -1313,7 +1313,7 @@ def test_flow_source_lifecycle_invalidates_caches_only_after_confirm(tmp_path, m
 
     monkeypatch.setattr(
         "costflow.services.business_api_source_imports.build_raw_file_import_client_from_cloud",
-        lambda _db, _cloud: FakeRawClient(),
+        lambda _db, _cloud, **_kwargs: FakeRawClient(),
     )
     monkeypatch.setattr(
         "costflow.services.business_api_source_imports.build_business_api_client_from_cloud",

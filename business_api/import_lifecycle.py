@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import secrets
 import time
 import uuid
@@ -12,6 +13,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from io import BytesIO
 from typing import Any
+from xml.etree import ElementTree
 
 from .postgres_pool import AsyncPostgresPool
 
@@ -31,6 +33,73 @@ class ImportLifecycleRun:
 
 class ImportArchiveRejected(ValueError):
     pass
+
+
+def _validate_external_relationships(
+    archive: zipfile.ZipFile,
+    infos: list[zipfile.ZipInfo],
+) -> None:
+    """Allow inert web hyperlinks while rejecting external package dependencies."""
+
+    for info in infos:
+        if not info.filename.endswith(".rels"):
+            continue
+        try:
+            root = ElementTree.fromstring(archive.read(info))
+        except ElementTree.ParseError as exc:
+            raise ImportArchiveRejected("invalid relationship metadata") from exc
+        for relationship in root:
+            target_mode = str(relationship.attrib.get("TargetMode") or "")
+            if target_mode.casefold() != "external":
+                continue
+            relationship_type = str(relationship.attrib.get("Type") or "")
+            target = str(relationship.attrib.get("Target") or "").strip()
+            target_scheme = target.partition(":")[0].casefold()
+            if relationship_type.endswith("/hyperlink") and target_scheme in {
+                "http",
+                "https",
+            }:
+                continue
+            raise ImportArchiveRejected("external package relationships are not allowed")
+
+
+_WORKSHEET_MEMBER = re.compile(r"xl/worksheets/[^/]+\.xml\Z")
+_ROW_TAG = re.compile(rb"<row(?:\s|>)")
+_CELL_REFERENCE = re.compile(rb'<c\s[^>]*\br="([A-Z]{1,3})\d+"')
+
+
+def _column_number(letters: bytes) -> int:
+    number = 0
+    for value in letters:
+        number = number * 26 + value - 64
+    return number
+
+
+def _worksheet_shape(
+    archive: zipfile.ZipFile,
+    infos: list[zipfile.ZipInfo],
+    *,
+    limits: dict[str, int],
+    started_at: float,
+) -> tuple[int, int, int]:
+    sheet_count = 0
+    rows = 0
+    columns = 0
+    for info in infos:
+        if not _WORKSHEET_MEMBER.fullmatch(info.filename):
+            continue
+        sheet_count += 1
+        data = archive.read(info)
+        rows += len(_ROW_TAG.findall(data))
+        for match in _CELL_REFERENCE.finditer(data):
+            columns = max(columns, _column_number(match.group(1)))
+        if sheet_count > limits["sheets"]:
+            raise ImportArchiveRejected("sheet count exceeds limit")
+        if rows > limits["rows"] or columns > limits["columns"]:
+            raise ImportArchiveRejected("row or column limit exceeds limit")
+        if time.monotonic() - started_at > limits["seconds"]:
+            raise ImportArchiveRejected("archive inspection timed out")
+    return sheet_count, rows, columns
 
 
 class ImportLifecycleStore:
@@ -874,8 +943,13 @@ def inspect_archive(payload: bytes, *, limits: dict[str, int] | None = None) -> 
         compressed = sum(info.compress_size for info in infos)
         if expanded > limits["expanded_bytes"] or (compressed and expanded / compressed > limits["ratio"]):
             raise ImportArchiveRejected("archive expanded size or compression ratio exceeds limit")
-        if any(b"TargetMode=\"External\"" in archive.read(info) for info in infos if info.filename.endswith(".rels")):
-            raise ImportArchiveRejected("external links are not allowed")
+        _validate_external_relationships(archive, infos)
+        sheet_count, rows, columns = _worksheet_shape(
+            archive,
+            infos,
+            limits=limits,
+            started_at=start,
+        )
     if "[Content_Types].xml" not in member_names or "xl/workbook.xml" not in member_names:
         return {
             "sha256": hashlib.sha256(payload).hexdigest(),
@@ -884,23 +958,13 @@ def inspect_archive(payload: bytes, *, limits: dict[str, int] | None = None) -> 
             "rows": 0,
             "columns": 0,
         }
-    from openpyxl import load_workbook
-
-    workbook = load_workbook(BytesIO(payload), read_only=True, data_only=True)
-    try:
-        if len(workbook.sheetnames) > limits["sheets"]:
-            raise ImportArchiveRejected("sheet count exceeds limit")
-        rows = columns = 0
-        for sheet in workbook.worksheets:
-            rows += sheet.max_row or 0
-            columns = max(columns, sheet.max_column or 0)
-            if rows > limits["rows"] or columns > limits["columns"]:
-                raise ImportArchiveRejected("row or column limit exceeds limit")
-            if time.monotonic() - start > limits["seconds"]:
-                raise ImportArchiveRejected("archive inspection timed out")
-    finally:
-        workbook.close()
-    return {"sha256": hashlib.sha256(payload).hexdigest(), "expanded_bytes": expanded, "sheets": len(workbook.sheetnames), "rows": rows, "columns": columns}
+    return {
+        "sha256": hashlib.sha256(payload).hexdigest(),
+        "expanded_bytes": expanded,
+        "sheets": sheet_count,
+        "rows": rows,
+        "columns": columns,
+    }
 
 
 class ImportLifecycleWorker:
