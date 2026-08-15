@@ -26,6 +26,18 @@ from openpyxl import Workbook
 from costflow.db import FlowTransactionDAO
 from costflow.schema import COLUMN_HEADERS, COLUMN_KEYS
 
+# These files assert retired 2.2.2 orchestration/receipt machinery rather than
+# maintained product behavior. Keep them in Git as historical evidence while
+# removing them from the 2.2.3 quality Gate.
+collect_ignore = [
+    "test_phase9_acceptance_evidence.py",
+    "test_phase9_after_topology.py",
+    "test_phase9_cutover_packet.py",
+    "test_phase9_release_sanity_gate.py",
+    "test_product_behavior_parity.py",
+    "test_product_behavior_runner.py",
+]
+
 # Must be set before the first QApplication is instantiated anywhere.
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 

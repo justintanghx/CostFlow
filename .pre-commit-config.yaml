@@ -5,31 +5,14 @@
 # Hooks run automatically on `git commit`. Bypass only when intentional:
 #   git commit --no-verify
 #
-# Same check runs in CI (.github/workflows/ci.yml).
+# Candidate-wide checks run once through scripts/check.ps1 before release.
+# Commit hooks stay proportional to the files actually being changed.
 
 repos:
   - repo: local
     hooks:
-      - id: gen-docs-check
-        name: verify auto-generated docs (SYMBOLS.md + DEVELOPMENT §8)
-        entry: python scripts/gen_docs.py --check
+      - id: ruff-check-python
+        name: ruff check (changed Python files)
+        entry: python -m ruff check
         language: system
-        pass_filenames: false
-        always_run: true
-      # Ruff —— 与 CI(.github/workflows/ci.yml「Ruff (tests/)」步)同范围(只 tests/)、同解释器里
-      # 装的 ruff(language: system → 用 requirements-dev.txt 装的那个版本, 不另起隔离版本, 避免与
-      # CI 版本漂移)。这两条用 --fix / 非 --check 形式: 提交时若 tests/ 没格式化, 会自动改好并让本次
-      # 提交失败一次(pre-commit 标准行为), git add 后再提交即过。先 check --fix 再 format(lint 修复
-      # 可能改动代码 → 之后再格式化), 与 ruff 官方推荐顺序一致。
-      - id: ruff-check-tests
-        name: ruff check --fix (tests/)
-        entry: python -m ruff check --fix tests
-        language: system
-        pass_filenames: false
-        always_run: true
-      - id: ruff-format-tests
-        name: ruff format (tests/)
-        entry: python -m ruff format tests
-        language: system
-        pass_filenames: false
-        always_run: true
+        types: [python]

@@ -3034,19 +3034,14 @@ def test_business_api_image_pins_the_projection_accelerator() -> None:
     assert "rapidfuzz==3.14.5" in requirements.splitlines()
 
 
-def test_business_api_image_contains_the_exact_projection_collector() -> None:
+def test_business_api_image_excludes_retired_release_collectors() -> None:
     dockerfile = Path("business_api/Dockerfile").read_text(encoding="utf-8")
 
     assert "ARG COSTFLOW_SOURCE_COMMIT" in dockerfile
     assert "COSTFLOW_IMAGE_SOURCE_COMMIT=${COSTFLOW_SOURCE_COMMIT}" in dockerfile
     assert "com.costflow.source.archive-sha256" in dockerfile
-    assert (
-        "COPY scripts/phase9_projection_performance_collect.py "
-        "/app/scripts/phase9_projection_performance_collect.py"
-    ) in dockerfile
-    assert (
-        "COPY scripts/phase9_terminal_credentials.py /app/scripts/phase9_terminal_credentials.py"
-    ) in dockerfile
+    assert "phase9_projection_performance_collect.py" not in dockerfile
+    assert "phase9_terminal_credentials.py" not in dockerfile
 
 
 def test_leaf_projection_rerun_is_deterministic_and_replaces_scope_first() -> None:
