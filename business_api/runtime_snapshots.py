@@ -22,6 +22,7 @@ from costflow.services.runtime_presentation import (
     normalize_runtime_presentation_row,
     presentation_contract_payload,
     presentation_state,
+    semantic_presentation_total_count,
     validate_runtime_presentation_rows,
 )
 
@@ -480,12 +481,7 @@ def _semantic_total_count(
 
     if view_key == "flow":
         return _int(native.get("total_count"))
-    if view_key == "payment":
-        widget = presentation.get("widget_payload")
-        project_names = widget.get("project_names") if isinstance(widget, Mapping) else None
-        if isinstance(project_names, Mapping):
-            return len(project_names)
-    return len(rows)
+    return semantic_presentation_total_count(view_key, rows, presentation)
 
 
 def _source_rows(view_key: str, native: Mapping[str, Any]) -> list[dict[str, Any]]:

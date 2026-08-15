@@ -254,7 +254,12 @@ class GroupedHeader(QHeaderView):
             painter.fillRect(leaf_rect, QColor("#FFF2CC") if marked else QColor("#F4F6F9"))
             painter.setPen(QColor("#7A4F00") if marked else QColor("#475467"))
             # item4: 该列是已折叠类别的「代表列」时, 第二行列名改显「合计」(横向折叠收成合计列)。
-            self._draw_label(painter, leaf_rect.adjusted(4, 0, -4, 0), self._leaf_label_for(col))
+            self._draw_label(
+                painter,
+                leaf_rect.adjusted(4, 0, -4, 0),
+                self._leaf_label_for(col),
+                translation_key=self._leaf_translation_key_for(col),
+            )
             painter.setPen(QPen(QColor("#D6A300"), 2) if marked else QPen(QColor("#E6E8EE")))
             painter.drawRect(leaf_rect.adjusted(0, 0, -1, -1))
 
@@ -279,7 +284,12 @@ class GroupedHeader(QHeaderView):
                 painter.setPen(top_fg)
                 icon_rect = self._group_icon_rect(run_rect)
                 label_rect = run_rect.adjusted(icon_rect.width() + 6, 0, -4, 0)
-                self._draw_label(painter, label_rect, top.label)
+                self._draw_label(
+                    painter,
+                    label_rect,
+                    top.label,
+                    translation_key=f"grid.group.{top.group_id}",
+                )
                 self._draw_group_toggle_icon(
                     painter, icon_rect, gid in self._collapsed_groups, top_fg
                 )
@@ -313,7 +323,12 @@ class GroupedHeader(QHeaderView):
             marked = col.key in self._marked_keys
             painter.fillRect(leaf_rect, QColor("#FFF2CC") if marked else QColor("#F4F6F9"))
             painter.setPen(QColor("#7A4F00") if marked else QColor("#475467"))
-            self._draw_label(painter, leaf_rect.adjusted(4, 0, -4, 0), self._leaf_label_for(col))
+            self._draw_label(
+                painter,
+                leaf_rect.adjusted(4, 0, -4, 0),
+                self._leaf_label_for(col),
+                translation_key=self._leaf_translation_key_for(col),
+            )
             painter.setPen(QPen(QColor("#D6A300"), 2) if marked else QPen(QColor("#E6E8EE")))
             painter.drawRect(leaf_rect.adjusted(0, 0, -1, -1))
         # 第一行(group band): 冻结列内按 top-group 合并, 每段画一次。
@@ -351,7 +366,12 @@ class GroupedHeader(QHeaderView):
                 painter.setPen(top_fg)
                 icon_rect = self._group_icon_rect(run_rect)
                 label_rect = run_rect.adjusted(icon_rect.width() + 6, 0, -4, 0)
-                self._draw_label(painter, label_rect, top.label)
+                self._draw_label(
+                    painter,
+                    label_rect,
+                    top.label,
+                    translation_key=f"grid.group.{top.group_id}",
+                )
                 self._draw_group_toggle_icon(
                     painter, icon_rect, gid in self._collapsed_groups, top_fg
                 )
@@ -368,17 +388,44 @@ class GroupedHeader(QHeaderView):
         """item4: 折叠态下该组「代表列」的第二行列名改显「合计」, 其余原样。"""
         return collapsed_total_label(col.group_id, col.key, self._collapsed_groups, col.label)
 
-    def _draw_label(self, painter: QPainter, rect: QRect, text: str) -> None:
+    def _leaf_translation_key_for(self, col: GridColumn) -> str:
+        if self._leaf_label_for(col) != col.label:
+            return "grid.column.collapsed_total"
+        if col.key == "split_amount" and col.label == "流程拆分金额":
+            return "grid.column.supplier_split_amount"
+        return f"grid.column.{col.key}"
+
+    def _leaf_label_for_language(self, col: GridColumn, language: str) -> str:
+        from costflow.services.i18n import t_for_language
+
+        raw = self._leaf_label_for(col)
+        return t_for_language(self._leaf_translation_key_for(col), language, raw)
+
+    def _draw_label(
+        self,
+        painter: QPainter,
+        rect: QRect,
+        text: str,
+        *,
+        translation_key: str | None = None,
+    ) -> None:
         """Draw text centred; wrap or elide as needed so long Chinese labels
         like "主合同/变更合同金额" don't get cut off mid-character.
 
-        E-M2(req#4): 英文界面把已硬编码的中文列名/分组名按原文翻成英文(i18n.label), 免改列定义。"""
+        Fourteen-view column/group headers resolve stable translation keys.
+        The legacy label reverse map remains only as a fallback for unrelated
+        compatibility surfaces."""
         if not text:
             return
         try:
-            from costflow.services.i18n import current_language, label_for_language
+            from costflow.services.i18n import current_language, label_for_language, t_for_language
 
-            text = label_for_language(text, current_language())
+            language = current_language()
+            text = (
+                t_for_language(translation_key, language, text)
+                if translation_key
+                else label_for_language(text, language)
+            )
         except Exception:  # noqa: BLE001 — 翻译失败按原文画, 不影响渲染
             pass
         fm = painter.fontMetrics()
@@ -448,6 +495,8 @@ class GroupedHeader(QHeaderView):
             pos = event.pos()
             section = self.logicalIndexAt(pos)
             if 0 <= section < len(self._columns):
+                from costflow.services.i18n import current_language, t_for_language
+
                 col = self._columns[section]
                 group = _resolve_group(col.group_id)
                 top = group
@@ -455,12 +504,20 @@ class GroupedHeader(QHeaderView):
                     top = _resolve_group(group.parent_group) or group
                 parts = []
                 if top:
-                    parts.append(top.label)
+                    parts.append(
+                        t_for_language(
+                            f"grid.group.{top.group_id}", current_language(), top.label
+                        )
+                    )
                 if group and group.parent_group:
-                    parts.append(group.label)
-                parts.append(col.label)
+                    parts.append(
+                        t_for_language(
+                            f"grid.group.{group.group_id}", current_language(), group.label
+                        )
+                    )
+                parts.append(self._leaf_label_for_language(col, current_language()))
                 if col.key in self._marked_keys:
-                    parts.append("已筛选/排序")
+                    parts.append(t_for_language("grid.header.filtered_sorted", current_language()))
                 QToolTip.showText(event.globalPos(), " / ".join(p for p in parts if p))
                 return True
         return super().viewportEvent(event)
@@ -795,7 +852,15 @@ class GridModel(QAbstractTableModel):
     def headerData(self, section: int, orientation, role: int = Qt.ItemDataRole.DisplayRole):
         if orientation == Qt.Orientation.Horizontal:
             if role == Qt.ItemDataRole.DisplayRole:
-                return self._cols[section].label
+                from costflow.services.i18n import current_language, t_for_language
+
+                col = self._cols[section]
+                key = (
+                    "grid.column.supplier_split_amount"
+                    if col.key == "split_amount" and col.label == "流程拆分金额"
+                    else f"grid.column.{col.key}"
+                )
+                return t_for_language(key, current_language(), col.label)
             return None
         if orientation == Qt.Orientation.Vertical:
             if role == Qt.ItemDataRole.DisplayRole:
@@ -2290,7 +2355,7 @@ class Grid(QTableView):
         合并(读视图实际 span) + 折叠层级(cost_code_level)/折叠隐藏(isRowHidden) + http 单元格超链接
         (流程视角原始网址)。供 services.excel_workbook_export.export_views 写出带样式 xlsx。大改造III B2b。"""
         from costflow.services.excel_workbook_export import ExportCell, ExportColumn, ExportSheet
-        from costflow.services.i18n import current_language, label_for_language
+        from costflow.services.i18n import current_language, label_for_language, t_for_language
 
         lang = language or current_language()
 
@@ -2313,7 +2378,7 @@ class Grid(QTableView):
         out_cols = [
             ExportColumn(
                 key=col.key,
-                label=label_for_language(self._header._leaf_label_for(col), lang),
+                label=self._header._leaf_label_for_language(col, lang),
                 width_chars=max(4.0, round((self.columnWidth(c) or col.width or 90) / 7.0, 1)),
                 align=getattr(col, "align", "left"),
                 group_id=str(getattr(col, "group_id", "") or ""),  # F1: 列 +/- 伸缩分组
@@ -2327,7 +2392,11 @@ class Grid(QTableView):
             out_cols.append(
                 ExportColumn(
                     key="__authoritative_link",
-                    label=label_for_language("链接", lang),
+                    label=t_for_language(
+                        "grid.column.authoritative_link",
+                        lang,
+                        label_for_language("链接", lang),
+                    ),
                     width_chars=32.0,
                     align="left",
                 )
@@ -2724,7 +2793,7 @@ class Grid(QTableView):
         return self._model
 
     def retranslate_headers(self) -> None:
-        """语言切换后重绘表头(req#4 E-M2): 列名/分组名经 i18n.label 即时翻译, 仅需重绘两个表头视图。"""
+        """Redraw stable key-based grid headers after a language change."""
         try:
             from costflow.services.i18n import current_language, label_for_language
 

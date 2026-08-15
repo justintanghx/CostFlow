@@ -354,7 +354,7 @@ def _envelope(scope: _Scope, *, marker: str = "cloud") -> _Envelope:
                 "quarter": {},
             },
             "desc_by_code": {},
-            "project_names": {},
+            "project_names": {"project": "Project"},
             "amounts_by_project": {},
             "combined_by_code": {},
             "all_codes": [],
@@ -1771,7 +1771,9 @@ def test_composite_snapshot_requires_nonempty_server_widget_payload(
 
 def test_composite_snapshot_accepts_semantic_total_larger_than_transport_rows() -> None:
     scope = _Scope("acct", "org", "project", "payment")
-    widget_payload = _envelope(scope).payload["presentation"]["widget_payload"]
+    widget_payload = _populated_composite_envelope(scope).payload["presentation"][
+        "widget_payload"
+    ]
     payload = _payload(
         scope,
         rows=[],
@@ -1798,6 +1800,29 @@ def test_composite_snapshot_accepts_semantic_total_larger_than_transport_rows() 
 
     assert loaded.total_count == 1
     assert loaded.rows == ()
+
+
+@pytest.mark.parametrize("view_key", ["project_budget", "metrics", "cost_report"])
+def test_composite_snapshot_rejects_incorrect_semantic_total_count(view_key: str) -> None:
+    scope = _Scope("acct", "org", "project", view_key)
+    envelope = _populated_composite_envelope(scope)
+    payload = copy.deepcopy(envelope.payload)
+    if not payload["rows"]:
+        payload["rows"] = [_row("semantic-row", values={})]
+        payload["state"] = "ready"
+    payload["total_count"] = len(payload["rows"]) + 1
+    runtime = _Runtime(
+        {
+            view_key: _Envelope(
+                _Manifest(scope, f"{view_key}-bad-count", _hash(payload), 8),
+                payload,
+            )
+        }
+    )
+    state = CloudAuthorityState()
+
+    with pytest.raises(SnapshotValidationError, match="semantic row count"):
+        state.load(runtime, scope, generation=state.begin(scope))
 
 
 @pytest.mark.parametrize(

@@ -32,6 +32,7 @@ from .runtime_presentation import (
     PRESENTATION_CONTRACT_VERSION,
     RUNTIME_PRESENTATION_STATES,
     presentation_contract_payload,
+    semantic_presentation_total_count,
 )
 
 CLOUD_UI_SNAPSHOT_SCHEMA = "cloud_ui_snapshot.v1"
@@ -352,6 +353,7 @@ class VerifiedSnapshotStore:
                     total_count INTEGER NOT NULL DEFAULT 0,
                     full_content_hash TEXT NOT NULL DEFAULT '',
                     logical_hash TEXT NOT NULL DEFAULT '',
+                    authoritative_footer TEXT NOT NULL DEFAULT '{}',
                     payload BLOB NOT NULL,
                     activated_at REAL NOT NULL
                 )
@@ -368,6 +370,7 @@ class VerifiedSnapshotStore:
                 ("total_count", "INTEGER NOT NULL DEFAULT 0"),
                 ("full_content_hash", "TEXT NOT NULL DEFAULT ''"),
                 ("logical_hash", "TEXT NOT NULL DEFAULT ''"),
+                ("authoritative_footer", "TEXT NOT NULL DEFAULT '{}'"),
                 ("state", "TEXT NOT NULL DEFAULT 'incomplete'"),
                 ("presentation_contract_version", "TEXT NOT NULL DEFAULT ''"),
                 ("missing_requirements", "TEXT NOT NULL DEFAULT '[]'"),
@@ -390,6 +393,7 @@ class VerifiedSnapshotStore:
                     presentation_contract_version TEXT NOT NULL DEFAULT '',
                     missing_requirements TEXT NOT NULL DEFAULT '[]',
                     content_hash TEXT NOT NULL,
+                    authoritative_footer TEXT NOT NULL DEFAULT '{}',
                     payload BLOB NOT NULL,
                     activated_at REAL NOT NULL
                 )
@@ -406,6 +410,7 @@ class VerifiedSnapshotStore:
                 ("state", "TEXT NOT NULL DEFAULT 'incomplete'"),
                 ("presentation_contract_version", "TEXT NOT NULL DEFAULT ''"),
                 ("missing_requirements", "TEXT NOT NULL DEFAULT '[]'"),
+                ("authoritative_footer", "TEXT NOT NULL DEFAULT '{}'"),
             ):
                 if column not in page_columns:
                     conn.execute(f"ALTER TABLE verified_snapshot_pages ADD COLUMN {column} {ddl}")
@@ -463,7 +468,7 @@ class VerifiedSnapshotStore:
             row = conn.execute(
                 "SELECT payload, revision, content_hash, event_sequence, "
                 "state,presentation_contract_version,missing_requirements,"
-                "total_count,full_content_hash,logical_hash "
+                "total_count,full_content_hash,logical_hash,authoritative_footer "
                 "FROM verified_snapshots WHERE cache_key=?",
                 (cache_key,),
             ).fetchone()
@@ -490,6 +495,9 @@ class VerifiedSnapshotStore:
                         ),
                         logical_hash=str(row["logical_hash"] or manifest.logical_hash),
                         next_cursor=manifest.next_cursor,
+                        authoritative_footer=_stored_authoritative_footer(
+                            row["authoritative_footer"]
+                        ),
                     ),
                     payload=payload,
                 )
@@ -506,7 +514,7 @@ class VerifiedSnapshotStore:
             row = conn.execute(
                 "SELECT cache_key, payload, revision, content_hash, event_sequence, "
                 "state,presentation_contract_version,missing_requirements,"
-                "total_count,full_content_hash,logical_hash "
+                "total_count,full_content_hash,logical_hash,authoritative_footer "
                 "FROM verified_snapshots WHERE scope_key=?",
                 (scope_key,),
             ).fetchone()
@@ -525,6 +533,9 @@ class VerifiedSnapshotStore:
                 total_count=int(row["total_count"]),
                 full_content_hash=str(row["full_content_hash"]),
                 logical_hash=str(row["logical_hash"]),
+                authoritative_footer=_stored_authoritative_footer(
+                    row["authoritative_footer"]
+                ),
             )
             try:
                 payload = self._decode_payload(bytes(row["payload"]))
@@ -561,7 +572,7 @@ class VerifiedSnapshotStore:
         with self._lock, self._connect() as conn:
             row = conn.execute(
                 "SELECT page_key,payload,content_hash,full_content_hash,total_count,logical_hash,"
-                "state,presentation_contract_version,missing_requirements "
+                "state,presentation_contract_version,missing_requirements,authoritative_footer "
                 "FROM verified_snapshot_pages WHERE page_key=?",
                 (requested_page_key,),
             ).fetchone()
@@ -569,7 +580,8 @@ class VerifiedSnapshotStore:
                 row = conn.execute(
                     """SELECT page_key,payload,content_hash,full_content_hash,
                               total_count,logical_hash,state,
-                              presentation_contract_version,missing_requirements
+                              presentation_contract_version,missing_requirements,
+                              authoritative_footer
                        FROM verified_snapshot_pages
                        WHERE scope_key=? AND cursor=? AND revision=? AND event_sequence=?
                        ORDER BY activated_at DESC LIMIT 1""",
@@ -592,6 +604,9 @@ class VerifiedSnapshotStore:
                 total_count=int(row["total_count"]),
                 full_content_hash=str(row["full_content_hash"]),
                 logical_hash=stored_logical_hash,
+                authoritative_footer=_stored_authoritative_footer(
+                    row["authoritative_footer"]
+                ),
             )
             try:
                 payload = self._expand_page_payload(
@@ -633,7 +648,8 @@ class VerifiedSnapshotStore:
             row = conn.execute(
                 """SELECT revision,content_hash,event_sequence,total_count,
                           full_content_hash,logical_hash,state,
-                          presentation_contract_version,missing_requirements
+                          presentation_contract_version,missing_requirements,
+                          authoritative_footer
                    FROM verified_snapshots WHERE scope_key=?""",
                 (_scope_key(scope),),
             ).fetchone()
@@ -650,6 +666,7 @@ class VerifiedSnapshotStore:
             total_count=int(row["total_count"]),
             full_content_hash=str(row["full_content_hash"]),
             logical_hash=str(row["logical_hash"]),
+            authoritative_footer=_stored_authoritative_footer(row["authoritative_footer"]),
         )
 
     def activate_page(self, envelope: SnapshotEnvelope) -> SnapshotEnvelope:
@@ -686,8 +703,8 @@ class VerifiedSnapshotStore:
                        page_key,scope_key,cursor,revision,logical_hash,
                        full_content_hash,total_count,event_sequence,state,
                        presentation_contract_version,missing_requirements,content_hash,
-                       payload,activated_at
-                   ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                       authoritative_footer,payload,activated_at
+                   ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     page_key,
                     _scope_key(manifest.scope),
@@ -701,6 +718,7 @@ class VerifiedSnapshotStore:
                     manifest.presentation_contract_version,
                     _canonical_json(list(manifest.missing_requirements)),
                     manifest.content_hash,
+                    _canonical_json(manifest.authoritative_footer),
                     protected,
                     time.time(),
                 ),
@@ -1164,8 +1182,8 @@ class VerifiedSnapshotStore:
                     cache_key, scope_key, revision, content_hash,
                     event_sequence,state,presentation_contract_version,
                     missing_requirements,total_count,full_content_hash,logical_hash,
-                    payload, activated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    authoritative_footer,payload, activated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     cache_key,
@@ -1179,6 +1197,7 @@ class VerifiedSnapshotStore:
                     manifest.total_count,
                     manifest.full_content_hash,
                     manifest.logical_hash,
+                    _canonical_json(manifest.authoritative_footer),
                     protected,
                     time.time(),
                 ),
@@ -2689,8 +2708,10 @@ def _bind_authoritative_footer(
     manifest: SnapshotManifest,
 ) -> SnapshotEnvelope:
     footer = dict(manifest.authoritative_footer or {})
-    if manifest.scope.view_key != "flow" or not footer:
+    if manifest.scope.view_key != "flow":
         return envelope
+    if not footer:
+        raise SnapshotVerificationError("flow manifest authoritative footer is missing")
     payload = envelope.payload
     if not isinstance(payload, dict):
         return envelope
@@ -2727,6 +2748,14 @@ def _stored_missing_requirements(value: Any) -> tuple[str, ...]:
     if not isinstance(decoded, list):
         return ("cache.missing_requirements_malformed",)
     return tuple(str(item) for item in decoded)
+
+
+def _stored_authoritative_footer(value: Any) -> dict[str, Any]:
+    try:
+        decoded = json.loads(str(value or "{}"))
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return {}
+    return dict(decoded) if isinstance(decoded, dict) else {}
 
 
 def _scope_key(scope: CloudScope) -> str:
@@ -2806,6 +2835,7 @@ def _validate_manifest(manifest: SnapshotManifest) -> None:
         manifest.total_count < 0
         or not manifest.full_content_hash
         or not manifest.logical_hash
+        or not manifest.authoritative_footer
     ):
         raise SnapshotVerificationError("flow manifest full-content identity is incomplete")
 
@@ -2814,6 +2844,18 @@ def _verify_snapshot(envelope: SnapshotEnvelope, *, expected: SnapshotManifest) 
     _validate_manifest(envelope.manifest)
     if envelope.manifest != expected:
         raise SnapshotVerificationError("downloaded snapshot manifest mismatch")
+    if envelope.manifest.scope.view_key == "flow":
+        payload = envelope.payload if isinstance(envelope.payload, dict) else {}
+        presentation = payload.get("presentation")
+        metadata = presentation.get("metadata") if isinstance(presentation, dict) else None
+        embedded_footer = (
+            metadata.get("authoritative_footer") if isinstance(metadata, dict) else None
+        )
+        if embedded_footer is not None and (
+            not isinstance(embedded_footer, dict)
+            or embedded_footer != envelope.manifest.authoritative_footer
+        ):
+            raise SnapshotVerificationError("downloaded snapshot footer binding mismatch")
     actual_hash = canonical_snapshot_content_hash(envelope.payload)
     if actual_hash != expected.content_hash:
         raise SnapshotVerificationError("downloaded snapshot content hash mismatch")
@@ -3014,6 +3056,10 @@ def _validate_authoritative_snapshot_payload(
             or has_more != bool(next_cursor)
         ):
             raise SnapshotVerificationError("cloud UI snapshot paging identity is invalid")
+    elif view_key in COMPOSITE_WIDGET_VIEW_KEYS and total_count != (
+        semantic_presentation_total_count(view_key, rows, presentation)
+    ):
+        raise SnapshotVerificationError("cloud UI snapshot composite row count is invalid")
     elif view_key not in COMPOSITE_WIDGET_VIEW_KEYS and total_count != len(rows):
         raise SnapshotVerificationError("cloud UI snapshot row count is invalid")
     preference_hash = str(preferences.get("content_hash") or "").strip()

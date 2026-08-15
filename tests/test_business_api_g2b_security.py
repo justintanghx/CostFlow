@@ -120,7 +120,7 @@ def test_password_change_preserves_stable_mfa_error_code() -> None:
         async def change_password(self, token, current_password, new_password) -> None:
             del token, current_password, new_password
             raise AuthError(
-                "MFA verification is required before changing the password",
+                "upstream provider text must never reach the desktop",
                 code="mfa_aal2_required",
                 status_code=403,
             )
@@ -140,6 +140,8 @@ def test_password_change_preserves_stable_mfa_error_code() -> None:
 
     assert response.status_code == 403
     assert response.json()["code"] == "mfa_aal2_required"
+    assert response.json()["message"] == "password change was rejected"
+    assert "upstream" not in response.text
 
 
 def test_untrusted_forwarded_header_uses_direct_client_address() -> None:

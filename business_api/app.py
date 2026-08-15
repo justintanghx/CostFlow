@@ -1857,12 +1857,18 @@ def create_app(
         except AuthBackendUnavailable as exc:
             raise HTTPException(
                 status_code=503,
-                detail={"code": "auth_backend_unavailable", "message": str(exc)},
+                detail={
+                    "code": "auth_backend_unavailable",
+                    "message": "password service is unavailable",
+                },
             ) from exc
         except AuthError as exc:
             raise HTTPException(
                 status_code=exc.status_code,
-                detail={"code": exc.code, "message": str(exc)},
+                detail={
+                    "code": exc.code,
+                    "message": "password change was rejected",
+                },
             ) from exc
         operation_id, diagnostics_id = _ids(request)
         security: AccountSecurityStore = request.app.state.account_security

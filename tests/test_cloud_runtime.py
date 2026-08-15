@@ -144,6 +144,11 @@ def _ui_payload(
         if project_id == "__org__"
         else {"project_id": project_id}
     )
+    if view_key == "flow":
+        metadata["authoritative_footer"] = {
+            "row_count": len(rows),
+            "total_count": len(rows),
+        }
     if project_id == "__org__" and not project_ids:
         metadata["scope_catalog_complete"] = True
     presentation = {
@@ -192,6 +197,14 @@ def _manifest(revision: str, payload, sequence: int, *, scope=None):
 
     content_hash = canonical_snapshot_content_hash(payload)
     paging = dict(payload.get("paging") or {})
+    presentation = payload.get("presentation") or {}
+    metadata = presentation.get("metadata") or {}
+    footer = metadata.get("authoritative_footer") if isinstance(metadata, dict) else None
+    if scope is None or (scope is not None and scope.view_key == "flow"):
+        footer = footer or {
+            "row_count": len(payload.get("rows") or ()),
+            "total_count": int(paging.get("total_count") or len(payload.get("rows") or ())),
+        }
     return SnapshotManifest(
         scope=scope or _scope(),
         revision=revision,
@@ -204,6 +217,7 @@ def _manifest(revision: str, payload, sequence: int, *, scope=None):
         full_content_hash=str(paging.get("full_content_hash") or content_hash),
         logical_hash=str(paging.get("logical_hash") or content_hash),
         next_cursor=str(paging.get("next_cursor") or ""),
+        authoritative_footer=dict(footer or {}),
     )
 
 
@@ -526,6 +540,37 @@ def test_flow_snapshot_rejects_footer_that_differs_from_online_manifest(tmp_path
         runtime.load_authoritative_snapshot(_scope())
 
 
+def test_atomic_flow_snapshot_rejects_missing_manifest_footer(tmp_path):
+    from dataclasses import replace
+
+    from costflow.services.cloud_runtime import (
+        HttpCloudRuntime,
+        SnapshotVerificationError,
+        VerifiedSnapshotStore,
+    )
+
+    stale_payload = _ui_payload([{"id": "row-1", "flow_detail": "stale"}])
+    fresh_payload = _ui_payload([{"id": "row-1", "flow_detail": "fresh"}])
+    stale_manifest = _manifest("r1", stale_payload, 1)
+    malformed_manifest = replace(
+        _manifest("r2", fresh_payload, 2),
+        authoritative_footer={},
+    )
+
+    class RacingAdapter(_Adapter):
+        def fetch_authoritative_snapshot(self, scope):
+            assert scope == _scope()
+            return _envelope(malformed_manifest, fresh_payload)
+
+    runtime = HttpCloudRuntime(
+        RacingAdapter([stale_manifest], [_envelope(malformed_manifest, fresh_payload)]),
+        cache=VerifiedSnapshotStore(tmp_path / "missing-footer.sqlite", protector=_Protector()),
+    )
+
+    with pytest.raises(SnapshotVerificationError, match="footer|identity"):
+        runtime.load_authoritative_snapshot(_scope())
+
+
 def test_manifest_download_race_recovers_through_atomic_snapshot_endpoint(tmp_path):
     from costflow.services.cloud_runtime import HttpCloudRuntime, VerifiedSnapshotStore
 
@@ -566,6 +611,7 @@ def test_manifest_download_race_preserves_atomic_flow_footer(tmp_path):
     stale_payload = _ui_payload([{"id": "row-1", "flow_detail": "stale"}])
     fresh_payload = _ui_payload([{"id": "row-1", "flow_detail": "fresh"}])
     footer = {"amount": "123.45", "row_count": 1}
+    fresh_payload["presentation"]["metadata"]["authoritative_footer"] = footer
     stale_manifest = _manifest("r1", stale_payload, 1)
     fresh_manifest = replace(
         _manifest("r2", fresh_payload, 2),
@@ -1459,6 +1505,7 @@ def test_http_runtime_fetches_matching_flow_manifest_and_page(tmp_path):
                     "total_count": manifest.total_count,
                     "full_content_hash": manifest.full_content_hash,
                     "logical_hash": manifest.logical_hash,
+                    "authoritative_footer": manifest.authoritative_footer,
                 },
             ),
             _Response(
@@ -1477,6 +1524,7 @@ def test_http_runtime_fetches_matching_flow_manifest_and_page(tmp_path):
                     "total_count": manifest.total_count,
                     "full_content_hash": manifest.full_content_hash,
                     "logical_hash": manifest.logical_hash,
+                    "authoritative_footer": manifest.authoritative_footer,
                     "payload": payload,
                 },
             ),
@@ -1639,6 +1687,7 @@ def test_http_runtime_uses_warm_verified_cache_without_an_http_observer(tmp_path
                     "total_count": manifest.total_count,
                     "full_content_hash": manifest.full_content_hash,
                     "logical_hash": manifest.logical_hash,
+                    "authoritative_footer": manifest.authoritative_footer,
                 },
             ),
             _Response(
@@ -1657,6 +1706,7 @@ def test_http_runtime_uses_warm_verified_cache_without_an_http_observer(tmp_path
                     "total_count": manifest.total_count,
                     "full_content_hash": manifest.full_content_hash,
                     "logical_hash": manifest.logical_hash,
+                    "authoritative_footer": manifest.authoritative_footer,
                     "payload": payload,
                 },
             ),
@@ -1677,11 +1727,7 @@ def test_http_runtime_uses_warm_verified_cache_without_an_http_observer(tmp_path
         "snapshots",
     ]
 
-    authoritative_footer = {
-        "schema_version": "flow_footer.v1",
-        "projection_revision": manifest.revision,
-        "total_count": 1,
-    }
+    authoritative_footer = manifest.authoritative_footer
     warm_client = _HttpClient(
         [
             _Response(

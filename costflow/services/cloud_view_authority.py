@@ -29,6 +29,7 @@ from .runtime_presentation import (
     VIEW_PRESENTATION_CONTRACTS,
     RuntimePresentationError,
     presentation_contract_payload,
+    semantic_presentation_total_count,
     validate_runtime_presentation_rows,
 )
 
@@ -607,10 +608,15 @@ def validate_view_snapshot(
             and not validated_rows
         ):
             raise SnapshotValidationError("ready cloud flow first page is empty")
-    elif (
-        expected_view_key not in COMPOSITE_VIEW_KEYS
-        and total_count != len(validated_rows)
+    elif expected_view_key in COMPOSITE_VIEW_KEYS and total_count != (
+        semantic_presentation_total_count(
+            expected_view_key,
+            validated_rows,
+            presentation,
+        )
     ):
+        raise SnapshotValidationError("cloud composite semantic row count is invalid")
+    elif expected_view_key not in COMPOSITE_VIEW_KEYS and total_count != len(validated_rows):
         raise SnapshotValidationError("cloud snapshot row count is invalid")
     elif total_count != int(getattr(manifest, "total_count", total_count) or 0):
         raise SnapshotValidationError("cloud snapshot manifest row count is invalid")

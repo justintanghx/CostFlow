@@ -24,13 +24,20 @@ from costflow.services.cloud_view_authority import (
 
 
 def test_presentation_registry_covers_every_view_and_matches_grid_fields() -> None:
-    from costflow.services.runtime_presentation import VIEW_PRESENTATION_CONTRACTS
+    from costflow.services.i18n import translator
+    from costflow.services.runtime_presentation import (
+        VIEW_PRESENTATION_CONTRACTS,
+        presentation_contract_payload,
+    )
     from costflow.views.grid_columns import ViewMode, visible_columns
 
     assert set(VIEW_PRESENTATION_CONTRACTS) == {mode.value for mode in ViewMode}
     composite_views = {"metrics", "payment", "project_budget", "cost_report"}
     for mode in ViewMode:
         contract = VIEW_PRESENTATION_CONTRACTS[mode.value]
+        payload = presentation_contract_payload(mode.value)
+        assert translator().has(payload["title_key"])
+        assert all(translator().has(key) for key in payload["column_title_keys"].values())
         if mode.value in composite_views:
             assert contract.widget_fields
             continue

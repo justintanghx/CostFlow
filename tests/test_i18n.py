@@ -102,6 +102,36 @@ class StringRegistryTest(unittest.TestCase):
         self.assertEqual(label_for_language("付款视角", "en"), "Payments")
         self.assertEqual(current_language(), "zh")
 
+    def test_all_grid_headers_and_presentation_contracts_resolve_stable_keys(self):
+        import re
+
+        import costflow.i18n_strings  # noqa: F401
+        from costflow.services.i18n import t_for_language, translator
+        from costflow.services.runtime_presentation import (
+            VIEW_PRESENTATION_CONTRACTS,
+            presentation_contract_payload,
+        )
+        from costflow.views.grid_columns import COLUMNS, GROUPS
+
+        registry = translator()
+        for column in COLUMNS:
+            key = f"grid.column.{column.key}"
+            self.assertTrue(registry.has(key), key)
+            self.assertFalse(re.search(r"[\u4e00-\u9fff]", t_for_language(key, "en")), key)
+        for group in GROUPS:
+            key = f"grid.group.{group.group_id}"
+            self.assertTrue(registry.has(key), key)
+            self.assertFalse(re.search(r"[\u4e00-\u9fff]", t_for_language(key, "en")), key)
+        for view_key, contract in VIEW_PRESENTATION_CONTRACTS.items():
+            payload = presentation_contract_payload(view_key)
+            self.assertTrue(registry.has(payload["title_key"]), view_key)
+            self.assertEqual(
+                set(payload["column_title_keys"]),
+                set(contract.display_fields),
+            )
+            for key in payload["column_title_keys"].values():
+                self.assertTrue(registry.has(key), key)
+
 
 class LabelTranslateTest(unittest.TestCase):
     """E-M2: 列名/分组名按中文原文反查英文(渲染期翻译, 免改列定义)。"""

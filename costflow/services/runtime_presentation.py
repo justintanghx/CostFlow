@@ -627,6 +627,28 @@ def presentation_state(
     return "verified_empty", ()
 
 
+def semantic_presentation_total_count(
+    view_key: str,
+    rows: Sequence[Mapping[str, Any]],
+    presentation: Mapping[str, Any],
+) -> int:
+    """Return the user-visible authority count for one normalized snapshot.
+
+    Composite widgets normally count their normalized transport rows.  Payment
+    is the deliberate exception: it presents one column per authoritative
+    project while carrying no grid rows, so its count is the project-name map.
+    Keeping this rule here lets the provider and both desktop validators reject
+    the same malformed count instead of broadly exempting every widget view.
+    """
+
+    if str(view_key or "").strip() == "payment":
+        widget = presentation.get("widget_payload")
+        project_names = widget.get("project_names") if isinstance(widget, Mapping) else None
+        if isinstance(project_names, Mapping):
+            return len(project_names)
+    return len(rows)
+
+
 def _expected_project_ids(native: Mapping[str, Any]) -> tuple[str, ...]:
     projects = tuple(
         sorted(
@@ -1306,6 +1328,7 @@ __all__ = [
     "normalize_runtime_presentation_row",
     "presentation_contract_payload",
     "presentation_state",
+    "semantic_presentation_total_count",
     "validate_runtime_presentation_rows",
     "view_presentation_contract",
 ]

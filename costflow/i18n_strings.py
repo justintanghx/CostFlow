@@ -22,6 +22,7 @@ VIEW_NAMES: dict[str, dict[str, str]] = {
     "view.payment": {"zh": "付款视角", "en": "Payments"},
     "view.cost_report": {"zh": "成本报告", "en": "Cost Report"},
     "view.cost_code_dict": {"zh": "科目释义", "en": "Cost Code Dictionary"},
+    "view.off_process_cost": {"zh": "无流程成本", "en": "Off-Process Cost"},
 }
 
 # Some legacy presentation definitions use English as their source text.  Do
@@ -39,6 +40,79 @@ CANONICAL_ENGLISH_LABELS: dict[str, str] = {
     "Incurred": "已发生",
     "Pending": "待发生",
     "Remaining Unpaid": "剩余未付款",
+}
+
+# Stable key-based translations for grid labels that were never present in the
+# legacy Chinese-text reverse map.  These are system headers only; business
+# cell values never pass through this table.
+GRID_KEY_OVERRIDES: dict[str, dict[str, str]] = {
+    "grid.column.cc_desc": {"zh": "科目说明", "en": "Code Description"},
+    "grid.column.metric_cc_desc": {"zh": "科目说明", "en": "Code Description"},
+    "grid.column.fee_cc_desc": {"zh": "科目说明", "en": "Code Description"},
+    "grid.column.vendor_id": {"zh": "供应商编号", "en": "Vendor ID"},
+    "grid.column.project_info_house_type": {"zh": "户型", "en": "House Type"},
+    "grid.column.project_info_construction_type": {
+        "zh": "施工类型",
+        "en": "Construction Type",
+    },
+    "grid.column.project_info_zone": {"zh": "分区", "en": "Zone"},
+    "grid.column.project_info_occupancy_group": {
+        "zh": "使用类别",
+        "en": "Occupancy Group",
+    },
+    "grid.column.project_info_living_area": {
+        "zh": "生活面积求和",
+        "en": "Living Area Total",
+    },
+    "grid.column.project_info_adu_living_area": {
+        "zh": "ADU 生活面积",
+        "en": "ADU Living Area",
+    },
+    "grid.column.project_info_adu_garage_area": {
+        "zh": "ADU 车库面积",
+        "en": "ADU Garage Area",
+    },
+    "grid.column.project_info_adu_porch_area": {
+        "zh": "ADU 门廊面积",
+        "en": "ADU Porch Area",
+    },
+    "grid.column.project_info_adu_balcony_deck_area": {
+        "zh": "ADU 阳台/露台面积",
+        "en": "ADU Balcony/Deck Area",
+    },
+    "grid.column.project_info_adu_exterior_wall_area": {
+        "zh": "ADU 外墙面积",
+        "en": "ADU Exterior Wall Area",
+    },
+    "grid.column.project_info_adu_roof_area": {
+        "zh": "ADU 屋面面积",
+        "en": "ADU Roof Area",
+    },
+    "grid.column.project_info_garage_area": {"zh": "车库面积", "en": "Garage Area"},
+    "grid.column.project_info_porch_balcony_deck_area": {
+        "zh": "门廊/阳台/露台面积",
+        "en": "Porch/Balcony/Deck Area",
+    },
+    "grid.column.project_info_exterior_wall_area": {
+        "zh": "外墙面积",
+        "en": "Exterior Wall Area",
+    },
+    "grid.column.project_info_roof_area": {"zh": "屋面面积", "en": "Roof Area"},
+    "grid.column.project_info_show_in_cost_summary": {
+        "zh": "是否展示",
+        "en": "Show in Cost Summary",
+    },
+    "grid.group.cost_code_dict_band": {
+        "zh": "科目释义",
+        "en": "Cost Code Dictionary",
+    },
+    "grid.column.collapsed_total": {"zh": "合计", "en": "Total"},
+    "grid.column.supplier_split_amount": {
+        "zh": "流程拆分金额",
+        "en": "Workflow Split Amount",
+    },
+    "grid.column.authoritative_link": {"zh": "链接", "en": "Link"},
+    "grid.header.filtered_sorted": {"zh": "已筛选/排序", "en": "Filtered/Sorted"},
 }
 
 # 常用按钮 / 通用动作。
@@ -3862,9 +3936,49 @@ HARVESTED_LABELS: dict[str, str] = {
 
 def all_strings() -> dict[str, dict[str, str]]:
     merged: dict[str, dict[str, str]] = {}
-    for section in (VIEW_NAMES, COMMON, TOOLBAR, WIDGETS, MENUS, SHELL, EXTENDED_STRINGS):
+    for section in (
+        VIEW_NAMES,
+        COMMON,
+        TOOLBAR,
+        WIDGETS,
+        MENUS,
+        SHELL,
+        EXTENDED_STRINGS,
+        _explicit_grid_strings(),
+    ):
         merged.update(section)
     return merged
+
+
+def _explicit_grid_strings() -> dict[str, dict[str, str]]:
+    """Materialize stable keys for all fourteen-view grid headers.
+
+    The legacy label maps are migration input only.  Rendering and export use
+    the resulting ``grid.column.*`` / ``grid.group.*`` keys directly, so adding
+    more harvested text is no longer the completion mechanism.
+    """
+
+    from costflow.views.grid_columns import COLUMNS, GROUPS
+
+    strings = dict(GRID_KEY_OVERRIDES)
+    strings.update({f"{key}.title": dict(value) for key, value in VIEW_NAMES.items()})
+    for prefix, records, identity_name in (
+        ("grid.column", COLUMNS, "key"),
+        ("grid.group", GROUPS, "group_id"),
+    ):
+        for record in records:
+            key = f"{prefix}.{getattr(record, identity_name)}"
+            if key not in strings:
+                raw = str(record.label)
+                if raw in COLUMN_LABELS:
+                    strings[key] = {"zh": raw, "en": COLUMN_LABELS[raw]}
+                elif raw in CANONICAL_ENGLISH_LABELS:
+                    strings[key] = {"zh": CANONICAL_ENGLISH_LABELS[raw], "en": raw}
+                else:
+                    strings[key] = {"zh": raw, "en": raw}
+            if prefix == "grid.column":
+                strings[f"column.{record.key}"] = dict(strings[key])
+    return strings
 
 
 def install() -> None:
