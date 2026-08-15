@@ -124,7 +124,7 @@ class PaymentWidgetTest(unittest.TestCase):
             export_views(sheets, path)
             wb = load_workbook(path)
             self.assertIn("汇总", wb.sheetnames)
-            self.assertEqual(wb["汇总"].cell(1, 1).value, "费用所属Cost Code")
+            self.assertEqual(wb["汇总"].cell(1, 1).value, "科目代码")
         finally:
             if os.path.exists(path):
                 os.remove(path)

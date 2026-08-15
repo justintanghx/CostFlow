@@ -2045,9 +2045,12 @@ def test_off_process_import_does_not_fallback_to_local_write_when_api_is_unavail
     assert recalc_calls == []
     assert bulk_calls == []
     assert len(warnings) == 1
-    assert "Code: business_api_error" in warnings[0][0][2]
+    from costflow.services.i18n import t
+
+    warning_text = warnings[0][0][2]
+    assert t("import.failed.code").format(code="business_api_error") in warning_text
     assert "BusinessApiUnavailable" not in warnings[0][0][2]
-    assert "Diagnostics ID:" in warnings[0][0][2]
+    assert t("import.failed.diagnostics").format(diagnostics_id="").rstrip() in warning_text
 
 
 def test_project_budget_import_uses_business_api_authority_when_flag_enabled(

@@ -113,7 +113,8 @@ def test_structural_split_actions_not_mirrored(main_window):
 
 def test_dialog_shows_view_and_readable_field(qapp):
     """可读列(owner): 加「视角」列 + 字段显列中文名 + 类型含「单元格」。"""
-    from costflow.views.change_log_dialog import _COLUMNS, ChangeLogDialog, _field_label
+    from costflow.services.i18n import t
+    from costflow.views.change_log_dialog import _COLUMN_KEYS, ChangeLogDialog, _field_label
 
     rec = {
         "id": 1,
@@ -132,10 +133,18 @@ def test_dialog_shows_view_and_readable_field(qapp):
     }
     dlg = ChangeLogDialog([rec])
     headers = [dlg.table.horizontalHeaderItem(c).text() for c in range(dlg.table.columnCount())]
-    assert "视角" in headers
-    assert dlg.table.item(0, _COLUMNS.index("视角")).text() == "流程视角"
-    assert dlg.table.item(0, _COLUMNS.index("字段")).text() == _field_label("payee")
-    assert "单元格" in dlg.table.item(0, _COLUMNS.index("类型")).text()
+    assert t("dlg.change_log.col.view") in headers
+    assert (
+        dlg.table.item(0, _COLUMN_KEYS.index("dlg.change_log.col.view")).text()
+        == "流程视角"
+    )
+    assert (
+        dlg.table.item(0, _COLUMN_KEYS.index("dlg.change_log.col.field")).text()
+        == _field_label("payee")
+    )
+    assert t("dlg.change_log.entity.cell") in dlg.table.item(
+        0, _COLUMN_KEYS.index("dlg.change_log.col.type")
+    ).text()
 
 
 def test_humanize_resolves_uid_to_display_name(main_window):

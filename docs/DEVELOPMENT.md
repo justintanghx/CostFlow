@@ -2460,7 +2460,11 @@ update them manually when behavior changes.
 CI. The filename remains temporarily for command compatibility; P/T/formal
 identity behavior is retired. Each lane writes JUnit plus stdout/stderr, and the
 compact aggregate plus process exit are the gating result. Compile, Ruff and
-generated-doc verification remain separate Gate steps.
+generated-doc verification remain separate Gate steps. The retained-test Ruff
+lint result is gating. Repository-wide formatting remains advisory while the
+pre-existing formatting debt is paid down in focused product batches; the Gate
+does not mass-format legacy modules or mistake that historical debt for a 2.2.3
+product regression.
 After the formal binding preflight, a failed compile, pytest/JUnit, enforced
 ruff or generated-doc section does not suppress later sections: all section
 exits are collected, one `full-quality-gate.json` is written, and the script

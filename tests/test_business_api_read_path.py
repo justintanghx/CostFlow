@@ -14,6 +14,7 @@ from costflow.db import SettingsDAO, open_db
 from costflow.project_map import ProjectIndex, VendorIndex
 from costflow.services import business_api_read_models as read_models
 from costflow.services.business_api_client import BusinessApiUnavailable, ConditionalReadResult
+from costflow.services.i18n import t
 from costflow.services.project_views import CostSummaryFilter, PresentedRow, PresentedView
 from costflow.views.grid_columns import ViewMode
 
@@ -1330,7 +1331,7 @@ def test_workbook_hides_unvalidated_cache_then_atomically_publishes_background_r
     assert window._business_api_source_runtime_state == "validation_pending"
     assert window._business_api_source_read_only is True
     assert list(window._v2_dyn_grid.grid_model().rows()) == []
-    assert "business data is hidden" in window.lbl_excel_status.text()
+    assert window.lbl_excel_status.text() == t("status.cloud.validating_cache")
     assert _wait_until(qapp, started.is_set)
     assert _wait_until(qapp, lambda: bool(heartbeat))
     release.set()

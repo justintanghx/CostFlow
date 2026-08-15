@@ -8,6 +8,7 @@ import pytest
 from costflow.db import SettingsDAO
 from costflow.services import business_api_read_models as read_models
 from costflow.services.business_api_read_models import AnalysisProjectionReadResult
+from costflow.services.i18n import t
 from costflow.views.grid_columns import ViewMode
 
 
@@ -196,14 +197,19 @@ def test_normal_cloud_analysis_actions_load_off_thread_and_repaint_without_local
 
 
 @pytest.mark.parametrize(
-    ("source", "expected_state", "expected_text", "expect_rows"),
+    ("source", "expected_state", "expected_text_key", "expect_rows"),
     [
-        ("api_cache", "api_cache", "cache", True),
-        ("api_cache_stale", read_models.API_UNAVAILABLE_SOURCE, "unavailable", False),
+        ("api_cache", "api_cache", "status.cloud.analysis_cache", True),
+        (
+            "api_cache_stale",
+            read_models.API_UNAVAILABLE_SOURCE,
+            "status.cloud.analysis_unavailable",
+            False,
+        ),
         (
             read_models.API_UNAVAILABLE_SOURCE,
             read_models.API_UNAVAILABLE_SOURCE,
-            "unavailable",
+            "status.cloud.analysis_unavailable",
             False,
         ),
     ],
@@ -214,7 +220,7 @@ def test_cloud_analysis_ui_states_are_explicit_and_never_fall_back_locally(
     qapp,
     source,
     expected_state,
-    expected_text,
+    expected_text_key,
     expect_rows,
 ) -> None:
     window = main_window
@@ -238,5 +244,8 @@ def test_cloud_analysis_ui_states_are_explicit_and_never_fall_back_locally(
     )
     rows = window._v2_dyn_grid.grid_model().rows()
     assert bool(rows) is expect_rows
-    assert expected_text in window.lbl_table_hint.text().casefold()
+    expected_text = t(expected_text_key)
+    if "{count" in expected_text:
+        expected_text = expected_text.format(count=len(rows))
+    assert window.lbl_table_hint.text() == expected_text
     assert "local" not in " ".join(row.row_id for row in rows).casefold()

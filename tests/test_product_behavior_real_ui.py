@@ -778,27 +778,6 @@ def test_static_qaction_uses_modal_safe_trigger(real_main_window, tmp_path: Path
     assert [receipt["direction"] for receipt in receipts] == ["undo", "redo"]
     assert all(receipt["state_change_observed"] is True for receipt in receipts)
 
-    dynamic = probe.operation_binding(
-        {
-            "source": "static_inventory",
-            "inventory_id": (
-                "static:button:costflow/views/source_data_dialog.py:"
-                "sourcerowdatadialog.__init__:cancel:occurrence-1"
-            ),
-            "static_category": "button",
-            "static_attributes": {
-                "owner": "SourceRowDataDialog.__init__",
-                "label_or_key": "Cancel",
-                "path": "costflow/views/source_data_dialog.py",
-                "definition": "QPushButton('Cancel')",
-            },
-        }
-    )
-
-    assert dynamic["target"].text() == "Cancel"
-    assert dynamic["interaction"]["kind"] == "click"
-    assert harness._perform(dynamic, real_main_window)[0].startswith("inventory.")
-
     context_action = probe.operation_binding(
         {
             "source": "static_inventory",

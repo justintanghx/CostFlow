@@ -123,6 +123,8 @@ def test_223_release_is_exact_gate_and_certificate_store_only() -> None:
     assert 'pfx_used = $false' in recovery
     assert 'source_commit = $sourceCommit' in check
     assert 'source_tree = $sourceTree' in check
+    assert 'Record-Section "ruff" ([ordered]@{ check = $ruffCheckExit })' in check
+    assert 'Record-Section "advisory_format_debt"' in check
     assert '"--cert-thumbprint"' in full_setup
     assert '"/sha1"' in full_setup
     assert "证书库签名与 PFX 签名参数不能同时使用" in full_setup

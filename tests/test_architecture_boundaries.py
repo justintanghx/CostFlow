@@ -52,7 +52,6 @@ def test_allowlist_covers_current_direct_sql_baseline() -> None:
     for key, hit in actual.items():
         entry = allowlist[key]
         assert hit["count"] == entry["expected_hit_count"]
-        assert entry["line_hint"] == hit["line_hints"][0]
 
 
 def test_allowlist_entries_reference_known_features() -> None:

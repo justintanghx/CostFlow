@@ -141,13 +141,15 @@ Write-Host "==> [3/5] ruff (maintained tests)" -ForegroundColor Cyan
 python -m ruff check tests
 $ruffCheckExit = $LASTEXITCODE
 Record-Command "python" @("-m", "ruff", "check", "tests") $ruffCheckExit
+Record-Section "ruff" ([ordered]@{ check = $ruffCheckExit })
+
+Write-Host "==> retained formatting debt (advisory)" -ForegroundColor Cyan
 python -m ruff format --check tests
 $ruffFormatExit = $LASTEXITCODE
-Record-Command "python" @("-m", "ruff", "format", "--check", "tests") $ruffFormatExit
-Record-Section "ruff" ([ordered]@{
-  check = $ruffCheckExit
+Record-Command "python" @("-m", "ruff", "format", "--check", "tests") $ruffFormatExit $true
+Record-Section "advisory_format_debt" ([ordered]@{
   format_check = $ruffFormatExit
-})
+}) $false
 
 Write-Host "==> [4/5] generated docs" -ForegroundColor Cyan
 python scripts/gen_docs.py --check
