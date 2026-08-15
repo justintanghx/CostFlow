@@ -1094,6 +1094,11 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
     "dlg.account.change_password.current": {"zh": "当前密码:", "en": "Current Password:"},
     "dlg.account.change_password.new": {"zh": "新密码:", "en": "New Password:"},
     "dlg.account.change_password.confirm": {"zh": "确认新密码:", "en": "Confirm New Password:"},
+    "dlg.account.change_password.mfa": {"zh": "动态验证码:", "en": "Authenticator Code:"},
+    "dlg.account.change_password.mfa_placeholder": {
+        "zh": "输入 6 位动态验证码",
+        "en": "Enter the 6-digit authenticator code",
+    },
     "dlg.account.change_password.submit": {"zh": "确定修改", "en": "Change Password"},
     "dlg.account.change_password.err_missing": {
         "zh": "请填写当前密码和新密码。",
@@ -1107,6 +1112,22 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
     "dlg.account.change_password.err_bad_current": {
         "zh": "当前密码不正确，或修改失败。",
         "en": "The current password is incorrect, or the change failed.",
+    },
+    "dlg.account.change_password.err_mfa_required": {
+        "zh": "该账号已启用多因素认证，请输入动态验证码后重试。",
+        "en": "This account uses MFA. Enter an authenticator code and try again.",
+    },
+    "dlg.account.change_password.err_mfa_invalid": {
+        "zh": "动态验证码无效或已过期，请输入新的验证码。",
+        "en": "The authenticator code is invalid or expired. Enter a new code.",
+    },
+    "dlg.account.change_password.err_unavailable": {
+        "zh": "当前无法连接账号安全服务，请稍后重试。",
+        "en": "The account security service is currently unavailable. Try again later.",
+    },
+    "dlg.account.change_password.err_generic": {
+        "zh": "密码修改未完成。请重试；如仍失败，请联系管理员并提供诊断信息。",
+        "en": "The password change was not completed. Try again; if it still fails, contact an administrator with the diagnostics details.",
     },
     "dlg.account.change_password.success_title": {"zh": "成功", "en": "Success"},
     "dlg.account.change_password.success": {

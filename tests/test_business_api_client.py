@@ -295,17 +295,25 @@ def test_business_api_client_auth_facade_uses_public_login_and_token_logout() ->
     )
 
     login = client.auth_login("ZhangSan", "secret")
+    changed = client.auth_change_password("Current1!", "NewPass1!")
     logout = client.auth_logout()
 
     assert login["access_token"] == "token-1"
     assert login["force_password_change"] is True
+    assert changed == {"ok": True}
     assert logout == {"ok": True}
     login_method, login_url, login_headers, login_body = seen[0]
     assert (login_method, login_url) == ("POST", "https://example.test/business-api/auth/login")
     assert "Authorization" not in login_headers
     assert json.loads(login_body or b"{}") == {"username": "ZhangSan", "password": "secret"}
-    assert seen[1][0:2] == ("POST", "https://example.test/business-api/auth/logout")
+    assert seen[1][0:2] == ("POST", "https://example.test/business-api/auth/password")
     assert seen[1][2]["Authorization"] == "Bearer token-1"
+    assert json.loads(seen[1][3] or b"{}") == {
+        "current_password": "Current1!",
+        "new_password": "NewPass1!",
+    }
+    assert seen[2][0:2] == ("POST", "https://example.test/business-api/auth/logout")
+    assert seen[2][2]["Authorization"] == "Bearer token-1"
 
 
 def test_business_api_client_uploads_api_request_diagnostics(monkeypatch) -> None:

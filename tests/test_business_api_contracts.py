@@ -93,7 +93,10 @@ class _RecordingAuthHttpClient:
         self.kwargs = kwargs
         self.get_tokens = []
         self.post_calls = 0
+        self.post_payloads = []
         self.put_calls = 0
+        self.put_payloads = []
+        self.user_factors = []
         self.closed = False
         self.instances.append(self)
 
@@ -109,18 +112,25 @@ class _RecordingAuthHttpClient:
         status_code = {"bad-401": 401, "bad-403": 403}.get(token, 200)
         payload = {
             "id": f"user-{token}",
+            "email": "tester@costflow.local",
             "app_metadata": {
                 "role": "editor",
                 "org_id": "local",
                 "project_ids": ["project-1"],
             },
-            "user_metadata": {"display_name": token},
+            "user_metadata": {
+                "display_name": token,
+                "username": "tester",
+                "break_glass_recovery": True,
+            },
+            "factors": list(self.user_factors),
         }
         return SimpleNamespace(status_code=status_code, json=lambda: payload)
 
     async def post(self, _url, *, headers, json):
-        del headers, json
+        del headers
         self.post_calls += 1
+        self.post_payloads.append(dict(json))
         payload = {
             "access_token": "signed-in-token",
             "refresh_token": "refresh-token",
@@ -138,8 +148,9 @@ class _RecordingAuthHttpClient:
         return SimpleNamespace(status_code=200, json=lambda: payload)
 
     async def put(self, _url, *, headers, json):
-        del headers, json
+        del headers
         self.put_calls += 1
+        self.put_payloads.append(dict(json))
         return SimpleNamespace(status_code=200)
 
     async def aclose(self):
@@ -165,7 +176,7 @@ def test_supabase_auth_reuses_transport_without_caching_introspection(monkeypatc
             with pytest.raises(AuthError, match=f"token rejected \\({token[-3:]}\\)"):
                 await backend.user_from_bearer(token)
         await backend.sign_in("tester", "password")
-        await backend.change_password("token-1", "new-password")
+        await backend.change_password("token-1", "Current1!", "N3wPass!")
         await backend.close()
 
     asyncio.run(exercise())
@@ -178,10 +189,55 @@ def test_supabase_auth_reuses_transport_without_caching_introspection(monkeypatc
         "token-2",
         "bad-401",
         "bad-403",
+        "token-1",
     ]
-    assert client.post_calls == 1
+    assert client.post_calls == 2
+    assert client.post_payloads[-1] == {
+        "email": "tester@costflow.local",
+        "password": "Current1!",
+    }
     assert client.put_calls == 1
+    assert client.put_payloads == [
+        {
+            "password": "N3wPass!",
+            "data": {
+                "display_name": "token-1",
+                "username": "tester",
+                "force_password_change": False,
+                "password_policy_version": "phase9a-strong-v1",
+            },
+        }
+    ]
     assert client.closed is True
+
+
+def test_supabase_password_change_requires_aal2_for_verified_mfa(monkeypatch):
+    import base64
+    import json
+
+    _RecordingAuthHttpClient.instances = []
+    monkeypatch.setattr("business_api.auth.httpx.AsyncClient", _RecordingAuthHttpClient)
+    backend = SupabaseAuthBackend(_settings())
+    backend._client.user_factors = [
+        {"id": "factor-1", "factor_type": "totp", "status": "verified"}
+    ]
+
+    def token(aal: str) -> str:
+        payload = base64.urlsafe_b64encode(json.dumps({"aal": aal}).encode()).decode().rstrip("=")
+        return f"header.{payload}.signature"
+
+    async def exercise():
+        with pytest.raises(AuthError) as caught:
+            await backend.change_password(token("aal1"), "Current1!", "N3wPass!")
+        assert caught.value.code == "mfa_aal2_required"
+        assert caught.value.status_code == 403
+        await backend.change_password(token("aal2"), "Current1!", "N3wPass!")
+
+    asyncio.run(exercise())
+
+    client = backend._client
+    assert client.post_calls == 2
+    assert client.put_calls == 1
 
 
 def test_business_api_shutdown_closes_owned_auth_transport(monkeypatch):

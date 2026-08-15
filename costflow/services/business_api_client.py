@@ -75,6 +75,17 @@ class ConditionalReadResult:
 class BusinessApiError(Exception):
     """Base error for business API requests."""
 
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "business_api_error",
+        diagnostics_id: str = "",
+    ) -> None:
+        super().__init__(message)
+        self.code = str(code or "business_api_error")
+        self.diagnostics_id = str(diagnostics_id or "")
+
 
 class BusinessApiUnavailable(BusinessApiError):
     """Raised when the business API cannot be reached."""
@@ -185,6 +196,20 @@ class BusinessApiClient:
 
     def auth_logout(self) -> dict[str, Any]:
         return self._request("POST", "/auth/logout")
+
+    def auth_change_password(
+        self,
+        current_password: str,
+        new_password: str,
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/auth/password",
+            payload={
+                "current_password": current_password,
+                "new_password": new_password,
+            },
+        )
 
     def read_projects(self) -> dict[str, Any]:
         return self._request("GET", "/read-models/projects")
@@ -875,7 +900,11 @@ class BusinessApiClient:
             raise BusinessApiClientVersionError(detail or "desktop client version is unsupported")
         if status == 503:
             raise BusinessApiUnavailable(detail or "business api read model is unavailable")
-        raise BusinessApiError(detail or f"business api returned HTTP {status}")
+        raise BusinessApiError(
+            detail or f"business api returned HTTP {status}",
+            code=_error_code(text) or "business_api_error",
+            diagnostics_id=_error_diagnostics_id(text),
+        )
 
     def _notify_session_boundary(self, registered: dict[str, Any]) -> None:
         callback = self._session_boundary_callback

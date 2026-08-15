@@ -17,15 +17,19 @@ def _assert_no_cjk(texts: list[str], *, where: str) -> None:
 
 
 class _PasswordClient:
-    def __init__(self, *, result=True):
+    def __init__(self, *, result=True, factor_id: str = ""):
         self.result = result
-        self.calls: list[tuple[str, str]] = []
+        self.factor_id = factor_id
+        self.calls: list[tuple[str, str, str]] = []
 
     def current_username(self) -> str:
         return "justin"
 
-    def change_password(self, current: str, new: str) -> bool:
-        self.calls.append((current, new))
+    def mfa_verified_totp_factor_id(self) -> str:
+        return self.factor_id
+
+    def change_password(self, current: str, new: str, *, mfa_totp_code: str = "") -> bool:
+        self.calls.append((current, new, mfa_totp_code))
         return self.result
 
 
@@ -112,6 +116,23 @@ def test_change_password_dialog_is_english_in_english_mode(qapp, monkeypatch):
         dlg.deleteLater()
 
     assert infos == [("Success", "Password changed. Use the new password next time you sign in.")]
+
+
+def test_change_password_dialog_passes_totp_for_mfa_account(qapp, monkeypatch):
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *_a, **_k: None))
+    client = _PasswordClient(factor_id="factor-1")
+    dlg = ChangePasswordDialog(client)
+    try:
+        assert dlg.edt_mfa.isVisibleTo(dlg)
+        dlg.edt_current.setText("Current1!")
+        dlg.edt_new.setText("NewPass1!")
+        dlg.edt_confirm.setText("NewPass1!")
+        dlg.edt_mfa.setText("123456")
+        dlg._on_submit()
+    finally:
+        dlg.deleteLater()
+
+    assert client.calls == [("Current1!", "NewPass1!", "123456")]
 
 
 def test_online_sessions_dialog_is_english_in_english_mode(qapp, monkeypatch):

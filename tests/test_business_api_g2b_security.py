@@ -11,6 +11,7 @@ from starlette.requests import Request
 
 from business_api.account_security import AccountSecurityStore, InMemoryAccountSecurityStore
 from business_api.app import _client_ip, create_app
+from business_api.auth import AuthError
 from business_api.config import Settings
 from business_api.models import TokenResponse, UserContext
 from business_api.security import LoginLockoutStore
@@ -19,7 +20,7 @@ from business_api.sessions import NoopSessionChecker
 
 class ForcedAuth:
     def __init__(self) -> None:
-        self.changed: list[tuple[str, str]] = []
+        self.changed: list[tuple[str, str, str]] = []
 
     async def sign_in(self, username: str, password: str) -> TokenResponse:
         return TokenResponse(access_token="token", username=username)
@@ -27,8 +28,13 @@ class ForcedAuth:
     async def user_from_bearer(self, token: str) -> UserContext:
         return UserContext(user_id="user-1", force_password_change=token == "forced")
 
-    async def change_password(self, token: str, new_password: str) -> None:
-        self.changed.append((token, new_password))
+    async def change_password(
+        self,
+        token: str,
+        current_password: str,
+        new_password: str,
+    ) -> None:
+        self.changed.append((token, current_password, new_password))
 
 
 class RecordingSecurity(AccountSecurityStore):
@@ -94,7 +100,10 @@ def test_forced_password_change_only_allows_password_change_and_logout() -> None
     changed = client.post(
         "/auth/password",
         headers=_headers("forced"),
-        json={"new_password": "replacement-password"},
+        json={
+            "current_password": "current-password",
+            "new_password": "Replacement1!",
+        },
     )
     logout = client.post("/auth/logout", headers=_headers("forced"))
 
@@ -102,8 +111,35 @@ def test_forced_password_change_only_allows_password_change_and_logout() -> None
     assert denied.json()["code"] == "password_change_required"
     assert changed.status_code == 200
     assert logout.status_code == 200
-    assert auth.changed == [("forced", "replacement-password")]
+    assert auth.changed == [("forced", "current-password", "Replacement1!")]
     assert store.completed[0][:2] == ("user-1", "session-current")
+
+
+def test_password_change_preserves_stable_mfa_error_code() -> None:
+    class RejectingAuth(ForcedAuth):
+        async def change_password(self, token, current_password, new_password) -> None:
+            del token, current_password, new_password
+            raise AuthError(
+                "MFA verification is required before changing the password",
+                code="mfa_aal2_required",
+                status_code=403,
+            )
+
+    auth = RejectingAuth()
+    app = create_app(
+        Settings(supabase_anon_key="test"),
+        auth_backend=auth,
+        session_checker=NoopSessionChecker(),
+        account_security=RecordingSecurity(),
+    )
+    response = TestClient(app).post(
+        "/auth/password",
+        headers=_headers("forced"),
+        json={"current_password": "Current1!", "new_password": "Replacement1!"},
+    )
+
+    assert response.status_code == 403
+    assert response.json()["code"] == "mfa_aal2_required"
 
 
 def test_untrusted_forwarded_header_uses_direct_client_address() -> None:

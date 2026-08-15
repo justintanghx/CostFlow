@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import json
 from typing import Protocol
 
 import httpx
@@ -12,6 +14,17 @@ from .models import TokenResponse, UserContext
 
 class AuthError(Exception):
     """Raised when the caller cannot be authenticated."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "authentication_failed",
+        status_code: int = 401,
+    ) -> None:
+        super().__init__(message)
+        self.code = str(code or "authentication_failed")
+        self.status_code = int(status_code)
 
 
 class AuthBackendUnavailable(AuthError):
@@ -25,8 +38,13 @@ class AuthBackend(Protocol):
     async def user_from_bearer(self, token: str) -> UserContext:
         """Return the authenticated user for an access token."""
 
-    async def change_password(self, token: str, new_password: str) -> None:
-        """Change the password associated with a valid bearer token."""
+    async def change_password(
+        self,
+        token: str,
+        current_password: str,
+        new_password: str,
+    ) -> None:
+        """Verify the current password, then change it for the bearer identity."""
 
 
 def username_to_email(username: str, domain: str) -> str:
@@ -36,6 +54,77 @@ def username_to_email(username: str, domain: str) -> str:
     if "@" in value:
         return value.lower()
     return f"{value.lower()}@{domain}"
+
+
+PASSWORD_POLICY_VERSION = "phase9a-strong-v1"
+COMMON_WEAK_PASSWORDS = {
+    "12345678",
+    "123456789",
+    "1234567890",
+    "abc123456",
+    "admin123",
+    "password",
+    "password1",
+    "password123",
+    "qwerty123",
+}
+
+
+def validate_password_policy(username: str, password: str) -> None:
+    """Enforce the same strong-password contract as the desktop and Admin API."""
+    value = str(password or "")
+    lowered = value.casefold()
+    normalized_username = str(username or "").strip().casefold()
+    categories = sum(
+        bool(check(value))
+        for check in (
+            lambda text: any(ch.islower() for ch in text),
+            lambda text: any(ch.isupper() for ch in text),
+            lambda text: any(ch.isdigit() for ch in text),
+            lambda text: any(not ch.isalnum() for ch in text),
+        )
+    )
+    if len(value) < 8 or categories < 3:
+        raise AuthError(
+            "new password does not satisfy the strong password policy",
+            code="password_policy_strong",
+            status_code=400,
+        )
+    if normalized_username and normalized_username in lowered:
+        raise AuthError(
+            "new password must not contain the username",
+            code="password_policy_username",
+            status_code=400,
+        )
+    if lowered in COMMON_WEAK_PASSWORDS:
+        raise AuthError(
+            "new password is too common",
+            code="password_policy_weak",
+            status_code=400,
+        )
+
+
+def _jwt_payload(token: str) -> dict[str, object]:
+    """Read already-authenticated JWT claims for server-side AAL enforcement."""
+    try:
+        segment = str(token or "").split(".")[1]
+        padded = segment + "=" * (-len(segment) % 4)
+        decoded = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")))
+    except (IndexError, ValueError, TypeError, json.JSONDecodeError):
+        return {}
+    return decoded if isinstance(decoded, dict) else {}
+
+
+def _has_verified_totp_factor(user: dict[str, object]) -> bool:
+    factors = user.get("factors")
+    if not isinstance(factors, list):
+        return False
+    return any(
+        isinstance(factor, dict)
+        and str(factor.get("factor_type") or "").lower() == "totp"
+        and str(factor.get("status") or "").lower() == "verified"
+        for factor in factors
+    )
 
 
 class SupabaseAuthBackend:
@@ -135,10 +224,73 @@ class SupabaseAuthBackend:
             force_password_change=bool(metadata.get("force_password_change")),
         )
 
-    async def change_password(self, token: str, new_password: str) -> None:
+    async def change_password(
+        self,
+        token: str,
+        current_password: str,
+        new_password: str,
+    ) -> None:
         clean_token = (token or "").strip()
-        if not clean_token:
-            raise AuthError("missing bearer token")
+        if not clean_token or not current_password or not new_password:
+            raise AuthError(
+                "current and new passwords are required",
+                code="password_fields_required",
+                status_code=400,
+            )
+        headers = {
+            "Authorization": f"Bearer {clean_token}",
+            "apikey": self._settings.supabase_anon_key,
+        }
+        try:
+            user_response = await self._client.get(
+                f"{self._settings.gotrue_url}/user",
+                headers=headers,
+            )
+        except httpx.HTTPError as exc:
+            raise AuthBackendUnavailable(
+                f"password change backend unreachable: {exc}"
+            ) from exc
+        if user_response.status_code >= 500:
+            raise AuthBackendUnavailable(
+                f"password change backend unavailable ({user_response.status_code})"
+            )
+        if user_response.status_code != 200:
+            raise AuthError("password change token is invalid", code="invalid_token")
+        user = user_response.json() or {}
+        email = str(user.get("email") or "").strip().lower()
+        metadata = user.get("user_metadata")
+        metadata = dict(metadata) if isinstance(metadata, dict) else {}
+        username = str(metadata.get("username") or email.partition("@")[0]).strip()
+        try:
+            verify_response = await self._client.post(
+                f"{self._settings.gotrue_url}/token?grant_type=password",
+                headers={"apikey": self._settings.supabase_anon_key},
+                json={"email": email, "password": current_password},
+            )
+        except httpx.HTTPError as exc:
+            raise AuthBackendUnavailable(
+                f"current-password verification backend unreachable: {exc}"
+            ) from exc
+        if verify_response.status_code >= 500:
+            raise AuthBackendUnavailable(
+                f"current-password verification unavailable ({verify_response.status_code})"
+            )
+        if verify_response.status_code != 200:
+            raise AuthError(
+                "current password is incorrect",
+                code="current_password_invalid",
+                status_code=400,
+            )
+        if _has_verified_totp_factor(user) and _jwt_payload(clean_token).get("aal") != "aal2":
+            raise AuthError(
+                "MFA verification is required before changing the password",
+                code="mfa_aal2_required",
+                status_code=403,
+            )
+        validate_password_policy(username, new_password)
+        metadata["force_password_change"] = False
+        metadata["password_policy_version"] = PASSWORD_POLICY_VERSION
+        metadata.pop("break_glass_recovery", None)
         try:
             response = await self._client.put(
                 f"{self._settings.gotrue_url}/user",
@@ -148,7 +300,7 @@ class SupabaseAuthBackend:
                 },
                 json={
                     "password": new_password,
-                    "data": {"force_password_change": False},
+                    "data": metadata,
                 },
             )
         except httpx.HTTPError as exc:
@@ -160,4 +312,8 @@ class SupabaseAuthBackend:
                 f"password change backend unavailable ({response.status_code})"
             )
         if response.status_code not in {200, 204}:
-            raise AuthError(f"password change rejected ({response.status_code})")
+            raise AuthError(
+                f"password change rejected ({response.status_code})",
+                code="password_change_rejected",
+                status_code=400,
+            )

@@ -224,6 +224,15 @@ class CloudSessionReadyError(RuntimeError):
         self.diagnostics_id = str(diagnostics_id or "")
 
 
+class CloudPasswordChangeError(RuntimeError):
+    """Stable, localizable password-change failure from the Business API."""
+
+    def __init__(self, code: str, *, diagnostics_id: str = "") -> None:
+        super().__init__(str(code or "password_change_failed"))
+        self.code = str(code or "password_change_failed")
+        self.diagnostics_id = str(diagnostics_id or "")
+
+
 @dataclass(frozen=True)
 class _AuthContext:
     """Unpublished authentication material used by the session heartbeat."""
@@ -843,50 +852,52 @@ class CloudClient:
             return ""
         return "已超过 7 天未在线重新登录，本次离线进入仅允许只读。请联网登录一次后继续编辑。"
 
-    def _reauthenticate_for_password_change(self, email: str, current_password: str) -> bool:
-        c = self._ensure_client()
-        rsp = c.auth.sign_in_with_password({"email": email, "password": current_password})
-        user = getattr(rsp, "user", None)
-        if not (user and getattr(user, "id", None)):
-            return False
-        self._user_id = str(getattr(user, "id", "") or self._user_id or "")
-        self._user_email = str(getattr(user, "email", "") or email or "")
-        self._user_role = str((getattr(user, "app_metadata", None) or {}).get("role") or "")
-        self._user_metadata = dict(
-            getattr(user, "user_metadata", None) or self._user_metadata or {}
-        )
-        self._user_force_password_change = bool(self._user_metadata.get("force_password_change"))
-        return True
+    def change_password(
+        self,
+        current_password: str,
+        new_password: str,
+        *,
+        mfa_totp_code: str = "",
+    ) -> bool:
+        """Change the current user's password through the Business API authority."""
+        if not self.is_session_ready or not current_password or not new_password:
+            raise CloudPasswordChangeError("password_fields_required")
+        policy_error = validate_password_policy(self._username or "", new_password)
+        if policy_error:
+            raise CloudPasswordChangeError(policy_error)
+        factor_id = self.mfa_verified_totp_factor_id()
+        if factor_id:
+            if not str(mfa_totp_code or "").strip():
+                raise CloudPasswordChangeError("mfa_totp_required")
+            try:
+                self.mfa_verify_totp_code(factor_id, mfa_totp_code)
+            except Exception as exc:
+                raise CloudPasswordChangeError("mfa_totp_invalid") from exc
+        from .business_api_client import BusinessApiError, build_business_api_client_from_cloud
 
-    def change_password(self, current_password: str, new_password: str) -> bool:
-        """Change the current user's OWN password (Phase 2 用户管理).
-
-        Re-authenticates with the current password first — this both verifies it
-        and establishes a live session even after an offline "remember me" launch —
-        then updates the password via the user's own session (no service_role).
-        """
-        email = self._user_email or username_to_email(self._username or "")
-        if not email or not current_password or not new_password:
-            return False
-        if validate_password_policy(self._username or "", new_password):
-            return False
         try:
-            if not self._reauthenticate_for_password_change(email, current_password):
-                return False
-        except Exception:
-            return False  # current password wrong / re-auth failed
-        c = self._ensure_client()
-        updated_metadata = dict(self._user_metadata or {})
-        updated_metadata["force_password_change"] = False
-        updated_metadata["password_policy_version"] = PASSWORD_POLICY_VERSION
-        rsp = c.auth.update_user({"password": new_password, "data": updated_metadata})
-        user = getattr(rsp, "user", None)
-        ok = bool(user and getattr(user, "id", None))
-        if ok:
-            self._user_metadata = updated_metadata
-            self._user_force_password_change = False
-            self._save_setting(CONFIG_KEYS["force_password_change"], "0")
-        return ok
+            result = build_business_api_client_from_cloud(self.db, self).auth_change_password(
+                current_password,
+                new_password,
+            )
+        except BusinessApiError as exc:
+            raise CloudPasswordChangeError(
+                getattr(exc, "code", "password_change_failed"),
+                diagnostics_id=getattr(exc, "diagnostics_id", ""),
+            ) from exc
+        if result.get("ok") is not True:
+            raise CloudPasswordChangeError("password_change_failed")
+        self._user_metadata = {
+            **dict(self._user_metadata or {}),
+            "force_password_change": False,
+            "password_policy_version": PASSWORD_POLICY_VERSION,
+        }
+        self._user_metadata.pop("break_glass_recovery", None)
+        self._user_force_password_change = False
+        self._save_setting(CONFIG_KEYS["force_password_change"], "0")
+        self._save_setting(CONFIG_KEYS["remember_pw"], "0")
+        self._save_setting(CONFIG_KEYS["password_enc"], "")
+        return True
 
     # ---- self-service MFA (Phase 9S admin TOTP baseline) ----
     def _mfa_api(self):
@@ -909,6 +920,13 @@ class CloudClient:
         rsp = self._mfa_api().list_factors()
         factors = getattr(rsp, "all", None) or []
         return [self._factor_to_dict(factor) for factor in factors]
+
+    def mfa_verified_totp_factor_id(self) -> str:
+        """Return one verified TOTP factor identity, or empty when MFA is disabled."""
+        for factor in self.mfa_list_factors():
+            if factor.get("factor_type") == "totp" and factor.get("status") == "verified":
+                return str(factor.get("id") or "")
+        return ""
 
     def current_user_has_verified_totp(self) -> bool:
         return any(

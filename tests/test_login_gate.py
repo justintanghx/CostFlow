@@ -1413,8 +1413,11 @@ def test_ensure_default_config_enforces_business_api_cloud_authority(tmp_path, m
     db.close()
 
 
-def test_change_password_reauths_then_updates(tmp_path):
-    """change_password re-authenticates with the current password, then updates."""
+def test_change_password_uses_business_authority_and_clears_remembered_secret(
+    tmp_path, monkeypatch
+):
+    """Password changes use Business API authority and discard the old DPAPI blob."""
+    import costflow.services.business_api_client as api_mod
     from costflow.db import open_db
     from costflow.services.cloud import CONFIG_KEYS, CloudClient
 
@@ -1424,75 +1427,95 @@ def test_change_password_reauths_then_updates(tmp_path):
 
     seen = {}
 
-    class _User:
-        id = "u1"
-        email = "justin@costflow.local"
-        user_metadata = {"force_password_change": True}
+    class _Api:
+        def auth_change_password(self, current_password, new_password):
+            seen["passwords"] = (current_password, new_password)
+            return {"ok": True}
 
-    class _Resp:
-        user = _User()
-
-    class _Auth:
-        def sign_in_with_password(self, creds):
-            seen["login"] = creds
-            return _Resp()
-
-        def update_user(self, attrs):
-            seen["update"] = attrs
-            return _Resp()
-
-    class _Fake:
-        auth = _Auth()
-
-    client._client = _Fake()
+    monkeypatch.setattr(api_mod, "build_business_api_client_from_cloud", lambda *_a, **_k: _Api())
+    monkeypatch.setattr(client, "mfa_verified_totp_factor_id", lambda: "")
+    client._session_ready = True
+    client._business_access_token = "token"
     client._user_id = "u1"
     client._user_email = "justin@costflow.local"
     client._username = "justin"
+    client._user_force_password_change = True
+    client._save_setting(CONFIG_KEYS["remember_pw"], "1")
+    client._save_setting(CONFIG_KEYS["password_enc"], "d:old-ciphertext")
 
     ok = client.change_password("oldpw", "Newpw123!")
     assert ok is True
-    assert seen["login"]["password"] == "oldpw"  # re-auth with the current pw
-    assert seen["login"]["email"] == "justin@costflow.local"
-    assert seen["update"]["password"] == "Newpw123!"  # then update to the new pw
-    assert seen["update"]["data"]["force_password_change"] is False
-    assert seen["update"]["data"]["password_policy_version"] == "phase9a-strong-v1"
+    assert seen["passwords"] == ("oldpw", "Newpw123!")
     assert client.current_user_requires_password_change() is False
     assert client._setting(CONFIG_KEYS["force_password_change"]) == "0"
+    assert client._setting(CONFIG_KEYS["remember_pw"]) == "0"
+    assert client._setting(CONFIG_KEYS["password_enc"]) == ""
     db.close()
 
 
 def test_change_password_rejects_weak_password_before_reauth(tmp_path):
+    from costflow.db import open_db
+    from costflow.services.cloud import CloudClient, CloudPasswordChangeError
+
+    db = open_db(str(tmp_path / "t.db"))
+    client = CloudClient(db)
+    client.configure("http://x", "anon")
+
+    client._session_ready = True
+    client._business_access_token = "token"
+    client._user_id = "u1"
+    client._user_email = "justin@costflow.local"
+    client._username = "justin"
+
+    with pytest.raises(CloudPasswordChangeError) as caught:
+        client.change_password("oldpw", "newpw123")
+    assert caught.value.code == "password.policy.strong"
+    db.close()
+
+
+def test_change_password_challenges_verified_totp_before_business_update(
+    tmp_path, monkeypatch
+):
+    import costflow.services.business_api_client as api_mod
     from costflow.db import open_db
     from costflow.services.cloud import CloudClient
 
     db = open_db(str(tmp_path / "t.db"))
     client = CloudClient(db)
     client.configure("http://x", "anon")
-
-    seen = {"login": 0}
-
-    class _User:
-        id = "u1"
-        email = "justin@costflow.local"
-
-    class _Resp:
-        user = _User()
-
-    class _Auth:
-        def sign_in_with_password(self, creds):
-            seen["login"] += 1
-            return _Resp()
-
-    class _Fake:
-        auth = _Auth()
-
-    client._client = _Fake()
+    client._session_ready = True
+    client._business_access_token = "aal1-token"
     client._user_id = "u1"
-    client._user_email = "justin@costflow.local"
     client._username = "justin"
+    events = []
+    monkeypatch.setattr(client, "mfa_verified_totp_factor_id", lambda: "factor-1")
 
-    assert client.change_password("oldpw", "newpw123") is False
-    assert seen["login"] == 0
+    def verify(factor_id, code):
+        events.append(("mfa", factor_id, code))
+        client._business_access_token = "aal2-token"
+        return {"access_token": "aal2-token"}
+
+    monkeypatch.setattr(client, "mfa_verify_totp_code", verify)
+
+    class _Api:
+        def auth_change_password(self, current_password, new_password):
+            events.append(
+                (
+                    "business",
+                    client._access_token(),
+                    current_password,
+                    new_password,
+                )
+            )
+            return {"ok": True}
+
+    monkeypatch.setattr(api_mod, "build_business_api_client_from_cloud", lambda *_a, **_k: _Api())
+
+    assert client.change_password("Current1!", "NewPass1!", mfa_totp_code="123456")
+    assert events == [
+        ("mfa", "factor-1", "123456"),
+        ("business", "aal2-token", "Current1!", "NewPass1!"),
+    ]
     db.close()
 
 
@@ -1954,11 +1977,12 @@ def test_delayed_heartbeat_loss_is_queued_back_to_qt_ui_thread(qapp):
 
 def test_change_password_rejects_empty(tmp_path):
     from costflow.db import open_db
-    from costflow.services.cloud import CloudClient
+    from costflow.services.cloud import CloudClient, CloudPasswordChangeError
 
     db = open_db(str(tmp_path / "t.db"))
     client = CloudClient(db)
-    client._user_email = "justin@costflow.local"
-    assert client.change_password("", "newpw123") is False
-    assert client.change_password("oldpw", "") is False
+    for current, new in (("", "NewPass1!"), ("oldpw", "")):
+        with pytest.raises(CloudPasswordChangeError) as caught:
+            client.change_password(current, new)
+        assert caught.value.code == "password_fields_required"
     db.close()

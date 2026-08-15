@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 from pathlib import Path
@@ -11,6 +12,7 @@ from fastapi.testclient import TestClient
 from admin_service.app import (
     _validate_recent_aal2,
     app,
+    operator_break_glass_password,
     require_sensitive_admin,
     require_user,
     validate_password_policy,
@@ -314,6 +316,84 @@ def test_force_offline_revokes_session_instead_of_deleting(monkeypatch) -> None:
     assert payload["revoked_at"]
     assert payload["revoked_by"] == "admin-1"
     assert payload["revoked_reason"] == "admin_force_offline"
+
+
+class _OperatorRecoveryClient:
+    calls = []
+
+    def __init__(self, *args, **kwargs) -> None:
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        return None
+
+    async def get(self, url, **kwargs):
+        self.__class__.calls.append(("get", url, kwargs))
+        return _RestResponse(
+            200,
+            {
+                "users": [
+                    {
+                        "id": "admin-1",
+                        "email": "justin@costflow.local",
+                        "user_metadata": {"username": "justin", "display_name": "Justin"},
+                        "app_metadata": {"role": "super_admin"},
+                    }
+                ]
+            },
+        )
+
+    async def post(self, url, **kwargs):
+        self.__class__.calls.append(("post", url, kwargs))
+        return _RestResponse(201, {})
+
+    async def patch(self, url, **kwargs):
+        self.__class__.calls.append(("patch", url, kwargs))
+        return _RestResponse(204, {})
+
+    async def put(self, url, **kwargs):
+        self.__class__.calls.append(("put", url, kwargs))
+        return _RestResponse(200, {})
+
+
+def test_operator_break_glass_is_local_only_audited_and_forces_next_change(monkeypatch) -> None:
+    from admin_service import app as admin_app
+
+    _OperatorRecoveryClient.calls = []
+    monkeypatch.setattr(admin_app, "SERVICE_ROLE_KEY", "service-role-test")
+    monkeypatch.setattr(admin_app.httpx, "AsyncClient", _OperatorRecoveryClient)
+
+    result = asyncio.run(
+        operator_break_glass_password(
+            username="justin",
+            temporary_password="TempPass1!",
+            operator="windows-admin",
+            reason="sole administrator recovery",
+        )
+    )
+
+    assert result["ok"] is True
+    assert "TempPass1!" not in json.dumps(result)
+    put = next(call for call in _OperatorRecoveryClient.calls if call[0] == "put")
+    assert put[2]["json"]["password"] == "TempPass1!"
+    assert put[2]["json"]["user_metadata"]["force_password_change"] is True
+    assert put[2]["json"]["user_metadata"]["break_glass_recovery"] is True
+    patch = next(call for call in _OperatorRecoveryClient.calls if call[0] == "patch")
+    assert patch[2]["json"]["revoked_reason"] == "operator_break_glass_password"
+    audit_payloads = [
+        call[2]["json"]
+        for call in _OperatorRecoveryClient.calls
+        if call[0] == "post"
+        and ("business_diagnostics_events" in call[1] or "business_auth_audit" in call[1])
+    ]
+    assert len(audit_payloads) == 3
+    assert "TempPass1!" not in json.dumps(audit_payloads)
+    assert not any(
+        getattr(route, "path", "") == "/operator/break-glass-password" for route in app.routes
+    )
 
 
 def test_session_revocation_sql_is_deployable() -> None:

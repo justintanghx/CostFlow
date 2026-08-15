@@ -64,7 +64,8 @@ class UserContext(BaseModel):
 
 
 class PasswordChangeRequest(BaseModel):
-    new_password: str = Field(min_length=12)
+    current_password: str = Field(min_length=1)
+    new_password: str = Field(min_length=8)
 
 
 class ImpactRule(BaseModel):

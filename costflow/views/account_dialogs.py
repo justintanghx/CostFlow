@@ -22,7 +22,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
-from costflow.services.cloud import validate_password_policy
+from costflow.services.cloud import CloudPasswordChangeError, validate_password_policy
 from costflow.services.i18n import t
 
 
@@ -32,9 +32,11 @@ class ChangePasswordDialog(QDialog):
     def __init__(self, client, parent=None):
         super().__init__(parent)
         self._client = client
+        self._mfa_required = False
         self.setWindowTitle(t("dlg.account.change_password.title"))
         self.setMinimumWidth(360)
         self._build_ui()
+        self._load_mfa_requirement()
 
     def _build_ui(self) -> None:
         outer = QVBoxLayout(self)
@@ -54,6 +56,13 @@ class ChangePasswordDialog(QDialog):
         self.edt_confirm = QLineEdit(self)
         self.edt_confirm.setEchoMode(QLineEdit.EchoMode.Password)
         form.addRow(t("dlg.account.change_password.confirm"), self.edt_confirm)
+        self.lbl_mfa = QLabel(t("dlg.account.change_password.mfa"), self)
+        self.edt_mfa = QLineEdit(self)
+        self.edt_mfa.setPlaceholderText(t("dlg.account.change_password.mfa_placeholder"))
+        self.edt_mfa.setMaxLength(8)
+        form.addRow(self.lbl_mfa, self.edt_mfa)
+        self.lbl_mfa.setVisible(False)
+        self.edt_mfa.setVisible(False)
         outer.addLayout(form)
 
         self.lbl_error = QLabel("", self)
@@ -72,6 +81,14 @@ class ChangePasswordDialog(QDialog):
         self.btn_ok.clicked.connect(self._on_submit)
         row.addWidget(self.btn_ok)
         outer.addLayout(row)
+
+    def _load_mfa_requirement(self) -> None:
+        try:
+            self._mfa_required = bool(self._client.mfa_verified_totp_factor_id())
+        except Exception:
+            self._mfa_required = False
+        self.lbl_mfa.setVisible(self._mfa_required)
+        self.edt_mfa.setVisible(self._mfa_required)
 
     def _error(self, msg: str) -> None:
         self.lbl_error.setText(msg)
@@ -98,10 +115,38 @@ class ChangePasswordDialog(QDialog):
             return
         self.btn_ok.setEnabled(False)
         try:
-            ok = self._client.change_password(cur, new)
-        except Exception as e:
+            ok = self._client.change_password(
+                cur,
+                new,
+                mfa_totp_code=self.edt_mfa.text() if self._mfa_required else "",
+            )
+        except CloudPasswordChangeError as exc:
             self.btn_ok.setEnabled(True)
-            self._error(t("dlg.account.change_password.err_failed").format(error=e))
+            messages = {
+                "password_fields_required": "dlg.account.change_password.err_missing",
+                "current_password_invalid": "dlg.account.change_password.err_bad_current",
+                "mfa_totp_required": "dlg.account.change_password.err_mfa_required",
+                "mfa_totp_invalid": "dlg.account.change_password.err_mfa_invalid",
+                "mfa_aal2_required": "dlg.account.change_password.err_mfa_required",
+                "password_policy_strong": "password.policy.strong",
+                "password_policy_username": "password.policy.username",
+                "password_policy_weak": "password.policy.weak",
+                "password.policy.strong": "password.policy.strong",
+                "password.policy.username": "password.policy.username",
+                "password.policy.weak": "password.policy.weak",
+                "auth_backend_unavailable": "dlg.account.change_password.err_unavailable",
+                "session_not_ready": "dlg.account.change_password.err_unavailable",
+            }
+            key = messages.get(exc.code, "dlg.account.change_password.err_generic")
+            if exc.code == "mfa_aal2_required":
+                self._mfa_required = True
+                self.lbl_mfa.setVisible(True)
+                self.edt_mfa.setVisible(True)
+            self._error(t(key))
+            return
+        except Exception:
+            self.btn_ok.setEnabled(True)
+            self._error(t("dlg.account.change_password.err_generic"))
             return
         self.btn_ok.setEnabled(True)
         if ok:

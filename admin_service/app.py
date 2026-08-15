@@ -351,6 +351,152 @@ async def _update_user(user_id: str, attrs: dict[str, Any]) -> dict:
     return _simplify(rsp.json())
 
 
+async def _record_operator_recovery_audit(
+    cli: httpx.AsyncClient,
+    *,
+    user_id: str,
+    operator: str,
+    reason: str,
+    operation_id: str,
+    diagnostics_id: str,
+    outcome: str,
+) -> None:
+    payload = {
+        "diagnostics_id": diagnostics_id,
+        "operation_id": operation_id,
+        "user_id": user_id,
+        "event_type": "security",
+        "severity": "info" if outcome in {"requested", "succeeded"} else "error",
+        "message": "admin.break_glass_password",
+        "context": {
+            "audit_category": "admin",
+            "action": "break_glass_password",
+            "operator": operator,
+            "reason": reason,
+            "outcome": outcome,
+        },
+    }
+    response = await cli.post(
+        f"{REST}/business_diagnostics_events",
+        headers=_rest_headers(prefer="return=minimal"),
+        json=payload,
+    )
+    if response.status_code not in {200, 201, 204}:
+        raise RuntimeError("operator recovery audit is unavailable")
+
+
+async def operator_break_glass_password(
+    *,
+    username: str,
+    temporary_password: str,
+    operator: str,
+    reason: str,
+) -> dict[str, str | bool]:
+    """Recover one administrator through a local operator-only command.
+
+    The temporary password is accepted only in memory and is never returned or
+    written to logs. There is intentionally no FastAPI route for this operation.
+    """
+    clean_username = str(username or "").strip()
+    clean_operator = str(operator or "").strip()
+    clean_reason = str(reason or "").strip()
+    if not SERVICE_ROLE_KEY:
+        raise RuntimeError("service-role authority is unavailable")
+    if not clean_username or not clean_operator or not clean_reason:
+        raise ValueError("username, operator, and reason are required")
+    validate_password_policy(clean_username, temporary_password)
+    operation_id = f"break-glass-{uuid.uuid4().hex}"
+    diagnostics_id = uuid.uuid4().hex
+    async with httpx.AsyncClient(timeout=20.0) as cli:
+        listed = await cli.get(f"{GOTRUE}/admin/users", headers=_svc_headers())
+        if listed.status_code != 200:
+            raise RuntimeError("operator recovery could not read the user directory")
+        data = listed.json()
+        users = data.get("users", data) if isinstance(data, dict) else data
+        matches = [
+            user
+            for user in (users if isinstance(users, list) else [])
+            if str((user.get("user_metadata") or {}).get("username") or "").casefold()
+            == clean_username.casefold()
+            or str(user.get("email") or "").casefold()
+            == username_to_email(clean_username).casefold()
+        ]
+        if len(matches) != 1:
+            raise RuntimeError("operator recovery requires one exact user identity")
+        user = matches[0]
+        user_id = str(user.get("id") or "").strip()
+        role = str((user.get("app_metadata") or {}).get("role") or "").strip()
+        if not user_id or role not in ADMIN_ROLES:
+            raise RuntimeError("operator recovery target is not an administrator")
+        await _record_operator_recovery_audit(
+            cli,
+            user_id=user_id,
+            operator=clean_operator,
+            reason=clean_reason,
+            operation_id=operation_id,
+            diagnostics_id=diagnostics_id,
+            outcome="requested",
+        )
+        security = await cli.post(
+            f"{REST}/business_user_security",
+            headers=_rest_headers(prefer="resolution=merge-duplicates,return=minimal"),
+            params={"on_conflict": "user_id"},
+            json={"user_id": user_id, "force_password_change": True},
+        )
+        if security.status_code not in {200, 201, 204}:
+            raise RuntimeError("operator recovery security state could not be persisted")
+        now = _utc_iso()
+        revoked = await cli.patch(
+            f"{REST}/cloud_sessions",
+            headers=_rest_headers(prefer="return=minimal"),
+            params={"user_id": f"eq.{user_id}", "revoked_at": "is.null"},
+            json={
+                "revoked_at": now,
+                "revoked_by": clean_operator,
+                "revoked_reason": "operator_break_glass_password",
+                "last_seen_at": now,
+            },
+        )
+        if revoked.status_code not in {200, 204}:
+            raise RuntimeError("operator recovery could not revoke existing sessions")
+        metadata = _force_password_change_metadata(user.get("user_metadata") or {})
+        metadata["break_glass_recovery"] = True
+        changed = await cli.put(
+            f"{GOTRUE}/admin/users/{user_id}",
+            headers=_svc_headers(),
+            json={"password": temporary_password, "user_metadata": metadata},
+        )
+        if changed.status_code != 200:
+            raise RuntimeError("operator recovery password update failed")
+        auth_audit = await cli.post(
+            f"{REST}/business_auth_audit",
+            headers=_rest_headers(prefer="return=minimal"),
+            json={
+                "user_id": user_id,
+                "event_type": "operator_break_glass_password",
+                "operation_id": operation_id,
+                "diagnostics_id": diagnostics_id,
+            },
+        )
+        if auth_audit.status_code not in {200, 201, 204}:
+            raise RuntimeError("operator recovery auth audit could not be persisted")
+        await _record_operator_recovery_audit(
+            cli,
+            user_id=user_id,
+            operator=clean_operator,
+            reason=clean_reason,
+            operation_id=operation_id,
+            diagnostics_id=diagnostics_id,
+            outcome="succeeded",
+        )
+    return {
+        "ok": True,
+        "user_id": user_id,
+        "operation_id": operation_id,
+        "diagnostics_id": diagnostics_id,
+    }
+
+
 @app.post("/admin/users/{user_id}/password")
 async def reset_password(
     user_id: str, body: PasswordBody, _: dict = Depends(require_sensitive_admin)
@@ -966,3 +1112,53 @@ async def force_offline(session_id: str, admin: dict = Depends(require_sensitive
         if rsp.status_code not in (200, 204):
             raise HTTPException(rsp.status_code, f"revoke session failed: {rsp.text}")
     return {"ok": True}
+
+
+def _operator_cli() -> int:
+    """Run local-only Admin operator commands without exposing a web route."""
+    import argparse
+    import asyncio
+    import getpass
+
+    parser = argparse.ArgumentParser(prog="python -m admin_service.app")
+    commands = parser.add_subparsers(dest="command", required=True)
+    recover = commands.add_parser("break-glass-password")
+    recover.add_argument("--username", required=True)
+    recover.add_argument("--operator", required=True)
+    recover.add_argument("--reason", required=True)
+    args = parser.parse_args()
+    if args.command != "break-glass-password":
+        return 2
+    first = getpass.getpass("Temporary password: ")
+    second = getpass.getpass("Confirm temporary password: ")
+    if not first or first != second:
+        print("Operator recovery rejected: passwords did not match.")
+        return 2
+    try:
+        result = asyncio.run(
+            operator_break_glass_password(
+                username=args.username,
+                temporary_password=first,
+                operator=args.operator,
+                reason=args.reason,
+            )
+        )
+    finally:
+        first = ""
+        second = ""
+    print(
+        json.dumps(
+            {
+                "ok": bool(result.get("ok")),
+                "user_id": result.get("user_id", ""),
+                "operation_id": result.get("operation_id", ""),
+                "diagnostics_id": result.get("diagnostics_id", ""),
+            },
+            ensure_ascii=False,
+        )
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_operator_cli())

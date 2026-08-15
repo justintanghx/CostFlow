@@ -1841,7 +1841,7 @@ def create_app(
         )
         backend: AuthBackend = request.app.state.auth_backend
         try:
-            await backend.change_password(token, body.new_password)
+            await backend.change_password(token, body.current_password, body.new_password)
         except AuthBackendUnavailable as exc:
             raise HTTPException(
                 status_code=503,
@@ -1849,8 +1849,8 @@ def create_app(
             ) from exc
         except AuthError as exc:
             raise HTTPException(
-                status_code=401,
-                detail={"code": "password_change_rejected", "message": str(exc)},
+                status_code=exc.status_code,
+                detail={"code": exc.code, "message": str(exc)},
             ) from exc
         operation_id, diagnostics_id = _ids(request)
         security: AccountSecurityStore = request.app.state.account_security
