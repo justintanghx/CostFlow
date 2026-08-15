@@ -42,6 +42,8 @@ from .models import (
     MutationDryRunRequest,
     QueueCounts,
     QueuedJob,
+    RecoverableMutationItem,
+    RecoverableMutationListResponse,
     ReportSnapshotCreateRequest,
     ReportSnapshotListResponse,
     ReportSnapshotResponse,
@@ -1136,6 +1138,68 @@ class PostgresBusinessRepository:
             (clean_key,),
         )
         return await cur.fetchone()
+
+    async def list_recoverable_mutations(
+        self,
+        *,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> RecoverableMutationListResponse:
+        conn = await self._pool.acquire()
+        async with conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    with latest as (
+                        select distinct on (mutation.entity_key)
+                               mutation.audit_id,
+                               mutation.operation_id,
+                               mutation.diagnostics_id,
+                               mutation.user_id,
+                               mutation.entity_key,
+                               mutation.operation,
+                               mutation.entity_type,
+                               mutation.entity_id,
+                               mutation.payload,
+                               mutation.created_at
+                        from business_mutations mutation
+                        order by mutation.entity_key,
+                                 mutation.created_at desc,
+                                 mutation.audit_id desc
+                    )
+                    select latest.*, revision.revision as expected_revision
+                    from latest
+                    join business_revisions revision
+                      on revision.entity_key = latest.entity_key
+                    where latest.operation = 'delete'
+                      and latest.entity_type <> ''
+                      and latest.entity_id <> ''
+                    order by latest.created_at desc, latest.audit_id desc
+                    limit %s offset %s
+                    """,
+                    (int(limit) + 1, int(offset)),
+                )
+                rows = list(await cur.fetchall())
+        return RecoverableMutationListResponse(
+            items=[
+                RecoverableMutationItem(
+                    audit_id=str(row.get("audit_id") or ""),
+                    operation_id=str(row.get("operation_id") or ""),
+                    diagnostics_id=str(row.get("diagnostics_id") or ""),
+                    user_id=str(row.get("user_id") or ""),
+                    entity_key=str(row.get("entity_key") or ""),
+                    entity_type=str(row.get("entity_type") or ""),
+                    entity_id=str(row.get("entity_id") or ""),
+                    expected_revision=int(row.get("expected_revision") or 0),
+                    payload=dict(row.get("payload") or {}),
+                    created_at=str(row.get("created_at") or ""),
+                )
+                for row in rows[:limit]
+            ],
+            limit=limit,
+            offset=offset,
+            has_more=len(rows) > limit,
+        )
 
     async def _mutation_response_from_row(self, cur, row) -> MutationCommitResponse:
         audit_id = str(row["audit_id"] or "")

@@ -2213,7 +2213,9 @@ class AnalysisMixin:
 
     def _v2_master_delete_selected(self) -> None:
         """删除当前选中的标准项目 / 标准供应商行(软删除); 「无法对应」/「空」行不可删。"""
-        if not self._v2_guard_edit("删除选中行"):
+        from costflow.services.i18n import t
+
+        if not self._v2_guard_edit(t("master.delete.title")):
             return
         kind = self._v2_master_view_kind()
         if kind == "cost_code_dict":
@@ -2253,13 +2255,21 @@ class AnalysisMixin:
         if not ids:
             QMessageBox.information(
                 self,
-                "删除选中行",
-                "请先选中要删除的标准项目 / 标准供应商行(「无法对应」/「空收款单位」行不可删)。",
+                t("master.delete.title"),
+                t("master.delete.select_required"),
             )
             return
-        label = "标准项目" if kind == "project" else "标准供应商"
+        confirm_key = (
+            "master.delete.confirm_project"
+            if kind == "project"
+            else "master.delete.confirm_vendor"
+        )
         if (
-            QMessageBox.question(self, "删除选中行", f"确认删除 {len(ids)} 个{label}？")
+            QMessageBox.question(
+                self,
+                t("master.delete.title"),
+                t(confirm_key).format(count=len(ids)),
+            )
             != QMessageBox.StandardButton.Yes
         ):
             return
@@ -2306,15 +2316,24 @@ class AnalysisMixin:
     def _v2_business_api_add_project(self) -> bool:
         """Use the typed API for the project-add QAction in cloud-authoritative mode."""
         if self._v2_cloud_authority_active():
-            project_id, accepted = QInputDialog.getText(self, "Add project", "Project ID:")
+            from costflow.services.i18n import t
+
+            title = t("master.project.add.title")
+            project_id, accepted = QInputDialog.getText(
+                self,
+                title,
+                t("master.project.add.id_prompt"),
+            )
             if not accepted:
                 return True
             project_id = str(project_id or "").strip()
             if not project_id:
-                QMessageBox.warning(self, "Add project", "Project ID is required.")
+                QMessageBox.warning(self, title, t("master.project.add.id_required"))
                 return True
             project_name, accepted = QInputDialog.getText(
-                self, "Add project", "Project name:"
+                self,
+                title,
+                t("master.project.add.name_prompt"),
             )
             if not accepted:
                 return True
@@ -2370,12 +2389,24 @@ class AnalysisMixin:
             actions = []
             for entity_id in ids:
                 row_id = self._v2_cloud_metadata_row_id(entity_id)
+                metadata = (self.__dict__.get("_v2_cloud_row_metadata") or {}).get(
+                    row_id,
+                    {},
+                )
+                expected_revision = None
+                if kind == "project":
+                    descriptor = (metadata.get("field_mutations") or {}).get(
+                        "project_info_project_name"
+                    )
+                    if isinstance(descriptor, dict):
+                        expected_revision = descriptor.get("expected_revision")
                 actions.append(
                     {
                         "operation": "delete",
                         "entity_type": entity_type,
                         "entity_id": entity_id,
                         "metadata_row_id": row_id,
+                        "expected_revision": expected_revision,
                         "payload": {key: entity_id, "source_window": source_window},
                     }
                 )
@@ -2501,6 +2532,9 @@ class AnalysisMixin:
         ★Bug2(owner 2026-06-24): 对话框现在带「项目↔全部」切换按钮, 传入 ``on_reload`` 回调让用户在
         弹窗内手动切换数据源; ``initial_project_id`` 记下入口默认的项目作用域(为空=以全局开)。
         """
+        if self._v2_cloud_authority_active():
+            self._v2_show_cloud_recoverable_changes(project_id=project_id)
+            return
         if self._costflow_db is None:
             return
         try:
@@ -2519,7 +2553,13 @@ class AnalysisMixin:
 
             # 入口默认作用域: 给项目 id → 显本项目; 否则显全局。
             records = _load(initial_pid)
-            title = "本项目修改记录" if initial_pid else "修改记录"
+            from costflow.services.i18n import t
+
+            title = (
+                t("dlg.change_log.title.project")
+                if initial_pid
+                else t("dlg.change_log.title")
+            )
             # 给「切回当前项目」按钮一个可读项目名(如有)。
             initial_pname = ""
             if initial_pid:
@@ -2546,6 +2586,135 @@ class AnalysisMixin:
             from PyQt6.QtWidgets import QMessageBox
 
             QMessageBox.warning(self, "修改记录", f"打开失败：\n{e}")
+
+    def _v2_show_cloud_recoverable_changes(self, project_id=None) -> None:
+        """Show only server-authoritative deletes that the current user may restore."""
+
+        from PyQt6.QtWidgets import QMessageBox
+
+        from costflow.services.i18n import t
+        from costflow.views.change_log_dialog import ChangeLogDialog
+
+        runtime = self._v2_cloud_runtime_instance()
+        if runtime is None:
+            QMessageBox.warning(
+                self,
+                t("dlg.change_log.cloud_title"),
+                t("dlg.change_log.cloud_unavailable"),
+            )
+            return
+        try:
+            items = runtime.list_recoverable_mutations(limit=500)
+        except Exception as error:  # noqa: BLE001 - visible authority failure
+            diagnostics_id = str(getattr(error, "diagnostics_id", "") or "")
+            QMessageBox.warning(
+                self,
+                t("dlg.change_log.cloud_title"),
+                t("dlg.change_log.cloud_load_failed").format(
+                    diagnostics=(diagnostics_id or t("common.not_available"))
+                ),
+            )
+            return
+
+        requested_project = str(project_id or "").strip()
+        records = []
+        recoverable_by_audit = {}
+        for item in items:
+            payload = dict(item.payload)
+            item_project_ids = [
+                str(value or "").strip()
+                for value in (
+                    payload.get("project_id"),
+                    payload.get("project_uid"),
+                )
+                if str(value or "").strip()
+            ]
+            raw_project_ids = payload.get("project_ids")
+            if isinstance(raw_project_ids, (list, tuple)):
+                item_project_ids.extend(
+                    str(value or "").strip()
+                    for value in raw_project_ids
+                    if str(value or "").strip()
+                )
+            if item.entity_type == "project_master" and item.entity_id:
+                item_project_ids.append(str(item.entity_id))
+            item_project_ids = list(dict.fromkeys(item_project_ids))
+            if requested_project and requested_project not in item_project_ids:
+                continue
+            label = next(
+                (
+                    str(payload.get(key) or "").strip()
+                    for key in (
+                        "project_name",
+                        "vendor_name",
+                        "contract_name",
+                        "worker_name",
+                        "cost_item",
+                        "code",
+                    )
+                    if str(payload.get(key) or "").strip()
+                ),
+                str(item.entity_id),
+            )
+            recoverable_by_audit[str(item.audit_id)] = item
+            records.append(
+                {
+                    "id": str(item.audit_id),
+                    "action": "delete",
+                    "created_at": str(item.created_at),
+                    "created_by": str(item.user_id),
+                    "entity_type": str(item.entity_type),
+                    "entity_key": str(item.entity_id),
+                    "project_id": item_project_ids[0] if item_project_ids else "",
+                    "payload": {**payload, "label": label},
+                    "diagnostics_id": str(item.diagnostics_id),
+                }
+            )
+        self._v2_cloud_recoverable_by_audit = recoverable_by_audit
+        ChangeLogDialog(
+            records,
+            title=t("dlg.change_log.cloud_title"),
+            on_restore=self._v2_restore_cloud_change,
+            parent=self,
+        ).exec()
+
+    def _v2_restore_cloud_change(self, audit_id) -> None:
+        from PyQt6.QtWidgets import QMessageBox
+
+        from costflow.services.i18n import t
+
+        item = (self.__dict__.get("_v2_cloud_recoverable_by_audit") or {}).get(
+            str(audit_id)
+        )
+        if item is None:
+            QMessageBox.warning(
+                self,
+                t("dlg.change_log.cloud_title"),
+                t("dlg.change_log.restore_stale"),
+            )
+            return
+        factory = self.__dict__.get("_v2_cloud_mutation_factory")
+        if factory is None:
+            from costflow.services.cloud_runtime import MutationCommand
+
+            factory = MutationCommand
+        operation_id = uuid.uuid4().hex
+        kwargs = {
+            "operation": "restore",
+            "entity_type": str(item.entity_type),
+            "entity_id": str(item.entity_id),
+            "field_key": "",
+            "expected_revision": str(item.expected_revision),
+            "payload": dict(item.payload),
+            "idempotency_key": operation_id,
+            "client_mutation_id": operation_id,
+        }
+        self._v2_cloud_mutation_context = {
+            "factory": factory,
+            "kwargs": kwargs,
+            "proposed_value": dict(item.payload),
+        }
+        self._v2_dispatch_authoritative_mutation(factory(**kwargs))
 
     def _v2_current_changelog_project_id(self):
         """★Bug2(owner 2026-06-24): 顶部项目筛选**单选 1 个项目**时返回该项目 id(=「当前项目」语义);

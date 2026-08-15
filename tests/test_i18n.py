@@ -152,6 +152,30 @@ class LabelTranslateTest(unittest.TestCase):
             "status.cloud.authoritative_payment", "en"
         ).format(count=2)
 
+    def test_batch4_change_log_and_master_actions_use_explicit_keys(self):
+        import costflow.i18n_strings  # noqa: F401
+        from costflow.services.i18n import set_language, t_for_language
+        from costflow.views.change_log_dialog import _source_window_label
+
+        assert t_for_language("master.project.add.title", "zh") == "新增项目"
+        assert t_for_language("master.project.add.title", "en") == "Add Project"
+        assert t_for_language("master.delete.title", "en") == "Delete Selected Rows"
+        assert t_for_language("permission.denied", "zh") == "当前用户没有执行此编辑的权限。"
+        assert t_for_language("permission.denied", "en") == (
+            "The current user is not permitted to perform this edit."
+        )
+        assert t_for_language("dlg.change_log.empty", "zh") == "暂无修改记录。"
+        assert t_for_language("dlg.change_log.empty", "en") == "No change records."
+        try:
+            set_language("en")
+            assert _source_window_label("project_info") == "Project Info"
+            assert _source_window_label("Company Standard Ω") == "Company Standard Ω"
+            set_language("zh")
+            assert _source_window_label("project_info") == "项目信息"
+            assert _source_window_label("Company Standard Ω") == "Company Standard Ω"
+        finally:
+            set_language("zh")
+
 
 if __name__ == "__main__":
     unittest.main()

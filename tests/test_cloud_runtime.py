@@ -2006,6 +2006,48 @@ def test_successful_mutation_requires_complete_authoritative_response(response):
         adapter.submit_mutation(command)
 
 
+def test_http_adapter_lists_and_validates_recoverable_mutations():
+    from costflow.services.cloud_runtime import HttpxCloudRuntimeAdapter, SessionReady
+
+    client = _HttpClient(
+        [
+            _Response(
+                200,
+                {
+                    "items": [
+                        {
+                            "audit_id": "audit-1",
+                            "operation_id": "operation-1",
+                            "diagnostics_id": "diagnostics-1",
+                            "user_id": "user-1",
+                            "entity_key": "project_master:project-1",
+                            "entity_type": "project_master",
+                            "entity_id": "project-1",
+                            "expected_revision": 7,
+                            "payload": {"project_id": "project-1"},
+                            "created_at": "2026-08-15T00:00:00Z",
+                        }
+                    ]
+                },
+            )
+        ]
+    )
+    adapter = HttpxCloudRuntimeAdapter(
+        base_url="https://api.costflowx.com/business-api",
+        token_provider=lambda: "token",
+        session_id_provider=lambda: "s1",
+        session_registrar=lambda: SessionReady(user_id="u1", session_id="s1", active=True),
+        client=client,
+    )
+
+    items = adapter.list_recoverable_mutations(limit=10)
+
+    assert [(item.entity_type, item.entity_id, item.expected_revision) for item in items] == [
+        ("project_master", "project-1", "7")
+    ]
+    assert client.calls[0][2]["params"] == {"limit": "10", "offset": "0"}
+
+
 def test_http_sse_sends_last_event_id_and_parses_sequence():
     from costflow.services.cloud_runtime import HttpxCloudRuntimeAdapter, SessionReady
 

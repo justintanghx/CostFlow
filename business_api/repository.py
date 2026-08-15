@@ -33,6 +33,8 @@ from .models import (
     MutationDryRunRequest,
     QueueCounts,
     QueuedJob,
+    RecoverableMutationItem,
+    RecoverableMutationListResponse,
     ReportSnapshotCreateRequest,
     ReportSnapshotListResponse,
     ReportSnapshotResponse,
@@ -126,6 +128,14 @@ class BusinessRepository(Protocol):
         diagnostics_id: str,
     ) -> MutationCommitResponse:
         """Persist a business mutation and enqueue required compute work."""
+
+    async def list_recoverable_mutations(
+        self,
+        *,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> RecoverableMutationListResponse:
+        """List latest delete mutations that have not been superseded by a restore."""
 
     async def record_client_diagnostic(
         self,
@@ -288,6 +298,10 @@ class StoredMutation:
     current_value: object = None
     actor: str = ""
     modified_at: str = ""
+    operation: str = ""
+    entity_type: str = ""
+    entity_id: str = ""
+    payload: dict[str, object] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -1050,6 +1064,10 @@ class InMemoryBusinessRepository:
                     actor=str(user.display_name or user.user_id),
                     modified_at=created_at,
                     impact=impact,
+                    operation=body.operation,
+                    entity_type=body.entity_type,
+                    entity_id=str(body.entity_id or ""),
+                    payload=dict(body.payload),
                 )
             )
             response = MutationCommitResponse(
@@ -1066,6 +1084,44 @@ class InMemoryBusinessRepository:
             if idempotency_key:
                 self._mutation_responses_by_idempotency_key[idempotency_key] = response
         return response
+
+    async def list_recoverable_mutations(
+        self,
+        *,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> RecoverableMutationListResponse:
+        latest: dict[str, StoredMutation] = {}
+        async with self._lock:
+            for mutation in reversed(self.mutations):
+                latest.setdefault(mutation.entity_key, mutation)
+        recoverable = [
+            mutation
+            for mutation in latest.values()
+            if mutation.operation == "delete" and mutation.entity_type and mutation.entity_id
+        ]
+        recoverable.sort(key=lambda item: item.modified_at, reverse=True)
+        page = recoverable[offset : offset + limit + 1]
+        return RecoverableMutationListResponse(
+            items=[
+                RecoverableMutationItem(
+                    audit_id=item.audit_id,
+                    operation_id=item.operation_id,
+                    diagnostics_id=item.diagnostics_id,
+                    user_id=item.user_id,
+                    entity_key=item.entity_key,
+                    entity_type=item.entity_type,
+                    entity_id=item.entity_id,
+                    expected_revision=item.revision,
+                    payload=dict(item.payload),
+                    created_at=item.modified_at,
+                )
+                for item in page[:limit]
+            ],
+            limit=limit,
+            offset=offset,
+            has_more=len(page) > limit,
+        )
 
     async def record_client_diagnostic(
         self,

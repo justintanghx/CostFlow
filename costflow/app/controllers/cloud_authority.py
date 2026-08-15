@@ -160,6 +160,7 @@ class CloudAuthorityMixin:
         self._v2_cloud_mutation_queue = []
         self._v2_cloud_active_mutation = None
         self._v2_cloud_last_mutation_error = ""
+        self._v2_cloud_last_mutation_diagnostics_raw = ""
         self._v2_cloud_publication_error = ""
         self._v2_cloud_page_unavailable_reason = ""
         self._v2_cloud_sse_unavailable_reason = ""
@@ -2936,6 +2937,17 @@ class CloudAuthorityMixin:
                     t("status.cloud.selected_row_version_missing"),
                 )
                 return True
+            expected_revision = (
+                "0"
+                if create
+                else action.get("expected_revision", row_meta["row_revision"])
+            )
+            if expected_revision in (None, ""):
+                self._v2_publish_cloud_empty_state(
+                    getattr(self, "_v2_view_mode", ViewMode.FLOW),
+                    t("status.cloud.selected_row_version_missing"),
+                )
+                return True
             operation_id = uuid.uuid4().hex
             commands.append(
                 factory(
@@ -2943,7 +2955,7 @@ class CloudAuthorityMixin:
                     entity_type=str(action.get("entity_type") or ""),
                     entity_id=entity_id,
                     field_key="",
-                    expected_revision=("0" if create else str(row_meta["row_revision"])),
+                    expected_revision=str(expected_revision),
                     payload=dict(action.get("payload") or {}),
                     idempotency_key=operation_id,
                     client_mutation_id=operation_id,
@@ -2973,6 +2985,7 @@ class CloudAuthorityMixin:
         active = self.__dict__.get("_v2_cloud_active_mutation")
         if active is None and not queue:
             self._v2_cloud_last_mutation_error = ""
+            self._v2_cloud_last_mutation_diagnostics_raw = ""
         queue.append(
             {
                 "command": command,
@@ -3019,11 +3032,17 @@ class CloudAuthorityMixin:
         if command is None:
             return
         queued = len(self.__dict__.get("_v2_cloud_mutation_queue") or ())
-        field_key = str(getattr(command, "field_key", "") or "business change")
-        suffix = f" ({queued} queued)" if queued else ""
+        field_key = str(getattr(command, "field_key", "") or "")
+        suffix = t("status.cloud.pending_suffix").format(count=queued) if queued else ""
         hint = getattr(self, "lbl_table_hint", None)
         if hint is not None:
-            hint.setText(t("status.cloud.saving_field").format(field=field_key) + suffix)
+            if field_key:
+                message = t("status.cloud.saving_field").format(
+                    field=_localized_mutation_field(field_key)
+                )
+            else:
+                message = t("status.cloud.saving_change")
+            hint.setText(message + suffix)
             hint.setStyleSheet("color: #b06000; font-weight: bold;")
 
     def _v2_take_active_mutation(self, generation: int):
@@ -3055,6 +3074,7 @@ class CloudAuthorityMixin:
             self._v2_on_cloud_session_lost(str(error))
             return
         retry_entry = None
+        self._v2_cloud_last_mutation_diagnostics_raw = str(error)
         if _is_revision_conflict(error):
             resolver = self.__dict__.get("_v2_cloud_conflict_resolver")
             if resolver is None:
@@ -3086,9 +3106,9 @@ class CloudAuthorityMixin:
                         "context": context,
                     }
             if retry_entry is None:
-                self._v2_cloud_last_mutation_error = str(error)
+                self._v2_cloud_last_mutation_error = _localized_mutation_error(error)
         else:
-            self._v2_cloud_last_mutation_error = str(error)
+            self._v2_cloud_last_mutation_error = _localized_mutation_error(error)
         if retry_entry is not None:
             self.__dict__.setdefault("_v2_cloud_mutation_queue", []).insert(0, retry_entry)
         if self._v2_cloud_last_mutation_error:
@@ -3342,6 +3362,39 @@ def _is_revision_conflict(error: Any) -> bool:
         and hasattr(error, "modified_by")
         and hasattr(error, "modified_at")
     )
+
+
+def _localized_mutation_field(field_key: str) -> str:
+    """Translate a system field label without translating business values."""
+
+    from costflow.services.i18n import label_for_language
+    from costflow.views.grid_columns import COLUMN_BY_KEY
+
+    column = COLUMN_BY_KEY.get(str(field_key or ""))
+    label = str(getattr(column, "label", "") or field_key)
+    return label_for_language(label, current_language())
+
+
+def _localized_mutation_error(error: Any) -> str:
+    """Map server failures to stable UI text while retaining diagnostic identity."""
+
+    code = str(getattr(error, "code", "") or "").casefold()
+    if code in {"business_permission_denied", "permission_denied", "forbidden"}:
+        key = "status.cloud.error.permission_denied"
+    elif code in {"entity_not_found", "not_found"}:
+        key = "status.cloud.error.entity_not_found"
+    elif code in {"transport_unavailable", "service_unavailable", "http_error"}:
+        key = "status.cloud.error.transport_unavailable"
+    else:
+        key = "status.cloud.error.mutation_failed"
+    message = t(key)
+    diagnostics_id = str(getattr(error, "diagnostics_id", "") or "").strip()
+    if diagnostics_id:
+        return t("status.cloud.error.with_diagnostics").format(
+            message=message,
+            diagnostics=diagnostics_id,
+        )
+    return message
 
 
 def _require_mapping_keys(payload: dict[str, Any], keys: set[str]) -> None:

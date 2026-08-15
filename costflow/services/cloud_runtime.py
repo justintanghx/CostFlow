@@ -199,6 +199,20 @@ class MutationResult:
 
 
 @dataclass(frozen=True)
+class RecoverableMutation:
+    audit_id: str
+    operation_id: str
+    diagnostics_id: str
+    user_id: str
+    entity_key: str
+    entity_type: str
+    entity_id: str
+    expected_revision: str
+    payload: dict[str, Any] = field(default_factory=dict)
+    created_at: str = ""
+
+
+@dataclass(frozen=True)
 class JobCommand:
     job_type: str
     scope: CloudScope
@@ -254,6 +268,10 @@ class CloudRuntime(Protocol):
 
     def submit_mutation(self, command: MutationCommand) -> MutationResult: ...
 
+    def list_recoverable_mutations(
+        self, *, limit: int = 100
+    ) -> tuple[RecoverableMutation, ...]: ...
+
     def start_job(self, command: JobCommand) -> JobStatus: ...
 
     def observe_job(self, job_id: str) -> JobStatus: ...
@@ -278,6 +296,10 @@ class CloudRuntimeAdapter(Protocol):
     def fetch_snapshot(self, manifest: SnapshotManifest) -> SnapshotEnvelope: ...
 
     def submit_mutation(self, command: MutationCommand) -> MutationResult: ...
+
+    def list_recoverable_mutations(
+        self, *, limit: int = 100
+    ) -> tuple[RecoverableMutation, ...]: ...
 
     def start_job(self, command: JobCommand) -> JobStatus: ...
 
@@ -1772,6 +1794,17 @@ class HttpCloudRuntime:
         self._mark_all_scopes_invalidated()
         return result
 
+    def list_recoverable_mutations(
+        self,
+        *,
+        limit: int = 100,
+    ) -> tuple[RecoverableMutation, ...]:
+        self.ensure_session_ready()
+        items = self._adapter.list_recoverable_mutations(limit=limit)
+        for item in items:
+            _validate_recoverable_mutation(item)
+        return tuple(items)
+
     def start_job(self, command: JobCommand) -> JobStatus:
         ready = self.ensure_session_ready()
         _validate_requested_scope(
@@ -2147,6 +2180,24 @@ class HttpxCloudRuntimeAdapter:
         _validate_mutation_result(result)
         return result
 
+    def list_recoverable_mutations(
+        self,
+        *,
+        limit: int = 100,
+    ) -> tuple[RecoverableMutation, ...]:
+        payload = self._request(
+            "GET",
+            "/mutations/recoverable",
+            params={"limit": str(max(1, min(int(limit), 500))), "offset": "0"},
+        )
+        raw_items = payload.get("items")
+        if not isinstance(raw_items, list):
+            raise SnapshotVerificationError("recoverable mutation response omitted items")
+        items = tuple(_recoverable_mutation_from_payload(item) for item in raw_items)
+        for item in items:
+            _validate_recoverable_mutation(item)
+        return items
+
     def start_job(self, command: JobCommand) -> JobStatus:
         payload = self._request(
             "POST",
@@ -2381,6 +2432,7 @@ class MemoryCloudRuntime:
         self._snapshots = {_scope_key(item.manifest.scope): item for item in snapshot_items}
         self._jobs: dict[str, JobStatus] = {}
         self._events: list[ChangeEvent] = []
+        self._recoverable_mutations: dict[str, RecoverableMutation] = {}
         user_id = (
             str(snapshot_items[0].manifest.scope.account_id or "")
             if snapshot_items
@@ -2425,12 +2477,33 @@ class MemoryCloudRuntime:
         sequence = len(self._events) + 1
         revision = f"memory-r{sequence}"
         content_hash = canonical_content_hash(command.payload)
+        if command.operation == "delete":
+            self._recoverable_mutations[command.entity_id] = RecoverableMutation(
+                audit_id=f"memory-audit-{sequence}",
+                operation_id=command.client_mutation_id,
+                diagnostics_id=f"memory-diagnostic-{sequence}",
+                user_id=self._session.user_id,
+                entity_key=f"{command.entity_type}:{command.entity_id}",
+                entity_type=command.entity_type,
+                entity_id=command.entity_id,
+                expected_revision=revision.removeprefix("memory-r"),
+                payload=dict(command.payload),
+            )
+        elif command.operation == "restore":
+            self._recoverable_mutations.pop(command.entity_id, None)
         return MutationResult(
             revision=revision,
             content_hash=content_hash,
             event_sequence=sequence,
             payload=dict(command.payload),
         )
+
+    def list_recoverable_mutations(
+        self,
+        *,
+        limit: int = 100,
+    ) -> tuple[RecoverableMutation, ...]:
+        return tuple(list(self._recoverable_mutations.values())[:limit])
 
     def start_job(self, command: JobCommand) -> JobStatus:
         job_id = command.client_job_id or f"memory-job-{len(self._jobs) + 1}"
@@ -3054,6 +3127,35 @@ def _validate_mutation_result(result: MutationResult) -> None:
         raise SnapshotVerificationError("mutation response omitted authoritative event sequence")
     if not isinstance(result.payload, dict):
         raise SnapshotVerificationError("mutation response omitted authoritative payload")
+
+
+def _recoverable_mutation_from_payload(value: Any) -> RecoverableMutation:
+    if not isinstance(value, Mapping):
+        raise SnapshotVerificationError("recoverable mutation item is invalid")
+    return RecoverableMutation(
+        audit_id=str(value.get("audit_id") or ""),
+        operation_id=str(value.get("operation_id") or ""),
+        diagnostics_id=str(value.get("diagnostics_id") or ""),
+        user_id=str(value.get("user_id") or ""),
+        entity_key=str(value.get("entity_key") or ""),
+        entity_type=str(value.get("entity_type") or ""),
+        entity_id=str(value.get("entity_id") or ""),
+        expected_revision=str(value.get("expected_revision") or ""),
+        payload=dict(value.get("payload") or {}),
+        created_at=str(value.get("created_at") or ""),
+    )
+
+
+def _validate_recoverable_mutation(item: RecoverableMutation) -> None:
+    if (
+        not item.audit_id
+        or not item.entity_key
+        or not item.entity_type
+        or not item.entity_id
+        or not item.expected_revision
+        or not isinstance(item.payload, dict)
+    ):
+        raise SnapshotVerificationError("recoverable mutation item omitted authority metadata")
 
 
 def _validate_change_event(event: ChangeEvent) -> None:

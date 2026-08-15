@@ -2165,7 +2165,7 @@ def test_grid_cell_edit_entry_submits_cloud_mutation_and_never_writes_local_busi
         operation_probe.record(probe_now)
 
     assert pending_ms < 100
-    assert t("status.cloud.saving_field").format(field="project_name") in status_messages
+    assert t("status.cloud.saving_field").format(field="流程项目名称") in status_messages
     assert _wait_until(qapp, lambda: len(runtime.mutations) == 1)
     command = runtime.mutations[0]
     assert command.operation == "upsert"
@@ -3275,6 +3275,58 @@ def test_cloud_batch_action_submits_every_item_in_order_off_ui_thread(loaded_win
     ]
 
 
+def test_cloud_project_delete_uses_project_master_revision(loaded_window, qapp) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "__org__", "project_info")
+    payload = _payload(
+        scope,
+        rows=[
+            _row(
+                "project-info-P1",
+                entity_type="project_profile",
+                entity_id="P1",
+                row_revision="profile-r7",
+                values={"project_id": "P1", "project_name": "Project One"},
+                field_mutations={
+                    "project_info_project_name": {
+                        "operation": "upsert",
+                        "entity_type": "project_master",
+                        "entity_id": "P1",
+                        "field_key": "project_info_project_name",
+                        "expected_revision": "master-r3",
+                        "payload": {"field_key": "project_info_project_name"},
+                    }
+                },
+            )
+        ],
+    )
+    runtime = _Runtime(
+        {"project_info": _Envelope(_Manifest(scope, "projects-r1", _hash(payload), 10), payload)}
+    )
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="__org__",
+        authorized_project_ids=("P1",),
+        scope_factory=_Scope,
+        mutation_factory=SimpleNamespace,
+    )
+    window._v2_view_mode = ViewMode.PROJECT_INFO
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None, timeout=8.0)
+
+    assert window._v2_business_api_delete_master_rows("project", ["P1"])
+    assert _wait_until(qapp, lambda: len(runtime.mutations) == 1, timeout=8.0)
+    command = runtime.mutations[0]
+    assert (command.operation, command.entity_type, command.entity_id) == (
+        "delete",
+        "project_master",
+        "P1",
+    )
+    assert command.expected_revision == "master-r3"
+
+
 def test_cloud_runtime_default_load_never_enters_legacy_source_or_projection_cache(
     main_window, monkeypatch
 ) -> None:
@@ -3663,7 +3715,7 @@ def test_rapid_cloud_edits_are_serial_exactly_once_and_refresh_after_queue_drain
         window._v2_on_cell_edited("flow-1", "project_name", "First", "Second")
         assert not _wait_until(qapp, lambda: len(runtime.mutations) > 1, timeout=0.2)
         assert not first_worker._cancelled.is_set()
-        assert "queued" in window.lbl_table_hint.text().casefold()
+        assert "等待保存" in window.lbl_table_hint.text()
         assert len(runtime.scopes) == initial_loads
     finally:
         runtime.release_first_mutation.set()
@@ -3719,7 +3771,73 @@ def test_cloud_mutation_failure_remains_visible_after_authoritative_refresh(
             and "云端编辑失败" in window.lbl_table_hint.text()
         ),
     )
-    assert "deterministic mutation failure" in window.lbl_table_hint.text()
+    assert "deterministic mutation failure" not in window.lbl_table_hint.text()
+    assert "服务器拒绝了本次变更" in window.lbl_table_hint.text()
+    assert "deterministic mutation failure" in window._v2_cloud_last_mutation_diagnostics_raw
+
+
+def test_cloud_change_log_uses_authoritative_recoverable_delete_and_uuid_restore(
+    monkeypatch,
+) -> None:
+    from costflow.app.controllers.analysis import AnalysisMixin
+    from costflow.services.cloud_runtime import RecoverableMutation
+
+    item = RecoverableMutation(
+        audit_id="audit-uuid-1",
+        operation_id="operation-1",
+        diagnostics_id="diagnostics-1",
+        user_id="user-1",
+        entity_key="project_master:project-1",
+        entity_type="project_master",
+        entity_id="project-1",
+        expected_revision="7",
+        payload={"project_id": "project-1", "project_name": "公司标准项目名"},
+    )
+    captured = {}
+
+    class Runtime:
+        def list_recoverable_mutations(self, *, limit):
+            assert limit == 500
+            return (item,)
+
+    class Dialog:
+        def __init__(self, records, **kwargs):
+            captured["records"] = records
+            captured.update(kwargs)
+
+        def exec(self):
+            return 0
+
+    class Window(AnalysisMixin):
+        def __init__(self):
+            self.commands = []
+
+        def _v2_cloud_authority_active(self):
+            return True
+
+        def _v2_cloud_runtime_instance(self):
+            return Runtime()
+
+        def _v2_dispatch_authoritative_mutation(self, command):
+            self.commands.append(command)
+            return True
+
+    monkeypatch.setattr("costflow.views.change_log_dialog.ChangeLogDialog", Dialog)
+    window = Window()
+
+    window._v2_show_change_log(project_id="project-1")
+    assert captured["records"][0]["payload"]["label"] == "公司标准项目名"
+    assert captured["records"][0]["id"] == "audit-uuid-1"
+
+    captured["on_restore"]("audit-uuid-1")
+    assert len(window.commands) == 1
+    command = window.commands[0]
+    assert (command.operation, command.entity_type, command.entity_id) == (
+        "restore",
+        "project_master",
+        "project-1",
+    )
+    assert command.expected_revision == "7"
 
 
 def test_rapid_server_job_entry_rejects_second_without_cancelling_active_poller(

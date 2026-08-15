@@ -6,6 +6,8 @@ import time
 
 from PyQt6.QtWidgets import QMessageBox
 
+from costflow.services.i18n import t
+
 
 class AuthorityAccessMixin:
     """Keep permission network reads off the Qt thread and fail closed."""
@@ -168,7 +170,7 @@ class AuthorityAccessMixin:
         self._v2_permission_snapshot_error = ""
         self._v2_permission_snapshot_request = request_identity
         self._v2_publish_permission_status(
-            "正在验证云端权限，编辑暂时禁用。",
+            t("permission.verifying"),
             error=False,
         )
         worker = FlowProjectionReadWorker(
@@ -279,7 +281,7 @@ class AuthorityAccessMixin:
             error or "online permission snapshot is unavailable"
         )
         self._v2_publish_permission_status(
-            f"云端权限验证失败，编辑保持禁用：{self._v2_permission_snapshot_error}",
+            t("permission.unavailable"),
             error=True,
         )
         refresh = getattr(self, "_v2_refresh_grid", None)
@@ -398,15 +400,11 @@ class AuthorityAccessMixin:
     def _v2_guard_edit(self, title: str, *, scope=None) -> bool:
         ro = self.__dict__.get("_costflow_readonly_reason")
         if ro:
-            QMessageBox.warning(
-                self, title, f"软件版本过旧，已进入只读模式：\n{ro}\n\n请更新到最新版后再编辑。"
-            )
+            QMessageBox.warning(self, title, t("permission.version_readonly"))
             return False
         session_ro = self.__dict__.get("_costflow_session_readonly_reason")
         if session_ro:
-            QMessageBox.warning(
-                self, title, f"当前离线会话已进入只读模式：\n{session_ro}\n\n请联网重新登录后再编辑。"
-            )
+            QMessageBox.warning(self, title, t("permission.offline_readonly"))
             return False
         try:
             from costflow.services.permission_contract import ACTION_EDIT_BUSINESS
@@ -416,10 +414,21 @@ class AuthorityAccessMixin:
                 scope=scope or {},
             )
         except Exception as exc:
-            QMessageBox.warning(self, title, f"权限检查失败：\n{exc}")
+            self._v2_permission_snapshot_error = str(exc)
+            QMessageBox.warning(self, title, t("permission.check_failed"))
             return False
         if not decision.allowed:
-            QMessageBox.warning(self, title, f"当前用户无编辑权限：\n{decision.reason}")
+            state = str(self.__dict__.get("_v2_permission_snapshot_state") or "")
+            key = (
+                "permission.verifying"
+                if state == "loading"
+                else (
+                    "permission.unavailable"
+                    if state == "unavailable"
+                    else "permission.denied"
+                )
+            )
+            QMessageBox.warning(self, title, t(key))
             return False
         return True
 

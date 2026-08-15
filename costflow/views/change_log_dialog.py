@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from typing import Callable, Optional, Sequence
+from typing import Any, Callable, Optional, Sequence
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
@@ -22,45 +22,80 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from costflow.services.i18n import label as _lbl, t
+from costflow.services.i18n import current_language, label_for_language, t
+from costflow.services.i18n import label as _lbl
 
 #: 审计重做(owner 2026-06-16): 加「视角」列(用户在哪个视角改的) + 单元格统一并账后, 列尽量可读
 #: (字段显列中文名而非内部 key, 类型含「单元格」等)。「操作」保持末列(恢复按钮)。
-_COLUMNS = ("时间", "用户", "视角", "类型", "对象", "项目", "字段", "原值", "新值", "状态", "操作")
-_ACTION_ZH = {
-    "insert": "新增",
-    "modify": "修改",
-    "delete": "删除",
-    "restore": "恢复",
+_COLUMN_KEYS = (
+    "dlg.change_log.col.time",
+    "dlg.change_log.col.user",
+    "dlg.change_log.col.view",
+    "dlg.change_log.col.type",
+    "dlg.change_log.col.object",
+    "dlg.change_log.col.project",
+    "dlg.change_log.col.field",
+    "dlg.change_log.col.old",
+    "dlg.change_log.col.new",
+    "dlg.change_log.col.status",
+    "dlg.change_log.col.action",
+)
+_ACTION_KEYS = {
+    "insert": "dlg.change_log.action.insert",
+    "modify": "dlg.change_log.action.modify",
+    "delete": "dlg.change_log.action.delete",
+    "restore": "dlg.change_log.action.restore",
     # 管理日志(权限/角色/账号)动作。
-    "set": "设置",
-    "set_roles": "设角色",
-    "upsert": "设置",
-    "approve": "批准",
-    "submit": "提交",
-    "clear": "清除",
+    "set": "dlg.change_log.action.set",
+    "set_roles": "dlg.change_log.action.set_roles",
+    "upsert": "dlg.change_log.action.set",
+    "approve": "dlg.change_log.action.approve",
+    "submit": "dlg.change_log.action.submit",
+    "clear": "dlg.change_log.action.clear",
 }
-_ENTITY_ZH = {
-    "project": "项目",
-    "vendor": "供应商",
-    "cost_code": "科目释义",
-    "contract": "合同",
-    "contract_line": "合同明细",
-    "worker": "工人",
-    "split_row": "流程拆分行",
-    "cell": "单元格",
-    "project_profile": "项目信息",
-    "project_area": "项目面积",
-    "custom_cell": "自定义单元格",
-    "vendor_scope": "供应商范围",
-    "budget": "预算",
-    "project_cost_override": "待发生成本覆盖",
-    "project_mapping": "项目名称映射",
+_ENTITY_KEYS = {
+    "project": "dlg.change_log.entity.project",
+    "project_master": "dlg.change_log.entity.project",
+    "vendor": "dlg.change_log.entity.vendor",
+    "vendor_master": "dlg.change_log.entity.vendor",
+    "cost_code": "dlg.change_log.entity.cost_code",
+    "cost_code_dict": "dlg.change_log.entity.cost_code",
+    "contract": "dlg.change_log.entity.contract",
+    "contract_ledger": "dlg.change_log.entity.contract",
+    "contract_line": "dlg.change_log.entity.contract_line",
+    "contract_ledger_line": "dlg.change_log.entity.contract_line",
+    "worker": "dlg.change_log.entity.worker",
+    "worker_master": "dlg.change_log.entity.worker",
+    "split_row": "dlg.change_log.entity.split_row",
+    "cell": "dlg.change_log.entity.cell",
+    "project_profile": "dlg.change_log.entity.project_profile",
+    "project_area": "dlg.change_log.entity.project_area",
+    "custom_cell": "dlg.change_log.entity.custom_cell",
+    "vendor_scope": "dlg.change_log.entity.vendor_scope",
+    "budget": "dlg.change_log.entity.budget",
+    "project_cost_override": "dlg.change_log.entity.project_cost_override",
+    "project_mapping": "dlg.change_log.entity.project_mapping",
+    "off_process_cost": "dlg.change_log.entity.off_process_cost",
     # 管理日志(另开一页, 仅管理员)的实体类型。
-    "user_role": "用户角色",
-    "permission_rule": "权限规则",
-    "user_project_permission": "项目权限",
-    "account_request": "账号申请",
+    "user_role": "dlg.change_log.entity.user_role",
+    "permission_rule": "dlg.change_log.entity.permission_rule",
+    "user_project_permission": "dlg.change_log.entity.user_project_permission",
+    "account_request": "dlg.change_log.entity.account_request",
+}
+_SOURCE_WINDOW_KEYS = {
+    "project_info": "view.project_info",
+    "cost_summary": "view.cost_summary",
+    "flow": "view.flow",
+    "supplier": "view.supplier",
+    "off_process_cost": "view.off_process_cost",
+    "permissions": "dlg.change_log.view.permissions",
+    "budget_import": "view.project_budget",
+    "project_budget_import": "view.project_budget",
+    "project_budget_history": "view.project_budget",
+    "project_budget_sheet": "view.project_budget",
+    "project_budget_tab_menu": "view.project_budget",
+    "project_budget_restore": "view.project_budget",
+    "项目预算工作簿": "view.project_budget",
 }
 
 
@@ -83,10 +118,18 @@ def _field_label(field_key: str) -> str:
 
         col = COLUMN_BY_KEY.get(key)
         if col is not None and getattr(col, "label", ""):
-            return str(col.label)
+            return label_for_language(str(col.label), current_language())
     except Exception:
         pass
     return key
+
+
+def _source_window_label(value: Any) -> str:
+    """Translate known system view identities without translating business data."""
+
+    clean = str(value or "")
+    key = _SOURCE_WINDOW_KEYS.get(clean)
+    return t(key) if key else _lbl(clean)
 
 
 class ChangeLogDialog(QDialog):
@@ -100,8 +143,8 @@ class ChangeLogDialog(QDialog):
         self,
         records: Sequence[dict],
         *,
-        title: str = "修改记录",
-        on_restore: Optional[Callable[[int], None]] = None,
+        title: str = "",
+        on_restore: Optional[Callable[[Any], None]] = None,
         on_reload: Optional[Callable[[str], Sequence[dict]]] = None,
         initial_project_id: str = "",
         initial_project_name: str = "",
@@ -109,7 +152,7 @@ class ChangeLogDialog(QDialog):
     ):
         super().__init__(parent)
         self.setObjectName("change_log_dialog")
-        self.setWindowTitle(_lbl(title))
+        self.setWindowTitle(_lbl(title) if title else t("dlg.change_log.title"))
         self.resize(960, 520)
         self._on_restore = on_restore
         self._on_reload = on_reload
@@ -151,15 +194,15 @@ class ChangeLogDialog(QDialog):
             bar.addStretch()
             layout.addLayout(bar)
             self._sync_tab_checks()
-        table = QTableWidget(0, len(_COLUMNS), self)
+        table = QTableWidget(0, len(_COLUMN_KEYS), self)
         table.setObjectName("change_log_table")
-        table.setHorizontalHeaderLabels([_lbl(c) for c in _COLUMNS])
+        table.setHorizontalHeaderLabels([t(key) for key in _COLUMN_KEYS])
         table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.table = table
         self._fill(records)
         layout.addWidget(table, 1)
-        self._empty_label = QLabel(_lbl("（暂无修改记录）")) if not records else None
+        self._empty_label = QLabel(t("dlg.change_log.empty")) if not records else None
         if self._empty_label is not None:
             layout.addWidget(self._empty_label)
 
@@ -214,22 +257,30 @@ class ChangeLogDialog(QDialog):
             self.table.insertRow(i)
             action = str(rec.get("action") or "")
             restorable = action == "delete" and not rec.get("restored_at")
-            status = "可恢复" if restorable else ("已恢复" if rec.get("restored_at") else "")
+            status = (
+                t("dlg.change_log.status.recoverable")
+                if restorable
+                else (t("dlg.change_log.status.restored") if rec.get("restored_at") else "")
+            )
             project = str(
                 rec.get("project_name")
-                or (rec.get("project_id") if rec.get("project_id") else "全局主数据")
+                or (
+                    rec.get("project_id")
+                    if rec.get("project_id")
+                    else t("dlg.change_log.global_master")
+                )
             )
             entity = str(rec.get("entity_type") or "")
-            type_cell = (
-                f"{_lbl(_ACTION_ZH.get(action, action))}·{_lbl(_ENTITY_ZH.get(entity, entity))}"
-            )
+            action_label = t(_ACTION_KEYS[action]) if action in _ACTION_KEYS else action
+            entity_label = t(_ENTITY_KEYS[entity]) if entity in _ENTITY_KEYS else entity
+            type_cell = f"{action_label}·{entity_label}"
             values = (
                 _fmt_ts(rec.get("created_at")),
-                _lbl(str(rec.get("created_by") or "未知用户")),
-                _lbl(str(rec.get("source_window") or "")),
+                str(rec.get("created_by") or t("dlg.change_log.unknown_user")),
+                _source_window_label(rec.get("source_window")),
                 type_cell,
                 self._object_label(rec),
-                _lbl(project),
+                project,
                 _field_label(rec.get("field_key")),
                 str(rec.get("old_value") or ""),
                 str(rec.get("new_value") or ""),
@@ -240,12 +291,12 @@ class ChangeLogDialog(QDialog):
                 item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 self.table.setItem(i, col, item)
             if restorable and self._on_restore is not None:
-                btn = QPushButton(_lbl("恢复"), self)
-                aid = int(rec.get("id") or 0)
+                btn = QPushButton(t("dlg.change_log.restore"), self)
+                aid = rec.get("id")
                 btn.clicked.connect(lambda _checked=False, a=aid: self._handle_restore(a))
-                self.table.setCellWidget(i, len(_COLUMNS) - 1, btn)
+                self.table.setCellWidget(i, len(_COLUMN_KEYS) - 1, btn)
 
-    def _handle_restore(self, audit_id: int) -> None:
+    def _handle_restore(self, audit_id: Any) -> None:
         if self._on_restore is not None:
             self._on_restore(audit_id)
         self.accept()  # 关闭, 由控制器刷新; 需要再看可重新打开(已恢复行不再带按钮)

@@ -110,6 +110,57 @@ def test_cloud_export_waits_for_the_exact_authoritative_view_instead_of_async_re
     assert loaded == [ViewMode.SUPPLIER]
 
 
+def test_current_cloud_export_stops_when_complete_authority_cannot_be_loaded(
+    loaded_window,
+    monkeypatch,
+):
+    w = loaded_window
+    messages = []
+    monkeypatch.setattr(w, "_v2_cloud_authority_active", lambda: True)
+    monkeypatch.setattr(w, "_v2_load_authoritative_view_for_export", lambda _mode: False)
+    monkeypatch.setattr(
+        "costflow.app.main_window.QMessageBox.warning",
+        lambda _parent, title, message: messages.append((title, message)),
+    )
+    monkeypatch.setattr(
+        "costflow.app.main_window.QFileDialog.getSaveFileName",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("incomplete cloud authority must not open a save dialog")
+        ),
+    )
+
+    w.export_data("csv")
+
+    assert messages
+    assert "本地旧数据" in messages[0][1]
+
+
+def test_verified_empty_cloud_export_never_falls_back_to_legacy_rows(
+    loaded_window,
+    monkeypatch,
+):
+    w = loaded_window
+    messages = []
+    w.filtered_records = [{"legacy": "must-not-export"}]
+    monkeypatch.setattr(w, "_v2_cloud_authority_active", lambda: True)
+    monkeypatch.setattr(w, "_v2_load_authoritative_view_for_export", lambda _mode: True)
+    monkeypatch.setattr(w, "_v2_grid_export_rows", lambda: [])
+    monkeypatch.setattr(
+        "costflow.app.main_window.QMessageBox.information",
+        lambda _parent, title, message: messages.append((title, message)),
+    )
+    monkeypatch.setattr(
+        "costflow.app.main_window.QFileDialog.getSaveFileName",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("verified empty cloud data must not export legacy rows")
+        ),
+    )
+
+    w.export_data("csv")
+
+    assert messages == [("导出", "当前没有可导出的数据。")]
+
+
 # ── 修复二: 成本汇总导出 scope ─────────────────────────────────────────
 
 

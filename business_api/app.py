@@ -58,6 +58,7 @@ from .models import (
     ProjectMappingsBatchRequest,
     QueueStatus,
     ReadModelEnvelope,
+    RecoverableMutationListResponse,
     ReportSnapshotCreateRequest,
     ReportSnapshotListResponse,
     ReportSnapshotResponse,
@@ -2204,6 +2205,51 @@ def create_app(
             impacted=impacted,
             queued=bool(impacted.compute_jobs),
             reason="" if impacted.operation != "*" else "unknown impact rule",
+        )
+
+    @app.get("/mutations/recoverable", response_model=RecoverableMutationListResponse)
+    async def list_recoverable_mutations(
+        limit: int = Query(default=100, ge=1, le=500),
+        offset: int = Query(default=0, ge=0),
+        user: UserContext = Depends(_require_user),
+    ) -> RecoverableMutationListResponse:
+        """Return only latest deletes the caller is currently allowed to restore."""
+
+        repository: BusinessRepository = app.state.repository
+        candidates = await repository.list_recoverable_mutations(limit=500, offset=0)
+        from .postgres_mutations import MUTATION_HANDLERS
+
+        allowed = []
+        for item in candidates.items:
+            if ("restore", item.entity_type) not in MUTATION_HANDLERS:
+                continue
+            probe = MutationDryRunRequest(
+                operation="restore",
+                entity_type=item.entity_type,
+                entity_id=item.entity_id,
+                expected_revision=item.expected_revision,
+                payload=dict(item.payload),
+                client_mutation_id="recoverable-list-probe",
+            )
+            project_ids = list(_job_project_ids(probe))
+            try:
+                _require_project_access(project_ids, user)
+            except HTTPException:
+                continue
+            decision = await check_business_permission(
+                repository,
+                user,
+                action=mutation_action("restore", item.entity_type),
+                project_ids=project_ids,
+            )
+            if decision.allowed:
+                allowed.append(item)
+        page = allowed[offset : offset + limit + 1]
+        return RecoverableMutationListResponse(
+            items=page[:limit],
+            limit=limit,
+            offset=offset,
+            has_more=len(page) > limit,
         )
 
     @app.post("/mutations", response_model=MutationCommitResponse)

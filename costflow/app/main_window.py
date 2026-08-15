@@ -5756,6 +5756,19 @@ class MainWindow(
         # on screen (hidden columns excluded, splits respected, "$1,234.50"
         # style formatting preserved).
         if self._v2_dyn_grid is not None:
+            cloud_active = bool(
+                callable(getattr(self, "_v2_cloud_authority_active", None))
+                and self._v2_cloud_authority_active()
+            )
+            if cloud_active and not self._v2_load_authoritative_view_for_export(
+                self._v2_view_mode
+            ):
+                QMessageBox.warning(
+                    self,
+                    t("export.generic.title"),
+                    t("export.cloud.incomplete"),
+                )
+                return
             v2_rows = self._v2_grid_export_rows()
             if v2_rows:
                 if mode == "excel":
@@ -5797,6 +5810,13 @@ class MainWindow(
                         writer.writerows(v2_rows)
                 QMessageBox.information(
                     self, t("export.generic.success_title"), t("export.generic.success").format(path=path)
+                )
+                return
+            if cloud_active:
+                QMessageBox.information(
+                    self,
+                    t("export.generic.title"),
+                    t("export.generic.none"),
                 )
                 return
 

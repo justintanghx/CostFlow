@@ -303,7 +303,7 @@ def test_real_cell_edit_permission_pending_denied_and_error_are_async_fail_close
         "888888",
     )
     assert record.get("amount") == old_amount
-    assert "permission rule denies" in warnings[-1][1]
+    assert warnings[-1][1] == "当前用户没有执行此编辑的权限。"
 
     monkeypatch.setattr(
         business_api_read_models,
@@ -335,4 +335,5 @@ def test_real_cell_edit_permission_pending_denied_and_error_are_async_fail_close
         "777777",
     )
     assert record.get("amount") == old_amount
-    assert "network unavailable" in warnings[-1][1]
+    assert warnings[-1][1] == "云端权限验证不可用，编辑保持禁用。"
+    assert window.__dict__.get("_v2_permission_snapshot_error") == "network unavailable"

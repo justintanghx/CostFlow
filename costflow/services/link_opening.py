@@ -23,6 +23,16 @@ class ContractLinkCandidate:
     url: str
 
 
+def link_dispatch_message_key(error_code: str) -> str:
+    """Return a stable translation key for an operating-system link result."""
+
+    return {
+        "invalid_or_missing_link": "link.invalid_or_missing_link",
+        "os_open_rejected": "link.os_open_rejected",
+        "os_open_failed": "link.os_open_failed",
+    }.get(str(error_code or ""), "link.os_open_failed")
+
+
 def normalize_authoritative_url(value: Any) -> str:
     """Return a normalized HTTP(S) URL, or an empty string when invalid."""
 

@@ -147,6 +147,29 @@ class MutationCommitResponse(BaseModel):
     content_hash: str = ""
 
 
+class RecoverableMutationItem(BaseModel):
+    """Latest authoritative delete that may be restored through the mutation API."""
+
+    audit_id: str
+    operation_id: str
+    diagnostics_id: str
+    user_id: str
+    entity_key: str
+    entity_type: str
+    entity_id: str
+    expected_revision: NonNegativeInt
+    payload: dict[str, Any] = Field(default_factory=dict)
+    created_at: str = ""
+
+
+class RecoverableMutationListResponse(BaseModel):
+    ok: Literal[True] = True
+    items: list[RecoverableMutationItem] = Field(default_factory=list)
+    limit: int
+    offset: int
+    has_more: bool = False
+
+
 class SourceImportRequest(BaseModel):
     source_kind: Literal["source_rows"]
     source_key: str = Field(min_length=1)

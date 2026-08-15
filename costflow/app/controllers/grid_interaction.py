@@ -854,9 +854,11 @@ class GridInteractionMixin:
         from PyQt6.QtWidgets import QInputDialog, QMessageBox
 
         from costflow.db import ContractLedgerDAO
+        from costflow.services.i18n import t
         from costflow.services.link_opening import (
             contract_link_candidates,
             dispatch_authoritative_links,
+            link_dispatch_message_key,
         )
 
         cloud_active = getattr(self, "_v2_cloud_authority_active", None)
@@ -868,8 +870,8 @@ class GridInteractionMixin:
             if not isinstance(authoritative, list):
                 QMessageBox.information(
                     self,
-                    "打开链接",
-                    "当前云端快照没有该合同的权威链接元数据，已禁止本地回退。",
+                    t("link.title"),
+                    t("link.cloud_metadata_missing"),
                 )
                 return False
             heads = [item for item in authoritative if isinstance(item, dict)]
@@ -880,16 +882,20 @@ class GridInteractionMixin:
             ]
         candidates = contract_link_candidates(cell, heads, url_field)
         if not candidates:
-            link_label = "预览链接" if url_field == "preview_url" else "下载链接"
-            QMessageBox.information(self, "打开链接", f"该单元格对应的合同没有{link_label}。")
+            key = (
+                "link.contract.none_preview"
+                if url_field == "preview_url"
+                else "link.contract.none_download"
+            )
+            QMessageBox.information(self, t("link.title"), t(key))
             return False
         candidate = candidates[0]
         if len(candidates) > 1:
             items = [f"{item.name} — {item.url}" for item in candidates]
             selected, ok = QInputDialog.getItem(
                 self,
-                "选择合同链接",
-                "该科目有多个合同，请选择要打开的合同：",
+                t("link.contract.choose_title"),
+                t("link.contract.choose_prompt"),
                 items,
                 0,
                 False,
@@ -898,13 +904,17 @@ class GridInteractionMixin:
                 return False
             candidate = candidates[items.index(selected)]
         try:
-            self.statusBar().showMessage("正在打开链接…", 1500)
+            self.statusBar().showMessage(t("link.opening"), 1500)
         except (AttributeError, RuntimeError):
             pass
         result = dispatch_authoritative_links([candidate.url])
         if result.ok:
             return True
-        QMessageBox.information(self, "打开链接", result.message)
+        QMessageBox.information(
+            self,
+            t("link.title"),
+            t(link_dispatch_message_key(result.error_code)),
+        )
         return False
 
     def _v2_grid_context_stub(self, row_id, col_key, global_pos):

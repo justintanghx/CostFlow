@@ -2045,7 +2045,8 @@ def test_off_process_import_does_not_fallback_to_local_write_when_api_is_unavail
     assert recalc_calls == []
     assert bulk_calls == []
     assert len(warnings) == 1
-    assert "Code: BusinessApiUnavailable" in warnings[0][0][2]
+    assert "Code: business_api_error" in warnings[0][0][2]
+    assert "BusinessApiUnavailable" not in warnings[0][0][2]
     assert "Diagnostics ID:" in warnings[0][0][2]
 
 

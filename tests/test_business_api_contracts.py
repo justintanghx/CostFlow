@@ -742,6 +742,69 @@ def test_business_api_commit_mutation_increments_revision_and_queues_jobs() -> N
     assert job.json()["operation_id"] == "op-test"
 
 
+def test_recoverable_mutations_lists_latest_delete_and_restore_removes_it() -> None:
+    client = _client()
+    delete = client.post(
+        "/mutations",
+        headers=_admin_headers(),
+        json={
+            "operation": "delete",
+            "entity_type": "project_master",
+            "entity_id": "project-1",
+            "expected_revision": 0,
+            "payload": {"project_id": "project-1", "project_name": "Project One"},
+            "client_mutation_id": "recoverable-delete-1",
+        },
+    )
+    assert delete.status_code == 200
+
+    listed = client.get("/mutations/recoverable", headers=_admin_headers())
+    assert listed.status_code == 200
+    assert len(listed.json()["items"]) == 1
+    item = listed.json()["items"][0]
+    assert item["entity_type"] == "project_master"
+    assert item["entity_id"] == "project-1"
+    assert item["expected_revision"] == delete.json()["revision"]
+
+    restore = client.post(
+        "/mutations",
+        headers=_admin_headers(),
+        json={
+            "operation": "restore",
+            "entity_type": "project_master",
+            "entity_id": "project-1",
+            "expected_revision": item["expected_revision"],
+            "payload": item["payload"],
+            "client_mutation_id": "recoverable-restore-1",
+        },
+    )
+    assert restore.status_code == 200
+    assert client.get("/mutations/recoverable", headers=_admin_headers()).json()["items"] == []
+
+
+def test_recoverable_mutations_are_not_exposed_to_guest() -> None:
+    client = _client()
+    created = client.post(
+        "/mutations",
+        headers=_admin_headers(),
+        json={
+            "operation": "delete",
+            "entity_type": "project_master",
+            "entity_id": "project-1",
+            "expected_revision": 0,
+            "payload": {"project_id": "project-1"},
+            "client_mutation_id": "guest-hidden-delete-1",
+        },
+    )
+    assert created.status_code == 200
+    response = client.get(
+        "/mutations/recoverable",
+        headers=_headers() | {"Authorization": "Bearer guest-token"},
+    )
+    assert response.status_code == 200
+    assert response.json()["items"] == []
+
+
 def test_business_api_compute_job_run_once_requires_admin() -> None:
     client = _client()
 

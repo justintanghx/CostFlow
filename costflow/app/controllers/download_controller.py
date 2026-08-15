@@ -137,17 +137,25 @@ class DownloadMixin:
         return normalize_authoritative_url(_record_value(record, "url", "link"))
 
     def _v2_open_authoritative_record_link(self, record) -> bool:
-        from costflow.services.link_opening import dispatch_authoritative_links
+        from costflow.services.i18n import t
+        from costflow.services.link_opening import (
+            dispatch_authoritative_links,
+            link_dispatch_message_key,
+        )
 
         url = self._v2_authoritative_record_link(record)
         try:
-            self.statusBar().showMessage("正在打开链接…", 1500)
+            self.statusBar().showMessage(t("link.opening"), 1500)
         except (AttributeError, RuntimeError):
             pass
         result = dispatch_authoritative_links([url])
         if result.ok:
             return True
-        QMessageBox.information(self, "打开链接", result.message or "该流程没有有效链接。")
+        QMessageBox.information(
+            self,
+            t("link.title"),
+            t(link_dispatch_message_key(result.error_code)),
+        )
         return False
 
     def _v2_download_authoritative_selection(self, context) -> None:

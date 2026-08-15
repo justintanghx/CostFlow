@@ -49,6 +49,8 @@ from .models import (
     MutationDryRunRequest,
     QueueCounts,
     QueuedJob,
+    RecoverableMutationItem,
+    RecoverableMutationListResponse,
     ReportSnapshotCreateRequest,
     ReportSnapshotListResponse,
     ReportSnapshotResponse,
@@ -183,6 +185,56 @@ class SQLiteBusinessRepository:
             diagnostics_id=diagnostics_id,
             impacted=impact,
             queued_jobs=queued_jobs,
+        )
+
+    async def list_recoverable_mutations(
+        self,
+        *,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> RecoverableMutationListResponse:
+        async with self._lock:
+            rows = self.db.fetchall(
+                """
+                SELECT mutation.*, revision.revision AS expected_revision
+                FROM business_mutations mutation
+                JOIN business_revisions revision
+                  ON revision.entity_key = mutation.entity_key
+                WHERE mutation.audit_id = (
+                    SELECT latest.audit_id
+                    FROM business_mutations latest
+                    WHERE latest.entity_key = mutation.entity_key
+                    ORDER BY latest.created_at DESC, latest.audit_id DESC
+                    LIMIT 1
+                )
+                  AND mutation.operation = 'delete'
+                  AND mutation.entity_type <> ''
+                  AND mutation.entity_id <> ''
+                ORDER BY mutation.created_at DESC, mutation.audit_id DESC
+                LIMIT ? OFFSET ?
+                """,
+                (int(limit) + 1, int(offset)),
+            )
+        page = [dict(row) for row in rows]
+        return RecoverableMutationListResponse(
+            items=[
+                RecoverableMutationItem(
+                    audit_id=str(row.get("audit_id") or ""),
+                    operation_id=str(row.get("operation_id") or ""),
+                    diagnostics_id=str(row.get("diagnostics_id") or ""),
+                    user_id=str(row.get("user_id") or ""),
+                    entity_key=str(row.get("entity_key") or ""),
+                    entity_type=str(row.get("entity_type") or ""),
+                    entity_id=str(row.get("entity_id") or ""),
+                    expected_revision=int(row.get("expected_revision") or 0),
+                    payload=dict(_json_loads(row.get("payload_json"), default={})),
+                    created_at=str(row.get("created_at") or ""),
+                )
+                for row in page[:limit]
+            ],
+            limit=limit,
+            offset=offset,
+            has_more=len(page) > limit,
         )
 
     async def record_client_diagnostic(

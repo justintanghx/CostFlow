@@ -129,6 +129,7 @@ def test_link_user_entry_dispatches_each_source_without_slow_lookup(
 
 def test_link_user_entry_reports_missing_authoritative_link(monkeypatch) -> None:
     from costflow.app.controllers.download_controller import DownloadMixin
+    from costflow.services.i18n import set_language
 
     messages: list[tuple[str, str]] = []
 
@@ -140,7 +141,9 @@ def test_link_user_entry_reports_missing_authoritative_link(monkeypatch) -> None
         lambda _parent, title, message: messages.append((title, message)),
     )
 
-    assert Window()._v2_open_authoritative_record_link({"source_key": "payment_lark"}) is False
-    assert messages
-    assert messages[0][0] == "打开链接"
-    assert "link" in messages[0][1].lower()
+    try:
+        set_language("en")
+        assert Window()._v2_open_authoritative_record_link({"source_key": "payment_lark"}) is False
+        assert messages == [("Open Link", "No valid authoritative link is available for this record.")]
+    finally:
+        set_language("zh")
