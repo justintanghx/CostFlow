@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import (
 )
 
 from costflow.services.cloud_runtime import CloudRuntimeConflictError
+from costflow.services.i18n import t
 
 
 class ConflictDecision(StrEnum):
@@ -40,15 +41,12 @@ class CloudRevisionConflictDialog(QDialog):
         self.conflict = conflict
         self.proposed_value = proposed_value
         self.decision = ConflictDecision.CANCEL
-        self.setWindowTitle("云端数据已更新")
+        self.setWindowTitle(t("dlg.cloud_conflict.title"))
         self.setModal(True)
         self.setMinimumWidth(520)
 
         layout = QVBoxLayout(self)
-        explanation = QLabel(
-            "同一字段已被其他用户更新。请选择采用云端值，或基于最新修订明确覆盖。",
-            self,
-        )
+        explanation = QLabel(t("dlg.cloud_conflict.explanation"), self)
         explanation.setWordWrap(True)
         layout.addWidget(explanation)
 
@@ -57,18 +55,26 @@ class CloudRevisionConflictDialog(QDialog):
         self.cloud_value_label.setWordWrap(True)
         self.proposed_value_label = QLabel(_display_value(proposed_value), self)
         self.proposed_value_label.setWordWrap(True)
-        details.addRow("当前云端值：", self.cloud_value_label)
-        details.addRow("你的修改：", self.proposed_value_label)
-        details.addRow("云端修订：", QLabel(conflict.current_revision or "—", self))
-        details.addRow("修改人：", QLabel(conflict.modified_by or "—", self))
-        details.addRow("修改时间：", QLabel(conflict.modified_at or "—", self))
+        details.addRow(t("dlg.cloud_conflict.cloud_value"), self.cloud_value_label)
+        details.addRow(t("dlg.cloud_conflict.proposed_value"), self.proposed_value_label)
+        details.addRow(
+            t("dlg.cloud_conflict.modified_by"),
+            QLabel(conflict.modified_by or "—", self),
+        )
+        details.addRow(
+            t("dlg.cloud_conflict.modified_at"),
+            QLabel(conflict.modified_at or "—", self),
+        )
         if conflict.diagnostics_id:
-            details.addRow("诊断编号：", QLabel(conflict.diagnostics_id, self))
+            details.addRow(
+                t("dlg.cloud_conflict.diagnostics_id"),
+                QLabel(conflict.diagnostics_id, self),
+            )
         layout.addLayout(details)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel, parent=self)
-        self.use_cloud_button = QPushButton("采用云端值", self)
-        self.override_button = QPushButton("基于最新修订覆盖", self)
+        self.use_cloud_button = QPushButton(t("dlg.cloud_conflict.use_cloud"), self)
+        self.override_button = QPushButton(t("dlg.cloud_conflict.override"), self)
         buttons.addButton(self.use_cloud_button, QDialogButtonBox.ButtonRole.AcceptRole)
         buttons.addButton(self.override_button, QDialogButtonBox.ButtonRole.DestructiveRole)
         self.use_cloud_button.clicked.connect(self._use_cloud)

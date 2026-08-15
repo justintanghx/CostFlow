@@ -25,6 +25,11 @@ def test_conflict_dialog_exposes_authoritative_context_and_defaults_to_cancel(qa
         assert dialog.decision is ConflictDecision.CANCEL
         assert dialog.cloud_value_label.text() == "云端值"
         assert dialog.proposed_value_label.text() == "我的值"
+        visible = " ".join(
+            label.text() for label in dialog.findChildren(type(dialog.cloud_value_label))
+        )
+        assert "field-r8" not in visible
+        assert "修订" not in visible
     finally:
         dialog.close()
 

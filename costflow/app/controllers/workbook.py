@@ -383,13 +383,11 @@ class WorkbookMixin:
                 mode=mode,
                 hidden_keys=set(getattr(self, "_v2_hidden_keys", set()) or ()),
             )
-        self.lbl_excel_status.setText(
-            "Validating encrypted cloud cache; business data is hidden (read-only)"
-        )
+        from costflow.services.i18n import t
+
+        self.lbl_excel_status.setText(t("status.cloud.validating_cache"))
         self.lbl_excel_status.setStyleSheet("color: #b06000; font-weight: bold;")
-        self.lbl_excel_status.setToolTip(
-            "Unvalidated or stale revisions never drive the UI. Waiting for a complete cloud snapshot."
-        )
+        self.lbl_excel_status.setToolTip(t("status.cloud.validating_cache_tip"))
 
     def _load_business_api_flow_projection_snapshot(self) -> bool:
         """Hide business rows until the cached projection is validated online."""

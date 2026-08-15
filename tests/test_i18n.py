@@ -119,6 +119,16 @@ class LabelTranslateTest(unittest.TestCase):
         self.assertEqual(label("未映射列xyz"), "未映射列xyz")  # 无映射原样
         set_language("zh")
 
+    def test_explicit_system_label_translation_is_bidirectional(self):
+        import costflow.i18n_strings  # noqa: F401
+        from costflow.services.i18n import label_for_language
+
+        assert label_for_language("Cost Code", "zh") == "科目代码"
+        assert label_for_language("Description", "zh") == "英文描述"
+        assert label_for_language("Explanation of Scope", "zh") == "英文范围说明"
+        assert label_for_language("中文描述", "en") == "Description (CN)"
+        assert label_for_language("范围", "en") == "Scope"
+
 
 if __name__ == "__main__":
     unittest.main()

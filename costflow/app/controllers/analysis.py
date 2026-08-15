@@ -4558,7 +4558,7 @@ class AnalysisMixin:
             QMessageBox.information(
                 self,
                 "AI 造价分析",
-                "云端已应用分析结果并生成新的权威流程 revision。",
+                "云端已应用分析结果并刷新权威流程数据。",
             )
         if hasattr(self, "_v2_request_authoritative_view"):
             self._v2_request_authoritative_view()

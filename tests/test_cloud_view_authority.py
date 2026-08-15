@@ -800,6 +800,26 @@ def test_cloud_financial_display_uses_one_authoritative_result_for_footer_and_su
     assert "all filtered results" in display.summary_text.casefold()
     assert "cost-summary-r7" not in display.summary_text
 
+    zh_display = build_cloud_financial_display(
+        rows=rows,
+        columns=[
+            SimpleNamespace(key="summary_project_name", is_amount=False),
+            SimpleNamespace(
+                key="summary_dynamic_cost",
+                is_amount=True,
+                is_percent=False,
+                no_footer_sum=False,
+            ),
+        ],
+        view_key="cost_summary",
+        scope_key="project",
+        snapshot_revision="cost-summary-r7",
+        financial_contract=contract,
+        language="zh",
+    )
+    assert zh_display.summary_text == "全部筛选结果：2 条明细 | 明细金额 300.00"
+    assert "revision" not in zh_display.summary_text.casefold()
+
 
 def test_cost_code_footer_prefers_numeric_own_fact_over_x_slash_y_display() -> None:
     contract = build_financial_contract([], scope_key="project")
@@ -998,7 +1018,8 @@ def test_cloud_header_filter_reuses_authoritative_footer_and_keeps_project_metri
     assert loaded, window.lbl_table_hint.text()
     first_contract = dict(window._v2_cloud_financial_display.project_metrics)
     assert window._v2_dyn_grid._footer_model.rows()[0].raw_cells["summary_dynamic_cost"] == 300.0
-    assert "all filtered results" in window._v2_grid_summary_bar.text().casefold()
+    assert "全部筛选结果" in window._v2_grid_summary_bar.text()
+    assert "revision" not in window._v2_grid_summary_bar.text().casefold()
 
     window._v2_grid_header_filters = {
         "summary_project_name": HeaderFilterSpec(
@@ -1995,10 +2016,10 @@ def test_real_view_switch_entry_routes_all_14_modes_without_local_presenter(
             assert window._v2_cost_report_widget._all_snapshots[0]["id"] == "report-1"
         elif mode == ViewMode.METRICS:
             assert window._v2_center_stack.currentWidget() is window._v2_metrics_widget
-            assert "Cloud authoritative metrics" in window.lbl_table_hint.text()
+            assert "云端权威数据 指标分析" in window.lbl_table_hint.text()
         elif mode == ViewMode.PROJECT_BUDGET:
             assert window._v2_center_stack.currentWidget() is window._v2_budget_workbook
-            assert "No data exists in the current scope" in window.lbl_table_hint.text()
+            assert "当前范围没有数据" in window.lbl_table_hint.text()
         elif mode in {ViewMode.COST_CODE, ViewMode.FEE_CATEGORY}:
             assert window._v2_dyn_grid.grid_model().rows() == []
             assert window._v2_dyn_grid.grid_model()._mode == mode
@@ -2712,7 +2733,7 @@ def test_verified_empty_authoritative_view_is_distinct_from_incomplete(
     assert window._v2_request_authoritative_view()
     assert _wait_until(
         qapp,
-        lambda: "No data exists in the current scope" in window.lbl_table_hint.text(),
+        lambda: "当前范围没有数据" in window.lbl_table_hint.text(),
     ), window.lbl_table_hint.text()
     assert window._v2_cloud_snapshot is not None
     assert window._v2_cloud_snapshot.state == "verified_empty"
@@ -3579,7 +3600,7 @@ def test_cloud_mutation_failure_remains_visible_after_authoritative_refresh(
         qapp,
         lambda: (
             window._v2_cloud_snapshot is not None
-            and "Cloud edit failed" in window.lbl_table_hint.text()
+            and "云端编辑失败" in window.lbl_table_hint.text()
         ),
     )
     assert "deterministic mutation failure" in window.lbl_table_hint.text()
@@ -3879,7 +3900,7 @@ def test_automatic_session_registration_clears_every_qt_authority_before_reload(
     assert reloaded == [ViewMode.FLOW]
     assert window._v2_cloud_snapshot is not None
     assert window._v2_dyn_grid.grid_model().rows()
-    assert "read-only" in window._v2_cloud_sse_unavailable_reason
+    assert "只读" in window._v2_cloud_sse_unavailable_reason
 
 
 def test_scoped_bundle_worker_publishes_only_one_complete_verified_set(qapp) -> None:
@@ -3950,7 +3971,7 @@ def test_listener_gap_revalidates_once_without_infinite_resubscribe(loaded_windo
         lambda: runtime.subscription_calls > 1,
         timeout=0.2,
     )
-    assert "live cloud changes unavailable" in window.lbl_table_hint.text().casefold()
+    assert "实时更新暂不可用" in window.lbl_table_hint.text()
 
 
 def test_scope_session_and_window_transitions_cancel_stale_change_listeners(

@@ -35,14 +35,13 @@ class OffProcessPaymentDialog(QDialog):
         self.setWindowTitle(t("dlg.off_process_payment.title"))
         self.resize(760, 380)
         layout = QVBoxLayout(self)
-        self.table = QTableWidget(0, 5, self)
+        self.table = QTableWidget(0, 4, self)
         self.table.setHorizontalHeaderLabels(
             [
                 t("dlg.off_process_payment.date"),
                 t("dlg.off_process_payment.payee"),
                 t("dlg.off_process_payment.amount"),
                 t("dlg.off_process_payment.link"),
-                "Revision",
             ]
         )
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -74,12 +73,9 @@ class OffProcessPaymentDialog(QDialog):
             payment.get("payee"),
             payment.get("amount"),
             payment.get("source_link"),
-            payment.get("revision"),
         )
         for column, value in enumerate(values):
             item = QTableWidgetItem(str(value or ""))
-            if column == 4:
-                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
             self.table.setItem(row, column, item)
         self.table.item(row, 0).setData(Qt.ItemDataRole.UserRole, dict(payment))
 

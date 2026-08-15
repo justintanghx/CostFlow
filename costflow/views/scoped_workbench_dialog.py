@@ -497,18 +497,12 @@ class ScopedWorkbenchDialog(QDialog):
             self.sort_status.setText(t("dlg.scoped.sort.active").format(parts=" → ".join(sort_parts)))
             self.sort_status.setStyleSheet("color:#1A3A6C;font-weight:bold;")
         if not (self._cloud_authority and not self._authority_ready):
-            suffix = (
-                f" / revision {self._authority_revision}"
-                if self._cloud_authority
-                else ""
-            )
             self.status_label.setText(
                 t("dlg.scoped.status").format(
                     view=t(f"view.{self._mode.value}", self._mode.value),
                     visible=visible_count,
                     total=len(self._base_rows),
                 )
-                + suffix
             )
 
     def _show_filter_summary(self) -> None:

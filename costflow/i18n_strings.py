@@ -24,6 +24,23 @@ VIEW_NAMES: dict[str, dict[str, str]] = {
     "view.cost_code_dict": {"zh": "科目释义", "en": "Cost Code Dictionary"},
 }
 
+# Some legacy presentation definitions use English as their source text.  Do
+# not infer their Chinese text by reversing the broad harvested table: labels
+# such as "Cost Code" are intentionally ambiguous there.  This explicit map is
+# restricted to system chrome and never applies to business cell values.
+CANONICAL_ENGLISH_LABELS: dict[str, str] = {
+    "Cost Code": "科目代码",
+    "Description": "英文描述",
+    "Explanation of Scope": "英文范围说明",
+    "Total (all filtered results)": "合计（全部筛选结果）",
+    "Projects": "项目数",
+    "Budget": "预算",
+    "Dynamic Cost": "动态成本",
+    "Incurred": "已发生",
+    "Pending": "待发生",
+    "Remaining Unpaid": "剩余未付款",
+}
+
 # 常用按钮 / 通用动作。
 COMMON: dict[str, dict[str, str]] = {
     "common.views_label": {"zh": "常用视角：", "en": "Views:"},
@@ -1099,6 +1116,222 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "zh": "输入 6 位动态验证码",
         "en": "Enter the 6-digit authenticator code",
     },
+    "status.authoritative_financial_summary": {
+        "zh": "全部筛选结果：{count:,} 条明细 | 明细金额 {amount:,.2f}",
+        "en": "All filtered results: {count:,} detail rows | detail amount {amount:,.2f}",
+    },
+    "status.authoritative_total": {
+        "zh": "合计（全部筛选结果）",
+        "en": "Total (all filtered results)",
+    },
+    "status.scope_suffix": {"zh": "范围：{scope}", "en": "Scope: {scope}"},
+    "status.cloud.loading_scope_catalog": {
+        "zh": "正在加载已验证的云端项目范围…",
+        "en": "Loading verified cloud project scope catalog…",
+    },
+    "status.cloud.empty_scope_catalog": {
+        "zh": "已验证的云端项目范围为空；本地回退已禁用。",
+        "en": "Verified cloud project scope catalog is empty; local fallback is disabled.",
+    },
+    "status.cloud.current_scope_empty": {
+        "zh": "当前范围没有数据。",
+        "en": "No data exists in the current scope.",
+    },
+    "status.cloud.authoritative_rows": {
+        "zh": "云端权威数据 {view}：{loaded:,}/{total:,} 行",
+        "en": "Cloud authoritative {view}: {loaded:,}/{total:,} rows",
+    },
+    "status.cloud.loading_complete_flow": {
+        "zh": "正在读取完整的云端权威流程数据…",
+        "en": "Querying the complete authoritative flow data…",
+    },
+    "status.cloud.loading_snapshot": {
+        "zh": "正在加载云端权威数据（只读）…",
+        "en": "Loading authoritative cloud data (read-only)…",
+    },
+    "status.cloud.validating_cache": {
+        "zh": "正在验证加密云端缓存；业务数据暂时隐藏（只读）",
+        "en": "Validating encrypted cloud cache; business data is hidden (read-only)",
+    },
+    "status.cloud.validating_cache_tip": {
+        "zh": "未验证或过期的数据不会用于界面；正在等待完整的云端权威数据。",
+        "en": "Unvalidated or stale data never drives the UI. Waiting for a complete cloud snapshot.",
+    },
+    "import.confirmed.title": {"zh": "导入已确认", "en": "Import Confirmed"},
+    "import.confirmed_refresh_failed.title": {
+        "zh": "导入已确认，但刷新失败",
+        "en": "Import Confirmed; Refresh Failed",
+    },
+    "import.confirmed.refreshing": {
+        "zh": "服务器导入已确认，CostFlow 正在刷新权威数据。",
+        "en": "The server import was confirmed and CostFlow is refreshing authoritative data.",
+    },
+    "dlg.cloud_conflict.title": {"zh": "云端数据已更新", "en": "Cloud Data Updated"},
+    "dlg.cloud_conflict.explanation": {
+        "zh": "同一字段已被其他用户更新。请选择采用云端值，或明确覆盖云端值。",
+        "en": "Another user updated this field. Use the cloud value or explicitly overwrite it.",
+    },
+    "dlg.cloud_conflict.cloud_value": {"zh": "当前云端值：", "en": "Current cloud value:"},
+    "dlg.cloud_conflict.proposed_value": {"zh": "你的修改：", "en": "Your change:"},
+    "dlg.cloud_conflict.modified_by": {"zh": "修改人：", "en": "Modified by:"},
+    "dlg.cloud_conflict.modified_at": {"zh": "修改时间：", "en": "Modified at:"},
+    "dlg.cloud_conflict.diagnostics_id": {"zh": "诊断编号：", "en": "Diagnostics ID:"},
+    "dlg.cloud_conflict.use_cloud": {"zh": "采用云端值", "en": "Use Cloud Value"},
+    "dlg.cloud_conflict.override": {"zh": "覆盖云端值", "en": "Overwrite Cloud Value"},
+    "dlg.source_row.title": {"zh": "源数据记录", "en": "Source Row"},
+    "dlg.source_row.loading": {"zh": "正在加载权威源数据…", "en": "Loading authoritative source row…"},
+    "dlg.source_row.loaded": {"zh": "已加载权威源数据", "en": "Loaded authoritative source row"},
+    "dlg.source_row.unavailable": {
+        "zh": "源数据不可用：{error}",
+        "en": "Source row unavailable: {error}",
+    },
+    "dlg.source_data.field": {"zh": "字段", "en": "Field"},
+    "dlg.source_data.value": {"zh": "值", "en": "Value"},
+    "dlg.source_data.raw_fields": {"zh": "原始字段", "en": "Raw fields"},
+    "dlg.source_data.canonical_fields": {"zh": "标准字段", "en": "Canonical fields"},
+    "dlg.source_data.provenance": {"zh": "来源", "en": "Provenance"},
+    "dlg.source_data.recognition": {"zh": "识别结果", "en": "Recognition"},
+    "dlg.source_data.all_sources": {"zh": "全部来源", "en": "All sources"},
+    "dlg.source_data.speed_lark": {"zh": "Speed Lark", "en": "Speed Lark"},
+    "dlg.source_data.payment_lark": {"zh": "Payment Lark", "en": "Payment Lark"},
+    "dlg.source_data.ramp": {"zh": "Ramp", "en": "Ramp"},
+    "dlg.project_source.title": {"zh": "项目源数据 — {project}", "en": "Project Source Data — {project}"},
+    "dlg.project_source.source": {"zh": "来源：", "en": "Source:"},
+    "dlg.project_source.ready": {"zh": "就绪", "en": "Ready"},
+    "dlg.project_source.next_page": {"zh": "下一页", "en": "Next page"},
+    "dlg.project_source.loading": {
+        "zh": "正在加载项目权威源数据…",
+        "en": "Loading authoritative project source data…",
+    },
+    "dlg.project_source.loaded": {"zh": "已加载 {count} 行", "en": "Loaded {count} rows"},
+    "dlg.project_source.unavailable": {
+        "zh": "项目源数据不可用：{error}",
+        "en": "Project source data unavailable: {error}",
+    },
+    "dlg.project_source.col.source": {"zh": "来源", "en": "Source"},
+    "dlg.project_source.col.record_key": {"zh": "记录键", "en": "Record key"},
+    "dlg.project_source.col.project": {"zh": "项目", "en": "Project"},
+    "dlg.project_source.col.cost_code": {"zh": "Cost Code", "en": "Cost Code"},
+    "dlg.project_source.col.payee": {"zh": "收款方", "en": "Payee"},
+    "dlg.project_source.col.amount": {"zh": "金额", "en": "Amount"},
+    "dlg.project_source.col.link": {"zh": "链接", "en": "Link"},
+    "status.cloud.unavailable_readonly": {
+        "zh": "云端暂时不可用；已验证数据保持只读：{reason}",
+        "en": "Cloud temporarily unavailable; verified rows remain read-only: {reason}",
+    },
+    "status.cloud.live_unavailable": {
+        "zh": "云端数据已验证，但实时更新暂不可用；请刷新或重新连接。",
+        "en": "Cloud data validated; live changes unavailable. Refresh or reconnect to retry.",
+    },
+    "status.cloud.edit_rejected_incomplete": {
+        "zh": "云端数据刷新不完整或无效；编辑已拒绝。",
+        "en": "Cloud data refresh is incomplete or invalid; edit rejected.",
+    },
+    "status.cloud.job_rejected_incomplete": {
+        "zh": "云端数据刷新不完整或无效；任务已拒绝。",
+        "en": "Cloud data refresh is incomplete or invalid; job rejected.",
+    },
+    "status.cloud.saving_field": {
+        "zh": "正在保存字段 {field} 到云端…",
+        "en": "Saving field {field} to cloud…",
+    },
+    "status.cloud.edit_failed_restore": {
+        "zh": "云端编辑失败；将恢复权威值：{error}",
+        "en": "Cloud edit failed; authoritative value will be restored: {error}",
+    },
+    "status.cloud.edit_failed_restored": {
+        "zh": "云端编辑失败；已恢复权威值：{error}",
+        "en": "Cloud edit failed; authoritative value restored: {error}",
+    },
+    "status.cloud.job_already_running": {
+        "zh": "当前范围已有云端任务运行；未启动重复任务。",
+        "en": "A cloud job is already running for this scope; the second request was not started.",
+    },
+    "status.cloud.job_starting": {
+        "zh": "正在启动云端任务 {job}…",
+        "en": "Starting cloud job {job}…",
+    },
+    "status.cloud.job_progress": {"zh": "云端任务：{progress:.0%}", "en": "Cloud job: {progress:.0%}"},
+    "status.cloud.job_failed": {
+        "zh": "云端任务失败：{error}",
+        "en": "Cloud job failed: {error}",
+    },
+    "status.cloud.flow_base_changed": {
+        "zh": "流程查询期间权威数据版本发生变化，请重试。",
+        "en": "The authoritative data changed during the flow query. Retry.",
+    },
+    "status.cloud.flow_page_changed": {
+        "zh": "流程分页期间数据版本、行数或内容发生变化，请重试。",
+        "en": "The data version, row count, or content changed during flow paging. Retry.",
+    },
+    "status.cloud.scope_revalidating": {
+        "zh": "云端数据已变化；正在重新验证，范围内业务数据暂时隐藏。",
+        "en": "Cloud data changed; scoped business data is hidden while authority is revalidated.",
+    },
+    "status.cloud.live_readonly": {
+        "zh": "实时更新暂不可用；已验证数据保持只读。",
+        "en": "Live change stream unavailable; verified data is read-only.",
+    },
+    "status.cloud.row_version_missing": {
+        "zh": "当前行缺少已验证的数据版本；操作已拒绝。",
+        "en": "The current row has no verified data version; action rejected.",
+    },
+    "status.cloud.selected_row_version_missing": {
+        "zh": "选中的行缺少已验证的数据版本；批量操作已拒绝。",
+        "en": "A selected row has no verified data version; batch rejected.",
+    },
+    "status.cloud.flow_loading": {
+        "zh": "云端流程数据正在生成…",
+        "en": "Cloud flow data is building…",
+    },
+    "status.cloud.flow_unavailable": {
+        "zh": "云端流程数据不可用；本地回退已禁用。",
+        "en": "Cloud flow data unavailable; local fallback disabled.",
+    },
+    "status.cloud.flow_readonly": {
+        "zh": "云端权威流程数据：{count:,} 行（只读）",
+        "en": "Cloud-authoritative flow data: {count:,} rows (read-only)",
+    },
+    "status.cloud.analysis_loading": {
+        "zh": "云端分析数据正在生成（只读）…",
+        "en": "Cloud analysis data is building (read-only)…",
+    },
+    "status.cloud.analysis_unavailable": {
+        "zh": "云端分析数据不可用；本地回退已禁用（只读）。",
+        "en": "Cloud analysis data unavailable; local fallback disabled (read-only).",
+    },
+    "status.cloud.analysis_stale": {
+        "zh": "云端分析数据不可用；已隐藏过期缓存，且本地回退已禁用。",
+        "en": "Cloud analysis data unavailable; stale cache is hidden and local fallback is disabled.",
+    },
+    "status.cloud.analysis_cache": {
+        "zh": "云端分析缓存：{count:,} 行（只读）",
+        "en": "Cloud analysis cache: {count:,} rows (read-only)",
+    },
+    "status.cloud.analysis_live": {
+        "zh": "云端权威分析数据：{count:,} 行（只读）",
+        "en": "Cloud authoritative analysis data: {count:,} rows (read-only)",
+    },
+    "status.grid.applying_filters": {"zh": "正在应用筛选…", "en": "Applying filters…"},
+    "status.grid.rendering": {"zh": "正在渲染数据…", "en": "Rendering data…"},
+    "status.grid.too_many": {
+        "zh": "当前显示 {records:,} 条筛选后记录（{rows:,} 行）；超过 {limit:,} 条时建议进一步收窄筛选条件。",
+        "en": "Showing {records:,} filtered records ({rows:,} rows); narrow the filters above {limit:,} records.",
+    },
+    "view_subtitle.cost_summary": {"zh": "跨项目成本大盘", "en": "Cross-project cost overview"},
+    "view_subtitle.project_info": {"zh": "项目主数据与面积信息", "en": "Project master data and area information"},
+    "view_subtitle.project_budget": {"zh": "各项目预算工作簿", "en": "Project budget workbooks"},
+    "view_subtitle.cost_code": {"zh": "按 Cost Code 的动态成本", "en": "Dynamic cost by Cost Code"},
+    "view_subtitle.contract_ledger": {"zh": "合同与变更台账", "en": "Contracts and change orders"},
+    "view_subtitle.flow": {"zh": "Lark / Ramp 流程明细", "en": "Lark / Ramp workflow details"},
+    "view_subtitle.off_process_cost": {"zh": "未走流程的费用录入", "en": "Costs recorded outside workflows"},
+    "view_subtitle.supplier": {"zh": "按供应商汇总", "en": "Summary by supplier"},
+    "view_subtitle.fee_category": {"zh": "人工 / 材料 / 分包 / 其他", "en": "Labor / materials / subcontract / other"},
+    "view_subtitle.metrics": {"zh": "单方 / 单价指标", "en": "Unit-area and unit-price metrics"},
+    "view_subtitle.payment": {"zh": "付款时间线与节奏", "en": "Payment timeline and cadence"},
+    "view_subtitle.cost_report": {"zh": "动态成本报告 / 成本后评估", "en": "Dynamic cost report / post-evaluation"},
+    "view_subtitle.worker_roster": {"zh": "工人与工时", "en": "Workers and labor hours"},
+    "view_subtitle.cost_code_dict": {"zh": "Cost Code 释义字典", "en": "Cost Code definition dictionary"},
     "dlg.account.change_password.submit": {"zh": "确定修改", "en": "Change Password"},
     "dlg.account.change_password.err_missing": {
         "zh": "请填写当前密码和新密码。",
@@ -3045,13 +3278,14 @@ def all_strings() -> dict[str, dict[str, str]]:
 
 def install() -> None:
     """把全部词条 + 列名标签注册进 i18n 全局单例(模块导入时自动调用一次)。"""
-    from costflow.services.i18n import register_labels, register_strings
+    from costflow.services.i18n import register_labels, register_reverse_labels, register_strings
 
     register_strings(all_strings())
     register_labels(HARVESTED_LABELS)  # 先注册收割词条
     register_labels(COLUMN_LABELS)
     register_labels(MENU_LABELS)
     register_labels(UI_LABELS)
+    register_reverse_labels(CANONICAL_ENGLISH_LABELS)
 
 
 install()

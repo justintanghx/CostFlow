@@ -376,9 +376,9 @@ class GroupedHeader(QHeaderView):
         if not text:
             return
         try:
-            from costflow.services.i18n import label as _tr_label
+            from costflow.services.i18n import current_language, label_for_language
 
-            text = _tr_label(text)
+            text = label_for_language(text, current_language())
         except Exception:  # noqa: BLE001 — 翻译失败按原文画, 不影响渲染
             pass
         fm = painter.fontMetrics()

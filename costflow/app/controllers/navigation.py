@@ -88,7 +88,9 @@ class NavigationMixin:
             self._nav_pending_dynamic_branch = str(scope_type or "")
             hint = getattr(self, "lbl_table_hint", None)
             if hint is not None:
-                hint.setText("Loading verified cloud project scope catalog.")
+                from costflow.services.i18n import t
+
+                hint.setText(t("status.cloud.loading_scope_catalog"))
                 hint.setStyleSheet("color: #b06000; font-weight: bold;")
             self._v2_on_toolbar_action("view.cost_summary", {})
             return
@@ -163,9 +165,9 @@ class NavigationMixin:
             return
         hint = getattr(self, "lbl_table_hint", None)
         if hint is not None:
-            hint.setText(
-                "Verified cloud project scope catalog is empty; local fallback is disabled."
-            )
+            from costflow.services.i18n import t
+
+            hint.setText(t("status.cloud.empty_scope_catalog"))
             hint.setStyleSheet("color: #b3261e; font-weight: bold;")
 
     def _nav_on_scope_chosen(self, scope_type: str, scope_key: str) -> None:
@@ -583,6 +585,13 @@ class NavigationMixin:
         if title_lbl is None:
             return
         title, sub = _VIEW_HEADER.get(view_mode, (view_mode, ""))
+        try:
+            from costflow.services.i18n import t
+
+            title = t(f"view.{view_mode}", title)
+            sub = t(f"view_subtitle.{view_mode}", sub)
+        except Exception:
+            pass
         # 有范围时副标题补上范围信息(Phase4 起 scope 非空)。
         scope = getattr(self, "_nav_scope", None)
         if scope is not None:
@@ -596,15 +605,12 @@ class NavigationMixin:
                 else:
                     disp = raw_keys
                 keys = "、".join(disp)
-                sub = f"{sub} · 范围：{keys}" if sub else f"范围：{keys}"
+                from costflow.services.i18n import t
+
+                scope_text = t("status.scope_suffix").format(scope=keys)
+                sub = f"{sub} · {scope_text}" if sub else scope_text
             except Exception:
                 pass
-        try:
-            from costflow.services.i18n import t
-
-            title = t(f"view.{view_mode}", title)
-        except Exception:
-            pass
         title_lbl.setText(title)
         if sub_lbl is not None:
             sub_lbl.setText(sub)

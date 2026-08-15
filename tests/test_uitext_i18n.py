@@ -44,6 +44,15 @@ def test_chinese_mode_is_passthrough(_app):
     assert b.text() == "从 Excel 导入…"
 
 
+def test_chinese_mode_does_not_translate_business_values(_app):
+    from PyQt6.QtWidgets import QLabel
+
+    i18n.set_language("zh")
+    value = QLabel()
+    value.setText("Description")
+    assert value.text() == "Description"
+
+
 def test_unmapped_string_passthrough_even_in_english(_app):
     from PyQt6.QtWidgets import QLabel
 

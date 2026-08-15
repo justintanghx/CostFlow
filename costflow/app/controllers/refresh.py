@@ -865,32 +865,21 @@ class RefreshMixin:
     def _refresh_after_manual_source_import(self) -> None:
         from PyQt6.QtWidgets import QMessageBox
 
-        response = getattr(
-            self,
-            "_manual_source_import_confirmed_response",
-            {},
-        )
+        from costflow.services.i18n import t
         try:
             self.load_default_excel(startup=True)
         except Exception as exc:  # noqa: BLE001 - confirmation already succeeded
             QMessageBox.warning(
                 self,
-                "Import Confirmed; Refresh Failed",
+                t("import.confirmed_refresh_failed.title"),
                 format_source_import_failure(exc),
             )
             return
         self._manual_import_refreshed = True
-        revision = (
-            str(response.get("revision") or "")
-            if isinstance(response, dict)
-            else ""
-        )
-        suffix = f" Server revision: {revision}." if revision else ""
         QMessageBox.information(
             self,
-            "Import Confirmed",
-            "The server import was confirmed and CostFlow is refreshing "
-            f"authoritative data.{suffix}",
+            t("import.confirmed.title"),
+            t("import.confirmed.refreshing"),
         )
 
     def _quit_manual_source_import_loop(self) -> None:

@@ -146,6 +146,9 @@ def test_grid_context_menu_disables_project_entry_without_exact_project_id() -> 
 
 
 def test_source_row_dialog_repaints_authoritative_payload(qapp) -> None:
+    from costflow.services.i18n import set_language
+
+    set_language("zh")
     dialog = SourceRowDataDialog()
     dialog.set_payload(
         {
@@ -167,10 +170,14 @@ def test_source_row_dialog_repaints_authoritative_payload(qapp) -> None:
     ]
     assert any("ramp" in value for value in rendered)
     assert dialog.tree.topLevelItemCount() >= 6
-    assert "Loaded" in dialog.status_label.text()
+    assert dialog.status_label.text() == "已加载权威源数据"
+    assert not any("revision" in value.casefold() or "content_hash" in value for value in rendered)
 
 
 def test_project_dialog_filters_sources_and_emits_keyset_page_request(qapp) -> None:
+    from costflow.services.i18n import set_language
+
+    set_language("zh")
     dialog = ProjectSourceDataDialog(project_id="p-1")
     requests = []
     dialog.page_requested.connect(lambda cursor, sources: requests.append((cursor, sources)))
@@ -196,6 +203,8 @@ def test_project_dialog_filters_sources_and_emits_keyset_page_request(qapp) -> N
 
     assert requests[-1] == ("", ("ramp",))
     assert dialog.table.rowCount() == 1
+    assert dialog.table.columnCount() == 7
+    assert "revision" not in dialog.status_label.text().casefold()
     assert dialog.next_button.isEnabled() is True
     dialog.next_button.click()
     assert requests[-1] == ("cursor-2", ("ramp",))
@@ -289,6 +298,6 @@ def test_row_entry_opens_immediately_then_repaints_from_worker(qapp) -> None:
     loop.exec()
     qapp.processEvents()
 
-    assert "Loaded authoritative" in dialog.status_label.text()
+    assert dialog.status_label.text() == "已加载权威源数据"
     assert dialog.tree.topLevelItemCount() >= 6
     dialog.close()

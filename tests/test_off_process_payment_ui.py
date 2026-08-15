@@ -3,7 +3,6 @@ from __future__ import annotations
 import re
 from types import SimpleNamespace
 
-from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QWidget
 
 from costflow.app.controllers.grid_interaction import GridInteractionMixin
@@ -125,8 +124,9 @@ def test_payment_detail_controller_routes_typed_changes_and_refreshes(qapp, monk
 
     def capture_exec(dialog: OffProcessPaymentDialog) -> int:
         captured["rows"] = dialog.table.rowCount()
-        captured["revision_editable"] = bool(
-            dialog.table.item(0, 4).flags() & Qt.ItemFlag.ItemIsEditable
+        captured["revision_visible"] = any(
+            "revision" in dialog.table.horizontalHeaderItem(index).text().casefold()
+            for index in range(dialog.table.columnCount())
         )
         dialog.table.item(0, 2).setText("1250")
         dialog.save_button.click()
@@ -160,7 +160,7 @@ def test_payment_detail_controller_routes_typed_changes_and_refreshes(qapp, monk
     GridInteractionMixin._v2_show_off_process_payment_details(harness, grid, "offproc-legacy-1")
 
     assert captured["rows"] == 2
-    assert captured["revision_editable"] is False
+    assert captured["revision_visible"] is False
     assert captured["saved"] == [
         {
             "off_process_cost_id": "11111111-1111-1111-1111-111111111111",

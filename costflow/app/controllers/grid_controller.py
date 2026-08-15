@@ -2759,12 +2759,12 @@ class GridMixin:
         if hasattr(self, "lbl_table_hint"):
             state = str(getattr(self, "_business_api_flow_projection_state", ""))
             if state == "loading":
-                self.lbl_table_hint.setText("Cloud flow projection is loading...")
+                self.lbl_table_hint.setText(t("status.cloud.flow_loading"))
             elif state == "api_unavailable":
-                self.lbl_table_hint.setText("Cloud flow projection unavailable; local fallback disabled.")
+                self.lbl_table_hint.setText(t("status.cloud.flow_unavailable"))
             else:
                 self.lbl_table_hint.setText(
-                    f"Cloud-authoritative flow projection: {len(rows):,} rows (read-only)"
+                    t("status.cloud.flow_readonly").format(count=len(rows))
                 )
             self.lbl_table_hint.setStyleSheet("color: #174ea6; font-weight: bold;")
 
@@ -2875,25 +2875,19 @@ class GridMixin:
             return
         state = str(getattr(self, "_business_api_analysis_projection_state", "") or "")
         if state == "loading":
-            text = "Cloud analysis projection is loading (read-only)."
+            text = t("status.cloud.analysis_loading")
             color = "#b06000"
         elif state == "api_unavailable":
-            text = (
-                "Cloud analysis projection unavailable; "
-                "local fallback disabled (read-only)."
-            )
+            text = t("status.cloud.analysis_unavailable")
             color = "#b3261e"
         elif state == "api_cache_stale":
-            text = (
-                "Cloud analysis projection unavailable; stale cache is hidden "
-                "and local fallback is disabled."
-            )
+            text = t("status.cloud.analysis_stale")
             color = "#b3261e"
         elif state == "api_cache":
-            text = f"Cloud analysis projection cache: {len(rows):,} rows (read-only)."
+            text = t("status.cloud.analysis_cache").format(count=len(rows))
             color = "#174ea6"
         else:
-            text = f"Cloud analysis projection live: {len(rows):,} rows (read-only)."
+            text = t("status.cloud.analysis_live").format(count=len(rows))
             color = "#174ea6"
         hint.setText(text)
         hint.setStyleSheet(f"color: {color}; font-weight: bold;")
@@ -3031,7 +3025,7 @@ class GridMixin:
             )
 
             if hasattr(self, "lbl_table_hint"):
-                self.lbl_table_hint.setText("正在应用筛选...")
+                self.lbl_table_hint.setText(t("status.grid.applying_filters"))
                 self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
                 # 卡顿根治 P3: 不再 processEvents()——它会把队列里的后台事件放进本次刷新中途
                 # 执行(重入风险 + 计时污染, owner 101 秒黑洞的一部分)。label 靠正常事件循环绘制。
@@ -3179,7 +3173,7 @@ class GridMixin:
                 self._v2_update_grid_summary_bar(records, rows)
                 if hasattr(self, "lbl_table_hint"):
                     self.lbl_table_hint.setText(
-                        f"项目信息表：共 {len(rows):,} 个 Project master 项目。"
+                        t("hint.project_info.count").format(count=len(rows))
                     )
                     self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
                 return
@@ -3207,7 +3201,9 @@ class GridMixin:
                 self._v2_update_header_markers()
                 self._v2_update_grid_summary_bar(records, rows)
                 if hasattr(self, "lbl_table_hint"):
-                    self.lbl_table_hint.setText(f"科目释义：共 {len(rows):,} 条科目。")
+                    self.lbl_table_hint.setText(
+                        t("hint.cost_code_dict.count").format(count=len(rows))
+                    )
                     self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
                 return
             if getattr(self._v2_view_mode, "value", "") == "off_process_cost":
@@ -3236,7 +3232,7 @@ class GridMixin:
                 self._v2_update_grid_summary_bar(records, rows)
                 if hasattr(self, "lbl_table_hint"):
                     real = sum(1 for r in rows if not r.raw_cells.get("is_blank_add"))
-                    self.lbl_table_hint.setText(f"无流程成本：共 {real:,} 条。")
+                    self.lbl_table_hint.setText(t("hint.off_process.count").format(count=real))
                     self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
                 return
             if getattr(self._v2_view_mode, "value", "") == "contract_ledger":
@@ -3466,7 +3462,10 @@ class GridMixin:
                     )
                     unconfirmed = len(rows) - confirmed
                     self.lbl_table_hint.setText(
-                        f"成本汇总：Project master {confirmed:,} 行，未确认区域 {unconfirmed:,} 行。"
+                        t("hint.cost_summary.counts").format(
+                            confirmed=confirmed,
+                            unconfirmed=unconfirmed,
+                        )
                     )
                     self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
                 return
@@ -3670,7 +3669,9 @@ class GridMixin:
         self._v2_update_header_markers()
         self._v2_update_grid_summary_bar(records, rows)
         if hasattr(self, "lbl_table_hint"):
-            self.lbl_table_hint.setText(f"合同台账：共 {len(self._v2_base_grid_rows):,} 行。")
+            self.lbl_table_hint.setText(
+                t("hint.contract_ledger.count").format(count=len(self._v2_base_grid_rows))
+            )
             self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
 
     def _v2_on_contract_ledger_build_done(self, token, raw_rows) -> None:
@@ -3745,7 +3746,7 @@ class GridMixin:
         self._v2_ensure_splits_for_records(records)
         self._v2_perf("v2_refresh.ensure_splits", t0, records=len(records))
         if hasattr(self, "lbl_table_hint"):
-            self.lbl_table_hint.setText("正在渲染数据展示栏...")
+            self.lbl_table_hint.setText(t("status.grid.rendering"))
             self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
             # P3: 同上, 不再 processEvents()。
         warn_too_many = len(records) > self.V2_GRID_WARN_RECORD_COUNT
@@ -4061,8 +4062,11 @@ class GridMixin:
         if hasattr(self, "lbl_table_hint"):
             if warn_too_many:
                 self.lbl_table_hint.setText(
-                    f"当前显示 {len(records):,} 条筛选后记录（{len(rows):,} 行）；"
-                    f"超过 {self.V2_GRID_WARN_RECORD_COUNT:,} 条时建议进一步收窄筛选条件。"
+                    t("status.grid.too_many").format(
+                        records=len(records),
+                        rows=len(rows),
+                        limit=self.V2_GRID_WARN_RECORD_COUNT,
+                    )
                 )
                 self.lbl_table_hint.setStyleSheet("color: #d93025; font-weight: bold;")
             else:

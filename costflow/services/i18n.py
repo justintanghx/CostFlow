@@ -93,17 +93,36 @@ class Translator:
             self._labels_zh_to_en[zh] = en
             self._labels_en_to_zh[en] = zh
 
+    def register_reverse_labels(self, mapping: Dict[str, str]) -> None:
+        """Register canonical English-to-Chinese system labels.
+
+        Several legacy column definitions were authored in English.  A plain
+        reversal of the harvested Chinese-to-English table is not reliable
+        because generic English labels such as ``Cost Code`` have multiple
+        Chinese source phrases.  This explicit table resolves only UI chrome;
+        business cell values never pass through :meth:`label`.
+        """
+        for en, zh in (mapping or {}).items():
+            if en and zh:
+                self._labels_en_to_zh[str(en)] = str(zh)
+
     def label(self, text: str) -> str:
-        """渲染期翻译已硬编码的中文标签: 英文界面且该中文有映射 → 英文, 否则原样返回。"""
+        """Translate a Chinese-authored system label for the English UI.
+
+        This compatibility helper is intentionally one-way because the global
+        Qt hook cannot distinguish a QLabel used as chrome from one displaying
+        a business value.  Explicit presentation surfaces use
+        :meth:`label_for_language` for safe two-way system-label rendering.
+        """
+        raw = str(text)
         if self._lang == LANG_EN:
-            raw = str(text)
             mapped = self._labels_zh_to_en.get(raw)
             if mapped is not None:
                 return mapped
             if _CJK_RE.search(raw):
                 self._unmapped_labels.add(raw)
-            return text
-        return text
+            return raw
+        return raw
 
     def label_for_language(self, text: str, lang: str) -> str:
         """Translate a registered system label for an explicit target language."""
@@ -203,6 +222,10 @@ def register_strings(strings: Dict[str, Dict[str, str]]) -> None:
 
 def register_labels(mapping: Dict[str, str]) -> None:
     _translator.register_labels(mapping)
+
+
+def register_reverse_labels(mapping: Dict[str, str]) -> None:
+    _translator.register_reverse_labels(mapping)
 
 
 def add_listener(callback: Callable[[], None]) -> None:

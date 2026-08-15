@@ -19,6 +19,8 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
+from costflow.services.i18n import t
+
 
 class SourceRowDataDialog(QDialog):
     """Display one server-authoritative raw/canonical source record."""
@@ -27,22 +29,22 @@ class SourceRowDataDialog(QDialog):
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Source Row")
+        self.setWindowTitle(t("dlg.source_row.title"))
         self.resize(780, 620)
         layout = QVBoxLayout(self)
-        self.status_label = QLabel("Loading authoritative source row…", self)
+        self.status_label = QLabel(t("dlg.source_row.loading"), self)
         layout.addWidget(self.status_label)
         self.tree = QTreeWidget(self)
         self.tree.setColumnCount(2)
-        self.tree.setHeaderLabels(["Field", "Value"])
+        self.tree.setHeaderLabels([t("dlg.source_data.field"), t("dlg.source_data.value")])
         self.tree.setEditTriggers(QTreeWidget.EditTrigger.NoEditTriggers)
         layout.addWidget(self.tree, 1)
         controls = QHBoxLayout()
         controls.addStretch(1)
-        self.cancel_button = QPushButton("Cancel", self)
+        self.cancel_button = QPushButton(t("common.cancel"), self)
         self.cancel_button.clicked.connect(self.cancel_requested)
         controls.addWidget(self.cancel_button)
-        close_button = QPushButton("Close", self)
+        close_button = QPushButton(t("about.close"), self)
         close_button.clicked.connect(self.close)
         controls.addWidget(close_button)
         layout.addLayout(controls)
@@ -53,18 +55,15 @@ class SourceRowDataDialog(QDialog):
             "source_type",
             "record_key",
             "url",
-            "revision",
-            "projection_revision",
-            "content_hash",
         ):
             self._item(self.tree.invisibleRootItem(), key, payload.get(key))
-        for section_key, label in (
-            ("raw_fields", "Raw fields"),
-            ("canonical_fields", "Canonical fields"),
-            ("provenance", "Provenance"),
-            ("recognition", "Recognition"),
+        for section_key, label_key in (
+            ("raw_fields", "dlg.source_data.raw_fields"),
+            ("canonical_fields", "dlg.source_data.canonical_fields"),
+            ("provenance", "dlg.source_data.provenance"),
+            ("recognition", "dlg.source_data.recognition"),
         ):
-            parent = QTreeWidgetItem([label, ""])
+            parent = QTreeWidgetItem([t(label_key), ""])
             self.tree.addTopLevelItem(parent)
             value = payload.get(section_key)
             if isinstance(value, dict):
@@ -74,12 +73,12 @@ class SourceRowDataDialog(QDialog):
                 for index, item in enumerate(value, start=1):
                     self._item(parent, str(index), item)
             parent.setExpanded(True)
-        self.status_label.setText("Loaded authoritative source row")
+        self.status_label.setText(t("dlg.source_row.loaded"))
         self.cancel_button.setEnabled(False)
         self.tree.resizeColumnToContents(0)
 
     def set_error(self, message: str) -> None:
-        self.status_label.setText(f"Source row unavailable: {message}")
+        self.status_label.setText(t("dlg.source_row.unavailable").format(error=message))
         self.cancel_button.setEnabled(False)
 
     @staticmethod
@@ -100,47 +99,55 @@ class ProjectSourceDataDialog(QDialog):
     cancel_requested = pyqtSignal()
 
     _SOURCE_FILTERS = (
-        ("All sources", ()),
-        ("Speed Lark", ("speed_lark",)),
-        ("Payment Lark", ("payment_lark",)),
-        ("Ramp", ("ramp",)),
+        ("dlg.source_data.all_sources", ()),
+        ("dlg.source_data.speed_lark", ("speed_lark",)),
+        ("dlg.source_data.payment_lark", ("payment_lark",)),
+        ("dlg.source_data.ramp", ("ramp",)),
     )
 
     def __init__(self, *, project_id: str, parent=None) -> None:
         super().__init__(parent)
         self.project_id = str(project_id or "")
         self._next_cursor = ""
-        self.setWindowTitle(f"Project Source Data — {self.project_id}")
+        self.setWindowTitle(t("dlg.project_source.title").format(project=self.project_id))
         self.resize(980, 650)
         layout = QVBoxLayout(self)
         toolbar = QHBoxLayout()
-        toolbar.addWidget(QLabel("Source:", self))
+        toolbar.addWidget(QLabel(t("dlg.project_source.source"), self))
         self.source_filter = QComboBox(self)
-        for label, sources in self._SOURCE_FILTERS:
-            self.source_filter.addItem(label, sources)
+        for label_key, sources in self._SOURCE_FILTERS:
+            self.source_filter.addItem(t(label_key), sources)
         self.source_filter.currentIndexChanged.connect(self.request_first_page)
         toolbar.addWidget(self.source_filter)
-        self.status_label = QLabel("Ready", self)
+        self.status_label = QLabel(t("dlg.project_source.ready"), self)
         toolbar.addWidget(self.status_label, 1)
         layout.addLayout(toolbar)
         self.table = QTableWidget(self)
-        self.table.setColumnCount(8)
+        self.table.setColumnCount(7)
         self.table.setHorizontalHeaderLabels(
-            ["Source", "Record key", "Project", "Cost code", "Payee", "Amount", "Link", "Hash"]
+            [
+                t("dlg.project_source.col.source"),
+                t("dlg.project_source.col.record_key"),
+                t("dlg.project_source.col.project"),
+                t("dlg.project_source.col.cost_code"),
+                t("dlg.project_source.col.payee"),
+                t("dlg.project_source.col.amount"),
+                t("dlg.project_source.col.link"),
+            ]
         )
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         layout.addWidget(self.table, 1)
         controls = QHBoxLayout()
         controls.addStretch(1)
-        self.next_button = QPushButton("Next page", self)
+        self.next_button = QPushButton(t("dlg.project_source.next_page"), self)
         self.next_button.setEnabled(False)
         self.next_button.clicked.connect(self.request_next_page)
         controls.addWidget(self.next_button)
-        self.cancel_button = QPushButton("Cancel", self)
+        self.cancel_button = QPushButton(t("common.cancel"), self)
         self.cancel_button.clicked.connect(self.cancel_requested)
         controls.addWidget(self.cancel_button)
-        close_button = QPushButton("Close", self)
+        close_button = QPushButton(t("about.close"), self)
         close_button.clicked.connect(self.close)
         controls.addWidget(close_button)
         layout.addLayout(controls)
@@ -157,7 +164,7 @@ class ProjectSourceDataDialog(QDialog):
             self._request(self._next_cursor)
 
     def _request(self, cursor: str) -> None:
-        self.status_label.setText("Loading authoritative project source data…")
+        self.status_label.setText(t("dlg.project_source.loading"))
         self.cancel_button.setEnabled(True)
         self.next_button.setEnabled(False)
         self.page_requested.emit(str(cursor or ""), self.selected_sources())
@@ -177,7 +184,6 @@ class ProjectSourceDataDialog(QDialog):
                 canonical.get("payee"),
                 canonical.get("amount"),
                 row.get("url"),
-                row.get("content_hash"),
             )
             for column, value in enumerate(values):
                 item = QTableWidgetItem("" if value is None else str(value))
@@ -186,11 +192,9 @@ class ProjectSourceDataDialog(QDialog):
         self._next_cursor = str(payload.get("next_cursor") or "")
         self.next_button.setEnabled(bool(payload.get("has_more") and self._next_cursor))
         self.cancel_button.setEnabled(False)
-        self.status_label.setText(
-            f"Loaded {len(rows)} rows at revision {payload.get('projection_revision') or ''}"
-        )
+        self.status_label.setText(t("dlg.project_source.loaded").format(count=len(rows)))
 
     def set_error(self, message: str) -> None:
-        self.status_label.setText(f"Project source data unavailable: {message}")
+        self.status_label.setText(t("dlg.project_source.unavailable").format(error=message))
         self.next_button.setEnabled(False)
         self.cancel_button.setEnabled(False)

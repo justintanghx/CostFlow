@@ -59,6 +59,7 @@ def build_cloud_financial_display(
     expected_query_hash: str = "",
     expected_total_count: int | None = None,
     expected_result_content_hash: str = "",
+    language: str = "en",
 ) -> CloudFinancialDisplay:
     """Validate the server contract and bind one complete authoritative total.
 
@@ -112,9 +113,11 @@ def build_cloud_financial_display(
         for key, value in _mapping(contract.get("metrics")).items()
     }
     revision = str(snapshot_revision or "").strip()
-    summary = (
-        f"All filtered results: {detail_count:,} detail rows | "
-        f"detail amount {detail_total:,.2f}"
+    from costflow.services.i18n import t_for_language
+
+    summary = t_for_language("status.authoritative_financial_summary", language).format(
+        count=detail_count,
+        amount=detail_total,
     )
     return CloudFinancialDisplay(
         view_key=str(view_key or ""),

@@ -109,6 +109,29 @@ class CostCodeDictTest(unittest.TestCase):
         self.assertEqual(codes[-1], "")  # 空白新增行置底
         self.assertEqual(codes[:-1], ["02-00-0000", "06-09-0000", "06-11-0010", "10-00-0000"])
 
+    def test_dictionary_business_text_is_never_translated_by_ui_language(self):
+        from costflow.services.i18n import set_language
+        from costflow.views.presenter import build_cost_code_dict_rows
+
+        dao = CostCodeDictDAO(self.db)
+        dao.upsert(
+            "local",
+            "01-00-0000",
+            description="Description",
+            desc_zh="公司标准中文释义",
+            scope_en="Explanation of Scope",
+            scope_zh="公司标准范围",
+        )
+
+        for language in ("zh", "en"):
+            set_language(language)
+            row = build_cost_code_dict_rows(self.db)[0]
+            self.assertEqual(row.cells["ccd_desc"], "Description")
+            self.assertEqual(row.cells["ccd_desc_zh"], "公司标准中文释义")
+            self.assertEqual(row.cells["ccd_scope_en"], "Explanation of Scope")
+            self.assertEqual(row.cells["ccd_scope_zh"], "公司标准范围")
+        set_language("zh")
+
     def test_subject_view_uses_normalized_cost_code_order_for_manual_additions(self):
         from costflow.project_map import ProjectIndex, ProjectResolver
         from costflow.split_engine import SplitEngine

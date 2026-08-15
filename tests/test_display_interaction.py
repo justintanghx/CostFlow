@@ -29,6 +29,26 @@ def test_d1_nonproject_scope_keeps_key(main_window):
     assert "Alice" in win._v2_content_subtitle.text()
 
 
+def test_view_header_and_scope_are_bidirectional_but_business_name_is_not_translated(main_window):
+    from costflow.services.i18n import set_language
+    from costflow.services.scoped_views import Scope
+
+    win = main_window
+    win._nav_scope = Scope("project_id", "p-1")
+    win._nav_pid_names_cache = {"p-1": "Description"}
+
+    set_language("zh")
+    win._nav_update_header("cost_code_dict")
+    assert win._v2_content_title.text() == "科目释义"
+    assert win._v2_content_subtitle.text() == "Cost Code 释义字典 · 范围：Description"
+
+    set_language("en")
+    win._nav_update_header("cost_code_dict")
+    assert win._v2_content_title.text() == "Cost Code Dictionary"
+    assert win._v2_content_subtitle.text() == "Cost Code definition dictionary · Scope: Description"
+    set_language("zh")
+
+
 def test_d3_sync_applied_invalidates_name_cache(main_window, monkeypatch):
     # #8 收尾: 云端同步拉到新主数据(applied>0)→ 项目名缓存失效, 下次取即显最新名。
     win = main_window

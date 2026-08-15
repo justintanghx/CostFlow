@@ -20,6 +20,7 @@ from costflow.services.cloud_runtime import (
     canonical_flow_content_hash,
 )
 from costflow.services.cloud_view_authority import CloudAuthorityState
+from costflow.services.i18n import current_language, label_for_language, t
 from costflow.services.ui_responsiveness import UiEventLoopGapProbe
 from costflow.views.grid import GridRow
 from costflow.views.grid_columns import ViewMode, visible_columns
@@ -238,7 +239,7 @@ class CloudAuthorityMixin:
         if hint is None:
             return message
         if message:
-            hint.setText(f"Cloud temporarily unavailable; verified rows remain read-only: {message}")
+            hint.setText(t("status.cloud.unavailable_readonly").format(reason=message))
             hint.setStyleSheet("color: #b06000; font-weight: bold;")
             return message
         snapshot = self.__dict__.get("_v2_cloud_snapshot")
@@ -247,11 +248,14 @@ class CloudAuthorityMixin:
             rows = tuple(getattr(snapshot, "rows", ()) or ())
             total = int(getattr(snapshot, "total_count", len(rows)) or len(rows))
             if str(getattr(snapshot, "state", "") or "") == "verified_empty":
-                hint.setText("No data exists in the current scope.")
+                hint.setText(t("status.cloud.current_scope_empty"))
             else:
                 hint.setText(
-                    f"Cloud authoritative {getattr(mode, 'value', mode)}: "
-                    f"{len(rows):,}/{total:,} rows"
+                    t("status.cloud.authoritative_rows").format(
+                        view=t(f"view.{getattr(mode, 'value', mode)}"),
+                        loaded=len(rows),
+                        total=total,
+                    )
                 )
             hint.setStyleSheet("color: #107c41; font-weight: bold;")
         return ""
@@ -822,7 +826,7 @@ class CloudAuthorityMixin:
         worker.start()
         hint = getattr(self, "lbl_table_hint", None)
         if hint is not None:
-            hint.setText("Querying the complete authoritative flow revision…")
+            hint.setText(t("status.cloud.loading_complete_flow"))
             hint.setStyleSheet("color: #b06000; font-weight: bold;")
         return True
 
@@ -867,8 +871,11 @@ class CloudAuthorityMixin:
         hint = getattr(self, "lbl_table_hint", None)
         if hint is not None:
             hint.setText(
-                f"Cloud authoritative flow: {len(rows):,}/"
-                f"{self._v2_cloud_flow_total_count:,} rows"
+                t("status.cloud.authoritative_rows").format(
+                    view=t("view.flow"),
+                    loaded=len(rows),
+                    total=self._v2_cloud_flow_total_count,
+                )
             )
             hint.setStyleSheet("color: #107c41; font-weight: bold;")
         return True
@@ -947,7 +954,7 @@ class CloudAuthorityMixin:
             self._v2_cloud_flow_resume_action = resume_action
         hint = getattr(self, "lbl_table_hint", None)
         if hint is not None:
-            hint.setText("Loading authoritative cloud snapshot (read-only).")
+            hint.setText(t("status.cloud.loading_snapshot"))
             hint.setStyleSheet("color: #b06000; font-weight: bold;")
         worker = CloudSnapshotWorker(
             state=state,
@@ -1267,11 +1274,14 @@ class CloudAuthorityMixin:
         hint = getattr(self, "lbl_table_hint", None)
         if hint is not None:
             if snapshot_state == "verified_empty":
-                hint.setText("No data exists in the current scope.")
+                hint.setText(t("status.cloud.current_scope_empty"))
             else:
                 hint.setText(
-                    f"Cloud authoritative {mode.value}: {len(rows):,}"
-                    f"/{int(getattr(snapshot, 'total_count', len(rows)) or len(rows)):,} rows"
+                    t("status.cloud.authoritative_rows").format(
+                        view=t(f"view.{mode.value}"),
+                        loaded=len(rows),
+                        total=int(getattr(snapshot, "total_count", len(rows)) or len(rows)),
+                    )
                 )
             hint.setStyleSheet("color: #107c41; font-weight: bold;")
         self._v2_update_transient_read_only_state()
@@ -1320,7 +1330,7 @@ class CloudAuthorityMixin:
         ):
             self._v2_publish_cloud_candidate_error(
                 ViewMode.FLOW,
-                "Cloud flow query changed its verified base revision.",
+                t("status.cloud.flow_base_changed"),
             )
             return
         rows, flat_layout = self._v2_cloud_grid_rows(snapshot, ViewMode.FLOW)
@@ -1357,8 +1367,9 @@ class CloudAuthorityMixin:
         hint = getattr(self, "lbl_table_hint", None)
         if hint is not None:
             hint.setText(
-                f"Cloud authoritative flow query: {len(rows):,}/"
-                f"{snapshot.total_count:,} rows"
+                t("status.cloud.authoritative_rows").format(
+                    view=t("view.flow"), loaded=len(rows), total=snapshot.total_count
+                )
             )
             hint.setStyleSheet("color: #107c41; font-weight: bold;")
         dialog = self.__dict__.get("_v2_cloud_flow_search_dialog")
@@ -1406,7 +1417,7 @@ class CloudAuthorityMixin:
         ):
             self._v2_publish_cloud_candidate_error(
                 mode,
-                "Cloud flow continuation changed revision, count, or logical hash.",
+                t("status.cloud.flow_page_changed"),
             )
             return
         current_keys = {str(row.get("row_key") or "") for row in current.rows}
@@ -1501,7 +1512,9 @@ class CloudAuthorityMixin:
         hint = getattr(self, "lbl_table_hint", None)
         if hint is not None:
             hint.setText(
-                f"Cloud authoritative flow: {len(base_rows):,}/{expected_total:,} rows"
+                t("status.cloud.authoritative_rows").format(
+                    view=t("view.flow"), loaded=len(base_rows), total=expected_total
+                )
             )
             hint.setStyleSheet("color: #107c41; font-weight: bold;")
         self._v2_update_transient_read_only_state()
@@ -1556,6 +1569,7 @@ class CloudAuthorityMixin:
             expected_result_content_hash=str(
                 getattr(snapshot, "result_content_hash", "") or ""
             ),
+            language=current_language(),
         )
         columns = visible_columns(mode, getattr(self, "_v2_hidden_keys", set()))
         footer = None
@@ -1566,7 +1580,7 @@ class CloudAuthorityMixin:
                 level=0,
                 is_group=True,
                 cells={
-                    columns[0].key: "Total (all filtered results)",
+                    columns[0].key: t("status.authoritative_total"),
                     **display.footer_cells,
                 },
                 raw_cells=dict(display.footer_raw_cells),
@@ -1589,12 +1603,36 @@ class CloudAuthorityMixin:
 
         metrics = display.project_metrics
         cards = [
-            ("Projects", f"{display.project_count:,}", theme.ACCENT),
-            ("Budget", f"${metrics.get('budget_amount', 0.0):,.0f}", "#2F6FED"),
-            ("Dynamic Cost", f"${metrics.get('dynamic_cost', 0.0):,.0f}", "#16A34A"),
-            ("Incurred", f"${metrics.get('incurred_cost', 0.0):,.0f}", "#0E9F8E"),
-            ("Pending", f"${metrics.get('pending_cost', 0.0):,.0f}", "#D9941F"),
-            ("Remaining Unpaid", f"${metrics.get('remaining_unpaid', 0.0):,.0f}", "#6366F1"),
+            (
+                label_for_language("Projects", current_language()),
+                f"{display.project_count:,}",
+                theme.ACCENT,
+            ),
+            (
+                label_for_language("Budget", current_language()),
+                f"${metrics.get('budget_amount', 0.0):,.0f}",
+                "#2F6FED",
+            ),
+            (
+                label_for_language("Dynamic Cost", current_language()),
+                f"${metrics.get('dynamic_cost', 0.0):,.0f}",
+                "#16A34A",
+            ),
+            (
+                label_for_language("Incurred", current_language()),
+                f"${metrics.get('incurred_cost', 0.0):,.0f}",
+                "#0E9F8E",
+            ),
+            (
+                label_for_language("Pending", current_language()),
+                f"${metrics.get('pending_cost', 0.0):,.0f}",
+                "#D9941F",
+            ),
+            (
+                label_for_language("Remaining Unpaid", current_language()),
+                f"${metrics.get('remaining_unpaid', 0.0):,.0f}",
+                "#6366F1",
+            ),
         ]
         strip.set_cards(cards)
         strip.setVisible(True)
@@ -1651,10 +1689,7 @@ class CloudAuthorityMixin:
         if self.__dict__.pop("_v2_skip_cloud_change_listener_once", False):
             hint = getattr(self, "lbl_table_hint", None)
             if hint is not None:
-                hint.setText(
-                    "Cloud snapshot validated; live cloud changes unavailable. "
-                    "Refresh or reconnect to retry."
-                )
+                hint.setText(t("status.cloud.live_unavailable"))
                 hint.setStyleSheet("color: #b06000; font-weight: bold;")
             return
         runtime = self._v2_cloud_runtime_instance()
@@ -1793,8 +1828,11 @@ class CloudAuthorityMixin:
                 hint = getattr(self, "lbl_table_hint", None)
                 if hint is not None:
                     hint.setText(
-                        f"Cloud authoritative flow: {snapshot.total_count:,}/"
-                        f"{snapshot.total_count:,} rows"
+                        t("status.cloud.authoritative_rows").format(
+                            view=t("view.flow"),
+                            loaded=snapshot.total_count,
+                            total=snapshot.total_count,
+                        )
                     )
                     hint.setStyleSheet("color: #107c41; font-weight: bold;")
                 if footer_valid:
@@ -1807,8 +1845,7 @@ class CloudAuthorityMixin:
         )
         if callable(clear_scoped_workbenches):
             clear_scoped_workbenches(
-                "Cloud revision changed; scoped business data is hidden "
-                "until online authority is revalidated."
+                t("status.cloud.scope_revalidating")
             )
         prefetch_permissions = getattr(
             self,
@@ -1829,7 +1866,7 @@ class CloudAuthorityMixin:
                 int(self.__dict__.get("_v2_cloud_transport_epoch") or 0) + 1
             )
             self._v2_cloud_sse_unavailable_reason = (
-                "live change stream unavailable; verified revision is read-only"
+                t("status.cloud.live_readonly")
             )
             self._v2_update_transient_read_only_state()
             return
@@ -2795,7 +2832,7 @@ class CloudAuthorityMixin:
         if not create and not row_meta:
             self._v2_publish_cloud_empty_state(
                 getattr(self, "_v2_view_mode", ViewMode.FLOW),
-                "Cloud row revision is unavailable; business action rejected.",
+                t("status.cloud.row_version_missing"),
             )
             return True
         factory = self.__dict__.get("_v2_cloud_mutation_factory")
@@ -2874,7 +2911,7 @@ class CloudAuthorityMixin:
             if not create and not row_meta:
                 self._v2_publish_cloud_empty_state(
                     getattr(self, "_v2_view_mode", ViewMode.FLOW),
-                    "A selected cloud row has no verified revision; batch rejected.",
+                    t("status.cloud.selected_row_version_missing"),
                 )
                 return True
             operation_id = uuid.uuid4().hex
@@ -2907,7 +2944,7 @@ class CloudAuthorityMixin:
         ):
             hint = getattr(self, "lbl_table_hint", None)
             if hint is not None:
-                hint.setText("Cloud snapshot refresh is incomplete or invalid; edit rejected.")
+                hint.setText(t("status.cloud.edit_rejected_incomplete"))
                 hint.setStyleSheet("color: #b3261e; font-weight: bold;")
             return False
         queue = self.__dict__.setdefault("_v2_cloud_mutation_queue", [])
@@ -2964,7 +3001,7 @@ class CloudAuthorityMixin:
         suffix = f" ({queued} queued)" if queued else ""
         hint = getattr(self, "lbl_table_hint", None)
         if hint is not None:
-            hint.setText(f"Saving {field_key} to cloud...{suffix}")
+            hint.setText(t("status.cloud.saving_field").format(field=field_key) + suffix)
             hint.setStyleSheet("color: #b06000; font-weight: bold;")
 
     def _v2_take_active_mutation(self, generation: int):
@@ -3036,8 +3073,9 @@ class CloudAuthorityMixin:
             hint = getattr(self, "lbl_table_hint", None)
             if hint is not None:
                 hint.setText(
-                    "Cloud edit failed; authoritative value will be restored: "
-                    f"{self._v2_cloud_last_mutation_error}"
+                    t("status.cloud.edit_failed_restore").format(
+                        error=self._v2_cloud_last_mutation_error
+                    )
                 )
                 hint.setStyleSheet("color: #b3261e; font-weight: bold;")
         if retry_entry is None:
@@ -3060,7 +3098,7 @@ class CloudAuthorityMixin:
             return
         hint = getattr(self, "lbl_table_hint", None)
         if hint is not None:
-            hint.setText(f"Cloud edit failed; authoritative value restored: {error}")
+            hint.setText(t("status.cloud.edit_failed_restored").format(error=error))
             hint.setStyleSheet("color: #b3261e; font-weight: bold;")
 
     def _v2_start_authoritative_job(self, command) -> bool:
@@ -3072,7 +3110,7 @@ class CloudAuthorityMixin:
         ):
             hint = getattr(self, "lbl_table_hint", None)
             if hint is not None:
-                hint.setText("Cloud snapshot refresh is incomplete or invalid; job rejected.")
+                hint.setText(t("status.cloud.job_rejected_incomplete"))
                 hint.setStyleSheet("color: #b3261e; font-weight: bold;")
             return False
         scope = getattr(command, "scope", None)
@@ -3084,10 +3122,7 @@ class CloudAuthorityMixin:
         if previous is not None and previous.isRunning():
             hint = getattr(self, "lbl_table_hint", None)
             if hint is not None:
-                hint.setText(
-                    "A cloud job is already running for this scope; "
-                    "the second request was not started."
-                )
+                hint.setText(t("status.cloud.job_already_running"))
                 hint.setStyleSheet("color: #b06000; font-weight: bold;")
             return False
         workers.pop(signature, None)
@@ -3132,7 +3167,7 @@ class CloudAuthorityMixin:
         )
         hint = getattr(self, "lbl_table_hint", None)
         if hint is not None:
-            hint.setText(f"Starting cloud job {job_type}...")
+            hint.setText(t("status.cloud.job_starting").format(job=job_type))
             hint.setStyleSheet("color: #b06000; font-weight: bold;")
         return self._v2_start_authoritative_job(command)
 
@@ -3141,7 +3176,11 @@ class CloudAuthorityMixin:
             return
         hint = getattr(self, "lbl_table_hint", None)
         if hint is not None:
-            hint.setText(f"Cloud job: {float(getattr(status, 'progress', 0) or 0):.0%}")
+            hint.setText(
+                t("status.cloud.job_progress").format(
+                    progress=float(getattr(status, "progress", 0) or 0)
+                )
+            )
 
     def _v2_on_authoritative_job_completed(self, generation, status) -> None:
         signature = self._v2_finish_authoritative_job(generation)
@@ -3159,7 +3198,7 @@ class CloudAuthorityMixin:
             return
         hint = getattr(self, "lbl_table_hint", None)
         if hint is not None:
-            hint.setText(f"Cloud job failed: {error}")
+            hint.setText(t("status.cloud.job_failed").format(error=error))
             hint.setStyleSheet("color: #b3261e; font-weight: bold;")
 
     def _v2_finish_authoritative_job(self, generation: int):
