@@ -27,14 +27,18 @@ from .widget_projections import cost_report_widget_payload, project_budget_widge
 SCHEMA_VERSION = "cloud_ui_snapshot.v1"
 
 CONTRACT_LEDGER_FIELDS = {
+    "led_seq": "sequence",
     "led_projects": "project_id",
     "led_scope": "contract_name",
     "led_vendor_name": "vendor_name",
+    "led_recognized_vendor": "recognized_vendor_name",
     "led_contracting_method": "contracting_method",
     "led_award_status": "award_status",
     "led_contract_amount": "contract_amount",
     "led_signed_date": "signed_date",
     "led_remark": "remark",
+    "led_preview_link": "preview_url",
+    "led_download_link": "download_url",
 }
 
 CONTRACT_LEDGER_LINE_FIELDS = {
@@ -44,6 +48,7 @@ CONTRACT_LEDGER_LINE_FIELDS = {
 }
 
 COST_CODE_DICT_FIELDS = {
+    "ccd_code": "code",
     "ccd_desc": "description",
     "ccd_desc_zh": "desc_zh",
     "ccd_scope_en": "scope_en",
@@ -79,6 +84,15 @@ WORKER_ROSTER_FIELDS = {
 }
 
 READ_ONLY_DERIVED_FIELDS_BY_VIEW = {
+    "contract_ledger": frozenset(
+        {
+            "led_seq",
+            "led_recognized_vendor",
+            "led_preview_link",
+            "led_download_link",
+        }
+    ),
+    "cost_code_dict": frozenset({"ccd_code"}),
     "off_process_cost": frozenset({"op_paid_amount"}),
     "worker_roster": frozenset({"wk_applied_amount"}),
 }
@@ -159,6 +173,14 @@ PROJECT_INFO_VALUE_FIELDS = {
     "project_info_zone": "zone",
     "project_info_occupancy_group": "occupancy_group",
     "project_info_plot_area": "plot_area",
+    "project_info_building_area": "building_area",
+    "project_info_main_building_area": "main_building_area",
+    "project_info_adu_building_area": "adu_building_area",
+    "project_info_living_area": "living_area",
+    "project_info_garage_area": "garage_area",
+    "project_info_porch_balcony_deck_area": "porch_balcony_deck_area",
+    "project_info_exterior_wall_area": "exterior_wall_area",
+    "project_info_roof_area": "roof_area",
     "project_info_main_living_area": "main_living_area",
     "project_info_main_floor_1_area": "main_floor_1_area",
     "project_info_main_floor_2_area": "main_floor_2_area",
@@ -355,7 +377,14 @@ def normalize_runtime_snapshot(
 
 def _source_rows(view_key: str, native: Mapping[str, Any]) -> list[dict[str, Any]]:
     if view_key == "contract_ledger":
-        rows = [dict(row, row_kind="contract") for row in native.get("contracts") or []]
+        rows = []
+        for sequence, raw in enumerate(native.get("contracts") or [], start=1):
+            if not isinstance(raw, Mapping):
+                continue
+            row = dict(raw, row_kind="contract")
+            row.setdefault("sequence", str(sequence))
+            row.setdefault("recognized_vendor_name", row.get("vendor_name") or "")
+            rows.append(row)
         rows.extend(dict(row, row_kind="line") for row in native.get("lines") or [])
         return rows
     key = {

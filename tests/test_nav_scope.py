@@ -290,7 +290,7 @@ class CloudNavAuthorityTest(unittest.TestCase):
         self.assertNotIn("set_confirmed_names", [call[0] for call in stub.calls])
         self.assertNotIn("apply_filters", [call[0] for call in stub.calls])
 
-    def test_cloud_row_filter_fails_closed_when_scope_has_no_match(self):
+    def test_verified_cloud_rows_are_not_filtered_again_by_legacy_scope(self):
         stub = _CloudNavStub()
         stub._nav_scope = Scope("project_type", "Unknown")
         row = GridRow(row_id="P1", record_id=-1, level=0)
@@ -298,7 +298,7 @@ class CloudNavAuthorityTest(unittest.TestCase):
 
         self.assertEqual(
             stub._nav_filter_cloud_authoritative_rows([row], _Mode("flow")),
-            [],
+            [row],
         )
 
 

@@ -526,47 +526,9 @@ class NavigationMixin:
         return rows
 
     def _nav_filter_cloud_authoritative_rows(self, rows, mode):
-        """Filter one verified org snapshot locally; never consult local business data."""
-        scope = getattr(self, "_nav_scope", None)
-        mode_key = str(getattr(mode, "value", mode) or "")
-        if scope is None or mode_key == "metrics":
-            return list(rows)
-        project_ids = self._nav_resolve_project_ids(scope)
-        if not project_ids:
-            return []
-        if mode_key in self._NAV_MASTER_VIEWS:
-            return self._nav_filter_master_rows(list(rows), mode_key)
-        out = []
-        for row in rows:
-            values = dict(getattr(row, "raw_cells", {}) or {})
-            candidates: set[str] = set()
-            for key in (
-                "summary_project_id",
-                "project_id",
-                "recognized_project_id",
-                "project_uid",
-                "project_info_project_id",
-            ):
-                value = str(values.get(key) or "").strip()
-                if value:
-                    candidates.add(value)
-            for key in ("project_ids", "projects_raw"):
-                raw = values.get(key)
-                if isinstance(raw, (list, tuple, set, frozenset)):
-                    candidates.update(
-                        str(value or "").strip()
-                        for value in raw
-                        if str(value or "").strip()
-                    )
-                elif raw:
-                    candidates.update(
-                        value.strip()
-                        for value in str(raw).split("|")
-                        if value.strip()
-                    )
-            if candidates & project_ids:
-                out.append(row)
-        return out
+        """Return a verified server-scoped snapshot without legacy row filtering."""
+        del mode
+        return list(rows)
 
     def _nav_on_sidebar_collapsed(self, collapsed: bool) -> None:
         """侧边栏收/展导致数据区宽度变化 → 让 Grid 冻结列几何重新核对（防错位）。

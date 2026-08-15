@@ -330,6 +330,8 @@ def test_contract_ledger_snapshot_publishes_authoritative_editable_ui_values() -
                     "contract_amount": "125.50",
                     "signed_date": "2026-07-14",
                     "remark": "Cloud authority",
+                    "preview_url": "https://example.test/contracts/1/preview",
+                    "download_url": "https://example.test/contracts/1/download",
                     "revision": 7,
                 }
             ],
@@ -348,14 +350,18 @@ def test_contract_ledger_snapshot_publishes_authoritative_editable_ui_values() -
 
     contract, line = snapshot["rows"]
     expected_contract_values = {
+        "led_seq": "1",
         "led_projects": "project-1",
         "led_scope": "Main scope",
         "led_vendor_name": "Vendor A",
+        "led_recognized_vendor": "Vendor A",
         "led_contracting_method": "Tender",
         "led_award_status": "Awarded",
         "led_contract_amount": "125.50",
         "led_signed_date": "2026-07-14",
         "led_remark": "Cloud authority",
+        "led_preview_link": "https://example.test/contracts/1/preview",
+        "led_download_link": "https://example.test/contracts/1/download",
     }
     expected_line_values = {
         "led_split_project": "project-1",
@@ -394,6 +400,7 @@ def test_cost_code_snapshot_publishes_authoritative_editable_ui_values() -> None
 
     row = snapshot["rows"][0]
     expected_values = {
+        "ccd_code": "01-100",
         "ccd_desc": "Concrete",
         "ccd_desc_zh": "混凝土",
         "ccd_scope_en": "Foundation",
@@ -422,6 +429,14 @@ def test_remaining_editable_snapshots_publish_authoritative_ui_values() -> None:
         "zone": "Z1",
         "occupancy_group": "R3",
         "plot_area": 100,
+        "building_area": 140,
+        "main_building_area": 110,
+        "adu_building_area": 30,
+        "living_area": 110,
+        "garage_area": 30,
+        "porch_balcony_deck_area": 11,
+        "exterior_wall_area": 170,
+        "roof_area": 85,
         "main_living_area": 80,
         "main_floor_1_area": 40,
         "main_floor_2_area": 40,
@@ -512,6 +527,14 @@ def test_remaining_editable_snapshots_publish_authoritative_ui_values() -> None:
                 "project_info_zone": "Z1",
                 "project_info_occupancy_group": "R3",
                 "project_info_plot_area": 100,
+                "project_info_building_area": 140,
+                "project_info_main_building_area": 110,
+                "project_info_adu_building_area": 30,
+                "project_info_living_area": 110,
+                "project_info_garage_area": 30,
+                "project_info_porch_balcony_deck_area": 11,
+                "project_info_exterior_wall_area": 170,
+                "project_info_roof_area": 85,
                 "project_info_main_living_area": 80,
                 "project_info_main_floor_1_area": 40,
                 "project_info_main_floor_2_area": 40,
