@@ -114,7 +114,7 @@ def build_cloud_financial_display(
     revision = str(snapshot_revision or "").strip()
     summary = (
         f"All filtered results: {detail_count:,} detail rows | "
-        f"detail amount {detail_total:,.2f} | revision {revision}"
+        f"detail amount {detail_total:,.2f}"
     )
     return CloudFinancialDisplay(
         view_key=str(view_key or ""),

@@ -28,6 +28,11 @@ from costflow.paths import state_dir
 
 from .business_api_read_cache import DpapiPayloadProtector, PayloadProtector
 from .off_process_cost import normalised_in_dynamic
+from .runtime_presentation import (
+    PRESENTATION_CONTRACT_VERSION,
+    RUNTIME_PRESENTATION_STATES,
+    presentation_contract_payload,
+)
 
 CLOUD_UI_SNAPSHOT_SCHEMA = "cloud_ui_snapshot.v1"
 CLOUD_UI_VIEW_KEYS = frozenset(
@@ -161,7 +166,10 @@ class SnapshotManifest:
     full_content_hash: str = ""
     logical_hash: str = ""
     next_cursor: str = ""
-    authoritative_footer: dict[str, Any] = field(default_factory=dict, compare=False)
+    authoritative_footer: dict[str, Any] = field(default_factory=dict)
+    state: str = "incomplete"
+    presentation_contract_version: str = ""
+    missing_requirements: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -307,6 +315,7 @@ class VerifiedSnapshotStore:
         self._lock = threading.RLock()
         Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as conn:
+            schema_upgraded = False
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS verified_snapshots (
@@ -315,6 +324,9 @@ class VerifiedSnapshotStore:
                     revision TEXT NOT NULL,
                     content_hash TEXT NOT NULL,
                     event_sequence INTEGER NOT NULL,
+                    state TEXT NOT NULL DEFAULT 'incomplete',
+                    presentation_contract_version TEXT NOT NULL DEFAULT '',
+                    missing_requirements TEXT NOT NULL DEFAULT '[]',
                     total_count INTEGER NOT NULL DEFAULT 0,
                     full_content_hash TEXT NOT NULL DEFAULT '',
                     logical_hash TEXT NOT NULL DEFAULT '',
@@ -334,9 +346,13 @@ class VerifiedSnapshotStore:
                 ("total_count", "INTEGER NOT NULL DEFAULT 0"),
                 ("full_content_hash", "TEXT NOT NULL DEFAULT ''"),
                 ("logical_hash", "TEXT NOT NULL DEFAULT ''"),
+                ("state", "TEXT NOT NULL DEFAULT 'incomplete'"),
+                ("presentation_contract_version", "TEXT NOT NULL DEFAULT ''"),
+                ("missing_requirements", "TEXT NOT NULL DEFAULT '[]'"),
             ):
                 if column not in snapshot_columns:
                     conn.execute(f"ALTER TABLE verified_snapshots ADD COLUMN {column} {ddl}")
+                    schema_upgraded = True
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS verified_snapshot_pages (
@@ -348,6 +364,9 @@ class VerifiedSnapshotStore:
                     full_content_hash TEXT NOT NULL,
                     total_count INTEGER NOT NULL,
                     event_sequence INTEGER NOT NULL,
+                    state TEXT NOT NULL DEFAULT 'incomplete',
+                    presentation_contract_version TEXT NOT NULL DEFAULT '',
+                    missing_requirements TEXT NOT NULL DEFAULT '[]',
                     content_hash TEXT NOT NULL,
                     payload BLOB NOT NULL,
                     activated_at REAL NOT NULL
@@ -358,6 +377,17 @@ class VerifiedSnapshotStore:
                 "CREATE INDEX IF NOT EXISTS idx_verified_snapshot_page_scope "
                 "ON verified_snapshot_pages(scope_key, revision, logical_hash, event_sequence)"
             )
+            page_columns = {
+                str(row[1]) for row in conn.execute("PRAGMA table_info(verified_snapshot_pages)")
+            }
+            for column, ddl in (
+                ("state", "TEXT NOT NULL DEFAULT 'incomplete'"),
+                ("presentation_contract_version", "TEXT NOT NULL DEFAULT ''"),
+                ("missing_requirements", "TEXT NOT NULL DEFAULT '[]'"),
+            ):
+                if column not in page_columns:
+                    conn.execute(f"ALTER TABLE verified_snapshot_pages ADD COLUMN {column} {ddl}")
+                    schema_upgraded = True
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS verified_snapshot_row_owners (
@@ -395,6 +425,14 @@ class VerifiedSnapshotStore:
                 )
                 """
             )
+            if schema_upgraded:
+                for table in (
+                    "verified_snapshot_deltas",
+                    "verified_snapshot_row_owners",
+                    "verified_snapshot_pages",
+                    "verified_snapshots",
+                ):
+                    conn.execute(f"DELETE FROM {table}")
 
     def load(self, manifest: SnapshotManifest) -> SnapshotEnvelope | None:
         _validate_manifest(manifest)
@@ -402,6 +440,7 @@ class VerifiedSnapshotStore:
         with self._lock, self._connect() as conn:
             row = conn.execute(
                 "SELECT payload, revision, content_hash, event_sequence, "
+                "state,presentation_contract_version,missing_requirements,"
                 "total_count,full_content_hash,logical_hash "
                 "FROM verified_snapshots WHERE cache_key=?",
                 (cache_key,),
@@ -416,6 +455,13 @@ class VerifiedSnapshotStore:
                         revision=str(row["revision"]),
                         content_hash=str(row["content_hash"]),
                         event_sequence=int(row["event_sequence"]),
+                        state=str(row["state"]),
+                        presentation_contract_version=str(
+                            row["presentation_contract_version"]
+                        ),
+                        missing_requirements=_stored_missing_requirements(
+                            row["missing_requirements"]
+                        ),
                         total_count=int(row["total_count"] or manifest.total_count),
                         full_content_hash=str(
                             row["full_content_hash"] or manifest.full_content_hash
@@ -437,6 +483,7 @@ class VerifiedSnapshotStore:
         with self._lock, self._connect() as conn:
             row = conn.execute(
                 "SELECT cache_key, payload, revision, content_hash, event_sequence, "
+                "state,presentation_contract_version,missing_requirements,"
                 "total_count,full_content_hash,logical_hash "
                 "FROM verified_snapshots WHERE scope_key=?",
                 (scope_key,),
@@ -448,6 +495,11 @@ class VerifiedSnapshotStore:
                 revision=str(row["revision"]),
                 content_hash=str(row["content_hash"]),
                 event_sequence=int(row["event_sequence"]),
+                state=str(row["state"]),
+                presentation_contract_version=str(row["presentation_contract_version"]),
+                missing_requirements=_stored_missing_requirements(
+                    row["missing_requirements"]
+                ),
                 total_count=int(row["total_count"]),
                 full_content_hash=str(row["full_content_hash"]),
                 logical_hash=str(row["logical_hash"]),
@@ -486,14 +538,16 @@ class VerifiedSnapshotStore:
         )
         with self._lock, self._connect() as conn:
             row = conn.execute(
-                "SELECT page_key,payload,content_hash,full_content_hash,total_count,logical_hash "
+                "SELECT page_key,payload,content_hash,full_content_hash,total_count,logical_hash,"
+                "state,presentation_contract_version,missing_requirements "
                 "FROM verified_snapshot_pages WHERE page_key=?",
                 (requested_page_key,),
             ).fetchone()
             if row is None and str(cursor).startswith("fq1."):
                 row = conn.execute(
                     """SELECT page_key,payload,content_hash,full_content_hash,
-                              total_count,logical_hash
+                              total_count,logical_hash,state,
+                              presentation_contract_version,missing_requirements
                        FROM verified_snapshot_pages
                        WHERE scope_key=? AND cursor=? AND revision=? AND event_sequence=?
                        ORDER BY activated_at DESC LIMIT 1""",
@@ -508,6 +562,11 @@ class VerifiedSnapshotStore:
                 revision=str(revision),
                 content_hash=str(row["content_hash"]),
                 event_sequence=int(event_sequence),
+                state=str(row["state"]),
+                presentation_contract_version=str(row["presentation_contract_version"]),
+                missing_requirements=_stored_missing_requirements(
+                    row["missing_requirements"]
+                ),
                 total_count=int(row["total_count"]),
                 full_content_hash=str(row["full_content_hash"]),
                 logical_hash=stored_logical_hash,
@@ -551,7 +610,8 @@ class VerifiedSnapshotStore:
         with self._lock, self._connect() as conn:
             row = conn.execute(
                 """SELECT revision,content_hash,event_sequence,total_count,
-                          full_content_hash,logical_hash
+                          full_content_hash,logical_hash,state,
+                          presentation_contract_version,missing_requirements
                    FROM verified_snapshots WHERE scope_key=?""",
                 (_scope_key(scope),),
             ).fetchone()
@@ -562,6 +622,9 @@ class VerifiedSnapshotStore:
             revision=str(row["revision"]),
             content_hash=str(row["content_hash"]),
             event_sequence=int(row["event_sequence"]),
+            state=str(row["state"]),
+            presentation_contract_version=str(row["presentation_contract_version"]),
+            missing_requirements=_stored_missing_requirements(row["missing_requirements"]),
             total_count=int(row["total_count"]),
             full_content_hash=str(row["full_content_hash"]),
             logical_hash=str(row["logical_hash"]),
@@ -599,9 +662,10 @@ class VerifiedSnapshotStore:
             conn.execute(
                 """INSERT OR REPLACE INTO verified_snapshot_pages(
                        page_key,scope_key,cursor,revision,logical_hash,
-                       full_content_hash,total_count,event_sequence,content_hash,
+                       full_content_hash,total_count,event_sequence,state,
+                       presentation_contract_version,missing_requirements,content_hash,
                        payload,activated_at
-                   ) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                   ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     page_key,
                     _scope_key(manifest.scope),
@@ -611,6 +675,9 @@ class VerifiedSnapshotStore:
                     manifest.full_content_hash,
                     manifest.total_count,
                     manifest.event_sequence,
+                    manifest.state,
+                    manifest.presentation_contract_version,
+                    _canonical_json(list(manifest.missing_requirements)),
                     manifest.content_hash,
                     protected,
                     time.time(),
@@ -631,7 +698,7 @@ class VerifiedSnapshotStore:
         stored = dict(payload)
         rows = [dict(row) for row in payload.get("rows") or ()]
         row_order = [str(row.get("row_key") or "") for row in rows]
-        if not row_order or any(not row_key for row_key in row_order):
+        if any(not row_key for row_key in row_order):
             raise SnapshotVerificationError("cached FLOW page row identity is missing")
         owned_rows = []
         for row, row_key in zip(rows, row_order, strict=True):
@@ -1050,14 +1117,10 @@ class VerifiedSnapshotStore:
             "full_content_hash": manifest.full_content_hash,
             "result_content_hash": manifest.full_content_hash,
         }
-        merged_manifest = SnapshotManifest(
-            scope=manifest.scope,
-            revision=manifest.revision,
+        merged_manifest = replace(
+            manifest,
             content_hash=canonical_snapshot_content_hash(payload),
-            event_sequence=manifest.event_sequence,
-            total_count=manifest.total_count,
-            full_content_hash=manifest.full_content_hash,
-            logical_hash=manifest.logical_hash,
+            next_cursor="",
         )
         return self._activate_verified_envelope(
             SnapshotEnvelope(manifest=merged_manifest, payload=payload)
@@ -1077,9 +1140,10 @@ class VerifiedSnapshotStore:
                 """
                 INSERT OR REPLACE INTO verified_snapshots(
                     cache_key, scope_key, revision, content_hash,
-                    event_sequence,total_count,full_content_hash,logical_hash,
+                    event_sequence,state,presentation_contract_version,
+                    missing_requirements,total_count,full_content_hash,logical_hash,
                     payload, activated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     cache_key,
@@ -1087,6 +1151,9 @@ class VerifiedSnapshotStore:
                     manifest.revision,
                     manifest.content_hash,
                     manifest.event_sequence,
+                    manifest.state,
+                    manifest.presentation_contract_version,
+                    _canonical_json(list(manifest.missing_requirements)),
                     manifest.total_count,
                     manifest.full_content_hash,
                     manifest.logical_hash,
@@ -1234,6 +1301,15 @@ class HttpCloudRuntime:
             )
         return ready
 
+    def discard_candidate(self, scope: CloudScope) -> None:
+        """Forget a rejected/nonterminal candidate so Retry must revalidate online."""
+
+        self._mark_scope_invalidated(scope)
+        scope_key = _scope_key(scope)
+        self._memory_snapshots.pop(scope_key, None)
+        self._known_hashes.pop(scope_key, None)
+        self._cache.clear_scope(scope)
+
     def load_authoritative_snapshot(self, scope: CloudScope) -> SnapshotEnvelope:
         ready = self.ensure_session_ready()
         _validate_requested_scope(
@@ -1249,8 +1325,11 @@ class HttpCloudRuntime:
             scope_key = _scope_key(scope)
             cached = self._memory_snapshots.get(scope_key)
             if cached is not None:
-                self._known_hashes[scope_key] = cached.manifest.content_hash
-                return cached
+                if cached.manifest.state not in {"ready", "verified_empty"}:
+                    self.discard_candidate(scope)
+                else:
+                    self._known_hashes[scope_key] = cached.manifest.content_hash
+                    return cached
             cached = self._cache.load_current(scope)
             if cached is not None:
                 try:
@@ -1263,9 +1342,13 @@ class HttpCloudRuntime:
                     self._cache.clear_scope(scope)
                     self._memory_snapshots.pop(scope_key, None)
                     raise
-                self._memory_snapshots[scope_key] = cached
-                self._known_hashes[scope_key] = cached.manifest.content_hash
-                return cached
+                if cached.manifest.state not in {"ready", "verified_empty"}:
+                    self._cache.clear_scope(scope)
+                    self._memory_snapshots.pop(scope_key, None)
+                else:
+                    self._memory_snapshots[scope_key] = cached
+                    self._known_hashes[scope_key] = cached.manifest.content_hash
+                    return cached
         manifest = self._adapter.fetch_snapshot_manifest(scope)
         _validate_manifest(manifest)
         if manifest.scope != scope:
@@ -1320,6 +1403,10 @@ class HttpCloudRuntime:
             authorized_project_ids=self._authorized_project_ids,
         )
         self._require_authority_epoch(invalidation_version)
+        if downloaded.manifest.state not in {"ready", "verified_empty"}:
+            self._cache.clear_scope(scope)
+            self._memory_snapshots.pop(_scope_key(scope), None)
+            return downloaded
         if scope.view_key == "flow" and isinstance(downloaded.payload, dict) and isinstance(
             downloaded.payload.get("paging"), dict
         ):
@@ -1517,6 +1604,9 @@ class HttpCloudRuntime:
         payload["incremental_rows"] = list(changed_rows.values())
         payload["incremental_verified"] = True
         payload["projection_revision"] = manifest.revision
+        payload["state"] = manifest.state
+        payload["presentation_contract_version"] = manifest.presentation_contract_version
+        payload["missing_requirements"] = list(manifest.missing_requirements)
         presentation = dict(payload.get("presentation") or {})
         metadata = dict(presentation.get("metadata") or {})
         metadata["authoritative_footer"] = authoritative_footer
@@ -1788,6 +1878,16 @@ class HttpCloudRuntime:
                                 incremental.payload.get("incremental_rows") or ()
                             ),
                             "paging": dict(incremental.payload.get("paging") or {}),
+                            "state": str(incremental.payload.get("state") or ""),
+                            "presentation_contract_version": str(
+                                incremental.payload.get("presentation_contract_version") or ""
+                            ),
+                            "missing_requirements": list(
+                                incremental.payload.get("missing_requirements") or ()
+                            ),
+                            "presentation": dict(
+                                incremental.payload.get("presentation") or {}
+                            ),
                         }
                         yield ChangeEvent(
                             sequence=last_sequence,
@@ -1944,6 +2044,10 @@ class HttpxCloudRuntimeAdapter:
                     "snapshot manifest omitted the requested projection"
                 )
         else:
+            if str(payload.get("view_key") or "") != scope.view_key:
+                raise SnapshotVerificationError(
+                    "snapshot manifest omitted the requested projection identity"
+                )
             selected = payload
         return _manifest_from_payload(scope, selected)
 
@@ -2526,6 +2630,16 @@ def _canonical_json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
 
 
+def _stored_missing_requirements(value: Any) -> tuple[str, ...]:
+    try:
+        decoded = json.loads(str(value or "[]"))
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return ("cache.missing_requirements_malformed",)
+    if not isinstance(decoded, list):
+        return ("cache.missing_requirements_malformed",)
+    return tuple(str(item) for item in decoded)
+
+
 def _scope_key(scope: CloudScope) -> str:
     return hashlib.sha256(scope.canonical().encode("utf-8")).hexdigest()
 
@@ -2590,6 +2704,15 @@ def _validate_manifest(manifest: SnapshotManifest) -> None:
         raise SnapshotVerificationError("snapshot event sequence is invalid")
     if str(manifest.scope.view_key or "").strip() not in CLOUD_AUTHORITY_SNAPSHOT_KEYS:
         raise SnapshotVerificationError("snapshot view key is not a supported cloud authority key")
+    if manifest.scope.view_key in CLOUD_UI_VIEW_KEYS:
+        if manifest.state not in RUNTIME_PRESENTATION_STATES:
+            raise SnapshotVerificationError("snapshot presentation state is invalid")
+        if manifest.presentation_contract_version != PRESENTATION_CONTRACT_VERSION:
+            raise SnapshotVerificationError("snapshot presentation contract is unsupported")
+        if manifest.missing_requirements != tuple(
+            sorted(set(manifest.missing_requirements))
+        ):
+            raise SnapshotVerificationError("snapshot missing requirements are unstable")
     if manifest.scope.view_key == "flow" and (
         manifest.total_count < 0
         or not manifest.full_content_hash
@@ -2644,7 +2767,7 @@ def _validate_requested_scope(
         return
     authorized = set(authorized_project_ids)
     if project_id == "__org__":
-        if not authorized:
+        if not authorized and requested_project_ids:
             raise SnapshotVerificationError("snapshot project identity is empty")
         if requested_project_ids and not set(requested_project_ids).issubset(authorized):
             raise SnapshotVerificationError(
@@ -2676,11 +2799,45 @@ def _validate_authoritative_snapshot_payload(
         raise SnapshotVerificationError("cloud UI snapshot view key mismatch")
     if payload.get("complete") is not True:
         raise SnapshotVerificationError("cloud UI snapshot is incomplete")
+    state = str(payload.get("state") or "")
+    contract_version = str(payload.get("presentation_contract_version") or "")
+    raw_missing = payload.get("missing_requirements")
+    if state not in RUNTIME_PRESENTATION_STATES:
+        raise SnapshotVerificationError("cloud UI snapshot state is invalid")
+    if contract_version != PRESENTATION_CONTRACT_VERSION:
+        raise SnapshotVerificationError("cloud UI snapshot presentation contract is unsupported")
+    if not isinstance(raw_missing, list) or any(
+        not isinstance(value, str) or not value.strip() for value in raw_missing
+    ):
+        raise SnapshotVerificationError("cloud UI snapshot missing requirements are malformed")
+    missing_requirements = tuple(raw_missing)
+    if missing_requirements != tuple(sorted(set(missing_requirements))):
+        raise SnapshotVerificationError("cloud UI snapshot missing requirements are unstable")
+    if state in {"ready", "verified_empty"} and missing_requirements:
+        raise SnapshotVerificationError("publishable cloud UI snapshot has missing requirements")
+    if state not in {"ready", "verified_empty"} and not missing_requirements:
+        raise SnapshotVerificationError("nonterminal cloud UI snapshot omitted its reason")
+    if (
+        envelope.manifest.state != state
+        or envelope.manifest.presentation_contract_version != contract_version
+        or envelope.manifest.missing_requirements != missing_requirements
+    ):
+        raise SnapshotVerificationError("cloud UI snapshot manifest state mismatch")
     if not str(payload.get("projection_revision") or "").strip():
         raise SnapshotVerificationError("cloud UI snapshot projection revision is missing")
     rows = payload.get("rows")
     if not isinstance(rows, list):
         raise SnapshotVerificationError("cloud UI snapshot rows are malformed")
+    try:
+        total_count = int(payload.get("total_count"))
+    except (TypeError, ValueError) as exc:
+        raise SnapshotVerificationError("cloud UI snapshot total count is invalid") from exc
+    if total_count < 0 or total_count != envelope.manifest.total_count:
+        raise SnapshotVerificationError("cloud UI snapshot total count is invalid")
+    if state == "ready" and total_count == 0:
+        raise SnapshotVerificationError("ready cloud UI snapshot is empty")
+    if state == "verified_empty" and total_count != 0:
+        raise SnapshotVerificationError("verified-empty cloud UI snapshot has rows")
     for row in rows:
         _validate_cloud_ui_row(row)
     presentation = payload.get("presentation")
@@ -2688,6 +2845,33 @@ def _validate_authoritative_snapshot_payload(
         raise SnapshotVerificationError("cloud UI snapshot presentation is malformed")
     if str(presentation.get("kind") or "") != view_key:
         raise SnapshotVerificationError("cloud UI snapshot presentation kind mismatch")
+    if presentation.get("contract") != presentation_contract_payload(view_key):
+        raise SnapshotVerificationError("cloud UI snapshot presentation contract mismatch")
+    authority_evidence = presentation.get("authority_evidence")
+    if not isinstance(authority_evidence, dict) or authority_evidence.get(
+        "source_complete"
+    ) is not True:
+        raise SnapshotVerificationError("cloud UI snapshot completion evidence is missing")
+    expected_projects = (
+        tuple(expected_scope.project_ids)
+        if expected_scope.project_id == "__org__"
+        else (expected_scope.project_id,)
+    )
+    if expected_projects:
+        project_row_counts = authority_evidence.get("project_row_counts")
+        if (
+            not isinstance(project_row_counts, dict)
+            or set(project_row_counts) != set(expected_projects)
+            or any(
+                isinstance(value, bool) or not isinstance(value, int) or value < 0
+                for value in project_row_counts.values()
+            )
+        ):
+            raise SnapshotVerificationError(
+                "cloud UI snapshot project completion evidence is malformed"
+            )
+    if state == "verified_empty" and authority_evidence.get("empty_query_complete") is not True:
+        raise SnapshotVerificationError("cloud UI snapshot empty-state evidence is missing")
     if not str(presentation.get("source_schema_version") or "").strip():
         raise SnapshotVerificationError("cloud UI snapshot presentation source schema is missing")
     metadata = presentation.get("metadata")
@@ -2729,6 +2913,7 @@ def _validate_authoritative_snapshot_payload(
         if (
             page_count != len(rows)
             or total_count < page_count
+            or (total_count > 0 and page_count == 0)
             or not str(paging.get("logical_hash") or "").strip()
             or not str(paging.get("full_content_hash") or "").strip()
             or not str(paging.get("result_content_hash") or "").strip()
@@ -2739,6 +2924,8 @@ def _validate_authoritative_snapshot_payload(
             or has_more != bool(next_cursor)
         ):
             raise SnapshotVerificationError("cloud UI snapshot paging identity is invalid")
+    elif total_count != len(rows):
+        raise SnapshotVerificationError("cloud UI snapshot row count is invalid")
     preference_hash = str(preferences.get("content_hash") or "").strip()
     if not preference_hash or preference_hash != canonical_preferences_hash(preferences):
         raise SnapshotVerificationError("cloud UI snapshot preference hash is invalid")
@@ -2820,11 +3007,12 @@ def _validate_presentation_project_identity(
     normalized_project_ids = tuple(str(item or "").strip() for item in raw_project_ids)
     project_ids = set(normalized_project_ids)
     if (
-        not project_ids
-        or any(not project_id for project_id in normalized_project_ids)
+        any(not project_id for project_id in normalized_project_ids)
         or len(project_ids) != len(normalized_project_ids)
     ):
         raise SnapshotVerificationError("cloud UI snapshot project identity is empty")
+    if not project_ids and metadata.get("scope_catalog_complete") is not True:
+        raise SnapshotVerificationError("cloud UI snapshot empty project catalog is unverified")
     if expected_project_ids and project_ids != expected_project_ids:
         raise SnapshotVerificationError(
             "cloud UI snapshot project identity does not match requested scope"
@@ -2910,6 +3098,15 @@ def _manifest_from_payload(scope: CloudScope, payload: Mapping[str, Any]) -> Sna
         revision=str(payload.get("revision") or ""),
         content_hash=str(payload.get("content_hash") or ""),
         event_sequence=int(payload.get("event_sequence") or 0),
+        state=str(payload.get("state") or "incomplete"),
+        presentation_contract_version=str(
+            payload.get("presentation_contract_version") or ""
+        ),
+        missing_requirements=tuple(
+            str(value or "").strip()
+            for value in payload.get("missing_requirements") or ()
+            if str(value or "").strip()
+        ),
         total_count=int(payload.get("total_count") or 0),
         full_content_hash=str(payload.get("full_content_hash") or ""),
         logical_hash=str(payload.get("logical_hash") or ""),

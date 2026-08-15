@@ -23,6 +23,79 @@ from costflow.services.cloud_view_authority import (
 )
 
 
+def test_presentation_registry_covers_every_view_and_matches_grid_fields() -> None:
+    from costflow.services.runtime_presentation import VIEW_PRESENTATION_CONTRACTS
+    from costflow.views.grid_columns import ViewMode, visible_columns
+
+    assert set(VIEW_PRESENTATION_CONTRACTS) == {mode.value for mode in ViewMode}
+    for mode in ViewMode:
+        contract = VIEW_PRESENTATION_CONTRACTS[mode.value]
+        assert contract.display_fields == tuple(
+            column.key for column in visible_columns(mode, hidden_keys=set())
+        )
+
+    dictionary_aliases = dict(VIEW_PRESENTATION_CONTRACTS["cost_code_dict"].field_aliases)
+    assert dictionary_aliases["ccd_code"] == ("code",)
+    assert "fee_notes" in VIEW_PRESENTATION_CONTRACTS["fee_category"].display_fields
+
+
+@pytest.mark.parametrize(
+    ("view_key", "native", "expected_state", "expected_reason"),
+    [
+        (
+            "flow",
+            {"view_key": "flow"},
+            "incomplete",
+            "empty.authority_unverified",
+        ),
+        (
+            "project_info",
+            {
+                "view_key": "project_info",
+                "project_id": "project-1",
+                "empty_authority_verified": True,
+            },
+            "incomplete",
+            "empty.active_scope_missing_rows",
+        ),
+        (
+            "off_process_cost",
+            {
+                "view_key": "off_process_cost",
+                "project_id": "project-1",
+                "empty_authority_verified": True,
+            },
+            "verified_empty",
+            "",
+        ),
+        (
+            "cost_code_dict",
+            {
+                "view_key": "cost_code_dict",
+                "empty_authority_verified": True,
+            },
+            "incomplete",
+            "empty.not_allowed",
+        ),
+    ],
+)
+def test_zero_rows_require_view_specific_authority_evidence(
+    view_key: str,
+    native: dict[str, Any],
+    expected_state: str,
+    expected_reason: str,
+) -> None:
+    from costflow.services.runtime_presentation import presentation_state
+
+    state, missing = presentation_state(native, total_count=0, missing_requirements=())
+
+    assert state == expected_state
+    if expected_reason:
+        assert expected_reason in missing
+    else:
+        assert missing == ()
+
+
 def _fetchall(query: str, _params: tuple[Any, ...]) -> list[dict[str, Any]]:
     normalized = " ".join(query.casefold().split())
     if "from cloud_cost_code_dict" in normalized:
@@ -303,6 +376,10 @@ def test_org_budget_snapshot_matches_desktop_composite_contract() -> None:
             revision="budget-org:1",
             content_hash=canonical_snapshot_content_hash(payload),
             event_sequence=1,
+            state=payload["state"],
+            presentation_contract_version=payload["presentation_contract_version"],
+            missing_requirements=tuple(payload["missing_requirements"]),
+            total_count=payload["total_count"],
         ),
         payload=payload,
     )
@@ -560,12 +637,17 @@ def test_remaining_editable_snapshots_publish_authoritative_ui_values() -> None:
                         "row_key": "vendor-1",
                         "vendor_id": "vendor-1",
                         "vendor_name": "Vendor A",
-                        "vendor_scope_of_work": "Framing",
+                        "scope_of_work": "Framing",
+                        "split_amount": "125.00",
                         "revision": 6,
                     }
                 ]
             },
-            "expected": {"supplier_name": "Vendor A"},
+            "expected": {
+                "supplier_name": "Vendor A",
+                "vendor_scope_of_work": "Framing",
+                "split_amount": "125.00",
+            },
         },
         "worker_roster": {
             "native": {

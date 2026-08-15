@@ -6,7 +6,11 @@ from contextlib import asynccontextmanager
 import pytest
 from fastapi.testclient import TestClient
 
-from business_api.app import _runtime_complete_snapshot_payload, create_app
+from business_api.app import (
+    _runtime_complete_snapshot_payload,
+    _runtime_event_scope_keys,
+    create_app,
+)
 from business_api.change_events import (
     InMemoryChangeEventStore,
     PostgresChangeEventStore,
@@ -249,9 +253,14 @@ def test_runtime_manifest_and_snapshot_hash_exact_payload_json() -> None:
         {
             "view_key": "project_master",
             "revision": body["revision"],
-            "content_hash": expected,
-            "event_sequence": 41,
-            "total_count": 0,
+                "content_hash": expected,
+                "event_sequence": 41,
+                "state": body["payload"]["state"],
+                "presentation_contract_version": body["payload"][
+                    "presentation_contract_version"
+                ],
+                "missing_requirements": body["payload"]["missing_requirements"],
+                "total_count": body["payload"]["total_count"],
             "full_content_hash": "",
             "logical_hash": "",
             "next_cursor": "",
@@ -466,7 +475,7 @@ def test_runtime_snapshot_honors_repeated_explicit_project_subset() -> None:
     )
 
     assert response.status_code == 200
-    assert response.json()["event_sequence"] == 45
+    assert response.json()["event_sequence"] == 44
     assert provider.requested == [("p2",)]
     payload = response.json()["payload"]
     assert payload["presentation"]["metadata"]["project_ids"] == ["p2"]
@@ -598,7 +607,14 @@ def test_runtime_snapshot_rejects_nonadjacent_cursor_cycle() -> None:
 
 
 def test_runtime_read_scope_is_not_limited_by_legacy_edit_project_ids() -> None:
-    client = _client(InMemoryChangeEventStore())
+    class ActiveCatalogProvider(_Provider):
+        def project_master(self) -> list[dict]:
+            return [
+                {"project_uid": "p1", "project_name": "Alpha", "revision": 7},
+                {"project_uid": "p2", "project_name": "Beta", "revision": 7},
+            ]
+
+    client = _client(InMemoryChangeEventStore(), provider=ActiveCatalogProvider())
 
     response = client.get(
         "/runtime/snapshots",
@@ -609,6 +625,120 @@ def test_runtime_read_scope_is_not_limited_by_legacy_edit_project_ids() -> None:
     assert response.status_code == 200
     assert response.json()["scope_key"] == "p2"
     assert response.json()["payload"]["presentation"]["metadata"]["project_id"] == "p2"
+
+
+def test_runtime_rejects_project_scope_outside_the_active_catalog() -> None:
+    response = _client(InMemoryChangeEventStore()).get(
+        "/runtime/snapshots",
+        params={"scope_key": "deleted-project", "view_key": "off_process_cost"},
+        headers=_headers(),
+    )
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "invalid_runtime_snapshot"
+
+
+@pytest.mark.parametrize("view_key", ["project_info", "off_process_cost"])
+def test_runtime_project_scope_filters_full_provider_results_before_publication(
+    view_key: str,
+) -> None:
+    class FullProvider(_Provider):
+        def project_master(self) -> list[dict]:
+            return [
+                {"project_uid": "p1", "project_name": "Alpha", "revision": 7},
+                {"project_uid": "p2", "project_name": "Beta", "revision": 7},
+            ]
+
+        def project_info(self) -> list[dict]:
+            return [
+                {"project_id": "p1", "project_name": "Alpha", "revision": 7},
+                {"project_id": "p2", "project_name": "Beta", "revision": 7},
+            ]
+
+        def off_process_costs(self) -> list[dict]:
+            return [
+                {"id": "op-1", "project_id": "p1", "amount": 12.5, "revision": 3},
+                {"id": "op-2", "project_id": "p2", "amount": 20.0, "revision": 4},
+            ]
+
+    response = _client(
+        InMemoryChangeEventStore(), provider=FullProvider()
+    ).get(
+        "/runtime/snapshots",
+        params={"scope_key": "p1", "view_key": view_key},
+        headers=_headers(),
+    )
+
+    assert response.status_code == 200
+    payload = response.json()["payload"]
+    assert payload["presentation"]["metadata"]["project_id"] == "p1"
+    assert "scope_unselected_row_count" not in payload["presentation"]["metadata"]
+    assert "scope_excluded_row_count" not in payload["presentation"]["metadata"]
+    assert {row["values"]["project_id"] for row in payload["rows"]} == {"p1"}
+    assert all("p2" not in repr(row) for row in payload["rows"])
+
+
+def test_runtime_org_subset_is_publishable_and_project_metadata_is_scope_isolated() -> None:
+    class FullProvider(_Provider):
+        def project_master(self) -> list[dict]:
+            return [
+                {"project_uid": "p1", "project_name": "Alpha", "revision": 7},
+                {"project_uid": "p2", "project_name": "Beta", "revision": 7},
+            ]
+
+        def project_info(self) -> dict:
+            return {
+                "view_key": "project_info",
+                "rows": [
+                    {"project_id": "p1", "project_name": "Alpha", "revision": 7},
+                    {"project_id": "p2", "project_name": "Beta", "revision": 7},
+                ],
+                "entity_revisions": {
+                    "p1": 7,
+                    "project_info:p1:note": 2,
+                    "p2": 8,
+                    "project_info:p2:note": 3,
+                },
+            }
+
+    response = _client(InMemoryChangeEventStore(), provider=FullProvider()).get(
+        "/runtime/snapshots",
+        params=[
+            ("scope_key", "__org__"),
+            ("view_key", "project_info"),
+            ("project_ids", "p1"),
+        ],
+        headers=_headers(),
+    )
+
+    assert response.status_code == 200
+    payload = response.json()["payload"]
+    assert "scope.rows_outside_active_catalog" not in payload["missing_requirements"]
+    metadata = payload["presentation"]["metadata"]
+    assert "scope_unselected_row_count" not in metadata
+    assert metadata["entity_revisions"] == {"p1": 7, "project_info:p1:note": 2}
+    assert "p2" not in repr(payload)
+
+
+def test_runtime_preserves_provider_incomplete_evidence() -> None:
+    class IncompleteProvider(_Provider):
+        def off_process_costs(self) -> dict:
+            return {
+                "rows": [],
+                "source_complete": False,
+                "empty_authority_verified": False,
+            }
+
+    response = _client(InMemoryChangeEventStore(), provider=IncompleteProvider()).get(
+        "/runtime/snapshots",
+        params={"scope_key": "p1", "view_key": "off_process_cost"},
+        headers=_headers(),
+    )
+
+    assert response.status_code == 200
+    payload = response.json()["payload"]
+    assert payload["state"] == "incomplete"
+    assert "source.incomplete" in payload["missing_requirements"]
 
 
 def test_runtime_org_scope_covers_all_cloud_ui_views_with_exact_project_identity() -> None:
@@ -1125,6 +1255,26 @@ def test_org_sse_replays_org_and_authorized_project_events_without_cross_project
     assert second.startswith("id: 44\nevent: business-change\n")
     assert '"scope_key":"__org__"' in second
     assert '"scope_key":"p2"' not in first + second
+
+
+def test_runtime_event_scope_keys_preserve_an_explicit_org_project_subset() -> None:
+    class MultiProjectProvider(_Provider):
+        def project_master(self) -> list[dict]:
+            return [
+                {"project_uid": "p1", "revision": 1},
+                {"project_uid": "p2", "revision": 1},
+            ]
+
+    result = asyncio.run(
+        _runtime_event_scope_keys(
+            MultiProjectProvider(),
+            scope_key="__org__",
+            user=UserContext(user_id="u1", role="editor", project_ids=["p1", "p2"]),
+            project_ids=("p1",),
+        )
+    )
+
+    assert result == ("__org__", "p1")
 
 
 def test_project_manifest_and_sse_include_org_events_without_cross_project_leak() -> None:

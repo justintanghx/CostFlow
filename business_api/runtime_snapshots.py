@@ -17,7 +17,11 @@ from costflow.services.runtime_presentation import (
     COST_CODE_DISPLAY_FIELDS as COST_CODE_DISPLAY_FIELDS,
 )
 from costflow.services.runtime_presentation import (
+    PRESENTATION_CONTRACT_VERSION,
+    missing_presentation_requirements,
     normalize_runtime_presentation_row,
+    presentation_contract_payload,
+    presentation_state,
     validate_runtime_presentation_rows,
 )
 
@@ -316,6 +320,7 @@ def normalize_runtime_snapshot(
     """Return one stable, complete UI projection with server-declared mutation routes."""
     clean_view = canonical_view_key(view_key)
     native = dict(payload) if isinstance(payload, dict) else {"rows": list(payload or [])}
+    native.setdefault("view_key", clean_view)
     if clean_view == "project_budget" and "widget_payload" not in native:
         native["widget_payload"] = project_budget_widget_payload(native)
     elif clean_view == "cost_report" and "widget_payload" not in native:
@@ -332,6 +337,36 @@ def normalize_runtime_snapshot(
     pref = dict(preferences or {})
     pref_payload = _json_object(pref.get("preferences") or pref.get("preferences_json"))
     presentation = _presentation(clean_view, native)
+    expected_project_ids = tuple(
+        str(value or "").strip()
+        for value in native.get("project_ids") or ()
+        if str(value or "").strip()
+    )
+    single_project_id = str(native.get("project_id") or "").strip()
+    if not expected_project_ids and single_project_id and single_project_id != "__org__":
+        expected_project_ids = (single_project_id,)
+    if expected_project_ids:
+        evidence = dict(presentation.get("authority_evidence") or {})
+        evidence["project_row_counts"] = _runtime_project_row_counts(
+            clean_view,
+            rows,
+            expected_project_ids,
+        )
+        presentation["authority_evidence"] = evidence
+    missing_requirements = missing_presentation_requirements(
+        clean_view,
+        rows,
+        presentation,
+        native,
+    )
+    total_count = (
+        _int(native.get("total_count")) if clean_view == "flow" else len(rows)
+    )
+    state, missing_requirements = presentation_state(
+        native,
+        total_count=total_count,
+        missing_requirements=missing_requirements,
+    )
     preference_envelope = {
         "view_key": clean_view,
         "preferences": pref_payload,
@@ -341,7 +376,11 @@ def normalize_runtime_snapshot(
     normalized = {
         "schema_version": SCHEMA_VERSION,
         "view_key": clean_view,
-        "complete": True,
+        "presentation_contract_version": PRESENTATION_CONTRACT_VERSION,
+        "state": state,
+        "missing_requirements": list(missing_requirements),
+        "total_count": total_count,
+        "complete": bool(native.get("source_complete", native.get("complete", True))),
         "projection_revision": (
             str(native.get("projection_revision"))
             if native.get("projection_revision") is not None
@@ -373,6 +412,31 @@ def normalize_runtime_snapshot(
             ),
         }
     return normalized
+
+
+def _runtime_project_row_counts(
+    view_key: str,
+    rows: list[dict[str, Any]],
+    project_ids: tuple[str, ...],
+) -> dict[str, int]:
+    counts = {project_id: 0 for project_id in project_ids}
+    field_by_view = {
+        "cost_summary": "summary_project_id",
+        "project_info": "project_id",
+        "flow": "recognized_project_id",
+        "off_process_cost": "project_id",
+        "project_budget": "project_id",
+        "cost_report": "project_id",
+    }
+    field = field_by_view.get(view_key)
+    if field is None:
+        return counts
+    for row in rows:
+        values = row.get("values") if isinstance(row.get("values"), dict) else {}
+        project_id = str(values.get(field) or "").strip()
+        if project_id in counts:
+            counts[project_id] += 1
+    return counts
 
 
 def _source_rows(view_key: str, native: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -931,6 +995,9 @@ def _presentation(view_key: str, native: Mapping[str, Any]) -> dict[str, Any]:
         "next_cursor",
         "page_cursor",
         "rows",
+        "source_complete",
+        "empty_authority_verified",
+        "view_key",
         "tabs",
         "total_count",
     }
@@ -942,7 +1009,12 @@ def _presentation(view_key: str, native: Mapping[str, Any]) -> dict[str, Any]:
     presentation = {
         "kind": view_key,
         "source_schema_version": str(native.get("schema_version") or "provider_native.v1"),
+        "contract": presentation_contract_payload(view_key),
         "metadata": metadata,
+        "authority_evidence": {
+            "source_complete": bool(native.get("source_complete", native.get("complete", True))),
+            "empty_query_complete": bool(native.get("empty_authority_verified")),
+        },
     }
     if widget_payload is not None:
         presentation["widget_payload"] = widget_payload

@@ -85,6 +85,31 @@ def test_non_export_refresh_still_async(loaded_window, monkeypatch):
     worker.wait(30000)
 
 
+def test_cloud_export_waits_for_the_exact_authoritative_view_instead_of_async_refresh(
+    loaded_window,
+    monkeypatch,
+):
+    w = loaded_window
+    loaded = []
+    monkeypatch.setattr(w, "_v2_cloud_authority_active", lambda: True)
+    monkeypatch.setattr(
+        w,
+        "_v2_load_authoritative_view_for_export",
+        lambda mode: loaded.append(mode) or True,
+    )
+    monkeypatch.setattr(
+        w,
+        "_v2_refresh_grid",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("cloud export must not start an asynchronous grid refresh")
+        ),
+    )
+
+    w._v2_export_render_view(ViewMode.SUPPLIER, set())
+
+    assert loaded == [ViewMode.SUPPLIER]
+
+
 # ── 修复二: 成本汇总导出 scope ─────────────────────────────────────────
 
 

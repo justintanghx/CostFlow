@@ -627,7 +627,6 @@ class MainWindow(
             supported = getattr(info, "supported", True)
             latest = getattr(info, "latest_version", "") or ""
             current = getattr(info, "current_version", "") or ""
-            floor = getattr(info, "min_supported_version", "") or ""
             available = getattr(info, "available", False)
             grace_expired = getattr(info, "offline_grace_expired", False)
         except Exception:
@@ -1537,7 +1536,6 @@ class MainWindow(
             print(f"TopToolbar init failed: {e}")
             self._v2_top_toolbar = None
 
-        top = QHBoxLayout()
         from costflow.services.i18n import label as _lbl  # 条4: 顶部静态按钮随语言
 
         self.btn_refresh_lark_data = QPushButton(_lbl("从 Lark/Ramp 更新数据源"))
@@ -2959,7 +2957,7 @@ class MainWindow(
             # 全局: dicts_by_code 由 dicts_by_project_code 跨项目去重(按 contract_id) 合并。
             dicts: dict = defaultdict(list)
             seen: dict = defaultdict(set)
-            for (proj, code), ds in (result.dicts_by_project_code or {}).items():
+            for (_proj, code), ds in (result.dicts_by_project_code or {}).items():
                 for d in ds:
                     cid = str(d.get("contract_id") or "")
                     if cid and cid not in seen[code]:
@@ -5085,7 +5083,6 @@ class MainWindow(
         if not index.isValid():
             return
         row = index.row()
-        col = index.column()
         record = self.record_at_model_row(row)
         if not record:
             return
@@ -5464,12 +5461,21 @@ class MainWindow(
             "suppress": getattr(self, "_v2_suppress_project_default_view", False),
             "summary_filter": getattr(self, "_v2_summary_display_filter", None),
             "budget_scope": getattr(bw, "_scope_pids", None) if bw is not None else None,
+            "cloud_project_id": getattr(self, "_v2_cloud_project_id", None),
+            "cloud_selected_project_ids": tuple(
+                getattr(self, "_v2_cloud_selected_project_ids", ()) or ()
+            ),
         }
 
     def _v2_export_restore_state(self, saved):
         self._v2_suppress_project_default_view = saved.get("suppress", False)
         self._nav_scope = saved.get("nav_scope")
         self._v2_summary_display_filter = saved.get("summary_filter")
+        if saved.get("cloud_project_id") is not None:
+            self._v2_cloud_project_id = saved["cloud_project_id"]
+            self._v2_cloud_selected_project_ids = tuple(
+                saved.get("cloud_selected_project_ids") or ()
+            )
         pf = getattr(self, "_v2_project_filter", None)
         bw = getattr(self, "_v2_budget_workbook", None)
         if bw is not None and hasattr(bw, "set_project_scope"):
@@ -5513,6 +5519,9 @@ class MainWindow(
                 self._v2_apply_summary_display_filter(project_ids={str(pid)}, persist=False)
             except Exception:
                 pass
+        if self._v2_cloud_authority_active():
+            self._v2_cloud_project_id = str(pid)
+            self._v2_cloud_selected_project_ids = (str(pid),)
         try:
             self._v2_apply_filters(immediate=True)
         except Exception as e:  # noqa: BLE001
@@ -5529,7 +5538,13 @@ class MainWindow(
         self._v2_hidden_keys = set(self._v2_hidden_keys_for_mode(view_mode)) | set(
             drop_columns or set()
         )
-        self._v2_refresh_grid()
+        if self._v2_cloud_authority_active():
+            if not self._v2_load_authoritative_view_for_export(view_mode):
+                raise RuntimeError(
+                    "authoritative cloud export scope did not reach a complete terminal"
+                )
+        else:
+            self._v2_refresh_grid()
 
     def _v2_export_budget_sheet(self, pid, language: str | None = None):
         """项目预算 sheet(所见即所得): 把预算工作簿 scope 到该项目、重载, 取当前预算版本表(BudgetSheetWidget

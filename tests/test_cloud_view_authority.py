@@ -4,7 +4,7 @@ import copy
 import queue
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import SimpleNamespace
 
 import pytest
@@ -22,7 +22,12 @@ from costflow.services.cloud_view_authority import (
     CloudAuthorityState,
     SnapshotValidationError,
 )
-from costflow.services.runtime_presentation import RUNTIME_PRESENTATION_SCHEMA
+from costflow.services.runtime_presentation import (
+    PRESENTATION_CONTRACT_VERSION,
+    RUNTIME_PRESENTATION_SCHEMA,
+    VIEW_PRESENTATION_CONTRACTS,
+    presentation_contract_payload,
+)
 from costflow.services.ui_responsiveness import UiEventLoopGapProbe
 from costflow.views.excel_header_menu import HeaderFilterSpec
 from costflow.views.grid import Grid, GridRow
@@ -50,12 +55,42 @@ class _Manifest:
     revision: str
     content_hash: str
     event_sequence: int
+    state: str = "ready"
+    presentation_contract_version: str = PRESENTATION_CONTRACT_VERSION
+    missing_requirements: tuple[str, ...] = ()
+    total_count: int = 0
+    full_content_hash: str = ""
+    logical_hash: str = ""
 
 
 @dataclass(frozen=True)
 class _Envelope:
     manifest: _Manifest
     payload: dict
+
+    def __post_init__(self) -> None:
+        paging = self.payload.get("paging") if isinstance(self.payload, dict) else None
+        total_count = int(
+            (paging or {}).get("total_count")
+            if isinstance(paging, dict)
+            else self.payload.get("total_count") or len(self.payload.get("rows") or ())
+        )
+        object.__setattr__(
+            self,
+            "manifest",
+            replace(
+                self.manifest,
+                state=str(self.payload.get("state") or "ready"),
+                presentation_contract_version=str(
+                    self.payload.get("presentation_contract_version")
+                    or PRESENTATION_CONTRACT_VERSION
+                ),
+                missing_requirements=tuple(self.payload.get("missing_requirements") or ()),
+                total_count=total_count,
+                full_content_hash=str((paging or {}).get("full_content_hash") or ""),
+                logical_hash=str((paging or {}).get("logical_hash") or ""),
+            ),
+        )
 
 
 class _Runtime:
@@ -582,6 +617,8 @@ def _populated_composite_envelope(scope: _Scope) -> _Envelope:
         payload["presentation"]["metadata"]["financial_contract"] = _financial_contract(
             scope, budget=20.0
         )
+    payload["total_count"] = len(payload["rows"])
+    payload["state"] = "ready" if payload["rows"] else "verified_empty"
     return _Envelope(
         _Manifest(scope, f"{scope.view_key}:populated-r1", _hash(payload), 7),
         payload,
@@ -596,14 +633,36 @@ def _payload(
     preferences: dict | None = None,
     presentation: dict | None = None,
 ) -> dict:
+    contract = VIEW_PRESENTATION_CONTRACTS[scope.view_key]
+    normalized_rows: list[dict] = []
+    row_kind_fields = dict(contract.row_kind_fields)
+    for raw_row in rows:
+        row = copy.deepcopy(raw_row)
+        values = dict(row.get("values") or {})
+        row_kind = str(values.get("row_kind") or row.get("row_kind") or "")
+        required = row_kind_fields.get(row_kind, contract.display_fields)
+        for field in required:
+            values.setdefault(field, "")
+        row["values"] = values
+        normalized_rows.append(row)
     presentation_payload = {
         "kind": scope.view_key,
         "source_schema_version": "test.v1",
+        "contract": presentation_contract_payload(scope.view_key),
+        "authority_evidence": {
+            "source_complete": True,
+            "empty_query_complete": not normalized_rows,
+        },
         "metadata": {
             "financial_contract": build_financial_contract(
                 [],
                 scope_key=scope.project_id,
-            )
+            ),
+            **(
+                {"project_ids": list(scope.project_ids)}
+                if scope.project_id == "__org__"
+                else {"project_id": scope.project_id}
+            ),
         },
     }
     if presentation is not None:
@@ -620,12 +679,17 @@ def _payload(
         "revision": f"pref-{scope.view_key}-r1",
     }
     preference_envelope["content_hash"] = canonical_preferences_hash(preference_envelope)
+    state = "ready" if normalized_rows else "verified_empty"
     return {
         "schema_version": CLOUD_UI_SNAPSHOT_SCHEMA,
         "view_key": scope.view_key,
         "complete": complete,
+        "presentation_contract_version": PRESENTATION_CONTRACT_VERSION,
+        "state": state,
+        "missing_requirements": [],
+        "total_count": len(normalized_rows),
         "projection_revision": f"{scope.view_key}:projection-r1",
-        "rows": rows,
+        "rows": normalized_rows,
         "presentation": presentation_payload,
         "preferences": preference_envelope,
     }
@@ -734,7 +798,7 @@ def test_cloud_financial_display_uses_one_authoritative_result_for_footer_and_su
     assert display.project_metrics["budget_amount"] == 1000.0
     assert display.project_metrics["dynamic_cost"] == 300.0
     assert "all filtered results" in display.summary_text.casefold()
-    assert "cost-summary-r7" in display.summary_text
+    assert "cost-summary-r7" not in display.summary_text
 
 
 def test_cost_code_footer_prefers_numeric_own_fact_over_x_slash_y_display() -> None:
@@ -1192,14 +1256,14 @@ def test_cloud_flow_aliases_fill_visible_stable_keys_without_overwriting_server_
     assert rows["flow-visible"].cells["flow_detail"] == "Visible details"
     assert rows["flow-visible"].raw_cells["flow_detail"] == "Visible details"
     assert rows["flow-stable"].cells["flow_detail"] == "Stable details"
-    assert "flow_detail" not in rows["flow-stable"].raw_cells
+    assert rows["flow-stable"].raw_cells["flow_detail"] == ""
     assert rows["flow-stable"].raw_cells["flow_details"] == "Stable details"
     assert rows["flow-stable"].raw_cells["desc_details"] == "Alias must not replace this"
     assert window._v2_dyn_grid.grid_model().rowCount() == 1
     query_row = window._v2_dyn_grid.grid_model().rows()[0]
     assert query_row.row_id == "flow-alias"
     assert query_row.cells["flow_detail"] == "Alias details"
-    assert "flow_detail" not in query_row.raw_cells
+    assert query_row.raw_cells["flow_detail"] == ""
     assert query_row.raw_cells["desc_details"] == "Alias details"
 
 
@@ -1531,6 +1595,12 @@ def test_unready_or_unverified_snapshot_never_replaces_current_state(failure) ->
         "view_key",
         "complete",
         "presentation",
+        "presentation_contract",
+        "authority_evidence",
+        "contract_version",
+        "state",
+        "missing_requirements",
+        "total_count",
         "preferences",
         "row_identity",
         "field_descriptor",
@@ -1564,6 +1634,18 @@ def test_snapshot_contract_rejects_native_partial_or_untyped_payloads(case) -> N
         payload["complete"] = False
     elif case == "presentation":
         payload["presentation"] = []
+    elif case == "presentation_contract":
+        payload["presentation"]["contract"]["display_fields"] = ["invented_field"]
+    elif case == "authority_evidence":
+        payload["presentation"]["authority_evidence"] = {"source_complete": False}
+    elif case == "contract_version":
+        payload["presentation_contract_version"] = "costflow.view_presentation.v0"
+    elif case == "state":
+        payload["state"] = "unknown"
+    elif case == "missing_requirements":
+        payload["missing_requirements"] = ["rows.missing", "rows.missing"]
+    elif case == "total_count":
+        payload["total_count"] = 99
     elif case == "preferences":
         payload["preferences"] = {"view_key": "project_info", "preferences": {}}
     elif case == "row_identity":
@@ -1916,7 +1998,7 @@ def test_real_view_switch_entry_routes_all_14_modes_without_local_presenter(
             assert "Cloud authoritative metrics" in window.lbl_table_hint.text()
         elif mode == ViewMode.PROJECT_BUDGET:
             assert window._v2_center_stack.currentWidget() is window._v2_budget_workbook
-            assert "Cloud authoritative project_budget" in window.lbl_table_hint.text()
+            assert "No data exists in the current scope" in window.lbl_table_hint.text()
         elif mode in {ViewMode.COST_CODE, ViewMode.FEE_CATEGORY}:
             assert window._v2_dyn_grid.grid_model().rows() == []
             assert window._v2_dyn_grid.grid_model()._mode == mode
@@ -2561,6 +2643,80 @@ def test_failed_cloud_view_entry_clears_prior_rows_and_disables_editing(
         qapp,
         lambda: not any(worker.isRunning() for worker in window._v2_cloud_workers),
     )
+
+
+def test_incomplete_authoritative_view_clears_stale_rows_and_explains_reason(
+    loaded_window, qapp
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "project_info")
+    runtime = _Runtime({"project_info": _envelope(scope)})
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.PROJECT_INFO
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    assert window._v2_dyn_grid.grid_model().rows()
+    window._v2_grid_summary_bar.setText("stale summary")
+    window._v2_metric_strip.set_cards([("Stale", "1", "#000000")])
+    window._v2_metric_strip.setVisible(True)
+
+    payload = _payload(scope, rows=[])
+    payload["state"] = "incomplete"
+    payload["missing_requirements"] = ["scope.project_coverage"]
+    runtime.envelopes["project_info"] = _Envelope(
+        _Manifest(scope, "project_info:r2", _hash(payload), 8),
+        payload,
+    )
+
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: "scope.project_coverage" in window.lbl_table_hint.text())
+    assert "incomplete" in window.lbl_table_hint.text().casefold()
+    assert window._v2_dyn_grid.grid_model().rows() == []
+    assert window._v2_cloud_snapshot is None
+    assert window._v2_grid_summary_bar.text() == ""
+    assert window._v2_metric_strip.isHidden()
+
+
+def test_verified_empty_authoritative_view_is_distinct_from_incomplete(
+    loaded_window, qapp
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "off_process_cost")
+    payload = _payload(scope, rows=[])
+    payload["presentation"]["metadata"]["financial_contract"] = _financial_contract(scope)
+    runtime = _Runtime(
+        {
+            "off_process_cost": _Envelope(
+                _Manifest(scope, "off_process_cost:r1", _hash(payload), 7),
+                payload,
+            )
+        }
+    )
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.OFF_PROCESS_COST
+
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(
+        qapp,
+        lambda: "No data exists in the current scope" in window.lbl_table_hint.text(),
+    ), window.lbl_table_hint.text()
+    assert window._v2_cloud_snapshot is not None
+    assert window._v2_cloud_snapshot.state == "verified_empty"
+    assert window._v2_dyn_grid.grid_model().rows() == []
 
 
 def test_failed_cross_view_load_clears_old_rows_and_rejects_create(loaded_window, qapp) -> None:

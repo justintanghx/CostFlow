@@ -9,7 +9,9 @@ same normalization and fail-closed validation.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
+from types import MappingProxyType
 from typing import Any
 
 from costflow.constants import SPLIT_ROW_LEVEL_LABELS
@@ -17,6 +19,10 @@ from costflow.services.off_process_cost import normalised_in_dynamic
 from costflow.text_utils import attachment_display
 
 RUNTIME_PRESENTATION_SCHEMA = "runtime_presentation.v1"
+PRESENTATION_CONTRACT_VERSION = "costflow.view_presentation.v1"
+RUNTIME_PRESENTATION_STATES = frozenset(
+    {"ready", "verified_empty", "building", "incomplete", "failed"}
+)
 
 COST_CODE_DISPLAY_FIELDS = (
     "cc_code",
@@ -69,7 +75,670 @@ FEE_CATEGORY_DISPLAY_FIELDS = (
     "fee_dynamic_cost",
     "fee_budget_overrun",
     "fee_budget_surplus",
+    "fee_notes",
 )
+
+
+@dataclass(frozen=True)
+class ViewPresentationContract:
+    """One transport-neutral contract shared by API, grid, footer, and export."""
+
+    view_key: str
+    scope_kind: str
+    display_fields: tuple[str, ...] = ()
+    widget_fields: tuple[str, ...] = ()
+    row_kind_fields: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    field_aliases: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    empty_policy: str = "verified_query"
+    nonempty_fields: tuple[str, ...] = ()
+    computed_fields: tuple[str, ...] = ()
+    link_fields: tuple[str, ...] = ()
+
+
+_COST_SUMMARY_FIELDS = (
+    "summary_project_id",
+    "summary_project_name",
+    "summary_project_type",
+    "summary_cost_owner",
+    "summary_latest_progress",
+    "summary_area_type",
+    "summary_area",
+    "summary_budget_amount",
+    "summary_budget_unit_metric",
+    "summary_dynamic_cost",
+    "summary_dynamic_unit_metric",
+    "summary_incurred_cost",
+    "summary_pending_cost",
+    "summary_pending_cost_note",
+    "summary_budget_overrun",
+    "summary_budget_surplus",
+    "summary_paid_amount",
+    "summary_paid_dynamic_ratio",
+    "summary_remaining_payment",
+)
+_PROJECT_INFO_FIELDS = (
+    "project_info_project_id",
+    "project_info_project_name",
+    "project_info_project_type",
+    "project_info_cost_owner",
+    "project_info_latest_progress",
+    "project_info_area_type",
+    "project_info_house_type",
+    "project_info_floor_count",
+    "project_info_plot_area",
+    "project_info_building_area",
+    "project_info_main_building_area",
+    "project_info_adu_building_area",
+    "project_info_living_area",
+    "project_info_main_living_area",
+    "project_info_main_floor_1_area",
+    "project_info_main_floor_2_area",
+    "project_info_main_floor_3_area",
+    "project_info_main_garage_area",
+    "project_info_main_porch_area",
+    "project_info_main_balcony_deck_area",
+    "project_info_main_exterior_wall_area",
+    "project_info_main_roof_area",
+    "project_info_adu_living_area",
+    "project_info_adu_garage_area",
+    "project_info_adu_porch_area",
+    "project_info_adu_balcony_deck_area",
+    "project_info_adu_exterior_wall_area",
+    "project_info_adu_roof_area",
+    "project_info_garage_area",
+    "project_info_porch_balcony_deck_area",
+    "project_info_exterior_wall_area",
+    "project_info_roof_area",
+    "project_info_show_in_cost_summary",
+    "project_info_is_sub_row",
+)
+_SUPPLIER_FIELDS = ("vendor_id", "supplier_name", "vendor_scope_of_work", "split_amount")
+_METRICS_FIELDS = (
+    "metric_cc_code",
+    "metric_cc_desc",
+    "metric_cc_desc_zh",
+    "metric_qty",
+    "metric_unit",
+    "metric_area_type",
+    "metric_area",
+    "metric_budget_amount",
+    "budget_unit_metric",
+    "metric_dynamic_cost",
+    "dynamic_unit_metric",
+    "budget_area_metric",
+    "dynamic_area_metric",
+)
+_COST_CODE_DICT_FIELDS = (
+    "ccd_code",
+    "ccd_desc",
+    "ccd_desc_zh",
+    "ccd_scope_en",
+    "ccd_scope_zh",
+)
+_CONTRACT_HEADER_FIELDS = (
+    "led_seq",
+    "led_projects",
+    "led_scope",
+    "led_vendor_name",
+    "led_recognized_vendor",
+    "led_contracting_method",
+    "led_contract_amount",
+    "led_award_status",
+    "led_signed_date",
+    "led_remark",
+    "led_preview_link",
+    "led_download_link",
+)
+_CONTRACT_LINE_FIELDS = (
+    "led_split_project",
+    "led_scope_code",
+    "led_scope_split_amount",
+)
+_CONTRACT_LEDGER_FIELDS = (
+    *_CONTRACT_HEADER_FIELDS[:9],
+    *_CONTRACT_LINE_FIELDS,
+    *_CONTRACT_HEADER_FIELDS[9:],
+)
+_WORKER_ROSTER_FIELDS = (
+    "wk_name",
+    "wk_recognized_name",
+    "wk_trade",
+    "wk_cost_code",
+    "wk_applied_amount",
+)
+_OFF_PROCESS_FIELDS = (
+    "op_project",
+    "op_cost_code",
+    "op_amount",
+    "op_paid_amount",
+    "op_cost_item",
+    "op_cost_desc",
+    "op_payee",
+    "op_pay_date",
+    "op_include_dynamic",
+)
+_PROJECT_BUDGET_WIDGET_FIELDS = (
+    "schema_version",
+    "project_id",
+    "project_ids",
+    "versions",
+    "tabs",
+    "current_version_id",
+    "current_version",
+    "summary",
+)
+_PAYMENT_WIDGET_FIELDS = (
+    "schema_version",
+    "granularity",
+    "timelines",
+    "timelines_by_granularity",
+    "desc_by_code",
+    "project_names",
+    "amounts_by_project",
+    "combined_by_code",
+    "all_codes",
+    "budget_total_by_project",
+    "incurred_total_by_project",
+)
+_METRICS_WIDGET_FIELDS = (
+    "schema_version",
+    "building",
+    "benchmark",
+    "contract",
+    "available_benchmarks",
+)
+_COST_REPORT_WIDGET_FIELDS = (
+    "schema_version",
+    "snapshots",
+    "capture_action",
+    "history_action",
+    "export_authority",
+)
+
+_FIELD_ALIASES = {
+    "project_info": (
+        ("project_info_project_id", ("project_number", "project_id")),
+        ("project_info_project_name", ("project_name",)),
+        ("project_info_cost_owner", ("project_cost_owner", "cost_owner")),
+        ("project_info_latest_progress", ("project_latest_progress", "latest_progress")),
+        ("project_info_is_sub_row", ("is_sub_row",)),
+    ),
+    "cost_code": (
+        ("cc_code", ("scope_cost_code",)),
+        ("cc_desc_zh", ("cost_code_description_zh",)),
+        ("flow_detail", ("flow_details", "desc_details")),
+        ("recognized_cost_code", ("flow_cost_code", "scope_cost_code")),
+    ),
+    "flow": (
+        ("recognized_cost_code", ("flow_cost_code", "scope_cost_code")),
+        ("flow_detail", ("flow_details", "desc_details")),
+        ("attachment", ("url",)),
+    ),
+    "supplier": (
+        ("supplier_name", ("vendor_name",)),
+        ("vendor_scope_of_work", ("scope_of_work",)),
+    ),
+    "fee_category": (
+        ("fee_cc_code", ("scope_cost_code",)),
+        ("fee_cc_desc_zh", ("cost_code_description_zh",)),
+    ),
+    "cost_code_dict": (
+        ("ccd_code", ("code",)),
+        ("ccd_desc", ("description",)),
+        ("ccd_desc_zh", ("desc_zh",)),
+        ("ccd_scope_en", ("scope_en",)),
+        ("ccd_scope_zh", ("scope_zh",)),
+    ),
+    "contract_ledger": (
+        ("led_seq", ("sequence",)),
+        ("led_projects", ("project_id",)),
+        ("led_scope", ("contract_name",)),
+        ("led_vendor_name", ("vendor_name",)),
+        ("led_recognized_vendor", ("recognized_vendor_name",)),
+        ("led_scope_code", ("scope_cost_code",)),
+        ("led_scope_split_amount", ("split_amount",)),
+    ),
+    "worker_roster": (
+        ("wk_name", ("worker_name",)),
+        ("wk_recognized_name", ("recognized_name",)),
+        ("wk_trade", ("labor_trade",)),
+        ("wk_cost_code", ("scope_cost_code",)),
+    ),
+    "off_process_cost": (
+        ("op_project", ("project_id",)),
+        ("op_cost_code", ("cost_code",)),
+        ("op_paid_amount", ("paid_amount",)),
+        ("op_include_dynamic", ("include_in_dynamic",)),
+    ),
+}
+
+VIEW_PRESENTATION_CONTRACTS = MappingProxyType(
+    {
+        contract.view_key: contract
+        for contract in (
+            ViewPresentationContract(
+                "cost_summary",
+                "project_or_org",
+                _COST_SUMMARY_FIELDS,
+                empty_policy="catalog_empty_only",
+                nonempty_fields=("summary_project_id",),
+                computed_fields=tuple(
+                    field for field in _COST_SUMMARY_FIELDS if "amount" in field or "cost" in field
+                ),
+            ),
+            ViewPresentationContract(
+                "project_info",
+                "project_or_org",
+                _PROJECT_INFO_FIELDS,
+                field_aliases=_FIELD_ALIASES["project_info"],
+                empty_policy="catalog_empty_only",
+                nonempty_fields=("project_info_project_id",),
+            ),
+            ViewPresentationContract(
+                "cost_code",
+                "project_or_org",
+                COST_CODE_DISPLAY_FIELDS,
+                field_aliases=_FIELD_ALIASES["cost_code"],
+                empty_policy="catalog_empty_only",
+                nonempty_fields=("cc_code",),
+            ),
+            ViewPresentationContract(
+                "flow",
+                "project_or_org",
+                COST_CODE_DISPLAY_FIELDS[17:],
+                field_aliases=_FIELD_ALIASES["flow"],
+            ),
+            ViewPresentationContract(
+                "supplier",
+                "global",
+                _SUPPLIER_FIELDS,
+                field_aliases=_FIELD_ALIASES["supplier"],
+                nonempty_fields=("vendor_id",),
+            ),
+            ViewPresentationContract(
+                "metrics",
+                "global",
+                _METRICS_FIELDS,
+                _METRICS_WIDGET_FIELDS,
+                empty_policy="catalog_empty_only",
+                nonempty_fields=("metric_cc_code",),
+            ),
+            ViewPresentationContract(
+                "fee_category",
+                "project_or_org",
+                FEE_CATEGORY_DISPLAY_FIELDS,
+                field_aliases=_FIELD_ALIASES["fee_category"],
+                empty_policy="catalog_empty_only",
+                nonempty_fields=("fee_category",),
+            ),
+            ViewPresentationContract(
+                "cost_code_dict",
+                "global",
+                _COST_CODE_DICT_FIELDS,
+                field_aliases=_FIELD_ALIASES["cost_code_dict"],
+                empty_policy="never",
+                nonempty_fields=("ccd_code",),
+            ),
+            ViewPresentationContract(
+                "project_budget", "project_or_org", widget_fields=_PROJECT_BUDGET_WIDGET_FIELDS
+            ),
+            ViewPresentationContract(
+                "contract_ledger",
+                "project_or_org",
+                _CONTRACT_LEDGER_FIELDS,
+                row_kind_fields=(
+                    ("contract", _CONTRACT_HEADER_FIELDS),
+                    ("line", _CONTRACT_LINE_FIELDS),
+                ),
+                field_aliases=_FIELD_ALIASES["contract_ledger"],
+                link_fields=("led_preview_link", "led_download_link"),
+            ),
+            ViewPresentationContract(
+                "worker_roster",
+                "global",
+                _WORKER_ROSTER_FIELDS,
+                field_aliases=_FIELD_ALIASES["worker_roster"],
+                nonempty_fields=("wk_name",),
+            ),
+            ViewPresentationContract(
+                "payment", "project_or_org", widget_fields=_PAYMENT_WIDGET_FIELDS
+            ),
+            ViewPresentationContract(
+                "cost_report", "project_or_org", widget_fields=_COST_REPORT_WIDGET_FIELDS
+            ),
+            ViewPresentationContract(
+                "off_process_cost",
+                "project_or_org",
+                _OFF_PROCESS_FIELDS,
+                field_aliases=_FIELD_ALIASES["off_process_cost"],
+                nonempty_fields=("op_project",),
+            ),
+        )
+    }
+)
+
+
+def view_presentation_contract(view_key: str) -> ViewPresentationContract | None:
+    return VIEW_PRESENTATION_CONTRACTS.get(str(view_key or "").strip())
+
+
+def presentation_contract_payload(view_key: str) -> dict[str, Any]:
+    contract = view_presentation_contract(view_key)
+    return {
+        "version": PRESENTATION_CONTRACT_VERSION,
+        "view_key": str(view_key or "").strip(),
+        "scope_kind": contract.scope_kind if contract is not None else "internal",
+        "display_fields": list(contract.display_fields) if contract is not None else [],
+        "widget_fields": list(contract.widget_fields) if contract is not None else [],
+        "row_kind_fields": (
+            {row_kind: list(fields) for row_kind, fields in contract.row_kind_fields}
+            if contract is not None
+            else {}
+        ),
+        "field_aliases": (
+            {canonical: list(aliases) for canonical, aliases in contract.field_aliases}
+            if contract is not None
+            else {}
+        ),
+        "required_fields": list(contract.display_fields) if contract is not None else [],
+        "optional_value_fields": (
+            [
+                field
+                for field in contract.display_fields
+                if field not in contract.nonempty_fields
+            ]
+            if contract is not None
+            else []
+        ),
+        "nonempty_fields": list(contract.nonempty_fields) if contract is not None else [],
+        "computed_fields": list(contract.computed_fields) if contract is not None else [],
+        "link_fields": list(contract.link_fields) if contract is not None else [],
+        "title_key": f"view.{str(view_key or '').strip()}.title",
+        "column_title_keys": (
+            {field: f"column.{field}" for field in contract.display_fields}
+            if contract is not None
+            else {}
+        ),
+        "empty_policy": contract.empty_policy if contract is not None else "internal",
+    }
+
+
+def missing_presentation_requirements(
+    view_key: str,
+    rows: Sequence[Mapping[str, Any]],
+    presentation: Mapping[str, Any],
+    native: Mapping[str, Any] | None = None,
+) -> tuple[str, ...]:
+    """Return stable missing-field identifiers without interpreting business values."""
+
+    contract = view_presentation_contract(view_key)
+    if contract is None:
+        return ()
+    missing: set[str] = set()
+    by_kind = dict(contract.row_kind_fields)
+    for row in rows:
+        values = row.get("values")
+        if not isinstance(values, Mapping):
+            missing.add("rows.values")
+            continue
+        row_kind = str(row.get("row_kind") or values.get("row_kind") or "").strip()
+        required = by_kind.get(row_kind, contract.display_fields)
+        missing.update(f"rows.{field}" for field in required if field not in values)
+        missing.update(
+            f"rows.{field}.empty"
+            for field in contract.nonempty_fields
+            if field in required and _presentation_value_is_empty(values.get(field))
+        )
+    if contract.widget_fields:
+        widget = presentation.get("widget_payload")
+        if not isinstance(widget, Mapping):
+            missing.add("presentation.widget_payload")
+        else:
+            missing.update(
+                f"widget.{field}" for field in contract.widget_fields if field not in widget
+            )
+    native = native or {}
+    if native.get("source_complete") is not True:
+        missing.add("source.incomplete")
+    expected_projects = _expected_project_ids(native)
+    actual_projects = _row_project_ids(view_key, rows)
+    if contract.scope_kind == "project_or_org" and not (
+        "project_ids" in native or str(native.get("project_id") or "").strip()
+    ):
+        missing.add("scope.projects")
+    if expected_projects:
+        evidence = presentation.get("authority_evidence")
+        project_counts = (
+            evidence.get("project_row_counts") if isinstance(evidence, Mapping) else None
+        )
+        if not isinstance(project_counts, Mapping) or set(project_counts) != set(
+            expected_projects
+        ):
+            missing.add("scope.project_completion_evidence")
+    if int(native.get("scope_unidentified_row_count") or 0) > 0:
+        missing.add("scope.unidentified_rows")
+    if int(native.get("scope_excluded_row_count") or 0) > 0:
+        missing.add("scope.rows_outside_active_catalog")
+    if view_key in {"cost_summary", "project_info"} and actual_projects != set(
+        expected_projects
+    ):
+        missing.add("scope.project_coverage")
+    if view_key in {"flow", "off_process_cost", "project_budget", "cost_report"} and not (
+        actual_projects <= set(expected_projects)
+    ):
+        missing.add("scope.row_outside_requested_projects")
+    if view_key in {"cost_code", "fee_category"}:
+        revisions = native.get("component_revisions")
+        if not isinstance(revisions, Mapping):
+            missing.add("source.component_revisions")
+        else:
+            if int(revisions.get("project_count") or 0) != len(expected_projects):
+                missing.add("source.project_coverage")
+            if int(revisions.get("cost_code_count") or 0) <= 0:
+                missing.add("source.cost_code_dict.empty")
+    if view_key in {"supplier", "metrics"}:
+        revisions = native.get("component_revisions")
+        if not isinstance(revisions, Mapping):
+            missing.add("source.component_revisions")
+        elif int(revisions.get("project_count") or 0) != len(expected_projects):
+            missing.add("source.project_coverage")
+    if view_key == "contract_ledger":
+        header_ids = {
+            str(row.get("entity_id") or row.get("row_key") or "").strip()
+            for row in rows
+            if str((row.get("values") or {}).get("row_kind") or row.get("row_kind") or "")
+            == "contract"
+        }
+        for row in rows:
+            values = row.get("values") or {}
+            if str(values.get("row_kind") or row.get("row_kind") or "") != "line":
+                continue
+            if str(values.get("contract_id") or "").strip() not in header_ids:
+                missing.add("rows.contract_block_orphan")
+                break
+    missing.update(
+        _widget_consistency_requirements(view_key, rows=rows, presentation=presentation)
+    )
+    return tuple(sorted(missing))
+
+
+def _presentation_value_is_empty(value: Any) -> bool:
+    if value is None:
+        return True
+    if isinstance(value, str):
+        return not value.strip()
+    if isinstance(value, (list, tuple, dict, set)):
+        return not value
+    return False
+
+
+def presentation_state(
+    native: Mapping[str, Any],
+    *,
+    total_count: int,
+    missing_requirements: Sequence[str],
+) -> tuple[str, tuple[str, ...]]:
+    """Resolve an explicit or derived state while keeping missing evidence observable."""
+
+    missing = {
+        str(value or "").strip()
+        for value in (*missing_requirements, *(native.get("missing_requirements") or ()))
+        if str(value or "").strip()
+    }
+    requested = str(native.get("state") or native.get("presentation_state") or "").strip()
+    if requested and requested not in RUNTIME_PRESENTATION_STATES:
+        missing.add("state.invalid")
+        return "incomplete", tuple(sorted(missing))
+    if requested in {"building", "failed"}:
+        missing.add("projection.pending" if requested == "building" else "projection.failed")
+        return requested, tuple(sorted(missing))
+    if missing or requested == "incomplete":
+        if requested == "incomplete" and not missing:
+            missing.add("presentation.incomplete")
+        return "incomplete", tuple(sorted(missing))
+    if requested == "verified_empty" and total_count != 0:
+        return "incomplete", ("state.count_mismatch",)
+    if requested == "ready":
+        if total_count == 0:
+            return "incomplete", ("state.count_mismatch",)
+        return "ready", ()
+    if total_count:
+        return "ready", ()
+    if native.get("empty_authority_verified") is not True:
+        return "incomplete", ("empty.authority_unverified",)
+    contract = view_presentation_contract(str(native.get("view_key") or ""))
+    empty_policy = contract.empty_policy if contract is not None else "never"
+    if empty_policy == "never":
+        return "incomplete", ("empty.not_allowed",)
+    if empty_policy == "catalog_empty_only" and _expected_project_ids(native):
+        return "incomplete", ("empty.active_scope_missing_rows",)
+    return "verified_empty", ()
+
+
+def _expected_project_ids(native: Mapping[str, Any]) -> tuple[str, ...]:
+    projects = tuple(
+        sorted(
+            {
+                str(value or "").strip()
+                for value in native.get("project_ids") or ()
+                if str(value or "").strip()
+            }
+        )
+    )
+    project_id = str(native.get("project_id") or "").strip()
+    if not projects and project_id and project_id != "__org__":
+        return (project_id,)
+    return projects
+
+
+def _row_project_ids(
+    view_key: str, rows: Sequence[Mapping[str, Any]]
+) -> set[str]:
+    field_by_view = {
+        "cost_summary": "summary_project_id",
+        "project_info": "project_id",
+        "flow": "recognized_project_id",
+        "off_process_cost": "project_id",
+        "project_budget": "project_id",
+        "cost_report": "project_id",
+    }
+    field = field_by_view.get(view_key)
+    if field is None:
+        return set()
+    project_ids: set[str] = set()
+    for row in rows:
+        if view_key in {"cost_summary", "project_info"}:
+            row_key = str(row.get("row_key") or "").strip()
+            if row_key:
+                project_ids.add(row_key)
+                continue
+        values = row.get("values")
+        if not isinstance(values, Mapping):
+            continue
+        value = str(values.get(field) or "").strip()
+        if value:
+            project_ids.add(value)
+    return project_ids
+
+
+def _widget_consistency_requirements(
+    view_key: str,
+    *,
+    rows: Sequence[Mapping[str, Any]],
+    presentation: Mapping[str, Any],
+) -> set[str]:
+    widget = presentation.get("widget_payload")
+    if not isinstance(widget, Mapping):
+        return set()
+    missing: set[str] = set()
+    if view_key == "project_budget":
+        versions = widget.get("versions")
+        tabs = widget.get("tabs")
+        if not isinstance(versions, list) or len(versions) != len(rows):
+            missing.add("widget.versions.row_count")
+        if not isinstance(tabs, list):
+            missing.add("widget.tabs")
+        if not rows and (
+            widget.get("current_version") is not None
+            or str(widget.get("current_version_id") or "").strip()
+        ):
+            missing.add("widget.current_version.without_versions")
+    elif view_key == "cost_report":
+        snapshots = widget.get("snapshots")
+        if not isinstance(snapshots, list) or len(snapshots) != len(rows):
+            missing.add("widget.snapshots.row_count")
+    elif view_key == "metrics":
+        for table_name in ("building", "benchmark", "contract"):
+            table = widget.get(table_name)
+            if not isinstance(table, Mapping):
+                missing.add(f"widget.{table_name}.table")
+                continue
+            for field in ("columns", "rows", "group_labels", "mid_labels", "project_meta"):
+                if field not in table:
+                    missing.add(f"widget.{table_name}.{field}")
+    elif view_key == "payment":
+        for field in (
+            "timelines",
+            "timelines_by_granularity",
+            "desc_by_code",
+            "project_names",
+            "amounts_by_project",
+            "combined_by_code",
+            "budget_total_by_project",
+            "incurred_total_by_project",
+        ):
+            if not isinstance(widget.get(field), Mapping):
+                missing.add(f"widget.{field}.type")
+        if not isinstance(widget.get("all_codes"), list):
+            missing.add("widget.all_codes.type")
+        expected_projects = set(_expected_project_ids(presentation.get("metadata") or {}))
+        project_names = widget.get("project_names")
+        if isinstance(project_names, Mapping) and set(project_names) != expected_projects:
+            missing.add("widget.project_coverage")
+        if not rows and any(
+            _contains_nonzero_number(widget.get(field))
+            for field in (
+                "timelines",
+                "timelines_by_granularity",
+                "amounts_by_project",
+                "budget_total_by_project",
+                "incurred_total_by_project",
+            )
+        ):
+            missing.add("widget.payment_nonempty_without_rows")
+    return missing
+
+
+def _contains_nonzero_number(value: Any) -> bool:
+    if isinstance(value, Mapping):
+        return any(_contains_nonzero_number(item) for item in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(_contains_nonzero_number(item) for item in value)
+    if isinstance(value, bool) or value is None:
+        return False
+    if isinstance(value, (int, float, Decimal)):
+        return value != 0
+    return False
 
 COST_CODE_SHARED_COLUMNS = frozenset(
     {
@@ -147,6 +816,18 @@ def normalize_runtime_presentation_row(
 
     clean_view = str(view_key or "").strip()
     normalized_values = dict(values)
+    contract = view_presentation_contract(clean_view)
+    if contract is not None:
+        for canonical, aliases in contract.field_aliases:
+            current = normalized_values.get(canonical)
+            if not _missing_alias_value(current):
+                continue
+            for alias in aliases:
+                candidate = normalized_values.get(alias)
+                if _missing_alias_value(candidate):
+                    continue
+                normalized_values[canonical] = candidate
+                break
     if clean_view == "cost_code":
         normalized_values.update(cost_code_display_aliases(normalized_values))
     elif clean_view == "flow":
@@ -439,6 +1120,7 @@ def fee_category_display_aliases(values: Mapping[str, Any]) -> dict[str, Any]:
         "fee_dynamic_cost": values.get("fee_dynamic_cost", ""),
         "fee_budget_overrun": values.get("fee_budget_overrun", ""),
         "fee_budget_surplus": values.get("fee_budget_surplus", ""),
+        "fee_notes": values.get("fee_notes", ""),
     }
     return {field: aliases.get(field, "") for field in FEE_CATEGORY_DISPLAY_FIELDS}
 
@@ -607,6 +1289,10 @@ def _joined(value: Any) -> str:
     return _text(value)
 
 
+def _missing_alias_value(value: Any) -> bool:
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
 def _text(value: Any) -> str:
     return str(value or "").strip()
 
@@ -618,11 +1304,18 @@ __all__ = [
     "COST_CODE_SHARED_COLUMNS",
     "COST_CODE_SOURCE_SHARED_COLUMNS",
     "FEE_CATEGORY_DISPLAY_FIELDS",
+    "PRESENTATION_CONTRACT_VERSION",
     "PRESENTATION_STRUCTURE_FIELDS",
     "RUNTIME_PRESENTATION_SCHEMA",
+    "RUNTIME_PRESENTATION_STATES",
     "RuntimePresentationError",
+    "VIEW_PRESENTATION_CONTRACTS",
     "cost_code_display_aliases",
     "fee_category_display_aliases",
+    "missing_presentation_requirements",
     "normalize_runtime_presentation_row",
+    "presentation_contract_payload",
+    "presentation_state",
     "validate_runtime_presentation_rows",
+    "view_presentation_contract",
 ]

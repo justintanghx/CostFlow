@@ -1151,6 +1151,61 @@ def test_postgres_contract_ledger_empty_scope_reads_all_non_hidden_contracts() -
     assert all(params[0] == "local" for _query, params in observed)
 
 
+def test_postgres_contract_ledger_scope_keeps_whole_contract_when_a_line_matches() -> None:
+    from business_api.postgres_read_models import PostgresReadModelProvider
+
+    observed: list[tuple[str, tuple]] = []
+
+    def runner(query: str, params: tuple) -> list[dict]:
+        lowered = " ".join(query.casefold().split())
+        observed.append((lowered, params))
+        if "coalesce(max(revision)" in lowered:
+            return [{"revision": 4, "generated_at": "2026-07-14T00:00:00+00:00"}]
+        if "select id as row_key" in lowered:
+            return [
+                {
+                    "row_key": "contract-1",
+                    "id": "contract-1",
+                    "project_id": "project-2",
+                    "contract_name": "Shared contract",
+                    "revision": 4,
+                }
+            ]
+        if "select id, contract_id" in lowered:
+            return [
+                {
+                    "id": "line-1",
+                    "contract_id": "contract-1",
+                    "project_id": "project-1",
+                    "scope_cost_code": "01-100",
+                    "split_amount": "25.00",
+                    "revision": 4,
+                },
+                {
+                    "id": "line-2",
+                    "contract_id": "contract-1",
+                    "project_id": "project-2",
+                    "scope_cost_code": "02-100",
+                    "split_amount": "75.00",
+                    "revision": 4,
+                },
+            ]
+        raise AssertionError(lowered)
+
+    payload = PostgresReadModelProvider(
+        "postgresql://example", query_runner=runner
+    ).contract_ledger(project_ids=("project-1",))
+
+    assert [row["id"] for row in payload["contracts"]] == ["contract-1"]
+    assert [row["id"] for row in payload["lines"]] == ["line-1", "line-2"]
+    header_queries = [query for query, _params in observed if "cloud_contract_ledger.project_id" in query]
+    assert header_queries
+    assert all("or exists" in query for query in header_queries)
+    whole_block_query = next(query for query, _params in observed if "select id, contract_id" in query)
+    assert "contract_id=any" in whole_block_query
+    assert "project_id=any" not in whole_block_query
+
+
 def _worker_resolution_coverage(**overrides: int) -> dict[str, int]:
     counts = {
         "active_identity_count": 3,
@@ -1817,7 +1872,7 @@ def test_postgres_cost_summary_reads_one_complete_immutable_projection() -> None
     assert any("business_project_rollup_snapshot_rows" in query for query in observed)
 
 
-def test_postgres_read_model_provider_treats_optional_tables_as_empty() -> None:
+def test_postgres_read_model_provider_fails_closed_for_required_snapshot_tables() -> None:
     from business_api.postgres_read_models import PostgresReadModelProvider
 
     class UndefinedTable(Exception):
@@ -1869,7 +1924,7 @@ def test_postgres_read_model_provider_treats_optional_tables_as_empty() -> None:
     project_info = provider.project_info()
     with pytest.raises(ReadModelUnavailable, match="snapshot is unavailable"):
         provider.cost_summary(user=user)
-    off_process = provider.off_process_costs()
+    with pytest.raises(ReadModelUnavailable, match="off-process snapshot is unavailable"):
+        provider.off_process_costs()
 
     assert project_info["custom_columns"] == []
-    assert off_process["rows"] == []

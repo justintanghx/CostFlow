@@ -226,6 +226,69 @@ def _scope_project_payload(payload: Any, user: UserContext) -> Any:
     return payload
 
 
+def _runtime_scope_project_rows(
+    payload: Any,
+    *,
+    view_key: str,
+    project_ids: tuple[str, ...],
+    active_catalog_project_ids: tuple[str, ...],
+    catalog_complete: bool,
+) -> Any:
+    """Filter a runtime payload by canonical project identity at the API boundary."""
+
+    container = dict(payload) if isinstance(payload, dict) else {"rows": list(payload or ())}
+    expected = {str(value or "").strip() for value in project_ids if str(value or "").strip()}
+    active = {
+        str(value or "").strip()
+        for value in active_catalog_project_ids
+        if str(value or "").strip()
+    }
+    scoped_rows: list[dict[str, Any]] = []
+    unidentified = 0
+    outside_active_catalog = 0
+    for raw in container.get("rows") or ():
+        if not isinstance(raw, dict):
+            unidentified += 1
+            continue
+        values = raw.get("values") if isinstance(raw.get("values"), dict) else {}
+        project_id = str(
+            raw.get("project_id")
+            or values.get("project_id")
+            or (raw.get("row_key") if view_key == "project_info" else "")
+            or ""
+        ).strip()
+        if not project_id:
+            unidentified += 1
+            continue
+        if project_id not in active:
+            outside_active_catalog += 1
+            continue
+        if project_id not in expected:
+            continue
+        scoped_rows.append(dict(raw))
+    container["rows"] = scoped_rows
+    container["project_ids"] = sorted(expected)
+    if unidentified:
+        container["scope_unidentified_row_count"] = unidentified
+    if outside_active_catalog:
+        container["scope_excluded_row_count"] = outside_active_catalog
+    container["scope_catalog_complete"] = bool(catalog_complete)
+    if view_key == "project_info" and isinstance(container.get("entity_revisions"), dict):
+        def revision_belongs_to_scope(raw_key: Any) -> bool:
+            key = str(raw_key or "")
+            if key in expected:
+                return True
+            parts = key.split(":")
+            return len(parts) >= 2 and parts[0] == "project_info" and parts[1] in expected
+
+        container["entity_revisions"] = {
+            str(key): value
+            for key, value in container["entity_revisions"].items()
+            if revision_belongs_to_scope(key)
+        }
+    return container
+
+
 def _require_admin_access(user: UserContext, *, feature: str) -> None:
     role = str(user.role or "").strip()
     if role in {"super_admin", "admin"}:
@@ -720,12 +783,18 @@ async def _runtime_snapshot_payload(
     limit: int = 1000,
     source_keys: tuple[str, ...] = (),
     project_ids: tuple[str, ...] | None = None,
+    active_catalog_project_ids: tuple[str, ...] | None = None,
+    catalog_complete: bool = False,
     event_sequence: int = 0,
 ) -> Any:
     """Route the cloud runtime seam to the same authoritative provider as read-model APIs."""
     clean_view = canonical_view_key(view_key)
     if project_ids is None:
         project_ids = await _runtime_project_ids(provider, scope_key=scope_key, user=user)
+    if active_catalog_project_ids is None:
+        active_catalog_project_ids = await _runtime_project_ids(
+            provider, scope_key=ORG_SCOPE_KEY, user=user
+        )
     bounded = max(1, min(int(limit), 1000))
     if clean_view in {"projects", "project_master"}:
         return _scope_project_payload(await run_in_threadpool(provider.project_master), user)
@@ -739,13 +808,27 @@ async def _runtime_snapshot_payload(
             )
         )
     if clean_view == "project_info":
-        return _scope_project_payload(await run_in_threadpool(provider.project_info), user)
+        payload = _scope_project_payload(await run_in_threadpool(provider.project_info), user)
+        return _runtime_scope_project_rows(
+            payload,
+            view_key=clean_view,
+            project_ids=project_ids,
+            active_catalog_project_ids=active_catalog_project_ids,
+            catalog_complete=catalog_complete,
+        )
     if clean_view == "cost_summary":
         return await run_in_threadpool(
             lambda: provider.cost_summary(user=user, project_ids=project_ids)
         )
     if clean_view in {"off_process_cost", "off_process_costs"}:
-        return _scope_project_payload(await run_in_threadpool(provider.off_process_costs), user)
+        payload = _scope_project_payload(await run_in_threadpool(provider.off_process_costs), user)
+        return _runtime_scope_project_rows(
+            payload,
+            view_key="off_process_cost",
+            project_ids=project_ids,
+            active_catalog_project_ids=active_catalog_project_ids,
+            catalog_complete=catalog_complete,
+        )
     if clean_view == "cost_code_dict":
         return await run_in_threadpool(
             lambda: provider.cost_code_dict(limit=bounded, cursor=cursor)
@@ -869,8 +952,6 @@ async def _runtime_project_ids(
     scope_key: str,
     user: UserContext,
 ) -> tuple[str, ...]:
-    if scope_key != ORG_SCOPE_KEY:
-        return (scope_key,)
     del user
     try:
         projects = await run_in_threadpool(provider.project_master)
@@ -878,13 +959,18 @@ async def _runtime_project_ids(
         raise
     except Exception as exc:
         raise ReadModelUnavailable("project master is unavailable") from exc
-    return tuple(
+    active = tuple(
         dict.fromkeys(
             str(row.get("project_uid") or row.get("project_id") or "").strip()
             for row in projects
             if str(row.get("project_uid") or row.get("project_id") or "").strip()
         )
     )
+    if scope_key == ORG_SCOPE_KEY:
+        return active
+    if scope_key not in active:
+        raise ValueError("runtime scope references an unknown project")
+    return (scope_key,)
 
 
 async def _runtime_requested_project_ids(
@@ -893,7 +979,7 @@ async def _runtime_requested_project_ids(
     scope_key: str,
     user: UserContext,
     requested_project_ids: tuple[str, ...] = (),
-) -> tuple[str, ...]:
+) -> tuple[tuple[str, ...], tuple[str, ...], bool]:
     """Resolve an explicit verified UI scope without broadening it silently."""
     requested = tuple(
         dict.fromkeys(
@@ -904,16 +990,23 @@ async def _runtime_requested_project_ids(
     )
     if requested != tuple(requested_project_ids):
         raise ValueError("runtime project_ids must be non-empty, unique and canonical")
+    active = await _runtime_project_ids(provider, scope_key=ORG_SCOPE_KEY, user=user)
     if not requested:
-        return await _runtime_project_ids(provider, scope_key=scope_key, user=user)
+        if scope_key == ORG_SCOPE_KEY:
+            return active, active, True
+        if scope_key not in active:
+            raise ValueError("runtime scope references an unknown project")
+        return (scope_key,), active, False
     if scope_key != ORG_SCOPE_KEY:
         if requested != (scope_key,):
             raise ValueError("runtime project_ids do not match the single-project scope")
-        return requested
-    available = set(await _runtime_project_ids(provider, scope_key=ORG_SCOPE_KEY, user=user))
+        if scope_key not in active:
+            raise ValueError("runtime scope references an unknown project")
+        return requested, active, False
+    available = set(active)
     if not set(requested).issubset(available):
         raise ValueError("runtime project_ids contain an unknown project")
-    return requested
+    return requested, active, set(requested) == available
 
 
 async def _runtime_event_scope_keys(
@@ -925,11 +1018,11 @@ async def _runtime_event_scope_keys(
 ) -> tuple[str, ...]:
     if scope_key != ORG_SCOPE_KEY:
         return (scope_key, ORG_SCOPE_KEY)
-    del project_ids
-    selected = await _runtime_project_ids(
+    selected, _active, _complete = await _runtime_requested_project_ids(
         provider,
         scope_key=scope_key,
         user=user,
+        requested_project_ids=project_ids,
     )
     return tuple(dict.fromkeys((ORG_SCOPE_KEY, *selected)))
 
@@ -1017,11 +1110,13 @@ async def _runtime_complete_snapshot_payload(
     if str(cursor or "").strip() and clean_view != "flow":
         raise ValueError("runtime snapshots are complete and do not accept a page cursor")
     requested_project_ids = tuple(project_ids)
-    project_ids = await _runtime_requested_project_ids(
+    project_ids, active_catalog_project_ids, catalog_complete = (
+        await _runtime_requested_project_ids(
         provider,
         scope_key=scope_key,
         user=user,
         requested_project_ids=requested_project_ids,
+        )
     )
     implicit_org_scope = scope_key == ORG_SCOPE_KEY and not requested_project_ids
     if clean_view == "flow":
@@ -1034,6 +1129,8 @@ async def _runtime_complete_snapshot_payload(
             limit=limit,
             source_keys=source_keys,
             project_ids=() if implicit_org_scope else project_ids,
+            active_catalog_project_ids=active_catalog_project_ids,
+            catalog_complete=catalog_complete,
             event_sequence=event_sequence,
         )
         if not isinstance(page, dict):
@@ -1054,6 +1151,8 @@ async def _runtime_complete_snapshot_payload(
                 limit=limit,
                 source_keys=source_keys,
                 project_ids=project_ids,
+                active_catalog_project_ids=active_catalog_project_ids,
+                catalog_complete=catalog_complete,
                 event_sequence=event_sequence,
             )
             pages.append(page)
@@ -1075,6 +1174,8 @@ async def _runtime_complete_snapshot_payload(
         merged["project_ids"] = list(project_ids)
     else:
         merged["project_id"] = scope_key
+    merged.setdefault("source_complete", True)
+    merged.setdefault("empty_authority_verified", True)
     if clean_view == "cost_summary":
         financial = build_financial_contract(
             (
@@ -1858,7 +1959,12 @@ def create_app(
             content_hash=content_hash,
             event_sequence=event_sequence,
             generated_at=generated_at,
-            total_count=int((payload.get("paging") or {}).get("total_count") or 0),
+            state=str(payload.get("state") or "incomplete"),
+            presentation_contract_version=str(
+                payload.get("presentation_contract_version") or ""
+            ),
+            missing_requirements=list(payload.get("missing_requirements") or ()),
+            total_count=int(payload.get("total_count") or 0),
             full_content_hash=str(
                 (payload.get("paging") or {}).get("full_content_hash") or ""
             ),
@@ -1871,7 +1977,12 @@ def create_app(
                     revision=projection_revision,
                     content_hash=content_hash,
                     event_sequence=event_sequence,
-                    total_count=int((payload.get("paging") or {}).get("total_count") or 0),
+                    state=str(payload.get("state") or "incomplete"),
+                    presentation_contract_version=str(
+                        payload.get("presentation_contract_version") or ""
+                    ),
+                    missing_requirements=list(payload.get("missing_requirements") or ()),
+                    total_count=int(payload.get("total_count") or 0),
                     full_content_hash=str(
                         (payload.get("paging") or {}).get("full_content_hash") or ""
                     ),
@@ -1943,7 +2054,12 @@ def create_app(
             content_hash=content_hash,
             event_sequence=event_sequence,
             generated_at=generated_at,
-            total_count=int((payload.get("paging") or {}).get("total_count") or 0),
+            state=str(payload.get("state") or "incomplete"),
+            presentation_contract_version=str(
+                payload.get("presentation_contract_version") or ""
+            ),
+            missing_requirements=list(payload.get("missing_requirements") or ()),
+            total_count=int(payload.get("total_count") or 0),
             full_content_hash=str(
                 (payload.get("paging") or {}).get("full_content_hash") or ""
             ),
@@ -1957,6 +2073,7 @@ def create_app(
         request: Request,
         scope_key: str = ORG_SCOPE_KEY,
         view_key: str = "",
+        project_ids: list[str] = Query(default_factory=list),
         last_event_id: int = Query(default=0, ge=0),
         user: UserContext = Depends(_require_user),
     ) -> StreamingResponse:
@@ -1974,28 +2091,35 @@ def create_app(
             ) from exc
         store: ChangeEventStore = app.state.change_event_store
         provider: ReadModelProvider = app.state.read_model_provider
-        authorized_project_ids = await _runtime_project_ids(
-            provider,
-            scope_key=scope,
-            user=user,
-        )
+        try:
+            authorized_project_ids, _active_catalog, _catalog_complete = (
+                await _runtime_requested_project_ids(
+                    provider,
+                    scope_key=scope,
+                    user=user,
+                    requested_project_ids=tuple(project_ids),
+                )
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "invalid_runtime_scope", "message": str(exc)},
+            ) from exc
 
         async def enrich_flow_event(item) -> dict[str, Any]:
             if canonical_view_key(view_key) != "flow":
                 return {}
             await await_flow_projection_warm(view_key)
-            event_reader = getattr(provider, "complete_flow_projection_at_event", None)
-            if not callable(event_reader):
+            if not callable(getattr(provider, "complete_flow_projection_at_event", None)):
                 raise ReadModelUnavailable("incremental FLOW reader is unavailable")
-            native = await run_in_threadpool(
-                lambda: event_reader(
-                    project_ids=(
-                        () if scope == ORG_SCOPE_KEY else tuple(authorized_project_ids)
-                    ),
-                    limit=200,
-                    cursor="",
-                    event_sequence=int(item.event_sequence),
-                )
+            native = await _runtime_complete_snapshot_payload(
+                provider,
+                view_key="flow",
+                scope_key=scope,
+                user=user,
+                limit=200,
+                project_ids=tuple(project_ids),
+                event_sequence=int(item.event_sequence),
             )
             return {
                 "_snapshot_manifest": {
@@ -2003,6 +2127,13 @@ def create_app(
                     "revision": str(native.get("projection_revision") or ""),
                     "content_hash": str(item.content_hash or ""),
                     "event_sequence": int(item.event_sequence),
+                    "state": str(native.get("state") or "incomplete"),
+                    "presentation_contract_version": str(
+                        native.get("presentation_contract_version") or ""
+                    ),
+                    "missing_requirements": list(
+                        native.get("missing_requirements") or ()
+                    ),
                     "total_count": int(native.get("total_count") or 0),
                     "full_content_hash": str(native.get("full_content_hash") or ""),
                     "logical_hash": str(native.get("logical_hash") or ""),

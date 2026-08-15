@@ -23,67 +23,23 @@ from .cloud_runtime import (
 )
 from .runtime_presentation import (
     COST_CODE_DISPLAY_FIELDS,
+    PRESENTATION_CONTRACT_VERSION,
     PRESENTATION_STRUCTURE_FIELDS,
+    RUNTIME_PRESENTATION_STATES,
+    VIEW_PRESENTATION_CONTRACTS,
     RuntimePresentationError,
+    presentation_contract_payload,
     validate_runtime_presentation_rows,
 )
 
 CLOUD_VIEW_KEYS = tuple(mode.value for mode in ViewMode)
 CLOUD_UI_SNAPSHOT_SCHEMA = "cloud_ui_snapshot.v1"
 COMPOSITE_VIEW_KEYS = frozenset(
-    {
-        ViewMode.PROJECT_BUDGET.value,
-        ViewMode.PAYMENT.value,
-        ViewMode.METRICS.value,
-        ViewMode.COST_REPORT.value,
-    }
+    view_key for view_key, contract in VIEW_PRESENTATION_CONTRACTS.items() if contract.widget_fields
 )
 COMPOSITE_WIDGET_FIELDS = {
-    ViewMode.PROJECT_BUDGET.value: frozenset(
-        {
-            "schema_version",
-            "project_id",
-            "project_ids",
-            "versions",
-            "tabs",
-            "current_version_id",
-            "current_version",
-            "summary",
-        }
-    ),
-    ViewMode.PAYMENT.value: frozenset(
-        {
-            "schema_version",
-            "granularity",
-            "timelines",
-            "timelines_by_granularity",
-            "desc_by_code",
-            "project_names",
-            "amounts_by_project",
-            "combined_by_code",
-            "all_codes",
-            "budget_total_by_project",
-            "incurred_total_by_project",
-        }
-    ),
-    ViewMode.METRICS.value: frozenset(
-        {
-            "schema_version",
-            "building",
-            "benchmark",
-            "contract",
-            "available_benchmarks",
-        }
-    ),
-    ViewMode.COST_REPORT.value: frozenset(
-        {
-            "schema_version",
-            "snapshots",
-            "capture_action",
-            "history_action",
-            "export_authority",
-        }
-    ),
+    view_key: frozenset(VIEW_PRESENTATION_CONTRACTS[view_key].widget_fields)
+    for view_key in COMPOSITE_VIEW_KEYS
 }
 
 
@@ -98,6 +54,9 @@ class ValidatedViewSnapshot:
     content_hash: str
     event_sequence: int
     projection_revision: str
+    state: str
+    presentation_contract_version: str
+    missing_requirements: tuple[str, ...]
     payload: dict[str, Any]
     rows: tuple[dict[str, Any], ...]
     presentation: dict[str, Any]
@@ -231,7 +190,21 @@ class CloudAuthorityState:
             presentation = payload.get("presentation")
             if not isinstance(presentation, dict):
                 raise SnapshotValidationError("FLOW incremental presentation is missing")
+            incremental_state = str(payload.get("state") or "")
+            incremental_contract = str(payload.get("presentation_contract_version") or "")
+            incremental_missing = payload.get("missing_requirements")
+            if (
+                incremental_state != "ready"
+                or incremental_contract != current.presentation_contract_version
+                or incremental_missing != []
+                or presentation.get("contract")
+                != presentation_contract_payload(scope.view_key)
+            ):
+                raise SnapshotValidationError("FLOW incremental presentation state is invalid")
             updated_payload["presentation"] = dict(presentation)
+            updated_payload["state"] = incremental_state
+            updated_payload["presentation_contract_version"] = incremental_contract
+            updated_payload["missing_requirements"] = []
             updated = replace(
                 current,
                 revision=revision,
@@ -241,6 +214,9 @@ class CloudAuthorityState:
                 payload=updated_payload,
                 rows=tuple(rows),
                 presentation=dict(presentation),
+                state=incremental_state,
+                presentation_contract_version=incremental_contract,
+                missing_requirements=(),
                 page_cursor="",
                 next_cursor="",
                 has_more=False,
@@ -296,7 +272,13 @@ class CloudAuthorityState:
                     raise SnapshotValidationError("stale generation cannot publish cloud view")
                 self._snapshots[_scope_signature(scope)] = current
             return current
-        snapshot = validate_view_snapshot(envelope, expected_scope=scope)
+        try:
+            snapshot = validate_view_snapshot(envelope, expected_scope=scope)
+        except SnapshotValidationError:
+            discard = getattr(runtime, "discard_candidate", None)
+            if callable(discard):
+                discard(scope)
+            raise
         with self._lock:
             if (
                 int(generation) != self._generation
@@ -331,7 +313,10 @@ class CloudAuthorityState:
         )
         page = validate_view_snapshot(envelope, expected_scope=scope)
         if (
-            page.revision != current.revision
+            page.state != "ready"
+            or page.presentation_contract_version != current.presentation_contract_version
+            or page.missing_requirements
+            or page.revision != current.revision
             or page.projection_revision != current.projection_revision
             or page.event_sequence != current.event_sequence
             or page.preferences_revision != current.preferences_revision
@@ -372,7 +357,10 @@ class CloudAuthorityState:
         )
         page = validate_view_snapshot(envelope, expected_scope=scope)
         if (
-            page.revision != str(expected_revision or "")
+            page.state not in {"ready", "verified_empty"}
+            or page.presentation_contract_version != PRESENTATION_CONTRACT_VERSION
+            or page.missing_requirements
+            or page.revision != str(expected_revision or "")
             or page.event_sequence != int(expected_event_sequence)
             or page.base_logical_hash != str(expected_base_logical_hash or "")
             or not page.query_hash
@@ -422,8 +410,38 @@ def validate_view_snapshot(
     expected_view_key = _scope_signature(expected_scope)[3]
     if str(payload.get("view_key") or "") != expected_view_key:
         raise SnapshotValidationError("cloud snapshot view key mismatch")
+    contract_version = str(payload.get("presentation_contract_version") or "")
+    if contract_version != PRESENTATION_CONTRACT_VERSION:
+        raise SnapshotValidationError("cloud snapshot presentation contract is unsupported")
+    snapshot_state = str(payload.get("state") or "")
+    if snapshot_state not in RUNTIME_PRESENTATION_STATES:
+        raise SnapshotValidationError("cloud snapshot state is invalid")
+    raw_missing = payload.get("missing_requirements")
+    if not isinstance(raw_missing, list) or any(
+        not isinstance(value, str) or not value.strip() for value in raw_missing
+    ):
+        raise SnapshotValidationError("cloud snapshot missing requirements are malformed")
+    missing_requirements = tuple(raw_missing)
+    if missing_requirements != tuple(sorted(set(missing_requirements))):
+        raise SnapshotValidationError("cloud snapshot missing requirements are unstable")
     if payload.get("complete") is not True:
-        raise SnapshotValidationError("cloud snapshot is incomplete")
+        raise SnapshotValidationError("cloud snapshot transport is incomplete")
+    publishable = snapshot_state in {"ready", "verified_empty"}
+    if publishable and missing_requirements:
+        raise SnapshotValidationError("complete cloud snapshot has missing requirements")
+    if not publishable and not missing_requirements:
+        raise SnapshotValidationError("nonterminal cloud snapshot omitted its reason")
+    if str(getattr(manifest, "state", snapshot_state) or "") != snapshot_state:
+        raise SnapshotValidationError("cloud snapshot manifest state mismatch")
+    if (
+        str(getattr(manifest, "presentation_contract_version", contract_version) or "")
+        != contract_version
+    ):
+        raise SnapshotValidationError("cloud snapshot manifest contract mismatch")
+    if tuple(getattr(manifest, "missing_requirements", missing_requirements)) != (
+        missing_requirements
+    ):
+        raise SnapshotValidationError("cloud snapshot manifest requirements mismatch")
     projection_revision = _required_revision(
         payload.get("projection_revision") if "projection_revision" in payload else None,
         "cloud snapshot projection revision is missing",
@@ -478,6 +496,17 @@ def validate_view_snapshot(
         raise SnapshotValidationError("cloud snapshot presentation is malformed")
     if str(presentation.get("kind") or "") != expected_view_key:
         raise SnapshotValidationError("cloud snapshot presentation kind mismatch")
+    if presentation.get("contract") != presentation_contract_payload(expected_view_key):
+        raise SnapshotValidationError("cloud snapshot presentation fields do not match contract")
+    authority_evidence = presentation.get("authority_evidence")
+    if not isinstance(authority_evidence, dict) or authority_evidence.get(
+        "source_complete"
+    ) is not True:
+        raise SnapshotValidationError("cloud snapshot source completion evidence is missing")
+    if snapshot_state == "verified_empty" and authority_evidence.get(
+        "empty_query_complete"
+    ) is not True:
+        raise SnapshotValidationError("cloud snapshot empty-state evidence is missing")
     if not str(presentation.get("source_schema_version") or ""):
         raise SnapshotValidationError("cloud snapshot source schema version is missing")
     if not isinstance(presentation.get("metadata"), dict):
@@ -515,7 +544,16 @@ def validate_view_snapshot(
     page_cursor = ""
     next_cursor = ""
     has_more = False
-    total_count = len(validated_rows)
+    try:
+        total_count = int(payload.get("total_count"))
+    except (TypeError, ValueError) as exc:
+        raise SnapshotValidationError("cloud snapshot total count is invalid") from exc
+    if total_count < 0:
+        raise SnapshotValidationError("cloud snapshot total count is invalid")
+    if snapshot_state == "ready" and total_count == 0:
+        raise SnapshotValidationError("ready cloud snapshot is empty")
+    if snapshot_state == "verified_empty" and total_count != 0:
+        raise SnapshotValidationError("verified-empty cloud snapshot is not empty")
     logical_hash = content_hash
     base_total_count = total_count
     base_logical_hash = logical_hash
@@ -562,12 +600,19 @@ def validate_view_snapshot(
                 raise SnapshotValidationError("complete cloud flow row count is invalid")
             if canonical_flow_content_hash(validated_rows) != result_content_hash:
                 raise SnapshotValidationError("complete cloud flow content hash is invalid")
+    elif total_count != len(validated_rows):
+        raise SnapshotValidationError("cloud snapshot row count is invalid")
+    elif total_count != int(getattr(manifest, "total_count", total_count) or 0):
+        raise SnapshotValidationError("cloud snapshot manifest row count is invalid")
     return ValidatedViewSnapshot(
         scope=scope,
         revision=revision,
         content_hash=content_hash,
         event_sequence=event_sequence,
         projection_revision=projection_revision,
+        state=snapshot_state,
+        presentation_contract_version=contract_version,
+        missing_requirements=missing_requirements,
         payload=dict(payload),
         rows=validated_rows,
         presentation=dict(presentation),

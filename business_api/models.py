@@ -399,6 +399,9 @@ class RuntimeProjectionManifest(BaseModel):
     revision: str
     content_hash: str
     event_sequence: int = 0
+    state: Literal["ready", "verified_empty", "building", "incomplete", "failed"]
+    presentation_contract_version: str
+    missing_requirements: list[str] = Field(default_factory=list)
     total_count: int = 0
     full_content_hash: str = ""
     logical_hash: str = ""
@@ -413,6 +416,9 @@ class RuntimeSnapshotManifest(BaseModel):
     content_hash: str
     event_sequence: int = 0
     generated_at: str = ""
+    state: Literal["ready", "verified_empty", "building", "incomplete", "failed"]
+    presentation_contract_version: str
+    missing_requirements: list[str] = Field(default_factory=list)
     total_count: int = 0
     full_content_hash: str = ""
     logical_hash: str = ""
@@ -429,6 +435,9 @@ class RuntimeSnapshotEnvelope(BaseModel):
     content_hash: str
     event_sequence: int = 0
     generated_at: str = ""
+    state: Literal["ready", "verified_empty", "building", "incomplete", "failed"]
+    presentation_contract_version: str
+    missing_requirements: list[str] = Field(default_factory=list)
     total_count: int = 0
     full_content_hash: str = ""
     logical_hash: str = ""

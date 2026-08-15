@@ -117,6 +117,11 @@ def _ui_payload(
     project_ids=("p1", "p2"),
     widget_payload=_WIDGET_UNSET,
 ):
+    from costflow.services.runtime_presentation import (
+        PRESENTATION_CONTRACT_VERSION,
+        presentation_contract_payload,
+    )
+
     rows = []
     for index, values in enumerate(values_rows, start=1):
         values = dict(values)
@@ -139,10 +144,22 @@ def _ui_payload(
         if project_id == "__org__"
         else {"project_id": project_id}
     )
+    if project_id == "__org__" and not project_ids:
+        metadata["scope_catalog_complete"] = True
     presentation = {
         "kind": view_key,
         "source_schema_version": f"{view_key}.v1",
         "metadata": metadata,
+        "contract": presentation_contract_payload(view_key),
+        "authority_evidence": {
+            "source_complete": True,
+            "empty_query_complete": not rows,
+            "project_row_counts": (
+                {value: 0 for value in project_ids}
+                if project_id == "__org__"
+                else {project_id: len(rows)}
+            ),
+        },
     }
     if widget_payload is not _WIDGET_UNSET:
         presentation["widget_payload"] = widget_payload
@@ -158,6 +175,10 @@ def _ui_payload(
         "schema_version": "cloud_ui_snapshot.v1",
         "view_key": view_key,
         "complete": True,
+        "state": "ready" if rows else "verified_empty",
+        "presentation_contract_version": PRESENTATION_CONTRACT_VERSION,
+        "missing_requirements": [],
+        "total_count": len(rows),
         "projection_revision": f"{view_key}:r1",
         "generated_at": "2026-07-14T00:00:00+00:00",
         "rows": rows,
@@ -176,6 +197,9 @@ def _manifest(revision: str, payload, sequence: int, *, scope=None):
         revision=revision,
         content_hash=content_hash,
         event_sequence=sequence,
+        state=str(payload["state"]),
+        presentation_contract_version=str(payload["presentation_contract_version"]),
+        missing_requirements=tuple(payload["missing_requirements"]),
         total_count=int(paging.get("total_count") or len(payload.get("rows") or ())),
         full_content_hash=str(paging.get("full_content_hash") or content_hash),
         logical_hash=str(paging.get("logical_hash") or content_hash),
@@ -289,7 +313,9 @@ def test_verified_snapshot_store_compresses_protected_payload_and_roundtrips(tmp
     assert store.load(manifest).payload == payload
 
 
-def test_verified_snapshot_store_reads_raw_legacy_encrypted_payload(tmp_path):
+def test_verified_snapshot_store_rejects_legacy_payload_without_presentation_contract(
+    tmp_path,
+):
     from costflow.services import cloud_runtime
     from costflow.services.cloud_runtime import VerifiedSnapshotStore
 
@@ -317,7 +343,9 @@ def test_verified_snapshot_store_reads_raw_legacy_encrypted_payload(tmp_path):
             ),
         )
 
-    assert store.load(manifest).payload == payload
+    assert store.load(manifest) is None
+    with sqlite3.connect(store.path) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM verified_snapshots").fetchone()[0] == 0
 
 
 def test_verified_snapshot_store_rejects_and_removes_corrupt_compressed_payload(tmp_path):
@@ -410,6 +438,87 @@ def test_matching_verified_cache_publishes_without_http_observer_or_redownload(t
     assert result.payload == payload
     assert adapter.manifest_calls == 1
     assert adapter.snapshot_calls == 0
+
+
+def test_nonterminal_snapshot_is_revalidated_online_on_retry(tmp_path):
+    from costflow.services.cloud_runtime import HttpCloudRuntime, VerifiedSnapshotStore
+
+    incomplete = _ui_payload([])
+    incomplete["state"] = "incomplete"
+    incomplete["missing_requirements"] = ["projection.pending"]
+    incomplete_manifest = _manifest("r-building", incomplete, 1)
+    ready = _ui_payload([{"id": "row-1", "flow_detail": "Ready"}])
+    ready_manifest = _manifest("r-ready", ready, 1)
+    adapter = _Adapter(
+        [incomplete_manifest, ready_manifest],
+        [_envelope(incomplete_manifest, incomplete), _envelope(ready_manifest, ready)],
+    )
+    runtime = HttpCloudRuntime(
+        adapter,
+        cache=VerifiedSnapshotStore(tmp_path / "retry.sqlite", protector=_Protector()),
+    )
+
+    first = runtime.load_authoritative_snapshot(_scope())
+    second = runtime.load_authoritative_snapshot(_scope())
+
+    assert first.manifest.state == "incomplete"
+    assert second.manifest.state == "ready"
+    assert adapter.manifest_calls == adapter.snapshot_calls == 2
+
+
+def test_flow_snapshot_rejects_an_empty_first_page_for_a_nonempty_result(tmp_path):
+    from costflow.services.cloud_runtime import (
+        HttpCloudRuntime,
+        SnapshotVerificationError,
+        VerifiedSnapshotStore,
+    )
+
+    payload = _ui_payload([])
+    payload["state"] = "ready"
+    payload["total_count"] = 1
+    payload["presentation"]["authority_evidence"]["empty_query_complete"] = False
+    payload["paging"] = {
+        "cursor": "",
+        "next_cursor": "next",
+        "has_more": True,
+        "page_count": 0,
+        "total_count": 1,
+        "logical_hash": "logical",
+        "base_total_count": 1,
+        "base_logical_hash": "logical",
+        "query_hash": "",
+        "full_content_hash": "full",
+        "result_content_hash": "full",
+    }
+    manifest = _manifest("r1", payload, 1)
+    runtime = HttpCloudRuntime(
+        _Adapter([manifest], [_envelope(manifest, payload)]),
+        cache=VerifiedSnapshotStore(tmp_path / "empty-first-page.sqlite", protector=_Protector()),
+    )
+
+    with pytest.raises(SnapshotVerificationError, match="paging identity"):
+        runtime.load_authoritative_snapshot(_scope())
+
+
+def test_flow_snapshot_rejects_footer_that_differs_from_online_manifest(tmp_path):
+    from dataclasses import replace
+
+    from costflow.services.cloud_runtime import (
+        HttpCloudRuntime,
+        SnapshotVerificationError,
+        VerifiedSnapshotStore,
+    )
+
+    payload = _ui_payload([{"id": "row-1", "flow_detail": "Ready"}])
+    online = replace(_manifest("r1", payload, 1), authoritative_footer={"amount": 10})
+    downloaded = replace(online, authoritative_footer={"amount": 11})
+    runtime = HttpCloudRuntime(
+        _Adapter([online], [_envelope(downloaded, payload)]),
+        cache=VerifiedSnapshotStore(tmp_path / "footer-mismatch.sqlite", protector=_Protector()),
+    )
+
+    with pytest.raises(SnapshotVerificationError, match="manifest mismatch"):
+        runtime.load_authoritative_snapshot(_scope())
 
 
 @pytest.mark.parametrize(
@@ -611,8 +720,26 @@ def test_org_snapshot_accepts_only_the_exact_requested_project_subset(tmp_path):
         cache=VerifiedSnapshotStore(tmp_path / "broad-subset.sqlite", protector=_Protector()),
         authorized_project_ids=("p1", "p2"),
     )
-    with pytest.raises(SnapshotVerificationError, match="requested scope"):
+    with pytest.raises(SnapshotVerificationError, match="completion evidence"):
         runtime.load_authoritative_snapshot(scope)
+
+
+def test_org_snapshot_accepts_an_explicit_verified_empty_project_catalog(tmp_path):
+    from costflow.services.cloud_runtime import HttpCloudRuntime, VerifiedSnapshotStore
+
+    scope = _scope(project_id="__org__", project_ids=())
+    payload = _ui_payload([], project_id="__org__", project_ids=())
+    manifest = _manifest("empty-catalog", payload, 1, scope=scope)
+    runtime = HttpCloudRuntime(
+        _Adapter([manifest], [_envelope(manifest, payload)]),
+        cache=VerifiedSnapshotStore(tmp_path / "empty-catalog.sqlite", protector=_Protector()),
+        authorized_project_ids=(),
+    )
+
+    loaded = runtime.load_authoritative_snapshot(scope)
+
+    assert loaded.manifest.state == "verified_empty"
+    assert loaded.payload["presentation"]["metadata"]["project_ids"] == []
 
 
 def test_manifest_sends_each_requested_project_as_a_repeated_query_parameter():
@@ -624,6 +751,7 @@ def test_manifest_sends_each_requested_project_as_a_repeated_query_parameter():
                 200,
                 {
                     "scope_key": "__org__",
+                    "view_key": "flow",
                     "revision": "flow-r1",
                     "content_hash": "flow-h1",
                     "event_sequence": 1,
@@ -1139,7 +1267,15 @@ def test_session_unknown_reregisters_and_retries_exactly_once():
                     "diagnostics_id": "d1",
                 },
             ),
-            _Response(200, {"revision": "r1", "content_hash": "h1", "event_sequence": 1}),
+            _Response(
+                200,
+                {
+                    "view_key": "flow",
+                    "revision": "r1",
+                    "content_hash": "h1",
+                    "event_sequence": 1,
+                },
+            ),
         ]
     )
     registrations = []
@@ -1242,6 +1378,11 @@ def test_http_runtime_fetches_matching_flow_manifest_and_page(tmp_path):
                     "revision": manifest.revision,
                     "content_hash": manifest.content_hash,
                     "event_sequence": manifest.event_sequence,
+                    "state": manifest.state,
+                    "presentation_contract_version": (
+                        manifest.presentation_contract_version
+                    ),
+                    "missing_requirements": list(manifest.missing_requirements),
                     "total_count": manifest.total_count,
                     "full_content_hash": manifest.full_content_hash,
                     "logical_hash": manifest.logical_hash,
@@ -1255,6 +1396,11 @@ def test_http_runtime_fetches_matching_flow_manifest_and_page(tmp_path):
                     "revision": manifest.revision,
                     "content_hash": manifest.content_hash,
                     "event_sequence": manifest.event_sequence,
+                    "state": manifest.state,
+                    "presentation_contract_version": (
+                        manifest.presentation_contract_version
+                    ),
+                    "missing_requirements": list(manifest.missing_requirements),
                     "total_count": manifest.total_count,
                     "full_content_hash": manifest.full_content_hash,
                     "logical_hash": manifest.logical_hash,
@@ -1288,6 +1434,100 @@ def test_http_runtime_fetches_matching_flow_manifest_and_page(tmp_path):
     ]
 
 
+def test_verified_snapshot_store_roundtrips_a_verified_empty_flow_page(tmp_path):
+    from costflow.services.cloud_runtime import VerifiedSnapshotStore
+
+    payload = _ui_payload([])
+    payload["paging"] = {
+        "cursor": "",
+        "next_cursor": "",
+        "has_more": False,
+        "page_count": 0,
+        "total_count": 0,
+        "logical_hash": "empty-logical",
+        "base_total_count": 0,
+        "base_logical_hash": "empty-logical",
+        "query_hash": "",
+        "full_content_hash": "empty-full",
+        "result_content_hash": "empty-full",
+    }
+    manifest = _manifest("flow-empty", payload, 1)
+    store = VerifiedSnapshotStore(tmp_path / "empty-flow.sqlite", protector=_Protector())
+
+    store.activate_page(_envelope(manifest, payload))
+    loaded = store.load_page(
+        manifest.scope,
+        cursor="",
+        revision=manifest.revision,
+        logical_hash=manifest.logical_hash,
+        event_sequence=manifest.event_sequence,
+    )
+
+    assert loaded is not None
+    assert loaded.payload["rows"] == []
+    assert loaded.manifest.state == "verified_empty"
+
+
+def test_verified_snapshot_store_invalidates_all_legacy_cache_tables_on_schema_upgrade(
+    tmp_path,
+):
+    from costflow.services.cloud_runtime import VerifiedSnapshotStore
+
+    path = tmp_path / "legacy-cache.sqlite"
+    with sqlite3.connect(path) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE verified_snapshots(
+                cache_key TEXT PRIMARY KEY, scope_key TEXT, revision TEXT,
+                content_hash TEXT, event_sequence INTEGER, payload BLOB, activated_at REAL
+            );
+            CREATE TABLE verified_snapshot_pages(
+                page_key TEXT PRIMARY KEY, scope_key TEXT, cursor TEXT, revision TEXT,
+                logical_hash TEXT, full_content_hash TEXT, total_count INTEGER,
+                event_sequence INTEGER, content_hash TEXT, payload BLOB, activated_at REAL
+            );
+            CREATE TABLE verified_snapshot_row_owners(
+                scope_key TEXT, revision TEXT, event_sequence INTEGER,
+                row_key TEXT, page_key TEXT,
+                PRIMARY KEY(scope_key,revision,event_sequence,row_key)
+            );
+            CREATE TABLE verified_snapshot_deltas(
+                scope_key TEXT PRIMARY KEY, base_cache_key TEXT, base_revision TEXT,
+                base_event_sequence INTEGER, base_total_count INTEGER,
+                base_full_content_hash TEXT, revision TEXT, content_hash TEXT,
+                event_sequence INTEGER, total_count INTEGER, full_content_hash TEXT,
+                logical_hash TEXT, next_cursor TEXT, payload BLOB, activated_at REAL
+            );
+            INSERT INTO verified_snapshots VALUES('s','scope','r','h',1,x'00',0);
+            INSERT INTO verified_snapshot_pages VALUES(
+                'p','scope','','r','l','f',1,1,'h',x'00',0
+            );
+            INSERT INTO verified_snapshot_row_owners VALUES('scope','r',1,'row','p');
+            INSERT INTO verified_snapshot_deltas VALUES(
+                'scope','s','r',1,1,'f','r2','h2',2,1,'f2','l2','',x'00',0
+            );
+            """
+        )
+
+    VerifiedSnapshotStore(path, protector=_Protector())
+
+    with sqlite3.connect(path) as conn:
+        assert {
+            table: conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            for table in (
+                "verified_snapshots",
+                "verified_snapshot_pages",
+                "verified_snapshot_row_owners",
+                "verified_snapshot_deltas",
+            )
+        } == {
+            "verified_snapshots": 0,
+            "verified_snapshot_pages": 0,
+            "verified_snapshot_row_owners": 0,
+            "verified_snapshot_deltas": 0,
+        }
+
+
 def test_http_runtime_uses_warm_verified_cache_without_an_http_observer(tmp_path):
     from costflow.services.cloud_runtime import (
         HttpCloudRuntime,
@@ -1318,6 +1558,11 @@ def test_http_runtime_uses_warm_verified_cache_without_an_http_observer(tmp_path
                     "revision": manifest.revision,
                     "content_hash": manifest.content_hash,
                     "event_sequence": manifest.event_sequence,
+                    "state": manifest.state,
+                    "presentation_contract_version": (
+                        manifest.presentation_contract_version
+                    ),
+                    "missing_requirements": list(manifest.missing_requirements),
                     "total_count": manifest.total_count,
                     "full_content_hash": manifest.full_content_hash,
                     "logical_hash": manifest.logical_hash,
@@ -1331,6 +1576,11 @@ def test_http_runtime_uses_warm_verified_cache_without_an_http_observer(tmp_path
                     "revision": manifest.revision,
                     "content_hash": manifest.content_hash,
                     "event_sequence": manifest.event_sequence,
+                    "state": manifest.state,
+                    "presentation_contract_version": (
+                        manifest.presentation_contract_version
+                    ),
+                    "missing_requirements": list(manifest.missing_requirements),
                     "total_count": manifest.total_count,
                     "full_content_hash": manifest.full_content_hash,
                     "logical_hash": manifest.logical_hash,
@@ -1369,6 +1619,11 @@ def test_http_runtime_uses_warm_verified_cache_without_an_http_observer(tmp_path
                     "revision": manifest.revision,
                     "content_hash": manifest.content_hash,
                     "event_sequence": manifest.event_sequence,
+                    "state": manifest.state,
+                    "presentation_contract_version": (
+                        manifest.presentation_contract_version
+                    ),
+                    "missing_requirements": list(manifest.missing_requirements),
                     "total_count": manifest.total_count,
                     "full_content_hash": manifest.full_content_hash,
                     "logical_hash": manifest.logical_hash,
@@ -1422,6 +1677,9 @@ def test_http_runtime_rejects_mismatched_top_level_snapshot_scope(
         "revision": manifest.revision,
         "content_hash": manifest.content_hash,
         "event_sequence": manifest.event_sequence,
+        "state": manifest.state,
+        "presentation_contract_version": manifest.presentation_contract_version,
+        "missing_requirements": list(manifest.missing_requirements),
         "payload": payload,
     }
     response[field] = value
@@ -1431,6 +1689,9 @@ def test_http_runtime_rejects_mismatched_top_level_snapshot_scope(
         "revision": manifest.revision,
         "content_hash": manifest.content_hash,
         "event_sequence": manifest.event_sequence,
+        "state": manifest.state,
+        "presentation_contract_version": manifest.presentation_contract_version,
+        "missing_requirements": list(manifest.missing_requirements),
     }
     client = _HttpClient([_Response(200, manifest_response), _Response(200, response)])
     adapter = HttpxCloudRuntimeAdapter(
@@ -1880,7 +2141,15 @@ def test_all_http_runtime_calls_send_client_version_required_by_426_gate():
     )
     client = _RequestAndStreamHttpClient(
         [
-            _Response(200, {"revision": "r1", "content_hash": "h1", "event_sequence": 1}),
+                _Response(
+                    200,
+                    {
+                        "view_key": "flow",
+                        "revision": "r1",
+                        "content_hash": "h1",
+                        "event_sequence": 1,
+                    },
+                ),
             _Response(
                 200,
                 {
