@@ -1137,15 +1137,23 @@ def test_business_api_client_maps_version_and_unavailable_errors() -> None:
         version_client.read_projects()
 
     def unavailable_transport(method: str, url: str, headers: dict[str, str], body: bytes | None):
-        return 503, json.dumps({"code": "read_model_unavailable", "message": "missing sqlite path"})
+        return 503, json.dumps(
+            {
+                "code": "password_changed_security_pending",
+                "message": "account security finalization is pending",
+                "diagnostics_id": "diag-password-1",
+            }
+        )
 
     unavailable_client = BusinessApiClient(
         base_url="https://example.test/business-api",
         token_provider=lambda: "token-1",
         transport=unavailable_transport,
     )
-    with pytest.raises(BusinessApiUnavailable):
+    with pytest.raises(BusinessApiUnavailable) as raised:
         unavailable_client.read_projects()
+    assert raised.value.code == "password_changed_security_pending"
+    assert raised.value.diagnostics_id == "diag-password-1"
 
 
 def test_business_api_client_reregisters_session_unknown_and_retries_once() -> None:

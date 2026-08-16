@@ -899,7 +899,11 @@ class BusinessApiClient:
         if status == 426:
             raise BusinessApiClientVersionError(detail or "desktop client version is unsupported")
         if status == 503:
-            raise BusinessApiUnavailable(detail or "business api read model is unavailable")
+            raise BusinessApiUnavailable(
+                detail or "business api read model is unavailable",
+                code=_error_code(text) or "business_api_unavailable",
+                diagnostics_id=_error_diagnostics_id(text),
+            )
         raise BusinessApiError(
             detail or f"business api returned HTTP {status}",
             code=_error_code(text) or "business_api_error",
@@ -1090,8 +1094,11 @@ def _detail_message(text: str) -> str:
     if isinstance(payload, dict):
         if payload.get("message"):
             return str(payload["message"])
-        if payload.get("detail"):
-            return str(payload["detail"])
+        detail = payload.get("detail")
+        if isinstance(detail, dict) and detail.get("message"):
+            return str(detail["message"])
+        if detail:
+            return str(detail)
     return str(text or "").strip()
 
 

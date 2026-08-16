@@ -139,17 +139,52 @@ class ChangePasswordDialog(QDialog):
                 "password.policy.weak": "password.policy.weak",
                 "auth_backend_unavailable": "dlg.account.change_password.err_unavailable",
                 "session_not_ready": "dlg.account.change_password.err_unavailable",
+                "password_change_security_unavailable": (
+                    "dlg.account.change_password.err_security_unavailable"
+                ),
+                "password_change_security_pending": (
+                    "dlg.account.change_password.err_rejected_security_pending"
+                ),
+                "password_change_outcome_unknown": (
+                    "dlg.account.change_password.err_outcome_unknown"
+                ),
+                "password_changed_security_pending": (
+                    "dlg.account.change_password.err_security_pending"
+                ),
             }
             key = messages.get(exc.code, "dlg.account.change_password.err_generic")
             if exc.code in {"mfa_aal2_required", "mfa_totp_required"}:
                 self._mfa_required = True
                 self.lbl_mfa.setVisible(True)
                 self.edt_mfa.setVisible(True)
-            self._error(t(key))
+            if exc.code in {
+                "auth_backend_unavailable",
+                "session_not_ready",
+                "password_change_security_unavailable",
+                "password_change_security_pending",
+                "password_change_outcome_unknown",
+                "password_changed_security_pending",
+            } or key == "dlg.account.change_password.err_generic":
+                self._error(
+                    _ui_error_message(
+                        key,
+                        exc,
+                        context="account_dialogs.change_password",
+                        correlation_id=exc.diagnostics_id,
+                    )
+                )
+            else:
+                self._error(t(key))
             return
-        except Exception:
+        except Exception as exc:
             self.btn_ok.setEnabled(True)
-            self._error(t("dlg.account.change_password.err_generic"))
+            self._error(
+                _ui_error_message(
+                    "dlg.account.change_password.err_generic",
+                    exc,
+                    context="account_dialogs.change_password",
+                )
+            )
             return
         self.btn_ok.setEnabled(True)
         if ok:

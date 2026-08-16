@@ -21,6 +21,29 @@ class AccountSecurityStore:
     async def requires_password_change(self, *, user_id: str, token_flag: bool) -> bool:
         raise NotImplementedError
 
+    async def begin_password_change(
+        self,
+        *,
+        user_id: str,
+        current_session_id: str,
+        token_force_password_change: bool,
+        operation_id: str,
+        diagnostics_id: str,
+    ) -> bool:
+        """Enter fail-closed state and return the force flag to restore on rejection."""
+        raise NotImplementedError
+
+    async def abort_password_change(
+        self,
+        *,
+        user_id: str,
+        restore_force_password_change: bool,
+        operation_id: str,
+        diagnostics_id: str,
+    ) -> None:
+        """Restore a known pre-write state after the authority rejected the write."""
+        raise NotImplementedError
+
     async def complete_password_change(
         self,
         *,
@@ -48,6 +71,28 @@ class InMemoryAccountSecurityStore(AccountSecurityStore):
     async def requires_password_change(self, *, user_id: str, token_flag: bool) -> bool:
         del user_id
         return token_flag
+
+    async def begin_password_change(
+        self,
+        *,
+        user_id: str,
+        current_session_id: str,
+        token_force_password_change: bool,
+        operation_id: str,
+        diagnostics_id: str,
+    ) -> bool:
+        del user_id, current_session_id, operation_id, diagnostics_id
+        return bool(token_force_password_change)
+
+    async def abort_password_change(
+        self,
+        *,
+        user_id: str,
+        restore_force_password_change: bool,
+        operation_id: str,
+        diagnostics_id: str,
+    ) -> None:
+        del user_id, restore_force_password_change, operation_id, diagnostics_id
 
     async def complete_password_change(
         self,
@@ -173,6 +218,78 @@ class PostgresAccountSecurityStore(AccountSecurityStore):
                 )
                 row = await cur.fetchone()
         return bool(token_flag or (row or {}).get("force_password_change"))
+
+    async def begin_password_change(
+        self,
+        *,
+        user_id: str,
+        current_session_id: str,
+        token_force_password_change: bool,
+        operation_id: str,
+        diagnostics_id: str,
+    ) -> bool:
+        async with self._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    "select force_password_change from business_user_security "
+                    "where user_id = %s for update",
+                    (user_id,),
+                )
+                row = await cur.fetchone()
+                restore_force = bool(
+                    token_force_password_change
+                    or (row or {}).get("force_password_change")
+                )
+                await cur.execute(
+                    """
+                    insert into business_user_security(user_id, force_password_change, updated_at)
+                    values (%s, true, now())
+                    on conflict(user_id) do update
+                    set force_password_change = true, updated_at = now()
+                    """,
+                    (user_id,),
+                )
+                await cur.execute(
+                    """
+                    update cloud_sessions set revoked_at = now()
+                    where user_id = %s and session_id <> %s and revoked_at is null
+                    """,
+                    (user_id, current_session_id),
+                )
+                await cur.execute(
+                    """
+                    insert into business_auth_audit(user_id, event_type, operation_id, diagnostics_id)
+                    values (%s, 'password_change_started', %s, %s)
+                    """,
+                    (user_id, operation_id, diagnostics_id),
+                )
+        return restore_force
+
+    async def abort_password_change(
+        self,
+        *,
+        user_id: str,
+        restore_force_password_change: bool,
+        operation_id: str,
+        diagnostics_id: str,
+    ) -> None:
+        async with self._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    update business_user_security
+                    set force_password_change = %s, updated_at = now()
+                    where user_id = %s
+                    """,
+                    (restore_force_password_change, user_id),
+                )
+                await cur.execute(
+                    """
+                    insert into business_auth_audit(user_id, event_type, operation_id, diagnostics_id)
+                    values (%s, 'password_change_rejected', %s, %s)
+                    """,
+                    (user_id, operation_id, diagnostics_id),
+                )
 
     async def complete_password_change(
         self,

@@ -1954,6 +1954,22 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "zh": "当前无法连接账号安全服务，请稍后重试。",
         "en": "The account security service is currently unavailable. Try again later.",
     },
+    "dlg.account.change_password.err_security_unavailable": {
+        "zh": "账号安全服务当前无法进入安全修改状态，密码尚未修改。请稍后重试。",
+        "en": "The account security service could not enter a safe change state. The password was not changed; try again later.",
+    },
+    "dlg.account.change_password.err_rejected_security_pending": {
+        "zh": "密码修改已被拒绝，但账号安全状态仍在恢复中。当前密码未变；请在当前受限会话中稍后重试。",
+        "en": "The password change was rejected, but account security restoration is still pending. The current password is unchanged; retry later in this restricted session.",
+    },
+    "dlg.account.change_password.err_outcome_unknown": {
+        "zh": "密码服务未能确认本次修改结果。已清除本机保存的旧密码；请在当前受限会话中重试，或联系管理员并提供诊断信息。",
+        "en": "The password service could not confirm the result. The old saved password was cleared; retry in this restricted session or contact an administrator with the diagnostics details.",
+    },
+    "dlg.account.change_password.err_security_pending": {
+        "zh": "密码已更新，但账号安全收尾尚未完成。已清除本机保存的旧密码；请在当前受限会话中重试，或联系管理员并提供诊断信息。",
+        "en": "The password changed, but account security finalization is still pending. The old saved password was cleared; retry in this restricted session or contact an administrator with the diagnostics details.",
+    },
     "dlg.account.change_password.err_generic": {
         "zh": "密码修改未完成。请重试；如仍失败，请联系管理员并提供诊断信息。",
         "en": "The password change was not completed. Try again; if it still fails, contact an administrator with the diagnostics details.",

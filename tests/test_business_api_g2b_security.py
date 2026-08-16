@@ -11,7 +11,7 @@ from starlette.requests import Request
 
 from business_api.account_security import AccountSecurityStore, InMemoryAccountSecurityStore
 from business_api.app import _client_ip, create_app
-from business_api.auth import AuthError
+from business_api.auth import AuthBackendUnavailable, AuthError, PasswordChangeAuthorization
 from business_api.config import Settings
 from business_api.models import TokenResponse, UserContext
 from business_api.security import LoginLockoutStore
@@ -21,6 +21,7 @@ from business_api.sessions import NoopSessionChecker
 class ForcedAuth:
     def __init__(self) -> None:
         self.changed: list[tuple[str, str, str]] = []
+        self.verified: list[tuple[str, str, str]] = []
 
     async def sign_in(self, username: str, password: str) -> TokenResponse:
         return TokenResponse(access_token="token", username=username)
@@ -28,18 +29,32 @@ class ForcedAuth:
     async def user_from_bearer(self, token: str) -> UserContext:
         return UserContext(user_id="user-1", force_password_change=token == "forced")
 
-    async def change_password(
+    async def verify_password_change(
         self,
         token: str,
         current_password: str,
         new_password: str,
+    ) -> PasswordChangeAuthorization:
+        self.verified.append((token, current_password, new_password))
+        return PasswordChangeAuthorization(user_id="user-1", user_metadata={})
+
+    async def apply_password_change(
+        self,
+        token: str,
+        new_password: str,
+        authorization: PasswordChangeAuthorization,
     ) -> None:
+        assert authorization.user_id == "user-1"
+        current_password = self.verified[-1][1]
         self.changed.append((token, current_password, new_password))
 
 
 class RecordingSecurity(AccountSecurityStore):
     def __init__(self) -> None:
+        self.begun: list[tuple[str, str, bool, str, str]] = []
+        self.aborted: list[tuple[str, bool, str, str]] = []
         self.completed: list[tuple[str, str, str, str]] = []
+        self.fail_complete = False
 
     async def check_lock(self, *, username: str, ip_address: str):
         return LoginLockoutStore(
@@ -60,6 +75,38 @@ class RecordingSecurity(AccountSecurityStore):
         del user_id
         return token_flag
 
+    async def begin_password_change(
+        self,
+        *,
+        user_id: str,
+        current_session_id: str,
+        token_force_password_change: bool,
+        operation_id: str,
+        diagnostics_id: str,
+    ) -> bool:
+        self.begun.append(
+            (
+                user_id,
+                current_session_id,
+                token_force_password_change,
+                operation_id,
+                diagnostics_id,
+            )
+        )
+        return bool(token_force_password_change)
+
+    async def abort_password_change(
+        self,
+        *,
+        user_id: str,
+        restore_force_password_change: bool,
+        operation_id: str,
+        diagnostics_id: str,
+    ) -> None:
+        self.aborted.append(
+            (user_id, restore_force_password_change, operation_id, diagnostics_id)
+        )
+
     async def complete_password_change(
         self,
         *,
@@ -68,6 +115,8 @@ class RecordingSecurity(AccountSecurityStore):
         operation_id: str,
         diagnostics_id: str,
     ) -> None:
+        if self.fail_complete:
+            raise RuntimeError("security completion failed")
         self.completed.append((user_id, current_session_id, operation_id, diagnostics_id))
 
 
@@ -111,13 +160,15 @@ def test_forced_password_change_only_allows_password_change_and_logout() -> None
     assert denied.json()["code"] == "password_change_required"
     assert changed.status_code == 200
     assert logout.status_code == 200
+    assert auth.verified == [("forced", "current-password", "Replacement1!")]
     assert auth.changed == [("forced", "current-password", "Replacement1!")]
+    assert store.begun[0][:3] == ("user-1", "session-current", True)
     assert store.completed[0][:2] == ("user-1", "session-current")
 
 
 def test_password_change_preserves_stable_mfa_error_code() -> None:
     class RejectingAuth(ForcedAuth):
-        async def change_password(self, token, current_password, new_password) -> None:
+        async def verify_password_change(self, token, current_password, new_password):
             del token, current_password, new_password
             raise AuthError(
                 "upstream provider text must never reach the desktop",
@@ -142,6 +193,80 @@ def test_password_change_preserves_stable_mfa_error_code() -> None:
     assert response.json()["code"] == "mfa_aal2_required"
     assert response.json()["message"] == "password change was rejected"
     assert "upstream" not in response.text
+
+
+def test_password_change_known_authority_rejection_restores_security_state() -> None:
+    class RejectingApplyAuth(ForcedAuth):
+        async def apply_password_change(self, token, new_password, authorization) -> None:
+            del token, new_password, authorization
+            raise AuthError("provider detail", code="current_password_invalid", status_code=400)
+
+    auth = RejectingApplyAuth()
+    store = RecordingSecurity()
+    app = create_app(
+        Settings(supabase_anon_key="test"),
+        auth_backend=auth,
+        session_checker=NoopSessionChecker(),
+        account_security=store,
+    )
+
+    response = TestClient(app).post(
+        "/auth/password",
+        headers=_headers("forced"),
+        json={"current_password": "Current1!", "new_password": "Replacement1!"},
+    )
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "current_password_invalid"
+    assert len(store.begun) == 1
+    assert store.aborted[0][0:2] == ("user-1", True)
+    assert store.completed == []
+
+
+def test_password_change_ambiguous_authority_failure_stays_fail_closed() -> None:
+    class UnavailableApplyAuth(ForcedAuth):
+        async def apply_password_change(self, token, new_password, authorization) -> None:
+            del token, new_password, authorization
+            raise AuthBackendUnavailable("connection ended")
+
+    auth = UnavailableApplyAuth()
+    store = RecordingSecurity()
+    app = create_app(
+        Settings(supabase_anon_key="test"),
+        auth_backend=auth,
+        session_checker=NoopSessionChecker(),
+        account_security=store,
+    )
+
+    response = TestClient(app).post(
+        "/auth/password",
+        headers=_headers("forced"),
+        json={"current_password": "Current1!", "new_password": "Replacement1!"},
+    )
+
+    assert response.status_code == 503
+    assert response.json()["code"] == "password_change_outcome_unknown"
+    assert len(store.begun) == 1
+    assert store.aborted == []
+    assert store.completed == []
+
+
+def test_password_change_reports_known_changed_when_security_completion_fails() -> None:
+    store = RecordingSecurity()
+    store.fail_complete = True
+    client, auth, _ = _app(store)
+
+    response = client.post(
+        "/auth/password",
+        headers=_headers("forced"),
+        json={"current_password": "Current1!", "new_password": "Replacement1!"},
+    )
+
+    assert response.status_code == 503
+    assert response.json()["code"] == "password_changed_security_pending"
+    assert auth.changed == [("forced", "Current1!", "Replacement1!")]
+    assert len(store.begun) == 1
+    assert store.aborted == []
 
 
 def test_untrusted_forwarded_header_uses_direct_client_address() -> None:

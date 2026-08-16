@@ -1487,6 +1487,54 @@ def test_change_password_rejects_weak_password_before_reauth(tmp_path):
     db.close()
 
 
+@pytest.mark.parametrize(
+    "code",
+    ("password_change_outcome_unknown", "password_changed_security_pending"),
+)
+def test_uncertain_password_change_clears_old_secret_and_keeps_restricted_session(
+    tmp_path, monkeypatch, code
+):
+    import costflow.services.business_api_client as api_mod
+    from costflow.db import open_db
+    from costflow.services.business_api_client import BusinessApiUnavailable
+    from costflow.services.cloud import CONFIG_KEYS, CloudClient, CloudPasswordChangeError
+
+    db = open_db(str(tmp_path / "t.db"))
+    client = CloudClient(db)
+    client.configure("http://x", "anon")
+
+    class _Api:
+        def auth_change_password(self, current_password, new_password):
+            del current_password, new_password
+            raise BusinessApiUnavailable(
+                "provider detail",
+                code=code,
+                diagnostics_id="diag-password-pending",
+            )
+
+    monkeypatch.setattr(api_mod, "build_business_api_client_from_cloud", lambda *_a, **_k: _Api())
+    monkeypatch.setattr(client, "mfa_verified_totp_factor_id", lambda: "")
+    client._session_ready = True
+    client._business_access_token = "token"
+    client._user_id = "u1"
+    client._user_email = "justin@costflow.local"
+    client._username = "justin"
+    client._save_setting(CONFIG_KEYS["remember_pw"], "1")
+    client._save_setting(CONFIG_KEYS["password_enc"], "d:old-ciphertext")
+
+    with pytest.raises(CloudPasswordChangeError) as raised:
+        client.change_password("Current1!", "NewPass1!")
+
+    assert raised.value.code == code
+    assert raised.value.diagnostics_id == "diag-password-pending"
+    assert client.is_session_ready is True
+    assert client.current_user_requires_password_change() is True
+    assert client._setting(CONFIG_KEYS["force_password_change"]) == "1"
+    assert client._setting(CONFIG_KEYS["remember_pw"]) == "0"
+    assert client._setting(CONFIG_KEYS["password_enc"]) == ""
+    db.close()
+
+
 def test_change_password_verifies_current_password_before_totp_and_retries_with_aal2(
     tmp_path, monkeypatch
 ):

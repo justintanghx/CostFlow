@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+from dataclasses import dataclass
 from typing import Protocol
 
 import httpx
@@ -31,6 +32,14 @@ class AuthBackendUnavailable(AuthError):
     """Raised when GoTrue cannot currently prove or reject authentication."""
 
 
+@dataclass(frozen=True)
+class PasswordChangeAuthorization:
+    """Verified bearer/current-password context carried into the write step."""
+
+    user_id: str
+    user_metadata: dict[str, object]
+
+
 class AuthBackend(Protocol):
     async def sign_in(self, username: str, password: str) -> TokenResponse:
         """Return Supabase-compatible tokens for username/password."""
@@ -38,13 +47,21 @@ class AuthBackend(Protocol):
     async def user_from_bearer(self, token: str) -> UserContext:
         """Return the authenticated user for an access token."""
 
-    async def change_password(
+    async def verify_password_change(
         self,
         token: str,
         current_password: str,
         new_password: str,
+    ) -> PasswordChangeAuthorization:
+        """Verify current password, AAL and policy without changing authority."""
+
+    async def apply_password_change(
+        self,
+        token: str,
+        new_password: str,
+        authorization: PasswordChangeAuthorization,
     ) -> None:
-        """Verify the current password, then change it for the bearer identity."""
+        """Apply a previously verified password change."""
 
 
 def username_to_email(username: str, domain: str) -> str:
@@ -230,6 +247,21 @@ class SupabaseAuthBackend:
         current_password: str,
         new_password: str,
     ) -> None:
+        """Compatibility wrapper for direct callers outside the Business API route."""
+
+        authorization = await self.verify_password_change(
+            token,
+            current_password,
+            new_password,
+        )
+        await self.apply_password_change(token, new_password, authorization)
+
+    async def verify_password_change(
+        self,
+        token: str,
+        current_password: str,
+        new_password: str,
+    ) -> PasswordChangeAuthorization:
         clean_token = (token or "").strip()
         if not clean_token or not current_password or not new_password:
             raise AuthError(
@@ -257,6 +289,9 @@ class SupabaseAuthBackend:
         if user_response.status_code != 200:
             raise AuthError("password change token is invalid", code="invalid_token")
         user = user_response.json() or {}
+        user_id = str(user.get("id") or "").strip()
+        if not user_id:
+            raise AuthError("password change token has no user identity", code="invalid_token")
         email = str(user.get("email") or "").strip().lower()
         metadata = user.get("user_metadata")
         metadata = dict(metadata) if isinstance(metadata, dict) else {}
@@ -291,6 +326,24 @@ class SupabaseAuthBackend:
         metadata["force_password_change"] = False
         metadata["password_policy_version"] = PASSWORD_POLICY_VERSION
         metadata.pop("break_glass_recovery", None)
+        return PasswordChangeAuthorization(
+            user_id=user_id,
+            user_metadata=metadata,
+        )
+
+    async def apply_password_change(
+        self,
+        token: str,
+        new_password: str,
+        authorization: PasswordChangeAuthorization,
+    ) -> None:
+        clean_token = (token or "").strip()
+        if not clean_token or not new_password or not authorization.user_id:
+            raise AuthError(
+                "verified password change context is incomplete",
+                code="password_fields_required",
+                status_code=400,
+            )
         try:
             response = await self._client.put(
                 f"{self._settings.gotrue_url}/user",
@@ -300,7 +353,7 @@ class SupabaseAuthBackend:
                 },
                 json={
                     "password": new_password,
-                    "data": metadata,
+                    "data": dict(authorization.user_metadata),
                 },
             )
         except httpx.HTTPError as exc:

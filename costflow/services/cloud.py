@@ -852,6 +852,31 @@ class CloudClient:
             return ""
         return "已超过 7 天未在线重新登录，本次离线进入仅允许只读。请联网登录一次后继续编辑。"
 
+    def _password_change_error(self, error: object) -> CloudPasswordChangeError:
+        code = str(getattr(error, "code", "") or "password_change_failed")
+        diagnostics_id = str(getattr(error, "diagnostics_id", "") or "")
+        if code in {
+            "password_change_security_pending",
+            "password_change_outcome_unknown",
+            "password_changed_security_pending",
+        }:
+            self._user_force_password_change = True
+            self._user_metadata = {
+                **dict(self._user_metadata or {}),
+                "force_password_change": True,
+            }
+            self._save_setting(CONFIG_KEYS["force_password_change"], "1")
+        if code in {
+            "password_change_outcome_unknown",
+            "password_changed_security_pending",
+        }:
+            # The old remembered password is unsafe once the authority may have
+            # committed the write.  Keep the live restricted session so the
+            # user can retry/finalize without being stranded at LoginWindow.
+            self._save_setting(CONFIG_KEYS["remember_pw"], "0")
+            self._save_setting(CONFIG_KEYS["password_enc"], "")
+        return CloudPasswordChangeError(code, diagnostics_id=diagnostics_id)
+
     def change_password(
         self,
         current_password: str,
@@ -872,10 +897,7 @@ class CloudClient:
             result = api.auth_change_password(current_password, new_password)
         except BusinessApiError as exc:
             if getattr(exc, "code", "") != "mfa_aal2_required":
-                raise CloudPasswordChangeError(
-                    getattr(exc, "code", "password_change_failed"),
-                    diagnostics_id=getattr(exc, "diagnostics_id", ""),
-                ) from exc
+                raise self._password_change_error(exc) from exc
             factor_id = self.mfa_verified_totp_factor_id()
             if not str(mfa_totp_code or "").strip():
                 raise CloudPasswordChangeError(
@@ -894,10 +916,7 @@ class CloudClient:
             try:
                 result = api.auth_change_password(current_password, new_password)
             except BusinessApiError as retry_exc:
-                raise CloudPasswordChangeError(
-                    getattr(retry_exc, "code", "password_change_failed"),
-                    diagnostics_id=getattr(retry_exc, "diagnostics_id", ""),
-                ) from retry_exc
+                raise self._password_change_error(retry_exc) from retry_exc
         if result.get("ok") is not True:
             raise CloudPasswordChangeError("password_change_failed")
         self._user_metadata = {

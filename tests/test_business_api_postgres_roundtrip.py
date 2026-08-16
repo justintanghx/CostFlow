@@ -550,6 +550,33 @@ async def _assert_postgres_password_change_security(postgres_dsn: str) -> None:
         escalation_after_locks=2,
         window_seconds=60,
     )
+    restore_force = await store.begin_password_change(
+        user_id="user-1",
+        current_session_id="session-1",
+        token_force_password_change=True,
+        operation_id="password-operation",
+        diagnostics_id="password-diagnostics",
+    )
+    assert restore_force is True
+    async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                "select force_password_change from business_user_security where user_id = 'user-1'"
+            )
+            begun_security = await cur.fetchone()
+            await cur.execute(
+                "select revoked_at from cloud_sessions where session_id = 'session-other'"
+            )
+            begun_other_session = await cur.fetchone()
+            await cur.execute(
+                "select event_type from business_auth_audit "
+                "where user_id = 'user-1' order by audit_id"
+            )
+            begun_audit = [row["event_type"] for row in await cur.fetchall()]
+    assert begun_security == {"force_password_change": True}
+    assert begun_other_session is not None and begun_other_session["revoked_at"] is not None
+    assert begun_audit == ["password_change_started"]
+
     await store.complete_password_change(
         user_id="user-1",
         current_session_id="session-1",
@@ -563,14 +590,40 @@ async def _assert_postgres_password_change_security(postgres_dsn: str) -> None:
             )
             security = await cur.fetchone()
             await cur.execute(
-                "select revoked_at from cloud_sessions where session_id = 'session-other'"
+                "select event_type from business_auth_audit "
+                "where user_id = 'user-1' order by audit_id"
             )
-            other_session = await cur.fetchone()
-            await cur.execute("select event_type from business_auth_audit where user_id = 'user-1'")
-            audit = await cur.fetchone()
+            audit = [row["event_type"] for row in await cur.fetchall()]
     assert security == {"force_password_change": False}
-    assert other_session is not None and other_session["revoked_at"] is not None
-    assert audit == {"event_type": "password_changed"}
+    assert audit == ["password_change_started", "password_changed"]
+
+    restore_force = await store.begin_password_change(
+        user_id="user-2",
+        current_session_id="session-2",
+        token_force_password_change=False,
+        operation_id="password-operation-rejected",
+        diagnostics_id="password-diagnostics-rejected",
+    )
+    assert restore_force is False
+    await store.abort_password_change(
+        user_id="user-2",
+        restore_force_password_change=restore_force,
+        operation_id="password-operation-rejected",
+        diagnostics_id="password-diagnostics-rejected",
+    )
+    async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                "select force_password_change from business_user_security where user_id = 'user-2'"
+            )
+            aborted_security = await cur.fetchone()
+            await cur.execute(
+                "select event_type from business_auth_audit "
+                "where user_id = 'user-2' order by audit_id"
+            )
+            aborted_audit = [row["event_type"] for row in await cur.fetchall()]
+    assert aborted_security == {"force_password_change": False}
+    assert aborted_audit == ["password_change_started", "password_change_rejected"]
 
 
 def test_postgres_master_mutations_are_typed_idempotent_and_fail_closed(postgres_dsn: str) -> None:

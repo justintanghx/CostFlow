@@ -1879,6 +1879,7 @@ def create_app(
         actor_session_id: str = Header(default="", alias="X-CostFlow-Actor-Session-Id"),
         user: UserContext = Depends(_require_user),
     ) -> dict[str, bool]:
+        operation_id, diagnostics_id = _ids(request)
         token = (
             authorization.split(" ", 1)[1].strip()
             if authorization.lower().startswith("bearer ")
@@ -1886,7 +1887,11 @@ def create_app(
         )
         backend: AuthBackend = request.app.state.auth_backend
         try:
-            await backend.change_password(token, body.current_password, body.new_password)
+            verified = await backend.verify_password_change(
+                token,
+                body.current_password,
+                body.new_password,
+            )
         except AuthBackendUnavailable as exc:
             raise HTTPException(
                 status_code=503,
@@ -1903,14 +1908,81 @@ def create_app(
                     "message": "password change was rejected",
                 },
             ) from exc
-        operation_id, diagnostics_id = _ids(request)
+        if verified.user_id != user.user_id:
+            raise HTTPException(
+                status_code=401,
+                detail={
+                    "code": "invalid_token",
+                    "message": "password change identity does not match the active session",
+                },
+            )
         security: AccountSecurityStore = request.app.state.account_security
-        await security.complete_password_change(
-            user_id=user.user_id,
-            current_session_id=actor_session_id,
-            operation_id=operation_id,
-            diagnostics_id=diagnostics_id,
-        )
+        try:
+            restore_force_password_change = await security.begin_password_change(
+                user_id=user.user_id,
+                current_session_id=actor_session_id,
+                token_force_password_change=user.force_password_change,
+                operation_id=operation_id,
+                diagnostics_id=diagnostics_id,
+            )
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "password_change_security_unavailable",
+                    "message": "account security state is unavailable; password was not changed",
+                },
+            ) from exc
+        try:
+            await backend.apply_password_change(token, body.new_password, verified)
+        except AuthBackendUnavailable as exc:
+            # A transport failure cannot prove whether GoTrue committed the write.
+            # Keep the durable forced state and revoked peer sessions fail-closed.
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "password_change_outcome_unknown",
+                    "message": "password service did not confirm the change outcome",
+                },
+            ) from exc
+        except AuthError as exc:
+            try:
+                await security.abort_password_change(
+                    user_id=user.user_id,
+                    restore_force_password_change=restore_force_password_change,
+                    operation_id=operation_id,
+                    diagnostics_id=diagnostics_id,
+                )
+            except Exception as abort_exc:
+                raise HTTPException(
+                    status_code=503,
+                    detail={
+                        "code": "password_change_security_pending",
+                        "message": "password was rejected but account security restoration is pending",
+                    },
+                ) from abort_exc
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail={
+                    "code": exc.code,
+                    "message": "password change was rejected",
+                },
+            ) from exc
+        try:
+            await security.complete_password_change(
+                user_id=user.user_id,
+                current_session_id=actor_session_id,
+                operation_id=operation_id,
+                diagnostics_id=diagnostics_id,
+            )
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "password_changed_security_pending",
+                    "message": "password changed but account security finalization is pending",
+                },
+            ) from exc
         return {"ok": True}
 
     @app.post("/auth/logout")

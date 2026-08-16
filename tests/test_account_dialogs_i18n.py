@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import re
 
+import pytest
 from PyQt6.QtWidgets import QLabel, QLineEdit, QMessageBox, QPushButton
 
+from costflow.services.cloud import CloudPasswordChangeError
 from costflow.services.i18n import set_language
 from costflow.views.account_dialogs import AdminMfaEnrollmentDialog, ChangePasswordDialog
 from costflow.views.online_sessions_dialog import OnlineSessionsDialog
@@ -133,6 +135,46 @@ def test_change_password_dialog_passes_totp_for_mfa_account(qapp, monkeypatch):
         dlg.deleteLater()
 
     assert client.calls == [("Current1!", "NewPass1!", "123456")]
+
+
+@pytest.mark.parametrize(
+    ("language", "code", "expected"),
+    (
+        (
+            "zh",
+            "password_change_outcome_unknown",
+            "密码服务未能确认本次修改结果",
+        ),
+        (
+            "en",
+            "password_changed_security_pending",
+            "account security finalization is still pending",
+        ),
+    ),
+)
+def test_change_password_dialog_localizes_pending_security_outcomes(
+    qapp, language, code, expected
+):
+    class _FailingPasswordClient(_PasswordClient):
+        def change_password(self, current, new, *, mfa_totp_code=""):
+            del current, new, mfa_totp_code
+            raise CloudPasswordChangeError(code, diagnostics_id="diag-password-1")
+
+    set_language(language)
+    try:
+        dlg = ChangePasswordDialog(_FailingPasswordClient())
+        dlg.edt_current.setText("Current1!")
+        dlg.edt_new.setText("NewPass1!")
+        dlg.edt_confirm.setText("NewPass1!")
+        dlg._on_submit()
+        message = dlg.lbl_error.text()
+    finally:
+        set_language("zh")
+        dlg.deleteLater()
+
+    assert expected in message
+    assert "diag-password-1" in message
+    assert "provider detail" not in message
 
 
 def test_online_sessions_dialog_is_english_in_english_mode(qapp, monkeypatch):
