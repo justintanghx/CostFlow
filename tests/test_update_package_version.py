@@ -158,8 +158,14 @@ def test_touched_ruff_compares_structured_diagnostics_not_only_added_lines(
     baseline_file = baseline_root / "costflow" / "module.py"
     current_file.parent.mkdir(parents=True)
     baseline_file.parent.mkdir(parents=True)
-    current_file.write_text("", encoding="utf-8")
-    baseline_file.write_text("", encoding="utf-8")
+    baseline_file.write_text(
+        "from typing import List\nvalue: List[int] = []\n",
+        encoding="utf-8",
+    )
+    current_file.write_text(
+        "# inserted header\nfrom typing import List\nvalue: List[int] = []\n",
+        encoding="utf-8",
+    )
 
     def diagnostic(
         path: Path,
@@ -177,10 +183,49 @@ def test_touched_ruff_compares_structured_diagnostics_not_only_added_lines(
             "end_location": {"row": row, "column": end_column},
         }
 
-    baseline = [diagnostic(baseline_file, "UP006", "old debt", 10)]
+    baseline = [diagnostic(baseline_file, "UP006", "old debt", 2)]
+    current = [diagnostic(current_file, "UP006", "old debt", 3)]
+
+    assert _new_diagnostics(
+        current,
+        baseline,
+        current_root=current_root,
+        baseline_root=baseline_root,
+    ) == []
+
+
+def test_touched_ruff_rejects_same_diagnostic_moved_to_changed_code(tmp_path: Path) -> None:
+    from scripts.check_touched_ruff import _new_diagnostics
+
+    current_root = tmp_path / "current"
+    baseline_root = tmp_path / "baseline"
+    current_file = current_root / "costflow" / "module.py"
+    baseline_file = baseline_root / "costflow" / "module.py"
+    current_file.parent.mkdir(parents=True)
+    baseline_file.parent.mkdir(parents=True)
+    baseline_file.write_text("value: List[int] = []\n", encoding="utf-8")
+    current_file.write_text(
+        "value: list[int] = []\nother: List[str] = []\n",
+        encoding="utf-8",
+    )
+
+    baseline = [
+        {
+            "filename": str(baseline_file),
+            "code": "UP006",
+            "message": "old debt",
+            "location": {"row": 1, "column": 1},
+            "end_location": {"row": 1, "column": 5},
+        }
+    ]
     current = [
-        diagnostic(current_file, "UP006", "old debt", 20, end_column=40),
-        diagnostic(current_file, "F401", "import became unused", 1),
+        {
+            "filename": str(current_file),
+            "code": "UP006",
+            "message": "old debt",
+            "location": {"row": 2, "column": 1},
+            "end_location": {"row": 2, "column": 5},
+        }
     ]
 
     assert _new_diagnostics(
@@ -191,8 +236,54 @@ def test_touched_ruff_compares_structured_diagnostics_not_only_added_lines(
     ) == [
         {
             "path": "costflow/module.py",
-            "code": "F401",
-            "message": "import became unused",
+            "code": "UP006",
+            "message": "old debt",
+            "row": 2,
+            "column": 1,
+        }
+    ]
+
+
+def test_touched_ruff_rejects_changed_diagnostic_span(tmp_path: Path) -> None:
+    from scripts.check_touched_ruff import _new_diagnostics
+
+    current_root = tmp_path / "current"
+    baseline_root = tmp_path / "baseline"
+    current_file = current_root / "costflow" / "module.py"
+    baseline_file = baseline_root / "costflow" / "module.py"
+    current_file.parent.mkdir(parents=True)
+    baseline_file.parent.mkdir(parents=True)
+    current_file.write_text("value: List[int] = []\n", encoding="utf-8")
+    baseline_file.write_text("value: List[int] = []\n", encoding="utf-8")
+    baseline = [
+        {
+            "filename": str(baseline_file),
+            "code": "UP006",
+            "message": "old debt",
+            "location": {"row": 1, "column": 1},
+            "end_location": {"row": 1, "column": 5},
+        }
+    ]
+    current = [
+        {
+            "filename": str(current_file),
+            "code": "UP006",
+            "message": "old debt",
+            "location": {"row": 1, "column": 1},
+            "end_location": {"row": 1, "column": 40},
+        }
+    ]
+
+    assert _new_diagnostics(
+        current,
+        baseline,
+        current_root=current_root,
+        baseline_root=baseline_root,
+    ) == [
+        {
+            "path": "costflow/module.py",
+            "code": "UP006",
+            "message": "old debt",
             "row": 1,
             "column": 1,
         }

@@ -11,6 +11,7 @@ import on an otherwise unchanged line.
 from __future__ import annotations
 
 import argparse
+import difflib
 import json
 import subprocess
 import sys
@@ -91,18 +92,77 @@ def _ruff(paths: list[Path]) -> list[dict[str, Any]]:
     return payload
 
 
-def _identity(item: dict[str, Any], *, root: Path) -> tuple[object, ...]:
+def _relative_path(item: dict[str, Any], *, root: Path) -> str:
     filename = Path(str(item.get("filename") or "")).resolve()
     try:
-        relative = filename.relative_to(root.resolve()).as_posix()
+        return filename.relative_to(root.resolve()).as_posix()
     except ValueError as exc:
         raise RuntimeError(f"Ruff diagnostic escaped its source root: {filename}") from exc
+
+
+def _diagnostic_span(item: dict[str, Any]) -> tuple[int, int, int, int]:
     location = item.get("location") if isinstance(item.get("location"), dict) else {}
+    end_location = (
+        item.get("end_location")
+        if isinstance(item.get("end_location"), dict)
+        else {}
+    )
     return (
-        relative,
+        int(location.get("row") or 0),
+        int(location.get("column") or 0),
+        int(end_location.get("row") or location.get("row") or 0),
+        int(end_location.get("column") or location.get("column") or 0),
+    )
+
+
+def _unchanged_line_map(current: Path, baseline: Path) -> dict[int, int]:
+    """Map current one-based rows to baseline rows only for unchanged lines."""
+
+    if not current.is_file() or not baseline.is_file():
+        return {}
+    current_lines = current.read_text(encoding="utf-8", errors="replace").splitlines()
+    baseline_lines = baseline.read_text(encoding="utf-8", errors="replace").splitlines()
+    matcher = difflib.SequenceMatcher(
+        None,
+        baseline_lines,
+        current_lines,
+        autojunk=False,
+    )
+    mapped: dict[int, int] = {}
+    for baseline_start, current_start, size in matcher.get_matching_blocks():
+        for offset in range(size):
+            mapped[current_start + offset + 1] = baseline_start + offset + 1
+    return mapped
+
+
+def _mapped_baseline_span(
+    item: dict[str, Any],
+    *,
+    line_map: dict[int, int],
+) -> tuple[int, int, int, int] | None:
+    start_row, start_column, end_row, end_column = _diagnostic_span(item)
+    if start_row <= 0 or end_row < start_row:
+        return None
+    mapped_rows = [line_map.get(row) for row in range(start_row, end_row + 1)]
+    if any(row is None for row in mapped_rows):
+        return None
+    baseline_rows = [int(row) for row in mapped_rows if row is not None]
+    expected = list(range(baseline_rows[0], baseline_rows[0] + len(baseline_rows)))
+    if baseline_rows != expected:
+        return None
+    return baseline_rows[0], start_column, baseline_rows[-1], end_column
+
+
+def _baseline_identity(
+    item: dict[str, Any],
+    *,
+    root: Path,
+) -> tuple[object, ...]:
+    return (
+        _relative_path(item, root=root),
         str(item.get("code") or ""),
         str(item.get("message") or ""),
-        int(location.get("column") or 0),
+        *_diagnostic_span(item),
     )
 
 
@@ -113,21 +173,35 @@ def _new_diagnostics(
     current_root: Path,
     baseline_root: Path,
 ) -> list[dict[str, object]]:
-    baseline_counts = Counter(_identity(item, root=baseline_root) for item in baseline)
+    baseline_counts = Counter(
+        _baseline_identity(item, root=baseline_root) for item in baseline
+    )
+    line_maps: dict[str, dict[int, int]] = {}
     new_items: list[dict[str, object]] = []
     for item in current:
-        identity = _identity(item, root=current_root)
-        if baseline_counts[identity] > 0:
+        relative = _relative_path(item, root=current_root)
+        line_map = line_maps.setdefault(
+            relative,
+            _unchanged_line_map(current_root / relative, baseline_root / relative),
+        )
+        mapped_span = _mapped_baseline_span(item, line_map=line_map)
+        identity = (
+            relative,
+            str(item.get("code") or ""),
+            str(item.get("message") or ""),
+            *(mapped_span or (-1, -1, -1, -1)),
+        )
+        if mapped_span is not None and baseline_counts[identity] > 0:
             baseline_counts[identity] -= 1
             continue
         location = item.get("location") if isinstance(item.get("location"), dict) else {}
         new_items.append(
             {
-                "path": identity[0],
-                "code": identity[1],
-                "message": identity[2],
+                "path": relative,
+                "code": str(item.get("code") or ""),
+                "message": str(item.get("message") or ""),
                 "row": int(location.get("row") or 0),
-                "column": identity[3],
+                "column": int(location.get("column") or 0),
             }
         )
     return sorted(
