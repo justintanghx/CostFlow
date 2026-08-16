@@ -1,12 +1,14 @@
 # One-button CostFlow product quality gate.
 #
-# Development: powershell -File scripts/check.ps1
-# Release:     powershell -File scripts/check.ps1 -RequirePostgres
+# Candidate/release: powershell -File scripts/check.ps1
+# Explicit local-only escape hatch: powershell -File scripts/check.ps1 -AllowMissingPostgres
 
 [CmdletBinding()]
 param(
   [string]$EvidenceDir = "",
-  [switch]$RequirePostgres
+  [switch]$RequirePostgres,
+  [switch]$AllowMissingPostgres,
+  [string]$RuffBaseRef = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -34,8 +36,27 @@ New-Item -ItemType Directory -Path $evidenceRoot | Out-Null
 $requirePostgresFromEnv = [Environment]::GetEnvironmentVariable(
   "COSTFLOW_REQUIRE_POSTGRES", "Process"
 )
+if ($RequirePostgres -and $AllowMissingPostgres) {
+  throw "-RequirePostgres and -AllowMissingPostgres are mutually exclusive"
+}
 if ($requirePostgresFromEnv -match '^(1|true|yes)$') {
   $RequirePostgres = $true
+}
+if (-not $AllowMissingPostgres) {
+  # A quality Gate is a candidate Gate.  Missing PostgreSQL may be allowed only
+  # through the explicit local-development escape hatch above.
+  $RequirePostgres = $true
+}
+
+if (-not $RuffBaseRef) {
+  $RuffBaseRef = (git describe --tags --abbrev=0 --match "v[0-9]*" HEAD^).Trim()
+  if ($LASTEXITCODE -ne 0 -or -not $RuffBaseRef) {
+    throw "unable to resolve the previous release tag for touched-source Ruff"
+  }
+}
+$ruffBaseCommit = (git rev-parse "$RuffBaseRef^{commit}").Trim().ToLower()
+if ($LASTEXITCODE -ne 0 -or $ruffBaseCommit -notmatch '^[0-9a-f]{40}$') {
+  throw "Ruff base ref is invalid: $RuffBaseRef"
 }
 
 function File-Sha256([string]$Path) {
@@ -137,11 +158,48 @@ $pytestExit = $LASTEXITCODE
 Record-Command "python" $pytestArgs $pytestExit
 Record-Section "pytest" ([ordered]@{ lanes = $pytestExit })
 
-Write-Host "==> [3/5] ruff (maintained tests)" -ForegroundColor Cyan
+$summaryPath = Join-Path $pytestEvidenceRoot "pytest-lanes.json"
+$laneSummary = $null
+if (Test-Path -LiteralPath $summaryPath -PathType Leaf) {
+  $laneSummary = Get-Content -LiteralPath $summaryPath -Raw | ConvertFrom-Json
+}
+$postgresContractExit = 0
+if ($RequirePostgres) {
+  $laneC = @($laneSummary.lanes | Where-Object { $_.lane -eq "C" })
+  if (
+    $null -eq $laneSummary -or
+    $laneSummary.postgres_binding_mode -ne "explicit_dsn" -or
+    $laneC.Count -ne 1 -or
+    $laneC[0].ready -ne $true -or
+    $laneC[0].exit_code -ne 0 -or
+    $laneC[0].counts.tests -le 0 -or
+    $laneC[0].counts.skipped -ne 0
+  ) {
+    $postgresContractExit = 1
+  }
+}
+Record-Section "postgres_contract" ([ordered]@{
+  required = if ($RequirePostgres) { $postgresContractExit } else { 0 }
+})
+
+Write-Host "==> [3/5] ruff (maintained tests + candidate source delta)" -ForegroundColor Cyan
 python -m ruff check tests
-$ruffCheckExit = $LASTEXITCODE
-Record-Command "python" @("-m", "ruff", "check", "tests") $ruffCheckExit
-Record-Section "ruff" ([ordered]@{ check = $ruffCheckExit })
+$ruffTestsExit = $LASTEXITCODE
+Record-Command "python" @("-m", "ruff", "check", "tests") $ruffTestsExit
+$ruffDeltaPath = Join-Path $evidenceRoot "touched-source-ruff.json"
+$ruffDeltaArgs = @(
+  "scripts/check_touched_ruff.py",
+  "--base", $ruffBaseCommit,
+  "--head", "HEAD",
+  "--output", $ruffDeltaPath
+)
+& python @ruffDeltaArgs
+$ruffDeltaExit = $LASTEXITCODE
+Record-Command "python" $ruffDeltaArgs $ruffDeltaExit
+Record-Section "ruff" ([ordered]@{
+  tests = $ruffTestsExit
+  touched_source = $ruffDeltaExit
+})
 
 Write-Host "==> retained formatting debt (advisory)" -ForegroundColor Cyan
 python -m ruff format --check tests
@@ -175,11 +233,6 @@ else {
 }
 Stop-Transcript | Out-Null
 
-$summaryPath = Join-Path $pytestEvidenceRoot "pytest-lanes.json"
-$laneSummary = $null
-if (Test-Path -LiteralPath $summaryPath -PathType Leaf) {
-  $laneSummary = Get-Content -LiteralPath $summaryPath -Raw | ConvertFrom-Json
-}
 $trackedDirty = @(git status --porcelain --untracked-files=no)
 $statusExit = $LASTEXITCODE
 $sourceCommit = (git rev-parse HEAD).Trim().ToLower()
@@ -195,6 +248,9 @@ $receipt = [ordered]@{
   postgres_binding_mode = if ($null -ne $laneSummary) {
     [string]$laneSummary.postgres_binding_mode
   } else { "unknown" }
+  ruff_base_ref = $RuffBaseRef
+  ruff_base_commit = $ruffBaseCommit
+  touched_source_ruff = Observed-File $ruffDeltaPath
   tracked_worktree_clean = ($statusExit -eq 0 -and $trackedDirty.Count -eq 0)
   source_commit = $sourceCommit
   source_tree = $sourceTree

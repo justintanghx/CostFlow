@@ -2462,11 +2462,17 @@ update them manually when behavior changes.
 CI. The filename remains temporarily for command compatibility; P/T/formal
 identity behavior is retired. Each lane writes JUnit plus stdout/stderr, and the
 compact aggregate plus process exit are the gating result. Compile, Ruff and
-generated-doc verification remain separate Gate steps. The retained-test Ruff
-lint result is gating. Repository-wide formatting remains advisory while the
-pre-existing formatting debt is paid down in focused product batches; the Gate
-does not mass-format legacy modules or mistake that historical debt for a 2.2.3
-product regression.
+generated-doc verification remain separate Gate steps. Candidate and release
+invocations require an explicit-DSN PostgreSQL lane with at least one executed
+test and zero failures, errors or skips; only the explicit
+`-AllowMissingPostgres` local-development escape hatch may omit it. Ruff gates
+all retained tests plus diagnostics newly introduced by Python files changed
+since the preceding release tag. The delta check compares structured Ruff
+results on both source versions, so historical debt stays advisory while a new
+diagnostic on an unchanged line (for example an import made unused by deleting
+its last use) still fails closed. Repository-wide formatting remains advisory;
+the Gate neither mass-formats legacy modules nor mistakes historical debt for a
+candidate product regression.
 After the formal binding preflight, a failed compile, pytest/JUnit, enforced
 ruff or generated-doc section does not suppress later sections: all section
 exits are collected, one `full-quality-gate.json` is written, and the script

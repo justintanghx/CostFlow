@@ -123,7 +123,21 @@ def test_223_release_is_exact_gate_and_certificate_store_only() -> None:
     assert 'pfx_used = $false' in recovery
     assert 'source_commit = $sourceCommit' in check
     assert 'source_tree = $sourceTree' in check
-    assert 'Record-Section "ruff" ([ordered]@{ check = $ruffCheckExit })' in check
+    assert "[switch]$AllowMissingPostgres" in check
+    assert "if (-not $AllowMissingPostgres)" in check
+    assert '$laneSummary.postgres_binding_mode -ne "explicit_dsn"' in check
+    assert '$laneC[0].counts.skipped -ne 0' in check
+    assert 'Record-Section "postgres_contract"' in check
+    assert 'git describe --tags --abbrev=0 --match "v[0-9]*" HEAD^' in check
+    assert '"scripts/check_touched_ruff.py"' in check
+    assert 'touched_source = $ruffDeltaExit' in check
+    assert 'touched_source_ruff = Observed-File $ruffDeltaPath' in check
+    assert '$gate.postgres_required -ne $true' in recovery
+    assert '$gate.postgres_binding_mode -ne "explicit_dsn"' in recovery
+    assert 'Where-Object { $_.name -eq "postgres_contract" }' in recovery
+    assert '$laneC[0].counts.skipped -ne 0' in recovery
+    assert 'schema -ne "costflow.touched_ruff.v1"' in recovery
+    assert '$ruffDelta.new_diagnostic_count -ne 0' in recovery
     assert 'Record-Section "advisory_format_debt"' in check
     assert 'vpk portable asset is missing' in recovery
     assert 'vpk portable executable does not match the signed application byte' in recovery
@@ -131,3 +145,48 @@ def test_223_release_is_exact_gate_and_certificate_store_only() -> None:
     assert '"--cert-thumbprint"' in full_setup
     assert '"/sha1"' in full_setup
     assert "证书库签名与 PFX 签名参数不能同时使用" in full_setup
+
+
+def test_touched_ruff_compares_structured_diagnostics_not_only_added_lines(
+    tmp_path: Path,
+) -> None:
+    from scripts.check_touched_ruff import _new_diagnostics
+
+    current_root = tmp_path / "current"
+    baseline_root = tmp_path / "baseline"
+    current_file = current_root / "costflow" / "module.py"
+    baseline_file = baseline_root / "costflow" / "module.py"
+    current_file.parent.mkdir(parents=True)
+    baseline_file.parent.mkdir(parents=True)
+    current_file.write_text("", encoding="utf-8")
+    baseline_file.write_text("", encoding="utf-8")
+
+    def diagnostic(path: Path, code: str, message: str, row: int) -> dict[str, object]:
+        return {
+            "filename": str(path),
+            "code": code,
+            "message": message,
+            "location": {"row": row, "column": 1},
+            "end_location": {"row": row, "column": 5},
+        }
+
+    baseline = [diagnostic(baseline_file, "UP006", "old debt", 10)]
+    current = [
+        diagnostic(current_file, "UP006", "old debt", 20),
+        diagnostic(current_file, "F401", "import became unused", 1),
+    ]
+
+    assert _new_diagnostics(
+        current,
+        baseline,
+        current_root=current_root,
+        baseline_root=baseline_root,
+    ) == [
+        {
+            "path": "costflow/module.py",
+            "code": "F401",
+            "message": "import became unused",
+            "row": 1,
+            "column": 1,
+        }
+    ]
