@@ -6,7 +6,7 @@ import pytest
 from PyQt6.QtWidgets import QMessageBox
 
 from costflow.db import MasterDataMirrorDAO, open_db
-from costflow.services.i18n import label, set_language
+from costflow.services.i18n import set_language, t
 from costflow.services.reconcile import (
     RECONCILE_TABLES,
     ContentReconcile,
@@ -102,10 +102,27 @@ def test_reconcile_dialog_renders(qapp, tmp_path):
     try:
         assert dlg.table.rowCount() == len(counts)
         labels = [dlg.table.item(row, 0).text() for row in range(dlg.table.rowCount())]
-        assert label("项目主数据") in labels
+        assert t("dlg.table.cloud_project_master") in labels
     finally:
         dlg.close()
     db.close()
+
+
+def test_reconcile_progress_uses_explicit_english_keys() -> None:
+    from costflow.views.reconcile_dialog import _localized_progress
+
+    try:
+        set_language("en")
+        assert _localized_progress("拉取云端数据 …") == "Pulling cloud data..."
+        assert _localized_progress("核对 cloud_project_master …") == (
+            "Checking cloud_project_master..."
+        )
+        assert _localized_progress("同步下行: 应用 2 / 冲突 1 / 单元格 3。") == (
+            "Download sync: 2 applied, 1 conflicts, 3 cells."
+        )
+        assert _localized_progress("未识别的内部进度") == "Processing data reconciliation..."
+    finally:
+        set_language("zh")
 
 
 def test_reconcile_dialog_is_english_in_english_mode(qapp, tmp_path, monkeypatch):

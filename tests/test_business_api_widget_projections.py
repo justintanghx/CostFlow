@@ -6,20 +6,34 @@ from typing import Any
 
 import pytest
 
+from business_api.analysis_projections import exact_metrics_widget_payload
 from business_api.app import _runtime_org_project_budget_payload
 from business_api.models import MutationDryRunRequest, UserContext
 from business_api.postgres_mutations import apply_typed_mutation
 from business_api.runtime_snapshots import merge_runtime_pages, normalize_runtime_snapshot
 from business_api.widget_projections import (
     _dynamic_events,
+    _legacy_payment_timeline,
+    _timelines,
     metrics_widget_payload,
     payment_widget_payload,
 )
+from costflow.app.controllers.cloud_authority import (
+    _metric_table_from_payload,
+    _payment_timelines_from_payload,
+)
+from costflow.constants import UNCATEGORIZED_COST_CODE_BUCKET_ID
 from costflow.services.cloud_runtime import CloudScope, SnapshotEnvelope, SnapshotManifest
 from costflow.services.cloud_view_authority import (
     COMPOSITE_WIDGET_FIELDS,
     canonical_snapshot_content_hash,
     validate_view_snapshot,
+)
+from costflow.services.runtime_presentation import (
+    LEGACY_PRESENTATION_CONTRACT_VERSION,
+    PRESENTATION_CONTRACT_VERSION,
+    presentation_contract_payload,
+    presentation_widget_fields,
 )
 
 
@@ -232,6 +246,56 @@ def test_payment_and_metrics_widgets_are_complete_cloud_payloads() -> None:
     assert contract["field_mutations"]["mc_remark"]["entity_type"] == "contract_ledger"
     assert contract["field_mutations"]["mc_remark"]["expected_revision"] == 6
 
+    exact_metrics = exact_metrics_widget_payload(
+        _fetchall,
+        org_id="local",
+        project_ids=("p1",),
+        project_info={
+            "rows": [
+                {
+                    "values": {
+                        "project_id": "p1",
+                        "building_area": 100,
+                        "living_area": 80,
+                        "exterior_wall_area": 50,
+                    }
+                }
+            ]
+        },
+        payment=payment,
+    )
+    exact_benchmark = exact_metrics["benchmark"]["rows"][0]
+    assert exact_metrics["available_benchmarks"] == [
+        "建筑面积",
+        "生活面积",
+        "外墙面积",
+    ]
+    assert exact_metrics["available_benchmark_keys"] == [
+        "building_area",
+        "living_area",
+        "exterior_wall_area",
+    ]
+    assert exact_benchmark["cells"]["mx_benchmark"] == "建筑面积"
+    assert exact_benchmark["semantic_cells"]["mx_benchmark"] == "building_area"
+    first_mid = next(iter(exact_metrics["building"]["mid_labels"].values()))
+    first_mid_semantic = next(
+        iter(exact_metrics["building"]["mid_label_semantics"].values())
+    )
+    assert first_mid[0].startswith("建筑面积")
+    assert first_mid_semantic["area_type_key"] == "building_area"
+    decoded_benchmark = _metric_table_from_payload(
+        exact_metrics["benchmark"],
+        kind="benchmark",
+        mutation_descriptors={},
+    )
+    decoded_building = _metric_table_from_payload(
+        exact_metrics["building"],
+        kind="building",
+        mutation_descriptors={},
+    )
+    assert decoded_benchmark.rows[0].cells["mx_benchmark"] == "building_area"
+    assert next(iter(decoded_building.mid_labels.values()))[0] == "100.00"
+
     payment_snapshot = normalize_runtime_snapshot(
         "payment",
         {
@@ -273,6 +337,91 @@ def test_payment_and_metrics_widgets_are_complete_cloud_payloads() -> None:
     )
     assert metrics_snapshot["state"] == "ready"
     assert metrics_snapshot["missing_requirements"] == []
+
+    legacy_payment_snapshot = normalize_runtime_snapshot(
+        "payment",
+        {
+            "schema_version": "analysis_projection.v1",
+            "view_key": "payment",
+            "project_ids": ["p1"],
+            "rows": [],
+            "widget_payload": payment,
+            "source_complete": True,
+            "empty_authority_verified": True,
+            "projection_revision": "payment:legacy",
+        },
+        presentation_contract_version=LEGACY_PRESENTATION_CONTRACT_VERSION,
+    )
+    legacy_metrics_snapshot = normalize_runtime_snapshot(
+        "metrics",
+        {
+            "schema_version": "analysis_projection.v1",
+            "view_key": "metrics",
+            "project_ids": ["p1"],
+            "rows": [
+                {
+                    "row_key": "metrics:p1",
+                    "values": {"project_id": "p1", "project_name": "Alpha"},
+                }
+            ],
+            "widget_payload": metrics,
+            "component_revisions": {"project_count": 1},
+            "source_complete": True,
+            "empty_authority_verified": True,
+            "projection_revision": "metrics:legacy",
+        },
+        presentation_contract_version=LEGACY_PRESENTATION_CONTRACT_VERSION,
+    )
+    for view_key, snapshot in (
+        ("payment", legacy_payment_snapshot),
+        ("metrics", legacy_metrics_snapshot),
+    ):
+        assert snapshot["state"] == "ready"
+        assert snapshot["missing_requirements"] == []
+        widget = snapshot["presentation"]["widget_payload"]
+        assert set(widget) == set(
+            presentation_widget_fields(view_key, LEGACY_PRESENTATION_CONTRACT_VERSION)
+        )
+        assert set(snapshot["presentation"]["contract"]["widget_fields"]) == set(widget)
+        assert snapshot["presentation_contract_version"] == (
+            LEGACY_PRESENTATION_CONTRACT_VERSION
+        )
+        assert snapshot["presentation"]["contract"] == presentation_contract_payload(
+            view_key, LEGACY_PRESENTATION_CONTRACT_VERSION
+        )
+    assert "semantic_contract_version" not in legacy_payment_snapshot["presentation"][
+        "widget_payload"
+    ]
+    assert "available_benchmark_keys" not in legacy_metrics_snapshot["presentation"][
+        "widget_payload"
+    ]
+    assert set(payment_snapshot["presentation"]["widget_payload"]) == set(
+        presentation_widget_fields("payment", PRESENTATION_CONTRACT_VERSION)
+    )
+    assert set(metrics_snapshot["presentation"]["widget_payload"]) == set(
+        presentation_widget_fields("metrics", PRESENTATION_CONTRACT_VERSION)
+    )
+
+
+def test_payment_v1_wire_stays_legacy_while_new_client_uses_semantic_keys() -> None:
+    semantic = _timelines(
+        [("p1", UNCATEGORIZED_COST_CODE_BUCKET_ID, date(2026, 4, 16), 12.5)],
+        granularity="half_month",
+    )["p1"]
+    wire = _legacy_payment_timeline(semantic, granularity="half_month")
+
+    assert wire["months"] == ["26M4下"]
+    assert wire["period_keys"] == ["26M4H2"]
+    assert wire["by_code"] == {"(未识别)": {"26M4下": 12.5}}
+    assert wire["cost_code_keys"] == {
+        "(未识别)": UNCATEGORIZED_COST_CODE_BUCKET_ID
+    }
+
+    decoded = _payment_timelines_from_payload({"p1": wire})["p1"]
+    assert decoded.months == ["26M4H2"]
+    assert decoded.by_code == {
+        UNCATEGORIZED_COST_CODE_BUCKET_ID: {"26M4H2": 12.5}
+    }
 
 
 def test_dynamic_events_keep_each_leaf_amount_in_its_own_requested_project() -> None:

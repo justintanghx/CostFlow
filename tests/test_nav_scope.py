@@ -518,7 +518,7 @@ class NavCascadeLevelTest(unittest.TestCase):
         scope, label = s._narrow_calls[-1]
         self.assertEqual(scope.scope_type, "project_type")
         self.assertEqual(scope.keys(), ("ADU",))
-        self.assertEqual(label, "ADU汇总")
+        self.assertEqual(label, "ADU")
 
     def test_summary_uses_cost_owner_branch(self):
         s = self._stub()
@@ -587,8 +587,9 @@ class _FakeNarrow:
         self.active = None
         self.shown = True
 
-    def set_scope_label(self, t):
+    def set_scope_label(self, t, *, template_key=None):
         self.label = t
+        self.template_key = template_key
 
     def set_active_view(self, vm, sm):
         self.active = (vm, sm)
@@ -610,7 +611,8 @@ class NavCascadeRestoreTest(unittest.TestCase):
     def _stub(self):
         s = _NavStub(scope_ids={"P1"}, names={"P1": "甲"})
         s._nav_branch = ("project_type", "ADU")
-        s._nav_narrow_label = "ADU汇总"
+        s._nav_narrow_label = "ADU"
+        s._nav_narrow_label_template_key = "navigation.scope_summary"
         sec, nm, sb = _FakeSec(), _FakeNarrow(), _FakeSidebar()
         s._v2_second_sidebar = sec
         s._v2_narrow_menu = nm

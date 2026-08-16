@@ -52,11 +52,27 @@ def test_parse_int(value, expected):
         ("无", "2 attachment(s)", "有/2"),
         ("有", "1 attachment(s)", "有/1"),
         ("Yes", "", "有"),
+        ("Y", "", "有"),
+        (True, "", "有"),
         ("No", "", "无"),
+        (False, "", "无"),
     ],
 )
 def test_attachment_display_parses_lark_count_text(has_attachment, attachment_count, expected):
     assert tu.attachment_display(has_attachment, attachment_count) == expected
+
+
+def test_attachment_display_uses_current_language_without_changing_presence():
+    from costflow.services.i18n import set_language
+
+    try:
+        set_language("en")
+        assert tu.attachment_display("Y", 2) == "Yes/2"
+        assert tu.attachment_display(False, 0) == "No"
+        assert tu.attachment_present("Y") is True
+        assert tu.attachment_present("N") is False
+    finally:
+        set_language("zh")
 
 
 def test_normalize_for_search():

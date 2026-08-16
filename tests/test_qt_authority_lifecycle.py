@@ -265,7 +265,7 @@ def test_mapping_loader_auth_error_reaches_global_session_loss(monkeypatch) -> N
 
     worker.run()
 
-    assert lost == ["expired mapping session"]
+    assert lost == [expected]
 
 
 class _DoubleClickHarness:

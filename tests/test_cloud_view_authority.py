@@ -24,6 +24,7 @@ from costflow.services.cloud_view_authority import (
 )
 from costflow.services.i18n import t
 from costflow.services.runtime_presentation import (
+    LEGACY_PRESENTATION_CONTRACT_VERSION,
     PRESENTATION_CONTRACT_VERSION,
     RUNTIME_PRESENTATION_SCHEMA,
     VIEW_PRESENTATION_CONTRACTS,
@@ -345,6 +346,7 @@ def _envelope(scope: _Scope, *, marker: str = "cloud") -> _Envelope:
     elif scope.view_key == "payment":
         presentation["widget_payload"] = {
             "schema_version": "payment_widget.v1",
+            "semantic_contract_version": "system_identity.v1",
             "granularity": "month",
             "timelines": {},
             "timelines_by_granularity": {
@@ -356,6 +358,7 @@ def _envelope(scope: _Scope, *, marker: str = "cloud") -> _Envelope:
             "desc_by_code": {},
             "project_names": {"project": "Project"},
             "amounts_by_project": {},
+            "amount_cost_code_keys_by_project": {},
             "combined_by_code": {},
             "all_codes": [],
             "budget_total_by_project": {},
@@ -371,10 +374,12 @@ def _envelope(scope: _Scope, *, marker: str = "cloud") -> _Envelope:
         }
         presentation["widget_payload"] = {
             "schema_version": "metrics_widget.v1",
+            "semantic_contract_version": "system_identity.v1",
             "building": dict(table),
             "benchmark": dict(table),
             "contract": dict(table),
             "available_benchmarks": [],
+            "available_benchmark_keys": [],
         }
     elif scope.view_key in {"cost_code", "fee_category"}:
         row = None
@@ -537,6 +542,7 @@ def _populated_composite_envelope(scope: _Scope) -> _Envelope:
             desc_by_code={"06-01": "Materials"},
             project_names={"project": "Project"},
             amounts_by_project={"project": {"06-01": {"budget": 20.0, "dynamic": 12.5}}},
+            amount_cost_code_keys_by_project={"project": {"06-01": "06-01"}},
             combined_by_code={"06-01": "06-01 Materials"},
             all_codes=["06-01"],
             budget_total_by_project={"project": 20.0},
@@ -579,6 +585,7 @@ def _populated_composite_envelope(scope: _Scope) -> _Envelope:
         }
         widget_payload["contract"] = contract
         widget_payload["available_benchmarks"] = ["Gross Area"]
+        widget_payload["available_benchmark_keys"] = ["building_area"]
     elif scope.view_key == "project_budget":
         version = {
             "project_id": "project",
@@ -639,6 +646,7 @@ def _payload(
     complete: bool = True,
     preferences: dict | None = None,
     presentation: dict | None = None,
+    presentation_contract_version: str = PRESENTATION_CONTRACT_VERSION,
 ) -> dict:
     contract = VIEW_PRESENTATION_CONTRACTS[scope.view_key]
     normalized_rows: list[dict] = []
@@ -655,7 +663,9 @@ def _payload(
     presentation_payload = {
         "kind": scope.view_key,
         "source_schema_version": "test.v1",
-        "contract": presentation_contract_payload(scope.view_key),
+        "contract": presentation_contract_payload(
+            scope.view_key, presentation_contract_version
+        ),
         "authority_evidence": {
             "source_complete": True,
             "empty_query_complete": not normalized_rows,
@@ -691,7 +701,7 @@ def _payload(
         "schema_version": CLOUD_UI_SNAPSHOT_SCHEMA,
         "view_key": scope.view_key,
         "complete": complete,
-        "presentation_contract_version": PRESENTATION_CONTRACT_VERSION,
+        "presentation_contract_version": presentation_contract_version,
         "state": state,
         "missing_requirements": [],
         "total_count": len(normalized_rows),
@@ -1420,7 +1430,8 @@ def test_composite_same_name_totals_fail_closed_when_contract_diverges(
     assert window._v2_request_authoritative_view()
     assert _wait_until(
         qapp,
-        lambda: "diverges from financial contract" in window.lbl_table_hint.text(),
+        lambda: t("status.cloud.financial_invalid").split("{error}", 1)[0]
+        in window.lbl_table_hint.text(),
     )
     assert window._v2_cloud_snapshot is None
 
@@ -2288,7 +2299,7 @@ def test_cloud_analysis_local_sinks_fail_closed_before_any_sqlite_access(
     after = database.cloud_authority_runtime_counters()
     assert after == before
     assert window._v2_dyn_grid.grid_model().rows() == []
-    assert "local analysis authority is disabled" in window.lbl_table_hint.text().lower()
+    assert window.lbl_table_hint.text() == t("status.cloud.local_authority_disabled")
 
 
 def test_cloud_column_preferences_never_touch_local_cache_or_sqlite(
@@ -2375,6 +2386,7 @@ def test_payment_composite_uses_only_server_widget_payload(
             "metadata": {"project_ids": ["project"]},
             "widget_payload": {
                 "schema_version": "payment_widget.v1",
+                "semantic_contract_version": "system_identity.v1",
                 "granularity": "month",
                 "timelines": {
                     "project": {
@@ -2404,6 +2416,7 @@ def test_payment_composite_uses_only_server_widget_payload(
                 "amounts_by_project": {
                     "project": {"06-01": {"budget": 20.0, "dynamic": 12.5, "desc": "材料"}}
                 },
+                "amount_cost_code_keys_by_project": {"project": {"06-01": "06-01"}},
                 "combined_by_code": {"06-01": "06-01 Materials"},
                 "all_codes": ["06-01"],
                 "budget_total_by_project": {"project": 20.0},
@@ -2500,10 +2513,12 @@ def test_metrics_widget_edit_submits_server_descriptor_without_local_write(
             "metadata": {"project_ids": ["project"]},
             "widget_payload": {
                 "schema_version": "metrics_widget.v1",
+                "semantic_contract_version": "system_identity.v1",
                 "building": dict(empty_table),
                 "benchmark": dict(empty_table),
                 "contract": contract_table,
                 "available_benchmarks": [],
+                "available_benchmark_keys": [],
             },
         },
     )
@@ -2730,6 +2745,49 @@ def test_cloud_cost_report_and_scoped_entries_never_reach_local_daos(
     assert command.payload == {"project_id": "project"}
     assert warnings == []
     result.close()
+
+
+def test_cloud_cost_report_blocked_action_uses_bilingual_display_label(monkeypatch) -> None:
+    from costflow.app.controllers.grid_controller import GridMixin
+    from costflow.services.i18n import set_language
+
+    class _Hint:
+        def __init__(self):
+            self.text = ""
+
+        def setText(self, text):
+            self.text = text
+
+        def setStyleSheet(self, _style):
+            return None
+
+    hint = _Hint()
+    fake = SimpleNamespace(
+        _v2_cloud_authority_active=lambda: True,
+        _v2_cloud_cost_report_actions={},
+        _v2_cloud_cost_report_payloads={},
+        _v2_cloud_cost_report_lifecycle={},
+        lbl_table_hint=hint,
+    )
+    warnings = []
+    monkeypatch.setattr(
+        "PyQt6.QtWidgets.QMessageBox.warning",
+        lambda *_args: warnings.append(str(_args[-1])),
+    )
+
+    try:
+        set_language("zh")
+        assert GridMixin._v2_cloud_cost_report_action_blocked(fake, "capture")
+        zh_message = hint.text
+        set_language("en")
+        assert GridMixin._v2_cloud_cost_report_action_blocked(fake, "capture")
+        en_message = hint.text
+    finally:
+        set_language("zh")
+
+    assert "保存当前快照" in zh_message
+    assert "Capture Current Snapshot" in en_message
+    assert warnings[-2:] == [zh_message, en_message]
 
 
 def test_failed_cloud_view_entry_clears_prior_rows_and_disables_editing(
@@ -3655,7 +3713,8 @@ def test_invalid_composite_revision_clears_every_prior_widget_and_action_member(
     assert window._v2_request_authoritative_view()
     assert _wait_until(
         qapp,
-        lambda: "payload schema is invalid" in window.lbl_table_hint.text(),
+        lambda: t("status.cloud.data_unavailable").split("{error}", 1)[0]
+        in window.lbl_table_hint.text(),
     )
     assert window._v2_cloud_snapshot is None
     assert window._v2_cloud_row_metadata == {}
@@ -4159,7 +4218,42 @@ def test_automatic_session_registration_clears_every_qt_authority_before_reload(
     assert reloaded == [ViewMode.FLOW]
     assert window._v2_cloud_snapshot is not None
     assert window._v2_dyn_grid.grid_model().rows()
-    assert "只读" in window._v2_cloud_sse_unavailable_reason
+    assert window._v2_cloud_sse_unavailable_reason == {
+        "message_key": "status.cloud.live_readonly",
+        "diagnostics_id": "",
+    }
+
+
+def test_current_client_accepts_released_v1_presentation_contract() -> None:
+    scope = _Scope("acct", "org", "project", "project_info")
+    payload = _payload(
+        scope,
+        rows=[
+            _row(
+                "project-row",
+                entity_type="project_profile",
+                entity_id="P1",
+                values={"project_info_project_id": "P1"},
+            )
+        ],
+        presentation_contract_version=LEGACY_PRESENTATION_CONTRACT_VERSION,
+    )
+    runtime = _Runtime(
+        {
+            scope.view_key: _Envelope(
+                _Manifest(scope, "project_info:v1", _hash(payload), 7),
+                payload,
+            )
+        }
+    )
+    state = CloudAuthorityState()
+
+    accepted = state.load(runtime, scope, generation=state.begin(scope))
+
+    assert accepted.presentation_contract_version == LEGACY_PRESENTATION_CONTRACT_VERSION
+    assert accepted.presentation["contract"] == presentation_contract_payload(
+        scope.view_key, LEGACY_PRESENTATION_CONTRACT_VERSION
+    )
 
 
 def test_scoped_bundle_worker_publishes_only_one_complete_verified_set(qapp) -> None:

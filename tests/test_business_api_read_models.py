@@ -1782,6 +1782,9 @@ def test_postgres_read_model_provider_builds_presented_views_and_revisions() -> 
 
     assert project_info["rows"][0]["values"]["project_name"] == "Alpha"
     assert project_info["rows"][0]["values"]["building_area"] == 1500.0
+    assert project_info["rows"][0]["values"]["area_type"] == "building_area"
+    assert project_info["rows"][0]["values"]["show_in_cost_summary"] == "yes"
+    assert project_info["rows"][0]["values"]["is_sub_row"] is False
     assert project_info["entity_revisions"] == {
         "project-1": 4,
         "project_info:project-1:custom_note": 2,

@@ -55,6 +55,8 @@ def test_over_limit_does_not_block(monkeypatch):
     # 应该有 warn 消息但**leaf1.split_amount 已经被写成 80**
     warn_msgs = [p for p in out if p.op == "warn"]
     assert any("提示" in (p.message or "") for p in warn_msgs), "应有警告"
+    assert [p.message_key for p in warn_msgs] == ["ui.edit.split.amount_over_limit"]
+    assert warn_msgs[0].message_params == {"total": "130.00", "limit": "100.00"}
     assert leaf1.split_amount == pytest.approx(80.0), (
         f"split_amount 应写入 80, 实际 {leaf1.split_amount}"
     )
@@ -83,6 +85,7 @@ def test_flag_on_restores_old_block(monkeypatch):
     # 老行为: warn + 不写入
     warn_msgs = [p for p in out if p.op == "warn"]
     assert any("不能大于" in (p.message or "") or "已超过" in (p.message or "") for p in warn_msgs)
+    assert [p.message_key for p in warn_msgs] == ["ui.edit.split.amount_over_limit"]
     assert leaf1.split_amount == pytest.approx(original), (
         f"flag=1 应阻断, split_amount 不变 (still {original}), 实际 {leaf1.split_amount}"
     )

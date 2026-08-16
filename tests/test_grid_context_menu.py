@@ -16,7 +16,7 @@ from costflow.services.grid_filter_sort import (
     deserialize_header_filters,
     serialize_header_filters,
 )
-from costflow.services.i18n import label_for_language
+from costflow.services.i18n import t, t_for_language
 from costflow.services.right_click_actions import (
     ACTION_DOWNLOAD,
     ACTION_MODIFY_DETAILS,
@@ -40,31 +40,26 @@ def _grid_context_extra_section_label_audit():
         inspect.getsource(GridInteractionMixin._v2_build_grid_context_extra_sections)
     )
     module = ast.parse(source)
-    parents: dict[ast.AST, ast.AST] = {}
-    for node in ast.walk(module):
-        for child in ast.iter_child_nodes(node):
-            parents[child] = node
-
-    wrapped: list[str] = []
+    keys: list[str] = []
     raw: list[tuple[int, str]] = []
     for node in ast.walk(module):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "_ui_t"
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and isinstance(node.args[0].value, str)
+        ):
+            keys.append(node.args[0].value)
+            continue
         if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
             continue
         text = node.value
         if not CJK_RE.search(text):
             continue
-        parent = parents.get(node)
-        if (
-            isinstance(parent, ast.Call)
-            and isinstance(parent.func, ast.Name)
-            and parent.func.id == "_lbl"
-            and parent.args
-            and parent.args[0] is node
-        ):
-            wrapped.append(text)
-            continue
         raw.append((getattr(node, "lineno", -1), text))
-    return wrapped, raw
+    return keys, raw
 
 
 class HeaderFilterSpecSerializationTest(unittest.TestCase):
@@ -141,7 +136,7 @@ class GridContextMenuTest(unittest.TestCase):
         self.assertNotIn("统一动作服务", labels)
 
     def test_menu_labels_translate_to_english(self):
-        # E-M3(req#4): 英文界面右键菜单显英文(菜单每次重建, 经 i18n.label 翻译)。
+        # E-M3(req#4): 英文界面右键菜单从稳定 key 解析为英文。
         import costflow.i18n_strings  # noqa: F401
         from costflow.services.i18n import set_language
         from costflow.views.grid_context_menu import GridContextMenuSection
@@ -161,7 +156,9 @@ class GridContextMenuTest(unittest.TestCase):
                 on_service_action=lambda _aid: None,
                 copy_fn=lambda: None,
                 extra_sections=(
-                    GridContextMenuSection(actions=[("查看该笔合同", lambda: None, True)]),
+                    GridContextMenuSection(
+                        actions=[(t("ui.chrome.view_this_contract"), lambda: None, True)]
+                    ),
                 ),
             ),
         )
@@ -205,11 +202,11 @@ class GridContextMenuTest(unittest.TestCase):
         self.assertEqual(calls, ["deleted"])
 
     def test_grid_interaction_extra_section_labels_are_wrapped_and_translatable(self):
-        wrapped, raw = _grid_context_extra_section_label_audit()
+        keys, raw = _grid_context_extra_section_label_audit()
         self.assertFalse(raw, f"raw Chinese labels remain in extra-section seam: {raw}")
-        self.assertTrue(wrapped, "expected wrapped labels in extra-section seam")
-        bad = [text for text in wrapped if CJK_RE.search(label_for_language(text, "en"))]
-        self.assertFalse(bad, f"wrapped labels still translate to Chinese in English mode: {bad}")
+        self.assertTrue(keys, "expected stable translation keys in extra-section seam")
+        bad = [key for key in keys if CJK_RE.search(t_for_language(key, "en"))]
+        self.assertFalse(bad, f"stable keys still resolve to Chinese in English mode: {bad}")
 
 
 if __name__ == "__main__":

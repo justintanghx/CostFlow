@@ -55,3 +55,32 @@ def test_menu_no_color_tab_when_single_color(qapp):
 
     dlg = ExcelHeaderMenu("k", "L", ["a"], candidate_colors=["#FFF59D"])
     assert dlg.color_list is None  # 颜色少于 2 种 → 不显示颜色筛选页
+
+
+def test_color_labels_translate_without_changing_color_identity(qapp):
+    from PyQt6.QtCore import Qt
+
+    from costflow.services.i18n import set_language
+    from costflow.views.excel_header_menu import ExcelHeaderMenu
+
+    try:
+        set_language("zh")
+        zh = ExcelHeaderMenu("k", "L", ["a"], candidate_colors=["", "#FFF59D"])
+        zh_labels = [zh.color_list.item(i).text() for i in range(zh.color_list.count())]
+        zh_ids = [
+            zh.color_list.item(i).data(Qt.ItemDataRole.UserRole)
+            for i in range(zh.color_list.count())
+        ]
+
+        set_language("en")
+        en = ExcelHeaderMenu("k", "L", ["a"], candidate_colors=["", "#FFF59D"])
+        en_labels = [en.color_list.item(i).text() for i in range(en.color_list.count())]
+        en_ids = [
+            en.color_list.item(i).data(Qt.ItemDataRole.UserRole)
+            for i in range(en.color_list.count())
+        ]
+
+        assert zh_labels != en_labels
+        assert zh_ids == en_ids == ["", "#FFF59D"]
+    finally:
+        set_language("zh")

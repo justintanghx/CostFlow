@@ -178,3 +178,39 @@ def test_no_client_does_not_crash(qapp):
 
     dlg = AiGatewayAdminDialog(None)  # 没网关/没登录 → 友好提示, 不崩
     assert "未连接" in dlg._default_label.text()
+
+
+def test_unknown_gateway_error_is_sanitized(monkeypatch):
+    from costflow.views.ai_gateway_admin_dialog import AiGatewayAdminDialog
+
+    monkeypatch.setattr(
+        "costflow.services.error_guard.log_exception",
+        lambda _exc, context="": "error.log",
+    )
+    message = AiGatewayAdminDialog._friendly_err(RuntimeError("secret gateway detail"))
+    assert "诊断编号" in message
+    assert "secret gateway detail" not in message
+
+
+def test_key_and_quota_load_failures_are_not_reported_as_missing_or_blank(qapp, monkeypatch):
+    from costflow.views.ai_gateway_admin_dialog import AiGatewayAdminDialog
+
+    class _FailingReadClient(_FakeClient):
+        def admin_key_status(self):
+            raise RuntimeError("raw key-status sentinel")
+
+        def admin_list_quota(self):
+            raise RuntimeError("raw quota sentinel")
+
+    monkeypatch.setattr(
+        "costflow.services.error_guard.log_exception",
+        lambda _exc, context="": "error.log",
+    )
+    set_language("zh")
+    dlg = AiGatewayAdminDialog(_FailingReadClient())
+    assert dlg._key_status
+    assert all("未设置" not in label.text() for label in dlg._key_status.values())
+    assert all("无法确认密钥状态" in label.text() for label in dlg._key_status.values())
+    assert all("raw key-status sentinel" not in label.text() for label in dlg._key_status.values())
+    assert "无法加载默认 AI 额度" in dlg._default_label.text()
+    assert "raw quota sentinel" not in dlg._default_label.text()

@@ -43,6 +43,11 @@ class LegacyAdapterTest(unittest.TestCase):
         self.assertEqual(legacy["door_tokens"], {"1152", "pierce", "st"})
         self.assertIn("req20260527001", legacy["search_cache"])
         self.assertEqual(legacy["payment_date"], date(2026, 5, 27))
+        self.assertTrue(legacy["_download_status_state"]["scan_pending"])
+        self.assertEqual(
+            legacy["_download_status_state"]["status_event"]["message_key"],
+            "download.task.waiting",
+        )
 
     def test_ramp_record_clears_lark_status_and_prefers_cached_doors(self):
         rec = Record(

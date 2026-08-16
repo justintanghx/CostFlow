@@ -17,13 +17,26 @@ from PyQt6.QtWidgets import (
 )
 
 import costflow.i18n_strings  # noqa: F401
-from costflow.services.i18n import debug_snapshot, label, reset_debug_tracking, set_language
+from costflow.app.controllers.cloud_authority import _display_value
+from costflow.constants import EMPTY_VENDOR_BUCKET_ID
+from costflow.services.i18n import (
+    current_language,
+    debug_snapshot,
+    reset_debug_tracking,
+    set_language,
+    t,
+    t_for_language,
+)
 from costflow.services.payment_timeline import MonthlyPaymentTimeline
 from costflow.services.scoped_views import Scope
-from costflow.services.uitext import install_global_ui_translation
 from costflow.views.ai_cost_analysis_dialog import AICostAnalysisDialog
 from costflow.views.ai_gateway_admin_dialog import AiGatewayAdminDialog
 from costflow.views.ai_quota_dialog import AiQuotaDialog
+from costflow.views.app_widgets import (
+    SearchDialog,
+    TableViewerDialog,
+    V2GridDetachedDialog,
+)
 from costflow.views.cost_report_widget import CostReportWidget
 from costflow.views.grid import _resolve_group
 from costflow.views.grid_columns import ViewMode
@@ -34,7 +47,9 @@ from costflow.views.grid_context_menu import (
 )
 from costflow.views.payment_widget import PaymentViewWidget
 from costflow.views.scoped_workbench_dialog import ScopedWorkbenchDialog
+from costflow.views.shell.narrow_view_menu import NarrowViewMenu
 from costflow.views.shell.primary_sidebar import PrimarySidebar
+from costflow.views.shell.secondary_sidebar import SecondarySidebar
 from costflow.views.toolbar import TopToolbar
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -50,15 +65,30 @@ def _assert_no_cjk(texts: list[str], *, where: str) -> None:
     assert not bad, f"{where} still has untranslated Chinese system text: {bad}"
 
 
+def test_empty_supplier_semantic_identity_is_translated_only_at_display_boundary() -> None:
+    original = current_language()
+    try:
+        set_language("zh")
+        assert _display_value(EMPTY_VENDOR_BUCKET_ID, field_key="supplier_name") == "空收款单位"
+        set_language("en")
+        assert _display_value(EMPTY_VENDOR_BUCKET_ID, field_key="supplier_name") == "Empty Payee"
+    finally:
+        set_language(original)
+
+
 def test_final_cloud_surface_terms_are_registered_in_both_languages() -> None:
-    set_language("en")
-    assert label("科目视角") == "Dynamic Cost"
-    assert label("无流程付款") == "Off-process Payments"
-    assert label("查看该行源数据") == "View Source Row"
-    assert label("查看该项目源数据") == "View Project Source Data"
-    set_language("zh")
-    assert label("科目视角") == "科目视角"
-    assert label("无流程付款") == "无流程付款"
+    expected = {
+        "view.cost_code": ("科目视角", "Dynamic Cost"),
+        "view.off_process_cost": ("无流程成本", "Off-Process Cost"),
+        "menu.source_data.row": ("查看该行源数据", "View Source Data for This Row"),
+        "menu.source_data.project": (
+            "查看该项目源数据",
+            "View Source Data for This Project",
+        ),
+    }
+    for key, (zh, en) in expected.items():
+        assert t_for_language(key, "zh") == zh
+        assert t_for_language(key, "en") == en
 
 
 def _collect_widget_texts(widget: QWidget) -> list[str]:
@@ -133,9 +163,13 @@ def _collect_grid_header_texts(grid: Any) -> list[str]:
         if top_group_id not in seen_top_groups:
             top = _resolve_group(top_group_id)
             if top is not None and top.label:
-                texts.append(label(top.label))
+                from costflow.views.grid_columns import group_title
+
+                texts.append(group_title(top.group_id, top.label))
             seen_top_groups.add(top_group_id)
-        texts.append(label(header._leaf_label_for(col)))
+        from costflow.views.grid_columns import column_title
+
+        texts.append(column_title(col.key, header._leaf_label_for(col)))
     footer_model = getattr(grid, "_footer_model", None)
     if footer_model is not None and footer_model.rowCount():
         rows = list(footer_model.rows())
@@ -149,7 +183,6 @@ def _collect_grid_header_texts(grid: Any) -> list[str]:
 
 @pytest.fixture(autouse=True)
 def _english_ui():
-    install_global_ui_translation()
     set_language("en")
     yield
     set_language("zh")
@@ -253,7 +286,9 @@ def _build_top_bar_context_surface(request: Any) -> tuple[str, list[str], dict[s
             on_service_action=lambda _aid: None,
             copy_fn=lambda: None,
             extra_sections=(
-                GridContextMenuSection(actions=[("查看该笔合同", lambda: None, True)]),
+                GridContextMenuSection(
+                    actions=[(t("ui.chrome.view_this_contract"), lambda: None, True)]
+                ),
             ),
         ),
     )
@@ -682,6 +717,113 @@ def test_toolbar_and_sidebar_system_text_are_english(qapp):
     _assert_no_cjk(sidebar_texts, where="primary sidebar")
 
 
+def test_cascade_sidebars_retranslate_system_text_and_preserve_business_values(qapp):
+    original = current_language()
+    project_name = "公司标准项目名"
+    scope_label = "公司标准范围"
+    secondary = SecondarySidebar()
+    narrow = NarrowViewMenu()
+    try:
+        set_language("zh")
+        secondary.show_scope("project_type", scope_label, [("p-1", project_name)])
+        narrow.set_scope_label(project_name)
+        secondary.retranslate()
+        narrow.retranslate()
+        assert secondary.lbl_kind.text() == "项目类型"
+        assert secondary._buttons["p-1"].toolTip() == project_name
+        assert narrow.lbl_scope.text() == project_name
+
+        set_language("en")
+        secondary.retranslate()
+        narrow.retranslate()
+        _assert_no_cjk(
+            [
+                secondary.lbl_kind.text(),
+                secondary.btn_collapse.toolTip(),
+                secondary.search.placeholderText(),
+                *(btn.text() for btn, _key, _icon in narrow._rows),
+            ],
+            where="cascade sidebar system chrome",
+        )
+        assert secondary.lbl_scope.text() == scope_label
+        assert secondary._buttons["__summary__"].toolTip() == f"{scope_label} Summary"
+        assert secondary._buttons["p-1"].toolTip() == project_name
+        assert narrow.lbl_scope.text() == project_name
+    finally:
+        set_language(original)
+        secondary.close()
+        narrow.close()
+
+
+def test_persistent_nonmodal_windows_retranslate_without_changing_business_values(
+    main_window,
+    monkeypatch,
+):
+    original = current_language()
+    sentinel = "公司标准业务值"
+    search = None
+    detached = None
+    detached_search = None
+    table = None
+    try:
+        set_language("zh")
+        search = SearchDialog(main_window)
+        search.txt_query.setText(sentinel)
+        search.lst_results.addItem(sentinel)
+        detached = V2GridDetachedDialog(main_window)
+        detached_search = SearchDialog(detached, target_grid=detached.grid)
+        detached_search.txt_query.setText(sentinel)
+        detached._search_dialog = detached_search
+        table = TableViewerDialog(main_window)
+        monkeypatch.setattr(main_window, "search_dialog", search)
+        monkeypatch.setattr(main_window, "_v2_detached_dialogs", [detached], raising=False)
+        monkeypatch.setattr(main_window, "detached_table_window", table)
+
+        set_language("en")
+        main_window._v2_retranslate_ui()
+
+        _assert_no_cjk(
+            [
+                search.windowTitle(),
+                search.txt_query.placeholderText(),
+                search.btn_search.text(),
+                search.btn_prev.text(),
+                search.btn_next.text(),
+                search.txt_replace.placeholderText(),
+                search.btn_replace.text(),
+                search.btn_replace_all.text(),
+                detached.windowTitle(),
+                detached.lbl_hint.text(),
+                table.windowTitle(),
+                table.btn_auto_height.text(),
+                table.btn_reset_height.text(),
+                table.lbl_hint.text(),
+            ],
+            where="persistent non-modal windows",
+        )
+        assert search.txt_query.text() == sentinel
+        assert search.lst_results.item(0).text() == sentinel
+        assert detached_search.txt_query.text() == sentinel
+
+        set_language("zh")
+        main_window._v2_retranslate_ui()
+        assert search.btn_search.text() == t_for_language("ui.chrome.search_all", "zh")
+        assert detached.windowTitle() == t_for_language(
+            "ui.chrome.dynamic_cost_data_standalone_window",
+            "zh",
+        )
+        assert table.btn_auto_height.text() == t_for_language(
+            "ui.chrome.auto_row_height",
+            "zh",
+        )
+        assert search.txt_query.text() == sentinel
+    finally:
+        set_language(original)
+        for widget in (detached_search, search, detached, table):
+            if widget is not None:
+                widget.close()
+
+
 def test_top_bar_context_menu_and_report_surface_are_english(main_window, qapp):
     main_window._v2_retranslate_ui()
     top_bar = main_window.menuWidget()
@@ -711,7 +853,9 @@ def test_top_bar_context_menu_and_report_surface_are_english(main_window, qapp):
             on_service_action=lambda _aid: None,
             copy_fn=lambda: None,
             extra_sections=(
-                GridContextMenuSection(actions=[("查看该笔合同", lambda: None, True)]),
+                GridContextMenuSection(
+                    actions=[(t("ui.chrome.view_this_contract"), lambda: None, True)]
+                ),
             ),
         ),
     )
@@ -813,7 +957,6 @@ def test_ai_cost_analysis_dialog_and_extra_context_actions_are_english(main_wind
 
     snapshot = debug_snapshot()
     assert not snapshot["missing_keys"], f"missing i18n keys: {snapshot['missing_keys']}"
-    assert not snapshot["unmapped_labels"], f"unmapped labels: {snapshot['unmapped_labels']}"
 
 
 @pytest.mark.parametrize(
@@ -823,6 +966,3 @@ def test_registered_surface_seams_are_english(request, seam_id, builder):
     where, texts, snapshot = builder(request)
     _assert_no_cjk(texts, where=where)
     assert not snapshot["missing_keys"], f"{seam_id} missing i18n keys: {snapshot['missing_keys']}"
-    assert not snapshot["unmapped_labels"], (
-        f"{seam_id} unmapped labels: {snapshot['unmapped_labels']}"
-    )

@@ -177,6 +177,21 @@ def test_undo_history_menu_cumulative_highlight_count(loaded_window):
     assert content._footer.text() == "撤销 3 步"
 
 
+def test_undo_history_footer_uses_active_language(loaded_window):
+    from costflow.services.i18n import set_language
+    from costflow.views.undo_history_menu import _UndoHistoryContent
+
+    set_language("en")
+    try:
+        content = _UndoHistoryContent("undo")
+        content.set_items([("Edit value", 0)], "undo")
+        assert content._footer.text() == "Undo 1 step(s)"
+        content.set_items([], "redo")
+        assert content._footer.text() == "Nothing to redo"
+    finally:
+        set_language("zh")
+
+
 def test_override_service_snapshot_restore_roundtrip(loaded_window):
     """科目码级覆盖父级手改会级联软删后代叶子覆盖, 回写旧值救不回 → 快照整体恢复必须把后代救回。
 

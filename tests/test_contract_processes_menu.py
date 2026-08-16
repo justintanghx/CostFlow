@@ -16,6 +16,8 @@ from types import SimpleNamespace
 def test_engine_none_shows_honest_loading_message(loaded_window, monkeypatch):
     from PyQt6.QtWidgets import QMessageBox
 
+    from costflow.services.i18n import set_language
+
     win = loaded_window
     win._costflow_split_engine = None  # 模拟台账视角下引擎未建
     captured = []
@@ -24,10 +26,15 @@ def test_engine_none_shows_honest_loading_message(loaded_window, monkeypatch):
         "information",
         staticmethod(lambda *a, **k: captured.append(a[2] if len(a) > 2 else "")),
     )
-    # 不应抛异常, 且给诚实「流程数据尚未加载」提示(而非旧的「数据尚未加载或合同无效」)。
-    win._v2_show_contract_processes("some-cid", "Some Contract")
-    assert captured, "应弹出提示"
-    assert "流程数据尚未加载" in captured[-1]
+    try:
+        set_language("zh")
+        win._v2_show_contract_processes("some-cid", "Some Contract")
+        set_language("en")
+        win._v2_show_contract_processes("some-cid", "Some Contract")
+    finally:
+        set_language("zh")
+    assert "流程数据尚未加载" in captured[-2]
+    assert "Flow data has not been loaded" in captured[-1]
 
 
 class _Row:
@@ -54,6 +61,7 @@ class _Grid:
 
 def test_ledger_menu_passes_contract_label():
     from costflow.app.controllers.grid_interaction import GridInteractionMixin
+    from costflow.services.i18n import set_language, t
 
     calls = []
     fake = SimpleNamespace(
@@ -66,15 +74,22 @@ def test_ledger_menu_passes_contract_label():
     )
     cid = "CT99"
     grid = _Grid([_Row(cid, "Asbestos Removal"), _Row(cid, "")])
-    sections = GridInteractionMixin._v2_build_grid_context_extra_sections(
-        fake, f"ledger-{cid}::L1", "led_scope", grid=grid
-    )
-    # 找到「打开该合同涉及流程…」动作并触发其回调。
-    cb = None
-    for sec in sections:
-        for label, callback, _enabled in sec.actions:
-            if "涉及流程" in label:
-                cb = callback
-    assert cb is not None, "应有「打开该合同涉及流程…」菜单项"
-    cb()
-    assert calls == [("CT99", "Asbestos Removal")]
+    try:
+        for language in ("zh", "en"):
+            set_language(language)
+            sections = GridInteractionMixin._v2_build_grid_context_extra_sections(
+                fake, f"ledger-{cid}::L1", "led_scope", grid=grid
+            )
+            callback = next(
+                callback
+                for section in sections
+                for label, callback, _enabled in section.actions
+                if label == t("ui.chrome.open_flows_of_this_contract")
+            )
+            callback()
+    finally:
+        set_language("zh")
+    assert calls == [
+        ("CT99", "Asbestos Removal"),
+        ("CT99", "Asbestos Removal"),
+    ]

@@ -72,3 +72,21 @@ def test_enter_readonly_helper_sets_reason(main_window):
     window._v2_enter_readonly_old_version("2.0.0", "2.1.4")
     assert "2.0.0" in window._costflow_readonly_reason
     assert "2.1.4" in window._costflow_readonly_reason
+
+
+def test_readonly_title_and_reason_retranslate_from_structured_state(main_window):
+    from costflow.services.i18n import set_language
+
+    window = main_window
+    window._v2_enter_readonly_old_version("2.0.0", "2.1.4")
+    assert "只读" in window.windowTitle()
+    set_language("en")
+    try:
+        window._v2_retranslate_ui()
+        assert "Read-only" in window.windowTitle()
+        assert window._costflow_readonly_reason == (
+            "Current version: 2.0.0; the server requires at least 2.1.4."
+        )
+    finally:
+        set_language("zh")
+        window._v2_retranslate_ui()

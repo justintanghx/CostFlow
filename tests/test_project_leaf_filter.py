@@ -170,6 +170,7 @@ def test_nested_l3_leaf_climbs_to_parent_l2_recognition(loaded_window):
 
 def test_project_bucket_empty_vs_literal_vs_recognized(loaded_window):
     """两层归桶(字面去重): 已识别→主数据现名; 名空→空项目名称; 有名未匹配→**字面名**(不归并)。"""
+    from costflow.constants import EMPTY_PROJECT_BUCKET_ID
     from costflow.project_map import Project, ProjectIndex, ProjectResolver
 
     window = loaded_window
@@ -187,8 +188,9 @@ def test_project_bucket_empty_vs_literal_vs_recognized(loaded_window):
         )
 
     assert bucket("P1", "anything") == "Alpha"  # 已识别 → 主数据现名
-    assert bucket("", "   ") == "空项目名称"  # 名为空 → 空值自成一组
+    assert bucket("", "   ") == EMPTY_PROJECT_BUCKET_ID  # 空值用稳定 identity
     assert bucket("", "Nowhere Rd") == "Nowhere Rd"  # 有名未匹配 → 字面名(不归并到桶)
+    assert bucket("", "空项目名称") == "空项目名称"  # 真实业务名不得按旧显示词误判
     # owner: 非标准名(如 8172)按字面保留; 两个不同未匹配名各成一项(不合并)。
     assert bucket("", "8172") == "8172"
     assert bucket("", "8172") != bucket("", "Nowhere Rd")

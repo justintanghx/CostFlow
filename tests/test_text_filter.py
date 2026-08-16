@@ -72,10 +72,10 @@ def test_menu_text_starts_ends(qapp):
 
     dlg = ExcelHeaderMenu("k", "L", ["a", "b"])
     # 下拉应含 6 个操作符
-    items = [dlg.text_mode.itemText(i) for i in range(dlg.text_mode.count())]
-    assert TEXT_STARTS in items and TEXT_ENDS in items
+    identities = [dlg.text_mode.itemData(i) for i in range(dlg.text_mode.count())]
+    assert TEXT_STARTS in identities and TEXT_ENDS in identities
     # 选「开头是」+填值 → result_spec 得对
-    dlg.text_mode.setCurrentText(TEXT_STARTS)
+    dlg.text_mode.setCurrentIndex(dlg.text_mode.findData(TEXT_STARTS))
     dlg.text_input.setText("61")
     spec = dlg.result_spec()
     assert spec.text_mode == TEXT_STARTS
@@ -121,7 +121,12 @@ def test_only_second_condition_active():
 
 def test_custom_round_trips():
     spec = _custom(TEXT_JOIN_OR)
-    restored = HeaderFilterSpec.from_dict(spec.to_dict())
+    payload = spec.to_dict()
+    assert payload["text_mode"] == TEXT_STARTS
+    assert payload["text_mode2"] == TEXT_ENDS
+    assert payload["text_join"] == TEXT_JOIN_OR
+    assert "开头是" not in str(payload)
+    restored = HeaderFilterSpec.from_dict(payload)
     assert restored.text_mode2 == TEXT_ENDS
     assert restored.text_query2 == "ave"
     assert restored.text_join == TEXT_JOIN_OR
@@ -129,6 +134,22 @@ def test_custom_round_trips():
     legacy = HeaderFilterSpec.from_dict({"column_key": "k", "text_query": "x"})
     assert legacy.text_query2 == ""
     assert legacy.text_join == TEXT_JOIN_AND
+
+    legacy_chinese = HeaderFilterSpec.from_dict(
+        {
+            "column_key": "k",
+            "text_mode": "开头是",
+            "text_query": "61",
+            "text_mode2": "结尾是",
+            "text_query2": "ave",
+            "text_join": "或",
+        }
+    )
+    assert legacy_chinese.text_mode == TEXT_STARTS
+    assert legacy_chinese.text_mode2 == TEXT_ENDS
+    assert legacy_chinese.text_join == TEXT_JOIN_OR
+    assert legacy_chinese.matches("61 Pine")
+    assert legacy_chinese.matches("Other Ave")
 
 
 def test_apply_filters_custom_or():
@@ -142,12 +163,65 @@ def test_menu_custom(qapp):
     from costflow.views.excel_header_menu import ExcelHeaderMenu
 
     dlg = ExcelHeaderMenu("k", "L", ["a", "b"])
-    dlg.text_mode.setCurrentText(TEXT_STARTS)
+    dlg.text_mode.setCurrentIndex(dlg.text_mode.findData(TEXT_STARTS))
     dlg.text_input.setText("61")
-    dlg.text_mode2.setCurrentText(TEXT_ENDS)
+    dlg.text_mode2.setCurrentIndex(dlg.text_mode2.findData(TEXT_ENDS))
     dlg.text_input2.setText("ave")
     dlg.rb_join_or.setChecked(True)
     spec = dlg.result_spec()
     assert spec.text_mode == TEXT_STARTS and spec.text_query == "61"
     assert spec.text_mode2 == TEXT_ENDS and spec.text_query2 == "ave"
     assert spec.text_join == TEXT_JOIN_OR
+
+
+def test_menu_labels_change_language_without_changing_operator_identity(qapp):
+    from costflow.services.i18n import set_language
+    from costflow.views.excel_header_menu import ExcelHeaderMenu
+
+    try:
+        set_language("zh")
+        zh = ExcelHeaderMenu("k", "L", ["a"])
+        zh_index = zh.text_mode.findData(TEXT_STARTS)
+        zh_label = zh.text_mode.itemText(zh_index)
+
+        set_language("en")
+        en = ExcelHeaderMenu("k", "L", ["a"])
+        en_index = en.text_mode.findData(TEXT_STARTS)
+        assert en.text_mode.itemData(en_index) == TEXT_STARTS
+        assert en.text_mode.itemText(en_index) != zh_label
+        en.text_mode.setCurrentIndex(en_index)
+        en.text_input.setText("61")
+        assert en.result_spec().text_mode == TEXT_STARTS
+    finally:
+        set_language("zh")
+
+
+def test_menu_blank_value_is_localized_without_changing_filter_identity(qapp):
+    from PyQt6.QtCore import Qt
+
+    from costflow.services.i18n import set_language, t
+    from costflow.views.excel_header_menu import ExcelHeaderMenu
+
+    try:
+        rendered_labels = []
+        for language in ("zh", "en"):
+            set_language(language)
+            dialog = ExcelHeaderMenu("k", "L", ["", "a"])
+            blank_item = next(
+                dialog.list_widget.item(index)
+                for index in range(dialog.list_widget.count())
+                if dialog.list_widget.item(index).data(Qt.ItemDataRole.UserRole) == ""
+            )
+            rendered_labels.append(blank_item.text())
+            assert blank_item.text() == t("filter.empty_value")
+            for index in range(dialog.list_widget.count()):
+                item = dialog.list_widget.item(index)
+                item.setCheckState(
+                    Qt.CheckState.Checked
+                    if item is blank_item
+                    else Qt.CheckState.Unchecked
+                )
+            assert dialog.result_spec().selected_values == {""}
+        assert rendered_labels[0] != rendered_labels[1]
+    finally:
+        set_language("zh")

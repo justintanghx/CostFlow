@@ -65,6 +65,10 @@ class PureHelpersTest(unittest.TestCase):
             SplitEngine._normalize_picks([EMPTY_PROJECT_LABEL, UNMATCHED_PROJECT_LABEL, "A"]),
             ["A"],
         )
+        self.assertEqual(
+            SplitEngine._normalize_picks(["空项目名称", "A"]),
+            ["空项目名称", "A"],
+        )
         self.assertEqual(SplitEngine._normalize_picks("X | Y"), ["X", "Y"])
 
     def test_project_recognition_row_uses_leaf_self_in_two_layer(self):

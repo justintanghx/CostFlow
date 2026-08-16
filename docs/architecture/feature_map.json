@@ -866,13 +866,13 @@
   {
     "feature_id": "translation_i18n",
     "display_name": "Translation and i18n",
-    "user_entry": "Translate selected cells and runtime UI relabeling",
+    "user_entry": "Translate selected cells and explicit-key runtime language refresh",
     "primary_controller": "costflow.app.controllers.analysis:AnalysisMixin._v2_translate_selected_cells",
     "primary_use_case": "costflow.workers.translate_worker:TranslationWorker",
     "read_model": "costflow.db:TranslationCacheDAO",
     "repositories": [
       "costflow.db:TranslationCacheDAO",
-      "costflow.services.i18n:label"
+      "costflow.services.i18n:t"
     ],
     "tables": [
       "translation_cache",

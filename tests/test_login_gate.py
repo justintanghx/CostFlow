@@ -146,8 +146,10 @@ def test_manual_cloud_sync_business_api_mode_is_noop(qapp, tmp_path, monkeypatch
     import CostFlow
     from costflow.db import SettingsDAO
     from costflow.services.business_api_read_models import SETTING_BUSINESS_API_READ_MODELS
+    from costflow.services.i18n import set_language, t
 
     monkeypatch.setattr(CostFlow.MainWindow, "script_dir", lambda self: str(tmp_path))
+    set_language("en")
     w = CostFlow.MainWindow()
     messages: list[tuple[str, str]] = []
     try:
@@ -166,12 +168,11 @@ def test_manual_cloud_sync_business_api_mode_is_noop(qapp, tmp_path, monkeypatch
 
         w._cloud_sync_action(direction="upload")
 
-        assert messages == [
-            ("Cloud sync", "Business API mode is enabled; legacy mirror sync is disabled.")
-        ]
+        assert messages == [(t("ui.chrome.cloud_sync"), t("ui.cloud_sync.business_api_mode"))]
         assert w._costflow_db.is_outbox_enabled() is False
     finally:
         w.close()
+        set_language("zh")
 
 
 def test_session_context_defaults_to_local():
@@ -709,7 +710,7 @@ def test_run_login_gate_fails_closed_when_not_configured(qapp, tmp_path, monkeyp
 
 def test_run_login_gate_blocks_when_session_context_rejects_identity(qapp, monkeypatch):
     monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
-    from PyQt6.QtWidgets import QDialog
+    from PyQt6.QtWidgets import QDialog, QMessageBox
 
     import costflow.views.cloud_login_dialog as gate_mod
     import costflow.views.shell.login_window as login_window_mod
@@ -759,11 +760,24 @@ def test_run_login_gate_blocks_when_session_context_rejects_identity(qapp, monke
             return QDialog.DialogCode.Accepted
 
     monkeypatch.setattr(login_window_mod, "LoginWindow", _LoginWindow)
+    monkeypatch.setattr(
+        "costflow.services.error_guard.log_exception",
+        lambda _exc, context="": "error.log",
+    )
+    warnings = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "warning",
+        lambda _parent, _title, message: warnings.append(str(message)),
+    )
 
     window = _Window()
     assert gate_mod.run_login_gate(window) is False
     assert window._costflow_cloud.clear_count == 1
-    assert window._costflow_session_readonly_reason
+    assert window._costflow_session_readonly_reason == "desktop_identity_apply_failed"
+    assert warnings
+    assert "session apply rejected" not in warnings[-1]
+    assert "诊断编号" in warnings[-1]
 
 
 def test_run_login_gate_always_shows_dialog_even_when_remembered(qapp, tmp_path, monkeypatch):
@@ -992,7 +1006,7 @@ def test_login_gate_fails_closed_when_cloud_authority_controller_is_missing(qapp
     assert gate_mod.run_login_gate(window) is False
     assert window._costflow_cloud.clear_count == 1
     assert window.session.is_local
-    assert window._costflow_session_readonly_reason
+    assert window._costflow_session_readonly_reason == "desktop_authority_attach_failed"
 
 
 def test_cloud_authority_composition_accepts_empty_edit_scope_for_org_snapshot(monkeypatch):
@@ -1585,7 +1599,11 @@ def test_startup_login_exception_fails_closed_before_main_window_show(monkeypatc
     )
 
     assert admitted is False
-    assert reports == [(t("status.cloud.login_failed_title"), "database unavailable")]
+    assert len(reports) == 1
+    title, message = reports[0]
+    assert title == t("status.cloud.login_failed_title")
+    assert message.startswith(t("status.cloud.startup_failed"))
+    assert "database unavailable" not in message.casefold()
 
 
 def test_cloud_startup_macro_arms_authority_before_show_and_close_fails_closed():
@@ -1594,6 +1612,7 @@ def test_cloud_startup_macro_arms_authority_before_show_and_close_fails_closed()
         run_cloud_startup_gate,
     )
     from costflow.app.main_window import MainWindow
+    from costflow.services.i18n import t
     from costflow.views.grid_columns import ViewMode
 
     startup_events = []
@@ -1775,7 +1794,9 @@ def test_cloud_startup_macro_arms_authority_before_show_and_close_fails_closed()
     assert closing._v2_cloud_job_workers_by_scope == {}
     assert closing._v2_cloud_job_scope_by_generation == {}
     assert set(closing.cleared_modes) == set(ViewMode)
-    assert "closed" in closing.empty_message.casefold()
+    assert closing.empty_message == t("status.cloud.session_closed").format(
+        reason=t("status.cloud.session_reason.unknown")
+    )
     assert closing._v2_cloud_authority_active() is True
     assert closing._v2_cloud_runtime_instance() is None
 
@@ -1895,7 +1916,10 @@ def test_pending_session_loss_closes_business_window_and_invokes_hook(monkeypatc
     events = []
 
     class _Window:
-        _v2_pending_session_loss = "session_not_active (diag-1)"
+        _v2_pending_session_loss = {
+            "reason_code": "session_not_active",
+            "diagnostics_id": "diag-1",
+        }
         _v2_pending_warning = None
         _v2_presence_warned = False
 
@@ -1923,21 +1947,29 @@ def test_pending_session_loss_closes_business_window_and_invokes_hook(monkeypatc
 
     CloudAuthorityMixin._v2_flush_presence_warning(window)
 
-    assert window._costflow_session_readonly_reason
+    assert window._costflow_session_readonly_reason == "session_not_active"
     assert events[0] == "stop"
     assert ("enabled", False) in events
     assert "hide" in events
     assert any(event[0] == "hook" for event in events if isinstance(event, tuple))
+    critical = next(event for event in events if isinstance(event, tuple) and event[0] == "critical")
+    assert "session_not_active" not in critical[2]
+    assert "diag-1" in critical[2]
     assert "close" in events
 
 
-def test_delayed_heartbeat_loss_is_queued_back_to_qt_ui_thread(qapp):
+def test_delayed_heartbeat_loss_is_queued_back_to_qt_ui_thread(qapp, monkeypatch):
     import threading
     import time
 
     from PyQt6.QtCore import QObject, Qt, pyqtSignal
 
     from costflow.app.controllers.cloud_authority import CloudAuthorityMixin
+
+    monkeypatch.setattr(
+        "costflow.app.controllers.cloud_authority.log_exception",
+        lambda _exc, context="": "error.log",
+    )
 
     ui_thread = threading.get_ident()
     delivered = []
@@ -1980,7 +2012,9 @@ def test_delayed_heartbeat_loss_is_queued_back_to_qt_ui_thread(qapp):
     assert delivered == [ui_thread]
     assert cloud.clear_calls == 1
     assert cloud.revoke_remote_values == [False]
-    assert "late heartbeat failure" in bridge._v2_pending_session_loss
+    assert bridge._v2_pending_session_loss["reason_code"] == "session_lost"
+    assert bridge._v2_pending_session_loss["diagnostics_id"]
+    assert "late heartbeat failure" not in str(bridge._v2_pending_session_loss)
 
 
 def test_change_password_rejects_empty(tmp_path):

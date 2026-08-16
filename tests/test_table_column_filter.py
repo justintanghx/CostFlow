@@ -10,6 +10,7 @@ from costflow.views.excel_header_menu import HeaderFilterSpec
 from costflow.views.table_column_filter import (
     ColumnFilterProxy,
     ExcelColumnFilterProxy,
+    _ColumnFilterPopup,
     attach_column_filter,
     attach_excel_column_filter,
 )
@@ -67,9 +68,23 @@ class AttachColumnFilterTest(unittest.TestCase):
         self.assertIsInstance(proxy, ColumnFilterProxy)
         # 应用筛选 → 表头加 ▾ 标记。
         proxy.set_column_filter(0, {"甲"})
-        # attach 内部用 setHeaderData 加标记(直接调 proxy 不经 popup 不会改表头), 故手动验证标记逻辑:
-        src.setHeaderData(0, Qt.Orientation.Horizontal, "项目 ▾")
-        self.assertIn("▾", str(src.headerData(0, Qt.Orientation.Horizontal)))
+        # 语言切换重写表头后，活动筛选标记应附着到新文案，不能写回旧中文。
+        src.setHeaderData(0, Qt.Orientation.Horizontal, "Project")
+        self.assertEqual(src.headerData(0, Qt.Orientation.Horizontal), "Project ▾")
+
+    def test_popup_translates_blank_label_without_changing_blank_identity(self):
+        from costflow.services.i18n import set_language
+
+        try:
+            set_language("en")
+            popup = _ColumnFilterPopup(["", "A"], None, lambda _allowed: None)
+            self.addCleanup(popup.deleteLater)
+            blank = popup._list.item(0)
+            self.assertEqual(blank.text(), "(blank)")
+            self.assertEqual(blank.data(Qt.ItemDataRole.UserRole), "")
+            self.assertIn("", popup.selected_values())
+        finally:
+            set_language("zh")
 
 
 class ExcelColumnFilterProxyTest(unittest.TestCase):
@@ -107,9 +122,13 @@ class ExcelColumnFilterProxyTest(unittest.TestCase):
     def test_attach_sets_excel_proxy(self):
         view = QTableView()
         self.addCleanup(view.deleteLater)
-        proxy = attach_excel_column_filter(view, _model())
+        source = _model()
+        proxy = attach_excel_column_filter(view, source)
         self.assertIs(view.model(), proxy)
         self.assertIsInstance(proxy, ExcelColumnFilterProxy)
+        proxy.set_spec(0, HeaderFilterSpec(column_key="0", selected_values={"甲"}))
+        source.setHeaderData(0, Qt.Orientation.Horizontal, "Project")
+        self.assertEqual(source.headerData(0, Qt.Orientation.Horizontal), "Project ▾")
 
 
 if __name__ == "__main__":

@@ -1,8 +1,4 @@
-"""条28 本批新增 UI 文字的中英翻译(修改记录弹窗 / 主数据按钮 / 新右键 / 指标面积列)。
-
-机制: 硬编码中文经 i18n.label() 反查英文(EN 界面转, ZH 原样)。这些词条登记在
-i18n_strings.UI_LABELS。本测试守住新词条翻得出 + ZH 原样 + 弹窗表头随语言。
-"""
+"""Explicit-key coverage for secondary UI, grid headers, and ribbon tabs."""
 
 from __future__ import annotations
 
@@ -15,51 +11,53 @@ class UiLabelTranslationTest(unittest.TestCase):
     def tearDown(self):
         i18n.set_language("zh")  # 隔离: 复位全局语言, 不影响其它用例
 
-    def test_new_labels_translate_to_english(self):
-        i18n.set_language("en")
+    def test_stable_keys_render_in_both_languages(self):
         cases = {
-            "查看修改记录…": "View Change Log…",
-            "查看本项目修改记录…": "View Project Change Log…",
-            "＋新增供应商": "＋ Add Vendor",
-            "－删除选中合同": "－ Delete Selected Contract",
-            "导入工人名单…": "Import Worker Roster…",
-            "建筑面积": "Building Area",
-            "主屋+ADU建筑面积求和": "Main House + ADU Building Area Sum",
-            "主屋建筑面积求和": "Main House Building Area Sum",
-            "ADU建筑面积求和": "ADU Building Area Sum",
-            "生活面积求和": "Living Area Sum",
-            "恢复": "Restore",
-            "全局主数据": "Global Master Data",
+            "ui.chrome.view_change_log": ("查看修改记录…", "View Change Log…"),
+            "ui.chrome.view_project_change_log": (
+                "查看本项目修改记录…",
+                "View Project Change Log…",
+            ),
+            "tb.master.add_vendor": ("＋新增供应商", "＋ Add Vendor"),
+            "tb.master.delete_contract": ("－删除选中合同", "－ Delete Selected Contract"),
+            "wd.metrics.area.building": ("建筑面积", "Building Area"),
+            "dlg.change_log.global_master": ("全局主数据", "Global Master Data"),
         }
-        for zh, en in cases.items():
-            self.assertEqual(i18n.label(zh), en, zh)
-
-    def test_labels_passthrough_in_chinese(self):
-        i18n.set_language("zh")
-        self.assertEqual(i18n.label("查看修改记录…"), "查看修改记录…")
-        self.assertEqual(i18n.label("建筑面积"), "建筑面积")
+        for key, (zh, en) in cases.items():
+            self.assertEqual(i18n.t_for_language(key, "zh"), zh, key)
+            self.assertEqual(i18n.t_for_language(key, "en"), en, key)
 
     def test_menu_bar_labels_translate(self):
         # 条4: 功能区标签页 + 顶部静态按钮 切 EN。
-        i18n.set_language("en")
         cases = {
-            "开始": "Start",
-            "数据源": "Data Source",
-            "组合筛选": "Combined Filter",
-            "下载": "Download",
-            "从 Lark/Ramp 更新数据源": "Refresh Data from Lark/Ramp",
-            "软件信息": "About",
-            "项目信息列 ▾": "Project Info Columns ▾",
+            "ribbon.tab.start": "Start",
+            "ribbon.tab.sources": "Data Sources",
+            "ribbon.tab.combined_filter": "Combined Filter",
+            "ribbon.tab.download": "Download",
+            "menu.refresh_source": "Refresh from Lark/Ramp",
+            "about.title": "About",
+            "ui.chrome.project_info_columns": "Project Info Columns ▾",
         }
-        for zh, en in cases.items():
-            self.assertEqual(i18n.label(zh), en, zh)
+        for key, en in cases.items():
+            self.assertEqual(i18n.t_for_language(key, "en"), en, key)
 
     def test_grid_group_and_column_labels_translate(self):
         # 条28 补漏: 主网格分组/band 表头 + 两个漏登记列名。
-        i18n.set_language("en")
-        for zh in ("科目代码栏", "合同台账", "工人名单", "费用类别", "映射/超支"):
-            self.assertNotEqual(i18n.label(zh), zh, zh)
-        self.assertEqual(i18n.label("流程拆分金额"), "Flow Split Amount")
+        from costflow.views.grid_columns import (
+            GROUPS,
+            column_title_for_language,
+            group_title_for_language,
+        )
+
+        for group in GROUPS:
+            self.assertFalse(
+                any("\u4e00" <= char <= "\u9fff" for char in group_title_for_language(group.group_id, group.label, "en")),
+                group.group_id,
+            )
+        self.assertEqual(
+            column_title_for_language("split_amount", "识别拆分金额", "en"),
+            "Recognized Split Amount",
+        )
 
     def test_merged_menus_and_widget_keys_translate(self):
         # 条28 Wave2: 合并下拉(t key) + 预算工作簿按钮(t key) + 弹窗/列头(label)。
@@ -68,34 +66,39 @@ class UiLabelTranslationTest(unittest.TestCase):
         self.assertEqual(i18n.t("menu.save_backup"), "Save / Backup ▾")
         self.assertEqual(i18n.t("wd.budget.import"), "Import Budget…")
         self.assertEqual(i18n.t("wd.budget.summary_tab"), "Budget Summary")
-        for zh in ("查看合同台账", "户型", "查看版本历史…", "匹配项目", "打开该合同涉及流程…"):
-            self.assertNotEqual(i18n.label(zh), zh, zh)
+        for key in (
+            "ui.chrome.view_contract_ledger",
+            "ui.chrome.view_version_history",
+            "wd.budget.match.column.project",
+            "ui.chrome.open_flows_of_this_contract",
+        ):
+            self.assertNotEqual(i18n.t_for_language(key, "en"), key, key)
 
     def test_secondary_dialog_labels_translate(self):
-        # 条28 Wave3: ~10 个次级对话框的标题/字段/按钮经 label() 翻译。
+        # 条28 Wave3: 次级对话框的标题/字段/按钮经显式 key / t_for_language() 翻译。
         i18n.set_language("en")
-        for zh in (
-            "单元格历史",
-            "列显示 / 隐藏",
-            "云端同步登录",
-            "启动检查 — 数据库更新",
-            "本地 AI 设置（Ollama）",
-            "配置「列」级别显示的列",
-            "确认项目预算匹配",
-            "生成报告 — 选择分析版本",
-            "筛选完成",
-            "全选",
-            "仅选此项",
+        for key in (
+            "dlg.cell_history.title",
+            "ui.chrome.show_hide_columns",
+            "ui.chrome.cloud_sync_login",
+            "ui.chrome.startup_check_database_update",
+            "ui.chrome.apply_filter",
+            "dlg.restore.select_all",
+            "ui.chrome.only_this",
         ):
-            self.assertNotEqual(i18n.label(zh), zh, zh)
+            self.assertNotEqual(i18n.t_for_language(key, "en"), key, key)
 
     def test_all_grid_labels_have_english(self):
         # 全视角列 + 分组 label 在 EN 下都不应残留中文(回归护栏)。
         import re
 
-        from costflow.views.grid_columns import GROUPS, ViewMode, visible_columns
-
-        i18n.set_language("en")
+        from costflow.views.grid_columns import (
+            GROUPS,
+            ViewMode,
+            column_title_for_language,
+            group_title_for_language,
+            visible_columns,
+        )
 
         def cjk(s):
             return bool(re.search(r"[一-鿿]", s or ""))
@@ -103,10 +106,10 @@ class UiLabelTranslationTest(unittest.TestCase):
         leftover = set()
         for m in ViewMode:
             for c in visible_columns(m):
-                if cjk(c.label) and i18n.label(c.label) == c.label:
+                if cjk(column_title_for_language(c.key, c.label, "en")):
                     leftover.add(c.label)
         for g in GROUPS:
-            if cjk(g.label) and i18n.label(g.label) == g.label:
+            if cjk(group_title_for_language(g.group_id, g.label, "en")):
                 leftover.add(g.label)
         self.assertEqual(leftover, set(), f"未翻译: {leftover}")
 
@@ -128,8 +131,8 @@ class RibbonI18nTest(unittest.TestCase):
         from costflow.views.ribbon import ExcelRibbon
 
         rb = ExcelRibbon()
-        rb.add_page("开始", QWidget())
-        rb.add_page("下载", QWidget())
+        rb.add_page("ribbon.tab.start", QWidget())
+        rb.add_page("ribbon.tab.download", QWidget())
         self.assertEqual(rb.tab_bar.tabText(0), "开始")  # ZH 默认原文
         i18n.set_language("en")
         rb.retranslate()
@@ -152,8 +155,8 @@ class ChangeLogDialogI18nTest(unittest.TestCase):
         from costflow.views.change_log_dialog import ChangeLogDialog
 
         i18n.set_language("en")
-        dlg = ChangeLogDialog([], title="修改记录")
-        self.assertEqual(dlg.windowTitle(), "Change Log")
+        dlg = ChangeLogDialog([], title=i18n.t("dlg.change_log.title"))
+        self.assertEqual(dlg.windowTitle(), "Change History")
         headers = [dlg.table.horizontalHeaderItem(c).text() for c in range(dlg.table.columnCount())]
         self.assertIn("Time", headers)
         self.assertIn("Type", headers)

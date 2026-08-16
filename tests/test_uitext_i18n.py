@@ -1,19 +1,19 @@
-"""全局界面英译挂钩(services/uitext)单测。
+"""Explicit-key UI translation boundaries.
 
-验证: 安装后 QLabel/按钮/动作/标题/工具提示 文本落地经 i18n.label() 反查; 中文界面与
-未登记串完全直通(零副作用); 幂等; retranslate_tree 双向重译。
+System chrome must name a stable key. Business values are always rendered
+verbatim, even when their text happens to equal a translated system label.
 """
 
 from __future__ import annotations
 
+import importlib.util
 import os
-
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 
 from costflow.services import i18n
-from costflow.services.uitext import install_global_ui_translation, retranslate_tree
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
 @pytest.fixture
@@ -21,133 +21,50 @@ def _app():
     from PyQt6.QtWidgets import QApplication
 
     app = QApplication.instance() or QApplication([])
-    install_global_ui_translation()
     yield app
-    i18n.set_language("zh")  # 复原, 不影响后续测试
-
-
-def test_label_translates_in_english(_app):
-    from PyQt6.QtWidgets import QPushButton
-
-    i18n.set_language("en")
-    b = QPushButton()
-    b.setText("从 Excel 导入…")  # UI_LABELS -> 'Import from Excel…'
-    assert b.text() == "Import from Excel…"
-
-
-def test_chinese_mode_is_passthrough(_app):
-    from PyQt6.QtWidgets import QPushButton
-
     i18n.set_language("zh")
-    b = QPushButton()
-    b.setText("从 Excel 导入…")
-    assert b.text() == "从 Excel 导入…"
 
 
-def test_chinese_mode_does_not_translate_business_values(_app):
+@pytest.mark.parametrize(
+    ("language", "expected"),
+    (("zh", "从 Excel 导入…"), ("en", "Import from Excel…")),
+)
+def test_system_chrome_uses_explicit_key(_app, language, expected):
+    from PyQt6.QtWidgets import QPushButton
+
+    i18n.set_language(language)
+    button = QPushButton(i18n.t("common.import_excel"))
+    assert button.text() == expected
+
+
+@pytest.mark.parametrize("language", ("zh", "en"))
+@pytest.mark.parametrize(
+    "business_value",
+    ("预算", "Budget", "汇总", "Summary", "Cost Code", "科目代码"),
+)
+def test_chinese_mode_does_not_translate_business_values(_app, language, business_value):
     from PyQt6.QtWidgets import QLabel
 
-    i18n.set_language("zh")
+    i18n.set_language(language)
     value = QLabel()
-    value.setText("Description")
-    assert value.text() == "Description"
+    value.setText(business_value)
+    assert value.text() == business_value
 
 
-def test_unmapped_string_passthrough_even_in_english(_app):
-    from PyQt6.QtWidgets import QLabel
-
-    i18n.set_language("en")
-    lbl = QLabel()
-    lbl.setText("项目 S0042 — 任意数据值")  # 未登记 → 原样
-    assert lbl.text() == "项目 S0042 — 任意数据值"
+def test_retired_global_qt_text_hook_is_not_importable():
+    assert importlib.util.find_spec("costflow.services.uitext") is None
 
 
-def test_window_title_and_tooltip(_app):
+def test_persistent_keyed_widget_retranslates_explicitly(_app):
     from PyQt6.QtWidgets import QWidget
 
+    from costflow.views.ribbon import ExcelRibbon
+
+    ribbon = ExcelRibbon()
+    ribbon.add_page("ribbon.tab.start", QWidget())
     i18n.set_language("en")
-    w = QWidget()
-    w.setWindowTitle("软件信息")  # UI_LABELS -> 'About'
-    assert w.windowTitle() == "About"
-    w.setToolTip("从 Excel 导入…")
-    assert w.toolTip() == "Import from Excel…"
-
-
-def test_placeholder_translates_in_english(_app):
-    from PyQt6.QtWidgets import QLineEdit
-
-    i18n.set_language("en")
-    edit = QLineEdit()
-    edit.setPlaceholderText("搜索 项目编号/名称/经办人…")
-    assert edit.placeholderText() == "Search Project Code / Name / Cost Owner..."
-
-
-def test_install_is_idempotent(_app):
-    # 重复安装不应叠加包装(否则会双重 label/存属性)。
-    assert install_global_ui_translation() is True
-    assert install_global_ui_translation() is True
-    from PyQt6.QtWidgets import QLabel
-
-    i18n.set_language("en")
-    lbl = QLabel()
-    lbl.setText("软件信息")
-    assert lbl.text() == "About"  # 仍只翻一次(label 幂等)
-
-
-def test_retranslate_tree_switches_persistent_widget(_app):
-    from PyQt6.QtWidgets import QLabel, QWidget
-
+    ribbon.retranslate()
+    assert ribbon.tab_bar.tabText(0) == "Start"
     i18n.set_language("zh")
-    root = QWidget()
-    lbl = QLabel(root)
-    lbl.setText("从 Excel 导入…")
-    assert lbl.text() == "从 Excel 导入…"
-    # 运行中切英文 → retranslate_tree 应据存下的原文重译。
-    i18n.set_language("en")
-    retranslate_tree(root)
-    assert lbl.text() == "Import from Excel…"
-    # 切回中文 → 还原。
-    i18n.set_language("zh")
-    retranslate_tree(root)
-    assert lbl.text() == "从 Excel 导入…"
-
-
-def test_retranslate_tree_switches_placeholder(_app):
-    from PyQt6.QtWidgets import QLineEdit, QWidget
-
-    i18n.set_language("zh")
-    root = QWidget()
-    edit = QLineEdit(root)
-    edit.setPlaceholderText("搜索 项目编号/名称/经办人…")
-    assert edit.placeholderText() == "搜索 项目编号/名称/经办人…"
-
-    i18n.set_language("en")
-    retranslate_tree(root)
-    assert edit.placeholderText() == "Search Project Code / Name / Cost Owner..."
-
-
-def test_runtime_status_template_translates_in_english(_app):
-    from PyQt6.QtWidgets import QLabel
-
-    i18n.set_language("en")
-    lbl = QLabel()
-    lbl.setText("筛选范围：全部 ▾")
-    assert lbl.text() == "Scope: All ▾"
-
-
-def test_runtime_count_template_translates_in_english(_app):
-    from PyQt6.QtWidgets import QLabel
-
-    i18n.set_language("en")
-    lbl = QLabel()
-    lbl.setText("合同台账：共 3 行。")
-    assert lbl.text() == "Contract Ledger: 3 rows."
-
-
-def test_runtime_cost_code_dict_template_translates_in_english(_app):
-    from PyQt6.QtWidgets import QLabel
-
-    i18n.set_language("en")
-    lbl = QLabel()
-    lbl.setText("科目释义：共 3 条科目。")
-    assert lbl.text() == "Cost Code Dictionary: 3 entries."
+    ribbon.retranslate()
+    assert ribbon.tab_bar.tabText(0) == "开始"

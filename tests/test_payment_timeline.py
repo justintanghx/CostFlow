@@ -36,8 +36,8 @@ class PaymentTimelinePureTest(unittest.TestCase):
         d = parse_payment_date("20240415")  # 2024-04-15 (周一? 不必, 用 ISO)
         self.assertEqual(period_key(d, "month"), "24M4")
         self.assertEqual(period_key(d, "quarter"), "24Q2")
-        self.assertEqual(period_key(d, "half_month"), "24M4上")
-        self.assertEqual(period_key(parse_payment_date("20240416"), "half_month"), "24M4下")
+        self.assertEqual(period_key(d, "half_month"), "24M4H1")
+        self.assertEqual(period_key(parse_payment_date("20240416"), "half_month"), "24M4H2")
         self.assertEqual(period_key(parse_payment_date("20240101"), "quarter"), "24Q1")
         self.assertEqual(period_key(parse_payment_date("20241231"), "quarter"), "24Q4")
         # 周 = ISO 周; 2024-04-15 是 ISO 2024-W16
@@ -58,7 +58,7 @@ class PaymentTimelinePureTest(unittest.TestCase):
             period_range(
                 parse_payment_date("20240410"), parse_payment_date("20240520"), "half_month"
             ),
-            ["24M4上", "24M4下", "24M5上", "24M5下"],
+            ["24M4H1", "24M4H2", "24M5H1", "24M5H2"],
         )
 
 

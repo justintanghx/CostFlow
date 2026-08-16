@@ -4,9 +4,16 @@ import unittest
 
 from costflow.app.controllers.refresh import format_ingest_summary
 from costflow.db import Database, FlowTransactionDAO
+from costflow.services.i18n import set_language
 
 
 class FormatIngestSummaryTest(unittest.TestCase):
+    def setUp(self):
+        set_language("zh")
+
+    def tearDown(self):
+        set_language("zh")
+
     def test_no_new(self):
         self.assertEqual(
             format_ingest_summary("Speed Lark", 100, 0, []), "Speed Lark：本次共 100 行"
@@ -37,6 +44,23 @@ class FormatIngestSummaryTest(unittest.TestCase):
             format_ingest_summary("L", 10, 0, [], conflicts_logged=0, identity_migrated=0),
             "L：本次共 10 行",
         )
+
+    def test_english_templates_preserve_business_values(self):
+        set_language("en")
+        s = format_ingest_summary(
+            "Speed Lark",
+            120,
+            3,
+            ["A 项目", "560 Madrone Ave"],
+            conflicts_logged=2,
+            identity_migrated=1,
+        )
+        self.assertIn("Speed Lark: 120 rows in this update", s)
+        self.assertIn("3 new records", s)
+        self.assertIn("projects: A 项目, 560 Madrone Ave", s)
+        self.assertIn("Migrated manual edits for 1 renamed records", s)
+        self.assertIn("2 source records changed", s)
+        self.assertIn("A 项目", s)
 
 
 class RecordKeysForSourceTest(unittest.TestCase):

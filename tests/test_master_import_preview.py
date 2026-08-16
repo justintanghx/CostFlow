@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 from costflow.db import MasterDataMirrorDAO, open_db
 from costflow.master_data_sync import LOCAL_ORG_ID, preview_master_import
 from costflow.project_map import (
@@ -74,3 +76,79 @@ def test_preview_no_overwrite_when_only_adds(tmp_path):
     assert pv.projects_added == 2
     assert pv.overwrites == 0  # 纯新增 → 不需要弹确认
     db.close()
+
+
+def test_master_overwrite_confirmation_is_bilingual_and_keeps_business_values(
+    loaded_window, monkeypatch
+):
+    import PyQt6.QtWidgets as qt_widgets
+
+    from costflow.services.i18n import set_language
+
+    captured = []
+
+    class _MessageBox:
+        class Icon:
+            Warning = object()
+
+        class ButtonRole:
+            AcceptRole = object()
+            RejectRole = object()
+
+        def __init__(self, _parent):
+            self.text = ""
+            self.detail = ""
+            self.buttons = []
+            self.accept_button = None
+            captured.append(self)
+
+        def setIcon(self, _icon):
+            return None
+
+        def setWindowTitle(self, title):
+            self.title = title
+
+        def setText(self, text):
+            self.text = text
+
+        def setDetailedText(self, text):
+            self.detail = text
+
+        def addButton(self, label, role):
+            button = object()
+            self.buttons.append((label, role, button))
+            if role is self.ButtonRole.AcceptRole:
+                self.accept_button = button
+            return button
+
+        def exec(self):
+            return 0
+
+        def clickedButton(self):
+            return self.accept_button
+
+    monkeypatch.setattr(qt_widgets, "QMessageBox", _MessageBox)
+    preview = SimpleNamespace(
+        overwrites=3,
+        projects_changed=2,
+        vendors_changed=1,
+        projects_deleted=1,
+        vendors_deleted=0,
+        changed_samples=(("project", "S2", "Beta", "Beta2"),),
+    )
+
+    try:
+        for language in ("zh", "en"):
+            set_language(language)
+            assert loaded_window._v2_confirm_master_overwrite(preview, "replace")
+    finally:
+        set_language("zh")
+
+    zh_box, en_box = captured
+    assert "改动 3 行" in zh_box.text and "软删 1 行" in zh_box.text
+    assert "[项目] S2" in zh_box.detail
+    assert "[project] S2" in en_box.detail
+    assert "Beta" in zh_box.detail and "Beta2" in zh_box.detail
+    assert "Beta" in en_box.detail and "Beta2" in en_box.detail
+    assert "仅显示前若干条" in zh_box.detail
+    assert "only the first few" in en_box.detail

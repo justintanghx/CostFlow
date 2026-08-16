@@ -188,7 +188,8 @@ def test_cloud_permission_load_failure_is_visible_and_fail_closed(
     qtbot.addWidget(dlg)
     qtbot.waitUntil(lambda: dlg._load_worker is None, timeout=3000)
 
-    assert "load-boom" in dlg.lbl_status.text()
+    assert "load-boom" not in dlg.lbl_status.text()
+    assert "诊断编号" in dlg.lbl_status.text() or "diagnostics ID" in dlg.lbl_status.text()
     assert dlg.btn_save.isEnabled() is False
     assert dlg._scope_box.isEnabled() is False
     assert client.call_threads == []
@@ -228,10 +229,12 @@ def test_cloud_permission_save_failure_is_visible_and_retryable(
     qtbot.waitUntil(lambda: dlg._save_worker is None, timeout=3000)
 
     assert dlg.result() != QDialog.DialogCode.Accepted
-    assert "save-boom" in dlg.lbl_status.text()
+    assert "save-boom" not in dlg.lbl_status.text()
+    assert "诊断编号" in dlg.lbl_status.text() or "diagnostics ID" in dlg.lbl_status.text()
     assert dlg.btn_save.isEnabled() is True
     assert dlg._scope_box.isEnabled() is True
-    assert warnings and "save-boom" in warnings[0][1]
+    assert warnings and "save-boom" not in warnings[0][1]
+    assert "诊断编号" in warnings[0][1] or "diagnostics ID" in warnings[0][1]
     dlg.reject()
 
 

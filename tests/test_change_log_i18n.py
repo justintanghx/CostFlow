@@ -4,7 +4,7 @@ import re
 
 from PyQt6.QtWidgets import QLabel, QPlainTextEdit, QPushButton
 
-from costflow.services.i18n import set_language
+from costflow.services.i18n import set_language, t
 from costflow.views.cell_history_dialog import CellHistoryDialog
 from costflow.views.change_log_dialog import ChangeLogDialog
 
@@ -30,7 +30,7 @@ def test_change_log_dialog_is_english_in_english_mode(qapp):
             "old_value": "Alice",
             "new_value": "Bob",
             "payload": {"label": "Sample Row"},
-            "source_window": "成本汇总",
+            "source_window": "cost_summary",
         }
     ]
     dialogs = []
@@ -38,7 +38,7 @@ def test_change_log_dialog_is_english_in_english_mode(qapp):
         set_language("en")
         dlg = ChangeLogDialog(
             records,
-            title="修改记录",
+            title=t("dlg.change_log.title"),
             on_restore=lambda _audit_id: None,
             on_reload=lambda _pid: records,
             initial_project_id="P1",
@@ -81,8 +81,9 @@ def test_cell_history_dialog_is_english_in_english_mode(qapp):
                     "new_value": "b",
                 }
             ],
+            column_key="split_amount",
             column_label="金额",
-            details_text="公式来源 / 覆盖 / 冲突：",
+            details_text="Formula source / override / conflict:",
         )
         dialogs.append(dlg)
         texts = [dlg.windowTitle()]

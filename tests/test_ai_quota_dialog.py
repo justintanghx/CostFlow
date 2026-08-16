@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from costflow.services.i18n import t
+from costflow.services.i18n import set_language, t
 
 pytestmark = pytest.mark.ui
 
@@ -55,3 +55,38 @@ def test_quota_dialog_no_client(qapp):
 
     dlg = AiQuotaDialog(None, "u1", "Zhang San")
     assert dlg._usage_label.text() == t("dlg.ai_quota.no_client")
+
+
+def test_quota_dialog_unknown_error_is_sanitized_and_bilingual(monkeypatch):
+    from costflow.views.ai_quota_dialog import AiQuotaDialog
+
+    monkeypatch.setattr(
+        "costflow.services.error_guard.log_exception",
+        lambda _exc, context="": "error.log",
+    )
+    try:
+        for language, marker in (("zh", "诊断编号"), ("en", "diagnostics id")):
+            set_language(language)
+            message = AiQuotaDialog._friendly_err(RuntimeError("secret backend detail"))
+            rendered = message.lower() if language == "en" else message
+            assert marker in rendered
+            assert "secret backend detail" not in message
+    finally:
+        set_language("zh")
+
+
+def test_quota_dialog_load_failure_uses_load_copy(qapp, monkeypatch):
+    from costflow.views.ai_quota_dialog import AiQuotaDialog
+
+    class _FailingClient:
+        def admin_get_quota(self, _user_id):
+            raise RuntimeError("raw quota load detail")
+
+    monkeypatch.setattr(
+        "costflow.services.error_guard.log_exception",
+        lambda _exc, context="": "error.log",
+    )
+    set_language("zh")
+    dlg = AiQuotaDialog(_FailingClient(), "u1", "Test")
+    assert "无法加载 AI 额度" in dlg._usage_label.text()
+    assert "raw quota load detail" not in dlg._usage_label.text()

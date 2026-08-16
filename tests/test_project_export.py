@@ -12,7 +12,8 @@ from costflow.services.project_export import safe_filename
 
 def test_safe_filename_strips_illegal_and_truncates():
     assert safe_filename('a/b:c*d?e"f<g>h|i') == "a_b_c_d_e_f_g_h_i"
-    assert safe_filename("") == "项目"
+    assert safe_filename("") == "project"
+    assert safe_filename("", fallback="项目") == "项目"
     assert len(safe_filename("x" * 200)) == 80
 
 
@@ -49,7 +50,7 @@ def test_export_grid_view_specs_are_grid_views_in_owner_order(loaded_window):
         "科目视角",
         "合同台账",
         "流程视角",
-        "无流程付款",
+        "无流程成本",
         "供应商视角",
         "费用类别视角",
         "工人名单",

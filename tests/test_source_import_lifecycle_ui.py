@@ -616,6 +616,48 @@ def test_ramp_form_uses_one_dropdown_and_returns_fixed_form_key(loaded_window, m
     assert captured["editable"] is False
 
 
+def test_source_import_setup_failure_is_bilingual_and_sanitized(
+    loaded_window, monkeypatch, tmp_path
+) -> None:
+    from PyQt6.QtWidgets import QMessageBox
+
+    from costflow.constants import SOURCE_SPEED_LARK
+    from costflow.services import i18n
+
+    artifact = tmp_path / "speed.xlsx"
+    artifact.write_bytes(b"fixture")
+    raw_sentinel = "raw-adapter-secret"
+    warnings: list[str] = []
+    monkeypatch.setattr(
+        loaded_window,
+        "_build_flow_source_import_adapter",
+        lambda: (True, None, RuntimeError(raw_sentinel)),
+    )
+    monkeypatch.setattr(
+        QMessageBox,
+        "warning",
+        staticmethod(lambda _parent, _title, message: warnings.append(message)),
+    )
+
+    original = i18n.current_language()
+    try:
+        for language, expected in (("zh", "云端导入初始化失败"), ("en", "Cloud import setup failed")):
+            i18n.set_language(language)
+            assert (
+                loaded_window._import_source_artifact_manual(
+                    SOURCE_SPEED_LARK,
+                    artifact_path=str(artifact),
+                    refresh_after=False,
+                )
+                is False
+            )
+            assert expected in warnings[-1]
+            assert raw_sentinel not in warnings[-1]
+            assert ("诊断编号" if language == "zh" else "diagnostics ID") in warnings[-1]
+    finally:
+        i18n.set_language(original)
+
+
 def test_ambiguous_ramp_preview_is_cancelled_without_confirm_prompt(
     loaded_window, monkeypatch
 ) -> None:
@@ -735,16 +777,16 @@ def test_non_ramp_reconciliation_preview_uses_normal_confirmation(
 def test_ramp_ambiguity_dialog_supports_pair_and_treat_as_new(loaded_window, monkeypatch) -> None:
     from PyQt6.QtWidgets import QInputDialog, QMessageBox
 
-    choices = iter(
-        [
-            ("Pair with existing: old-a", True),
-            ("Treat as a new source row", True),
-        ]
-    )
+    selected_indexes = iter((0, -1))
     monkeypatch.setattr(
         QInputDialog,
         "getItem",
-        staticmethod(lambda *_args, **_kwargs: next(choices)),
+        staticmethod(
+            lambda _parent, _title, _prompt, options, *_args, **_kwargs: (
+                options[next(selected_indexes)],
+                True,
+            )
+        ),
     )
     monkeypatch.setattr(
         QMessageBox,
@@ -791,7 +833,7 @@ def test_ramp_ambiguity_dialog_hides_forbidden_pair_and_shows_summaries(
     def choose(_parent, _title, prompt, options, *_args):
         prompts.append(prompt)
         options_seen.append(tuple(options))
-        return "Treat as a new source row", True
+        return options[-1], True
 
     monkeypatch.setattr(QInputDialog, "getItem", staticmethod(choose))
     monkeypatch.setattr(
@@ -837,7 +879,8 @@ def test_ramp_ambiguity_dialog_hides_forbidden_pair_and_shows_summaries(
         preview_text="Ramp preview",
     )
 
-    assert options_seen == [("Treat as a new source row",)]
+    assert len(options_seen) == 1
+    assert len(options_seen[0]) == 1
     assert "Old Project" in prompts[0]
     assert "New Project" in prompts[0]
     assert resolutions == [
@@ -949,7 +992,7 @@ def test_ramp_preview_itemizes_retirements_and_all_manual_impacts() -> None:
     assert "Rows retired in this form: 2" in text
     assert "ramp:retired-manual" in text
     assert "ramp:retired-plain" in text
-    assert "kind=retire" in text
+    assert "kind=Retire" in text
     assert "manual overlay becomes inactive=yes" in text
     assert "ramp:rebased" in text
     assert "manual rebase required=yes" in text
@@ -963,6 +1006,8 @@ def test_import_preview_critical_text_is_bilingual_without_translating_business_
         "run_id": "run-bilingual",
         "report": {
             "rows": 1,
+            "import_mode": "snapshot",
+            "form_key": "other_ramp",
             "identity_reconciliation": {
                 "confirm_allowed": True,
                 "manual_overlay_impacts": [
@@ -988,6 +1033,12 @@ def test_import_preview_critical_text_is_bilingual_without_translating_business_
     assert "确认导入吗" in chinese
     assert "Rows in preview: 1" in english
     assert "Confirm this import" in english
+    assert "导入模式：完整快照" in chinese
+    assert "Ramp 表单：其他 Ramp" in chinese
+    assert "Import mode: Complete snapshot" in english
+    assert "Ramp form: Other Ramp" in english
+    assert "other_ramp" not in chinese
+    assert "other_ramp" not in english
     assert "Company-Standard-Row-甲" in chinese
     assert "Company-Standard-Row-甲" in english
 

@@ -196,6 +196,56 @@ def test_cost_code_summary_bar_is_english_in_english_mode(main_window):
     assert not CJK_RE.search(text), text
 
 
+def test_download_summary_uses_semantic_counters_not_display_text(main_window):
+    from costflow.views.grid import GridRow
+    from costflow.views.grid_columns import ViewMode
+
+    class _Record:
+        record_id = 1
+        flow_type_group = "Lark"
+        display_flow_type = "Speed Lark"
+
+        def get(self, key, default=None):
+            return 0.0 if key == "amount" else default
+
+    win = main_window
+    win._v2_view_mode = ViewMode.FLOW
+    win.download_active = True
+    win._v2_download_status_by_record = {
+        1: {
+            "status_event": {
+                "message_key": "download.task.complete",
+                "params": {
+                    "source": "Lark",
+                    "downloaded": 1,
+                    "skipped": 0,
+                    "failed": 0,
+                },
+            }
+        }
+    }
+    win._v2_download_state().update(
+        {
+            "total_tasks": 3,
+            "downloaded_tasks": 2,
+            "succeeded_tasks": 1,
+            "failed_tasks": 1,
+            "skipped_tasks": 0,
+        }
+    )
+    row = GridRow(row_id="1-L0-0-0", record_id=1, level=0)
+    row.raw_cells["split_amount"] = 0.0
+    try:
+        win._v2_update_grid_summary_bar([_Record()], [row], footer=None)
+        text = win._v2_grid_summary_bar.text()
+    finally:
+        win.download_active = False
+
+    assert "下载 2/3" in text
+    assert "成功 1" in text
+    assert "失败 1" in text
+
+
 def test_selection_stats_text_is_english_in_english_mode(main_window):
     set_language("en")
     try:

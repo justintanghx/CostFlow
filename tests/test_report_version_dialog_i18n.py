@@ -50,6 +50,9 @@ def test_report_version_dialog_is_english_in_english_mode(qapp):
                 if item_text:
                     texts.append(item_text)
         _assert_no_cjk(texts, where="report version dialog")
+        assert "OK" in texts
+        assert "Cancel" in texts
+        assert not any(text.startswith("dlg.") for text in texts)
     finally:
         set_language("zh")
         for dlg in dialogs:

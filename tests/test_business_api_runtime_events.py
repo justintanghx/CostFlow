@@ -22,6 +22,10 @@ from business_api.models import ChangeEventItem, ComputeJobStartRequest, TokenRe
 from business_api.read_models import ReadModelUnavailable
 from business_api.repository import InMemoryBusinessRepository, MutationRejected
 from costflow.services.cloud_runtime import CloudScope, _iter_sse_events
+from costflow.services.runtime_presentation import (
+    LEGACY_PRESENTATION_CONTRACT_VERSION,
+    PRESENTATION_CONTRACT_VERSION,
+)
 
 
 class _Auth:
@@ -236,11 +240,141 @@ def _client(
 
 
 def _headers() -> dict[str, str]:
-                return {
+    return {
         "Authorization": "Bearer valid",
         "X-CostFlow-Client-Version": "2.2.0",
         "X-CostFlow-Actor-Session-Id": "session-1",
     }
+
+
+def test_runtime_snapshot_contract_negotiation_is_additive_and_cache_isolated() -> None:
+    class CountingProvider(_Provider):
+        def __init__(self) -> None:
+            super().__init__()
+            self.flow_calls = 0
+
+        def flow_projection(self, *args, **kwargs):
+            self.flow_calls += 1
+            return super().flow_projection(*args, **kwargs)
+
+        def analysis_projection(
+            self,
+            *,
+            view_key: str,
+            project_ids: tuple[str, ...],
+            limit: int,
+            cursor: str = "",
+        ) -> dict:
+            if view_key != "supplier":
+                return super().analysis_projection(
+                    view_key=view_key,
+                    project_ids=project_ids,
+                    limit=limit,
+                    cursor=cursor,
+                )
+            return {
+                "rows": [
+                    {
+                        "row_key": "supplier:unmatched:Mystery Payee",
+                        "section": "unconfirmed",
+                        "group_key": "unmatched:Mystery Payee",
+                        "values": {
+                            "vendor_id": "",
+                            "vendor_name": "Mystery Payee",
+                            "vendor_scope_of_work": "",
+                            "split_amount": 7.0,
+                        },
+                    }
+                ],
+                "project_ids": list(project_ids),
+                "component_revisions": {"project_count": len(project_ids)},
+                "has_more": False,
+                "next_cursor": "",
+                "projection_revision": 12,
+                "source_complete": True,
+                "empty_authority_verified": False,
+            }
+
+    provider = CountingProvider()
+    client = _client(InMemoryChangeEventStore([_event()]), provider=provider)
+    params = {"scope_key": "p1", "view_key": "flow"}
+    released_headers = _headers()
+    released_headers["X-CostFlow-Client-Version"] = "2.2.3"
+    current_headers = {
+        **released_headers,
+        "X-CostFlow-Presentation-Contract": PRESENTATION_CONTRACT_VERSION,
+    }
+
+    released = client.get("/runtime/snapshots", params=params, headers=released_headers)
+    current = client.get(
+        "/runtime/snapshots",
+        params=params,
+        headers=current_headers,
+    )
+    released_again = client.get(
+        "/runtime/snapshots", params=params, headers=released_headers
+    )
+    current_manifest = client.get(
+        "/runtime/snapshots/manifest",
+        params=params,
+        headers=current_headers,
+    )
+    unsupported = client.get(
+        "/runtime/snapshots",
+        params=params,
+        headers={
+            **released_headers,
+            "X-CostFlow-Presentation-Contract": "costflow.view_presentation.v99",
+        },
+    )
+
+    assert released.status_code == current.status_code == released_again.status_code == 200
+    assert current_manifest.status_code == 200
+    assert unsupported.status_code == 400
+    released_body = released.json()
+    current_body = current.json()
+    assert (
+        released_body["payload"]["presentation_contract_version"]
+        == LEGACY_PRESENTATION_CONTRACT_VERSION
+    )
+    assert (
+        released_body["payload"]["presentation"]["contract"]["version"]
+        == LEGACY_PRESENTATION_CONTRACT_VERSION
+    )
+    assert (
+        current_body["payload"]["presentation_contract_version"]
+        == PRESENTATION_CONTRACT_VERSION
+    )
+    assert (
+        current_manifest.json()["presentation_contract_version"]
+        == PRESENTATION_CONTRACT_VERSION
+    )
+    assert released_again.json()["content_hash"] == released_body["content_hash"]
+    assert current_body["content_hash"] != released_body["content_hash"]
+    assert provider.flow_calls == 2
+
+    released_supplier = client.get(
+        "/runtime/snapshots",
+        params={"scope_key": "p1", "view_key": "supplier"},
+        headers=released_headers,
+    )
+    current_supplier = client.get(
+        "/runtime/snapshots",
+        params={"scope_key": "p1", "view_key": "supplier"},
+        headers=current_headers,
+    )
+    assert released_supplier.status_code == current_supplier.status_code == 200
+    released_supplier_payload = released_supplier.json()["payload"]
+    current_supplier_payload = current_supplier.json()["payload"]
+    assert released_supplier_payload["state"] == current_supplier_payload["state"] == "ready"
+    assert released_supplier_payload["missing_requirements"] == []
+    assert current_supplier_payload["missing_requirements"] == []
+    assert released_supplier_payload["presentation"]["contract"]["nonempty_fields"] == [
+        "vendor_id"
+    ]
+    assert current_supplier_payload["presentation"]["contract"]["nonempty_fields"] == [
+        "supplier_name"
+    ]
 
 
 def test_runtime_manifest_and_snapshot_hash_exact_payload_json() -> None:

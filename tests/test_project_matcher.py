@@ -65,3 +65,15 @@ def test_matcher_caches_repeated_inputs():
         SimpleNamespace(selected_names=set(), match_mode=MATCH_EXACT, mode=MODE_INCLUDE)
     )
     assert empty("anything") is True
+
+
+def test_legacy_chinese_mode_values_decode_without_changing_filter_behavior():
+    state = SimpleNamespace(
+        selected_names={"61 Irving Ave"},
+        match_mode="精确匹配",
+        mode="不包括",
+    )
+    matcher = FilteringMixin._v2_make_project_matcher(state)
+    assert matcher("61 Irving Ave") is False
+    assert matcher("72 Oak St") is True
+    assert FilteringMixin._v2_project_filter_match(state, addr_text="61 Irving Ave") is False

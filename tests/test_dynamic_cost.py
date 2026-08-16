@@ -12,6 +12,7 @@ from costflow.dynamic_cost import (
     display_flag,
     effective_in_dynamic,
     is_hard_excluded,
+    parse_in_dynamic_override,
 )
 
 
@@ -52,6 +53,17 @@ def test_user_override_wins_and_status_change_follows_default():
     assert effective_in_dynamic("Speed Request1", "Recalled") is False
 
 
+def test_api_and_legacy_override_values_share_one_boolean_contract():
+    for value in (True, "true", "TRUE", "yes", "YES", "1", "是"):
+        assert parse_in_dynamic_override(value) is True
+        assert effective_in_dynamic("Payment - Entity Expense", "Approved", value) is True
+    for value in (False, "false", "FALSE", "no", "NO", "0", "否"):
+        assert parse_in_dynamic_override(value) is False
+        assert effective_in_dynamic("Speed Request1", "Approved", value) is False
+    assert parse_in_dynamic_override("") is None
+    assert parse_in_dynamic_override("unknown") is None
+
+
 def test_d5_rejected_recalled_hard_exclude_even_with_yes_override():
     """D5(财务正确): 被打回(Rejected)/撤回(Recalled)→ 硬排除动态成本, 即便用户手动覆盖"是"也不计入。"""
     assert is_hard_excluded("Speed Request1", "Rejected") is True
@@ -77,6 +89,17 @@ def test_display_flag():
     # owner 2026-06-24: 计入显「是」, 不计入显「否」, 永不留空(两视角口径统一)。
     assert display_flag(True) == "是"
     assert display_flag(False) == "否"
+
+
+def test_display_flag_uses_current_ui_language():
+    from costflow.services.i18n import set_language
+
+    try:
+        set_language("en")
+        assert display_flag(True) == "Yes"
+        assert display_flag(False) == "No"
+    finally:
+        set_language("zh")
 
 
 def test_cost_summary_gated_by_include_in_dynamic_and_user_override(tmp_path):

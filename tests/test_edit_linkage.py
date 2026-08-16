@@ -84,3 +84,37 @@ def test_parent_row_popup_edit_propagates_to_main_grid(loaded_window):
     main_row = _grid_row(window, child.row_id)
     assert main_row is not None
     assert main_row.cells.get("remark") == "弹窗联动测试"
+
+
+def test_parent_row_popup_chrome_is_bilingual_without_translating_project(
+    loaded_window, monkeypatch
+):
+    from costflow.services.i18n import set_language
+
+    window = loaded_window
+    _select_projects(window, ["100 Main St"])
+    engine = window._costflow_split_engine
+    record = next(r for r in window._costflow_records if r.get("request_no") == "REQ-001")
+    parent = engine.rows_by_record[record.record_id][0]
+    child = engine.insert_child(parent.row_id)
+    captured = []
+    monkeypatch.setattr(
+        window,
+        "_v2_open_rowset_dialog",
+        lambda **kwargs: captured.append(kwargs),
+    )
+
+    try:
+        set_language("zh")
+        window._v2_show_parent_row_content(child.row_id)
+        set_language("en")
+        window._v2_show_parent_row_content(child.row_id)
+    finally:
+        set_language("zh")
+
+    assert len(captured) == 2
+    assert "100 Main St" in captured[0]["title"] and "100 Main St" in captured[1]["title"]
+    assert "上级行完整内容" in captured[0]["title"]
+    assert "Full Parent Row" in captured[1]["title"]
+    assert "一级拆分" in captured[0]["hint_text"]
+    assert "Level 1 Split" in captured[1]["hint_text"]

@@ -251,10 +251,49 @@ def test_flow_projection_empty_filter_reads_all_non_hidden_projects() -> None:
 
 
 def test_flow_projection_uses_keyset_cursor_and_stable_revision_hash() -> None:
-    from business_api.postgres_read_models import _apply_flow_query, _flow_detail
+    from business_api.postgres_read_models import (
+        _apply_flow_query,
+        _flow_detail,
+        _flow_text_condition,
+        _normalize_flow_query,
+    )
     from costflow.services.cloud_runtime import _canonical_flow_row_bytes
 
     runner = _ProjectionRunner()
+    stable_filter = _normalize_flow_query(
+        {
+            "filters": {
+                "request_no": {
+                    "text_mode": "starts_with",
+                    "text_query": "REQ",
+                    "text_mode2": "ends_with",
+                    "text_query2": "01",
+                    "text_join": "and",
+                }
+            },
+            "sorts": [],
+            "search": "",
+        }
+    )
+    legacy_filter = _normalize_flow_query(
+        {
+            "filters": {
+                "request_no": {
+                    "text_mode": "开头是",
+                    "text_query": "REQ",
+                    "text_mode2": "结尾是",
+                    "text_query2": "01",
+                    "text_join": "与",
+                }
+            },
+            "sorts": [],
+            "search": "",
+        }
+    )
+    assert stable_filter == legacy_filter
+    assert stable_filter["filters"]["request_no"]["text_mode"] == "starts_with"
+    assert stable_filter["filters"]["request_no"]["text_join"] == "and"
+    assert _flow_text_condition("starts_with", "req", "REQ-01") is True
     for row in runner.details:
         row["canonical_content_row"] = _canonical_flow_row_bytes(_flow_detail(row)).decode("utf-8")
     client = _client(runner)

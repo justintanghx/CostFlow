@@ -89,9 +89,15 @@ def test_login_form_authenticates_and_establishes_active_session_off_ui_thread(q
         form.close()
 
 
-def test_login_form_surfaces_session_diagnostics_and_does_not_submit(qapp):
+def test_login_form_surfaces_session_diagnostics_and_does_not_submit(qapp, monkeypatch):
     from costflow.services.cloud import CloudSessionReadyError
+    from costflow.services.i18n import t
     from costflow.views.cloud_login_dialog import LoginForm
+
+    monkeypatch.setattr(
+        "costflow.workers.cloud_session.log_exception",
+        lambda _exc, context="": "error.log",
+    )
 
     class _Client:
         is_configured = True
@@ -118,8 +124,10 @@ def test_login_form_surfaces_session_diagnostics_and_does_not_submit(qapp):
         form._on_login()
         assert _wait(qapp, lambda: form.btn_login.isEnabled())
         assert submitted == []
-        assert "session_not_active" in form.lbl_error.text()
+        assert t("login.active_session_missing.message") in form.lbl_error.text()
         assert "diag-login-1" in form.lbl_error.text()
+        assert "session registration failed" not in form.lbl_error.text()
+        assert "session_not_active" not in form.lbl_error.text()
     finally:
         form.close()
 
@@ -149,8 +157,14 @@ def test_legacy_login_dialog_without_cloud_client_fails_closed(qapp, monkeypatch
         dialog.close()
 
 
-def test_login_form_rejects_active_heartbeat_without_authoritative_identity(qapp):
+def test_login_form_rejects_active_heartbeat_without_authoritative_identity(qapp, monkeypatch):
+    from costflow.services.i18n import t
     from costflow.views.cloud_login_dialog import LoginForm
+
+    monkeypatch.setattr(
+        "costflow.workers.cloud_session.log_exception",
+        lambda _exc, context="": "error.log",
+    )
 
     class _Client:
         is_configured = True
@@ -189,7 +203,8 @@ def test_login_form_rejects_active_heartbeat_without_authoritative_identity(qapp
 
         assert _wait(qapp, lambda: form.btn_login.isEnabled())
         assert submitted == []
-        assert "identity" in form.lbl_error.text().lower()
+        assert t("login.identity_incomplete.message") in form.lbl_error.text()
+        assert "identity_incomplete" not in form.lbl_error.text()
     finally:
         form.close()
 

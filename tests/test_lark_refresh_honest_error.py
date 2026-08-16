@@ -94,6 +94,25 @@ def test_website_capture_profiles_are_task_data_paths(qapp, tmp_path) -> None:
     assert ramp.profile_dir.startswith(expected_root)
 
 
+def test_refresh_workers_emit_language_neutral_stage_protocol(qapp, tmp_path) -> None:
+    from costflow.integrations.ramp_refresh import RampDataRefreshWorker
+
+    messages = []
+    lark = SpeedLarkRefreshWorker(str(tmp_path))
+    ramp = RampDataRefreshWorker(str(tmp_path))
+    lark.progress.connect(messages.append)
+    ramp.progress.connect(messages.append)
+
+    lark.emit_stage_progress("fetching_latest", 5)
+    ramp.emit_stage_progress("parsing_ramp_file", 70)
+
+    assert messages == [
+        "__STAGE_ID__|fetching_latest|5",
+        "__STAGE_ID__|parsing_ramp_file|70",
+    ]
+    assert all("正在" not in message and "Fetching" not in message for message in messages)
+
+
 def test_ramp_capture_uses_persistent_playwright_after_human_authentication(
     qapp, tmp_path, monkeypatch
 ) -> None:

@@ -70,6 +70,8 @@ def test_controller_builds_read_only_actions_from_cloud_row_identity() -> None:
 
 
 def test_controller_disables_project_action_when_row_has_no_exact_project() -> None:
+    from costflow.services.i18n import set_language
+
     row = GridRow(
         row_id="flow-projection-speed-rk",
         record_id=1,
@@ -78,11 +80,19 @@ def test_controller_disables_project_action_when_row_has_no_exact_project() -> N
         raw_cells={"source_key": "speed_lark", "record_key": "speed_lark:request:cf-1"},
     )
 
-    actions = _Window()._v2_source_data_menu_actions(_Grid([row]), row.row_id)
+    try:
+        set_language("en")
+        actions = _Window()._v2_source_data_menu_actions(_Grid([row]), row.row_id)
 
-    assert actions[0].enabled is True
-    assert actions[1].enabled is False
-    assert "project" in actions[1].disabled_reason.casefold()
+        assert actions[0].enabled is True
+        assert actions[1].enabled is False
+        assert "project id" in actions[1].disabled_reason.casefold()
+
+        set_language("zh")
+        zh_actions = _Window()._v2_source_data_menu_actions(_Grid([row]), row.row_id)
+        assert "项目 id" in zh_actions[1].disabled_reason.casefold()
+    finally:
+        set_language("zh")
 
 
 def test_controller_never_recovers_missing_cloud_identity_from_local_runtime() -> None:

@@ -44,7 +44,8 @@ def test_recognized_vendor_edit_resolves_or_keeps_literal(loaded_window, sample_
 
 
 def test_recognized_vendor_empty_shows_label(loaded_window, sample_projects):
-    from costflow.constants import EMPTY_VENDOR_LABEL
+    from costflow.constants import EMPTY_VENDOR_BUCKET_ID
+    from costflow.services.i18n import t
 
     window = loaded_window
     _select(window, sample_projects)
@@ -61,7 +62,8 @@ def test_recognized_vendor_empty_shows_label(loaded_window, sample_projects):
     window._v2_refresh_all_views()
     main = _row(window, target.row_id)
     assert main is not None
-    assert main.cells.get("recognized_vendor_name") == EMPTY_VENDOR_LABEL
+    assert main.cells.get("recognized_vendor_name") == t("bucket.vendor.empty")
+    assert main.raw_cells.get("recognized_vendor_bucket_id") == EMPTY_VENDOR_BUCKET_ID
 
 
 def test_recognized_vendor_unmatched_shows_original_payee(loaded_window, sample_projects):

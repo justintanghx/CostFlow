@@ -1,40 +1,199 @@
-"""G1/G2(owner 2026-06-23): 数据源更新失败 / 下载失败时, **真实原因**要让用户看见, 不只埋日志。
+"""Source refresh/download status must be actionable without leaking raw failures."""
 
-- G2: 下载异常的行状态格带真因(截断 80 字), Lark/Ramp 两路径共用同一拼装函数。
-- G1: 数据源(Lark/Ramp)更新失败时, 真实失败原因进状态栏 tooltip + 弹窗 detail(不再只显「更新失败」)。
-"""
-
-from costflow.integrations.download import _status_with_cause
+from costflow.app.controllers.download_controller import _download_event_text
+from costflow.integrations.download import download_error_event
 
 
-def test_download_status_carries_real_cause():
-    # G2: 状态格带真因前缀 + 原始错误。
-    msg = _status_with_cause("❌ 执行异常", RuntimeError("Lark 未登录: 浏览器连不上"))
-    assert msg.startswith("❌ 执行异常: ")
-    assert "Lark 未登录" in msg
-    # 超长原因截断到 80 字(防状态格爆行)。
-    long = _status_with_cause("❌ Ramp 执行异常", RuntimeError("x" * 500))
-    assert len(long) == len("❌ Ramp 执行异常: ") + 80
+def test_download_status_is_structured_sanitized_and_retranslatable(
+    monkeypatch, tmp_path
+):
+    import costflow.services.error_guard as error_guard
+    from costflow.services.i18n import set_language
+
+    raw = "Lark 未登录: browser-secret-sentinel"
+    monkeypatch.setattr(error_guard, "_log_dir", str(tmp_path))
+    event = download_error_event(
+        "download.task.failed",
+        RuntimeError(raw),
+        context="test.download",
+        source="Lark",
+    )
+    assert event["severity"] == "error"
+    assert event["diagnostics_id"]
+    assert raw not in repr(event)
+
+    set_language("zh")
+    zh = _download_event_text(event)
+    assert "Lark 下载未完成" in zh
+    assert "诊断编号" in zh
+    assert raw not in zh
+    set_language("en")
+    try:
+        en = _download_event_text(event)
+        assert "Lark download did not complete" in en
+        assert "diagnostics ID" in en
+        assert raw not in en
+    finally:
+        set_language("zh")
 
 
-def test_refresh_failures_surface_real_cause(qapp, monkeypatch):
-    # G1: 全部数据源失败时, 状态栏文字=「数据源更新失败」, tooltip + 弹窗 detail 含每条真实原因。
-    from PyQt6.QtWidgets import QLabel, QMessageBox, QWidget
+def test_download_dashboard_retranslates_from_semantic_state(qapp):
+    from PyQt6.QtWidgets import QLabel, QWidget
 
-    from costflow.app.controllers.refresh import RefreshMixin
-
-    # conftest 只 mock 了 QDialog.exec; QMessageBox 自有 exec → 这里显式 mock 防模态阻塞。
-    monkeypatch.setattr(QMessageBox, "exec", lambda self, *a, **k: 0)
+    from costflow.app.controllers.download_controller import DownloadMixin
+    from costflow.services.i18n import set_language
 
     class _FakeWin(QWidget):
+        MAX_AUTO_RETRIES = 4
+        _v2_download_state = DownloadMixin._v2_download_state
+        _v2_render_download_dashboard = DownloadMixin._v2_render_download_dashboard
+        format_seconds = DownloadMixin.format_seconds
+
         def __init__(self):
             super().__init__()
-            self.refresh_failures = [
-                "Lark 流水: 登录失效, 浏览器自动化连不上",
-                "Ramp: 网络超时",
+            self.lbl_task_stats = QLabel(self)
+            self.lbl_file_stats = QLabel(self)
+            self.lbl_time_stats = QLabel(self)
+
+    win = _FakeWin()
+    state = win._v2_download_state()
+    state.update(
+        {
+            "phase": "auto_retry_wait",
+            "total_tasks": 3,
+            "downloaded_tasks": 2,
+            "remaining_tasks": 1,
+            "succeeded_tasks": 1,
+            "failed_tasks": 1,
+            "skipped_tasks": 0,
+            "succeeded_files": 7,
+            "estimated_total_seconds": 30,
+            "elapsed_seconds": 20,
+            "remaining_seconds": 10,
+            "retry_attempt": 2,
+            "retry_max": 4,
+            "retry_delay_seconds": 15,
+        }
+    )
+    set_language("zh")
+    win._v2_render_download_dashboard()
+    assert "第 2/4 次自动重试" in win.lbl_task_stats.text()
+    first = win.lbl_task_stats.text()
+    win._v2_render_download_dashboard()
+    assert win.lbl_task_stats.text() == first
+
+    set_language("en")
+    try:
+        win._v2_render_download_dashboard()
+        assert "Automatic retry 2/4" in win.lbl_task_stats.text()
+        assert "7 succeeded" in win.lbl_file_stats.text()
+        assert "00:00:20 elapsed" in win.lbl_time_stats.text()
+    finally:
+        set_language("zh")
+        win.deleteLater()
+
+
+def test_idle_and_active_download_rows_retranslate_from_semantic_state(qapp):
+    from PyQt6.QtWidgets import QWidget
+
+    from costflow.app.controllers.download_controller import DownloadMixin
+    from costflow.services.i18n import set_language
+
+    class _Model:
+        def __init__(self):
+            self.updates = []
+
+        def update_record(self, row, values):
+            self.updates.append((row, dict(values)))
+
+    class _FakeWin(QWidget):
+        _v2_retranslate_download_rows = DownloadMixin._v2_retranslate_download_rows
+        _v2_render_download_row_state = staticmethod(
+            DownloadMixin._v2_render_download_row_state
+        )
+
+        def __init__(self):
+            super().__init__()
+            self._v2_dyn_grid = None
+            self.active_tasks_by_row = {
+                1: {"record_id": 2},
+            }
+            self._v2_download_status_by_record = {
+                2: {
+                    "scan_pending": False,
+                    "actual": 1,
+                    "expected": 1,
+                    "status_event": {
+                        "message_key": "download.task.complete",
+                        "params": {
+                            "source": "Lark",
+                            "downloaded": 1,
+                            "skipped": 0,
+                            "failed": 0,
+                        },
+                    },
+                    "validation_event": {
+                        "message_key": "download.validation.match"
+                    },
+                    "progress_downloaded": 1,
+                    "progress_total": 1,
+                }
+            }
+            self.filtered_records = [
+                {
+                    "record_id": 1,
+                    "_download_status_state": {
+                        "scan_pending": True,
+                        "status_event": {"message_key": "download.task.waiting"},
+                        "validation_event": {
+                            "message_key": "download.validation.waiting"
+                        },
+                    },
+                },
+                {"record_id": 2},
             ]
+            self.table_model = _Model()
+
+        def _v2_refresh_download_cells(self):
+            pass
+
+    win = _FakeWin()
+    set_language("en")
+    try:
+        win._v2_retranslate_download_rows()
+        assert win.filtered_records[0]["web_count_text"] == "Waiting for scan"
+        assert win.filtered_records[0]["task_status_text"] == "Waiting"
+        assert "Lark download complete" in win.filtered_records[1]["task_status_text"]
+        assert win.filtered_records[1]["validation_text"] == "Counts match"
+    finally:
+        set_language("zh")
+        win.deleteLater()
+
+
+def test_refresh_failures_hide_raw_cause_and_retranslate(qapp, monkeypatch, tmp_path):
+    from PyQt6.QtWidgets import QLabel, QMessageBox, QWidget
+
+    import costflow.services.error_guard as error_guard
+    from costflow.app.controllers.refresh import RefreshMixin
+    from costflow.constants import SOURCE_RAMP, SOURCE_SPEED_LARK
+    from costflow.services.i18n import set_language
+
+    details = []
+    monkeypatch.setattr(error_guard, "_log_dir", str(tmp_path))
+    monkeypatch.setattr(
+        QMessageBox,
+        "exec",
+        lambda self, *a, **k: details.append(self.detailedText()) or 0,
+    )
+
+    class _FakeWin(RefreshMixin, QWidget):
+        def __init__(self):
+            super().__init__()
+            self.refresh_failures = []
             self.refresh_successes = []
+            self.refresh_results = {}
             self.lbl_excel_status = QLabel(self)
+            self.source_meta_calls = []
 
         def refresh_active(self):
             return False
@@ -42,29 +201,61 @@ def test_refresh_failures_surface_real_cause(qapp, monkeypatch):
         def restore_after_refresh(self):
             pass
 
+        def _set_source_meta(self, source_key, **values):
+            self.source_meta_calls.append((source_key, values))
+
     win = _FakeWin()
-    # 直接跑真实方法(不重写逻辑)→ 验证真因确实流到用户可见处。
-    RefreshMixin.finish_combined_refresh_if_ready(win)
+    set_language("zh")
+    win._v2_record_source_refresh_failure(
+        SOURCE_SPEED_LARK,
+        RuntimeError("登录失效, 浏览器自动化连不上"),
+    )
+    win._v2_record_source_refresh_failure(SOURCE_RAMP, RuntimeError("网络超时"))
+    win.finish_combined_refresh_if_ready()
     tip = win.lbl_excel_status.toolTip()
-    assert "登录失效" in tip  # 真因 1
-    assert "网络超时" in tip  # 真因 2
+    assert "登录失效" not in tip
+    assert "网络超时" not in tip
+    assert "诊断编号" in tip
+    assert details and "诊断编号" in details[-1]
+    assert "浏览器自动化" not in details[-1]
     assert win.lbl_excel_status.text() == "数据源更新失败"
+    assert all("登录失效" not in values["detail"] for _, values in win.source_meta_calls)
+
+    set_language("en")
+    try:
+        win._v2_render_source_refresh_statuses()
+        assert win.lbl_excel_status.text() == "Source update failed"
+        assert "diagnostics ID" in win.lbl_excel_status.toolTip()
+        assert "Speed Lark" in win.lbl_excel_status.toolTip()
+        assert "登录失效" not in win.lbl_excel_status.toolTip()
+    finally:
+        set_language("zh")
     win.deleteLater()
 
 
-def test_refresh_partial_failure_still_surfaces_cause(qapp, monkeypatch):
-    # G1: 部分成功部分失败时, 失败真因仍进 tooltip(不被「部分成功」掩盖)。
+def test_refresh_partial_failure_preserves_source_identity_not_raw_cause(qapp, monkeypatch):
     from PyQt6.QtWidgets import QLabel, QMessageBox, QWidget
 
     from costflow.app.controllers.refresh import RefreshMixin
+    from costflow.constants import SOURCE_RAMP, SOURCE_SPEED_LARK
 
     monkeypatch.setattr(QMessageBox, "exec", lambda self, *a, **k: 0)
 
-    class _FakeWin(QWidget):
+    class _FakeWin(RefreshMixin, QWidget):
         def __init__(self):
             super().__init__()
-            self.refresh_failures = ["Ramp: 链接已失效(403)"]
-            self.refresh_successes = ["Lark 流水"]
+            self.refresh_failures = [
+                {
+                    "source_key": SOURCE_RAMP,
+                    "facts": {
+                        "code": "provider_link_expired",
+                        "diagnostics_id": "diag-ramp-403",
+                        "operation_id": "",
+                        "status": 403,
+                    },
+                }
+            ]
+            self.refresh_successes = [SOURCE_SPEED_LARK]
             self.lbl_excel_status = QLabel(self)
 
         def refresh_active(self):
@@ -74,7 +265,9 @@ def test_refresh_partial_failure_still_surfaces_cause(qapp, monkeypatch):
             pass
 
     win = _FakeWin()
-    RefreshMixin.finish_combined_refresh_if_ready(win)
-    assert "链接已失效" in win.lbl_excel_status.toolTip()
+    win.finish_combined_refresh_if_ready()
+    assert "链接已失效" not in win.lbl_excel_status.toolTip()
+    assert "diag-ramp-403" in win.lbl_excel_status.toolTip()
+    assert "Ramp" in win.lbl_excel_status.toolTip()
     assert "部分" in win.lbl_excel_status.text()
     win.deleteLater()

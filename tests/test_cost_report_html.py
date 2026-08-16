@@ -103,7 +103,7 @@ class RenderDynamicReportTest(unittest.TestCase):
         html = render_dynamic_report_html(report)
         self.assertIn("560 Madrone", html)
         self.assertIn("bob@x.com", html)  # 编制人
-        self.assertIn("report_snapshot:abc", html)
+        self.assertNotIn("report_snapshot:abc", html)
         self.assertIn("report-1", html)
         # 条20: 原「二预算」+「三动态对比」合并为一节 → 四节(项目信息/预算与动态对比/上期对比/预警)。
         for section in [

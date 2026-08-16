@@ -156,7 +156,13 @@ def test_hierarchy_export_failure_prompt_uses_current_ui_language_after_restore(
     monkeypatch.setattr(win, "_v2_export_capture_state", lambda: {})
     monkeypatch.setattr(win, "_v2_export_restore_state", lambda saved: None)
     monkeypatch.setattr(win, "_v2_export_scope_to_project", lambda pid, name: None)
-    monkeypatch.setattr(win, "_V2_EXPORT_VIEWS", [])
+    raw_sentinel = "raw-export-secret"
+    monkeypatch.setattr(win, "_V2_EXPORT_VIEWS", [("grid", "flow", "view.flow")])
+    monkeypatch.setattr(
+        win,
+        "_v2_export_render_view",
+        lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError(raw_sentinel)),
+    )
     monkeypatch.setattr(
         QMessageBox,
         "warning",
@@ -176,6 +182,8 @@ def test_hierarchy_export_failure_prompt_uses_current_ui_language_after_restore(
 
     assert warnings
     _assert_no_cjk([text for pair in warnings for text in pair], where="hierarchy export warning")
+    assert raw_sentinel not in "\n".join(text for pair in warnings for text in pair)
+    assert "diagnostic ID" in warnings[0][1]
 
 
 def test_export_resolve_all_projects_prompt_is_english(loaded_window, monkeypatch):

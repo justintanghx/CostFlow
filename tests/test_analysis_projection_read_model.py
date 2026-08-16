@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from business_api import create_app
 from business_api.analysis_projections import (
+    _build_empty_flow_cost_code_rows,
     _p1_ledger_contracts,
     _supplier_row,
     read_analysis_projection,
@@ -25,7 +26,12 @@ from business_api.runtime_snapshots import (
 )
 from business_api.semantic_view_surface import _semantic_details
 from costflow.app.controllers.cloud_authority import CloudAuthorityMixin
-from costflow.cost_logic import FEE_SUBCONTRACTOR, classify_fee_category
+from costflow.constants import (
+    EMPTY_VENDOR_BUCKET_ID,
+    LEGACY_EMPTY_VENDOR_LABEL,
+    UNCATEGORIZED_COST_CODE_BUCKET_ID,
+)
+from costflow.cost_logic import FEE_SUBCONTRACTOR, classify_fee_category, fee_category_key
 from costflow.services.analysis_views import build_cost_metrics_analysis_view
 from costflow.services.cloud_financial_display import (
     _sum_authoritative_column,
@@ -39,6 +45,7 @@ from costflow.services.cloud_view_authority import (
 from costflow.services.runtime_presentation import (
     COST_CODE_SHARED_COLUMNS,
     COST_CODE_SOURCE_SHARED_COLUMNS,
+    LEGACY_PRESENTATION_CONTRACT_VERSION,
     cost_code_display_aliases,
 )
 from costflow.views.grid_columns import ViewMode, visible_columns
@@ -87,6 +94,34 @@ def test_cost_code_display_preserves_explicit_unrecognized_detail() -> None:
 
     assert aliases["recognized_cost_code"] == ""
     assert aliases["sw_cost_code"] == ""
+
+
+def test_cost_code_v1_wire_keeps_released_display_while_v2_uses_semantics() -> None:
+    values = {
+        "row_kind": "detail",
+        "level": 2,
+        "flow_reason": "Approved work",
+        "flow_details": "Framing",
+        "flow_project": "Alpha",
+        "include_in_dynamic": "no",
+        "has_attachment": True,
+        "attachment_count": "3 files",
+    }
+
+    legacy = cost_code_display_aliases(
+        values,
+        presentation_contract_version=LEGACY_PRESENTATION_CONTRACT_VERSION,
+    )
+    current = cost_code_display_aliases(values)
+
+    assert legacy["flow_detail"] == "【原因】Approved work\n【明细】Framing\n【归属】Alpha"
+    assert legacy["include_in_dynamic"] == "否"
+    assert legacy["attachment"] == "有/3"
+    assert legacy["split_row_type"] == "拆分项目行"
+    assert current["flow_detail"] == "Approved work\nFraming\nAlpha"
+    assert current["include_in_dynamic"] == "no"
+    assert current["attachment"] == "yes"
+    assert current["split_row_type"] == "split.row_type.project"
 
 
 def test_cost_code_footer_uses_source_row_identity_for_leaf_only_sum() -> None:
@@ -739,6 +774,8 @@ def test_supplier_projection_is_scoped_keyset_revisioned_and_cacheable() -> None
     assert "project_id=any" not in supplier_sql.replace(" ", "")
     assert " offset " not in f" {supplier_sql} "
     assert " limit %s" in supplier_sql
+
+
     assert all("other-org" not in str(call_params) for _sql, call_params in runner.calls)
 
     stale_runner = _AnalysisRunner()
@@ -790,6 +827,100 @@ def test_supplier_projection_is_scoped_keyset_revisioned_and_cacheable() -> None
         "supplier:unmatched:Mystery Payee 2",
     ]
     assert len(row_keys) == len(set(row_keys))
+
+
+def test_supplier_runtime_presentation_accepts_named_unmatched_rows_without_vendor_id() -> None:
+    payload = {
+        "view_key": "supplier",
+        "rows": [
+            {
+                "row_key": "supplier:unmatched:Mystery Payee",
+                "section": "unconfirmed",
+                "group_key": "unmatched:Mystery Payee",
+                "values": {
+                    "vendor_id": "",
+                    "vendor_number": "",
+                    "vendor_name": "Mystery Payee",
+                    "vendor_scope_of_work": "",
+                    "flow_count": 1,
+                    "split_amount": 7.0,
+                },
+            }
+        ],
+        "project_ids": ["project-1"],
+        "component_revisions": {"project_count": 1},
+        "source_complete": True,
+        "empty_authority_verified": False,
+        "projection_revision": "supplier:12",
+    }
+
+    normalized = normalize_runtime_snapshot("supplier", payload)
+    legacy = normalize_runtime_snapshot(
+        "supplier",
+        payload,
+        presentation_contract_version=LEGACY_PRESENTATION_CONTRACT_VERSION,
+    )
+
+    assert normalized["state"] == "ready"
+    assert normalized["missing_requirements"] == []
+    assert normalized["presentation"]["contract"]["nonempty_fields"] == ["supplier_name"]
+    assert legacy["state"] == "ready"
+    assert legacy["missing_requirements"] == []
+    assert legacy["presentation"]["contract"]["nonempty_fields"] == ["vendor_id"]
+    assert "supplier_name" in legacy["presentation"]["contract"]["optional_value_fields"]
+    assert "vendor_id" not in legacy["presentation"]["contract"]["optional_value_fields"]
+    values = normalized["rows"][0]["values"]
+    assert values["vendor_id"] == ""
+    assert values["supplier_name"] == "Mystery Payee"
+
+    empty_bucket = {
+        **payload,
+        "rows": [
+            {
+                **payload["rows"][0],
+                "row_key": "supplier:empty:",
+                "group_key": "empty:",
+                "values": {**payload["rows"][0]["values"], "vendor_name": ""},
+            }
+        ],
+    }
+    normalized_empty_bucket = normalize_runtime_snapshot("supplier", empty_bucket)
+    legacy_empty_bucket = normalize_runtime_snapshot(
+        "supplier",
+        empty_bucket,
+        presentation_contract_version=LEGACY_PRESENTATION_CONTRACT_VERSION,
+    )
+    assert normalized_empty_bucket["state"] == "ready"
+    assert normalized_empty_bucket["missing_requirements"] == []
+    assert normalized_empty_bucket["rows"][0]["values"]["supplier_name"] == (
+        EMPTY_VENDOR_BUCKET_ID
+    )
+    assert legacy_empty_bucket["state"] == "ready"
+    assert legacy_empty_bucket["missing_requirements"] == []
+    assert legacy_empty_bucket["rows"][0]["values"]["supplier_name"] == (
+        LEGACY_EMPTY_VENDOR_LABEL
+    )
+
+    unnamed = {
+        **empty_bucket,
+        "rows": [
+            {
+                **empty_bucket["rows"][0],
+                "row_key": "supplier:unmatched:",
+                "group_key": "unmatched:",
+            }
+        ],
+    }
+    invalid = normalize_runtime_snapshot("supplier", unnamed)
+    invalid_legacy = normalize_runtime_snapshot(
+        "supplier",
+        unnamed,
+        presentation_contract_version=LEGACY_PRESENTATION_CONTRACT_VERSION,
+    )
+    assert invalid["state"] == "incomplete"
+    assert invalid["missing_requirements"] == ["rows.supplier_name.empty"]
+    assert invalid_legacy["state"] == "incomplete"
+    assert invalid_legacy["missing_requirements"] == ["rows.supplier_name.empty"]
 
 
 def test_cost_code_analysis_projection_is_bounded_revisioned_and_keyset_paginated() -> None:
@@ -979,6 +1110,22 @@ def test_empty_flow_scope_uses_project_rollup_facts_instead_of_publishing_blank_
     assert all(row["values"]["flow_count"] == 0 for row in dictionary_only["rows"])
 
 
+def test_uncategorized_cost_code_keeps_legacy_display_and_adds_semantic_identity() -> None:
+    rows = _build_empty_flow_cost_code_rows(
+        {
+            "entries": {"(unrecognized)": {}},
+            "facts": {"(unrecognized)": {"cost_code": "(unrecognized)"}},
+            "contract_displays": {},
+        }
+    )
+
+    assert len(rows) == 1
+    values = rows[0]["values"]
+    assert values["cc_code"] == "(未分类)"
+    assert values["cost_code_key"] == UNCATEGORIZED_COST_CODE_BUCKET_ID
+    assert values["scope_cost_code_key"] == UNCATEGORIZED_COST_CODE_BUCKET_ID
+
+
 def test_cost_code_projection_leaves_missing_immediate_parent_unbound() -> None:
     runner = _AnalysisRunner()
     runner.cost_code_rows.extend(
@@ -1045,6 +1192,10 @@ def test_fee_category_analysis_projection_matches_local_no_contract_oracle() -> 
     headers = [row["values"] for row in payload["rows"] if row["values"]["row_kind"] == "header"]
     details = [row["values"] for row in payload["rows"] if row["values"]["row_kind"] == "detail"]
     assert [row["fee_category"] for row in headers] == expected
+    assert [row["fee_category_key"] for row in headers] == [
+        fee_category_key(value) for value in expected
+    ]
+    assert all(row["fee_leaf_code_count"] == 1 for row in headers)
     assert [row["fee_incurred_dynamic_cost"] for row in headers] == [
         "30.00",
         "20.00",
@@ -1092,7 +1243,9 @@ def test_fee_category_uses_leaf_description_for_preserved_raw_cost_code() -> Non
     raw_detail = next(row for row in details if row["scope_cost_code"] == "12-30-0010")
     # P1 classifies preserved raw codes from the live dictionary entry only;
     # a recognition snapshot description is not a dictionary substitute.
-    assert raw_detail["parent_row_key"] == (f"fee:{classify_fee_category('12-30-0010', '')}")
+    assert raw_detail["parent_row_key"] == (
+        f"fee:{fee_category_key(classify_fee_category('12-30-0010', ''))}"
+    )
 
 
 def test_cost_code_contract_amount_is_exact_x_slash_y_display_and_numeric_footer_fact() -> None:
@@ -1497,6 +1650,7 @@ def test_payment_projection_is_flat_zero_filled_and_revision_scoped() -> None:
                 "project_id": "project-1",
                 "project_name": "Project One",
                 "cost_code": "01 Raw Scope",
+                "cost_code_key": "01 Raw Scope",
                 "cost_code_description": "Labor",
                 "cost_code_description_zh": "人工",
                 "budget_amount": 100.0,
@@ -1504,6 +1658,8 @@ def test_payment_projection_is_flat_zero_filled_and_revision_scoped() -> None:
                 "incurred_cost": 10.0,
                 "period_start": "2026-01-01",
                 "period_label": "26M1",
+                "period_key": "26M1",
+                "granularity": "month",
                 "payment_amount": 10.0,
             },
         }
@@ -1831,12 +1987,48 @@ def test_cost_code_provider_runtime_qt_footer_contract_is_end_to_end() -> None:
     }
     assert all(row.merge_group == labor_header.merge_group for row in labor_details)
     first_detail = labor_details[0]
-    assert first_detail.raw_cells["flow_detail"] == (
-        "【原因】Labor\n【明细】First split\n【归属】Project detail"
+    assert first_detail.raw_cells["flow_detail"] == "Labor\nSecond split\nProject detail"
+    assert first_detail.raw_cells["attachment"] == "yes"
+    assert first_detail.raw_cells["include_in_dynamic"] == "yes"
+    assert first_detail.raw_cells["split_row_type"] == "split.row_type.cost_code"
+    assert first_detail.cells["flow_detail"] == (
+        "【原因】Labor\n【明细】Second split\n【归属】Project detail"
     )
-    assert first_detail.raw_cells["attachment"] == "有/2"
-    assert first_detail.raw_cells["include_in_dynamic"] == "是"
-    assert first_detail.raw_cells["split_row_type"] == "拆分科目行"
+    assert first_detail.cells["attachment"] == "有/2"
+    assert first_detail.cells["include_in_dynamic"] == "是"
+    assert first_detail.cells["split_row_type"] == "拆分科目行"
+
+    from costflow.services.i18n import set_language
+
+    raw_before = deepcopy(first_detail.raw_cells)
+    window._v2_cloud_snapshot = snapshot
+    window._v2_view_mode = ViewMode.COST_CODE
+    window._v2_base_grid_rows = rows
+    window._v2_cloud_flow_base_rows = []
+    window._v2_dyn_grid = None
+    window._v2_cloud_financial_display = None
+    try:
+        set_language("en")
+        CloudAuthorityMixin._v2_retranslate_loaded_cloud_rows(window)
+        assert first_detail.raw_cells == raw_before
+        assert first_detail.cells["flow_detail"] == (
+            "[Reason] Labor\n[Details] Second split\n[Project] Project detail"
+        )
+        assert first_detail.cells["attachment"] == "Yes/2"
+        assert first_detail.cells["include_in_dynamic"] == "Yes"
+        assert first_detail.cells["split_row_type"] == "Cost Code Split Row"
+
+        set_language("zh")
+        CloudAuthorityMixin._v2_retranslate_loaded_cloud_rows(window)
+        assert first_detail.raw_cells == raw_before
+        assert first_detail.cells["flow_detail"] == (
+            "【原因】Labor\n【明细】Second split\n【归属】Project detail"
+        )
+        assert first_detail.cells["attachment"] == "有/2"
+        assert first_detail.cells["include_in_dynamic"] == "是"
+        assert first_detail.cells["split_row_type"] == "拆分科目行"
+    finally:
+        set_language("zh")
     assert first_detail.raw_cells["recognized_cost_code"] == "01-00-0010 Framing Labor"
     assert first_detail.raw_cells["payee"] == "Worker Payee"
     assert first_detail.raw_cells["download_info"] == "0 / —"

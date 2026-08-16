@@ -12,9 +12,10 @@
   清单地址 `update.manifest_url` 默认空=关闭；你在服务器配好 COS 放 `manifest.json` 后填入即生效。
 - **翻译** 走本地 Ollama 模型 `maternion/hy-mt2:1.8b`（需在发布机 `ollama pull`）+ 云端 AI 网关兜底；
   **不把 GB 模型打进 EXE**（它是 Ollama 模型，不是 Python 包）。
-- **全量 app 中英 i18n**：`services/uitext.install_global_ui_translation()` 在 `main()` 建 QApplication 后
-  装一层全局挂钩，让 `QMessageBox/窗口标题/标签/按钮/动作/工具提示` 落地前都过 `i18n.label()` 反查英文；
-  词条表 `i18n_strings.py`（手工 + 930 条自动收割）。**零风险**：中文界面或未登记串原样直通。
+- **全量 app 中英 i18n**：产品拥有的菜单、窗口、标签、按钮、动作、工具提示和导出表头均在调用点持有
+  稳定 translation key，并通过 `i18n.t()` / `i18n.t_for_language()` 显式渲染；运行时不安装全局 Qt
+  文本挂钩，也不通过显示文字反查 key。公司字典、项目名、源文件单元格和其它业务值始终原样显示，
+  未知自定义值不会被系统词条误翻译。
 
 ## 1. 构建 EXE（在你这台 Windows 机器跑） ✅ 已实测通过
 > **已在本机（Python 3.14.4 / PyInstaller 6.21）实际构建成功并自检通过**，产物
@@ -31,9 +32,10 @@ pyinstaller CostFlow.spec --noconfirm
 **冻结自检（无需开窗即可验证打包完整性）：**
 ```powershell
 dist\CostFlow\CostFlow.exe --self-test dist\CostFlow\_selftest.txt
-# 看 _selftest.txt 末行是否 SELFTEST_OK：逐个 import 重型/原生依赖 + 建离屏 QApplication + 装 i18n 挂钩。
+# 看 _selftest.txt 末行是否 SELFTEST_OK：逐个 import 重型/原生依赖 + 建离屏 QApplication +
+# 校验显式 i18n 词条注册及 Qt key 渲染。
 ```
-本机已验证：所有 import OK / QApplication OK / i18n hook OK / `SELFTEST_OK`。
+本机已验证：所有 import OK / QApplication OK / explicit i18n registry + Qt key render OK / `SELFTEST_OK`。
 
 **仍可能要处理的点（换机/重装环境时）：**
 - `playwright` 浏览器内核 ~150MB **不在包里**（它不是 Python 包），用 Lark/Ramp 抓取前需

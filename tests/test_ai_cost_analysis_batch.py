@@ -580,7 +580,7 @@ def test_vision_fn_swallows_other_errors(qapp):
     assert vfn(b"x", "p") == ""
 
 
-def test_batch_on_one_records_failure_reason(qapp):
+def test_batch_on_one_records_failure_reason(qapp, monkeypatch):
     """Bug3: 批量逐条空结果收集真因(完成弹窗据此逐条列出可诊断)。"""
     from costflow.app.controllers.analysis import AnalysisMixin
 
@@ -588,9 +588,19 @@ def test_batch_on_one_records_failure_reason(qapp):
         _v2_ai_cost_batch_stats = {"saved": 0, "empty": 0, "failures": []}
         _v2_ai_cost_batch_recs = {}  # rec=None → 标签回退 f"流程 {rid}"
 
+    monkeypatch.setattr(
+        "costflow.app.controllers.analysis.record_error_diagnostic",
+        lambda *_args, **_kwargs: "diag-batch-7",
+    )
     s = _S()
     AnalysisMixin._v2_ai_cost_batch_on_one(s, 7, {"rows": [], "error": "段一分析失败: 网关不可用"})
     assert s._v2_ai_cost_batch_stats["empty"] == 1
     fails = s._v2_ai_cost_batch_stats["failures"]
-    assert fails and fails[0][0] == "流程 7"
-    assert "网关不可用" in fails[0][1]
+    assert fails == [
+        {
+            "label": "流程 7",
+            "reason_code": "analysis_failed",
+            "diagnostics_id": "diag-batch-7",
+        }
+    ]
+    assert "网关不可用" not in repr(fails)

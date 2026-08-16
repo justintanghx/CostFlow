@@ -2,8 +2,12 @@
 source-derived columns are visually distinct from the user-editable recognized
 columns. Guard the renamed labels against regressions."""
 
-from costflow.services.i18n import label_for_language
-from costflow.views.grid_columns import COLUMNS, ViewMode, visible_columns
+from costflow.views.grid_columns import (
+    COLUMNS,
+    ViewMode,
+    column_title_for_language,
+    visible_columns,
+)
 
 LABEL_BY_KEY = {c.key: c.label for c in COLUMNS}
 
@@ -26,19 +30,99 @@ def test_old_flow_labels_are_gone():
 
 
 def test_cost_code_dictionary_system_headers_render_in_both_languages() -> None:
-    labels = [column.label for column in visible_columns(ViewMode.COST_CODE_DICT)]
+    columns = visible_columns(ViewMode.COST_CODE_DICT)
 
-    assert [label_for_language(value, "zh") for value in labels] == [
+    assert [column_title_for_language(column.key, column.label, "zh") for column in columns] == [
         "科目代码",
         "英文描述",
         "中文描述",
         "英文范围说明",
         "范围",
     ]
-    assert [label_for_language(value, "en") for value in labels] == [
+    assert [column_title_for_language(column.key, column.label, "en") for column in columns] == [
         "Cost Code",
         "Description",
         "Description (CN)",
         "Explanation of Scope",
         "Scope",
     ]
+
+
+def test_legacy_record_table_system_headers_have_explicit_bilingual_keys(qapp) -> None:
+    from PyQt6.QtCore import Qt
+
+    from costflow.services.i18n import (
+        current_language,
+        set_language,
+        t_for_language,
+    )
+    from costflow.views.app_widgets import RecordTableModel
+
+    for key, chinese_label in RecordTableModel.COLUMNS:
+        translation_key = f"record_table.column.{key}"
+        assert t_for_language(translation_key, "zh", chinese_label) == chinese_label
+        english_label = t_for_language(translation_key, "en", chinese_label)
+        assert not any("\u4e00" <= char <= "\u9fff" for char in english_label), (
+            key,
+            english_label,
+        )
+
+    model = RecordTableModel()
+    model.set_records([{"display_type": "公司业务值"}])
+    original = current_language()
+    try:
+        set_language("zh")
+        chinese_header = model.headerData(
+            0,
+            Qt.Orientation.Horizontal,
+            Qt.ItemDataRole.DisplayRole,
+        )
+        set_language("en")
+        model.retranslate()
+        english_header = model.headerData(
+            0,
+            Qt.Orientation.Horizontal,
+            Qt.ItemDataRole.DisplayRole,
+        )
+        business_value = model.data(model.index(0, 0), Qt.ItemDataRole.DisplayRole)
+    finally:
+        set_language(original)
+
+    assert chinese_header == "类型"
+    assert english_header == "Type"
+    assert business_value == "公司业务值"
+
+
+def test_semantic_grid_tooltip_rerenders_without_rebuilding_rows(qapp) -> None:
+    from PyQt6.QtCore import Qt
+
+    from costflow.services.i18n import current_language, set_language
+    from costflow.views.grid import GridModel
+    from costflow.views.grid_columns import GridRow
+
+    row = GridRow(row_id="draft", record_id=-1, level=0)
+    row.tooltips["project_info_project_id"] = {
+        "message_key": "grid.tooltip.project_info.create",
+        "params": {},
+    }
+    model = GridModel()
+    model.set_state(rows=[row], mode=ViewMode.PROJECT_INFO)
+    column = next(
+        index
+        for index, item in enumerate(model.columns())
+        if item.key == "project_info_project_id"
+    )
+    index = model.index(0, column)
+
+    original = current_language()
+    try:
+        set_language("zh")
+        chinese = model.data(index, Qt.ItemDataRole.ToolTipRole)
+        set_language("en")
+        english = model.data(index, Qt.ItemDataRole.ToolTipRole)
+    finally:
+        set_language(original)
+
+    assert "项目编号" in chinese
+    assert "project number" in english
+    assert chinese != english

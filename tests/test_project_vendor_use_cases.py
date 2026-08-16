@@ -296,8 +296,16 @@ def test_project_duplicate_number_and_name_are_rejected() -> None:
     )
     assert duplicate_number.ok is False
     assert "already exists" in duplicate_number.message
+    assert duplicate_number.diagnostics == {
+        "reason_code": "project_duplicate_number",
+        "reason_params": {"value": "P-002"},
+    }
     assert duplicate_name.ok is False
     assert "already exists" in duplicate_name.message
+    assert duplicate_name.diagnostics == {
+        "reason_code": "project_duplicate_name",
+        "reason_params": {"value": "Beta"},
+    }
     assert business.sync_events == []
     assert business.audit_events == []
     assert cache.invalidations == []
@@ -317,6 +325,7 @@ def test_project_hidden_uid_edit_is_rejected() -> None:
     )
     assert result.ok is False
     assert "hidden" in result.message
+    assert result.diagnostics["reason_code"] == "project_hidden_uid"
     assert business.sync_events == []
     assert business.audit_events == []
     assert cache.invalidations == []
@@ -337,6 +346,10 @@ def test_project_permission_denied_does_not_write() -> None:
     )
     assert result.ok is False
     assert result.message == "Denied for test."
+    assert result.diagnostics == {
+        "reason_code": "permission_denied",
+        "reason_params": {},
+    }
     assert perms.checks == [("user-2", "proj-1")]
     assert repo.mutations == []
     assert business.sync_events == []
@@ -445,7 +458,11 @@ def test_vendor_duplicate_number_and_name_are_rejected() -> None:
         )
     )
     assert duplicate_number.ok is False
+    assert duplicate_number.diagnostics["reason_code"] == "vendor_duplicate_number"
+    assert duplicate_number.diagnostics["reason_params"] == {"value": "V-002"}
     assert duplicate_name.ok is False
+    assert duplicate_name.diagnostics["reason_code"] == "vendor_duplicate_name"
+    assert duplicate_name.diagnostics["reason_params"] == {"value": "Beacon"}
     assert business.sync_events == []
     assert business.audit_events == []
     assert cache.invalidations == []
@@ -466,6 +483,7 @@ def test_vendor_hidden_uid_edit_and_permission_denial_do_not_write() -> None:
         )
     )
     assert hidden.ok is False
+    assert hidden.diagnostics["reason_code"] == "vendor_hidden_uid"
     permissions = FakePermissions(allowed=False, reason="No vendor edit.")
     use_case, _, denied_business, denied_cache = _vendor_use_case(
         repo,
@@ -484,6 +502,7 @@ def test_vendor_hidden_uid_edit_and_permission_denial_do_not_write() -> None:
     )
     assert denied.ok is False
     assert denied.message == "No vendor edit."
+    assert denied.diagnostics["reason_code"] == "permission_denied"
     assert business.sync_events == []
     assert business.audit_events == []
     assert cache.invalidations == []
@@ -510,4 +529,28 @@ def test_vendor_noop_skips_sync_and_audit() -> None:
     assert result.changed is False
     assert business.sync_events == []
     assert business.audit_events == []
+    assert cache.invalidations == []
+
+
+def test_vendor_non_identity_field_requires_vendor_id_with_stable_reason() -> None:
+    repo = FakeVendorRepository({})
+    use_case, _, business, cache = _vendor_use_case(repo)
+    result = use_case.execute(
+        VendorMasterEditCommand(
+            actor_user_id="user-1",
+            vendor_uid="",
+            vendor_number="",
+            vendor_name="",
+            field_key="vendor_scope_of_work",
+            old_value="",
+            new_value="Electrical",
+        )
+    )
+    assert result.ok is False
+    assert result.diagnostics == {
+        "reason_code": "vendor_id_required",
+        "reason_params": {},
+    }
+    assert repo.mutations == []
+    assert business.sync_events == []
     assert cache.invalidations == []

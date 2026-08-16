@@ -105,7 +105,10 @@ class CostCodeTreeTest(unittest.TestCase):
             project_resolver=ProjectResolver(_proj()),
         )
         unclassified_idx = next(
-            i for i, row in enumerate(rows) if row.raw_cells.get("cc_code") == "(未分类)"
+            i
+            for i, row in enumerate(rows)
+            if row.raw_cells.get("cc_code")
+            == "__costflow_bucket__:cost_code:uncategorized"
         )
         unclassified = rows[unclassified_idx]
         self.assertTrue(unclassified.is_group)
@@ -122,7 +125,9 @@ class CostCodeTreeTest(unittest.TestCase):
         detail_rows = [
             i
             for i, row in enumerate(rows)
-            if row.record_id >= 0 and row.raw_cells.get("cc_code") == "(未分类)"
+            if row.record_id >= 0
+            and row.raw_cells.get("cc_code")
+            == "__costflow_bucket__:cost_code:uncategorized"
         ]
         self.assertTrue(detail_rows)
         self.assertTrue(all(grid.isRowHidden(i) for i in detail_rows))

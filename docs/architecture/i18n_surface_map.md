@@ -57,7 +57,7 @@ system-text surfaces that must be validated.
 | `sync_conflict_audit` | Sync, conflict inbox, audit | Background sync badge, conflict inbox, explicit overwrite or adopt-cloud | sync badges, conflict dialog labels, rescue prompts, audit dialog chrome | `system_text` | raw conflict payload rows, queue ids, timestamps = `diagnostic_only` / `business_data` |
 | `download_export` | Download and export | Attachment download, export workbook, export payment sheet | export menus, language chooser, all-project confirmation, export project picker, column picker, hierarchy folder chooser, save-complete/failure prompts, sheet names, grouped headers, total-row labels | `system_text` | exported row values, file names from source rows, attachment names = `source_data` / `business_data` |
 | `ai_document_intel` | AI and document intelligence | Batch AI cost analysis and document-assisted extraction | AI buttons, quota/settings dialog, analysis section titles, result-status labels | `system_text` | extracted OCR text, AI suggestions, uploaded document names = `source_data` / `user_input` |
-| `translation_i18n` | Translation and i18n | Translate selected cells and runtime UI relabeling | language toggle, main-window toolbar and grid-bar button chrome, summary/status bars, placeholder text, menu chrome, dialog buttons, runtime retranslate paths | `system_text` | none; this feature owns translation infrastructure only |
+| `translation_i18n` | Translation and i18n | Translate selected cells and explicit-key runtime language refresh | language toggle, main-window toolbar and grid-bar button chrome, summary/status bars, placeholder text, menu chrome, dialog buttons, widget-owned retranslate methods | `system_text` | none; this feature owns translation infrastructure only |
 
 ## Coverage policy
 
@@ -68,6 +68,6 @@ system-text surfaces that must be validated.
      feature's `system_text`,
   2. no untranslated Chinese outside the allowlist,
   3. bilingual export assertions where the feature participates in export.
-- Features may be proven by a unified surface registry seam, by dedicated tests,
+- Features may be proven by an explicit-key surface registry seam, by dedicated tests,
   or by both. Until a feature's visible `system_text` is covered by one of those
   proofs, it remains verification debt even if its row is documented here.

@@ -91,10 +91,39 @@ def test_extract_zip_roundtrip(tmp_path):
 
 
 def test_download_and_apply_rejects_missing_url_or_sha():
-    with pytest.raises(RuntimeError):
+    with pytest.raises(ua.UpdateApplyError) as missing_url:
         ua.download_and_apply(_Info(url="", sha256=""))
-    with pytest.raises(RuntimeError):
+    assert missing_url.value.reason_code == "manifest_incomplete"
+    with pytest.raises(ua.UpdateApplyError) as missing_sha:
         ua.download_and_apply(_Info(url="http://x/y.zip", sha256=""))
+    assert missing_sha.value.reason_code == "manifest_incomplete"
+
+
+def test_update_failure_and_recovery_messages_are_bilingual_and_sanitized():
+    from costflow.services.i18n import set_language
+
+    failure = {
+        "reason_code": "integrity_failed",
+        "diagnostics_id": "diag-update-1",
+    }
+    set_language("zh")
+    assert "完整性校验失败" in ua.update_failure_message(failure)
+    zh_recovery = ua.swap_failure_message(
+        "helper_failed", diagnostics_id="diag-helper-1"
+    )
+    assert "诊断编号：diag-helper-1" in zh_recovery
+    assert "robocopy_rc" not in zh_recovery
+
+    set_language("en")
+    try:
+        assert "integrity check" in ua.update_failure_message(failure)
+        en_recovery = ua.swap_failure_message(
+            "helper_failed", diagnostics_id="diag-helper-1"
+        )
+        assert "diagnostics ID: diag-helper-1" in en_recovery
+        assert "fix_update.cmd" in en_recovery
+    finally:
+        set_language("zh")
 
 
 def test_swap_failure_marker_roundtrip(tmp_path, monkeypatch):

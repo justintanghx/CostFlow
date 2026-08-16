@@ -1,6 +1,12 @@
 from __future__ import annotations
 
-from costflow.services.business_api_client import BusinessApiUnavailable
+import pytest
+
+from costflow.services.business_api_client import (
+    BusinessApiAuthError,
+    BusinessApiClientVersionError,
+    BusinessApiUnavailable,
+)
 from costflow.services.i18n import set_language
 from costflow.views.cloud_jobs_dialog import CloudJobsDialog
 
@@ -79,10 +85,13 @@ def test_cloud_jobs_dialog_refreshes_rows_loads_detail_and_filters_source_scope(
 
         assert dlg.windowTitle() == "Cloud Jobs"
         assert dlg.btn_refresh.text() == "Refresh"
+        assert dlg.table.horizontalHeaderItem(0).text() == "Created"
         assert dlg.table.rowCount() == 2
         assert "Total 2" in dlg.lbl_status.text()
         assert '"job_id": "job-1"' in dlg.detail.toPlainText()
-        assert dlg.table.item(0, 3).text() == "speed_lark"
+        assert dlg.table.item(0, 1).text() == "Recalculate Project Rollups"
+        assert dlg.table.item(0, 2).text() == "Queued"
+        assert dlg.table.item(0, 3).text() == "Speed Lark"
         assert dlg.table.item(0, 4).text() == "batch-1"
         assert dlg.table.item(0, 5).text() == "2"
 
@@ -95,8 +104,8 @@ def test_cloud_jobs_dialog_refreshes_rows_loads_detail_and_filters_source_scope(
         dlg.refresh()
 
         assert dlg.table.rowCount() == 1
-        assert "source=speed_lark" in dlg.lbl_status.text()
-        assert "batch=batch-1" in dlg.lbl_status.text()
+        assert "Source=speed_lark" in dlg.lbl_status.text()
+        assert "Batch=batch-1" in dlg.lbl_status.text()
         assert seen[0][0] == "list"
         assert ("read", "job-1") in seen
         assert ("read", "job-2") in seen
@@ -105,7 +114,44 @@ def test_cloud_jobs_dialog_refreshes_rows_loads_detail_and_filters_source_scope(
         set_language("zh")
 
 
-def test_cloud_jobs_dialog_surfaces_api_errors(qtbot) -> None:
+def test_cloud_jobs_dialog_translates_headers_and_internal_enums_without_touching_detail_json(
+    qtbot,
+) -> None:
+    class _Client:
+        def list_jobs(self, **_kwargs):
+            return {
+                "items": [
+                    {
+                        "job_id": "job-zh",
+                        "job_type": "rebuild_split_rows",
+                        "status": "running",
+                        "cache_scopes": ["project"],
+                        "source_key": "payment_lark",
+                    }
+                ]
+            }
+
+        def read_job(self, job_id: str):
+            return {"job_id": job_id, "job_type": "rebuild_split_rows"}
+
+    set_language("zh")
+    dlg = CloudJobsDialog(None, client=_Client())
+    qtbot.addWidget(dlg)
+    dlg._timer.stop()
+
+    assert dlg.table.horizontalHeaderItem(0).text() == "创建时间"
+    assert dlg.table.item(0, 1).text() == "重建流程拆分"
+    assert dlg.table.item(0, 2).text() == "运行中"
+    assert dlg.table.item(0, 3).text() == "Payment Lark"
+    assert dlg.table.item(0, 6).text() == "项目"
+    assert '"job_type": "rebuild_split_rows"' in dlg.detail.toPlainText()
+
+
+def test_cloud_jobs_dialog_surfaces_sanitized_api_errors(qtbot, monkeypatch) -> None:
+    monkeypatch.setattr(
+        "costflow.services.error_guard.log_exception",
+        lambda _exc, context="": "error.log",
+    )
     class _Client:
         def list_jobs(
             self,
@@ -117,7 +163,10 @@ def test_cloud_jobs_dialog_surfaces_api_errors(qtbot) -> None:
             source_key="",
             source_batch_id="",
         ):
-            raise BusinessApiUnavailable("business api unavailable")
+            raise BusinessApiUnavailable(
+                "business api unavailable",
+                diagnostics_id="diag-job-1",
+            )
 
     set_language("en")
     try:
@@ -126,7 +175,38 @@ def test_cloud_jobs_dialog_surfaces_api_errors(qtbot) -> None:
         dlg._timer.stop()
 
         assert dlg.table.rowCount() == 0
-        assert "business api unavailable" in dlg.lbl_status.text()
-        assert "business api unavailable" in dlg.detail.toPlainText()
+        assert "business api unavailable" not in dlg.lbl_status.text()
+        assert "business api unavailable" not in dlg.detail.toPlainText()
+        assert "temporarily unavailable" in dlg.lbl_status.text()
+        assert "diag-job-1" in dlg.lbl_status.text()
+        assert "diag-job-1" in dlg.detail.toPlainText()
+    finally:
+        set_language("zh")
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (BusinessApiAuthError("raw auth detail"), "session has expired"),
+        (BusinessApiClientVersionError("raw version detail"), "client version is outdated"),
+    ],
+)
+def test_cloud_jobs_dialog_maps_known_failures_without_raw_backend_text(
+    qtbot,
+    error,
+    expected,
+) -> None:
+    class _Client:
+        def list_jobs(self, **_kwargs):
+            raise error
+
+    set_language("en")
+    try:
+        dlg = CloudJobsDialog(None, client=_Client())
+        qtbot.addWidget(dlg)
+        dlg._timer.stop()
+        assert expected in dlg.lbl_status.text()
+        assert str(error) not in dlg.lbl_status.text()
+        assert str(error) not in dlg.detail.toPlainText()
     finally:
         set_language("zh")

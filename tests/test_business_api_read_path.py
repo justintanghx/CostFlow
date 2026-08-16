@@ -1262,7 +1262,7 @@ def test_load_default_excel_hides_persisted_cache_when_online_validation_fails(
     assert window._costflow_records == []
     assert window.all_records == []
     assert window._business_api_source_read_only is True
-    assert "unavailable" in window.lbl_excel_status.text().casefold()
+    assert window.lbl_excel_status.text() == t("ui.workbook.source_unavailable.status")
 
 
 def test_workbook_hides_unvalidated_cache_then_atomically_publishes_background_recovery(
@@ -1444,8 +1444,10 @@ def test_load_default_excel_unavailable_is_observable_and_never_refreshes_local_
 
     assert window._business_api_source_runtime_state == "unavailable"
     assert window._business_api_source_read_only is True
-    assert "unavailable (read-only)" in window.lbl_excel_status.text()
-    assert "business api" in window.lbl_excel_status.toolTip().casefold()
+    assert window.lbl_excel_status.text() == t("ui.workbook.source_unavailable.status")
+    assert window.lbl_excel_status.toolTip().startswith(
+        t("workbook.source_read.unavailable")
+    )
 
 
 def test_refresh_worker_uses_business_api_adapter_without_local_source_authority(
@@ -1509,7 +1511,7 @@ def test_refresh_adapter_failure_marks_source_unavailable_without_local_fallback
 
     assert window._business_api_source_runtime_state == "unavailable"
     assert window._business_api_source_read_only is True
-    assert "unavailable (read-only)" in window.lbl_excel_status.text()
+    assert window.lbl_excel_status.text() == t("ui.workbook.source_unavailable.status")
 
 
 def test_on_v2_loaded_uses_business_api_master_indexes_when_flag_enabled(
@@ -1865,7 +1867,10 @@ def test_cost_summary_permission_uses_business_api_snapshot_when_flag_enabled(
         r for r in window._v2_dyn_grid.grid_model().rows() if r.row_id == "summary-CS-PERM-1"
     )
     assert "summary_pending_cost" not in row.editable_override
-    assert "api denied" in row.tooltips["summary_project_name"]
+    tooltip = row.tooltips["summary_project_name"]
+    assert tooltip["message_key"] == "grid.tooltip.permission_denied"
+    assert tooltip["params"]["diagnostics_id"]
+    assert "api denied" not in str(tooltip)
 
 
 def test_scoped_summary_rows_use_business_api_presented_view_when_flag_enabled(
@@ -2113,7 +2118,10 @@ def test_project_info_permission_uses_business_api_snapshot_when_flag_enabled(
         if r.row_id == "project-info-PINFO-PERM-1"
     )
     assert "project_info_house_type" not in row.editable_override
-    assert "api denied" in row.tooltips["project_info_project_name"]
+    tooltip = row.tooltips["project_info_project_name"]
+    assert tooltip["message_key"] == "grid.tooltip.permission_denied"
+    assert tooltip["params"]["diagnostics_id"]
+    assert "api denied" not in str(tooltip)
 
 
 def test_warm_presenter_caches_async_uses_business_api_read_model_when_flag_enabled(

@@ -119,6 +119,8 @@ def test_construct_main_window(main_window):
 
 
 def test_scoped_workbench_without_authority_fails_visibly(main_window, monkeypatch):
+    from costflow.services.i18n import current_language, set_language
+
     warnings: list[tuple[str, str]] = []
     monkeypatch.setattr(main_window, "_v2_cloud_authority_active", lambda: False)
     monkeypatch.setattr(
@@ -142,7 +144,12 @@ def test_scoped_workbench_without_authority_fails_visibly(main_window, monkeypat
         ),
     )
 
-    result = main_window._v2_open_scoped_cost_summary_window("project_id", "P-1")
+    original = current_language()
+    try:
+        set_language("en")
+        result = main_window._v2_open_scoped_cost_summary_window("project_id", "P-1")
+    finally:
+        set_language(original)
 
     assert result is None
     assert warnings == [
@@ -153,6 +160,40 @@ def test_scoped_workbench_without_authority_fails_visibly(main_window, monkeypat
         )
     ]
     assert main_window.lbl_table_hint.text() == warnings[0][1]
+
+
+def test_scoped_authority_state_rerenders_without_exposing_raw_failure(loaded_window):
+    from costflow.services.i18n import current_language, set_language
+    from costflow.services.scoped_views import Scope
+    from costflow.views.scoped_workbench_dialog import ScopedWorkbenchDialog
+
+    dialog = ScopedWorkbenchDialog(
+        loaded_window._costflow_db,
+        Scope("project_id", "P-1"),
+        cloud_authority=True,
+        authoritative_project_ids=("P-1",),
+    )
+    dialog.set_authority_unavailable(
+        {
+            "message_key": "dlg.scoped.authority.validation_failed",
+            "params": {"diagnostics_id": "diag-scope"},
+        }
+    )
+    original = current_language()
+    try:
+        set_language("zh")
+        dialog.retranslate()
+        chinese = dialog.status_label.text()
+        set_language("en")
+        dialog.retranslate()
+        english = dialog.status_label.text()
+    finally:
+        set_language(original)
+        dialog.close()
+
+    assert "云端范围数据校验失败" in chinese
+    assert "Cloud scoped-authority validation failed" in english
+    assert "diag-scope" in chinese and "diag-scope" in english
 
 
 def test_language_toggle_retranslates_view_bar(main_window):
@@ -194,27 +235,52 @@ def test_language_toggle_retranslates_without_heavy_widget_reload(main_window, m
         def reload(self, *args, **kwargs):  # pragma: no cover - must not be called
             raise AssertionError("heavy reload should not run during UI language switch")
 
+        def retranslate_ui(self):
+            self.retranslate_calls += 1
+
     win = main_window
     payment = _StubView()
     metrics = _StubView()
     budget = _StubView()
     report = _StubView()
+    project_filter = _StubView()
+    combo_filter = _StubView()
+    search_dialog = _StubView()
+    detached_grid = _StubView()
+    detached_table = _StubView()
     header_calls = []
+    row_retranslate_calls = []
 
     monkeypatch.setattr(win._v2_dyn_grid, "retranslate_headers", lambda: header_calls.append(True))
+    monkeypatch.setattr(
+        win,
+        "_v2_retranslate_loaded_cloud_rows",
+        lambda: row_retranslate_calls.append(True),
+    )
     win._v2_payment_widget = payment
     win._v2_metrics_widget = metrics
     win._v2_budget_workbook = budget
     win._v2_cost_report_widget = report
+    win._v2_project_filter = project_filter
+    win._v2_combo_panel = combo_filter
+    monkeypatch.setattr(win, "search_dialog", search_dialog)
+    monkeypatch.setattr(win, "detached_table_window", detached_table)
+    monkeypatch.setattr(win, "_v2_detached_dialogs", [detached_grid], raising=False)
 
     set_language("en")
     win._v2_retranslate_ui()
 
     assert header_calls == [True]
+    assert row_retranslate_calls == [True]
     assert payment.retranslate_calls == 1
     assert metrics.retranslate_calls == 1
     assert budget.retranslate_calls == 1
     assert report.retranslate_calls == 1
+    assert project_filter.retranslate_calls == 1
+    assert combo_filter.retranslate_calls == 1
+    assert search_dialog.retranslate_calls == 1
+    assert detached_grid.retranslate_calls == 1
+    assert detached_table.retranslate_calls == 1
     set_language("zh")
 
 
@@ -780,6 +846,7 @@ def test_cost_summary_permission_denies_edit_visibility_and_save(
 
 def test_cost_summary_modify_details_formatter_shows_formula_lineage(loaded_window):
     from costflow.db import FlowTransactionDAO, SettingsDAO
+    from costflow.services.i18n import set_language
 
     window = loaded_window
     SettingsDAO(window._costflow_db).set("cloud.business_api_read_models", "0")
@@ -835,6 +902,33 @@ def test_cost_summary_modify_details_formatter_shows_formula_lineage(loaded_wind
 
     assert "公式：" in text
     assert "参与拆分行：" in text
+
+    mapping_payload = {
+        "details": {
+            "kind": "formula",
+            "field_key": "summary_paid_amount",
+            "lineage": {
+                "formula": "paid + approved",
+                "value": "75.00",
+                "inputs": {"paid": "25.00", "approved": "50.00"},
+                "included_split_row_ids": ["201-L1"],
+            },
+        }
+    }
+    try:
+        set_language("zh")
+        zh_text = window._v2_format_modify_details_payload(mapping_payload)
+        set_language("en")
+        en_text = window._v2_format_modify_details_payload(mapping_payload)
+    finally:
+        set_language("zh")
+    assert "公式：paid + approved" in zh_text
+    assert "Formula: paid + approved" in en_text
+    assert "201-L1" in zh_text and "201-L1" in en_text
+    assert "summary_paid_amount" not in zh_text
+    assert "summary_paid_amount" not in en_text
+    assert "类型：formula" not in zh_text
+    assert "Type: formula" not in en_text
 
 
 def test_project_info_view_edits_profile_fields(loaded_window):
@@ -1490,7 +1584,9 @@ def test_cloud_project_mapping_editor_fails_visibly_before_dialog_without_sqlite
 
     counters = window._costflow_db.cloud_authority_runtime_counters()
     assert warnings
-    assert "snapshot hash mismatch" in warnings[0][1]
+    assert "无法读取权威项目映射快照" in warnings[0][1]
+    assert "诊断编号" in warnings[0][1]
+    assert "snapshot hash mismatch" not in warnings[0][1]
     assert counters["shared_business_reads"] == 0
     assert counters["shared_business_writes"] == 0
     assert counters["local_fallback_attempts"] == 0
@@ -1542,8 +1638,10 @@ def test_project_mapping_auth_failures_invalidate_the_cloud_session(
         CloudRuntimeAuthError("expired mapping write", code="token_expired"),
     )
 
-    assert lost == ["expired mapping read", "expired mapping write"]
-    assert aborted == ["expired mapping write"]
+    assert len(lost) == 2
+    assert isinstance(lost[0], BusinessApiAuthError)
+    assert isinstance(lost[1], CloudRuntimeAuthError)
+    assert aborted == [{"reason_code": "session_lost", "diagnostics_id": ""}]
     assert warnings == []
     assert window._v2_project_mapping_mutation_worker is None
 
@@ -2116,6 +2214,16 @@ def test_filter_sort_channel_ui_and_clear(loaded_window, sample_projects):
     assert "项目" in window._v2_filter_status.text()
 
 
+def test_english_table_summary_is_not_parsed_as_project_hint(main_window):
+    window = main_window
+    window._v2_project_select_hint_active = False
+    window.lbl_table_hint.setText("Showing 438 rows")
+
+    window._v2_show_project_select_hint(False)
+
+    assert window.lbl_table_hint.text() == "Showing 438 rows"
+
+
 def test_cell_edit_and_undo(loaded_window, sample_projects):
     window = loaded_window
     _select_projects(window, sample_projects)
@@ -2130,3 +2238,38 @@ def test_cell_edit_and_undo(loaded_window, sample_projects):
 
     window._v2_undo_stack.undo()
     assert record.get("remark") == original
+def test_local_save_report_is_bilingual_and_never_renders_raw_error() -> None:
+    from costflow.app.controllers.persistence import _local_save_report_text
+    from costflow.services.i18n import set_language
+    from costflow.services.local_save import LocalSaveReport
+
+    report = LocalSaveReport(
+        cells_written=2,
+        records_touched=1,
+        file_path=r"C:\Business Data\source.xlsm",
+        backup_path=r"C:\Business Data\source.bak.xlsm",
+        errors=[
+            {
+                "reason_code": "workbook_open_failed",
+                "params": {},
+                "diagnostics_id": "diag-local-save-1",
+            },
+            "filesystem-secret-sentinel",
+        ],
+    )
+    set_language("zh")
+    zh = _local_save_report_text(report)
+    assert "已保存 2 处修改" in zh
+    assert "诊断编号：diag-local-save-1" in zh
+    assert "filesystem-secret-sentinel" not in zh
+    assert report.file_path in zh
+
+    set_language("en")
+    try:
+        en = _local_save_report_text(report)
+        assert "Saved 2 change" in en
+        assert "diagnostics ID: diag-local-save-1" in en
+        assert "filesystem-secret-sentinel" not in en
+        assert report.file_path in en
+    finally:
+        set_language("zh")
