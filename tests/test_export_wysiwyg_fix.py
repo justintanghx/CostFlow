@@ -161,6 +161,35 @@ def test_verified_empty_cloud_export_never_falls_back_to_legacy_rows(
     assert messages == [("导出", "当前没有可导出的数据。")]
 
 
+def test_csv_rows_use_the_current_ui_language_for_system_headers(loaded_window):
+    from costflow.services.i18n import set_language
+    from costflow.views.grid import GridRow
+
+    window = loaded_window
+    window._v2_view_mode = ViewMode.FLOW
+    window._v2_dyn_grid.apply_state(
+        rows=[
+            GridRow(
+                row_id="flow-1",
+                record_id=1,
+                level=0,
+                cells={"flow_type": "Expense", "flow_amount": "1.00"},
+            )
+        ],
+        mode=ViewMode.FLOW,
+    )
+    try:
+        set_language("en")
+        rows = window._v2_grid_export_rows()
+    finally:
+        set_language("zh")
+
+    assert rows
+    headers = set(rows[0])
+    assert "Flow Type" in headers
+    assert "流程类型" not in headers
+
+
 # ── 修复二: 成本汇总导出 scope ─────────────────────────────────────────
 
 

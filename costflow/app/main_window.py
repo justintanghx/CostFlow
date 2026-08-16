@@ -5827,6 +5827,27 @@ class MainWindow(
             charts=getattr(src, "charts", []),  # 原生 Excel 柱状+折线图(随表带出)
         )
 
+    def _v2_current_project_budget_export_sheet(self, language: str | None = None):
+        """Snapshot the visible Project Budget tab without consulting the hidden grid."""
+
+        from costflow.services.i18n import current_language
+        from costflow.services.project_export import qtableview_to_export_sheet
+
+        workbook = getattr(self, "_v2_budget_workbook", None)
+        tabs = getattr(workbook, "tabs", None)
+        if tabs is None:
+            return None
+        page = tabs.currentWidget()
+        table = getattr(page, "table", None)
+        if table is None:
+            return None
+        name = str(tabs.tabText(tabs.currentIndex()) or "").strip()
+        return qtableview_to_export_sheet(
+            table,
+            name or self._v2_current_view_label(language or current_language()),
+            language=language,
+        )
+
     def _v2_export_pick_columns(self, grid_views):
         """owner #4(2026-06-19): 导出前按视角选列(默认全选, 取消勾选=不导该列, 尤其科目视角)。
 
@@ -5894,10 +5915,77 @@ class MainWindow(
 
     def export_data(self, mode):
         from costflow.services.i18n import t
+        from costflow.views.grid_columns import ViewMode as _VMExp
+
+        view_mode = getattr(self, "_v2_view_mode", None)
+        if view_mode == _VMExp.COST_REPORT:
+            QMessageBox.information(
+                self,
+                t("export.generic.title"),
+                t("export.cost_report.native_only"),
+            )
+            return
+        if view_mode == _VMExp.PROJECT_BUDGET:
+            cloud_active = bool(
+                callable(getattr(self, "_v2_cloud_authority_active", None))
+                and self._v2_cloud_authority_active()
+            )
+            if cloud_active and not self._v2_load_authoritative_view_for_export(view_mode):
+                QMessageBox.warning(
+                    self,
+                    t("export.generic.title"),
+                    t("export.cloud.incomplete"),
+                )
+                return
+            from costflow.services.i18n import current_language
+
+            export_language = current_language()
+            previous_export_language = None
+            if mode == "excel":
+                export_language = self._v2_pick_export_language()
+                if export_language is None:
+                    return
+                previous_export_language = self._v2_apply_export_ui_language(
+                    export_language
+                )
+            try:
+                sheet = self._v2_current_project_budget_export_sheet(export_language)
+            finally:
+                if previous_export_language is not None:
+                    self._v2_restore_export_ui_language(previous_export_language)
+            if sheet is None:
+                QMessageBox.information(
+                    self,
+                    t("export.generic.title"),
+                    t("export.generic.none"),
+                )
+                return
+            path, _ = QFileDialog.getSaveFileName(
+                self,
+                t(f"export.current.{mode}_title"),
+                self.script_dir(),
+                "Excel Files (*.xlsx)" if mode == "excel" else "CSV Files (*.csv)",
+            )
+            if not path:
+                return
+            if mode == "excel":
+                from costflow.services.excel_workbook_export import export_views
+
+                export_views([sheet], path)
+            else:
+                with open(path, "w", newline="", encoding="utf-8-sig") as file:
+                    writer = csv.writer(file)
+                    writer.writerow([column.label for column in sheet.columns])
+                    for row in sheet.rows:
+                        writer.writerow([cell.value for cell in row])
+            QMessageBox.information(
+                self,
+                t("export.generic.success_title"),
+                t("export.generic.success").format(path=path),
+            )
+            return
         # 付款视角(大改造III C, req6): 当前是付款视角 → 导出复合控件各标签为多 sheet 带样式工作簿。
         try:
-            from costflow.views.grid_columns import ViewMode as _VMExp
-
             _is_payment = self._v2_view_mode == _VMExp.PAYMENT
         except Exception:
             _is_payment = False
@@ -5931,8 +6019,6 @@ class MainWindow(
             return
         # Phase 15 — prefer the v2 grid as the export source when it's active.
         try:
-            from costflow.views.grid_columns import ViewMode as _VMExp
-
             _is_metrics = self._v2_view_mode == _VMExp.METRICS
         except Exception:
             _is_metrics = False
@@ -6086,6 +6172,10 @@ class MainWindow(
             return []
 
         cols = model.columns()
+        from costflow.services.i18n import current_language
+        from costflow.views.grid_columns import column_title_for_language
+
+        language = current_language()
         # Hidden-column preferences are already applied by GridModel.columns().
         # Do not consult QHeaderView hidden state here: frozen columns are
         # implemented by hiding sections in the main view and showing them in
@@ -6095,7 +6185,7 @@ class MainWindow(
         label_index = {}
         labels = []
         for _, c in visible_cols:
-            base = c.label or c.key
+            base = column_title_for_language(c.key, c.label or c.key, language)
             if base in label_index:
                 label_index[base] += 1
                 labels.append(f"{base} ({c.key})")

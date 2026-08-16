@@ -4,6 +4,7 @@ import re
 
 from PyQt6.QtWidgets import QDialog, QFileDialog, QInputDialog, QLabel, QMessageBox, QPushButton
 
+from costflow.services.excel_workbook_export import ExportCell, ExportColumn, ExportSheet
 from costflow.services.i18n import current_language, set_language
 from costflow.views.grid_columns import ViewMode
 
@@ -45,6 +46,82 @@ def test_export_excel_uses_styled_path(loaded_window, monkeypatch, tmp_path):
     assert sheet.columns
     assert sheet.rows
     assert sheet.freeze_header_rows == 1  # 走 styled snapshot/export_snapshot 路径
+
+
+def test_project_budget_current_csv_uses_its_visible_widget_not_hidden_grid(
+    loaded_window,
+    monkeypatch,
+    tmp_path,
+):
+    window = loaded_window
+    window._v2_view_mode = ViewMode.PROJECT_BUDGET
+    output = tmp_path / "project-budget.csv"
+    sheet = ExportSheet(
+        name="Project Budget",
+        columns=[ExportColumn(key="code", label="Cost Code")],
+        rows=[[ExportCell(value="01-00")]],
+    )
+    monkeypatch.setattr(
+        window,
+        "_v2_current_project_budget_export_sheet",
+        lambda _language=None: sheet,
+        raising=False,
+    )
+    monkeypatch.setattr(
+        window,
+        "_v2_grid_export_rows",
+        lambda: (_ for _ in ()).throw(
+            AssertionError("project budget export must not read the hidden grid")
+        ),
+    )
+    monkeypatch.setattr(
+        QFileDialog,
+        "getSaveFileName",
+        staticmethod(lambda *_args, **_kwargs: (str(output), "CSV Files (*.csv)")),
+    )
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *_args: None))
+
+    window.export_data("csv")
+
+    assert output.read_text(encoding="utf-8-sig").splitlines() == [
+        "Cost Code",
+        "01-00",
+    ]
+
+
+def test_cost_report_generic_export_never_falls_through_to_hidden_grid(
+    loaded_window,
+    monkeypatch,
+):
+    window = loaded_window
+    window._v2_view_mode = ViewMode.COST_REPORT
+    messages = []
+    monkeypatch.setattr(
+        window,
+        "_v2_grid_export_rows",
+        lambda: (_ for _ in ()).throw(
+            AssertionError("cost report export must not read the hidden grid")
+        ),
+    )
+    monkeypatch.setattr(
+        QFileDialog,
+        "getSaveFileName",
+        staticmethod(
+            lambda *_args, **_kwargs: (_ for _ in ()).throw(
+                AssertionError("generic Excel/CSV save dialog must not open")
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        QMessageBox,
+        "information",
+        staticmethod(lambda _parent, title, text: messages.append((title, text))),
+    )
+
+    window.export_data("excel")
+
+    assert messages
+    assert "Word/PDF" in messages[0][1]
 
 
 def test_current_view_label_falls_back():

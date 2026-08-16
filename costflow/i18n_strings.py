@@ -2247,6 +2247,10 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "zh": "付款视角含多个项目标签，请用「导出 Excel」(CSV 不支持多标签)。",
         "en": "The payment view contains multiple project tabs. Use Export Excel instead; CSV does not support multiple tabs.",
     },
+    "export.cost_report.native_only": {
+        "zh": "成本报告使用报告页内的 Word/PDF 导出；不会导出后台隐藏表格。",
+        "en": "Use the Word/PDF actions inside Cost Report; the hidden background grid will not be exported.",
+    },
     "export.payment.none": {"zh": "当前付款视角没有可导出的数据。", "en": "No data to export in the current payment view."},
     "export.payment.excel_title": {"zh": "导出付款视角 (Excel)", "en": "Export Payment View (Excel)"},
     "export.columns.title": {"zh": "选择要导出的列", "en": "Choose Columns to Export"},
