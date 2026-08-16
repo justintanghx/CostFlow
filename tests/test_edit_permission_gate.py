@@ -181,6 +181,44 @@ def test_guard_import_respects_per_import_deny(loaded_window, monkeypatch, qapp)
     w.session.reset_local()
 
 
+def test_permission_status_and_pending_import_do_not_depend_on_chinese_text(
+    loaded_window,
+    monkeypatch,
+) -> None:
+    from costflow.services.ports import PermissionCheck
+
+    window = loaded_window
+    window._v2_publish_permission_status("Checking permissions", error=False)
+    assert window.lbl_table_hint.text() == "Checking permissions"
+    window._v2_publish_permission_status("", error=False)
+    assert window.lbl_table_hint.text() == ""
+
+    request = ("user", (), 7, "request-id")
+    window._v2_permission_snapshot_state = "loading"
+    window._v2_permission_snapshot_request = request
+    monkeypatch.setattr(
+        window,
+        "_v2_permission_decision",
+        lambda _action: PermissionCheck(False, "permission_verifying"),
+    )
+    monkeypatch.setattr(
+        "costflow.app.controllers.authority_access.QMessageBox.warning",
+        lambda *_args: (_ for _ in ()).throw(
+            AssertionError("loading authorization must queue instead of warning")
+        ),
+    )
+    def callback() -> None:
+        return None
+
+    assert window._v2_guard_import("import_project_master", "Import", callback) is False
+    assert window._v2_pending_import_authorization == (
+        request,
+        "import_project_master",
+        "Import",
+        callback,
+    )
+
+
 def test_editor_scope_blocks_out_of_scope_flow_edit(loaded_window):
     """权限重做 Step4: 编辑者改「范围外」项目的流程单元格 → 被拦; 范围内 → 可改。"""
     w = loaded_window

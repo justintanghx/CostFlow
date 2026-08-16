@@ -1,5 +1,7 @@
 """Source refresh/download status must be actionable without leaking raw failures."""
 
+from PyQt6.QtCore import Qt
+
 from costflow.app.controllers.download_controller import _download_event_text
 from costflow.integrations.download import download_error_event
 
@@ -168,6 +170,52 @@ def test_idle_and_active_download_rows_retranslate_from_semantic_state(qapp):
     finally:
         set_language("zh")
         win.deleteLater()
+
+
+def test_record_table_status_colors_use_semantic_events_not_display_text(qapp):
+    from costflow.views.app_widgets import RecordTableModel
+
+    model = RecordTableModel()
+    model.set_records(
+        [
+            {
+                "name": "Business value containing 失败",
+                "task_status_text": "Download complete",
+                "_download_status_state": {
+                    "status_event": {"message_key": "download.task.complete"}
+                },
+            },
+            {
+                "name": "Ordinary value",
+                "task_status_text": "Download failed",
+                "_download_status_state": {
+                    "status_event": {
+                        "message_key": "download.task.failed",
+                        "severity": "error",
+                    }
+                },
+            },
+        ]
+    )
+    columns = {key: index for index, (key, _label) in enumerate(model.COLUMNS)}
+
+    assert model.data(
+        model.index(0, columns["name"]), Qt.ItemDataRole.ForegroundRole
+    ) is None
+    assert (
+        model.data(
+            model.index(0, columns["task_status_text"]),
+            Qt.ItemDataRole.ForegroundRole,
+        ).color().name()
+        == "#188038"
+    )
+    assert (
+        model.data(
+            model.index(1, columns["task_status_text"]),
+            Qt.ItemDataRole.ForegroundRole,
+        ).color().name()
+        == "#d93025"
+    )
 
 
 def test_refresh_failures_hide_raw_cause_and_retranslate(qapp, monkeypatch, tmp_path):

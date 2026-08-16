@@ -3,7 +3,7 @@
 import unittest
 from unittest.mock import patch
 
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QDialog, QTableView
 
 from costflow.services.payment_timeline import MonthlyPaymentTimeline, merge_timelines
 from costflow.views.payment_widget import PaymentViewWidget
@@ -61,6 +61,42 @@ class PaymentWidgetTest(unittest.TestCase):
         self.addCleanup(w.deleteLater)
         w.load({"P1": _p1()}, project_names={"P1": "项目一"})
         self.assertEqual(w.tab_labels(), ["项目一"])
+
+    def test_retranslate_uses_source_model_and_stable_total_row_role(self):
+        from costflow.services.i18n import set_language
+
+        w = PaymentViewWidget()
+        self.addCleanup(w.deleteLater)
+        w.load({"P1": _p1()}, project_names={"P1": "项目一"})
+        table = w._tabs.widget(0).findChild(QTableView)
+        self.assertIsNotNone(table)
+
+        set_language("en")
+        w.retranslate()
+
+        source = table.model().sourceModel()
+        self.assertEqual(source.item(source.rowCount() - 1, 0).text(), "Total")
+
+    def test_jump_keeps_the_only_project_tab_without_text_heuristics(self):
+        w = PaymentViewWidget()
+        self.addCleanup(w.deleteLater)
+        w.load({"P1": _p1()}, project_names={"P1": "项目一"})
+        captured = []
+
+        class _Picker:
+            def __init__(self, projects, **_kwargs):
+                captured.extend(projects)
+
+            def exec(self):
+                return QDialog.DialogCode.Rejected
+
+        with patch(
+            "costflow.views.project_picker_dialog.ProjectPickerDialog",
+            _Picker,
+        ):
+            w._on_jump_clicked()
+
+        self.assertEqual([item["name"] for item in captured], ["项目一"])
 
     def test_empty_shows_placeholder(self):
         w = PaymentViewWidget()

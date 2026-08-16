@@ -331,10 +331,21 @@ class RecordTableModel(QAbstractTableModel):
         if role == Qt.ItemDataRole.ForegroundRole:
             if is_subtotal:
                 return QBrush(QColor("#174ea6"))
-            text = clean_text(record.get(key, ""))
-            if "❌" in text or "失败" in text:
+            status_state = record.get("_download_status_state") or {}
+            event_key = {
+                "task_status_text": "status_event",
+                "validation_text": "validation_event",
+            }.get(key)
+            event = status_state.get(event_key) if event_key else None
+            event = event if isinstance(event, dict) else {}
+            severity = str(event.get("severity") or "").strip().casefold()
+            message_key = str(event.get("message_key") or "").strip()
+            if severity == "error":
                 return QBrush(QColor("#d93025"))
-            if "✅" in text or "完成" in text:
+            if severity == "success" or message_key in {
+                "download.task.complete",
+                "download.validation.match",
+            }:
                 return QBrush(QColor("#188038"))
             if key == "link_action" and record.get("link"):
                 return QBrush(QColor("#1a73e8"))

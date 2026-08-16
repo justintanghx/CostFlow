@@ -41,6 +41,7 @@ from .payment_view import (
 from .table_column_filter import attach_excel_column_filter
 
 SUMMARY_TAB_LABEL = "汇总"
+PAYMENT_TOTAL_ROW_ROLE = int(Qt.ItemDataRole.UserRole) + 1
 
 
 def _merge_amounts(amounts_by_project: dict) -> dict:
@@ -269,6 +270,8 @@ class PaymentViewWidget(QWidget):
         model = view.model()
         if model is None or timeline is None:
             return
+        while hasattr(model, "sourceModel") and model.sourceModel() is not None:
+            model = model.sourceModel()
         cols = build_payment_columns(
             timeline.months, language=language, granularity=self.current_granularity()
         )
@@ -278,7 +281,7 @@ class PaymentViewWidget(QWidget):
         last = model.rowCount() - 1
         if last >= 0:
             first = model.item(last, 0)
-            if first is not None and first.text() in {"合计", "Total"}:
+            if first is not None and bool(first.data(PAYMENT_TOTAL_ROW_ROLE)):
                 first.setText(_ui_t_for_language("grid.column.collapsed_total", language))
 
     def _on_jump_clicked(self) -> None:
@@ -289,9 +292,13 @@ class PaymentViewWidget(QWidget):
         from costflow.views.project_picker_dialog import ProjectPickerDialog
 
         projects = []
+        timelines, _desc, _names = self._loaded
+        has_summary = len(timelines) > 1
         for i in range(self._tabs.count()):
             label = self._tabs.tabText(i)
-            if i == 0 or label.startswith("⚠"):  # 跳过 汇总 + 「更多」提示标签
+            page = self._tabs.widget(i)
+            is_overflow = isinstance(page, QLabel) and page.property("i18n_role") == "overflow"
+            if (has_summary and i == 0) or is_overflow:
                 continue
             projects.append({"pid": label, "name": label, "project_type": "", "cost_owner": ""})
         if not projects:
@@ -460,6 +467,7 @@ class PaymentViewWidget(QWidget):
                     f.setBold(True)
                     item.setFont(f)
                     item.setBackground(total_bg)
+                    item.setData(True, PAYMENT_TOTAL_ROW_ROLE)
                 elif row_bg is not None:
                     item.setBackground(row_bg)
                 model.setItem(r, c, item)

@@ -228,7 +228,9 @@ class DownloadMixin:
                     "progress_downloaded": 0,
                     "progress_total": 0,
                 }
+            record["_download_status_state"] = dict(status)
             rendered = self._v2_render_download_row_state(status)
+            rendered["_download_status_state"] = dict(status)
             if task is not None:
                 task.update(rendered)
             record.update(rendered)
@@ -999,10 +1001,13 @@ class DownloadMixin:
 
     def update_row_status(self, row, event):
         text = _download_event_text(event)
-        self._update_v2_download_status(row, status_event=event)
+        status_state = self._update_v2_download_status(row, status_event=event)
+        updates = {"task_status_text": text}
+        if status_state is not None:
+            updates["_download_status_state"] = status_state
         if row < len(self.filtered_records):
-            self.filtered_records[row]["task_status_text"] = text
-        self.table_model.update_record(row, {"task_status_text": text})
+            self.filtered_records[row].update(updates)
+        self.table_model.update_record(row, updates)
         if row in self.active_tasks_by_row:
             task_copy = self.active_tasks_by_row[row].copy()
             task_copy["task_status_text"] = text
@@ -1030,10 +1035,13 @@ class DownloadMixin:
 
     def update_row_validation(self, row, event):
         text = _download_event_text(event)
-        self._update_v2_download_status(row, validation_event=event)
+        status_state = self._update_v2_download_status(row, validation_event=event)
+        updates = {"validation_text": text}
+        if status_state is not None:
+            updates["_download_status_state"] = status_state
         if row < len(self.filtered_records):
-            self.filtered_records[row]["validation_text"] = text
-        self.table_model.update_record(row, {"validation_text": text})
+            self.filtered_records[row].update(updates)
+        self.table_model.update_record(row, updates)
 
     def update_row_progress(self, row, downloaded, total):
         text = (
@@ -1058,15 +1066,18 @@ class DownloadMixin:
     def _update_v2_download_status(self, row, **updates):
         task = (getattr(self, "active_tasks_by_row", {}) or {}).get(row)
         if not task:
-            return
+            return None
         rid = task.get("record_id")
         if rid is None:
-            return
+            return None
         status = self._v2_download_status_by_record.setdefault(rid, {})
         status.update({k: v for k, v in updates.items() if v is not None})
+        status_state = dict(status)
+        task["_download_status_state"] = status_state
         task.update(self._v2_render_download_row_state(status))
         self.active_tasks_by_row[row] = task
         self._v2_refresh_download_cells(record_id=rid)
+        return status_state
 
     def _v2_refresh_download_cells(self, record_id=None):
         if self._v2_dyn_grid is None:

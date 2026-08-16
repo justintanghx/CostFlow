@@ -327,6 +327,7 @@ class AuthorityAccessMixin:
         if label is None:
             return
         if text:
+            self._v2_permission_status_owned = True
             label.setText(text)
             label.setToolTip(text)
             label.setStyleSheet(
@@ -334,7 +335,7 @@ class AuthorityAccessMixin:
                 if error
                 else "color: #b06000; font-weight: bold;"
             )
-        elif "权限" in str(label.text() or ""):
+        elif bool(self.__dict__.pop("_v2_permission_status_owned", False)):
             label.setText("")
             label.setToolTip("")
             label.setStyleSheet("")
@@ -469,7 +470,7 @@ class AuthorityAccessMixin:
             request = self.__dict__.get("_v2_permission_snapshot_request")
             if (
                 callable(on_allowed)
-                and decision.reason == "云端权限正在验证，请稍后重试"
+                and self.__dict__.get("_v2_permission_snapshot_state") == "loading"
                 and isinstance(request, tuple)
                 and len(request) == 4
             ):
