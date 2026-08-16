@@ -17,8 +17,8 @@
   文本挂钩，也不通过显示文字反查 key。公司字典、项目名、源文件单元格和其它业务值始终原样显示，
   未知自定义值不会被系统词条误翻译。
 
-## 1. 构建 EXE（在你这台 Windows 机器跑） ✅ 已实测通过
-> **已在本机（Python 3.14.4 / PyInstaller 6.21）实际构建成功并自检通过**，产物
+## 1. 构建 EXE（在你这台 Windows 机器跑）
+> **历史候选已在本机（Python 3.14.4 / PyInstaller 6.21）实际构建并自检通过**，产物
 > `dist\CostFlow\CostFlow.exe`（one-folder，约 573 MB，含 PyQt6/pandas/xlwings/playwright 等）。
 > 你只需双击运行验证；要重建时：
 ```powershell
@@ -35,7 +35,8 @@ dist\CostFlow\CostFlow.exe --self-test dist\CostFlow\_selftest.txt
 # 看 _selftest.txt 末行是否 SELFTEST_OK：逐个 import 重型/原生依赖 + 建离屏 QApplication +
 # 校验显式 i18n 词条注册及 Qt key 渲染。
 ```
-本机已验证：所有 import OK / QApplication OK / explicit i18n registry + Qt key render OK / `SELFTEST_OK`。
+当前候选完成冻结构建后，必须重新取得：所有 import OK / QApplication OK /
+explicit i18n registry + Qt key render OK / `SELFTEST_OK`；在此之前不得沿用历史包的自检结论。
 
 **仍可能要处理的点（换机/重装环境时）：**
 - `playwright` 浏览器内核 ~150MB **不在包里**（它不是 Python 包），用 Lark/Ramp 抓取前需
