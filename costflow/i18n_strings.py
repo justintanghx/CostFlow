@@ -1559,6 +1559,10 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "zh": "正在保存业务变更到云端…",
         "en": "Saving business change to cloud…",
     },
+    "status.cloud.edit_no_change": {
+        "zh": "内容没有变化，无需保存。",
+        "en": "Nothing changed; no save was needed.",
+    },
     "status.cloud.pending_suffix": {
         "zh": "（另有 {count} 项等待保存）",
         "en": " ({count} queued)",

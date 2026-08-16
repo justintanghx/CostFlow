@@ -187,6 +187,7 @@ class MutationCommand:
     entity_id: str
     field_key: str = ""
     expected_revision: str = ""
+    revision_scope: str = "row"
     payload: dict[str, Any] = field(default_factory=dict)
     idempotency_key: str = ""
     client_mutation_id: str = ""
@@ -2177,6 +2178,7 @@ class HttpxCloudRuntimeAdapter:
                 "entity_id": command.entity_id,
                 "field_key": command.field_key,
                 "expected_revision": command.expected_revision,
+                "revision_scope": command.revision_scope,
                 "payload": command.payload,
                 "idempotency_key": command.idempotency_key,
                 "client_mutation_id": command.client_mutation_id,
@@ -3167,6 +3169,10 @@ def _validate_mutation(command: MutationCommand) -> None:
         raise ValueError("mutation operation, entity type and entity id are required")
     if not command.expected_revision:
         raise ValueError("mutation expected revision is required")
+    if command.revision_scope not in {"field", "row", "collection"}:
+        raise ValueError("mutation revision scope is invalid")
+    if command.revision_scope == "field" and not command.field_key:
+        raise ValueError("field-scoped mutation requires a field key")
     if not command.idempotency_key or not command.client_mutation_id:
         raise ValueError("mutation idempotency key and client mutation id are required")
 

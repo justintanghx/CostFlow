@@ -462,16 +462,25 @@ def _editable_flow_envelope(scope: _Scope) -> _Envelope:
                 "flow-1",
                 entity_type="project_profile",
                 entity_id="entity-1",
-                values={"project_name": "Old"},
-                editable_fields=("project_name",),
+                values={"project_name": "Old", "cost_owner": "Owner"},
+                editable_fields=("project_name", "cost_owner"),
                 field_mutations={
                     "project_name": {
                         "operation": "upsert",
                         "entity_type": "project_profile",
                         "entity_id": "entity-1",
                         "field_key": "project_name",
+                        "revision_scope": "field",
                         "payload": {"field_key": "project_name"},
-                    }
+                    },
+                    "cost_owner": {
+                        "operation": "upsert",
+                        "entity_type": "project_profile",
+                        "entity_id": "entity-1",
+                        "field_key": "cost_owner",
+                        "revision_scope": "field",
+                        "payload": {"field_key": "cost_owner"},
+                    },
                 },
             )
         ],
@@ -3822,6 +3831,71 @@ def test_rapid_cloud_edits_are_serial_exactly_once_and_refresh_after_queue_drain
     assert first.idempotency_key == first.client_mutation_id
     assert second.idempotency_key == second.client_mutation_id
     assert first.idempotency_key != second.idempotency_key
+    assert first.expected_revision == "field-r1"
+    assert second.expected_revision == "field-r2"
+    assert first.revision_scope == second.revision_scope == "field"
+
+
+def test_rapid_cloud_edits_do_not_rebase_a_different_field_revision(
+    loaded_window, qapp
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _BlockingMutationRuntime({"flow": _editable_flow_envelope(scope)})
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+        mutation_factory=SimpleNamespace,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+
+    window._v2_on_cell_edited("flow-1", "project_name", "Old", "First")
+    assert _wait_until(qapp, runtime.first_mutation_started.is_set)
+    try:
+        window._v2_on_cell_edited("flow-1", "cost_owner", "Owner", "New Owner")
+    finally:
+        runtime.release_first_mutation.set()
+
+    assert _wait_until(qapp, lambda: len(runtime.mutations) == 2)
+    first, second = runtime.mutations
+    assert first.field_key == "project_name"
+    assert second.field_key == "cost_owner"
+    assert first.revision_scope == second.revision_scope == "field"
+    assert first.expected_revision == second.expected_revision == "field-r1"
+    assert first.idempotency_key != second.idempotency_key
+
+
+def test_exact_value_cloud_edit_is_visible_noop_without_mutation(
+    loaded_window, qapp
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _editable_flow_envelope(scope)})
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+        mutation_factory=SimpleNamespace,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+
+    window._v2_on_cell_edited("flow-1", "project_name", "Old", "Old")
+
+    assert runtime.mutations == []
+    assert window._v2_cloud_mutation_queue == []
+    assert window._v2_cloud_mutation_worker is None
+    assert window.lbl_table_hint.text() == t("status.cloud.edit_no_change")
 
 
 def test_cloud_mutation_failure_remains_visible_after_authoritative_refresh(

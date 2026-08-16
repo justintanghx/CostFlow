@@ -2370,6 +2370,7 @@ def test_all_http_runtime_calls_send_client_version_required_by_426_gate():
             entity_id="row-1",
             field_key="amount",
             expected_revision="field-r1",
+            revision_scope="field",
             payload={"value": "1"},
             idempotency_key="mutation-idem",
             client_mutation_id="client-mutation-1",
@@ -2388,6 +2389,7 @@ def test_all_http_runtime_calls_send_client_version_required_by_426_gate():
 
     calls = [*client.calls, *client.stream_calls]
     assert len(calls) == 6
+    assert client.calls[2][2]["json"]["revision_scope"] == "field"
     assert {call[2]["headers"]["X-CostFlow-Client-Version"] for call in calls} == {
         costflow.__version__
     }

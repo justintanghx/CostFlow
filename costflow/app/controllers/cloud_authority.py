@@ -2917,6 +2917,19 @@ class CloudAuthorityMixin:
         mode = authority_mode or getattr(self, "_v2_view_mode", ViewMode.FLOW)
         if runtime is None:
             return False
+        if old_value == new_value:
+            message = t("status.cloud.edit_no_change")
+            if refresh_dialog is not None:
+                status_label = getattr(refresh_dialog, "status_label", None)
+                if status_label is not None:
+                    status_label.setText(message)
+                    status_label.setStyleSheet("color:#137333;font-weight:bold;")
+            else:
+                hint = getattr(self, "lbl_table_hint", None)
+                if hint is not None:
+                    hint.setText(message)
+                    hint.setStyleSheet("color:#137333;font-weight:bold;")
+            return True
         if snapshot is None or not meta:
             if refresh_dialog is not None:
                 refresh_dialog.set_authority_unavailable(
@@ -2974,6 +2987,18 @@ class CloudAuthorityMixin:
             if str(col_key) in field_revisions
             else meta["row_revision"]
         )
+        revision_scope = str(descriptor.get("revision_scope") or "row").strip().casefold()
+        if revision_scope not in {"field", "row", "collection"}:
+            if refresh_dialog is not None:
+                refresh_dialog.set_authority_unavailable(
+                    {"message_key": "status.cloud.mutation_contract_invalid"}
+                )
+            else:
+                self._v2_publish_cloud_empty_state(
+                    mode,
+                    t("status.cloud.mutation_contract_invalid"),
+                )
+            return True
         operation_id = uuid.uuid4().hex
         payload = dict(base_payload)
         payload["new_value"] = new_value
@@ -2983,6 +3008,7 @@ class CloudAuthorityMixin:
             entity_id=entity_id,
             field_key=field_key,
             expected_revision=expected_revision,
+            revision_scope=revision_scope,
             payload=payload,
             idempotency_key=operation_id,
             client_mutation_id=operation_id,
@@ -2995,6 +3021,7 @@ class CloudAuthorityMixin:
                 "entity_id": entity_id,
                 "field_key": field_key,
                 "expected_revision": expected_revision,
+                "revision_scope": revision_scope,
                 "payload": payload,
                 "idempotency_key": operation_id,
                 "client_mutation_id": operation_id,
@@ -3325,10 +3352,51 @@ class CloudAuthorityMixin:
             return
         self._v2_request_authoritative_view()
 
+    def _v2_rebase_queued_entity_mutations(self, entry, result) -> None:
+        """Advance queued edits that share the completed revision authority."""
+        completed = entry.get("command") if isinstance(entry, dict) else None
+        if completed is None or isinstance(completed, (list, tuple)):
+            return
+        previous_revision = str(getattr(completed, "expected_revision", "") or "")
+        next_revision = str(getattr(result, "revision", "") or "")
+        entity_type = str(getattr(completed, "entity_type", "") or "")
+        entity_id = str(getattr(completed, "entity_id", "") or "")
+        revision_scope = str(getattr(completed, "revision_scope", "row") or "row")
+        field_key = str(getattr(completed, "field_key", "") or "")
+        if not all((previous_revision, next_revision, entity_type, entity_id)):
+            return
+        for queued in self.__dict__.get("_v2_cloud_mutation_queue") or ():
+            command = queued.get("command") if isinstance(queued, dict) else None
+            if command is None or isinstance(command, (list, tuple)):
+                continue
+            if (
+                str(getattr(command, "entity_type", "") or "") != entity_type
+                or str(getattr(command, "entity_id", "") or "") != entity_id
+                or str(getattr(command, "revision_scope", "row") or "row")
+                != revision_scope
+                or str(getattr(command, "expected_revision", "") or "")
+                != previous_revision
+            ):
+                continue
+            if revision_scope == "field" and str(
+                getattr(command, "field_key", "") or ""
+            ) != field_key:
+                continue
+            context = dict(queued.get("context") or {})
+            factory = context.get("factory")
+            kwargs = dict(context.get("kwargs") or {})
+            if factory is None or not kwargs:
+                continue
+            kwargs["expected_revision"] = next_revision
+            context["kwargs"] = kwargs
+            queued["context"] = context
+            queued["command"] = factory(**kwargs)
+
     def _v2_on_authoritative_mutation_completed(self, generation, result) -> None:
         entry = self._v2_take_active_mutation(generation)
         if entry is None:
             return
+        self._v2_rebase_queued_entity_mutations(entry, result)
         self._v2_refresh_scoped_dialog_after_mutation(entry)
         self._v2_continue_authoritative_mutations()
 
