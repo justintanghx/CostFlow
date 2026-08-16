@@ -98,15 +98,11 @@ def _identity(item: dict[str, Any], *, root: Path) -> tuple[object, ...]:
     except ValueError as exc:
         raise RuntimeError(f"Ruff diagnostic escaped its source root: {filename}") from exc
     location = item.get("location") if isinstance(item.get("location"), dict) else {}
-    end_location = (
-        item.get("end_location") if isinstance(item.get("end_location"), dict) else {}
-    )
     return (
         relative,
         str(item.get("code") or ""),
         str(item.get("message") or ""),
         int(location.get("column") or 0),
-        int(end_location.get("column") or 0),
     )
 
 

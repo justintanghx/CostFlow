@@ -161,18 +161,25 @@ def test_touched_ruff_compares_structured_diagnostics_not_only_added_lines(
     current_file.write_text("", encoding="utf-8")
     baseline_file.write_text("", encoding="utf-8")
 
-    def diagnostic(path: Path, code: str, message: str, row: int) -> dict[str, object]:
+    def diagnostic(
+        path: Path,
+        code: str,
+        message: str,
+        row: int,
+        *,
+        end_column: int = 5,
+    ) -> dict[str, object]:
         return {
             "filename": str(path),
             "code": code,
             "message": message,
             "location": {"row": row, "column": 1},
-            "end_location": {"row": row, "column": 5},
+            "end_location": {"row": row, "column": end_column},
         }
 
     baseline = [diagnostic(baseline_file, "UP006", "old debt", 10)]
     current = [
-        diagnostic(current_file, "UP006", "old debt", 20),
+        diagnostic(current_file, "UP006", "old debt", 20, end_column=40),
         diagnostic(current_file, "F401", "import became unused", 1),
     ]
 
