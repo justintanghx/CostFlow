@@ -98,11 +98,13 @@ def test_cost_code_display_preserves_explicit_unrecognized_detail() -> None:
 
 def test_cost_code_v1_wire_keeps_released_display_while_v2_uses_semantics() -> None:
     values = {
+        "_exact_p1_display": True,
         "row_kind": "detail",
         "level": 2,
         "flow_reason": "Approved work",
         "flow_details": "Framing",
         "flow_project": "Alpha",
+        "flow_detail": "Approved work\nFraming\nAlpha",
         "include_in_dynamic": "no",
         "has_attachment": True,
         "attachment_count": "3 files",
@@ -122,6 +124,23 @@ def test_cost_code_v1_wire_keeps_released_display_while_v2_uses_semantics() -> N
     assert current["include_in_dynamic"] == "no"
     assert current["attachment"] == "yes"
     assert current["split_row_type"] == "split.row_type.project"
+
+    legacy_snapshot = normalize_runtime_snapshot(
+        "flow",
+        {
+            "details": [
+                {
+                    "row_id": "flow-1",
+                    "record_id": 1,
+                    **values,
+                }
+            ]
+        },
+        presentation_contract_version=LEGACY_PRESENTATION_CONTRACT_VERSION,
+    )
+    assert legacy_snapshot["rows"][0]["values"]["flow_detail"] == (
+        "【原因】Approved work\n【明细】Framing\n【归属】Alpha"
+    )
 
 
 def test_cost_code_footer_uses_source_row_identity_for_leaf_only_sum() -> None:

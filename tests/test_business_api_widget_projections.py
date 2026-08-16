@@ -902,6 +902,82 @@ def test_remaining_editable_snapshots_publish_authoritative_ui_values() -> None:
             assert row["field_mutations"][field]["field_key"] == field
 
 
+def test_released_client_wire_keeps_legacy_display_aliases_for_semantic_values() -> None:
+    project_native = {
+        "rows": [
+            {
+                "row_key": "project-1",
+                "values": {
+                    "project_id": "project-1",
+                    "project_number": "P-001",
+                    "project_name": "Alpha",
+                    "is_sub_row": True,
+                    "area_type": "building_area",
+                    "show_in_cost_summary": "yes",
+                },
+            }
+        ]
+    }
+    legacy_project = normalize_runtime_snapshot(
+        "project_info",
+        project_native,
+        presentation_contract_version=LEGACY_PRESENTATION_CONTRACT_VERSION,
+    )["rows"][0]["values"]
+    current_project = normalize_runtime_snapshot("project_info", project_native)["rows"][0][
+        "values"
+    ]
+
+    assert legacy_project["project_info_is_sub_row"] == "子行"
+    assert legacy_project["project_info_area_type"] == "建筑面积"
+    assert legacy_project["project_info_show_in_cost_summary"] == "是"
+    assert current_project["project_info_is_sub_row"] is True
+    assert current_project["project_info_area_type"] == "building_area"
+    assert current_project["project_info_show_in_cost_summary"] == "yes"
+
+    cost_summary_native = {
+        "rows": [
+            {
+                "row_key": "project-1",
+                "values": {
+                    "summary_project_id": "project-1",
+                    "summary_project_name": "Alpha",
+                    "summary_area_type": "living_area",
+                },
+            }
+        ]
+    }
+    legacy_summary = normalize_runtime_snapshot(
+        "cost_summary",
+        cost_summary_native,
+        presentation_contract_version=LEGACY_PRESENTATION_CONTRACT_VERSION,
+    )["rows"][0]["values"]
+    current_summary = normalize_runtime_snapshot("cost_summary", cost_summary_native)["rows"][
+        0
+    ]["values"]
+    assert legacy_summary["summary_area_type"] == "生活面积"
+    assert current_summary["summary_area_type"] == "living_area"
+
+    off_process_native = {
+        "rows": [
+            {
+                "id": "off-1",
+                "project_id": "project-1",
+                "include_in_dynamic": "no",
+            }
+        ]
+    }
+    legacy_off_process = normalize_runtime_snapshot(
+        "off_process_cost",
+        off_process_native,
+        presentation_contract_version=LEGACY_PRESENTATION_CONTRACT_VERSION,
+    )["rows"][0]["values"]
+    current_off_process = normalize_runtime_snapshot(
+        "off_process_cost", off_process_native
+    )["rows"][0]["values"]
+    assert legacy_off_process["op_include_dynamic"] == "否"
+    assert current_off_process["op_include_dynamic"] == "no"
+
+
 @pytest.mark.parametrize(
     ("view_key", "native_row", "derived_field", "editable_field"),
     [

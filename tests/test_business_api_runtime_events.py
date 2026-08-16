@@ -376,6 +376,30 @@ def test_runtime_snapshot_contract_negotiation_is_additive_and_cache_isolated() 
         "supplier_name"
     ]
 
+    released_fee_category = client.get(
+        "/runtime/snapshots",
+        params={"scope_key": "p1", "view_key": "fee_category"},
+        headers=released_headers,
+    )
+    current_fee_category = client.get(
+        "/runtime/snapshots",
+        params={"scope_key": "p1", "view_key": "fee_category"},
+        headers=current_headers,
+    )
+    assert released_fee_category.status_code == current_fee_category.status_code == 200
+    assert (
+        released_fee_category.json()["payload"]["presentation"]["contract"][
+            "empty_policy"
+        ]
+        == "catalog_empty_only"
+    )
+    assert (
+        current_fee_category.json()["payload"]["presentation"]["contract"][
+            "empty_policy"
+        ]
+        == "verified_query"
+    )
+
 
 def test_runtime_manifest_and_snapshot_hash_exact_payload_json() -> None:
     from costflow.services.cloud_runtime import (

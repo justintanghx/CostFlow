@@ -20,6 +20,7 @@ from costflow.constants import (
     SPLIT_ROW_LEVEL_LABELS,
     split_row_type_key,
 )
+from costflow.cost_logic import area_type_legacy_label
 from costflow.dynamic_cost import parse_in_dynamic_override
 from costflow.services.off_process_cost import normalised_in_dynamic
 from costflow.text_utils import attachment_present, parse_int
@@ -524,7 +525,14 @@ def presentation_contract_payload(
             if contract is not None
             else {}
         ),
-        "empty_policy": contract.empty_policy if contract is not None else "internal",
+        "empty_policy": (
+            "catalog_empty_only"
+            if version == LEGACY_PRESENTATION_CONTRACT_VERSION
+            and str(view_key or "").strip() == "fee_category"
+            else contract.empty_policy
+            if contract is not None
+            else "internal"
+        ),
     }
 
 
@@ -930,9 +938,19 @@ def normalize_runtime_presentation_row(
             )
         )
     elif clean_view == "flow":
-        normalized_values.update(flow_display_aliases(normalized_values))
+        normalized_values.update(
+            flow_display_aliases(
+                normalized_values,
+                presentation_contract_version=presentation_contract_version,
+            )
+        )
     elif clean_view == "fee_category":
         normalized_values.update(fee_category_display_aliases(normalized_values))
+    if (
+        _presentation_contract_version(presentation_contract_version)
+        == LEGACY_PRESENTATION_CONTRACT_VERSION
+    ):
+        _apply_legacy_runtime_display_aliases(clean_view, normalized_values)
 
     structural = clean_view in _STRUCTURAL_VIEWS
     if structural:
@@ -997,12 +1015,58 @@ def normalize_runtime_presentation_row(
     return structure, normalized_values
 
 
-def flow_display_aliases(values: Mapping[str, Any]) -> dict[str, Any]:
+def flow_display_aliases(
+    values: Mapping[str, Any],
+    *,
+    presentation_contract_version: str = PRESENTATION_CONTRACT_VERSION,
+) -> dict[str, Any]:
     """Return the exact visible FLOW cells derived by the desktop presenter."""
 
-    aliases = cost_code_display_aliases(values)
+    aliases = cost_code_display_aliases(
+        values,
+        presentation_contract_version=presentation_contract_version,
+    )
     aliases["sw_cost_code"] = _text(values.get("sw_cost_code") or values.get("cost_code"))
     return {field: aliases[field] for field in COST_CODE_DISPLAY_FIELDS[17:]}
+
+
+def _legacy_yes_no(value: Any) -> str:
+    if value is None or not str(value).strip():
+        return ""
+    return normalised_in_dynamic(value)
+
+
+def _legacy_sub_row(value: Any) -> str:
+    if isinstance(value, bool):
+        return "子行" if value else ""
+    normalized = str(value or "").strip().casefold()
+    return "子行" if normalized in {"true", "yes", "1", "子行", "sub", "sub_row"} else ""
+
+
+def _apply_legacy_runtime_display_aliases(
+    view_key: str,
+    values: dict[str, Any],
+) -> None:
+    """Restore the released 2.2.3 display literals at the v1 wire boundary."""
+
+    if view_key == "project_info":
+        values["project_info_is_sub_row"] = _legacy_sub_row(
+            values.get("project_info_is_sub_row")
+        )
+        values["project_info_area_type"] = area_type_legacy_label(
+            values.get("project_info_area_type")
+        )
+        values["project_info_show_in_cost_summary"] = _legacy_yes_no(
+            values.get("project_info_show_in_cost_summary")
+        )
+    elif view_key == "cost_summary":
+        values["summary_area_type"] = area_type_legacy_label(
+            values.get("summary_area_type")
+        )
+    elif view_key == "off_process_cost":
+        values["op_include_dynamic"] = _legacy_yes_no(
+            values.get("op_include_dynamic")
+        )
 
 
 def validate_runtime_presentation_rows(
@@ -1238,7 +1302,42 @@ def _legacy_cost_code_display_aliases(values: Mapping[str, Any]) -> dict[str, An
     """Reproduce the released 2.2.3 display wire for an unnegotiated client."""
 
     if values.get("_exact_p1_display") is True:
-        return {field: values.get(field, "") for field in COST_CODE_DISPLAY_FIELDS}
+        aliases = {field: values.get(field, "") for field in COST_CODE_DISPLAY_FIELDS}
+        if _text(values.get("row_kind")) == "detail":
+            detail_parts = [
+                f"【原因】{value}"
+                for value in [_text(values.get("flow_reason") or values.get("desc_reason"))]
+                if value
+            ]
+            flow_details = _text(values.get("flow_details") or values.get("desc_details"))
+            flow_project = _text(values.get("flow_project") or values.get("desc_project"))
+            if flow_details:
+                detail_parts.append(f"【明细】{flow_details}")
+            if flow_project:
+                detail_parts.append(f"【归属】{flow_project}")
+            if detail_parts:
+                aliases["flow_detail"] = "\n".join(detail_parts)
+            aliases["include_in_dynamic"] = normalised_in_dynamic(
+                values.get("_source_include_in_dynamic", values.get("include_in_dynamic"))
+            )
+            attachment_hint = values.get("has_attachment")
+            if not attachment_hint and _text(values.get("_source_attachment")):
+                attachment_hint = True
+            attachment_count = parse_int(values.get("attachment_count"))
+            aliases["attachment"] = (
+                f"有/{attachment_count}"
+                if attachment_count > 0
+                else "有"
+                if attachment_present(attachment_hint, attachment_count)
+                else "无"
+            )
+            level = _integer(values.get("level"), default=0, field="level")
+            aliases["split_row_type"] = (
+                SPLIT_ROW_LEVEL_LABELS[level]
+                if 0 <= level < len(SPLIT_ROW_LEVEL_LABELS)
+                else aliases.get("split_row_type", "")
+            )
+        return aliases
 
     code = _text(values.get("scope_cost_code"))
     description = _text(values.get("cost_code_description"))
@@ -1294,8 +1393,8 @@ def _legacy_cost_code_display_aliases(values: Mapping[str, Any]) -> dict[str, An
         or _joined(values.get("contract_ids")),
         "sw_cost_code": recognized_code,
         "recognized_cost_code": recognized_code,
-        "flow_detail": _text(values.get("flow_detail"))
-        or "\n".join(item for item in detail_parts if item),
+        "flow_detail": "\n".join(item for item in detail_parts if item)
+        or _text(values.get("flow_detail")),
         "flow_amount": values.get("flow_amount", ""),
         "split_amount": values.get("split_amount", ""),
         "include_in_dynamic": (
