@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from costflow.db import SettingsDAO
 from costflow.schema import Record, record_id_for_key
 from costflow.services import business_api_read_models as read_models
+from costflow.services.i18n import t
 from costflow.services.scoped_views import Scope
 
 
@@ -75,8 +76,8 @@ def test_refresh_summary_hides_unvalidated_cloud_source_snapshot_without_local_s
     assert flashed == []
     assert window._costflow_records == []
     assert window._business_api_source_runtime_state == "unavailable"
-    assert "unavailable" in window.lbl_excel_status.text().casefold()
-    assert "read-only" in window.lbl_excel_status.text().casefold()
+    assert window.lbl_excel_status.text() == t("ui.workbook.source_unavailable.status")
+    assert window.lbl_excel_status.toolTip() == t("ui.workbook.source_unavailable.tooltip")
 
 
 def test_scoped_workbench_entry_hides_stale_projection_without_local_authority(
@@ -119,8 +120,7 @@ def test_scoped_workbench_entry_hides_stale_projection_without_local_authority(
     assert dialog is None
     assert attempts == []
     assert window._business_api_flow_projection_read_only is True
-    assert "cloud scope" in window.lbl_table_hint.text().casefold()
-    assert "fallback is disabled" in window.lbl_table_hint.text().casefold()
+    assert window.lbl_table_hint.text() == t("scope.cloud_unavailable.snapshot_required_message")
 
 
 def test_affected_preview_hides_stale_source_snapshot(loaded_window, monkeypatch) -> None:
@@ -153,7 +153,8 @@ def test_affected_preview_hides_stale_source_snapshot(loaded_window, monkeypatch
     assert rows == []
     assert window._costflow_records == []
     assert window._business_api_flow_projection_read_only is True
-    assert "unavailable" in window.lbl_excel_status.text().casefold()
+    assert window.lbl_excel_status.text() == t("ui.workbook.source_unavailable.status")
+    assert window.lbl_excel_status.toolTip() == t("ui.workbook.source_unavailable.tooltip")
 
 
 def test_unavailable_cloud_runtime_is_visible_read_only_without_local_fallback(
@@ -181,7 +182,8 @@ def test_unavailable_cloud_runtime_is_visible_read_only_without_local_fallback(
     assert attempts == []
     assert window._business_api_source_read_only is True
     assert window._business_api_flow_projection_read_only is True
-    assert "unavailable" in window.lbl_excel_status.text().casefold()
+    assert window.lbl_excel_status.text() == t("ui.workbook.source_unavailable.status")
+    assert window.lbl_excel_status.toolTip() == t("ui.workbook.source_unavailable.tooltip")
 
 
 def test_b5b3_removes_main_refresh_normal_authority_findings() -> None:

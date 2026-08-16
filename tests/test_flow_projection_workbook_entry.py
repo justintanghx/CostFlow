@@ -11,6 +11,7 @@ from costflow.services.business_api_client import (
     BusinessApiUnavailable,
     ConditionalReadResult,
 )
+from costflow.services.i18n import t
 from costflow.views.grid_columns import ViewMode
 
 
@@ -23,6 +24,27 @@ def _wait_until(qapp, predicate, timeout: float = 3) -> bool:
         time.sleep(0.005)
     qapp.processEvents()
     return bool(predicate())
+
+
+def _assert_explicit_unavailable_copy(window, *, diagnostics_id: str) -> None:
+    actual = (window.lbl_excel_status.text(), window.lbl_excel_status.toolTip())
+    source_read_diagnostics = t("error.message.with_diagnostics").format(
+        message=t("workbook.source_read.unavailable"),
+        diagnostics=t("error.detail.diagnostics_reference").format(diagnostics_id=diagnostics_id),
+    )
+    expected = {
+        (
+            t("ui.workbook.source_unavailable.status"),
+            t("ui.workbook.source_unavailable.tooltip"),
+        ),
+        (t("ui.workbook.source_unavailable.status"), source_read_diagnostics),
+        (
+            t("ui.workbook.projection_unavailable.status"),
+            t("ui.workbook.projection_unavailable.tooltip"),
+        ),
+    }
+    assert actual in expected
+    assert "offline" not in "\n".join(actual).casefold()
 
 
 def _source_envelope(record_key: str = "source-r-1") -> dict:
@@ -172,7 +194,8 @@ def test_workbook_cloud_entry_loads_projection_off_thread_and_repaints_authorita
     assert rows[0].readonly_override
     assert window._costflow_split_engine is None
     assert window._costflow_split_cache is None
-    assert "projection" in window.lbl_excel_status.text().casefold()
+    assert window.lbl_excel_status.text() == t("workbook.projection.live").format(count=1)
+    assert window.lbl_excel_status.toolTip() == t("workbook.projection.live_tooltip")
     assert client.projection_calls >= 1
 
 
@@ -201,6 +224,10 @@ def test_workbook_projection_stale_cache_is_hidden_and_never_local(
         "build_business_api_client_from_cloud",
         lambda _db, _cloud: _OfflineClient(),
     )
+    monkeypatch.setattr(
+        "costflow.services.error_guard.record_error_diagnostic",
+        lambda *_args, **_kwargs: "diag-source-stale",
+    )
     _forbid_local_flow_runtime(monkeypatch)
 
     window.load_default_excel(startup=True)
@@ -212,10 +239,18 @@ def test_workbook_projection_stale_cache_is_hidden_and_never_local(
             == read_models.API_UNAVAILABLE_SOURCE
         ),
     )
+    assert _wait_until(
+        qapp,
+        lambda: getattr(window, "_business_api_source_runtime_state", "") == "unavailable",
+    )
     rows = window._v2_dyn_grid.grid_model().rows()
     assert rows == []
-    assert "unavailable" in window.lbl_excel_status.text().casefold()
-    assert "read-only" in window.lbl_excel_status.text().casefold()
+    assert window._business_api_source_read_only is True
+    assert window._business_api_flow_projection_read_only is True
+    _assert_explicit_unavailable_copy(
+        window,
+        diagnostics_id="diag-source-stale",
+    )
 
 
 def test_workbook_projection_unavailable_is_visible_and_grid_is_empty(
@@ -230,6 +265,10 @@ def test_workbook_projection_unavailable_is_visible_and_grid_is_empty(
         "build_business_api_client_from_cloud",
         lambda _db, _cloud: _OfflineClient(),
     )
+    monkeypatch.setattr(
+        "costflow.services.error_guard.record_error_diagnostic",
+        lambda *_args, **_kwargs: "diag-source-empty",
+    )
     _forbid_local_flow_runtime(monkeypatch)
 
     window.load_default_excel(startup=True)
@@ -241,6 +280,14 @@ def test_workbook_projection_unavailable_is_visible_and_grid_is_empty(
             == read_models.API_UNAVAILABLE_SOURCE
         ),
     )
+    assert _wait_until(
+        qapp,
+        lambda: getattr(window, "_business_api_source_runtime_state", "") == "unavailable",
+    )
     assert window._v2_dyn_grid.grid_model().rows() == []
-    assert "unavailable" in window.lbl_excel_status.text().casefold()
-    assert "read-only" in window.lbl_excel_status.text().casefold()
+    assert window._business_api_source_read_only is True
+    assert window._business_api_flow_projection_read_only is True
+    _assert_explicit_unavailable_copy(
+        window,
+        diagnostics_id="diag-source-empty",
+    )

@@ -8,7 +8,7 @@ from costflow.services.business_api_source_imports import (
     BUSINESS_FILE_IMPORT_TYPES,
     SOURCE_FILE_IMPORT_TYPES,
 )
-from costflow.services.i18n import set_language
+from costflow.services.i18n import set_language, t
 from costflow.views.import_help_dialog import IMPORT_HELP_TYPES, ImportHelpDialog
 
 EXPECTED_IMPORT_TYPES = (
@@ -146,6 +146,10 @@ def test_data_menu_help_failure_is_visible(main_window, monkeypatch) -> None:
     main_window.menuWidget().retranslate()
     monkeypatch.setattr(help_module, "ImportHelpDialog", BrokenDialog)
     monkeypatch.setattr(
+        "costflow.services.error_guard.record_error_diagnostic",
+        lambda *_args, **_kwargs: "diag-help-1",
+    )
+    monkeypatch.setattr(
         QMessageBox,
         "warning",
         staticmethod(
@@ -158,5 +162,8 @@ def test_data_menu_help_failure_is_visible(main_window, monkeypatch) -> None:
     _help_action(main_window).trigger()
 
     assert messages
-    assert messages[0][0] == "Import format help"
-    assert "help-render-failed" in messages[0][1]
+    assert messages[0][0] == t("dlg.import_help.open_failed_title")
+    assert messages[0][1] == t("dlg.import_help.open_failed").format(
+        error=t("error.detail.diagnostics_reference").format(diagnostics_id="diag-help-1")
+    )
+    assert "help-render-failed" not in messages[0][1]

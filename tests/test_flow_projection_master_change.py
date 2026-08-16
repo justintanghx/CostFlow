@@ -4,6 +4,7 @@ from pathlib import Path
 
 from costflow.db import SettingsDAO
 from costflow.services import business_api_read_models as read_models
+from costflow.services.i18n import t
 
 
 def _forbid_local_runtime(monkeypatch) -> None:
@@ -39,7 +40,8 @@ def test_cloud_master_change_debounces_then_schedules_projection_without_blockin
     assert starts == [], "projection start must be queued, not block the master-edit callback"
     assert window._business_api_flow_projection_state == "loading"
     assert window._business_api_flow_projection_read_only is True
-    assert "pending" in window.lbl_excel_status.text().casefold()
+    assert window.lbl_excel_status.text() == t("flow.projection.pending_readonly.status")
+    assert window.lbl_excel_status.toolTip() == t("flow.projection.queued_readonly.tooltip")
     qapp.processEvents()
     assert starts == ["projection"]
     assert repaints
@@ -62,8 +64,11 @@ def test_cloud_master_projection_start_failure_is_visible_unavailable(
 
     assert window._business_api_flow_projection_state == read_models.API_UNAVAILABLE_SOURCE
     assert window._business_api_flow_projection_read_only is True
-    assert "unavailable" in window.lbl_excel_status.text().casefold()
-    assert "projection transport failed" in window.lbl_excel_status.toolTip()
+    assert window._business_api_flow_projection_error == "projection transport failed"
+    assert window.lbl_excel_status.text() == t("ui.workbook.projection_unavailable.status")
+    assert window.lbl_excel_status.toolTip() == t("ui.workbook.projection_unavailable.tooltip")
+    assert "projection transport failed" not in window.lbl_excel_status.text()
+    assert "projection transport failed" not in window.lbl_excel_status.toolTip()
 
 
 def test_analysis_normal_runtime_has_no_legacy_flow_authority_tokens() -> None:
