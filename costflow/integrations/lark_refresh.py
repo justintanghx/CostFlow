@@ -188,8 +188,9 @@ class LarkDataRefreshWorker(QThread):
         print(message)
         self.progress.emit(message)
 
-    def emit_stage_progress(self, stage, percent):
-        self.progress.emit(f"__STAGE__|{stage}|{percent}")
+    def emit_stage_progress(self, stage_id, percent):
+        """Emit a stable stage identity; presentation belongs to the desktop UI."""
+        self.progress.emit(f"__STAGE_ID__|{stage_id}|{percent}")
 
     def notify_lark_login_required(self, message):
         self.emit_progress(message)
@@ -203,7 +204,7 @@ class LarkDataRefreshWorker(QThread):
 
             with sync_playwright() as p:
                 try:
-                    self.emit_stage_progress("正在获取最新数据", 5)
+                    self.emit_stage_progress("fetching_latest", 5)
                     self.emit_progress("正在后台隐藏模式更新飞书数据源...")
                     self.downloaded_paths = self.export_lark_data_with_browser(p, headless=True)
                 except LarkLoginRequiredError:
@@ -212,7 +213,7 @@ class LarkDataRefreshWorker(QThread):
                     self.downloaded_paths = self.export_lark_data_with_browser(p, headless=False)
 
             target_path = "business_api:source_transactions"
-            self.emit_stage_progress("正在整理分析数据", 60)
+            self.emit_stage_progress("organizing_analysis", 60)
             construction_path = self.downloaded_paths[0] if self.downloaded_paths else ""
             payment_path = self.downloaded_paths[1] if len(self.downloaded_paths) > 1 else ""
             self.merge_export_into_workbook(
@@ -234,7 +235,7 @@ class LarkDataRefreshWorker(QThread):
                 require_data_rows=False,
             )
             self.remove_downloaded_file()
-            self.emit_stage_progress("正在展示数据", 92)
+            self.emit_stage_progress("presenting_data", 92)
             self.succeeded.emit(target_path, construction_path)
         except Exception as e:
             message = str(e)
@@ -298,7 +299,7 @@ class SingleLarkSourceRefreshWorker(LarkDataRefreshWorker):
             os.makedirs(self.backup_dir, exist_ok=True)
             with sync_playwright() as p:
                 try:
-                    self.emit_stage_progress("正在获取最新数据", 5)
+                    self.emit_stage_progress("fetching_latest", 5)
                     self.emit_progress(f"正在后台隐藏模式更新 {self.page_label}...")
                     downloaded_path = self.export_lark_excel_with_source_browser(p, headless=True)
                 except LarkLoginRequiredError:
@@ -308,7 +309,7 @@ class SingleLarkSourceRefreshWorker(LarkDataRefreshWorker):
                     self.require_login_signal.emit()
                     downloaded_path = self.export_lark_excel_with_source_browser(p, headless=False)
             target_path = workbook_path(self.script_dir)
-            self.emit_stage_progress("正在准备云端预览", 70)
+            self.emit_stage_progress("preparing_cloud_preview", 70)
             if not self.defer_import:
                 report = ingest_source_artifact_for_root(
                     self.source_key,
@@ -321,7 +322,7 @@ class SingleLarkSourceRefreshWorker(LarkDataRefreshWorker):
                 self.emit_progress(
                     f"{self.page_label} 已上传云端导入：{report.rows_imported} 行。"
                 )
-            self.emit_stage_progress("等待自动刷新展示", 95)
+            self.emit_stage_progress("awaiting_display_refresh", 95)
             self.succeeded.emit(self.source_key, target_path, downloaded_path)
         except Exception as e:
             message = str(e)
@@ -585,7 +586,7 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
         select_download_range=True,
         download_range_scope="current_table",
     ):
-        self.emit_stage_progress("正在获取最新数据", 10)
+        self.emit_stage_progress("fetching_latest", 10)
         self.emit_progress(f"正在打开{page_label}...")
         page.goto(export_url, wait_until="domcontentloaded", timeout=60000)
 
@@ -607,7 +608,7 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
             )
 
         self.emit_progress("飞书页面已就绪，准备打开导出菜单...")
-        self.emit_stage_progress("正在获取最新数据", 25)
+        self.emit_stage_progress("fetching_latest", 25)
         self.open_export_menu(page)
         self.configure_download_modal(
             page,
@@ -1172,7 +1173,7 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
         save_path = os.path.join(self.download_dir, f"{prefix}_{timestamp}_{suggested_name}")
         download.save_as(save_path)
         save_path = self.normalize_downloaded_workbook(save_path, prefix=prefix)
-        self.emit_stage_progress("正在获取最新数据", 55)
+        self.emit_stage_progress("fetching_latest", 55)
         self.emit_progress(f"飞书导出文件已保存: {save_path}")
         return save_path
 
@@ -1362,7 +1363,7 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
             target_sheet = target_wb.sheets[target_sheet_name]
             used_last_row = max(target_sheet.used_range.last_cell.row, last_row)
 
-            self.emit_stage_progress("正在整理分析数据", 68)
+            self.emit_stage_progress("organizing_analysis", 68)
             self.emit_progress(f"正在覆盖 {target_sheet_name} 前 {max_col} 列，共 {last_row} 行...")
             target_sheet.range((1, 1), (used_last_row, max_col)).clear_contents()
             if os.path.splitext(local_source_path)[1].lower() == ".csv":
@@ -1383,7 +1384,7 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
 
             if fill_geturl:
                 self.fill_missing_geturl_formulas(target_sheet, last_row)
-            self.emit_stage_progress("正在整理分析数据", 82)
+            self.emit_stage_progress("organizing_analysis", 82)
             self.emit_progress("正在保存工作簿..." if not calculate else "正在计算并保存工作簿...")
             # Item 2: every sheet must be fully visible before VBA recalc,
             # otherwise hidden rows silently drop data.

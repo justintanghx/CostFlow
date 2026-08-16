@@ -12,7 +12,7 @@ class SourceDataReadWorker(QThread):
     """Run one authoritative row/page request without blocking Qt."""
 
     loaded = pyqtSignal(object)
-    failed = pyqtSignal(str)
+    failed = pyqtSignal(object)
 
     def __init__(self, *, load: Callable[[], dict], parent=None) -> None:
         super().__init__(parent)
@@ -29,7 +29,7 @@ class SourceDataReadWorker(QThread):
             payload = self._load()
         except Exception as exc:  # noqa: BLE001 - surface transport/authority failures
             if not self._cancelled.is_set():
-                self.failed.emit(str(exc))
+                self.failed.emit(exc)
             return
         if not self._cancelled.is_set():
             self.loaded.emit(payload)

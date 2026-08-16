@@ -24,6 +24,8 @@ import time
 
 from PyQt6.QtCore import QObject, pyqtSignal
 
+from costflow.services.error_guard import record_error_diagnostic
+
 from .updater import UpdateInfo, check_for_update, fetch_manifest
 
 #: 清单地址来源优先级: 环境变量 COSTFLOW_MANIFEST_URL > 设置项 ``update.manifest_url`` > 此默认值。
@@ -41,6 +43,24 @@ _CACHE_KEY_TS = "update.last_manifest_ts"
 #: 原子单键: 同时存 manifest + ts(对抗 review M6: 避免两个 SettingsDAO.set 之间被并发线程交错读到
 #: 「新 manifest + 旧 ts」/「旧 manifest + 新 ts」)。新键负责读写主路径, 旧两键保留只读做向后兼容。
 _CACHE_KEY_BLOB = "update.last_manifest_blob"
+
+
+def _update_failure_payload(
+    error: BaseException,
+    *,
+    context: str,
+    reason_code: str = "",
+) -> dict[str, str]:
+    """Keep update failures language-neutral and diagnostics-bound."""
+
+    return {
+        "reason_code": str(
+            reason_code
+            or getattr(error, "reason_code", "")
+            or "unexpected"
+        ),
+        "diagnostics_id": record_error_diagnostic(error, context=context),
+    }
 
 
 def resolve_manifest_url(db=None) -> str:
@@ -278,7 +298,7 @@ class UpdateDownloadWorker(QObject):
 
     progress = pyqtSignal(int, int)  # done, total(bytes)
     finished = pyqtSignal(str)  # nupkg path (Velopack) 或 staging dir (Inno Setup)
-    failed = pyqtSignal(str)
+    failed = pyqtSignal(object)
 
     def __init__(self, info, parent=None, *, verify_tls: bool = True):
         super().__init__(parent)
@@ -318,7 +338,13 @@ class UpdateDownloadWorker(QObject):
                 except NotVelopackInstalled:
                     self.is_velopack = False  # 退老路径
                 except Exception as vp_err:  # noqa: BLE001
-                    self.failed.emit(f"Velopack download failed: {vp_err}")
+                    self.failed.emit(
+                        _update_failure_payload(
+                            vp_err,
+                            context="update_checker.velopack_download",
+                            reason_code="velopack_download_failed",
+                        )
+                    )
                     return
         except Exception:
             pass  # velopack_bridge 加载失败 → 老路径
@@ -335,7 +361,12 @@ class UpdateDownloadWorker(QObject):
             )
             self.finished.emit(staging)
         except Exception as e:  # noqa: BLE001 — 失败回 UI 提示, 不退出
-            self.failed.emit(str(e))
+            self.failed.emit(
+                _update_failure_payload(
+                    e,
+                    context="update_checker.legacy_download",
+                )
+            )
 
 
 __all__ = [

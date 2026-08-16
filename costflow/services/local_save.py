@@ -20,11 +20,12 @@ from __future__ import annotations
 import os
 import shutil
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Dict, Iterable, List, Optional
 
 from costflow.db import CellStateDAO, Database, SettingsDAO
-from costflow.schema import COLUMN_INDEX, COLUMN_KEYS, EDITABLE_KEYS
+from costflow.schema import COLUMN_INDEX, EDITABLE_KEYS
+from costflow.services.error_guard import record_error_diagnostic
 
 try:
     from openpyxl import load_workbook
@@ -39,27 +40,35 @@ class LocalSaveReport:
     file_path: str = ""
     backup_path: str = ""
     elapsed_s: float = 0.0
-    errors: List[str] = field(default_factory=list)
+    errors: list[dict[str, object]] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
         return not self.errors and self.cells_written > 0
 
-    def summary(self) -> str:
-        lines = [
-            f"已保存 {self.cells_written:,} 处修改，共涉及 {self.records_touched:,} 条记录。",
-            f"目标文件: {self.file_path}",
-        ]
-        if self.backup_path:
-            lines.append(f"备份: {self.backup_path}")
-        if self.errors:
-            lines.append("以下问题发生：")
-            lines.extend(f"  • {e}" for e in self.errors)
-        return "\n".join(lines)
+def _save_error(
+    reason_code: str,
+    *,
+    error: BaseException | None = None,
+    **params,
+) -> dict[str, object]:
+    diagnostics_id = (
+        record_error_diagnostic(
+            error,
+            context=f"local_save.{reason_code}",
+        )
+        if error is not None
+        else ""
+    )
+    return {
+        "reason_code": str(reason_code),
+        "params": dict(params),
+        "diagnostics_id": diagnostics_id,
+    }
 
 
-def _records_by_id(records: Iterable) -> Dict[int, object]:
-    out: Dict[int, object] = {}
+def _records_by_id(records: Iterable) -> dict[int, object]:
+    out: dict[int, object] = {}
     for r in records:
         rid = getattr(r, "record_id", None)
         if rid is None:
@@ -95,17 +104,17 @@ def save_user_edits_to_workbook(
     t0 = time.time()
 
     if load_workbook is None:
-        report.errors.append("openpyxl 未安装，无法写回 .xlsm。")
+        report.errors.append(_save_error("dependency_missing"))
         return report
     if not os.path.isfile(excel_path):
-        report.errors.append(f"找不到源文件: {excel_path}")
+        report.errors.append(_save_error("source_missing", path=excel_path))
         return report
 
     states = CellStateDAO(db)
     overrides = states.all_overrides()
     user_only = [o for o in overrides.values() if o.is_user_modified]
     if not user_only:
-        report.errors.append("没有需要保存的用户修改。")
+        report.errors.append(_save_error("no_user_changes"))
         report.elapsed_s = time.time() - t0
         return report
 
@@ -113,7 +122,7 @@ def save_user_edits_to_workbook(
 
     # Group writes by record so we can skip rows that no longer exist
     # (e.g. user removed them since the last refresh).
-    by_record: Dict[int, List] = {}
+    by_record: dict[int, list] = {}
     for o in user_only:
         # Only persist columns we can actually write — schema-known editables.
         if o.column not in EDITABLE_KEYS:
@@ -121,7 +130,7 @@ def save_user_edits_to_workbook(
         by_record.setdefault(int(o.record_id), []).append(o)
 
     if not by_record:
-        report.errors.append("没有匹配 EDITABLE_KEYS 的修改可保存。")
+        report.errors.append(_save_error("no_editable_changes"))
         report.elapsed_s = time.time() - t0
         return report
 
@@ -133,17 +142,17 @@ def save_user_edits_to_workbook(
             shutil.copy2(excel_path, backup_path)
             report.backup_path = backup_path
         except Exception as e:  # noqa: BLE001
-            report.errors.append(f"备份失败（继续写入）: {e}")
+            report.errors.append(_save_error("backup_failed", error=e))
 
     try:
         wb = load_workbook(excel_path, keep_vba=True)
     except Exception as e:  # noqa: BLE001
-        report.errors.append(f"打开工作簿失败: {e}")
+        report.errors.append(_save_error("workbook_open_failed", error=e))
         report.elapsed_s = time.time() - t0
         return report
 
     if sheet_name not in wb.sheetnames:
-        report.errors.append(f"未找到工作表「{sheet_name}」。")
+        report.errors.append(_save_error("sheet_missing", sheet=sheet_name))
         report.elapsed_s = time.time() - t0
         return report
     ws = wb[sheet_name]
@@ -153,11 +162,11 @@ def save_user_edits_to_workbook(
     for rid, overrides_for_record in by_record.items():
         rec = rec_index.get(rid)
         if rec is None:
-            report.errors.append(f"record_id={rid} 找不到对应行，已跳过。")
+            report.errors.append(_save_error("record_missing", record_id=rid))
             continue
         excel_row = getattr(rec, "excel_row", None)
         if not excel_row:
-            report.errors.append(f"record_id={rid} 缺少 excel_row 信息，已跳过。")
+            report.errors.append(_save_error("excel_row_missing", record_id=rid))
             continue
         touched_this_record = False
         for o in overrides_for_record:
@@ -170,7 +179,12 @@ def save_user_edits_to_workbook(
                 touched_this_record = True
             except Exception as e:  # noqa: BLE001
                 report.errors.append(
-                    f"写入失败 record_id={rid} {o.column}: {e}"
+                    _save_error(
+                        "cell_write_failed",
+                        error=e,
+                        record_id=rid,
+                        column=o.column,
+                    )
                 )
         if touched_this_record:
             records_touched += 1
@@ -178,7 +192,7 @@ def save_user_edits_to_workbook(
     try:
         wb.save(excel_path)
     except Exception as e:  # noqa: BLE001
-        report.errors.append(f"保存失败: {e}")
+        report.errors.append(_save_error("workbook_save_failed", error=e))
     finally:
         wb.close()
 

@@ -50,7 +50,7 @@ class BusinessApiReadWorker(QThread):
 
     cached = pyqtSignal(int, object)
     loaded = pyqtSignal(int, object)
-    failed = pyqtSignal(int, str)
+    failed = pyqtSignal(int, object)
 
     def __init__(
         self,
@@ -95,7 +95,7 @@ class BusinessApiReadWorker(QThread):
                 self.loaded.emit(self._generation, entry)
         except Exception as exc:  # noqa: BLE001 - worker reports all transport/cache failures
             if self._may_publish():
-                self.failed.emit(self._generation, str(exc))
+                self.failed.emit(self._generation, exc)
 
     def _apply_response(
         self,

@@ -21,7 +21,7 @@ import uuid
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from ..dynamic_cost import INCLUDE_IN_DYNAMIC_COL
+from ..dynamic_cost import INCLUDE_IN_DYNAMIC_COL, parse_in_dynamic_override
 from ..schema import COLUMN_KEYS, Record, record_id_for_key
 from ..split_engine import SplitRow
 
@@ -60,8 +60,8 @@ def to_amount(value: Any) -> float:
 
 def normalised_in_dynamic(value: Any) -> str:
     """规范化 ``include_in_dynamic``: 默认「是」, 明确的否定值为「否」。"""
-    normalized = str(value or "").strip().casefold()
-    return "否" if normalized in {"否", "no", "false", "0"} else "是"
+    parsed = parse_in_dynamic_override(value)
+    return "否" if parsed is False else "是"
 
 
 def synth_detail(cost_item: Any, cost_desc: Any) -> str:

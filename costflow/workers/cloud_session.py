@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import uuid
+
 from PyQt6.QtCore import QThread, pyqtSignal
+
+from costflow.services.error_guard import log_exception
 
 
 class CloudSessionLoginWorker(QThread):
@@ -85,15 +89,18 @@ class CloudSessionLoginWorker(QThread):
                     "needs_admin_mfa_enrollment": needs_admin_mfa,
                 }
             )
-        except Exception as exc:  # noqa: BLE001 - exception is marshalled to the UI
+        except Exception as exc:  # noqa: BLE001 - stable failure identity is marshalled to UI
             if self.isInterruptionRequested():
                 return
-            message = str(exc) or type(exc).__name__
-            code = str(getattr(exc, "code", "") or "")
-            if code:
-                message = f"{message} [{code}]"
-            diagnostics_id = str(getattr(exc, "diagnostics_id", "") or "")
-            self.failed.emit(message, diagnostics_id)
+            code = str(getattr(exc, "code", "") or "login_failed").strip()
+            diagnostics_id = str(
+                getattr(exc, "diagnostics_id", "") or uuid.uuid4().hex
+            ).strip()
+            log_exception(
+                exc,
+                context=f"cloud_session.login [diagnostics_id={diagnostics_id}]",
+            )
+            self.failed.emit(code, diagnostics_id)
             return
         finally:
             self._password = ""

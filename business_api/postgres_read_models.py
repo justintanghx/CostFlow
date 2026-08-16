@@ -48,8 +48,24 @@ from .widget_projections import (
 QueryRunner = Callable[[str, tuple[Any, ...]], Sequence[Mapping[str, Any]]]
 
 ORG_ID = "local"
-YES_VALUE = "是"
-NO_VALUE = "否"
+YES_VALUE = "yes"
+NO_VALUE = "no"
+
+_FLOW_TEXT_MODE_ALIASES = {
+    "contains": "contains",
+    "not_contains": "not_contains",
+    "equals": "equals",
+    "not_equals": "not_equals",
+    "starts_with": "starts_with",
+    "ends_with": "ends_with",
+    "包含": "contains",
+    "不包含": "not_contains",
+    "等于": "equals",
+    "不等于": "not_equals",
+    "开头是": "starts_with",
+    "结尾是": "ends_with",
+}
+_FLOW_TEXT_JOIN_ALIASES = {"and": "and", "or": "or", "与": "and", "或": "or"}
 
 _FLOW_METADATA_ONLY_EVENTS = frozenset(
     {
@@ -561,6 +577,10 @@ class PostgresReadModelProvider:
         payload_rows = []
         for row in rows:
             normalized = _row_dict(row)
+            normalized["include_in_dynamic"] = _canonical_yes_no(
+                normalized.get("include_in_dynamic"),
+                default=YES_VALUE,
+            )
             child_payments = by_parent.get(_text(normalized.get("off_process_cost_id")), [])
             normalized["payments"] = child_payments
             normalized["op_paid_amount"] = round(
@@ -2895,13 +2915,13 @@ def _project_info_values(row: Mapping[str, Any]) -> dict[str, Any]:
         "project_type": _text(row.get("project_type")),
         "project_cost_owner": _text(row.get("cost_owner")),
         "project_latest_progress": _text(row.get("latest_progress")),
-        "area_type": _area_type_label(row.get("area_type") or "building_area"),
+        "area_type": _normalize_area_type(row.get("area_type") or "building_area"),
         "house_type": _text(row.get("house_type")),
         "construction_type": _text(row.get("construction_type")),
         "zone": _text(row.get("zone")),
         "occupancy_group": _text(row.get("occupancy_group")),
         "show_in_cost_summary": _effective_show_in_cost_summary(row),
-        "is_sub_row": "子行" if _project_is_sub_row(row) else "",
+        "is_sub_row": _project_is_sub_row(row),
     }
     for key in PROFILE_NUMERIC_FIELDS:
         values[key] = (
@@ -2963,7 +2983,7 @@ def _summary_values(
         "summary_project_type": _text(row.get("project_type")),
         "summary_cost_owner": _text(row.get("cost_owner")),
         "summary_latest_progress": _text(row.get("latest_progress")),
-        "summary_area_type": _area_type_label(row.get("area_type") or "building_area"),
+        "summary_area_type": _normalize_area_type(row.get("area_type") or "building_area"),
         "summary_area": area,
         "summary_budget_amount": float(budget_amount),
         "summary_budget_unit_metric": _metric_or_none(float(budget_amount), area),
@@ -3001,14 +3021,19 @@ def _project_parent_uid(row: Mapping[str, Any]) -> str:
 
 def _effective_show_in_cost_summary(row: Mapping[str, Any]) -> str:
     text = _text(row.get("show_in_cost_summary"))
-    if text in {YES_VALUE, NO_VALUE}:
-        return text
-    folded = text.casefold()
-    if folded in {"yes", "y", "true", "1"}:
+    default = YES_VALUE if _text(row.get("cost_owner")) else NO_VALUE
+    return _canonical_yes_no(text, default=default)
+
+
+def _canonical_yes_no(value: Any, *, default: str) -> str:
+    if isinstance(value, bool):
+        return YES_VALUE if value else NO_VALUE
+    folded = _text(value).casefold()
+    if folded in {"yes", "y", "true", "1", "是", "有"}:
         return YES_VALUE
-    if folded in {"no", "n", "false", "0"}:
+    if folded in {"no", "n", "false", "0", "否", "无"}:
         return NO_VALUE
-    return YES_VALUE if _text(row.get("cost_owner")) else NO_VALUE
+    return default
 
 
 def _normalize_area_type(value: Any) -> str:
@@ -3021,7 +3046,9 @@ def _normalize_area_type(value: Any) -> str:
 
 
 def _area_type_label(value: Any) -> str:
-    return "生活面积" if _normalize_area_type(value) == "living_area" else "建筑面积"
+    """Compatibility alias for callers that still request the canonical area token."""
+
+    return _normalize_area_type(value)
 
 
 def _metric_or_none(amount: float, area: float) -> float | None:
@@ -3081,9 +3108,9 @@ def _json_dict(value: Any) -> dict[str, Any]:
 def _flow_detail(row: Mapping[str, Any]) -> dict[str, Any]:
     recognized_code = _text(row.get("recognized_cost_code"))
     detail_parts = (
-        ("【原因】" + _text(row.get("desc_reason"))) if _text(row.get("desc_reason")) else "",
-        ("【明细】" + _text(row.get("desc_details"))) if _text(row.get("desc_details")) else "",
-        ("【归属】" + _text(row.get("desc_project"))) if _text(row.get("desc_project")) else "",
+        _text(row.get("desc_reason")),
+        _text(row.get("desc_details")),
+        _text(row.get("desc_project")),
     )
     return {
         "recognized_project_id": _text(row.get("recognized_project_id")),
@@ -3436,17 +3463,17 @@ def _normalize_flow_query(value: Any) -> dict[str, Any]:
                 "flow authoritative queries do not support presentation color filters"
             )
         normalized = {
-            "text_mode": _text(spec.get("text_mode")) or "包含",
+            "text_mode": _canonical_flow_text_mode(spec.get("text_mode")),
             "text_query": str(spec.get("text_query") or ""),
-            "text_mode2": _text(spec.get("text_mode2")) or "包含",
+            "text_mode2": _canonical_flow_text_mode(spec.get("text_mode2")),
             "text_query2": str(spec.get("text_query2") or ""),
-            "text_join": _text(spec.get("text_join")) or "与",
+            "text_join": _canonical_flow_text_join(spec.get("text_join")),
         }
-        if normalized["text_mode"] not in {"包含", "不包含", "等于", "不等于", "开头是", "结尾是"}:
+        if normalized["text_mode"] not in set(_FLOW_TEXT_MODE_ALIASES.values()):
             raise InvalidReadModelCursor("flow query text mode is unsupported")
-        if normalized["text_mode2"] not in {"包含", "不包含", "等于", "不等于", "开头是", "结尾是"}:
+        if normalized["text_mode2"] not in set(_FLOW_TEXT_MODE_ALIASES.values()):
             raise InvalidReadModelCursor("flow query secondary text mode is unsupported")
-        if normalized["text_join"] not in {"与", "或"}:
+        if normalized["text_join"] not in {"and", "or"}:
             raise InvalidReadModelCursor("flow query text join is unsupported")
         if selected_values is not None:
             normalized["selected_values"] = sorted(set(selected_values))
@@ -3481,6 +3508,16 @@ def _normalize_flow_query(value: Any) -> dict[str, Any]:
     if not filters and not sorts and not search:
         raise InvalidReadModelCursor("flow query is empty")
     return {"filters": filters, "sorts": sorts, "search": search}
+
+
+def _canonical_flow_text_mode(value: Any) -> str:
+    text = _text(value) or "contains"
+    return _FLOW_TEXT_MODE_ALIASES.get(text, text)
+
+
+def _canonical_flow_text_join(value: Any) -> str:
+    text = _text(value) or "and"
+    return _FLOW_TEXT_JOIN_ALIASES.get(text, text)
 
 
 def _flow_query_hash(query: Mapping[str, Any]) -> str:
@@ -3530,12 +3567,12 @@ def _flow_query_sql(
                 text_conditions.append(
                     _flow_text_condition_sql(
                         cell,
-                        str(spec.get(mode_key) or "包含"),
+                        str(spec.get(mode_key) or "contains"),
                     )
                 )
                 params.append(text_query.lower())
         if text_conditions:
-            joiner = " or " if spec.get("text_join") == "或" else " and "
+            joiner = " or " if spec.get("text_join") == "or" else " and "
             conditions.append("(" + joiner.join(text_conditions) + ")")
         numeric = _flow_numeric_cell_sql(cell)
         if spec.get("num_min") is not None:
@@ -3618,9 +3655,9 @@ def _flow_query_cell_sql(key: str) -> str:
     if key == "flow_detail":
         return (
             "concat_ws(E'\\n', "
-            "case when coalesce(source.desc_reason,'')<>'' then '【原因】'||source.desc_reason end, "
-            "case when coalesce(source.desc_details,'')<>'' then '【明细】'||source.desc_details end, "
-            "case when coalesce(source.desc_project,'')<>'' then '【归属】'||source.desc_project end)"
+            "nullif(source.desc_reason,''), "
+            "nullif(source.desc_details,''), "
+            "nullif(source.desc_project,''))"
         )
     if key == "flow_amount":
         return _flow_float_text_sql(_flow_amount_numeric_sql())
@@ -3632,7 +3669,7 @@ def _flow_query_cell_sql(key: str) -> str:
     if key == "include_in_dynamic":
         return (
             "case when lower(btrim(coalesce(cell.value, ''))) "
-            "in ('否','no','false','0') then '否' else '是' end"
+            "in ('否','no','false','0') then 'no' else 'yes' end"
         )
     if key == "project_name":
         return "coalesce(leaf.project_name, '')"
@@ -3655,15 +3692,17 @@ def _flow_query_cell_sql(key: str) -> str:
     if key == "attachment":
         count = "coalesce(nullif(substring(source.attachment_count from '[0-9]+'), '')::integer, 0)"
         return (
-            f"case when {count}>0 then '有/'||({count})::text "
-            "when lower(coalesce(source.has_attachment,'')) in ('yes','是','有','true','1') "
+            f"case when {count}>0 then 'yes' "
+            "when lower(coalesce(source.has_attachment,'')) in ('yes','y','是','有','true','1') "
             "or (coalesce(source.has_attachment,'')='' and coalesce(source.url,'')<>'') "
-            "then '有' else '无' end"
+            "then 'yes' else 'no' end"
         )
     if key == "split_row_type":
         return (
-            "case leaf.level when 0 then '无需拆分行' when 1 then '流程行' "
-            "when 2 then '拆分项目行' when 3 then '拆分科目行' "
+            "case leaf.level when 0 then 'split.row_type.none' "
+            "when 1 then 'split.row_type.flow' "
+            "when 2 then 'split.row_type.project' "
+            "when 3 then 'split.row_type.cost_code' "
             "else coalesce(source.split_row_type,'') end"
         )
     if key == "remark":
@@ -3754,17 +3793,17 @@ def _flow_numeric_cell_sql(cell: str) -> str:
 
 
 def _flow_text_condition_sql(cell: str, mode: str) -> str:
-    if mode == "包含":
+    if mode == "contains":
         return f"position(%s in lower({cell})) > 0"
-    if mode == "不包含":
+    if mode == "not_contains":
         return f"position(%s in lower({cell})) = 0"
-    if mode == "等于":
+    if mode == "equals":
         return f"lower({cell}) = %s"
-    if mode == "不等于":
+    if mode == "not_equals":
         return f"lower({cell}) <> %s"
-    if mode == "开头是":
+    if mode == "starts_with":
         return f"lower({cell}) like %s || '%%'"
-    if mode == "结尾是":
+    if mode == "ends_with":
         return f"lower({cell}) like '%%' || %s"
     return "%s is not null"
 
@@ -3888,10 +3927,10 @@ def _flow_filter_matches(value: str, spec: Mapping[str, Any]) -> bool:
     query1 = str(spec.get("text_query") or "")
     query2 = str(spec.get("text_query2") or "")
     if query1 or query2:
-        result1 = _flow_text_condition(str(spec.get("text_mode") or "包含"), query1, value)
-        result2 = _flow_text_condition(str(spec.get("text_mode2") or "包含"), query2, value)
+        result1 = _flow_text_condition(str(spec.get("text_mode") or "contains"), query1, value)
+        result2 = _flow_text_condition(str(spec.get("text_mode2") or "contains"), query2, value)
         if query1 and query2:
-            matched = result1 or result2 if spec.get("text_join") == "或" else result1 and result2
+            matched = result1 or result2 if spec.get("text_join") == "or" else result1 and result2
         else:
             matched = result1 if query1 else result2
         if not matched:
@@ -3926,17 +3965,17 @@ def _flow_text_condition(mode: str, query: str, value: str) -> bool:
         return True
     query = query.lower()
     value = value.lower()
-    if mode == "包含":
+    if mode == "contains":
         return query in value
-    if mode == "不包含":
+    if mode == "not_contains":
         return query not in value
-    if mode == "等于":
+    if mode == "equals":
         return value == query
-    if mode == "不等于":
+    if mode == "not_equals":
         return value != query
-    if mode == "开头是":
+    if mode == "starts_with":
         return value.startswith(query)
-    if mode == "结尾是":
+    if mode == "ends_with":
         return value.endswith(query)
     return True
 

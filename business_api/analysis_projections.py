@@ -14,6 +14,7 @@ from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
+from costflow.constants import UNCATEGORIZED_COST_CODE_BUCKET_ID
 from costflow.cost_rollup import code_ancestors, code_level
 from costflow.services.runtime_presentation import (
     COST_CODE_BUDGET_SPAN_FIELDS,
@@ -33,6 +34,8 @@ ANALYSIS_VIEW_KEYS = frozenset({"cost_code", "fee_category", "metrics", "supplie
 SCHEMA_VERSION = "analysis_projection.v2"
 _ANALYSIS_INPUT_ROW_LIMIT = 100_000
 _SUPPLIER_CURSOR_ORDER_VERSION = "supplier_cursor_order.v2"
+_LEGACY_UNCATEGORIZED_COST_CODE = "(未分类)"
+_LEGACY_UNRECOGNIZED_PAYMENT_CODE = "(未识别)"
 
 QueryRunner = Callable[[str, tuple[Any, ...]], Sequence[Mapping[str, Any]]]
 AnalysisRowsCacheKey = tuple[str, str, str, str]
@@ -116,10 +119,12 @@ def exact_metrics_widget_payload(
         }
         return {
             "schema_version": "metrics_widget.v1",
+            "semantic_contract_version": "system_identity.v1",
             "building": dict(empty_table),
             "benchmark": dict(empty_table),
             "contract": dict(empty_table),
             "available_benchmarks": [],
+            "available_benchmark_keys": [],
         }
     desc_by_code = {
         _text(key): _text(value)
@@ -203,14 +208,19 @@ def exact_metrics_widget_payload(
             combined_by_code=combined_by_code,
         )
     )
+    available_benchmark_keys = cost_logic.available_area_types(
+        [profiles[project_id] for project_id in projects if project_id in profiles]
+    )
     return {
         "schema_version": "metrics_widget.v1",
+        "semantic_contract_version": "system_identity.v1",
         "building": _serialize_metric_table(building),
         "benchmark": _serialize_metric_table(benchmark),
         "contract": _serialize_metric_table(contract),
-        "available_benchmarks": cost_logic.available_area_types(
-            [profiles[project_id] for project_id in projects if project_id in profiles]
-        ),
+        "available_benchmarks": [
+            cost_logic.area_type_legacy_label(value) for value in available_benchmark_keys
+        ],
+        "available_benchmark_keys": available_benchmark_keys,
     }
 
 
@@ -269,6 +279,12 @@ def _metrics_contract_inputs(
 
 
 def _serialize_metric_table(table: Any) -> dict[str, Any]:
+    from costflow.cost_logic import (
+        area_type_legacy_label,
+        canonical_area_type,
+    )
+    from costflow.views.metrics_view import metric_column_translation_key
+
     column_fields = (
         "key",
         "label",
@@ -308,20 +324,64 @@ def _serialize_metric_table(table: Any) -> dict[str, Any]:
         "cell_bold",
         "shared_columns",
     )
-    return {
-        "columns": [
-            {field: getattr(column, field) for field in column_fields} for column in table.columns
-        ],
-        "rows": [
+    columns = [
+        {
+            **{field: getattr(column, field) for field in column_fields},
+            "label_key": metric_column_translation_key(column.key),
+        }
+        for column in table.columns
+    ]
+    rows = []
+    for row in table.rows:
+        cells = dict(row.cells)
+        semantic_cells: dict[str, str] = {}
+        for field in ("mx_benchmark", "mc_benchmark"):
+            if field not in cells:
+                continue
+            semantic = canonical_area_type(cells[field])
+            if not semantic:
+                continue
+            semantic_cells[field] = semantic
+            cells[field] = area_type_legacy_label(semantic)
+        translation_cells: dict[str, str] = {}
+        if row.row_id == "__metric_total__" and table.columns:
+            first_key = str(table.columns[0].key)
+            cells[first_key] = "合计（当前筛选）"
+            translation_cells[first_key] = "status.current_filter_total"
+        rows.append(
             {
                 **{field: getattr(row, field) for field in row_scalar_fields},
-                **{field: dict(getattr(row, field)) for field in row_mapping_fields},
+                **{
+                    field: (cells if field == "cells" else dict(getattr(row, field)))
+                    for field in row_mapping_fields
+                },
                 **{field: sorted(getattr(row, field)) for field in row_set_fields},
+                "semantic_cells": semantic_cells,
+                "cell_translation_keys": translation_cells,
             }
-            for row in table.rows
-        ],
+        )
+    legacy_mid_labels: dict[str, list[str]] = {}
+    mid_label_semantics: dict[str, dict[str, str]] = {}
+    for key, raw_value in table.mid_labels.items():
+        value, span_key = raw_value
+        area_type_key = "building_area" if str(span_key).endswith("::b") else "living_area"
+        legacy_label = area_type_legacy_label(area_type_key)
+        legacy_mid_labels[str(key)] = [
+            f"{legacy_label} {value}".strip(),
+            str(span_key),
+        ]
+        mid_label_semantics[str(key)] = {
+            "area_type_key": area_type_key,
+            "value": str(value),
+            "span_key": str(span_key),
+        }
+    return {
+        "semantic_contract_version": "system_identity.v1",
+        "columns": columns,
+        "rows": rows,
         "group_labels": dict(table.group_labels),
-        "mid_labels": {str(key): list(value) for key, value in table.mid_labels.items()},
+        "mid_labels": legacy_mid_labels,
+        "mid_label_semantics": mid_label_semantics,
         "project_meta": {str(key): dict(value) for key, value in table.project_meta.items()},
     }
 
@@ -1475,15 +1535,18 @@ def _empty_cost_code_source_values() -> dict[str, Any]:
         "flow_reason": "",
         "flow_details": "",
         "flow_project": "",
+        "flow_detail_semantic": False,
         "flow_cost_code": "",
         "recognized_cost_code": "",
         "recognized_cost_code_desc": "",
         "include_in_dynamic": "",
+        "_source_include_in_dynamic": "",
         "payer": "",
         "payee": "",
         "has_attachment": False,
         "attachment_count": 0,
         "attachment": "",
+        "_source_attachment": "",
         "split_row_type": "",
         "split_basis": "",
         "remark": "",
@@ -1509,15 +1572,18 @@ def _cost_code_source_values(flow: Mapping[str, Any]) -> dict[str, Any]:
         "flow_reason": _text(flow.get("flow_reason")),
         "flow_details": _text(flow.get("flow_details")),
         "flow_project": _text(flow.get("flow_project")),
+        "flow_detail_semantic": True,
         "flow_cost_code": _text(flow.get("flow_cost_code")),
         "recognized_cost_code": _text(flow.get("recognized_cost_code")),
         "recognized_cost_code_desc": _text(flow.get("recognized_cost_code_desc")),
         "include_in_dynamic": _text(flow.get("include_in_dynamic")),
+        "_source_include_in_dynamic": _text(flow.get("include_in_dynamic")),
         "payer": _text(flow.get("payer")),
         "payee": _text(flow.get("payee")),
         "has_attachment": flow.get("has_attachment"),
         "attachment_count": _int(flow.get("attachment_count")),
         "attachment": _text(flow.get("attachment")),
+        "_source_attachment": _text(flow.get("attachment")),
         "split_row_type": _text(flow.get("split_row_type")),
         "split_basis": _text(flow.get("projection_split_basis") or flow.get("split_basis")),
         "remark": _text(flow.get("remark")),
@@ -1530,6 +1596,7 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
         return _build_empty_flow_cost_code_rows(scope)
     presenter_rows, flow_by_row_id = _p1_presenter_rows(scope, view_key="cost_code")
     entries = dict(scope.get("entries") or {})
+    contracts = dict(scope.get("contract_displays") or {})
     rows: list[dict[str, Any]] = []
     group_stack: dict[int, str] = {}
     header_values: dict[str, dict[str, Any]] = {}
@@ -1554,6 +1621,7 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
             group_stack[level] = code
             header_key = f"scope:{code}"
             entry = entries.get(code, {})
+            contract = dict(contracts.get(code) or {})
             footer_own = {
                 field: _to_float((row.raw_cells.get("__footer_own") or {}).get(field))
                 for field in (
@@ -1578,6 +1646,8 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
                 "span_overrides": dict(row.span_overrides),
                 "default_collapsed": bool(row.default_collapsed),
                 "scope_cost_code": code,
+                "scope_cost_code_key": code,
+                "cost_code_key": code,
                 "cost_code_description": _text(entry.get("description")),
                 "cost_code_description_zh": _text(entry.get("desc_zh")),
                 "bg_amount": _text(row.cells.get("bg_amount")),
@@ -1602,14 +1672,25 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
                 **{
                     field: _display_text(row.cells.get(field)) for field in COST_CODE_DISPLAY_FIELDS
                 },
+                "subject_contract_entries": list(contract.get("entries") or ()),
+                "subject_contract_summary_mode": _text(contract.get("summary_mode")),
+                "subject_contract_count": _int(contract.get("count")),
                 "_exact_p1_display": True,
             }
+            if code == UNCATEGORIZED_COST_CODE_BUCKET_ID:
+                # Keep the released display field intact for 2.2.3 clients;
+                # new clients consume the additive semantic key above.
+                values["cc_code"] = _LEGACY_UNCATEGORIZED_COST_CODE
             header_values[header_key] = values
             rows.append(
                 {
                     "_sort_key": f"{index:08d}",
                     "row_key": header_key,
-                    "section": ("unmatched_scope" if code == "(未分类)" else "confirmed"),
+                    "section": (
+                        "unmatched_scope"
+                        if code == UNCATEGORIZED_COST_CODE_BUCKET_ID
+                        else "confirmed"
+                    ),
                     "group_key": code,
                     "values": values,
                 }
@@ -1670,7 +1751,9 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
                 "_sort_key": f"{index:08d}:{stable}",
                 "row_key": f"detail:{parent['scope_cost_code']}:{stable}",
                 "section": (
-                    "unmatched_scope" if parent["scope_cost_code"] == "(未分类)" else "confirmed"
+                    "unmatched_scope"
+                    if parent["scope_cost_code"] == UNCATEGORIZED_COST_CODE_BUCKET_ID
+                    else "confirmed"
                 ),
                 "group_key": parent["scope_cost_code"],
                 "values": values,
@@ -1720,6 +1803,12 @@ def _build_empty_flow_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str,
             },
             "default_collapsed": False,
             "scope_cost_code": display_code,
+            "scope_cost_code_key": (
+                UNCATEGORIZED_COST_CODE_BUCKET_ID if unmatched else display_code
+            ),
+            "cost_code_key": (
+                UNCATEGORIZED_COST_CODE_BUCKET_ID if unmatched else display_code
+            ),
             "cost_code_description": _text(entry.get("description")),
             "cost_code_description_zh": _text(entry.get("desc_zh")),
             "bg_amount": _fmt_amount(fact.get("budget_amount")),
@@ -1733,6 +1822,9 @@ def _build_empty_flow_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str,
             "subject_budget_surplus": _fmt_optional_amount(fact.get("budget_surplus")),
             "subject_contract_names": _text(contract.get("names")),
             "subject_contract_amount": _text(contract.get("amount")),
+            "subject_contract_entries": list(contract.get("entries") or ()),
+            "subject_contract_summary_mode": _text(contract.get("summary_mode")),
+            "subject_contract_count": _int(contract.get("count")),
             "subject_contract_commitment": _to_float(fact.get("own_contract_amount")),
             "footer_own": {
                 "bg_amount": _to_float(fact.get("own_budget_amount")),
@@ -1753,7 +1845,7 @@ def _build_empty_flow_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str,
         # Explicit authority values win over the empty display-field defaults.
         values.update(
             {
-                "cc_code": display_code or "(未分类)",
+                "cc_code": display_code or _LEGACY_UNCATEGORIZED_COST_CODE,
                 "cc_desc_zh": _text(entry.get("desc_zh")),
                 "scope_cost_code": display_code,
                 "cost_code_description": _text(entry.get("description")),
@@ -1796,8 +1888,11 @@ def _build_fee_category_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
     entries = dict(scope.get("entries") or {})
     rows: list[dict[str, Any]] = []
     header_values: dict[str, dict[str, Any]] = {}
+    from costflow.cost_logic import fee_category_key, fee_category_legacy_value
+
     for index, row in enumerate(presenter_rows):
-        category = _text(row.cells.get("fee_category"))
+        category = fee_category_key(row.raw_cells.get("fee_category"))
+        legacy_category = fee_category_legacy_value(category)
         if row.is_group:
             header_key = f"fee:{category}"
             values = {
@@ -1815,7 +1910,9 @@ def _build_fee_category_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
                 "footer_own": {},
                 "source_key": "",
                 "record_key": "",
-                "fee_category": category,
+                "fee_category": legacy_category,
+                "fee_category_key": category,
+                "fee_leaf_code_count": _int(row.raw_cells.get("fee_leaf_code_count")),
                 "scope_cost_code": "",
                 "cost_code_description": "",
                 "cost_code_description_zh": "",
@@ -1828,6 +1925,11 @@ def _build_fee_category_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
                 **{field: _text(row.cells.get(field)) for field in FEE_CATEGORY_DISPLAY_FIELDS},
                 "_exact_p1_display": True,
             }
+            values["fee_category"] = legacy_category
+            if values["fee_leaf_code_count"]:
+                values["fee_notes"] = _legacy_fee_leaf_note(
+                    values["fee_leaf_code_count"]
+                )
             header_values[header_key] = values
             rows.append(
                 {
@@ -1860,6 +1962,7 @@ def _build_fee_category_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
             "is_group": False,
             "merge_group": header_key,
             "scope_cost_code": code,
+            "scope_cost_code_key": code,
             "cost_code_description": _text(entry.get("description")),
             "cost_code_description_zh": _text(entry.get("desc_zh")),
             "fee_budget_amount": _text(row.cells.get("fee_budget_amount")),
@@ -1871,11 +1974,16 @@ def _build_fee_category_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
             **{field: _text(row.cells.get(field)) for field in FEE_CATEGORY_DISPLAY_FIELDS},
             "_exact_p1_display": True,
         }
+        values["fee_category"] = legacy_category
         rows.append(
             {
                 "_sort_key": f"{index:08d}:{code}",
                 "row_key": f"fee:{category}:scope:{code}",
-                "section": ("unmatched_scope" if code == "(未分类)" else "confirmed"),
+                "section": (
+                    "unmatched_scope"
+                    if code == UNCATEGORIZED_COST_CODE_BUCKET_ID
+                    else "confirmed"
+                ),
                 "group_key": category,
                 "values": values,
             }
@@ -1886,7 +1994,12 @@ def _build_fee_category_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
 def _build_empty_flow_fee_category_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
     """Aggregate the same project-rollup facts used by the empty-flow Cost Code view."""
 
-    from costflow.cost_logic import FEE_CATEGORIES, classify_fee_category
+    from costflow.cost_logic import (
+        FEE_CATEGORIES,
+        classify_fee_category,
+        fee_category_key,
+        fee_category_legacy_value,
+    )
     from costflow.cost_rollup import compute_three_cols
 
     entries = dict(scope.get("entries") or {})
@@ -1894,15 +2007,18 @@ def _build_empty_flow_fee_category_rows(scope: Mapping[str, Any]) -> list[dict[s
     for code, raw_fact in dict(scope.get("facts") or {}).items():
         fact = dict(raw_fact)
         entry = entries.get(code, {})
-        category = classify_fee_category(
-            "" if code == "(unrecognized)" else code,
-            _text(entry.get("description")),
-            fact.get("own_contract_amount"),
+        category = fee_category_key(
+            classify_fee_category(
+                "" if code == "(unrecognized)" else code,
+                _text(entry.get("description")),
+                fact.get("own_contract_amount"),
+            )
         )
         buckets[category].append(fact)
 
     rows: list[dict[str, Any]] = []
-    for category_index, category in enumerate(FEE_CATEGORIES):
+    for category_index, legacy_category in enumerate(FEE_CATEGORIES):
+        category = fee_category_key(legacy_category)
         code_facts = sorted(
             buckets.get(category, ()),
             key=lambda fact: _cost_code_sort_key(_text(fact.get("cost_code")), entries),
@@ -1936,6 +2052,8 @@ def _build_empty_flow_fee_category_rows(scope: Mapping[str, Any]) -> list[dict[s
             "source_key": "",
             "record_key": "",
             "fee_category": category,
+            "fee_category_key": category,
+            "fee_leaf_code_count": len(code_facts),
             "scope_cost_code": "",
             "cost_code_description": "",
             "cost_code_description_zh": "",
@@ -1950,13 +2068,16 @@ def _build_empty_flow_fee_category_rows(scope: Mapping[str, Any]) -> list[dict[s
         }
         header_values.update(
             {
-                "fee_category": category,
+                "fee_category": fee_category_legacy_value(category),
+                "fee_category_key": category,
+                "fee_leaf_code_count": len(code_facts),
                 "fee_budget_amount": _fmt_amount(budget),
                 "fee_incurred_dynamic_cost": _fmt_amount(incurred),
                 "fee_unincurred_dynamic_cost": _fmt_optional_amount(pending),
                 "fee_dynamic_cost": _fmt_amount(dynamic),
                 "fee_budget_overrun": _fmt_optional_amount(overrun),
                 "fee_budget_surplus": _fmt_optional_amount(surplus),
+                "fee_notes": _legacy_fee_leaf_note(len(code_facts)),
             }
         )
         rows.append(
@@ -1980,6 +2101,11 @@ def _build_empty_flow_fee_category_rows(scope: Mapping[str, Any]) -> list[dict[s
                 "cost_code_level": 2,
                 "is_group": False,
                 "scope_cost_code": display_code,
+                "scope_cost_code_key": (
+                    UNCATEGORIZED_COST_CODE_BUCKET_ID
+                    if code == "(unrecognized)"
+                    else display_code
+                ),
                 "cost_code_description": _text(entry.get("description")),
                 "cost_code_description_zh": _text(entry.get("desc_zh")),
                 "fee_budget_amount": _fmt_amount(fact.get("own_budget_amount")),
@@ -1993,6 +2119,7 @@ def _build_empty_flow_fee_category_rows(scope: Mapping[str, Any]) -> list[dict[s
                 "fee_budget_overrun": _fmt_optional_amount(fact.get("budget_overrun")),
                 "fee_budget_surplus": _fmt_optional_amount(fact.get("budget_surplus")),
             }
+            values["fee_category"] = fee_category_legacy_value(category)
             rows.append(
                 {
                     "_sort_key": f"{category_index:02d}:1:{detail_index:08d}:{display_code}",
@@ -2162,6 +2289,19 @@ def _contract_display_by_code(
             "names": names,
             "amount": amount,
             "commitment": commitment,
+            "entries": [
+                {
+                    "name": _text(item.get("name")),
+                    "vendor": _text(item.get("vendor")),
+                    "contract_method": _text(item.get("contract_method")),
+                    "total_amount": _to_float(item.get("total_amount")),
+                    "commitment": _to_float(item.get("commitment")),
+                    "paid": _to_float(item.get("paid")),
+                }
+                for item in deduped
+            ],
+            "summary_mode": "count" if code_level(code) == 1 and deduped else "details",
+            "count": len(deduped),
         }
     return out
 
@@ -2546,14 +2686,21 @@ def _load_payment_rows(
                         "values": {
                             "project_id": project_id,
                             "project_name": _text(item.get("project_name")),
-                            "cost_code": code,
+                            "cost_code": (
+                                _LEGACY_UNRECOGNIZED_PAYMENT_CODE
+                                if code == UNCATEGORIZED_COST_CODE_BUCKET_ID
+                                else code
+                            ),
+                            "cost_code_key": code,
                             "cost_code_description": _text(item.get("cost_code_description")),
                             "cost_code_description_zh": _text(item.get("cost_code_description_zh")),
                             "budget_amount": _to_float(item.get("budget_amount")),
                             "dynamic_cost": _to_float(item.get("dynamic_cost")),
                             "incurred_cost": _to_float(item.get("incurred_cost")),
                             "period_start": period.isoformat(),
-                            "period_label": _payment_label(period, granularity),
+                            "period_label": _payment_legacy_label(period, granularity),
+                            "period_key": _payment_label(period, granularity),
+                            "granularity": granularity,
                             "payment_amount": round(_to_float(item.get("payment_amount")), 2),
                         },
                     }
@@ -2567,7 +2714,7 @@ def _payment_add(
     project_id = _text(row.get("project_id"))
     if not project_id or paid is None:
         return
-    code = _text(row.get("cost_code")) or "(未识别)"
+    code = _text(row.get("cost_code")) or UNCATEGORIZED_COST_CODE_BUCKET_ID
     period = _payment_period_start(paid, granularity)
     key = (project_id, code, period)
     target = grouped.setdefault(key, dict(row, payment_amount=0.0))
@@ -2637,10 +2784,22 @@ def _payment_label(period: date, granularity: str) -> str:
         iso = period.isocalendar()
         return f"{iso.year % 100}W{iso.week:02d}"
     if granularity == "half_month":
-        return f"{period.year % 100}M{period.month}{'上' if period.day == 1 else '下'}"
+        return f"{period.year % 100}M{period.month}H{1 if period.day == 1 else 2}"
     if granularity == "quarter":
         return f"{period.year % 100}Q{(period.month - 1) // 3 + 1}"
     return f"{period.year % 100}M{period.month}"
+
+
+def _payment_legacy_label(period: date, granularity: str) -> str:
+    """Return the released 2.2.3 display label for compatibility fields."""
+
+    if granularity == "half_month":
+        return f"{period.year % 100}M{period.month}{'上' if period.day == 1 else '下'}"
+    return _payment_label(period, granularity)
+
+
+def _legacy_fee_leaf_note(count: int) -> str:
+    return f"叶子 Cost Code {int(count)} 项(已去重一级/有子二级)。"
 
 
 def _projection_revision(view_key: str, metadata: Mapping[str, Any]) -> str:

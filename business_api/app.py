@@ -16,6 +16,11 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from costflow.services.cloud_runtime import canonical_snapshot_content_hash
+from costflow.services.runtime_presentation import (
+    LEGACY_PRESENTATION_CONTRACT_VERSION,
+    PRESENTATION_CONTRACT_VERSION,
+    SUPPORTED_PRESENTATION_CONTRACT_VERSIONS,
+)
 
 from .account_security import (
     AccountSecurityStore,
@@ -1113,6 +1118,7 @@ async def _runtime_complete_snapshot_payload(
     project_ids: tuple[str, ...] = (),
     preferences: dict[str, Any] | None = None,
     event_sequence: int = 0,
+    presentation_contract_version: str = PRESENTATION_CONTRACT_VERSION,
 ) -> dict[str, Any]:
     """Publish a complete small view or one revision-bound flow page."""
     clean_view = canonical_view_key(view_key)
@@ -1226,7 +1232,12 @@ async def _runtime_complete_snapshot_payload(
             )
         else:
             preferences = {}
-    return normalize_runtime_snapshot(view_key, merged, preferences=preferences)
+    return normalize_runtime_snapshot(
+        view_key,
+        merged,
+        preferences=preferences,
+        presentation_contract_version=presentation_contract_version,
+    )
 
 
 _RUNTIME_SNAPSHOT_CACHE_LIMIT = 16
@@ -1300,6 +1311,7 @@ async def _runtime_materialized_snapshot(
     limit: int = 1000,
     source_keys: tuple[str, ...] = (),
     project_ids: tuple[str, ...] = (),
+    presentation_contract_version: str = PRESENTATION_CONTRACT_VERSION,
 ) -> tuple[dict[str, Any], str, str, str]:
     """Reuse one exact-hash snapshot while its durable event cursor is unchanged."""
 
@@ -1329,6 +1341,7 @@ async def _runtime_materialized_snapshot(
         event_scope_keys,
         int(event_sequence),
         preference_hash,
+        presentation_contract_version,
     )
     cached = cache.get(cache_key)
     if cached is not None:
@@ -1345,6 +1358,7 @@ async def _runtime_materialized_snapshot(
         project_ids=project_ids,
         preferences=preferences,
         event_sequence=event_sequence,
+        presentation_contract_version=presentation_contract_version,
     )
     payload = _compact_runtime_payload(clean_view, payload)
     content_hash = canonical_snapshot_content_hash(payload)
@@ -1359,6 +1373,25 @@ async def _runtime_materialized_snapshot(
     while len(cache) > _RUNTIME_SNAPSHOT_CACHE_LIMIT:
         cache.popitem(last=False)
     return materialized
+
+
+def _requested_presentation_contract_version(request: Request) -> str:
+    """Negotiate additively: released clients omit the capability and receive v1."""
+
+    requested = str(
+        request.headers.get("x-costflow-presentation-contract") or ""
+    ).strip()
+    if not requested:
+        return LEGACY_PRESENTATION_CONTRACT_VERSION
+    if requested not in SUPPORTED_PRESENTATION_CONTRACT_VERSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "presentation_contract_unsupported",
+                "message": f"unsupported presentation contract {requested!r}",
+            },
+        )
+    return requested
 
 
 async def _require_user(
@@ -1910,6 +1943,7 @@ def create_app(
 
     @app.get("/runtime/snapshots/manifest", response_model=RuntimeSnapshotManifest)
     async def runtime_snapshot_manifest(
+        request: Request,
         view_key: str,
         scope_key: str = ORG_SCOPE_KEY,
         cursor: str = "",
@@ -1918,6 +1952,7 @@ def create_app(
         project_ids: list[str] = Query(default_factory=list),
         user: UserContext = Depends(_require_user),
     ) -> RuntimeSnapshotManifest:
+        presentation_contract_version = _requested_presentation_contract_version(request)
         scope = _require_runtime_scope_access(scope_key, user)
         provider: ReadModelProvider = app.state.read_model_provider
         try:
@@ -1953,6 +1988,7 @@ def create_app(
                 limit=limit,
                 source_keys=tuple(source_keys),
                 project_ids=tuple(project_ids),
+                presentation_contract_version=presentation_contract_version,
             )
         except (ReadModelUnavailable, InvalidReadModelCursor) as exc:
             raise HTTPException(
@@ -2017,6 +2053,7 @@ def create_app(
 
     @app.get("/runtime/snapshots", response_model=RuntimeSnapshotEnvelope)
     async def runtime_snapshot(
+        request: Request,
         view_key: str,
         scope_key: str = ORG_SCOPE_KEY,
         cursor: str = "",
@@ -2025,6 +2062,7 @@ def create_app(
         project_ids: list[str] = Query(default_factory=list),
         user: UserContext = Depends(_require_user),
     ) -> RuntimeSnapshotEnvelope:
+        presentation_contract_version = _requested_presentation_contract_version(request)
         scope = _require_runtime_scope_access(scope_key, user)
         provider: ReadModelProvider = app.state.read_model_provider
         try:
@@ -2054,6 +2092,7 @@ def create_app(
                 limit=limit,
                 source_keys=tuple(source_keys),
                 project_ids=tuple(project_ids),
+                presentation_contract_version=presentation_contract_version,
             )
         except (ReadModelUnavailable, InvalidReadModelCursor) as exc:
             raise HTTPException(
@@ -2103,6 +2142,7 @@ def create_app(
         last_event_id: int = Query(default=0, ge=0),
         user: UserContext = Depends(_require_user),
     ) -> StreamingResponse:
+        presentation_contract_version = _requested_presentation_contract_version(request)
         scope = _require_runtime_scope_access(scope_key, user)
         header_event_id = str(request.headers.get("last-event-id") or "").strip()
         try:
@@ -2146,6 +2186,7 @@ def create_app(
                 limit=200,
                 project_ids=tuple(project_ids),
                 event_sequence=int(item.event_sequence),
+                presentation_contract_version=presentation_contract_version,
             )
             return {
                 "_snapshot_manifest": {

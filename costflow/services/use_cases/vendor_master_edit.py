@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import time
+from dataclasses import dataclass
 
 from ..ports import (
     AuditEvent,
@@ -16,6 +16,26 @@ from ..ports import (
 from .base import UseCaseResult
 
 _HIDDEN_UID_FIELDS = {"vendor_uid", "hidden_vendor_uid", "vendor_hidden_uid"}
+
+
+def _failure(
+    message: str,
+    reason_code: str,
+    *,
+    refresh_hint: str = "current_row_only",
+    **reason_params: object,
+) -> UseCaseResult:
+    """Return a stable UI reason while retaining the legacy diagnostic message."""
+    return UseCaseResult(
+        False,
+        message,
+        False,
+        refresh_hint,
+        diagnostics={
+            "reason_code": reason_code,
+            "reason_params": dict(reason_params),
+        },
+    )
 
 
 def _emit_perf(label: str, *, start: float, **fields: object) -> None:
@@ -64,25 +84,41 @@ class VendorMasterEditUseCase:
         old_value = str(command.old_value or "")
         try:
             if field_key in _HIDDEN_UID_FIELDS:
-                return UseCaseResult(False, "Vendor UID is hidden and cannot be edited.", False, "none")
+                return _failure(
+                    "Vendor UID is hidden and cannot be edited.",
+                    "vendor_hidden_uid",
+                    refresh_hint="none",
+                )
             decision = self.permissions.can_edit_business(actor_user_id=str(command.actor_user_id or ""))
             if not decision.allowed:
-                return UseCaseResult(False, decision.reason or "Permission denied.", False, "current_row_only")
+                return _failure(
+                    decision.reason or "Permission denied.",
+                    "permission_denied",
+                )
             if not vendor_uid and field_key in {"vendor_id", "supplier_name"}:
                 return self._create_from_blank(command, current_number, new_value)
             if not vendor_uid:
                 message = "Please fill Vendor ID first." if new_value else ""
-                return UseCaseResult(bool(not message), message, False, "current_row_only")
+                if message:
+                    return _failure(message, "vendor_id_required")
+                return UseCaseResult(True, "", False, "current_row_only")
             current = self.vendors.get_vendor(vendor_uid)
             if current is None:
-                return UseCaseResult(False, "Vendor master row no longer exists.", False, "current_row_only")
+                return _failure(
+                    "Vendor master row no longer exists.",
+                    "vendor_row_missing",
+                )
             if field_key == "supplier_name":
                 return self._rename(command, current.vendor_name, old_value, new_value)
             if field_key == "vendor_id":
                 return self._set_number(command, current.vendor_name, current.vendor_number, old_value, new_value)
             if field_key == "vendor_scope_of_work":
                 return self._set_scope(command, current.vendor_name, old_value, new_value)
-            return UseCaseResult(False, f"Unsupported vendor master field: {field_key}", False, "current_row_only")
+            return _failure(
+                f"Unsupported vendor master field: {field_key}",
+                "vendor_unsupported_field",
+                field_key=field_key,
+            )
         finally:
             _emit_perf(
                 "use_case.vendor_master_edit.total",
@@ -101,7 +137,11 @@ class VendorMasterEditUseCase:
             if not new_value:
                 return UseCaseResult(True, "", False, "current_row_only")
             if any(item.vendor_number == new_value for item in self.vendors.list_vendors()):
-                return UseCaseResult(False, f"Vendor number {new_value} already exists.", False, "current_row_only")
+                return _failure(
+                    f"Vendor number {new_value} already exists.",
+                    "vendor_duplicate_number",
+                    value=new_value,
+                )
             created = self.mutations.create_vendor(vendor_number=new_value, vendor_name="")
             return self._write_side_effects(
                 command=command,
@@ -115,7 +155,11 @@ class VendorMasterEditUseCase:
         if not new_value:
             return UseCaseResult(True, "", False, "current_row_only")
         if any(item.vendor_name == new_value for item in self.vendors.list_vendors()):
-            return UseCaseResult(False, f"Vendor name {new_value} already exists.", False, "current_row_only")
+            return _failure(
+                f"Vendor name {new_value} already exists.",
+                "vendor_duplicate_name",
+                value=new_value,
+            )
         created = self.mutations.create_vendor(vendor_number=current_number, vendor_name=new_value)
         return self._write_side_effects(
             command=command,
@@ -140,7 +184,11 @@ class VendorMasterEditUseCase:
             item.vendor_uid != command.vendor_uid and item.vendor_name == new_value
             for item in self.vendors.list_vendors()
         ):
-            return UseCaseResult(False, f"Vendor name {new_value} already exists.", False, "current_row_only")
+            return _failure(
+                f"Vendor name {new_value} already exists.",
+                "vendor_duplicate_name",
+                value=new_value,
+            )
         self.mutations.rename_vendor(vendor_uid=command.vendor_uid, vendor_name=new_value)
         return self._write_side_effects(
             command=command,
@@ -166,7 +214,11 @@ class VendorMasterEditUseCase:
             item.vendor_uid != command.vendor_uid and item.vendor_number == new_value
             for item in self.vendors.list_vendors()
         ):
-            return UseCaseResult(False, f"Vendor number {new_value} already exists.", False, "current_row_only")
+            return _failure(
+                f"Vendor number {new_value} already exists.",
+                "vendor_duplicate_number",
+                value=new_value,
+            )
         self.mutations.set_vendor_number(vendor_uid=command.vendor_uid, vendor_number=new_value)
         return self._write_side_effects(
             command=command,

@@ -14,12 +14,22 @@ from decimal import Decimal, InvalidOperation
 from types import MappingProxyType
 from typing import Any
 
-from costflow.constants import SPLIT_ROW_LEVEL_LABELS
+from costflow.constants import (
+    EMPTY_VENDOR_BUCKET_ID,
+    LEGACY_EMPTY_VENDOR_LABEL,
+    SPLIT_ROW_LEVEL_LABELS,
+    split_row_type_key,
+)
+from costflow.dynamic_cost import parse_in_dynamic_override
 from costflow.services.off_process_cost import normalised_in_dynamic
-from costflow.text_utils import attachment_display
+from costflow.text_utils import attachment_present, parse_int
 
 RUNTIME_PRESENTATION_SCHEMA = "runtime_presentation.v1"
-PRESENTATION_CONTRACT_VERSION = "costflow.view_presentation.v1"
+LEGACY_PRESENTATION_CONTRACT_VERSION = "costflow.view_presentation.v1"
+PRESENTATION_CONTRACT_VERSION = "costflow.view_presentation.v2"
+SUPPORTED_PRESENTATION_CONTRACT_VERSIONS = frozenset(
+    {LEGACY_PRESENTATION_CONTRACT_VERSION, PRESENTATION_CONTRACT_VERSION}
+)
 RUNTIME_PRESENTATION_STATES = frozenset(
     {"ready", "verified_empty", "building", "incomplete", "failed"}
 )
@@ -240,6 +250,8 @@ _PAYMENT_WIDGET_FIELDS = (
     "all_codes",
     "budget_total_by_project",
     "incurred_total_by_project",
+    "semantic_contract_version",
+    "amount_cost_code_keys_by_project",
 )
 _METRICS_WIDGET_FIELDS = (
     "schema_version",
@@ -247,6 +259,8 @@ _METRICS_WIDGET_FIELDS = (
     "benchmark",
     "contract",
     "available_benchmarks",
+    "semantic_contract_version",
+    "available_benchmark_keys",
 )
 _COST_REPORT_WIDGET_FIELDS = (
     "schema_version",
@@ -354,7 +368,10 @@ VIEW_PRESENTATION_CONTRACTS = MappingProxyType(
                 "global",
                 _SUPPLIER_FIELDS,
                 field_aliases=_FIELD_ALIASES["supplier"],
-                nonempty_fields=("vendor_id",),
+                # Confirmed rows have a vendor_id; legitimate unmatched rows
+                # intentionally do not.  Both identities must retain the
+                # authoritative supplier/payee name.
+                nonempty_fields=("supplier_name",),
             ),
             ViewPresentationContract(
                 "metrics",
@@ -421,14 +438,59 @@ def view_presentation_contract(view_key: str) -> ViewPresentationContract | None
     return VIEW_PRESENTATION_CONTRACTS.get(str(view_key or "").strip())
 
 
-def presentation_contract_payload(view_key: str) -> dict[str, Any]:
+def presentation_widget_fields(
+    view_key: str,
+    presentation_contract_version: str = PRESENTATION_CONTRACT_VERSION,
+) -> tuple[str, ...]:
+    """Return the exact widget field set for one negotiated wire contract."""
+
+    version = _presentation_contract_version(presentation_contract_version)
     contract = view_presentation_contract(view_key)
+    fields = tuple(contract.widget_fields) if contract is not None else ()
+    if version == LEGACY_PRESENTATION_CONTRACT_VERSION:
+        legacy_only = {
+            "payment": frozenset(
+                {"semantic_contract_version", "amount_cost_code_keys_by_project"}
+            ),
+            "metrics": frozenset(
+                {"semantic_contract_version", "available_benchmark_keys"}
+            ),
+        }.get(str(view_key or "").strip(), frozenset())
+        fields = tuple(field for field in fields if field not in legacy_only)
+    return fields
+
+
+def _wire_nonempty_fields(
+    view_key: str,
+    contract: ViewPresentationContract | None,
+    presentation_contract_version: str,
+) -> tuple[str, ...]:
+    """Keep the released v1 contract shape without weakening canonical validation."""
+    if contract is None:
+        return ()
+    if (
+        _presentation_contract_version(presentation_contract_version)
+        == LEGACY_PRESENTATION_CONTRACT_VERSION
+        and str(view_key or "").strip() == "supplier"
+    ):
+        return ("vendor_id",)
+    return tuple(contract.nonempty_fields)
+
+
+def presentation_contract_payload(
+    view_key: str,
+    presentation_contract_version: str = PRESENTATION_CONTRACT_VERSION,
+) -> dict[str, Any]:
+    version = _presentation_contract_version(presentation_contract_version)
+    contract = view_presentation_contract(view_key)
+    widget_fields = presentation_widget_fields(view_key, version)
+    wire_nonempty_fields = _wire_nonempty_fields(view_key, contract, version)
     return {
-        "version": PRESENTATION_CONTRACT_VERSION,
+        "version": version,
         "view_key": str(view_key or "").strip(),
         "scope_kind": contract.scope_kind if contract is not None else "internal",
         "display_fields": list(contract.display_fields) if contract is not None else [],
-        "widget_fields": list(contract.widget_fields) if contract is not None else [],
+        "widget_fields": list(widget_fields),
         "row_kind_fields": (
             {row_kind: list(fields) for row_kind, fields in contract.row_kind_fields}
             if contract is not None
@@ -444,12 +506,12 @@ def presentation_contract_payload(view_key: str) -> dict[str, Any]:
             [
                 field
                 for field in contract.display_fields
-                if field not in contract.nonempty_fields
+                if field not in wire_nonempty_fields
             ]
             if contract is not None
             else []
         ),
-        "nonempty_fields": list(contract.nonempty_fields) if contract is not None else [],
+        "nonempty_fields": list(wire_nonempty_fields),
         "computed_fields": list(contract.computed_fields) if contract is not None else [],
         "link_fields": list(contract.link_fields) if contract is not None else [],
         "title_key": f"view.{str(view_key or '').strip()}.title",
@@ -467,6 +529,7 @@ def missing_presentation_requirements(
     rows: Sequence[Mapping[str, Any]],
     presentation: Mapping[str, Any],
     native: Mapping[str, Any] | None = None,
+    presentation_contract_version: str = PRESENTATION_CONTRACT_VERSION,
 ) -> tuple[str, ...]:
     """Return stable missing-field identifiers without interpreting business values."""
 
@@ -488,13 +551,16 @@ def missing_presentation_requirements(
             for field in contract.nonempty_fields
             if field in required and _presentation_value_is_empty(values.get(field))
         )
-    if contract.widget_fields:
+    widget_fields = presentation_widget_fields(
+        view_key, presentation_contract_version
+    )
+    if widget_fields:
         widget = presentation.get("widget_payload")
         if not isinstance(widget, Mapping):
             missing.add("presentation.widget_payload")
         else:
             missing.update(
-                f"widget.{field}" for field in contract.widget_fields if field not in widget
+                f"widget.{field}" for field in widget_fields if field not in widget
             )
     native = native or {}
     if native.get("source_complete") is not True:
@@ -823,11 +889,23 @@ def normalize_runtime_presentation_row(
     row_key: str,
     raw: Mapping[str, Any],
     values: Mapping[str, Any],
+    presentation_contract_version: str = PRESENTATION_CONTRACT_VERSION,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Return top-level presentation fields and complete display values."""
 
     clean_view = str(view_key or "").strip()
     normalized_values = dict(values)
+    if (
+        clean_view == "supplier"
+        and str(raw.get("group_key") or "").strip() == "empty:"
+        and _missing_alias_value(normalized_values.get("supplier_name"))
+    ):
+        normalized_values["supplier_name"] = (
+            LEGACY_EMPTY_VENDOR_LABEL
+            if _presentation_contract_version(presentation_contract_version)
+            == LEGACY_PRESENTATION_CONTRACT_VERSION
+            else EMPTY_VENDOR_BUCKET_ID
+        )
     contract = view_presentation_contract(clean_view)
     if contract is not None:
         for canonical, aliases in contract.field_aliases:
@@ -841,7 +919,12 @@ def normalize_runtime_presentation_row(
                 normalized_values[canonical] = candidate
                 break
     if clean_view == "cost_code":
-        normalized_values.update(cost_code_display_aliases(normalized_values))
+        normalized_values.update(
+            cost_code_display_aliases(
+                normalized_values,
+                presentation_contract_version=presentation_contract_version,
+            )
+        )
     elif clean_view == "flow":
         normalized_values.update(flow_display_aliases(normalized_values))
     elif clean_view == "fee_category":
@@ -1020,8 +1103,135 @@ def validate_runtime_presentation_rows(
     return tuple(normalized)
 
 
-def cost_code_display_aliases(values: Mapping[str, Any]) -> dict[str, Any]:
+def cost_code_display_aliases(
+    values: Mapping[str, Any],
+    *,
+    presentation_contract_version: str = PRESENTATION_CONTRACT_VERSION,
+) -> dict[str, Any]:
     """Return the complete 38-field Cost Code desktop display contract."""
+
+    if (
+        _presentation_contract_version(presentation_contract_version)
+        == LEGACY_PRESENTATION_CONTRACT_VERSION
+    ):
+        return _legacy_cost_code_display_aliases(values)
+
+    if values.get("_exact_p1_display") is True:
+        aliases = {field: values.get(field, "") for field in COST_CODE_DISPLAY_FIELDS}
+        if _text(values.get("row_kind")) == "detail":
+            detail_parts = (
+                _text(values.get("flow_reason") or values.get("desc_reason")),
+                _text(values.get("flow_details") or values.get("desc_details")),
+                _text(values.get("flow_project") or values.get("desc_project")),
+            )
+            aliases["flow_detail"] = "\n".join(item for item in detail_parts if item)
+            aliases["include_in_dynamic"] = (
+                "no"
+                if parse_in_dynamic_override(
+                    values.get("_source_include_in_dynamic", values.get("include_in_dynamic"))
+                )
+                is False
+                else "yes"
+            )
+            attachment_hint = values.get("has_attachment")
+            if not attachment_hint and _text(values.get("_source_attachment")):
+                attachment_hint = True
+            aliases["attachment"] = (
+                "yes"
+                if attachment_present(attachment_hint, values.get("attachment_count"))
+                else "no"
+            )
+            aliases["split_row_type"] = split_row_type_key(
+                _integer(values.get("level"), default=0, field="level")
+            )
+        return aliases
+
+    code = _text(values.get("scope_cost_code"))
+    description = _text(values.get("cost_code_description"))
+    flow_reason = _text(values.get("flow_reason") or values.get("desc_reason"))
+    flow_details = _text(values.get("flow_details") or values.get("desc_details"))
+    flow_project = _text(values.get("flow_project") or values.get("desc_project"))
+    recognized_code = (
+        _text(values.get("recognized_cost_code"))
+        if "recognized_cost_code" in values
+        else _text(values.get("flow_cost_code") or values.get("scope_cost_code"))
+    )
+    recognized_description = description or _text(values.get("recognized_cost_code_desc"))
+    if recognized_code and recognized_description:
+        recognized_code = f"{recognized_code} {recognized_description}"
+    detail_parts = [flow_reason, flow_details, flow_project]
+    is_detail = _text(values.get("row_kind")) == "detail"
+    level = _integer(values.get("level"), default=0, field="level")
+    attachment_hint = values.get("has_attachment")
+    if not attachment_hint and _text(values.get("attachment") or values.get("url")):
+        attachment_hint = True
+    aliases = {
+        "cc_code": _text(values.get("cc_code"))
+        or " ".join(item for item in (code, description) if item),
+        "cc_desc_zh": _text(values.get("cc_desc_zh") or values.get("cost_code_description_zh")),
+        "bg_item": values.get("bg_item", ""),
+        "bg_desc": values.get("bg_desc", ""),
+        "bg_qty": values.get("bg_qty", ""),
+        "bg_unit": values.get("bg_unit", ""),
+        "bg_price": values.get("bg_price", ""),
+        "bg_amount": values.get("bg_amount", ""),
+        "bg_remark": values.get("bg_remark", ""),
+        "subject_dynamic_cost": values.get("subject_dynamic_cost", ""),
+        "subject_incurred_dynamic_cost": values.get("subject_incurred_dynamic_cost", ""),
+        "subject_unincurred_dynamic_cost": values.get("subject_unincurred_dynamic_cost", ""),
+        "subject_unincurred_remark": values.get("subject_unincurred_remark", ""),
+        "subject_budget_overrun": values.get("subject_budget_overrun", ""),
+        "subject_budget_surplus": values.get("subject_budget_surplus", ""),
+        "subject_contract_names": values.get("subject_contract_names", ""),
+        "subject_contract_amount": values.get("subject_contract_amount", ""),
+        "attributed_contract": values.get("attributed_contract")
+        or _joined(values.get("contract_ids")),
+        "sw_cost_code": recognized_code,
+        "recognized_cost_code": recognized_code,
+        "flow_detail": _text(values.get("flow_detail"))
+        or "\n".join(item for item in detail_parts if item),
+        "flow_amount": values.get("flow_amount", ""),
+        "split_amount": values.get("split_amount", ""),
+        "include_in_dynamic": (
+            "no"
+            if is_detail and parse_in_dynamic_override(values.get("include_in_dynamic")) is False
+            else "yes"
+            if is_detail
+            else values.get("include_in_dynamic", "")
+        ),
+        "payer": values.get("payer", ""),
+        "payee": values.get("payee") or values.get("vendor_name", ""),
+        "recognized_vendor_name": values.get("recognized_vendor_name")
+        or values.get("vendor_name", ""),
+        "project_name": values.get("project_name", ""),
+        "recognized_project_name": values.get("recognized_project_name")
+        or values.get("project_name", ""),
+        "flow_type": values.get("flow_type", ""),
+        "request_no": values.get("request_no", ""),
+        "flow_status": values.get("flow_status", ""),
+        "attachment": (
+            "yes"
+            if is_detail
+            and attachment_present(attachment_hint, values.get("attachment_count"))
+            else "no"
+            if is_detail
+            else values.get("attachment") or values.get("url", "")
+        ),
+        "split_row_type": (
+            split_row_type_key(level) if is_detail else values.get("split_row_type", "")
+        ),
+        "split_basis": values.get("split_basis", ""),
+        "remark": values.get("remark", ""),
+        "adjustment_log": values.get("adjustment_log", ""),
+        "download_info": (
+            values.get("download_info") or "0 / —" if is_detail else values.get("download_info", "")
+        ),
+    }
+    return {field: aliases.get(field, "") for field in COST_CODE_DISPLAY_FIELDS}
+
+
+def _legacy_cost_code_display_aliases(values: Mapping[str, Any]) -> dict[str, Any]:
+    """Reproduce the released 2.2.3 display wire for an unnegotiated client."""
 
     if values.get("_exact_p1_display") is True:
         return {field: values.get(field, "") for field in COST_CODE_DISPLAY_FIELDS}
@@ -1049,6 +1259,14 @@ def cost_code_display_aliases(values: Mapping[str, Any]) -> dict[str, Any]:
     attachment_hint = values.get("has_attachment")
     if not attachment_hint and _text(values.get("attachment") or values.get("url")):
         attachment_hint = True
+    attachment_count = parse_int(values.get("attachment_count"))
+    legacy_attachment = (
+        f"有/{attachment_count}"
+        if attachment_count > 0
+        else "有"
+        if attachment_present(attachment_hint, attachment_count)
+        else "无"
+    )
     aliases = {
         "cc_code": _text(values.get("cc_code"))
         or " ".join(item for item in (code, description) if item),
@@ -1092,10 +1310,7 @@ def cost_code_display_aliases(values: Mapping[str, Any]) -> dict[str, Any]:
         "request_no": values.get("request_no", ""),
         "flow_status": values.get("flow_status", ""),
         "attachment": (
-            attachment_display(
-                attachment_hint,
-                values.get("attachment_count"),
-            )
+            legacy_attachment
             if is_detail
             else values.get("attachment") or values.get("url", "")
         ),
@@ -1108,10 +1323,19 @@ def cost_code_display_aliases(values: Mapping[str, Any]) -> dict[str, Any]:
         "remark": values.get("remark", ""),
         "adjustment_log": values.get("adjustment_log", ""),
         "download_info": (
-            values.get("download_info") or "0 / —" if is_detail else values.get("download_info", "")
+            values.get("download_info") or "0 / —"
+            if is_detail
+            else values.get("download_info", "")
         ),
     }
     return {field: aliases.get(field, "") for field in COST_CODE_DISPLAY_FIELDS}
+
+
+def _presentation_contract_version(value: str) -> str:
+    version = str(value or PRESENTATION_CONTRACT_VERSION).strip()
+    if version not in SUPPORTED_PRESENTATION_CONTRACT_VERSIONS:
+        raise RuntimePresentationError(f"unsupported presentation contract: {version}")
+    return version
 
 
 def fee_category_display_aliases(values: Mapping[str, Any]) -> dict[str, Any]:
@@ -1316,10 +1540,12 @@ __all__ = [
     "COST_CODE_SHARED_COLUMNS",
     "COST_CODE_SOURCE_SHARED_COLUMNS",
     "FEE_CATEGORY_DISPLAY_FIELDS",
+    "LEGACY_PRESENTATION_CONTRACT_VERSION",
     "PRESENTATION_CONTRACT_VERSION",
     "PRESENTATION_STRUCTURE_FIELDS",
     "RUNTIME_PRESENTATION_SCHEMA",
     "RUNTIME_PRESENTATION_STATES",
+    "SUPPORTED_PRESENTATION_CONTRACT_VERSIONS",
     "RuntimePresentationError",
     "VIEW_PRESENTATION_CONTRACTS",
     "cost_code_display_aliases",
@@ -1327,6 +1553,7 @@ __all__ = [
     "missing_presentation_requirements",
     "normalize_runtime_presentation_row",
     "presentation_contract_payload",
+    "presentation_widget_fields",
     "presentation_state",
     "semantic_presentation_total_count",
     "validate_runtime_presentation_rows",

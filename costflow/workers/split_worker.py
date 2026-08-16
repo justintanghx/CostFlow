@@ -89,7 +89,7 @@ class SplitPrecomputeWorker(QThread):
                 if self._record_is_user_modified_now(rec):
                     skipped_user += 1
                     if i % self._batch_size == 0 or i == total:
-                        self.progress.emit(i, total, f"正在拆分 {i:,} / {total:,}")
+                        self.progress.emit(i, total, "splitting")
                     continue
                 try:
                     self._engine.auto_split(rec)
@@ -104,7 +104,7 @@ class SplitPrecomputeWorker(QThread):
                 if i % 40 == 0:
                     time.sleep(0.001)
                 if i % self._batch_size == 0 or i == total:
-                    self.progress.emit(i, total, f"正在拆分 {i:,} / {total:,}")
+                    self.progress.emit(i, total, "splitting")
             try:
                 from costflow.services import perf_log
 
@@ -116,7 +116,7 @@ class SplitPrecomputeWorker(QThread):
                 pass
 
             # Second pass — persist (split_cache 内部分批事务+让锁, 不再长时间锁死 UI)
-            self.progress.emit(total, total, "正在写入缓存数据库…")
+            self.progress.emit(total, total, "persisting")
             t_persist = time.perf_counter()
             if self._incremental:
                 changed_ids = [rec.record_id for rec in self._records]

@@ -17,11 +17,11 @@ class AICostAnalysisWorker(QThread):
     """后台跑 ``analyze_one(payload, index, flow_amount, vision_fn, chat_fn)``。
 
     * ``done(dict)``  —— 分析结果(``analyze_one`` 的返回, 可能含 ``error`` 键)。
-    * ``failed(str)`` —— worker 自身异常(analyze_one 已尽量不抛, 这里兜底)。
+    * ``failed(object)`` —— worker 自身异常对象；UI 边界负责安全本地化。
     """
 
     done = pyqtSignal(dict)
-    failed = pyqtSignal(str)
+    failed = pyqtSignal(object)
 
     def __init__(
         self,
@@ -56,12 +56,14 @@ class AICostAnalysisWorker(QThread):
                 vision_fn=self._vision_fn,
                 chat_fn=self._chat_fn,
             )
-            self.done.emit(result if isinstance(result, dict) else {"error": "分析返回异常"})
+            if not isinstance(result, dict):
+                raise TypeError("AI cost analysis returned a non-object result")
+            self.done.emit(result)
         except Exception as e:  # noqa: BLE001 — analyze_one 已尽量不抛, 这里仍兜底
             import traceback
 
             traceback.print_exc()
-            self.failed.emit(str(e))
+            self.failed.emit(e)
 
 
 class AICostBatchWorker(QThread):
@@ -85,7 +87,7 @@ class AICostBatchWorker(QThread):
     one_done = pyqtSignal(int, dict)  # (record_id, analyze_one 结果)
     progress = pyqtSignal(int, int, str)  # (第几条 1-based, 总数, 流程标签)
     finished_all = pyqtSignal(int, int, bool)  # (已完成数, 总数, 是否因额度提前停)
-    failed = pyqtSignal(str)  # worker 自身异常(兜底)
+    failed = pyqtSignal(object)  # worker 自身异常对象(兜底)
 
     def __init__(
         self,
@@ -148,14 +150,13 @@ class AICostBatchWorker(QThread):
                     # 本条因额度用尽没跑完 → 不计入已完成、不发 one_done; 停在前面已完成的部分。
                     quota_stopped = True
                     break
-                self.one_done.emit(
-                    int(job.get("record_id") or 0),
-                    result if isinstance(result, dict) else {"error": "分析返回异常"},
-                )
+                if not isinstance(result, dict):
+                    raise TypeError("AI cost batch analysis returned a non-object result")
+                self.one_done.emit(int(job.get("record_id") or 0), result)
                 completed += 1
             self.finished_all.emit(completed, total, quota_stopped)
         except Exception as e:  # noqa: BLE001 — analyze_one 已尽量不抛, 这里仍兜底
             import traceback
 
             traceback.print_exc()
-            self.failed.emit(str(e))
+            self.failed.emit(e)

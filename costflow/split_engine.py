@@ -202,6 +202,8 @@ class Propagation:
     column: str = ""
     value: str = ""
     message: str = ""
+    message_key: str = ""
+    message_params: dict[str, object] = field(default_factory=dict)
 
 
 @dataclass
@@ -1618,7 +1620,9 @@ class SplitEngine:
             ):
                 out.append(
                     Propagation(
-                        op="warn", message="该行是小计行(金额=其子行之和), 请改其子行金额。"
+                        op="warn",
+                        message="该行是小计行(金额=其子行之和), 请改其子行金额。",
+                        message_key="ui.edit.split.subtotal_read_only",
                     )
                 )
                 return out
@@ -1649,6 +1653,11 @@ class SplitEngine:
                                 f"提示: 拆分金额合计 {sibling_total + new_amount:,.2f} "
                                 f"已超过被拆分金额 {limit:,.2f}, 请记得调整。"
                             ),
+                            message_key="ui.edit.split.amount_over_limit",
+                            message_params={
+                                "total": f"{sibling_total + new_amount:,.2f}",
+                                "limit": f"{limit:,.2f}",
+                            },
                         )
                     )
                     # 默认不阻断, 让用户输入通过 (owner 2026-06-24)
@@ -1846,7 +1855,18 @@ class SplitEngine:
                     f"改为单 {'项目' if dim == 'project' else 'Cost Code'}，已自动删除拆分科目行。"
                 )
                 self.warn_callback(msg)
-                out.append(Propagation(op="warn", message=msg))
+                out.append(
+                    Propagation(
+                        op="warn",
+                        message=msg,
+                        message_key=(
+                            "ui.edit.split.project_collapse_removed"
+                            if dim == "project"
+                            else "ui.edit.split.cost_code_collapse_removed"
+                        ),
+                        message_params={"record_id": l1.record_id},
+                    )
+                )
 
     # ---- persistence helpers ----------------------------------------------
     def to_dict_rows(self, record_id: int) -> List[Dict]:

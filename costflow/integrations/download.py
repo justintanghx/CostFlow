@@ -11,23 +11,52 @@ from PyQt6.QtCore import QThread, pyqtSignal
 
 from costflow.paths import chrome_profile_dir
 from costflow.services.browser_runtime import launch_persistent
+from costflow.services.error_guard import record_error_diagnostic
 from costflow.text_utils import build_task_dir, clean_text, parse_int
 
 
-def _status_with_cause(prefix: str, exc: BaseException) -> str:
-    """G2(owner 2026-06-23): 下载失败的行状态格带上**真实原因**(截断 80 字), 让用户看到真因
-    (如 Lark/Ramp 未登录、链接失效、网络超时), 而不是泛化的「执行异常」。Lark/Ramp 两路径共用。"""
-    return f"{prefix}: {str(exc)[:80]}"
+def download_event(
+    message_key: str,
+    *,
+    severity: str = "info",
+    diagnostics_id: str = "",
+    **params,
+) -> dict[str, object]:
+    """Build a language-neutral event for the desktop download presenter."""
+
+    return {
+        "message_key": str(message_key),
+        "severity": str(severity),
+        "diagnostics_id": str(diagnostics_id),
+        "params": dict(params),
+    }
+
+
+def download_error_event(
+    message_key: str,
+    exc: BaseException,
+    *,
+    context: str,
+    **params,
+) -> dict[str, object]:
+    """Log the private cause and expose only its diagnostic identity to the UI."""
+
+    return download_event(
+        message_key,
+        severity="error",
+        diagnostics_id=record_error_diagnostic(exc, context=context),
+        **params,
+    )
 
 
 class DownloadWorker(QThread):
-    update_task_status = pyqtSignal(int, str)
+    update_task_status = pyqtSignal(int, object)
     update_file_count = pyqtSignal(int, int)  # 网页识别数量
     update_actual_count = pyqtSignal(int, int)  # 新增：实际成功下载的数量
-    update_validation = pyqtSignal(int, str)  # 新增：数量校验状态
+    update_validation = pyqtSignal(int, object)  # 新增：数量校验状态
     update_task_progress = pyqtSignal(int, int, int)
     update_global_stats = pyqtSignal(int, int, int, int, int, float)
-    log_msg = pyqtSignal(str)
+    log_msg = pyqtSignal(object)
     require_login_signal = pyqtSignal()
     finished_signal = pyqtSignal()
 
@@ -312,17 +341,19 @@ class DownloadWorker(QThread):
                 new_page = None
 
             if new_page is None:
-                raise RuntimeError("点击后既没有直接下载，也没有打开可处理的新页面")
+                raise RuntimeError(
+                    "点击后既没有直接下载，也没有打开可处理的新页面"
+                ) from None
 
             preview_targets = self.collect_download_targets(new_page)
             if not preview_targets:
-                raise RuntimeError("预览页已打开，但未找到下载文本入口")
+                raise RuntimeError("预览页已打开，但未找到下载文本入口") from None
 
             preview_target = preview_targets[0]
             with new_page.expect_download(timeout=20000) as download_info:
                 clicked = self.click_target_via_dom(new_page, preview_target.get("key"))
                 if not clicked:
-                    raise RuntimeError("预览页已打开，但点击下载入口失败")
+                    raise RuntimeError("预览页已打开，但点击下载入口失败") from None
             download = download_info.value
 
         original_filename, is_saved = self.safe_save_download(download, target_dir)
@@ -496,14 +527,21 @@ class DownloadWorker(QThread):
         context = None
         page = None
         try:
-            self.update_task_status.emit(row_idx, "正在访问 Ramp...")
+            self.update_task_status.emit(
+                row_idx, download_event("download.task.visiting", source="Ramp")
+            )
             context = self.launch_ramp_download_context(playwright, headless=not self.show_browser)
             page = context.pages[0] if context.pages else context.new_page()
             page.goto(url, wait_until="domcontentloaded", timeout=60000)
             time.sleep(2)
             if self.is_ramp_login_page(page):
-                self.log_msg.emit("【权限校验】需 Ramp 授权，正在打开可视窗口...")
-                self.update_task_status.emit(row_idx, "等待 Ramp 登录")
+                self.log_msg.emit(
+                    download_event("download.log.authorization_required", source="Ramp")
+                )
+                self.update_task_status.emit(
+                    row_idx,
+                    download_event("download.task.waiting_for_login", source="Ramp"),
+                )
                 if not self.show_browser:
                     context.close()
                     context = self.launch_ramp_download_context(playwright, headless=False)
@@ -511,8 +549,20 @@ class DownloadWorker(QThread):
                     page.goto(url, wait_until="domcontentloaded", timeout=60000)
                 self.require_login_signal.emit()
                 if not self.wait_for_ramp_login(page):
-                    self.update_task_status.emit(row_idx, "❌ Ramp 登录等待超时")
-                    self.update_validation.emit(row_idx, "❌ 登录超时")
+                    self.update_task_status.emit(
+                        row_idx,
+                        download_event(
+                            "download.task.login_timeout",
+                            severity="error",
+                            source="Ramp",
+                        ),
+                    )
+                    self.update_validation.emit(
+                        row_idx,
+                        download_event(
+                            "download.validation.login_timeout", severity="error"
+                        ),
+                    )
                     self.failed_tasks += 1
                     self.emit_global_stats()
                     return
@@ -530,8 +580,20 @@ class DownloadWorker(QThread):
             target_download_count = max(expected_count_sys, file_count_web)
             if target_download_count == 0:
                 self.update_actual_count.emit(row_idx, 0)
-                self.update_task_status.emit(row_idx, "❌ 未定位到 Ramp receipt")
-                self.update_validation.emit(row_idx, "❌ 无附件")
+                self.update_task_status.emit(
+                    row_idx,
+                    download_event(
+                        "download.task.no_download_entry",
+                        severity="error",
+                        source="Ramp",
+                    ),
+                )
+                self.update_validation.emit(
+                    row_idx,
+                    download_event(
+                        "download.validation.no_attachment", severity="error"
+                    ),
+                )
                 self.remove_empty_task_dir(task)
                 self.failed_tasks += 1
                 self.emit_global_stats()
@@ -542,8 +604,12 @@ class DownloadWorker(QThread):
             existing_files = self.count_existing_files(target_dir)
             if existing_files >= target_download_count:
                 self.update_actual_count.emit(row_idx, existing_files)
-                self.update_task_status.emit(row_idx, "✅ 已存在，增量跳过")
-                self.update_validation.emit(row_idx, "✅ 一致(跳过)")
+                self.update_task_status.emit(
+                    row_idx, download_event("download.task.already_downloaded")
+                )
+                self.update_validation.emit(
+                    row_idx, download_event("download.validation.match_skipped")
+                )
                 self.update_task_progress.emit(row_idx, existing_files, target_download_count)
                 self.skipped_tasks += 1
                 self.emit_global_stats()
@@ -552,7 +618,9 @@ class DownloadWorker(QThread):
             downloaded_in_task = 0
             skipped_same_name = 0
             failed_in_task = 0
-            self.update_task_status.emit(row_idx, "正在下载 Ramp receipt...")
+            self.update_task_status.emit(
+                row_idx, download_event("download.task.downloading", source="Ramp")
+            )
             for target in targets:
                 if not self.is_running:
                     break
@@ -565,10 +633,24 @@ class DownloadWorker(QThread):
                     if is_saved:
                         downloaded_in_task += 1
                         self.total_success += 1
-                        self.log_msg.emit(f"Ramp 单据 {ramp_id} 下载成功: {filename}")
+                        self.log_msg.emit(
+                            download_event(
+                                "download.log.file_saved",
+                                source="Ramp",
+                                document_id=ramp_id,
+                                filename=filename,
+                            )
+                        )
                     else:
                         skipped_same_name += 1
-                        self.log_msg.emit(f"Ramp 单据 {ramp_id} 跳过同名文件: {filename}")
+                        self.log_msg.emit(
+                            download_event(
+                                "download.log.file_duplicate",
+                                source="Ramp",
+                                document_id=ramp_id,
+                                filename=filename,
+                            )
+                        )
                     current_actual = downloaded_in_task + skipped_same_name
                     self.update_actual_count.emit(row_idx, current_actual)
                     self.update_task_progress.emit(
@@ -578,7 +660,15 @@ class DownloadWorker(QThread):
                     time.sleep(1)
                 except Exception as e:
                     failed_in_task += 1
-                    self.log_msg.emit(f"Ramp 单据 {ramp_id} 下载 receipt 失败: {e}")
+                    self.log_msg.emit(
+                        download_error_event(
+                            "download.log.file_failed",
+                            e,
+                            context=f"download.ramp.file document={ramp_id}",
+                            source="Ramp",
+                            document_id=ramp_id,
+                        )
+                    )
 
             final_actual = downloaded_in_task + skipped_same_name
             self.update_actual_count.emit(row_idx, final_actual)
@@ -587,24 +677,48 @@ class DownloadWorker(QThread):
                 if final_actual == 0:
                     self.remove_empty_task_dir(task)
                 self.update_task_status.emit(
-                    row_idx, f"❌ 数量不符(需{target_download_count}实{final_actual})"
+                    row_idx,
+                    download_event(
+                        "download.task.count_mismatch",
+                        severity="error",
+                        expected=target_download_count,
+                        actual=final_actual,
+                    ),
                 )
-                self.update_validation.emit(row_idx, "❌ 缺失漏下")
+                self.update_validation.emit(
+                    row_idx,
+                    download_event("download.validation.missing", severity="error"),
+                )
             else:
                 self.completed_tasks += 1
-                self.update_validation.emit(row_idx, "✅ 一致")
-                suffix = f" 含失败{failed_in_task}" if failed_in_task else ""
+                self.update_validation.emit(
+                    row_idx, download_event("download.validation.match")
+                )
                 self.update_task_status.emit(
                     row_idx,
-                    f"✅ Ramp 下载完成 成功{downloaded_in_task} 跳过{skipped_same_name}{suffix}",
+                    download_event(
+                        "download.task.complete",
+                        source="Ramp",
+                        downloaded=downloaded_in_task,
+                        skipped=skipped_same_name,
+                        failed=failed_in_task,
+                    ),
                 )
             self.emit_global_stats()
         except Exception as e:
-            # G2(owner 2026-06-23): 下载失败的状态格也带真实原因(与 Lark 路径一致), 不只吞进日志。
-            self.update_task_status.emit(row_idx, _status_with_cause("❌ Ramp 执行异常", e))
-            self.update_validation.emit(row_idx, "❌ 执行中断")
+            failure = download_error_event(
+                "download.task.failed",
+                e,
+                context=f"download.ramp.task document={ramp_id}",
+                source="Ramp",
+            )
+            self.update_task_status.emit(row_idx, failure)
+            self.update_validation.emit(
+                row_idx,
+                download_event("download.validation.interrupted", severity="error"),
+            )
             self.failed_tasks += 1
-            self.log_msg.emit(f"Ramp 单据 {ramp_id} 异常: {e}")
+            self.log_msg.emit(failure)
             self.emit_global_stats()
         finally:
             if context:
@@ -617,7 +731,7 @@ class DownloadWorker(QThread):
         self.start_time = time.time()
         try:
             with sync_playwright() as p:
-                self.log_msg.emit("正在启动自动化专用浏览器引擎...")
+                self.log_msg.emit(download_event("download.log.browser_starting"))
                 context = launch_persistent(
                     p,
                     user_data_dir=self.profile_dir,
@@ -641,15 +755,26 @@ class DownloadWorker(QThread):
                     lark_id = clean_text(task.get("process_id", ""))
                     url = clean_text(task.get("link", ""))
                     expected_count_sys = parse_int(task.get("attachment_count", 0))
-                    self.update_task_status.emit(row_idx, "正在访问飞书...")
+                    self.update_task_status.emit(
+                        row_idx, download_event("download.task.visiting", source="Lark")
+                    )
 
                     try:
                         page.goto(url, wait_until="domcontentloaded", timeout=45000)
                         time.sleep(2)
 
                         if self.is_login_page(page):
-                            self.log_msg.emit("【权限校验】需飞书授权，临时唤醒可视窗口...")
-                            self.update_task_status.emit(row_idx, "等待授权登录")
+                            self.log_msg.emit(
+                                download_event(
+                                    "download.log.authorization_required", source="Lark"
+                                )
+                            )
+                            self.update_task_status.emit(
+                                row_idx,
+                                download_event(
+                                    "download.task.waiting_for_login", source="Lark"
+                                ),
+                            )
 
                             if not self.show_browser:
                                 context.close()
@@ -665,13 +790,28 @@ class DownloadWorker(QThread):
                             self.require_login_signal.emit()
 
                             if not self.wait_for_login(page):
-                                self.update_task_status.emit(row_idx, "❌ 登录等待超时")
-                                self.update_validation.emit(row_idx, "❌ 登录超时")
+                                self.update_task_status.emit(
+                                    row_idx,
+                                    download_event(
+                                        "download.task.login_timeout",
+                                        severity="error",
+                                        source="Lark",
+                                    ),
+                                )
+                                self.update_validation.emit(
+                                    row_idx,
+                                    download_event(
+                                        "download.validation.login_timeout",
+                                        severity="error",
+                                    ),
+                                )
                                 self.failed_tasks += 1
                                 self.emit_global_stats()
                                 continue
 
-                            self.log_msg.emit("✅ 登录成功！恢复后台工作模式...")
+                            self.log_msg.emit(
+                                download_event("download.log.login_restored")
+                            )
 
                             if not self.show_browser:
                                 context.close()
@@ -703,20 +843,43 @@ class DownloadWorker(QThread):
                         # 如果本身就没提取到链接，且系统给的数量也是0
                         if target_download_count == 0:
                             self.update_actual_count.emit(row_idx, 0)
-                            self.update_task_status.emit(row_idx, "❌ 未定位到下载入口")
-                            self.update_validation.emit(row_idx, "❌ 无附件")
+                            self.update_task_status.emit(
+                                row_idx,
+                                download_event(
+                                    "download.task.no_download_entry",
+                                    severity="error",
+                                    source="Lark",
+                                ),
+                            )
+                            self.update_validation.emit(
+                                row_idx,
+                                download_event(
+                                    "download.validation.no_attachment",
+                                    severity="error",
+                                ),
+                            )
                             self.remove_empty_task_dir(task)
                             self.failed_tasks += 1
                             self.emit_global_stats()
-                            self.log_msg.emit(f"单据 {lark_id} 页面内无下载入口。")
+                            self.log_msg.emit(
+                                download_event(
+                                    "download.log.no_download_entry",
+                                    source="Lark",
+                                    document_id=lark_id,
+                                )
+                            )
                             continue
 
                         # 如果文件夹里已经存在符合数量的文件
                         existing_files = self.count_existing_files(target_dir)
                         if existing_files >= target_download_count and target_download_count > 0:
                             self.update_actual_count.emit(row_idx, existing_files)
-                            self.update_task_status.emit(row_idx, "✅ 已存在，增量跳过")
-                            self.update_validation.emit(row_idx, "✅ 一致(跳过)")
+                            self.update_task_status.emit(
+                                row_idx, download_event("download.task.already_downloaded")
+                            )
+                            self.update_validation.emit(
+                                row_idx, download_event("download.validation.match_skipped")
+                            )
                             self.update_task_progress.emit(
                                 row_idx, existing_files, target_download_count
                             )
@@ -727,7 +890,10 @@ class DownloadWorker(QThread):
                         downloaded_in_task = 0
                         skipped_same_name = 0
                         failed_in_task = 0
-                        self.update_task_status.emit(row_idx, "正在下载附件...")
+                        self.update_task_status.emit(
+                            row_idx,
+                            download_event("download.task.downloading", source="Lark"),
+                        )
 
                         processed_keys = set()
                         retry_counts = {}
@@ -770,10 +936,24 @@ class DownloadWorker(QThread):
                                 if is_saved:
                                     downloaded_in_task += 1
                                     self.total_success += 1
-                                    self.log_msg.emit(f"单据 {lark_id} 下载成功: {filename}")
+                                    self.log_msg.emit(
+                                        download_event(
+                                            "download.log.file_saved",
+                                            source="Lark",
+                                            document_id=lark_id,
+                                            filename=filename,
+                                        )
+                                    )
                                 else:
                                     skipped_same_name += 1
-                                    self.log_msg.emit(f"单据 {lark_id} 跳过同名文件: {filename}")
+                                    self.log_msg.emit(
+                                        download_event(
+                                            "download.log.file_duplicate",
+                                            source="Lark",
+                                            document_id=lark_id,
+                                            filename=filename,
+                                        )
+                                    )
 
                                 processed_keys.add(target_key)
 
@@ -792,7 +972,18 @@ class DownloadWorker(QThread):
                             except Exception as download_error:
                                 retry_counts[target_key] = retry_counts.get(target_key, 0) + 1
                                 self.log_msg.emit(
-                                    f"单据 {lark_id} 点击“{target_text}”失败，第{retry_counts[target_key]}次: {str(download_error)}"
+                                    download_error_event(
+                                        "download.log.target_failed",
+                                        download_error,
+                                        context=(
+                                            "download.lark.target "
+                                            f"document={lark_id} attempt={retry_counts[target_key]}"
+                                        ),
+                                        source="Lark",
+                                        document_id=lark_id,
+                                        target=target_text,
+                                        attempt=retry_counts[target_key],
+                                    )
                                 )
 
                                 if retry_counts[target_key] >= max_retry_per_target:
@@ -816,40 +1007,69 @@ class DownloadWorker(QThread):
                             self.failed_tasks += 1
                             if final_actual == 0:
                                 self.remove_empty_task_dir(task)
-                            error_msg = f"❌ 数量不符(需{target_download_count}实{final_actual})"
-                            self.update_task_status.emit(row_idx, error_msg)
-                            self.update_validation.emit(row_idx, "❌ 缺失漏下")
+                            self.update_task_status.emit(
+                                row_idx,
+                                download_event(
+                                    "download.task.count_mismatch",
+                                    severity="error",
+                                    expected=target_download_count,
+                                    actual=final_actual,
+                                ),
+                            )
+                            self.update_validation.emit(
+                                row_idx,
+                                download_event(
+                                    "download.validation.missing", severity="error"
+                                ),
+                            )
                         else:
                             self.completed_tasks += 1
-                            self.update_validation.emit(row_idx, "✅ 一致")
-                            if failed_in_task > 0:
-                                self.update_task_status.emit(
-                                    row_idx,
-                                    f"✅ 完成(含失败记录) 成功{downloaded_in_task} 跳过{skipped_same_name}",
-                                )
-                            else:
-                                self.update_task_status.emit(
-                                    row_idx,
-                                    f"✅ 下载完成 成功{downloaded_in_task} 跳过{skipped_same_name}",
-                                )
+                            self.update_validation.emit(
+                                row_idx, download_event("download.validation.match")
+                            )
+                            self.update_task_status.emit(
+                                row_idx,
+                                download_event(
+                                    "download.task.complete",
+                                    source="Lark",
+                                    downloaded=downloaded_in_task,
+                                    skipped=skipped_same_name,
+                                    failed=failed_in_task,
+                                ),
+                            )
 
                         self.emit_global_stats()
 
                     except Exception as e:
-                        # G2(owner 2026-06-23): 把**真实错误**带进行状态(原来只写「执行异常」, 真因只在
-                        # 日志里, 用户只看到「下载失败」无从排查; 常见真因=Lark 未登录/链接失效/网络超时)。
-                        self.update_task_status.emit(row_idx, _status_with_cause("❌ 执行异常", e))
-                        self.update_validation.emit(row_idx, "❌ 执行中断")
+                        failure = download_error_event(
+                            "download.task.failed",
+                            e,
+                            context=f"download.lark.task document={lark_id}",
+                            source="Lark",
+                        )
+                        self.update_task_status.emit(row_idx, failure)
+                        self.update_validation.emit(
+                            row_idx,
+                            download_event(
+                                "download.validation.interrupted", severity="error"
+                            ),
+                        )
                         self.failed_tasks += 1
                         self.emit_global_stats()
-                        self.log_msg.emit(f"单据 {lark_id} 异常: {str(e)}")
+                        self.log_msg.emit(failure)
 
                 context.close()
-                self.log_msg.emit("当前队列执行完毕。")
+                self.log_msg.emit(download_event("download.log.queue_complete"))
                 self.finished_signal.emit()
 
         except Exception as e:
-            self.log_msg.emit(f"引擎启动失败: {str(e)}")
+            self.log_msg.emit(
+                download_error_event(
+                    "download.log.engine_failed",
+                    e,
+                    context="download.browser_engine.start",
+                )
+            )
             self.finished_signal.emit()
 
     def stop(self):

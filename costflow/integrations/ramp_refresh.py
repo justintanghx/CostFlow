@@ -154,12 +154,12 @@ class RampDataRefreshWorker(LarkDataRefreshWorker):
             os.makedirs(self.backup_dir, exist_ok=True)
 
             with sync_playwright() as p:
-                self.emit_stage_progress("正在触发 Ramp 导出", 5)
+                self.emit_stage_progress("triggering_ramp_export", 5)
                 trigger_time = self.trigger_ramp_export(p)
                 while True:
-                    self.emit_stage_progress("正在等待邮件链接", 35)
+                    self.emit_stage_progress("waiting_for_mail_link", 35)
                     download_link = self.poll_ramp_download_link(p, trigger_time)
-                    self.emit_stage_progress("正在下载 Ramp 文件", 58)
+                    self.emit_stage_progress("downloading_ramp_file", 58)
                     try:
                         self.downloaded_zip_path = self.download_ramp_file(p, download_link)
                         break
@@ -171,10 +171,10 @@ class RampDataRefreshWorker(LarkDataRefreshWorker):
                             "Ramp 链接表最新链接已失效（404），继续等待新的下载链接出现..."
                         )
 
-            self.emit_stage_progress("正在解析 Ramp 文件", 70)
+            self.emit_stage_progress("parsing_ramp_file", 70)
             self.extracted_csv_path = self.normalize_ramp_export_to_csv(self.downloaded_zip_path)
             target_path = "business_api:source_transactions"
-            self.emit_stage_progress("正在写入 Ramp 数据", 80)
+            self.emit_stage_progress("writing_ramp_data", 80)
             if not self.defer_import:
                 report = ingest_source_artifact_for_root(
                     "ramp",
@@ -186,7 +186,7 @@ class RampDataRefreshWorker(LarkDataRefreshWorker):
                     raise RuntimeError("; ".join(report.errors))
                 self.emit_progress(f"Ramp 已上传云端导入：{report.rows_imported} 行。")
                 self.cleanup_success_files()
-            self.emit_stage_progress("Ramp 数据更新完成", 100)
+            self.emit_stage_progress("complete", 100)
             self.succeeded.emit(target_path, self.extracted_csv_path)
         except Exception as e:
             message = str(e)

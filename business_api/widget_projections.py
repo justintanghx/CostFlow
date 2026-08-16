@@ -14,6 +14,8 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import date, datetime, timedelta
 from typing import Any
 
+from costflow.constants import UNCATEGORIZED_COST_CODE_BUCKET_ID
+
 QueryRunner = Callable[[str, tuple[Any, ...]], Sequence[Mapping[str, Any]]]
 
 GRANULARITIES = ("month", "week", "half_month", "quarter")
@@ -54,25 +56,41 @@ def payment_widget_payload(
             )
         }
     events = _dynamic_events(fetchall, org_id=org_id, project_ids=projects)
-    projected_timelines = {
+    semantic_timelines = {
         granularity: _timelines(events, granularity=granularity) for granularity in GRANULARITIES
     }
-    timelines_by_granularity = {
-        granularity: (
+    legacy_timelines = {
+        granularity: {
+            project_id: _legacy_payment_timeline(timeline, granularity=granularity)
+            for project_id, timeline in timelines.items()
+        }
+        for granularity, timelines in semantic_timelines.items()
+    }
+
+    def selected_shape(timelines):
+        return (
             timelines.get(projects[0], _empty_timeline(projects[0]))
             if len(projects) == 1
             else timelines
         )
-        for granularity, timelines in projected_timelines.items()
+
+    timelines_by_granularity = {
+        granularity: (
+            selected_shape(timelines)
+        )
+        for granularity, timelines in legacy_timelines.items()
     }
+    legacy_amounts = _legacy_payment_amounts(amounts)
     return {
         "schema_version": "payment_widget.v1",
+        "semantic_contract_version": "system_identity.v1",
         "granularity": "month",
         "timelines": timelines_by_granularity["month"],
         "timelines_by_granularity": timelines_by_granularity,
         "desc_by_code": {code: value["desc"] for code, value in dictionaries.items()},
         "project_names": names,
-        "amounts_by_project": amounts,
+        "amounts_by_project": legacy_amounts,
+        "amount_cost_code_keys_by_project": _payment_amount_code_keys(amounts),
         "combined_by_code": {code: value["combined"] for code, value in dictionaries.items()},
         "all_codes": list(dictionaries),
         "budget_total_by_project": budget_totals,
@@ -145,8 +163,8 @@ def metrics_widget_payload(
         dictionaries=dictionaries,
         metric_overrides=metric_overrides,
     )
-    available_benchmarks = [
-        label
+    available_benchmark_pairs = [
+        (label, field)
         for label, field in (
             ("建筑面积", "building_area"),
             ("生活面积", "living_area"),
@@ -158,10 +176,12 @@ def metrics_widget_payload(
     ]
     return {
         "schema_version": "metrics_widget.v1",
+        "semantic_contract_version": "system_identity.v1",
         "building": building,
         "benchmark": benchmark,
         "contract": contracts,
-        "available_benchmarks": available_benchmarks,
+        "available_benchmarks": [label for label, _field in available_benchmark_pairs],
+        "available_benchmark_keys": [field for _label, field in available_benchmark_pairs],
     }
 
 
@@ -573,7 +593,7 @@ def _dynamic_events(
             events.append(
                 (
                     project_id,
-                    _text(row.get("cost_code")) or "(未识别)",
+                    _text(row.get("cost_code")) or UNCATEGORIZED_COST_CODE_BUCKET_ID,
                     paid_at,
                     _float(row.get("split_amount")),
                 )
@@ -596,7 +616,7 @@ def _dynamic_events(
             events.append(
                 (
                     project_id,
-                    _text(row.get("cost_code")) or "(未识别)",
+                    _text(row.get("cost_code")) or UNCATEGORIZED_COST_CODE_BUCKET_ID,
                     paid_at,
                     _float(row.get("amount")),
                 )
@@ -605,7 +625,7 @@ def _dynamic_events(
 
 
 def _p1_payment_code(code: str) -> str:
-    return "(未分类)" if code == "(unrecognized)" else code
+    return UNCATEGORIZED_COST_CODE_BUCKET_ID if code == "(unrecognized)" else code
 
 
 def _empty_timeline(project_id: str) -> dict[str, Any]:
@@ -615,6 +635,77 @@ def _empty_timeline(project_id: str) -> dict[str, Any]:
         "by_code": {},
         "code_total": {},
     }
+
+
+def _legacy_payment_amounts(
+    amounts: Mapping[str, Mapping[str, Mapping[str, Any]]],
+) -> dict[str, dict[str, dict[str, Any]]]:
+    """Keep the released 2.2.3 amount-map keys while adding semantic peers."""
+
+    out: dict[str, dict[str, dict[str, Any]]] = {}
+    for project_id, by_code in amounts.items():
+        legacy_by_code: dict[str, dict[str, Any]] = {}
+        for code, values in by_code.items():
+            legacy_code = "(未分类)" if code == UNCATEGORIZED_COST_CODE_BUCKET_ID else code
+            legacy_by_code[str(legacy_code)] = dict(values)
+        out[str(project_id)] = legacy_by_code
+    return out
+
+
+def _payment_amount_code_keys(
+    amounts: Mapping[str, Mapping[str, Mapping[str, Any]]],
+) -> dict[str, dict[str, str]]:
+    return {
+        str(project_id): {
+            ("(未分类)" if code == UNCATEGORIZED_COST_CODE_BUCKET_ID else str(code)): str(code)
+            for code in by_code
+        }
+        for project_id, by_code in amounts.items()
+    }
+
+
+def _legacy_payment_timeline(
+    timeline: Mapping[str, Any],
+    *,
+    granularity: str,
+) -> dict[str, Any]:
+    periods = [
+        _legacy_payment_period(period, granularity=granularity)
+        for period in timeline.get("months") or ()
+    ]
+    by_code: dict[str, dict[str, float]] = {}
+    for code, values in dict(timeline.get("by_code") or {}).items():
+        legacy_code = "(未识别)" if code == UNCATEGORIZED_COST_CODE_BUCKET_ID else str(code)
+        by_code[legacy_code] = {
+            _legacy_payment_period(period, granularity=granularity): float(amount or 0.0)
+            for period, amount in dict(values).items()
+        }
+    return {
+        "project_id": str(timeline.get("project_id") or ""),
+        "months": periods,
+        "period_keys": [str(period) for period in timeline.get("months") or ()],
+        "by_code": by_code,
+        "cost_code_keys": {
+            ("(未识别)" if code == UNCATEGORIZED_COST_CODE_BUCKET_ID else str(code)): str(code)
+            for code in dict(timeline.get("by_code") or {})
+        },
+        "code_total": {
+            ("(未识别)" if code == UNCATEGORIZED_COST_CODE_BUCKET_ID else str(code)): float(
+                amount or 0.0
+            )
+            for code, amount in dict(timeline.get("code_total") or {}).items()
+        },
+    }
+
+
+def _legacy_payment_period(value: object, *, granularity: str) -> str:
+    text = str(value or "")
+    if granularity != "half_month":
+        return text
+    match = re.fullmatch(r"(\d{2}M\d+)H([12])", text)
+    if match is None:
+        return text
+    return f"{match.group(1)}{'上' if match.group(2) == '1' else '下'}"
 
 
 def _optional_float(value: Any) -> float | None:
@@ -972,7 +1063,7 @@ def _period_key(value: date, granularity: str) -> str:
         iso = value.isocalendar()
         return f"{iso.year % 100}W{iso.week:02d}"
     if granularity == "half_month":
-        return f"{value.year % 100}M{value.month}{'上' if value.day <= 15 else '下'}"
+        return f"{value.year % 100}M{value.month}H{1 if value.day <= 15 else 2}"
     return f"{value.year % 100}M{value.month}"
 
 

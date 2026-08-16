@@ -23,12 +23,13 @@ from .cloud_runtime import (
 )
 from .runtime_presentation import (
     COST_CODE_DISPLAY_FIELDS,
-    PRESENTATION_CONTRACT_VERSION,
     PRESENTATION_STRUCTURE_FIELDS,
     RUNTIME_PRESENTATION_STATES,
+    SUPPORTED_PRESENTATION_CONTRACT_VERSIONS,
     VIEW_PRESENTATION_CONTRACTS,
     RuntimePresentationError,
     presentation_contract_payload,
+    presentation_widget_fields,
     semantic_presentation_total_count,
     validate_runtime_presentation_rows,
 )
@@ -199,7 +200,7 @@ class CloudAuthorityState:
                 or incremental_contract != current.presentation_contract_version
                 or incremental_missing != []
                 or presentation.get("contract")
-                != presentation_contract_payload(scope.view_key)
+                != presentation_contract_payload(scope.view_key, incremental_contract)
             ):
                 raise SnapshotValidationError("FLOW incremental presentation state is invalid")
             updated_payload["presentation"] = dict(presentation)
@@ -359,7 +360,8 @@ class CloudAuthorityState:
         page = validate_view_snapshot(envelope, expected_scope=scope)
         if (
             page.state not in {"ready", "verified_empty"}
-            or page.presentation_contract_version != PRESENTATION_CONTRACT_VERSION
+            or page.presentation_contract_version
+            not in SUPPORTED_PRESENTATION_CONTRACT_VERSIONS
             or page.missing_requirements
             or page.revision != str(expected_revision or "")
             or page.event_sequence != int(expected_event_sequence)
@@ -412,7 +414,7 @@ def validate_view_snapshot(
     if str(payload.get("view_key") or "") != expected_view_key:
         raise SnapshotValidationError("cloud snapshot view key mismatch")
     contract_version = str(payload.get("presentation_contract_version") or "")
-    if contract_version != PRESENTATION_CONTRACT_VERSION:
+    if contract_version not in SUPPORTED_PRESENTATION_CONTRACT_VERSIONS:
         raise SnapshotValidationError("cloud snapshot presentation contract is unsupported")
     snapshot_state = str(payload.get("state") or "")
     if snapshot_state not in RUNTIME_PRESENTATION_STATES:
@@ -497,7 +499,9 @@ def validate_view_snapshot(
         raise SnapshotValidationError("cloud snapshot presentation is malformed")
     if str(presentation.get("kind") or "") != expected_view_key:
         raise SnapshotValidationError("cloud snapshot presentation kind mismatch")
-    if presentation.get("contract") != presentation_contract_payload(expected_view_key):
+    if presentation.get("contract") != presentation_contract_payload(
+        expected_view_key, contract_version
+    ):
         raise SnapshotValidationError("cloud snapshot presentation fields do not match contract")
     authority_evidence = presentation.get("authority_evidence")
     if not isinstance(authority_evidence, dict) or authority_evidence.get(
@@ -520,7 +524,9 @@ def validate_view_snapshot(
     if expected_view_key in COMPOSITE_VIEW_KEYS:
         if not isinstance(widget_payload, dict) or not widget_payload:
             raise SnapshotValidationError("cloud composite widget payload is malformed")
-        expected_fields = COMPOSITE_WIDGET_FIELDS[expected_view_key]
+        expected_fields = frozenset(
+            presentation_widget_fields(expected_view_key, contract_version)
+        )
         actual_fields = frozenset(str(field) for field in widget_payload)
         if actual_fields != expected_fields:
             raise SnapshotValidationError("cloud composite widget payload schema is invalid")

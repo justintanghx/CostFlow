@@ -494,11 +494,13 @@ def scan_budget_files(db, paths, resolver=None, org_id: str = "local") -> list[d
         sheets, errors = read_styled_sheets(path, with_styles=False)
         if errors:
             scans.append({
-                "file_name": file_name, "path": str(path), "sheet_name": "(整个文件)",
+                "file_name": file_name, "path": str(path), "sheet_name": "",
+                "sheet_scope": "whole_file",
                 "grid": _plain_grid([]), "values_only": True,
                 "header_row_number": 0, "original_columns": [], "column_label_map": {},
                 "suggested_project_id": "", "suggested_project_name": "",
-                "match_state": "unmatched", "error": "; ".join(errors),
+                "match_state": "unmatched", "error_code": "file_read_failed",
+                "error": "; ".join(errors),
             })
             continue
         for sheet_name, grid in sheets:
@@ -522,7 +524,8 @@ def scan_budget_files(db, paths, resolver=None, org_id: str = "local") -> list[d
                 "column_label_map": column_label_map,
                 "suggested_project_id": sug_id, "suggested_project_name": sug_name,
                 "match_state": state,
-                "error": "" if "cost_code" in column_matches else "未自动识别到 Cost Code 列",
+                "error_code": "" if "cost_code" in column_matches else "cost_code_missing",
+                "error": "",
             })
     return scans
 

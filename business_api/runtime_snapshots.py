@@ -22,6 +22,7 @@ from costflow.services.runtime_presentation import (
     normalize_runtime_presentation_row,
     presentation_contract_payload,
     presentation_state,
+    presentation_widget_fields,
     semantic_presentation_total_count,
     validate_runtime_presentation_rows,
 )
@@ -337,6 +338,7 @@ def normalize_runtime_snapshot(
     payload: Any,
     *,
     preferences: Mapping[str, Any] | None = None,
+    presentation_contract_version: str = PRESENTATION_CONTRACT_VERSION,
 ) -> dict[str, Any]:
     """Return one stable, complete UI projection with server-declared mutation routes."""
     clean_view = canonical_view_key(view_key)
@@ -359,7 +361,15 @@ def normalize_runtime_snapshot(
             and not bool(native.get("has_more"))
         ),
     )
-    rows = [_normalize_row(clean_view, row, native) for row in source_rows]
+    rows = [
+        _normalize_row(
+            clean_view,
+            row,
+            native,
+            presentation_contract_version=presentation_contract_version,
+        )
+        for row in source_rows
+    ]
     rows = list(
         validate_runtime_presentation_rows(
             clean_view,
@@ -369,7 +379,11 @@ def normalize_runtime_snapshot(
     )
     pref = dict(preferences or {})
     pref_payload = _json_object(pref.get("preferences") or pref.get("preferences_json"))
-    presentation = _presentation(clean_view, native)
+    presentation = _presentation(
+        clean_view,
+        native,
+        presentation_contract_version=presentation_contract_version,
+    )
     expected_project_ids = tuple(
         str(value or "").strip()
         for value in native.get("project_ids") or ()
@@ -391,6 +405,7 @@ def normalize_runtime_snapshot(
         rows,
         presentation,
         native,
+        presentation_contract_version,
     )
     total_count = _semantic_total_count(clean_view, native=native, rows=rows, presentation=presentation)
     state, missing_requirements = presentation_state(
@@ -407,7 +422,7 @@ def normalize_runtime_snapshot(
     normalized = {
         "schema_version": SCHEMA_VERSION,
         "view_key": clean_view,
-        "presentation_contract_version": PRESENTATION_CONTRACT_VERSION,
+        "presentation_contract_version": presentation_contract_version,
         "state": state,
         "missing_requirements": list(missing_requirements),
         "total_count": total_count,
@@ -509,6 +524,8 @@ def _normalize_row(
     view_key: str,
     raw: Mapping[str, Any],
     native: Mapping[str, Any],
+    *,
+    presentation_contract_version: str,
 ) -> dict[str, Any]:
     row = dict(raw)
     values = dict(row.get("values") or row)
@@ -530,6 +547,7 @@ def _normalize_row(
         row_key=row_key,
         raw=row,
         values=values,
+        presentation_contract_version=presentation_contract_version,
     )
     entity_type, entity_id = _entity_identity(view_key, row, values, row_key)
     row_revision = _row_revision(view_key, row, native, entity_id)
@@ -1031,7 +1049,12 @@ def _descriptor(
     }
 
 
-def _presentation(view_key: str, native: Mapping[str, Any]) -> dict[str, Any]:
+def _presentation(
+    view_key: str,
+    native: Mapping[str, Any],
+    *,
+    presentation_contract_version: str,
+) -> dict[str, Any]:
     row_keys = set(PAGED_COLLECTIONS.get(view_key, ())) | {
         "canonical_hash",
         "complete",
@@ -1051,10 +1074,21 @@ def _presentation(view_key: str, native: Mapping[str, Any]) -> dict[str, Any]:
     metadata.pop("generated_at", None)
     metadata.pop("schema_version", None)
     widget_payload = metadata.pop("widget_payload", None)
+    if isinstance(widget_payload, Mapping):
+        allowed_widget_fields = presentation_widget_fields(
+            view_key, presentation_contract_version
+        )
+        widget_payload = {
+            field: widget_payload[field]
+            for field in allowed_widget_fields
+            if field in widget_payload
+        }
     presentation = {
         "kind": view_key,
         "source_schema_version": str(native.get("schema_version") or "provider_native.v1"),
-        "contract": presentation_contract_payload(view_key),
+        "contract": presentation_contract_payload(
+            view_key, presentation_contract_version
+        ),
         "metadata": metadata,
         "authority_evidence": {
             "source_complete": bool(

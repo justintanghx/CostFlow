@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Dict
+from typing import Any
+
+from costflow.services.i18n import t as _ui_t
 
 
 def clean_text(value: Any) -> str:
@@ -45,7 +47,7 @@ def tokenize_door_numbers(value: Any):
     return [part for part in re.split(r"[^A-Za-z0-9]+", clean_text(value)) if part]
 
 
-def record_to_legacy_dict(rec) -> Dict[str, Any]:
+def record_to_legacy_dict(rec) -> dict[str, Any]:
     """Map a costflow ``Record`` to the legacy dict shape.
 
     Downloads, the hidden legacy table model, and older filters still consume
@@ -85,11 +87,20 @@ def record_to_legacy_dict(rec) -> Dict[str, Any]:
         "door_numbers": door_text,
         "door_tokens": {tok.lower() for tok in tokenize_door_numbers(door_text)},
         "search_cache": "",
-        "web_count_text": "等待扫描",
+        "_download_status_state": {
+            "scan_pending": True,
+            "status_event": {"message_key": "download.task.waiting"},
+            "validation_event": {"message_key": "download.validation.waiting"},
+            "actual": 0,
+            "expected": None,
+            "progress_downloaded": 0,
+            "progress_total": 0,
+        },
+        "web_count_text": _ui_t("download.scan.waiting"),
         "actual_count_text": "0",
-        "validation_text": "等待校验",
+        "validation_text": _ui_t("download.validation.waiting"),
         "progress_text": "0%",
-        "task_status_text": "等待中",
+        "task_status_text": _ui_t("download.task.waiting"),
     }
     searchable = [
         record["display_type"], record["source_type"], record["status_text"],

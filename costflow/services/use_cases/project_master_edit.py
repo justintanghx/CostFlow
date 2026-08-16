@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import time
+from dataclasses import dataclass
 
 from ..ports import (
     AuditEvent,
@@ -16,6 +16,26 @@ from ..ports import (
 from .base import UseCaseResult
 
 _HIDDEN_UID_FIELDS = {"project_uid", "hidden_project_uid", "project_hidden_uid"}
+
+
+def _failure(
+    message: str,
+    reason_code: str,
+    *,
+    refresh_hint: str = "current_row_only",
+    **reason_params: object,
+) -> UseCaseResult:
+    """Return a stable UI reason while retaining the legacy diagnostic message."""
+    return UseCaseResult(
+        False,
+        message,
+        False,
+        refresh_hint,
+        diagnostics={
+            "reason_code": reason_code,
+            "reason_params": dict(reason_params),
+        },
+    )
 
 
 def _emit_perf(label: str, *, start: float, **fields: object) -> None:
@@ -61,23 +81,37 @@ class ProjectMasterEditUseCase:
         old_value = str(command.old_value or "")
         try:
             if field_key in _HIDDEN_UID_FIELDS:
-                return UseCaseResult(False, "Project UID is hidden and cannot be edited.", False, "none")
+                return _failure(
+                    "Project UID is hidden and cannot be edited.",
+                    "project_hidden_uid",
+                    refresh_hint="none",
+                )
             current = self.projects.get_project(project_uid)
             if current is None:
-                return UseCaseResult(False, "Project master row no longer exists.", False, "current_row_only")
+                return _failure(
+                    "Project master row no longer exists.",
+                    "project_row_missing",
+                )
             decision = self.permissions.can_edit_business(
                 actor_user_id=str(command.actor_user_id or ""),
                 project_uid=project_uid,
             )
             if not decision.allowed:
-                return UseCaseResult(False, decision.reason or "Permission denied.", False, "current_row_only")
+                return _failure(
+                    decision.reason or "Permission denied.",
+                    "permission_denied",
+                )
             if field_key == "project_info_project_name":
                 return self._rename(command, current.project_name, old_value, new_value)
             if field_key == "project_info_project_id":
                 return self._set_number(command, current.project_name, current.project_number, old_value, new_value)
             if field_key == "project_info_is_sub_row":
                 return self._set_sub_row(command, current.project_name, old_value, new_value)
-            return UseCaseResult(False, f"Unsupported project master field: {field_key}", False, "current_row_only")
+            return _failure(
+                f"Unsupported project master field: {field_key}",
+                "project_unsupported_field",
+                field_key=field_key,
+            )
         finally:
             _emit_perf(
                 "use_case.project_master_edit.total",
@@ -99,7 +133,11 @@ class ProjectMasterEditUseCase:
             item.project_uid != command.project_uid and item.project_name == new_value
             for item in self.projects.list_projects()
         ):
-            return UseCaseResult(False, f"Project name {new_value} already exists.", False, "current_row_only")
+            return _failure(
+                f"Project name {new_value} already exists.",
+                "project_duplicate_name",
+                value=new_value,
+            )
         updated = self.mutations.rename_project(project_uid=command.project_uid, project_name=new_value)
         self.business.enqueue_sync(
             entity_type="project_master",
@@ -150,7 +188,11 @@ class ProjectMasterEditUseCase:
             item.project_uid != command.project_uid and item.project_number == new_value
             for item in self.projects.list_projects()
         ):
-            return UseCaseResult(False, f"Project number {new_value} already exists.", False, "current_row_only")
+            return _failure(
+                f"Project number {new_value} already exists.",
+                "project_duplicate_number",
+                value=new_value,
+            )
         updated = self.mutations.set_project_number(
             project_uid=command.project_uid,
             project_number=new_value,

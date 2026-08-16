@@ -9,7 +9,7 @@ from costflow.text_utils import clean_text
 
 class TranslationWorker(QThread):
     finished_ok = pyqtSignal(str, str, int)
-    failed = pyqtSignal(str)
+    failed = pyqtSignal(object)
 
     def __init__(self, items, db=None, *, timeout_seconds=15, parent=None):
         super().__init__(parent)
@@ -35,7 +35,13 @@ class TranslationWorker(QThread):
         except concurrent.futures.TimeoutError:
             self._cancelled = True
             future.cancel()
-            self.failed.emit("翻译请求超过 15 秒，已强制终止。")
+            self.failed.emit(
+                {
+                    "reason_code": "timeout",
+                    "error": TimeoutError("translation request timed out"),
+                    "timeout_seconds": self.timeout_seconds,
+                }
+            )
         except BaseException as e:
             try:
                 from costflow.services.translate import TranslationUnavailable
@@ -45,7 +51,10 @@ class TranslationWorker(QThread):
                 import traceback
 
                 traceback.print_exc()
-            self.failed.emit(str(e))
+            reason_code = "cancelled" if self._cancelled else "unexpected"
+            if isinstance(e, TranslationUnavailable):
+                reason_code = "unavailable"
+            self.failed.emit({"reason_code": reason_code, "error": e})
         finally:
             executor.shutdown(wait=False, cancel_futures=True)
 
@@ -63,7 +72,7 @@ class TranslationWorker(QThread):
                 for idx, (row, label, text) in enumerate(items, 1)
             )
         if self._cancelled or self.isInterruptionRequested():
-            raise RuntimeError("用户取消")
+            raise RuntimeError("translation cancelled")
         # Keep 【原因】/【明细】/【归属】 in one request so network latency does
         # not multiply across segments, and the model sees the full context.
         result = _ts_translate(text, db=self.db, src="auto", dst="zh", timeout=self.timeout_seconds)

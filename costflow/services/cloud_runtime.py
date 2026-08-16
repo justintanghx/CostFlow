@@ -31,6 +31,7 @@ from .off_process_cost import normalised_in_dynamic
 from .runtime_presentation import (
     PRESENTATION_CONTRACT_VERSION,
     RUNTIME_PRESENTATION_STATES,
+    SUPPORTED_PRESENTATION_CONTRACT_VERSIONS,
     presentation_contract_payload,
     semantic_presentation_total_count,
 )
@@ -2399,6 +2400,7 @@ class HttpxCloudRuntimeAdapter:
             "Authorization": f"Bearer {token}",
             "X-CostFlow-Actor-Session-Id": session_id,
             "X-CostFlow-Client-Version": str(__version__),
+            "X-CostFlow-Presentation-Contract": PRESENTATION_CONTRACT_VERSION,
             "X-CostFlow-Operation-Id": uuid.uuid4().hex,
             "X-CostFlow-Diagnostics-Id": uuid.uuid4().hex,
         }
@@ -2825,7 +2827,10 @@ def _validate_manifest(manifest: SnapshotManifest) -> None:
     if manifest.scope.view_key in CLOUD_UI_VIEW_KEYS:
         if manifest.state not in RUNTIME_PRESENTATION_STATES:
             raise SnapshotVerificationError("snapshot presentation state is invalid")
-        if manifest.presentation_contract_version != PRESENTATION_CONTRACT_VERSION:
+        if (
+            manifest.presentation_contract_version
+            not in SUPPORTED_PRESENTATION_CONTRACT_VERSIONS
+        ):
             raise SnapshotVerificationError("snapshot presentation contract is unsupported")
         if manifest.missing_requirements != tuple(
             sorted(set(manifest.missing_requirements))
@@ -2935,7 +2940,7 @@ def _validate_authoritative_snapshot_payload(
         raise SnapshotVerificationError("cloud UI snapshot state is invalid")
     if state in {"ready", "verified_empty"} and payload.get("complete") is not True:
         raise SnapshotVerificationError("cloud UI snapshot is incomplete")
-    if contract_version != PRESENTATION_CONTRACT_VERSION:
+    if contract_version not in SUPPORTED_PRESENTATION_CONTRACT_VERSIONS:
         raise SnapshotVerificationError("cloud UI snapshot presentation contract is unsupported")
     if not isinstance(raw_missing, list) or any(
         not isinstance(value, str) or not value.strip() for value in raw_missing
@@ -2976,7 +2981,9 @@ def _validate_authoritative_snapshot_payload(
         raise SnapshotVerificationError("cloud UI snapshot presentation is malformed")
     if str(presentation.get("kind") or "") != view_key:
         raise SnapshotVerificationError("cloud UI snapshot presentation kind mismatch")
-    if presentation.get("contract") != presentation_contract_payload(view_key):
+    if presentation.get("contract") != presentation_contract_payload(
+        view_key, contract_version
+    ):
         raise SnapshotVerificationError("cloud UI snapshot presentation contract mismatch")
     authority_evidence = presentation.get("authority_evidence")
     if not isinstance(authority_evidence, dict):
