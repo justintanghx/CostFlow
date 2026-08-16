@@ -61,6 +61,7 @@ _QUALITY_GATE_B_MODULES = {
     "test_phase9_staging_client_transport_timeout.py",
     "test_signed_gui_acceptance.py",
 }
+_QUALITY_GATE_B_FIXTURES = {"main_window", "loaded_window"}
 _QUALITY_GATE_C_MODULES = {"test_business_api_cloud_authority_real_postgres.py"}
 _QUALITY_POSTGRES_FIXTURES = {
     "postgres_dsn",
@@ -78,6 +79,8 @@ def _quality_default_gate_marker(item: pytest.Item) -> str:
         item.fixturenames
     ):
         return "gate_c"
+    if _QUALITY_GATE_B_FIXTURES.intersection(item.fixturenames):
+        return "gate_b"
     return "gate_a"
 
 

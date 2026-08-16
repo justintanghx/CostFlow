@@ -405,6 +405,7 @@ async def _ramp_contract_is_persisted_in_durable_preview_metadata(monkeypatch) -
     assert len(reconciliation["reconciliation_plan_hash"]) == 64
 
 
+@pytest.mark.gate_b
 def test_durable_preview_parsing_does_not_block_server_event_loop(
     monkeypatch,
 ) -> None:

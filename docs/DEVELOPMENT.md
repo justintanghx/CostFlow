@@ -1924,10 +1924,14 @@ binds every lane receipt to the current canonical plan plus independent product
 order:
 
 - **A / `gate_a`:** offline, headless and xdist-safe; eight workers with
-  `--dist loadfile`.
-- **B / `gate_b`:** serial Qt modal/watchdog and TLS timing nodes. Tests that
-  exercise a real `QInputDialog` opt out of the global dialog stub and stay in
-  this lane.
+  `--dist loadfile` and no worker replacement. A native worker exit therefore
+  fails closed instead of hiding the original node behind replacement-worker
+  scheduler errors.
+- **B / `gate_b`:** module-isolated serial Qt and timing nodes. Tests that use
+  the real `main_window` or `loaded_window` fixture are assigned here
+  automatically, alongside explicit modal/watchdog/TLS and tight event-loop
+  timing nodes. Tests that exercise a real `QInputDialog` opt out of the global
+  dialog stub and stay in this lane.
 - **C / `gate_c`:** serial disposable PostgreSQL integration. With neither
   test DSN configured, every selected C node must be a reported skip; with both
   runtime and admin DSNs configured, every C node must execute and zero skips
@@ -2472,7 +2476,7 @@ diagnostic on an unchanged line (for example an import made unused by deleting
 its last use) still fails closed. Repository-wide formatting remains advisory;
 the Gate neither mass-formats legacy modules nor mistakes historical debt for a
 candidate product regression.
-After the formal binding preflight, a failed compile, pytest/JUnit, enforced
+After lane setup, a failed compile, pytest/JUnit, enforced
 ruff or generated-doc section does not suppress later sections: all section
 exits are collected, one `full-quality-gate.json` is written, and the script
 returns one aggregate nonzero exit.

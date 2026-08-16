@@ -301,9 +301,9 @@ class FooterUnitPriceAndExportTest(unittest.TestCase):
             cell_bold={keys[1]},
         )
         g.set_footer_row(footer)
-        snap = g.export_snapshot("x")
+        snap = g.export_snapshot("x", language="zh")
         last = snap.rows[-1]  # 末行 = 合计行
-        self.assertEqual(last[0].value, "合计")
+        self.assertEqual(last[0].value, "合计（当前筛选）")
         self.assertEqual(last[1].value, "999.00")
         self.assertTrue(last[1].bold)
         self.assertEqual(len(snap.rows), 2)  # 1 数据行 + 1 合计行

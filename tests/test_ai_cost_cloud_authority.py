@@ -383,7 +383,14 @@ def test_cloud_ai_batch_completion_persists_before_opening_verified_summary(monk
             "scope": "scope:ai_cost_analysis",
         }
     ]
-    assert "已存为待确认" in stub._v2_ai_cost_batch_completion_message
+    assert stub._v2_ai_cost_batch_completion_state == {
+        "completed": 1,
+        "total": 1,
+        "saved": 1,
+        "empty": 0,
+        "failures": [],
+        "quota_stopped": False,
+    }
 
 
 def test_cloud_ai_summary_entries_never_read_local_result_or_record_dao(monkeypatch):

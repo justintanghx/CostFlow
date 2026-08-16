@@ -17,7 +17,16 @@ from pathlib import Path
 from typing import Any
 
 LANE_PYTEST_ARGS = {
-    "a": ("--strict-markers", "-n", "8", "--dist", "loadfile", "-m", "gate_a"),
+    "a": (
+        "--strict-markers",
+        "-n",
+        "8",
+        "--dist",
+        "loadfile",
+        "--max-worker-restart=0",
+        "-m",
+        "gate_a",
+    ),
     "b": ("--strict-markers", "-m", "gate_b"),
     "c": ("--strict-markers", "-m", "gate_c"),
 }

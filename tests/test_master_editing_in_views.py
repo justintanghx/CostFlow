@@ -7,8 +7,17 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import asdict
 from types import SimpleNamespace
+
+_DIAGNOSTICS_ID_RE = re.compile(r"\b[0-9a-f]{32}\b", re.IGNORECASE)
+
+
+def _assert_sanitized_diagnostics(message: str, *private_details: str) -> None:
+    assert _DIAGNOSTICS_ID_RE.search(message)
+    for detail in private_details:
+        assert detail not in message
 
 
 def _select(window, projects):
@@ -612,16 +621,13 @@ def test_project_master_api_permission_stale_and_network_errors_are_visible(
         )
 
     assert len(warnings) == 3
-    assert all("diagnostic " in warning for warning in warnings)
-    assert [
-        error
-        for error in ("permission denied", "stale revision", "network unavailable")
-        if any(error in warning for warning in warnings)
-    ] == [
-        "permission denied",
-        "stale revision",
-        "network unavailable",
-    ]
+    for warning in warnings:
+        _assert_sanitized_diagnostics(
+            warning,
+            "permission denied",
+            "stale revision",
+            "network unavailable",
+        )
     assert refreshes == [True, True, True]
     row = next(
         item for item in dao.list_projects(LOCAL_ORG_ID) if item["project_id"] == "project-uid"
@@ -2175,7 +2181,11 @@ def test_project_budget_import_does_not_fallback_to_local_write_when_api_is_unav
     assert ui["reload_calls"] == []
     assert ui["info_calls"] == []
     assert len(ui["warning_calls"]) == 1
-    assert "online cloud authority" in ui["warning_calls"][0][0][2]
+    _assert_sanitized_diagnostics(
+        ui["warning_calls"][0][0][2],
+        "business api is unavailable",
+        "online cloud authority",
+    )
     assert bulk_calls == []
 
 
@@ -2317,7 +2327,11 @@ def test_project_budget_sheet_edit_does_not_fallback_to_local_write_when_api_is_
     assert current is not None
     assert json.loads(current["snapshot_json"])["values"][1][1] == "2000"
     assert len(warning_calls) == 1
-    assert "online cloud authority" in warning_calls[0][0][2]
+    _assert_sanitized_diagnostics(
+        warning_calls[0][0][2],
+        "business api is unavailable",
+        "online cloud authority",
+    )
 
 
 def test_project_budget_set_current_uses_business_api_authority_when_flag_enabled(
@@ -2492,7 +2506,11 @@ def test_project_budget_set_current_does_not_fallback_to_local_write_when_api_is
     assert recalc_calls == []
     assert info_calls == []
     assert len(warning_calls) == 1
-    assert "online cloud authority" in warning_calls[0][0][2]
+    _assert_sanitized_diagnostics(
+        warning_calls[0][0][2],
+        "business api is unavailable",
+        "online cloud authority",
+    )
 
 
 def test_project_budget_soft_delete_uses_business_api_authority_when_flag_enabled(
@@ -2632,7 +2650,11 @@ def test_project_budget_soft_delete_does_not_fallback_to_local_write_when_api_is
     ]
     assert reload_calls == []
     assert len(warning_calls) == 1
-    assert "online cloud authority" in warning_calls[0][0][2]
+    _assert_sanitized_diagnostics(
+        warning_calls[0][0][2],
+        "business api is unavailable",
+        "online cloud authority",
+    )
 
 
 def test_project_budget_restore_uses_business_api_authority_when_flag_enabled(
@@ -2784,7 +2806,11 @@ def test_project_budget_restore_does_not_fallback_to_local_write_when_api_is_una
     assert reload_calls == []
     assert select_calls == []
     assert len(warning_calls) == 1
-    assert "online cloud authority" in warning_calls[0][0][2]
+    _assert_sanitized_diagnostics(
+        warning_calls[0][0][2],
+        "business api is unavailable",
+        "online cloud authority",
+    )
 
 
 def test_project_budget_rename_uses_business_api_authority_when_flag_enabled(
@@ -2955,7 +2981,11 @@ def test_project_budget_rename_does_not_fallback_to_local_write_when_api_is_unav
     assert reload_calls == []
     assert select_calls == []
     assert len(warning_calls) == 1
-    assert "online cloud authority" in warning_calls[0][0][2]
+    _assert_sanitized_diagnostics(
+        warning_calls[0][0][2],
+        "business api is unavailable",
+        "online cloud authority",
+    )
 
 
 def test_project_budget_hard_delete_uses_business_api_authority_when_flag_enabled(
@@ -3107,7 +3137,11 @@ def test_project_budget_hard_delete_does_not_fallback_to_local_write_when_api_is
     assert reload_calls == []
     assert recalc_calls == []
     assert len(warning_calls) == 1
-    assert "online cloud authority" in warning_calls[0][0][2]
+    _assert_sanitized_diagnostics(
+        warning_calls[0][0][2],
+        "business api is unavailable",
+        "online cloud authority",
+    )
 
 
 def test_project_info_custom_column_structure_uses_business_api_authority_when_flag_enabled(
@@ -3848,5 +3882,9 @@ def test_vendor_master_edit_does_not_fallback_to_local_write_when_api_is_unavail
         ("vendor-uid", "Acme Co")
     ]
     assert len(warnings) == 1
-    assert "diagnostic " in warnings[0]
-    assert "unavailable" in warnings[0]
+    _assert_sanitized_diagnostics(
+        warnings[0],
+        "business api is unavailable",
+        "unavailable",
+        "online cloud authority",
+    )

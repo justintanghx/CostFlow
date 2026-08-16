@@ -53,17 +53,17 @@ class AvailableAreaTypesTest(unittest.TestCase):
     def test_only_present_fields_in_canonical_order(self):
         # 基准指标只列当前业务允许的五类面积；地块面积不进入指标下拉。
         opts = available_area_types([{"building_area": 2000, "plot_area": 5000}])
-        self.assertEqual(opts, ["建筑面积"])
+        self.assertEqual(opts, ["building_area"])
 
     def test_zero_or_blank_fields_excluded(self):
         # 0/空/"-" 不算「有值」→ 不进下拉(避免列出项目没填的面积类型)。
         opts = available_area_types([{"building_area": 2000, "living_area": "0", "plot_area": ""}])
-        self.assertEqual(opts, ["建筑面积"])
+        self.assertEqual(opts, ["building_area"])
 
     def test_union_across_projects(self):
         # 多项目取并集: A 有建筑面积, B 有外墙面积 → 两者都列。
         opts = available_area_types([{"building_area": 1000}, {"exterior_wall_area": 800}])
-        self.assertEqual(opts, ["建筑面积", "外墙面积"])
+        self.assertEqual(opts, ["building_area", "exterior_wall_area"])
 
     def test_empty_falls_back_to_all(self):
         # 完全无可用 → 退回全部候选(下拉不至于空)。

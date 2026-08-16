@@ -233,6 +233,7 @@ def test_old_lease_cannot_publish_after_expired_job_is_reclaimed() -> None:
     )
 
 
+@pytest.mark.gate_b
 def test_running_handler_polls_durable_cancel_fast_enough_for_end_to_end_budget() -> None:
     from business_api.authority_jobs import SourceFingerprintResult
 

@@ -2009,7 +2009,16 @@ def _retired_phase7s_lane_contract_is_shared_by_local_and_ci() -> None:
     )
 
     assert LANE_PYTEST_ARGS == {
-        "a": ("--strict-markers", "-n", "8", "--dist", "loadfile", "-m", "gate_a"),
+        "a": (
+            "--strict-markers",
+            "-n",
+            "8",
+            "--dist",
+            "loadfile",
+            "--max-worker-restart=0",
+            "-m",
+            "gate_a",
+        ),
         "b": ("--strict-markers", "-m", "gate_b"),
         "c": ("--strict-markers", "-m", "gate_c"),
     }
@@ -2438,7 +2447,16 @@ def test_quality_lane_contract_is_shared_by_local_and_ci() -> None:
     )
 
     assert LANE_PYTEST_ARGS == {
-        "a": ("--strict-markers", "-n", "8", "--dist", "loadfile", "-m", "gate_a"),
+        "a": (
+            "--strict-markers",
+            "-n",
+            "8",
+            "--dist",
+            "loadfile",
+            "--max-worker-restart=0",
+            "-m",
+            "gate_a",
+        ),
         "b": ("--strict-markers", "-m", "gate_b"),
         "c": ("--strict-markers", "-m", "gate_c"),
     }
