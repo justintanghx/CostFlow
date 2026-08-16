@@ -10,7 +10,8 @@ Used by:
 
 from __future__ import annotations
 
-from typing import Dict, List, Optional, Sequence, Set
+from collections.abc import Sequence
+from typing import Dict, List, Optional, Set
 
 from PyQt6.QtWidgets import (
     QCheckBox,

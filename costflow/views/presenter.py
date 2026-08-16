@@ -16,8 +16,9 @@ import os
 import re
 import threading
 from collections import defaultdict
+from collections.abc import Sequence
 from difflib import SequenceMatcher
-from typing import TYPE_CHECKING, Dict, List, Optional, Sequence, Set, Tuple
+from typing import TYPE_CHECKING, Dict, List, Optional, Set, Tuple
 
 from costflow.services.i18n import t as _ui_t
 

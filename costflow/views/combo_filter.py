@@ -78,7 +78,7 @@ class KeyedCheckCombo(QComboBox):
 
     def __init__(
         self,
-        items: List[Tuple[str, str]],
+        items: list[tuple[str, str]],
         placeholder_key: str = "combo_filter.column.placeholder",
         parent=None,
     ):

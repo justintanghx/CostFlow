@@ -18,9 +18,10 @@ user spec.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Dict, List, Optional, Sequence, Set, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 from costflow.field_catalog import standard_field_key_for_grid_key
 from costflow.services.i18n import t as _ui_t
