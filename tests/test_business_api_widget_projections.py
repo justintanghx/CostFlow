@@ -94,6 +94,16 @@ def test_presentation_registry_covers_every_view_and_matches_grid_fields() -> No
             "",
         ),
         (
+            "fee_category",
+            {
+                "view_key": "fee_category",
+                "project_id": "project-1",
+                "empty_authority_verified": True,
+            },
+            "verified_empty",
+            "",
+        ),
+        (
             "cost_code_dict",
             {
                 "view_key": "cost_code_dict",

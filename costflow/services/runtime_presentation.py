@@ -384,7 +384,11 @@ VIEW_PRESENTATION_CONTRACTS = MappingProxyType(
                 "project_or_org",
                 FEE_CATEGORY_DISPLAY_FIELDS,
                 field_aliases=_FIELD_ALIASES["fee_category"],
-                empty_policy="catalog_empty_only",
+                # The shipping presenter intentionally hides categories whose
+                # complete dynamic-cost scope is zero.  A source-complete,
+                # revision-bound query can therefore be authoritatively empty
+                # even while the company cost-code catalog is populated.
+                empty_policy="verified_query",
                 nonempty_fields=("fee_category",),
             ),
             ViewPresentationContract(
