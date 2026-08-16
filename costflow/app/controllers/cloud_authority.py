@@ -2781,6 +2781,7 @@ class CloudAuthorityMixin:
                 background=str(item.get("background") or "") or None,
                 cells=cells,
                 raw_cells=raw_cells,
+                semantic_edit_values={},
                 editable_override=editable,
                 readonly_override=all_keys - editable,
                 merge_group=str(item.get("merge_group") or "") or None,
@@ -2857,6 +2858,12 @@ class CloudAuthorityMixin:
                     for key, value in raw_cells.items()
                     if key not in {"__footer_own", "lineage"}
                 }
+                source_values.update(
+                    {
+                        str(key): value
+                        for key, value in row.semantic_edit_values.items()
+                    }
+                )
                 display_values = _cloud_display_values(
                     source_values,
                     visible_keys=visible_keys,

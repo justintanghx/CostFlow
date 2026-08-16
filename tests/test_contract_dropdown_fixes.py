@@ -10,14 +10,20 @@
 import unittest
 from types import SimpleNamespace
 
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import QApplication, QStyleOptionViewItem
 
 from costflow.views.grid import (
     _EDITOR_FONT_PT,
     FilterDropdownEditor,
+    Grid,
+    GridChoice,
+    GridDelegate,
+    GridRow,
     MultiFilterDropdownEditor,
     _selected_first,
 )
+from costflow.views.grid_columns import ViewMode
 
 _app = QApplication.instance() or QApplication([])
 
@@ -55,6 +61,97 @@ class FilterDropdownEditorTest(unittest.TestCase):
         assert ed.currentText() == ""  # 清空 = 该格变空
         assert fired == [""]  # 立即提交空值
         assert "未选" in ed._summary.text()
+
+    def test_typed_choice_displays_label_but_emits_semantic_value(self):
+        choices = [
+            GridChoice("Building Area", "building_area"),
+            GridChoice("Living Area", "living_area"),
+        ]
+        grid = Grid(dropdown_provider=lambda _key, _row: choices)
+        self.addCleanup(grid.deleteLater)
+        row = GridRow(
+            row_id="project-1",
+            record_id=-1,
+            level=0,
+            cells={"project_info_area_type": "Building Area"},
+            raw_cells={"project_info_area_type": "building_area"},
+            editable_override={"project_info_area_type"},
+        )
+        grid.apply_state(rows=[row], mode=ViewMode.PROJECT_INFO)
+        model = grid.grid_model()
+        column = next(
+            index
+            for index, item in enumerate(model.columns())
+            if item.key == "project_info_area_type"
+        )
+        index = model.index(0, column)
+        delegate = GridDelegate(lambda _key, _row: choices, grid)
+        editor = delegate.createEditor(grid, QStyleOptionViewItem(), index)
+        self.addCleanup(editor.deleteLater)
+        editor.set_value("Living Area")
+        emitted = []
+        grid.cellEdited.connect(lambda *args: emitted.append(args))
+
+        delegate.setModelData(editor, model, index)
+
+        assert model.data(index, Qt.ItemDataRole.DisplayRole) == "Living Area"
+        assert model.data(index, model.SEMANTIC_EDIT_ROLE) == "living_area"
+        assert row.raw_cells["project_info_area_type"] == "building_area"
+        assert emitted == [
+            ("project-1", "project_info_area_type", "building_area", "living_area")
+        ]
+
+    def test_plain_business_text_that_matches_a_system_label_is_not_canonicalized(self):
+        grid = Grid()
+        self.addCleanup(grid.deleteLater)
+        row = GridRow(
+            row_id="project-1",
+            record_id=-1,
+            level=0,
+            cells={"project_info_project_name": "Building Area"},
+            raw_cells={"project_info_project_name": "Building Area"},
+            editable_override={"project_info_project_name"},
+        )
+        grid.apply_state(rows=[row], mode=ViewMode.PROJECT_INFO)
+        model = grid.grid_model()
+        column = next(
+            index
+            for index, item in enumerate(model.columns())
+            if item.key == "project_info_project_name"
+        )
+        index = model.index(0, column)
+        emitted = []
+        grid.cellEdited.connect(lambda *args: emitted.append(args))
+
+        assert model.setData(index, "Yes", Qt.ItemDataRole.EditRole)
+
+        assert emitted == [("project-1", "project_info_project_name", "Building Area", "Yes")]
+
+
+def test_system_dropdown_provider_uses_explicit_bilingual_keys_and_stable_values(
+    loaded_window,
+):
+    from costflow.services.i18n import set_language
+
+    row = GridRow(row_id="project-1", record_id=-1, level=0)
+    try:
+        set_language("en")
+        yes_no = loaded_window._dropdown_options("yes_no", row)
+        project_areas = loaded_window._dropdown_options("project_area_types", row)
+        sub_row = loaded_window._dropdown_options("sub_row", row)
+        assert [(item.label, item.semantic_value) for item in yes_no] == [
+            ("Yes", "yes"),
+            ("No", "no"),
+        ]
+        assert [(item.label, item.semantic_value) for item in project_areas] == [
+            ("Building Area", "building_area"),
+            ("Living Area", "living_area"),
+        ]
+        assert [(item.label, item.semantic_value) for item in sub_row] == [
+            ("Sub-row", "yes")
+        ]
+    finally:
+        set_language("zh")
 
 
 class MultiFilterDropdownEditorTest(unittest.TestCase):

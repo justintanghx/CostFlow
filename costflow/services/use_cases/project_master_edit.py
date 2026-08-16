@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 
+from ...dynamic_cost import parse_in_dynamic_override
 from ..ports import (
     AuditEvent,
     BusinessMutationPort,
@@ -16,6 +17,11 @@ from ..ports import (
 from .base import UseCaseResult
 
 _HIDDEN_UID_FIELDS = {"project_uid", "hidden_project_uid", "project_hidden_uid"}
+
+
+def _is_sub_row_value(value: object) -> bool:
+    parsed = parse_in_dynamic_override(value)
+    return parsed is True or str(value or "").strip() == "子行"
 
 
 def _failure(
@@ -239,8 +245,8 @@ class ProjectMasterEditUseCase:
         old_value: str,
         new_value: str,
     ) -> UseCaseResult:
-        is_sub_row = new_value == "子行"
-        old_is_sub_row = old_value == "子行"
+        is_sub_row = _is_sub_row_value(new_value)
+        old_is_sub_row = _is_sub_row_value(old_value)
         if is_sub_row == old_is_sub_row:
             return UseCaseResult(True, "", False, "current_row_only")
         updated = self.mutations.set_project_sub_row(

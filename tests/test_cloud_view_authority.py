@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from types import SimpleNamespace
 
 import pytest
-from PyQt6.QtCore import QEvent, QItemSelectionModel, QObject
+from PyQt6.QtCore import QEvent, QItemSelectionModel, QObject, Qt
 from PyQt6.QtWidgets import QMessageBox, QPushButton
 
 from business_api.financial_consistency import build_financial_contract
@@ -32,7 +32,7 @@ from costflow.services.runtime_presentation import (
 )
 from costflow.services.ui_responsiveness import UiEventLoopGapProbe
 from costflow.views.excel_header_menu import HeaderFilterSpec
-from costflow.views.grid import Grid, GridRow
+from costflow.views.grid import Grid, GridChoice, GridRow
 from costflow.views.grid_columns import ViewMode
 
 
@@ -2229,6 +2229,66 @@ def test_grid_cell_edit_entry_submits_cloud_mutation_and_never_writes_local_busi
     assert stats.p95_limit_ms == 50
     assert stats.maximum_limit_ms == 150
     assert stats.within_budget is True
+
+
+def test_cloud_system_display_edit_submits_language_neutral_semantic_value(
+    loaded_window, qapp
+) -> None:
+    window = loaded_window
+    runtime = _Runtime({})
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        mutation_factory=lambda **kwargs: SimpleNamespace(**kwargs),
+    )
+    metadata = {
+        "row_revision": "row-r1",
+        "field_revisions": {"project_info_area_type": "field-r1"},
+        "field_mutations": {
+            "project_info_area_type": {
+                "operation": "upsert",
+                "entity_type": "project_profile",
+                "entity_id": "project",
+                "field_key": "project_info_area_type",
+                "revision_scope": "field",
+                "payload": {"field_key": "project_info_area_type"},
+            }
+        },
+    }
+
+    row = GridRow(
+        row_id="project",
+        record_id=-1,
+        level=0,
+        cells={"project_info_area_type": "Building Area"},
+        raw_cells={"project_info_area_type": "building_area"},
+        editable_override={"project_info_area_type"},
+    )
+    window._v2_view_mode = ViewMode.PROJECT_INFO
+    window._v2_cloud_snapshot = object()
+    window._v2_cloud_row_metadata = {"project": metadata}
+    window._v2_dyn_grid.apply_state(rows=[row], mode=ViewMode.PROJECT_INFO)
+    model = window._v2_dyn_grid.grid_model()
+    column = next(
+        index
+        for index, item in enumerate(model.columns())
+        if item.key == "project_info_area_type"
+    )
+    index = model.index(0, column)
+
+    assert model.setData(
+        index,
+        GridChoice("Living Area", "living_area"),
+        Qt.ItemDataRole.EditRole,
+    )
+
+    assert model.data(index, Qt.ItemDataRole.DisplayRole) == "Living Area"
+    assert row.raw_cells["project_info_area_type"] == "building_area"
+    assert _wait_until(qapp, lambda: len(runtime.mutations) == 1)
+    assert runtime.mutations[0].payload["new_value"] == "living_area"
 
 
 def test_grid_cell_edit_session_loss_rejects_without_local_override_fallback(

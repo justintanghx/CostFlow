@@ -206,8 +206,12 @@ def test_supplier_number_edit_only_updates_display_field(loaded_window, monkeypa
 
 
 def test_project_master_rename_and_subrow_persist(loaded_window):
+    from PyQt6.QtCore import Qt
+
     from costflow.db import MasterDataMirrorDAO
     from costflow.master_data_sync import LOCAL_ORG_ID, load_projects_from_db
+    from costflow.services.i18n import set_language
+    from costflow.views.grid import GridChoice
     from costflow.views.grid_columns import ViewMode
 
     window = loaded_window
@@ -222,7 +226,23 @@ def test_project_master_rename_and_subrow_persist(loaded_window):
     assert "新名字" in names
 
     # 标记为子行 → 写入 parent override → load_projects_from_db 该项目 is_parent=False。
-    window._v2_on_cell_edited("project-info-S0500", "project_info_is_sub_row", "", "子行")
+    try:
+        set_language("en")
+        model = window._v2_dyn_grid.grid_model()
+        row_index = model.row_for_id("project-info-S0500")
+        column_index = next(
+            index
+            for index, column in enumerate(model.columns())
+            if column.key == "project_info_is_sub_row"
+        )
+        assert row_index is not None
+        assert model.setData(
+            model.index(row_index, column_index),
+            GridChoice("Sub-row", "yes"),
+            Qt.ItemDataRole.EditRole,
+        )
+    finally:
+        set_language("zh")
     idx = load_projects_from_db(window._costflow_db)
     proj = next(p for p in idx.all if p.project_id == "S0500")
     assert proj.is_parent is False

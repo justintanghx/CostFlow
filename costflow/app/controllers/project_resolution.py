@@ -294,16 +294,42 @@ class ProjectResolutionMixin:
             if key == "award_status":
                 return ["中标", "在投标中"]
             if key == "yes_no":
-                return ["是", "否"]
+                from costflow.views.grid import GridChoice
+
+                return [
+                    GridChoice(_ui_t("common.yes"), "yes"),
+                    GridChoice(_ui_t("common.no"), "no"),
+                ]
             if key == "area_types":
                 try:
-                    from costflow.cost_logic import AREA_TYPES
+                    from costflow.cost_logic import (
+                        AREA_TYPES,
+                        area_type_translation_key,
+                        canonical_area_type,
+                    )
+                    from costflow.views.grid import GridChoice
 
-                    return list(AREA_TYPES)
+                    return [
+                        GridChoice(
+                            _ui_t(area_type_translation_key(value)),
+                            canonical_area_type(value),
+                        )
+                        for value in AREA_TYPES
+                        if area_type_translation_key(value)
+                    ]
                 except Exception:
                     return []
             if key == "project_area_types":
-                return ["建筑面积", "生活面积"]
+                from costflow.views.grid import GridChoice
+
+                return [
+                    GridChoice(_ui_t("area.type.building"), "building_area"),
+                    GridChoice(_ui_t("area.type.living"), "living_area"),
+                ]
+            if key == "sub_row":
+                from costflow.views.grid import GridChoice
+
+                return [GridChoice(_ui_t("project.row_type.sub"), "yes")]
             if key in {"units", "unit"}:
                 # Phase 6.4 — cache the unit list on first request so we don't
                 # re-read the Excel sheet on every dropdown open.

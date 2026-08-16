@@ -957,6 +957,8 @@ def test_cost_summary_modify_details_formatter_shows_formula_lineage(loaded_wind
 
 def test_project_info_view_edits_profile_fields(loaded_window):
     from costflow.db import SettingsDAO
+    from costflow.services.i18n import set_language
+    from costflow.views.grid import GridChoice
 
     window = loaded_window
     SettingsDAO(window._costflow_db).set("cloud.business_api_read_models", "0")
@@ -985,7 +987,22 @@ def test_project_info_view_edits_profile_fields(loaded_window):
     row = next(r for r in _grid_rows(window) if r.raw_cells.get("project_id") == "PINFO-1")
     assert "project_info_area_type" in row.editable_override
     window._v2_on_cell_edited(row.row_id, "project_info_house_type", "", "Single Family")
-    window._v2_on_cell_edited(row.row_id, "project_info_area_type", "建筑面积", "生活面积")
+    try:
+        set_language("en")
+        row_index = model.row_for_id(row.row_id)
+        column_index = next(
+            index
+            for index, column in enumerate(model.columns())
+            if column.key == "project_info_area_type"
+        )
+        assert row_index is not None
+        assert model.setData(
+            model.index(row_index, column_index),
+            GridChoice("Living Area", "living_area"),
+            Qt.ItemDataRole.EditRole,
+        )
+    finally:
+        set_language("zh")
 
     saved = window._costflow_db.fetchone(
         """

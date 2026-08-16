@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import os
 import time
+from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from costflow.services.i18n import t as _ui_t
@@ -576,12 +577,21 @@ def _bold_font(base: QFont, point_size: int) -> QFont:
 # ---------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class GridChoice:
+    """One translated dropdown label bound to a language-neutral edit value."""
+
+    label: str
+    semantic_value: str
+
+
 class GridModel(QAbstractTableModel):
     BG_ROLE = Qt.ItemDataRole.BackgroundRole
     FG_ROLE = Qt.ItemDataRole.ForegroundRole
     FONT_ROLE = Qt.ItemDataRole.FontRole
     ALIGN_ROLE = Qt.ItemDataRole.TextAlignmentRole
     TOOL_ROLE = Qt.ItemDataRole.ToolTipRole
+    SEMANTIC_EDIT_ROLE = int(Qt.ItemDataRole.UserRole) + 1
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -873,6 +883,10 @@ class GridModel(QAbstractTableModel):
             if role == Qt.ItemDataRole.DisplayRole and c.key == "cc_code" and val and 1 < lvl <= 3:
                 val = "　　" * (lvl - 1) + val
             return val
+        if role == self.SEMANTIC_EDIT_ROLE:
+            if c.key in r.semantic_edit_values:
+                return r.semantic_edit_values[c.key]
+            return r.raw_cells.get(c.key, r.cells.get(c.key, ""))
         if role == self.BG_ROLE:
             # WPS 式撤销/重做定位高亮: 命中那一格时最高优先级(盖过 retry / 行底色), 瞬时。
             if self._highlight_cell is not None and (r.row_id, c.key) == self._highlight_cell:
@@ -934,11 +948,25 @@ class GridModel(QAbstractTableModel):
         c = self._cols[index.column()]
         if not self._cell_editable(c, r):
             return False
-        old = r.cells.get(c.key, "")
-        new = str(value if value is not None else "")
+        old_display = r.cells.get(c.key, "")
+        if isinstance(value, GridChoice):
+            old = str(
+                r.semantic_edit_values.get(
+                    c.key,
+                    r.raw_cells.get(c.key, old_display),
+                )
+                or ""
+            )
+            new = str(value.semantic_value or "")
+            new_display = str(value.label or "")
+        else:
+            old = str(old_display or "")
+            new = str(value if value is not None else "")
+            new_display = new
         if old == new:
             return True
-        r.cells[c.key] = new
+        r.cells[c.key] = new_display
+        r.semantic_edit_values[c.key] = new
         self.dataChanged.emit(index, index, [Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.EditRole])
         # Bubble up via the parent grid via cellEdited signal — the parent is the
         # Grid widget which holds this model; we use a Qt parent walk.
@@ -959,7 +987,7 @@ class GridModel(QAbstractTableModel):
 # Editing delegate (provides combo-box editors for dropdown columns)
 # ---------------------------------------------------------------------------
 
-DropdownProvider = Callable[[str, GridRow], List[str]]
+DropdownProvider = Callable[[str, GridRow], List[str | GridChoice]]
 
 
 # WPS/Excel 式下拉编辑器: 顶部搜索输入 + 下方可横向滚动的选项列表。
@@ -1432,8 +1460,27 @@ class GridDelegate(QStyledItemDelegate):
         col = model._cols[index.column()]
         row = model._rows[index.row()]
         if col.dropdown:
-            options = self._provider(col.dropdown, row) or []
+            supplied = self._provider(col.dropdown, row) or []
+            typed_choices = {
+                option.label: option for option in supplied if isinstance(option, GridChoice)
+            }
+            options = [
+                option.label if isinstance(option, GridChoice) else str(option)
+                for option in supplied
+            ]
             current = str(index.model().data(index, Qt.ItemDataRole.EditRole) or "")
+            if typed_choices:
+                semantic_current = str(
+                    index.model().data(index, GridModel.SEMANTIC_EDIT_ROLE) or ""
+                )
+                current = next(
+                    (
+                        choice.label
+                        for choice in typed_choices.values()
+                        if choice.semantic_value == semantic_current
+                    ),
+                    current,
+                )
             want_multi = getattr(col, "multi_select", False)
             # 两层: 按行层级选单/多选下拉。
             #  识别项目名称: 无需拆分行(0)/流程行(1) 多选(可重构), 拆分科目行(3叶子) 单选(改本行项目)。
@@ -1447,6 +1494,8 @@ class GridDelegate(QStyledItemDelegate):
             if want_multi:
                 return MultiFilterDropdownEditor(options, current, parent)
             ed = FilterDropdownEditor(options, current, parent)
+            ed._grid_choices = typed_choices
+            ed._grid_choice_mode = bool(typed_choices)
             # 点击列表项 → 立即提交(WPS 式: 选中即完成)
             ed.list_item_clicked.connect(lambda: self.commitData.emit(ed))
             return ed
@@ -1479,7 +1528,15 @@ class GridDelegate(QStyledItemDelegate):
             model.setData(index, editor.selected_text(), Qt.ItemDataRole.EditRole)
             return
         if isinstance(editor, (FilterDropdownEditor, MultiFilterDropdownEditor)):
-            model.setData(index, editor.currentText(), Qt.ItemDataRole.EditRole)
+            text = editor.currentText()
+            choices = getattr(editor, "_grid_choices", {})
+            if text in choices:
+                value = choices[text]
+            elif getattr(editor, "_grid_choice_mode", False) and not text:
+                value = GridChoice("", "")
+            else:
+                value = text
+            model.setData(index, value, Qt.ItemDataRole.EditRole)
             return
         if isinstance(editor, QComboBox):
             model.setData(index, editor.currentText(), Qt.ItemDataRole.EditRole)

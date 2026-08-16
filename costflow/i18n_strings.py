@@ -733,7 +733,12 @@ WIDGETS: dict[str, dict[str, str]] = {
     "wd.metrics.area.building": {"zh": "建筑面积", "en": "Building Area"},
     "wd.metrics.area.living": {"zh": "生活面积", "en": "Living Area"},
     "wd.metrics.area.garage": {"zh": "车库面积", "en": "Garage Area"},
+    "wd.metrics.area.main_floor_1": {
+        "zh": "屋面覆盖单层建筑面积",
+        "en": "Single-floor Covered Area",
+    },
     "wd.metrics.area.exterior_wall": {"zh": "外墙面积", "en": "Exterior Wall Area"},
+    "wd.metrics.area.interior_wall": {"zh": "内墙面积", "en": "Interior Wall Area"},
     "wd.metrics.area.roof": {"zh": "屋面面积", "en": "Roof Area"},
     "wd.metrics.column.mx_code": {"zh": "Cost Code", "en": "Cost Code"},
     "wd.metrics.column.mx_desc": {"zh": "科目中文描述", "en": "Chinese Description"},

@@ -195,14 +195,18 @@ AREA_TYPE_TRANSLATION_KEYS = {
     "building_area": "wd.metrics.area.building",
     "living_area": "wd.metrics.area.living",
     "garage_area": "wd.metrics.area.garage",
+    "main_floor_1_area": "wd.metrics.area.main_floor_1",
     "exterior_wall_area": "wd.metrics.area.exterior_wall",
+    "interior_wall_area": "wd.metrics.area.interior_wall",
     "roof_area": "wd.metrics.area.roof",
 }
 AREA_TYPE_LEGACY_LABELS = {
     "building_area": "建筑面积",
     "living_area": "生活面积",
     "garage_area": "车库面积",
+    "main_floor_1_area": "屋面覆盖单层建筑面积",
     "exterior_wall_area": "外墙面积",
+    "interior_wall_area": "内墙面积",
     "roof_area": "屋面面积",
 }
 

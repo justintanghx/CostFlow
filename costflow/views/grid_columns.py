@@ -55,6 +55,7 @@ class GridRow:
     background: str | None = None
     cells: dict[str, str] = field(default_factory=dict)
     raw_cells: dict[str, object] = field(default_factory=dict)
+    semantic_edit_values: dict[str, object] = field(default_factory=dict)
     editable_override: set[str] = field(default_factory=set)
     readonly_override: set[str] = field(default_factory=set)
     cell_backgrounds: dict[str, str] = field(default_factory=dict)
@@ -1553,6 +1554,7 @@ COLUMNS: List[GridColumn] = [
         editable=False,
         width=120,
         visible_modes={ViewMode.PROJECT_INFO},
+        dropdown="sub_row",
         field_key="is_sub_row",
     ),
     # ----- 科目释义可编辑字典视角 (科目释义 = cost code dictionary) -----
