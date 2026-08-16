@@ -480,6 +480,7 @@ class PrimarySidebar(QWidget):
 
     def retranslate(self) -> None:
         # 重建标签映射(语言切换)。
+        self.lbl_section.setText(_t("nav.section", "导航"))
         for key, label, _kind, i18n_key, _ik, children in NAV_TREE:
             self._label_map[key] = _t(i18n_key, label)
             for ckey, clabel, _ci, cikey, _ck in children:

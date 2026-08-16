@@ -6,7 +6,10 @@ import os
 import sys
 import threading
 import traceback
+import uuid
 from datetime import datetime
+
+from costflow.services.i18n import t as _ui_t
 
 _showing_error = False
 _log_dir = ""
@@ -123,9 +126,86 @@ def log_exception(exc: BaseException, context: str = "") -> str:
     return path
 
 
+def safe_error_detail(
+    error: object,
+    *,
+    context: str,
+    correlation_id: str = "",
+) -> str:
+    """Log raw failure detail and return only a stable localized diagnostic reference.
+
+    Normal UI must never interpolate backend responses, paths, exception strings, or
+    permission-engine wording.  The local diagnostic log retains the original detail;
+    the user receives a one-use correlation id that support can search for.
+    """
+    diagnostics_id = record_error_diagnostic(
+        error,
+        context=context,
+        correlation_id=correlation_id,
+    )
+    return _ui_t("error.detail.diagnostics_reference").format(
+        diagnostics_id=diagnostics_id
+    )
+
+
+def record_error_diagnostic(
+    error: object,
+    *,
+    context: str,
+    correlation_id: str = "",
+) -> str:
+    """Log raw failure detail and return only its correlation identity."""
+
+    exc = error if isinstance(error, BaseException) else RuntimeError(str(error or ""))
+    diagnostics_id = str(
+        correlation_id or getattr(error, "diagnostics_id", "") or uuid.uuid4().hex
+    )
+    log_exception(exc, context=f"{context} [diagnostics_id={diagnostics_id}]")
+    return diagnostics_id
+
+
+def safe_error_message(
+    message_key: str,
+    error: object,
+    *,
+    context: str,
+    correlation_id: str = "",
+    **message_params: object,
+) -> str:
+    """Render operation-specific copy plus a sanitized diagnostic reference."""
+    diagnostics = safe_error_detail(
+        error,
+        context=context,
+        correlation_id=correlation_id,
+    )
+    params = dict(message_params)
+    # Older explicit keys used ``error``/``reason``/``detail`` placeholders.
+    # Keep those keys usable while replacing the raw value with the safe
+    # diagnostic reference.  New keys omit these placeholders and receive the
+    # same reference through the common wrapper below.
+    for name in ("error", "errors", "reason", "detail", "message"):
+        params.setdefault(name, diagnostics)
+    message = _ui_t(message_key).format(**params)
+    if diagnostics in message:
+        return message
+    return _ui_t("error.message.with_diagnostics").format(
+        message=message,
+        diagnostics=diagnostics,
+    )
+
+
+def safe_permission_detail(reason: object, *, context: str) -> str:
+    """Keep internal permission reasoning in diagnostics, not normal UI."""
+    detail = str(reason or "permission denied")
+    diagnostics = safe_error_detail(PermissionError(detail), context=context)
+    return _ui_t("error.permission.denied_with_diagnostics").format(
+        diagnostics=diagnostics
+    )
+
+
 def show_exception_message(exc: BaseException, context: str = "") -> None:
     global _showing_error
-    path = log_exception(exc, context=context)
+    detail = safe_error_detail(exc, context=context or "unhandled desktop exception")
     if _showing_error:
         return
     _showing_error = True
@@ -137,8 +217,8 @@ def show_exception_message(exc: BaseException, context: str = "") -> None:
             return
         QMessageBox.warning(
             None,
-            "程序异常",
-            f"{context or '功能模块执行失败'}：\n{exc}\n\n软件已阻止崩溃，详细日志已记录到：\n{path}",
+            _ui_t("ui.service.error_guard.show_exception_message.title"),
+            _ui_t("error.unhandled.message").format(diagnostics=detail),
         )
     except Exception:
         traceback.print_exc()

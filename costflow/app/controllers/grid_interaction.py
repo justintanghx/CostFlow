@@ -7,7 +7,7 @@ from functools import partial
 
 from PyQt6.QtCore import QPoint
 
-from costflow.services.i18n import label as _lbl
+from costflow.services.i18n import t as _ui_t
 from costflow.services.right_click_actions import (
     ACTION_DOWNLOAD,
     ACTION_MODIFY_DETAILS,
@@ -31,6 +31,10 @@ class GridInteractionMixin:
         if not hasattr(self, "_v2_source_data_menu_actions"):
             return []
         menu_actions = []
+        labels = {
+            "source_data.row": "menu.source_data.row",
+            "source_data.project": "menu.source_data.project",
+        }
         for action in self._v2_source_data_menu_actions(grid, row_id):
             if action.action_id == "source_data.row":
                 callback = partial(self._v2_open_source_row_data, action.identity)
@@ -39,7 +43,12 @@ class GridInteractionMixin:
             else:
                 continue
             menu_actions.append(
-                (_lbl(action.label), callback, action.enabled, action.action_id)
+                (
+                    _ui_t(labels[action.action_id], action.label),
+                    callback,
+                    action.enabled,
+                    action.action_id,
+                )
             )
         return menu_actions
 
@@ -224,7 +233,7 @@ class GridInteractionMixin:
 
         cell = context.anchor or (context.cells[0] if context.cells else None)
         if cell is None:
-            QMessageBox.information(self, "Modify details", "No selected cell.")
+            QMessageBox.information(self, _ui_t('ui.modify_details.title'), _ui_t('ui.modify_details.no_selected_cell'))
             return
         details = (
             {
@@ -237,12 +246,12 @@ class GridInteractionMixin:
                 "kind": "authoritative",
                 "field_key": cell.field_key,
                 "current_value": cell.display_text,
-                "message": "No server-provided lineage is available for this field.",
+                "message_key": "ui.modify_details.no_lineage",
             }
         )
         QMessageBox.information(
             self,
-            "Modify details",
+            _ui_t('ui.modify_details.title'),
             self._v2_format_modify_details_payload({"details": details}),
         )
 
@@ -396,7 +405,11 @@ class GridInteractionMixin:
             label = col.label if col is not None else col_key
             details_text = self._v2_cell_details_text(row_id or "", col_key, grid=grid)
             CellHistoryDialog(
-                history, column_label=label, details_text=details_text, parent=self
+                history,
+                column_key=col_key,
+                column_label=label,
+                details_text=details_text,
+                parent=self,
             ).exec()
         except Exception as e:
             print(f"_v2_show_cell_history warning: {e}")
@@ -475,7 +488,7 @@ class GridInteractionMixin:
         contract_link_section = GridContextMenuSection(
             actions=[
                 (
-                    _lbl("打开预览链接"),
+                    _ui_t("ui.chrome.open_preview_link"),
                     lambda: self._v2_open_contract_links(
                         grid, row_id, col_key, "preview_url"
                     ),
@@ -483,7 +496,7 @@ class GridInteractionMixin:
                     "contract.open_preview_link",
                 ),
                 (
-                    _lbl("打开下载链接"),
+                    _ui_t("ui.chrome.open_download_link"),
                     lambda: self._v2_open_contract_links(
                         grid, row_id, col_key, "download_url"
                     ),
@@ -517,7 +530,7 @@ class GridInteractionMixin:
                     GridContextMenuSection(
                         actions=[
                             (
-                                _lbl("打开此行链接"),
+                                _ui_t("menu.table.open_row_link"),
                                 lambda: self._v2_on_row_double_clicked(row_id, "attachment"),
                                 True,
                                 "source_row.open_link",
@@ -534,12 +547,12 @@ class GridInteractionMixin:
             summary_actions.extend(
                 [
                     (
-                        _lbl("跳转到该项目科目明细"),
+                        _ui_t("ui.chrome.go_to_project_s_cost_code_detail"),
                         lambda: self._v2_open_cost_summary_project(row_id),
                         True,
                     ),
                     (
-                        _lbl("在独立窗口打开该项目"),
+                        _ui_t("ui.chrome.open_project_in_separate_window"),
                         lambda: self._v2_open_scoped_project_window(row_id),
                         True,
                     ),
@@ -553,7 +566,7 @@ class GridInteractionMixin:
                 GridContextMenuSection(
                     actions=[
                         (
-                            _lbl("查看支付明细"),
+                            _ui_t("ui.chrome.view_payment_details"),
                             lambda: self._v2_show_off_process_payment_details(grid, row_id),
                             True,
                         )
@@ -568,7 +581,7 @@ class GridInteractionMixin:
             if grid is not None and grid is not self._v2_dyn_grid:
                 explain_actions.append(
                     (
-                        _lbl("显示科目详细解释"),
+                        _ui_t("ui.chrome.show_cost_code_explanation"),
                         lambda: self._v2_show_cost_code_explanation_for_grid(grid, row_id, col_key),
                         True,
                     )
@@ -576,7 +589,7 @@ class GridInteractionMixin:
             else:
                 explain_actions.append(
                     (
-                        _lbl("显示科目详细解释"),
+                        _ui_t("ui.chrome.show_cost_code_explanation"),
                         lambda: self._v2_show_cost_code_explanation(row_id, col_key),
                         True,
                     )
@@ -600,20 +613,20 @@ class GridInteractionMixin:
             download_actions.extend(
                 [
                     (
-                        _lbl("打开此行链接"),
+                        _ui_t("menu.table.open_row_link"),
                         lambda: self._v2_on_row_double_clicked(row_id, "attachment"),
                         True,
                         "source_row.open_link",
                     ),
-                    (_lbl("下载此行附件"), lambda: self._v2_download_single_row(rec_id), True),
-                    (_lbl("打开下载文件夹"), lambda: self._v2_open_row_folder(rec_id), True),
+                    (_ui_t("ui.chrome.download_this_row_s_attachments"), lambda: self._v2_download_single_row(rec_id), True),
+                    (_ui_t("ui.chrome.open_download_folder"), lambda: self._v2_open_row_folder(rec_id), True),
                 ]
             )
             # AI 分析此流程造价(单条·owner 大改造III): 同 FLOW/COST_CODE 门控 + 取 record_id。
             if hasattr(self, "_v2_ai_cost_analysis_single"):
                 download_actions.append(
                     (
-                        _lbl("AI 分析此流程造价"),
+                        _ui_t("dlg.ai_cost.title"),
                         lambda rid=rec_id: self._v2_ai_cost_analysis_single(rid),
                         True,
                     )
@@ -626,7 +639,7 @@ class GridInteractionMixin:
         if rec_id >= 0 and col_key:
             history_actions.append(
                 (
-                    _lbl("查看单元格历史"),
+                    _ui_t("ui.chrome.view_cell_history"),
                     lambda: self._v2_show_cell_history(rec_id, col_key, grid=grid, row_id=row_id),
                     True,
                 )
@@ -641,7 +654,7 @@ class GridInteractionMixin:
                     _pid = str(getattr(_r, "recognized_project_id", "") or "")
             history_actions.append(
                 (
-                    _lbl("查看本项目修改记录…"),
+                    _ui_t("ui.chrome.view_project_change_log"),
                     lambda p=_pid: self._v2_show_change_log(project_id=p or None),
                     True,
                 )
@@ -665,21 +678,21 @@ class GridInteractionMixin:
             "contract_kind",
         }:
             split_actions.append(
-                (_lbl("插入合同拆分行"), lambda: self._v2_insert_contract_split_row(row_id), True)
+                (_ui_t("ui.chrome.insert_contract_split_row"), lambda: self._v2_insert_contract_split_row(row_id), True)
             )
         if eng is not None and row_id in eng.all_rows:
             sr = eng.all_rows[row_id]
             if sr.level in (2, 3) and sr.parent_row_id and sr.parent_row_id in eng.all_rows:
                 split_actions.append(
-                    (_lbl("打开上级完整行"), lambda: self._v2_show_parent_row_content(row_id), True)
+                    (_ui_t("ui.chrome.open_parent_full_row"), lambda: self._v2_show_parent_row_content(row_id), True)
                 )
             if sr.level in (0, 1, 2):
                 split_actions.append(
-                    (_lbl("插入拆分行"), lambda: self._v2_insert_split_child(row_id), True)
+                    (_ui_t("ui.chrome.insert_split_row"), lambda: self._v2_insert_split_child(row_id), True)
                 )
             if sr.level in (2, 3):
                 split_actions.append(
-                    (_lbl("删除此拆分行"), lambda: self._v2_delete_split_row(row_id), True)
+                    (_ui_t("ui.chrome.delete_this_split_row"), lambda: self._v2_delete_split_row(row_id), True)
                 )
         if split_actions:
             sections.append(GridContextMenuSection(actions=split_actions, separator_before=True))
@@ -690,7 +703,7 @@ class GridInteractionMixin:
                 GridContextMenuSection(
                     actions=[
                         (
-                            _lbl("查看该笔合同"),
+                            _ui_t("ui.chrome.view_this_contract"),
                             lambda: self._v2_show_contract_for_row(grid, row_id, col_key),
                             True,
                         ),
@@ -718,7 +731,7 @@ class GridInteractionMixin:
                 GridContextMenuSection(
                     actions=[
                         (
-                            _lbl("查看该码预算明细"),
+                            _ui_t("ui.chrome.view_budget_detail"),
                             lambda: self._v2_show_budget_detail_for_code(grid, row_id),
                             True,
                         )
@@ -750,15 +763,15 @@ class GridInteractionMixin:
             # bug#4 4d(owner): 明细行(有 ::line_id)右键加「删除明细行」; 合同头行(无 line_id)不显。
             _line_id = (_lid.split("::", 1)[1] if "::" in _lid else "").strip()
             _ledger_actions: list = [
-                (_lbl("＋ 新增明细行"), lambda: self._v2_ledger_add_line(row_id), True),
+                (_ui_t("ui.chrome.add_detail_row"), lambda: self._v2_ledger_add_line(row_id), True),
             ]
             if _line_id:
                 _ledger_actions.append(
-                    (_lbl("－ 删除明细行"), lambda r=row_id: self._v2_ledger_delete_line(r), True)
+                    (_ui_t("ui.chrome.delete_detail_row"), lambda r=row_id: self._v2_ledger_delete_line(r), True)
                 )
             _ledger_actions.append(
                 (
-                    _lbl("打开该合同涉及流程…"),
+                    _ui_t("ui.chrome.open_flows_of_this_contract"),
                     lambda c=_cid, lb=_clabel: self._v2_show_contract_processes(c, lb),
                     True,
                 )
@@ -776,12 +789,12 @@ class GridInteractionMixin:
             stack = getattr(self, "_v2_undo_stack", None)
             recog_actions.append(
                 (
-                    _lbl("返回上一步"),
+                    _ui_t("ui.chrome.back_one_step"),
                     lambda: stack.undo() if stack is not None else None,
                     bool(stack is not None and stack.canUndo()),
                 )
             )
-            recog_actions.append((_lbl("返回初始"), lambda: self._v2_reset_record_split(row_id), True))
+            recog_actions.append((_ui_t("ui.chrome.reset_to_start"), lambda: self._v2_reset_record_split(row_id), True))
         if recog_actions:
             sections.append(GridContextMenuSection(actions=recog_actions, separator_before=True))
 
@@ -951,11 +964,11 @@ class GridInteractionMixin:
         if not lines:
             from PyQt6.QtWidgets import QMessageBox
 
-            QMessageBox.information(self, "当前筛选 / 排序", "当前视角没有额外的筛选或排序条件。")
+            QMessageBox.information(self, _ui_t("dlg.scoped.summary.title"), _ui_t("status.filter.none_tip"))
             return
         from PyQt6.QtWidgets import QMessageBox
 
-        QMessageBox.information(self, "当前筛选 / 排序", "\n".join(lines))
+        QMessageBox.information(self, _ui_t("dlg.scoped.summary.title"), "\n".join(lines))
 
     def _v2_active_filter_summary_lines(self) -> list[str]:
         lines: list[str] = []

@@ -280,7 +280,7 @@ class NavigationMixin:
         from costflow.services.scoped_views import Scope
 
         st, sk = getattr(self, "_nav_branch", ("project_type", ""))
-        self._nav_open_narrow_menu(Scope(st, sk), f"{sk}汇总")
+        self._nav_open_narrow_menu(Scope(st, sk), sk)
 
     def _nav_secondary_project(self, pid: str) -> None:
         from costflow.services.scoped_views import Scope
@@ -290,9 +290,13 @@ class NavigationMixin:
 
     def _nav_open_narrow_menu(self, scope, label: str) -> None:
         nm = self._nav_ensure_narrow()
-        nm.set_scope_label(label)
+        label_template_key = (
+            None if getattr(scope, "scope_type", "") == "project_id" else "navigation.scope_summary"
+        )
+        nm.set_scope_label(label, template_key=label_template_key)
         self._nav_pending_scope = scope
         self._nav_narrow_label = label
+        self._nav_narrow_label_template_key = label_template_key
         nm.show()
         nm.raise_()
         self._nav_position_overlays()
@@ -317,6 +321,9 @@ class NavigationMixin:
             "projects": list(getattr(sec, "_projects", []) or []) if sec is not None else [],
             "secondary_key": getattr(sec, "_active", "") if sec is not None else "",
             "narrow_label": getattr(self, "_nav_narrow_label", ""),
+            "narrow_label_template_key": getattr(
+                self, "_nav_narrow_label_template_key", None
+            ),
             "scope": scope,
             "view_mode": view_mode,
             "sub_mode": sub_mode,
@@ -343,11 +350,14 @@ class NavigationMixin:
         sec.show()
         sec.raise_()
         nm = self._nav_ensure_narrow()
-        nm.set_scope_label(c["narrow_label"])
+        nm.set_scope_label(
+            c["narrow_label"], template_key=c.get("narrow_label_template_key")
+        )
         if hasattr(nm, "set_active_view"):
             nm.set_active_view(c["view_mode"], c["sub_mode"])
         self._nav_pending_scope = c["scope"]
         self._nav_narrow_label = c["narrow_label"]
+        self._nav_narrow_label_template_key = c.get("narrow_label_template_key")
         nm.show()
         nm.raise_()
         self._nav_position_overlays()

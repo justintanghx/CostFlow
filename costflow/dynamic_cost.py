@@ -33,6 +33,28 @@ DYNAMIC_STATUSES = {"Approved", "Under Review", "Ramp"}
 HARD_EXCLUDE_STATUSES = {"Rejected", "Recalled"}
 REJECTED_HARD_EXCLUDE = os.environ.get("COSTFLOW_REJECTED_HARD_EXCLUDE", "1") != "0"
 
+_TRUE_FLAG_VALUES = frozenset({"是", "yes", "true", "1", "y", "on"})
+_FALSE_FLAG_VALUES = frozenset({"否", "no", "false", "0", "n", "off"})
+
+
+def parse_in_dynamic_override(value) -> bool | None:
+    """Parse persisted/API include-in-dynamic values without using UI text as identity.
+
+    ``None`` means no recognized override, so callers can apply their domain
+    default. Historical Chinese values and current API boolean/English values
+    remain compatible during the storage migration.
+    """
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return None
+    normalized = str(value).strip().casefold()
+    if normalized in _TRUE_FLAG_VALUES:
+        return True
+    if normalized in _FALSE_FLAG_VALUES:
+        return False
+    return None
+
 
 def default_in_dynamic(raw_flow_type, raw_status) -> bool:
     """按流程类型+状态算默认是否计入动态(与成本汇总筛选同规则)。"""
@@ -56,11 +78,9 @@ def effective_in_dynamic(raw_flow_type, raw_status, override=None) -> bool:
     D5: 被打回(Rejected)/撤回(Recalled)→ **硬排除**, 先于用户覆盖判断, 即便覆盖"是"也返回 False。"""
     if is_hard_excluded(raw_flow_type, raw_status):
         return False  # D5 财务正确: 被打回/撤回硬排除, 用户"是"覆盖也不计入
-    ov = str(override or "").strip()
-    if ov == "是":
-        return True
-    if ov == "否":
-        return False
+    parsed_override = parse_in_dynamic_override(override)
+    if parsed_override is not None:
+        return parsed_override
     return default_in_dynamic(raw_flow_type, raw_status)
 
 
@@ -103,4 +123,6 @@ def display_flag(in_dynamic: bool) -> str:
     「无流程成本」行既有的是/否显示(presenter.build_off_process_rows)一致。纯展示, 不影响任何金额
     计算(计算走 record_in_dynamic / effective_in_dynamic)。
     """
-    return "是" if in_dynamic else "否"
+    from costflow.services.i18n import t
+
+    return t("common.yes" if in_dynamic else "common.no")

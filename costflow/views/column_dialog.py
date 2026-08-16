@@ -10,15 +10,24 @@ Used by:
 
 from __future__ import annotations
 
-from typing import Dict, Iterable, List, Optional, Sequence, Set
+from typing import Dict, List, Optional, Sequence, Set
 
-from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
-    QCheckBox, QDialog, QDialogButtonBox, QGroupBox, QHBoxLayout, QLabel,
-    QPushButton, QScrollArea, QVBoxLayout, QWidget,
+    QCheckBox,
+    QDialog,
+    QDialogButtonBox,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
 )
 
-from .grid_columns import GridColumn, GridGroup, GROUP_BY_ID
+from costflow.services.i18n import t as _ui_t
+
+from .grid_columns import GROUP_BY_ID, GridColumn, GridGroup
 
 
 class ColumnVisibilityDialog(QDialog):
@@ -31,9 +40,8 @@ class ColumnVisibilityDialog(QDialog):
         parent=None,
     ):
         super().__init__(parent)
-        from costflow.services.i18n import label as _lbl  # 条28
 
-        self.setWindowTitle(_lbl("列显示 / 隐藏"))
+        self.setWindowTitle(_ui_t("ui.chrome.show_hide_columns"))
         self.setMinimumSize(480, 520)
         self._columns: List[GridColumn] = list(columns)
         self._group_by_id = group_by_id or GROUP_BY_ID
@@ -46,11 +54,11 @@ class ColumnVisibilityDialog(QDialog):
 
         # Header buttons (select all / deselect all / reset).
         bar = QHBoxLayout()
-        bar.addWidget(QLabel(_lbl("勾选要在表格中显示的列：")))
+        bar.addWidget(QLabel(_ui_t("ui.chrome.check_the_columns_to_show")))
         bar.addStretch(1)
-        btn_all = QPushButton(_lbl("全部显示"))
+        btn_all = QPushButton(_ui_t("ui.chrome.show_all"))
         btn_all.clicked.connect(self._select_all)
-        btn_none = QPushButton(_lbl("全部隐藏"))
+        btn_none = QPushButton(_ui_t("ui.chrome.hide_all"))
         btn_none.clicked.connect(self._deselect_all)
         bar.addWidget(btn_all)
         bar.addWidget(btn_none)
@@ -76,7 +84,7 @@ class ColumnVisibilityDialog(QDialog):
             elif g:
                 label = g.label
             else:
-                label = "其他"
+                label = _ui_t("ui.view.column_dialog.init.text")
             if label not in bucket:
                 bucket[label] = []
                 groups_in_order.append(label)
@@ -90,7 +98,7 @@ class ColumnVisibilityDialog(QDialog):
             for c in bucket[label]:
                 cb = QCheckBox(c.label, gb)
                 cb.setChecked(c.key not in self._hidden_initial)
-                cb.setToolTip(f"内部 key: {c.key}")
+                cb.setToolTip(_ui_t("ui.view.column_dialog.init.tooltip").format(internal_key=c.key))
                 self._checkboxes[c.key] = cb
                 gb_layout.addWidget(cb)
             content_layout.addWidget(gb)

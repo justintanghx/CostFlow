@@ -20,7 +20,15 @@ from costflow.services.cloud_runtime import (
     canonical_flow_content_hash,
 )
 from costflow.services.cloud_view_authority import CloudAuthorityState
+from costflow.services.error_guard import (
+    log_exception,
+    record_error_diagnostic,
+)
+from costflow.services.error_guard import (
+    safe_error_message as _ui_error_message,
+)
 from costflow.services.i18n import current_language, t
+from costflow.services.i18n import t as _ui_t
 from costflow.services.ui_responsiveness import UiEventLoopGapProbe
 from costflow.views.grid import GridRow
 from costflow.views.grid_columns import ViewMode, visible_columns
@@ -49,6 +57,48 @@ def _localized_missing_requirements(requirements) -> str:
         if message not in translated:
             translated.append(message)
     return ", ".join(translated)
+
+
+def _localized_session_loss(reason_code: str, diagnostics_id: str) -> str:
+    message_key = {
+        "authentication_failed": "status.cloud.session_reason.authentication_failed",
+        "invalid_token": "status.cloud.session_reason.authentication_failed",
+        "session_not_active": "status.cloud.session_reason.inactive",
+        "session_unknown": "status.cloud.session_reason.inactive",
+        "session_registration_failed": "status.cloud.session_reason.unavailable",
+        "session_backend_unavailable": "status.cloud.session_reason.unavailable",
+        "session_identity_changed": "status.cloud.session_identity_changed",
+        "session_no_active_view": "status.cloud.session_no_active_view",
+    }.get(str(reason_code or ""), "status.cloud.session_reason.unknown")
+    message = t(message_key)
+    if diagnostics_id:
+        return t("status.cloud.session_reason.with_diagnostics").format(
+            message=message,
+            diagnostics_id=diagnostics_id,
+        )
+    return message
+
+
+def _localized_cloud_state(value: object) -> str:
+    """Render a semantic transient cloud state in the current UI language."""
+
+    if not isinstance(value, dict):
+        return str(value or "")
+    reason_code = str(value.get("reason_code") or "")
+    diagnostics_id = str(value.get("diagnostics_id") or "")
+    if reason_code:
+        return _localized_session_loss(reason_code, diagnostics_id)
+    message_key = str(value.get("message_key") or "status.cloud.live_unavailable")
+    message = t(message_key).format(**dict(value.get("params") or {}))
+    if not diagnostics_id:
+        return message
+    diagnostics = t("error.detail.diagnostics_reference").format(
+        diagnostics_id=diagnostics_id
+    )
+    return t("error.message.with_diagnostics").format(
+        message=message,
+        diagnostics=diagnostics,
+    )
 
 
 def run_cloud_startup_gate(
@@ -90,7 +140,15 @@ def run_cloud_startup_gate(
     except Exception as exc:
         print(f"login gate failed closed: {exc}")
         try:
-            error_reporter(window, t("status.cloud.login_failed_title"), str(exc))
+            error_reporter(
+                window,
+                t("status.cloud.login_failed_title"),
+                _ui_error_message(
+                    "status.cloud.startup_failed",
+                    exc,
+                    context="cloud_authority.run_cloud_startup_gate",
+                ),
+            )
         except Exception:
             pass
         return False
@@ -245,13 +303,13 @@ class CloudAuthorityMixin:
         """Keep verified reads visible while a transport boundary is unavailable."""
 
         reasons = tuple(
-            str(self.__dict__.get(key) or "").strip()
+            _localized_cloud_state(self.__dict__.get(key)).strip()
             for key in (
                 "_v2_cloud_page_unavailable_reason",
                 "_v2_cloud_sse_unavailable_reason",
                 "_v2_presence_unavailable_reason",
             )
-            if str(self.__dict__.get(key) or "").strip()
+            if self.__dict__.get(key)
         )
         message = " | ".join(dict.fromkeys(reasons))
         self._v2_cloud_publication_error = message
@@ -286,23 +344,46 @@ class CloudAuthorityMixin:
         # themselves are disabled by ``_v2_cloud_runtime_instance`` above.
         return self.__dict__.get("_v2_cloud_runtime") is not None
 
-    def _v2_reject_local_business_authority(self, message: str) -> bool:
+    def _v2_reject_local_business_authority(self, reason: object) -> bool:
         """Make a blocked legacy business path visible without touching SQLite."""
         mode = getattr(self, "_v2_view_mode", ViewMode.FLOW)
-        detail = str(
-            message or "Local business authority is disabled while cloud authority is active."
+        if reason:
+            log_exception(
+                RuntimeError(str(reason)),
+                context="cloud_authority.local_business_authority_rejected",
+            )
+        state = (
+            dict(reason)
+            if isinstance(reason, dict)
+            else {"message_key": "status.cloud.local_authority_disabled"}
         )
+        detail = _localized_cloud_state(state)
         self._v2_publish_cloud_empty_state(mode, detail)
-        self._v2_cloud_publication_error = detail
+        self._v2_cloud_publication_error = state
         return False
 
-    def _v2_on_cloud_session_lost(self, reason: str) -> None:
+    def _v2_on_cloud_session_lost(self, reason: object) -> None:
         """Cancel every cloud generation and clear published business state."""
         if bool(self.__dict__.get("_v2_cloud_session_loss_applied")):
             return
         self._v2_cloud_session_loss_applied = True
-        clean_reason = str(reason or t("status.cloud.live_unavailable")).strip()
-        self._v2_cloud_fail_closed_reason = clean_reason
+        if isinstance(reason, dict):
+            state_reason = dict(reason)
+        elif isinstance(reason, BaseException):
+            state_reason = {
+                "reason_code": str(getattr(reason, "code", "") or "session_lost"),
+                "diagnostics_id": record_error_diagnostic(
+                    reason,
+                    context="cloud_authority._v2_on_cloud_session_lost",
+                ),
+            }
+        else:
+            state_reason = {
+                "reason_code": str(reason or "session_lost"),
+                "diagnostics_id": "",
+            }
+        clean_reason = _localized_cloud_state(state_reason)
+        self._v2_cloud_fail_closed_reason = state_reason
         self._v2_cloud_selected_project_ids = ()
         clear_permissions = getattr(self, "_v2_clear_permission_snapshot", None)
         if callable(clear_permissions):
@@ -415,6 +496,15 @@ class CloudAuthorityMixin:
             return
         self._v2_record_session_loss(cloud, error)
 
+    def _v2_handle_cloud_auth_failure(self, error: object) -> None:
+        """Route every rejected auth boundary through one structured session-loss path."""
+
+        cloud = getattr(self, "_costflow_cloud", None)
+        if cloud is not None:
+            self._v2_record_session_loss(cloud, error)
+            return
+        self._v2_on_cloud_session_lost(error)
+
     def _v2_on_cloud_session_boundary(self, ready) -> None:
         """Keep verified rows read-only while revalidating a renewed session."""
         if isinstance(ready, dict):
@@ -426,13 +516,13 @@ class CloudAuthorityMixin:
         account_id = str(self.__dict__.get("_v2_cloud_account_id") or "").strip()
         if not bool(ready_active) or ready_user_id != account_id:
             self._v2_on_cloud_session_lost(
-                t("status.cloud.session_identity_changed")
+                {"reason_code": "session_identity_changed", "diagnostics_id": ""}
             )
             return
         mode = getattr(self, "_v2_view_mode", None)
         if not isinstance(mode, ViewMode):
             self._v2_on_cloud_session_lost(
-                t("status.cloud.session_no_active_view")
+                {"reason_code": "session_no_active_view", "diagnostics_id": ""}
             )
             return
         scope = self._v2_cloud_scope_for_mode(mode)
@@ -491,12 +581,23 @@ class CloudAuthorityMixin:
         session_loss = getattr(self, "_v2_pending_session_loss", None)
         if session_loss:
             self._v2_pending_session_loss = None
-            self._costflow_session_readonly_reason = str(session_loss)
+            if isinstance(session_loss, dict):
+                reason_code = str(session_loss.get("reason_code") or "session_lost")
+                diagnostics_id = str(session_loss.get("diagnostics_id") or "")
+            else:
+                reason_code = "session_lost"
+                diagnostics_id = ""
+            self._costflow_session_readonly_reason = reason_code
             self._v2_stop_presence()
             handler = getattr(self, "_v2_on_cloud_session_lost", None)
             if callable(handler):
                 try:
-                    handler(str(session_loss))
+                    handler(
+                        {
+                            "reason_code": reason_code,
+                            "diagnostics_id": diagnostics_id,
+                        }
+                    )
                 except Exception as exc:
                     print(f"cloud session loss handler warning: {exc}")
             try:
@@ -508,14 +609,22 @@ class CloudAuthorityMixin:
                 QMessageBox.critical(
                     self,
                     t("status.cloud.session_ended_title"),
-                    t("status.cloud.session_invalid_closed").format(reason=session_loss),
+                    t("status.cloud.session_invalid_closed").format(
+                        reason=_localized_session_loss(reason_code, diagnostics_id)
+                    ),
                 )
             finally:
                 self.close()
             return
         presence_warning = self.__dict__.pop("_v2_pending_presence_warning", None)
         if presence_warning:
-            self._v2_presence_unavailable_reason = str(presence_warning)
+            if isinstance(presence_warning, dict):
+                self._v2_presence_unavailable_reason = dict(presence_warning)
+            else:
+                self._v2_presence_unavailable_reason = {
+                    "reason_code": "session_lost",
+                    "diagnostics_id": "",
+                }
             self._v2_update_transient_read_only_state()
         if self.__dict__.pop("_v2_pending_presence_recovered", False):
             self._v2_presence_unavailable_reason = ""
@@ -524,9 +633,20 @@ class CloudAuthorityMixin:
         if pending and not getattr(self, "_v2_presence_warned", False):
             self._v2_presence_warned = True
             self._v2_pending_warning = None
+            if isinstance(pending, dict):
+                devices = tuple(
+                    str(value)
+                    for value in (pending.get("devices") or ())
+                    if str(value).strip()
+                )
+                locations = ", ".join(devices) or t("status.cloud.other_devices")
+            else:
+                locations = str(pending)
             try:
                 self.statusBar().showMessage(
-                    f"提醒：你的账号此刻也在「{pending}」登录着（多处登录）。",
+                    _ui_t(
+                        "ui.controller.cloud_authority.v2_flush_presence_warning.status"
+                    ).format(locations=locations),
                     12_000,
                 )
             except Exception:
@@ -565,21 +685,30 @@ class CloudAuthorityMixin:
                     self._v2_record_session_loss(cloud, exc)
                     return
                 else:
-                    message = code or type(exc).__name__
-                    detail = str(exc or "").strip()
-                    if detail and detail != message:
-                        message = f"{message}: {detail}"
-                    self._v2_presence_unavailable_reason = message
-                    self._v2_cloud_publication_error = message
-                    self._v2_pending_presence_warning = message
+                    reason_code = code or "session_backend_unavailable"
+                    diagnostics_id = str(
+                        getattr(exc, "diagnostics_id", "") or uuid.uuid4().hex
+                    ).strip()
+                    log_exception(
+                        exc,
+                        context=(
+                            "cloud_authority.heartbeat "
+                            f"[diagnostics_id={diagnostics_id}]"
+                        ),
+                    )
+                    self._v2_cloud_publication_error = reason_code
+                    self._v2_pending_presence_warning = {
+                        "reason_code": reason_code,
+                        "diagnostics_id": diagnostics_id,
+                    }
                     return
             if response.get("active") is not True:
                 diagnostics_id = str(response.get("diagnostics_id") or "").strip()
-                suffix = f" ({diagnostics_id})" if diagnostics_id else ""
-                message = f"session_not_active{suffix}"
-                self._v2_presence_unavailable_reason = message
-                self._v2_cloud_publication_error = message
-                self._v2_pending_presence_warning = message
+                self._v2_cloud_publication_error = "session_not_active"
+                self._v2_pending_presence_warning = {
+                    "reason_code": "session_not_active",
+                    "diagnostics_id": diagnostics_id,
+                }
                 return
             self._v2_pending_presence_recovered = True
             try:
@@ -588,7 +717,7 @@ class CloudAuthorityMixin:
                 others = 0
             if others > 0 and not getattr(self, "_v2_presence_warned", False):
                 devices = [d for d in (response.get("other_devices") or []) if d]
-                self._v2_pending_warning = "、".join(devices) or "其它设备"
+                self._v2_pending_warning = {"devices": tuple(devices)}
 
         threading.Thread(target=_beat, daemon=True).start()
         QTimer.singleShot(4_000, self._v2_flush_presence_warning)
@@ -607,15 +736,18 @@ class CloudAuthorityMixin:
                 pass
         except Exception:
             pass
-        code = str(getattr(exc, "code", "") or type(exc).__name__)
-        diagnostics_id = str(getattr(exc, "diagnostics_id", "") or "").strip()
-        detail = str(exc or "").strip()
-        message = code
-        if detail and detail != code:
-            message = f"{message}: {detail}"
-        if diagnostics_id:
-            message = f"{message} ({diagnostics_id})"
-        self._v2_pending_session_loss = message
+        code = str(getattr(exc, "code", "") or "session_lost").strip()
+        diagnostics_id = str(
+            getattr(exc, "diagnostics_id", "") or uuid.uuid4().hex
+        ).strip()
+        log_exception(
+            exc,
+            context=f"cloud_authority.session_loss [diagnostics_id={diagnostics_id}]",
+        )
+        self._v2_pending_session_loss = {
+            "reason_code": code,
+            "diagnostics_id": diagnostics_id,
+        }
         signal = getattr(self, "_v2_session_loss_signal", None)
         if signal is not None:
             try:
@@ -1159,14 +1291,25 @@ class CloudAuthorityMixin:
                 state.discard(scope, generation)
                 self._v2_publish_cloud_candidate_error(
                     mode,
-                    t("status.cloud.financial_invalid").format(error=exc),
+                    _ui_error_message(
+                        "status.cloud.financial_invalid",
+                        exc,
+                        context="cloud_authority.financial_display.page",
+                    ),
                 )
                 return
             try:
                 self._v2_accept_cloud_project_catalog(snapshot)
             except SnapshotVerificationError as exc:
                 state.discard(scope, generation)
-                self._v2_publish_cloud_candidate_error(mode, str(exc))
+                self._v2_publish_cloud_candidate_error(
+                    mode,
+                    _ui_error_message(
+                        "status.cloud.data_unavailable",
+                        exc,
+                        context="cloud_authority.snapshot_verification.page",
+                    ),
+                )
                 return
             if self._v2_publish_authoritative_composite(snapshot, mode):
                 self._v2_cloud_snapshot = snapshot
@@ -1209,14 +1352,25 @@ class CloudAuthorityMixin:
             state.discard(scope, generation)
             self._v2_publish_cloud_candidate_error(
                 mode,
-                t("status.cloud.financial_invalid").format(error=exc),
+                _ui_error_message(
+                    "status.cloud.financial_invalid",
+                    exc,
+                    context="cloud_authority.financial_display.snapshot",
+                ),
             )
             return
         try:
             self._v2_accept_cloud_project_catalog(snapshot)
         except SnapshotVerificationError as exc:
             state.discard(scope, generation)
-            self._v2_publish_cloud_candidate_error(mode, str(exc))
+            self._v2_publish_cloud_candidate_error(
+                mode,
+                _ui_error_message(
+                    "status.cloud.data_unavailable",
+                    exc,
+                    context="cloud_authority.snapshot_verification.snapshot",
+                ),
+            )
             return
         stack = getattr(self, "_v2_center_stack", None)
         if stack is not None:
@@ -1376,7 +1530,11 @@ class CloudAuthorityMixin:
         except (CloudFinancialDisplayError, ValueError) as exc:
             self._v2_publish_cloud_candidate_error(
                 ViewMode.FLOW,
-                t("status.cloud.flow_query_invalid").format(error=exc),
+                _ui_error_message(
+                    "status.cloud.flow_query_invalid",
+                    exc,
+                    context="cloud_authority.flow_query",
+                ),
             )
             return
         self._v2_cloud_snapshot = snapshot
@@ -1406,9 +1564,7 @@ class CloudAuthorityMixin:
 
             dialog.btn_replace_all.setEnabled(not snapshot.has_more)
             dialog.btn_replace_all.setToolTip(
-                ""
-                if not snapshot.has_more
-                else "Load every authoritative search-result page before replacing all."
+                '' if not snapshot.has_more else _ui_t('search.replace_all.load_all_pages.tooltip')
             )
             dialog._authoritative_search_ready_query = search
             if snapshot.has_more:
@@ -1517,7 +1673,11 @@ class CloudAuthorityMixin:
         except (CloudFinancialDisplayError, ValueError) as exc:
             self._v2_publish_cloud_candidate_error(
                 mode,
-                t("status.cloud.flow_continuation_invalid").format(error=exc),
+                _ui_error_message(
+                    "status.cloud.flow_continuation_invalid",
+                    exc,
+                    context="cloud_authority.flow_continuation",
+                ),
             )
             return
         self._v2_cloud_snapshot = assembled
@@ -1696,7 +1856,11 @@ class CloudAuthorityMixin:
         except CloudFinancialDisplayError as exc:
             self._v2_publish_cloud_empty_state(
                 mode,
-                t("status.cloud.financial_invalid").format(error=exc),
+                _ui_error_message(
+                    "status.cloud.financial_invalid",
+                    exc,
+                    context="cloud_authority.financial_display.reapply",
+                ),
             )
             return
         grid.apply_authoritative_rows(
@@ -1891,9 +2055,10 @@ class CloudAuthorityMixin:
             self._v2_cloud_transport_epoch = (
                 int(self.__dict__.get("_v2_cloud_transport_epoch") or 0) + 1
             )
-            self._v2_cloud_sse_unavailable_reason = (
-                t("status.cloud.live_readonly")
-            )
+            self._v2_cloud_sse_unavailable_reason = {
+                "message_key": "status.cloud.live_readonly",
+                "diagnostics_id": "",
+            }
             self._v2_update_transient_read_only_state()
             return
         loading_scope = self.__dict__.get("_v2_cloud_loading_scope")
@@ -1953,7 +2118,7 @@ class CloudAuthorityMixin:
         ) != _cloud_scope_identity(scope):
             return
         if _is_cloud_auth_failure(error):
-            self._v2_on_cloud_session_lost(str(error))
+            self._v2_handle_cloud_auth_failure(error)
             return
         self._v2_cancel_cloud_change_listener()
         state = self.__dict__.get("_v2_cloud_authority_state")
@@ -1969,7 +2134,11 @@ class CloudAuthorityMixin:
         mode = ViewMode(str(getattr(scope, "view_key", "")))
         self._v2_publish_cloud_empty_state(
             mode,
-            t("status.cloud.listener_unavailable").format(error=error),
+            _ui_error_message(
+                "status.cloud.listener_unavailable",
+                error,
+                context="cloud_authority._v2_on_cloud_change_listener_failed",
+            ),
         )
         # Revalidate the snapshot once, but do not immediately attach another
         # listener to the same failed transport and create an unbounded
@@ -2169,7 +2338,10 @@ class CloudAuthorityMixin:
                 timelines,
                 desc_by_code=dict(widget_payload["desc_by_code"]),
                 project_names=dict(widget_payload["project_names"]),
-                amounts_by_project=dict(widget_payload["amounts_by_project"]),
+                amounts_by_project=_payment_amounts_from_payload(
+                    widget_payload["amounts_by_project"],
+                    widget_payload.get("amount_cost_code_keys_by_project", {}),
+                ),
                 combined_by_code=dict(widget_payload["combined_by_code"]),
                 all_codes=list(widget_payload["all_codes"]),
                 budget_total_by_project=dict(widget_payload["budget_total_by_project"]),
@@ -2178,7 +2350,11 @@ class CloudAuthorityMixin:
         except (TypeError, ValueError) as exc:
             self._v2_publish_cloud_candidate_error(
                 ViewMode.PAYMENT,
-                t("status.cloud.payment_invalid").format(error=exc),
+                _ui_error_message(
+                    "status.cloud.payment_invalid",
+                    exc,
+                    context="cloud_authority.payment_payload",
+                ),
             )
             return False
         stack.setCurrentWidget(widget)
@@ -2232,15 +2408,27 @@ class CloudAuthorityMixin:
                 kind="contract",
                 mutation_descriptors=mutation_descriptors,
             )
-            benchmarks = widget_payload["available_benchmarks"]
+            benchmarks = widget_payload.get(
+                "available_benchmark_keys",
+                widget_payload["available_benchmarks"],
+            )
             if not isinstance(benchmarks, list) or any(
                 not isinstance(value, str) or not value for value in benchmarks
             ):
                 raise TypeError("metrics benchmark options are malformed")
+            from costflow.cost_logic import canonical_area_type
+
+            benchmarks = [canonical_area_type(value) for value in benchmarks]
+            if any(not value for value in benchmarks):
+                raise ValueError("metrics benchmark identity is malformed")
         except (TypeError, ValueError) as exc:
             self._v2_publish_cloud_candidate_error(
                 ViewMode.METRICS,
-                t("status.cloud.metrics_invalid").format(error=exc),
+                _ui_error_message(
+                    "status.cloud.metrics_invalid",
+                    exc,
+                    context="cloud_authority.metrics_payload",
+                ),
             )
             return False
         self._v2_cloud_metrics_mutations = mutation_descriptors
@@ -2297,7 +2485,11 @@ class CloudAuthorityMixin:
         except (TypeError, ValueError) as exc:
             self._v2_publish_cloud_candidate_error(
                 ViewMode.PROJECT_BUDGET,
-                t("status.cloud.project_budget_invalid").format(error=exc),
+                _ui_error_message(
+                    "status.cloud.project_budget_invalid",
+                    exc,
+                    context="cloud_authority.project_budget_payload",
+                ),
             )
             return False
         stack.setCurrentWidget(widget)
@@ -2391,7 +2583,7 @@ class CloudAuthorityMixin:
         if state is None or not state.is_current(scope, generation):
             return
         if _is_cloud_auth_failure(error):
-            self._v2_on_cloud_session_lost(str(error))
+            self._v2_handle_cloud_auth_failure(error)
             return
         mode = ViewMode(str(getattr(scope, "view_key", "")))
         pending_cursor = str(self.__dict__.get("_v2_cloud_flow_pending_cursor") or "")
@@ -2414,9 +2606,13 @@ class CloudAuthorityMixin:
         ):
             self._v2_cloud_snapshot_worker = None
             self._v2_cloud_loading_scope = None
-            self._v2_cloud_page_unavailable_reason = str(
-                error or "cloud page unavailable"
-            )
+            self._v2_cloud_page_unavailable_reason = {
+                "message_key": "status.cloud.page_unavailable",
+                "diagnostics_id": record_error_diagnostic(
+                    error,
+                    context="cloud_authority._v2_on_authoritative_view_failed.page",
+                ),
+            }
             self._v2_update_transient_read_only_state()
             from PyQt6.QtCore import QTimer
 
@@ -2436,7 +2632,11 @@ class CloudAuthorityMixin:
             return
         state.invalidate(scope)
         self._v2_cloud_loading_scope = None
-        message = t("status.cloud.data_unavailable").format(error=error)
+        message = _ui_error_message(
+            "status.cloud.data_unavailable",
+            error,
+            context="cloud_authority._v2_on_authoritative_view_failed",
+        )
         self._v2_publish_cloud_candidate_error(mode, message)
 
     def _v2_publish_cloud_candidate_error(self, mode, message: str) -> None:
@@ -2552,36 +2752,20 @@ class CloudAuthorityMixin:
                 }
             else:
                 source_values = dict(source_values)
-            display_values = dict(source_values)
-            for visible_key in all_keys:
-                current = display_values.get(visible_key)
-                if not _missing_presentation_value(current):
-                    continue
-                aliases = contract_aliases.get(visible_key) or ()
-                for alias in aliases:
-                    alias_value = source_values.get(str(alias))
-                    if _missing_presentation_value(alias_value):
-                        continue
-                    display_values[visible_key] = alias_value
-                    break
-            visible_key = "flow_detail"
-            if visible_key in all_keys and _missing_presentation_value(
-                display_values.get(visible_key)
-            ):
-                stable_key = standard_field_key_for_grid_key(visible_key) or visible_key
-                if not _missing_presentation_value(source_values.get(stable_key)):
-                    display_values[visible_key] = source_values[stable_key]
-                else:
-                    definition = maybe_field(stable_key)
-                    if definition is not None:
-                        for source_column in definition.source_columns:
-                            if not _missing_presentation_value(
-                                source_values.get(source_column)
-                            ):
-                                display_values[visible_key] = source_values[source_column]
-                                break
+            display_values = _cloud_display_values(
+                source_values,
+                visible_keys=all_keys,
+                contract_aliases=contract_aliases,
+            )
             editable = {str(key) for key in item.get("editable_fields", ()) if str(key) in all_keys}
-            cells = {str(key): _display_value(value) for key, value in display_values.items()}
+            cells = {
+                str(key): _display_value(
+                    value,
+                    field_key=str(key),
+                    source_values=source_values,
+                )
+                for key, value in display_values.items()
+            }
             footer_own = dict(item.get("footer_own") or {})
             raw_cells = {
                 **{str(key): value for key, value in source_values.items()},
@@ -2631,6 +2815,88 @@ class CloudAuthorityMixin:
             }
         return rows, flat_layout, metadata
 
+    def _v2_retranslate_loaded_cloud_rows(self) -> None:
+        """Re-render system semantics from authoritative raw cells in memory.
+
+        A language toggle must not issue a second API request or infer semantic
+        identity from the previously translated text.  The published snapshot
+        contract and every ``GridRow.raw_cells`` mapping already contain the
+        stable source values, so rehydrate all live/base row collections from
+        those values and repaint the current model only.
+        """
+
+        snapshot = self.__dict__.get("_v2_cloud_snapshot")
+        mode = getattr(self, "_v2_view_mode", None)
+        if snapshot is None or not isinstance(mode, ViewMode):
+            return
+        presentation = getattr(snapshot, "presentation", {}) or {}
+        contract = presentation.get("contract") if isinstance(presentation, dict) else {}
+        raw_aliases = contract.get("field_aliases") if isinstance(contract, dict) else {}
+        contract_aliases = raw_aliases if isinstance(raw_aliases, dict) else {}
+        visible_keys = {
+            column.key
+            for column in visible_columns(
+                mode,
+                getattr(self, "_v2_hidden_keys", set()),
+            )
+        }
+        seen: set[int] = set()
+
+        def rehydrate(rows) -> None:
+            for row in rows or ():
+                identity = id(row)
+                if identity in seen:
+                    continue
+                seen.add(identity)
+                raw_cells = getattr(row, "raw_cells", None)
+                cells = getattr(row, "cells", None)
+                if not isinstance(raw_cells, dict) or not isinstance(cells, dict):
+                    continue
+                source_values = {
+                    str(key): value
+                    for key, value in raw_cells.items()
+                    if key not in {"__footer_own", "lineage"}
+                }
+                display_values = _cloud_display_values(
+                    source_values,
+                    visible_keys=visible_keys,
+                    contract_aliases=contract_aliases,
+                )
+                cells.update(
+                    {
+                        str(key): _display_value(
+                            value,
+                            field_key=str(key),
+                            source_values=source_values,
+                        )
+                        for key, value in display_values.items()
+                    }
+                )
+
+        grid = getattr(self, "_v2_dyn_grid", None)
+        model = grid.grid_model() if grid is not None else None
+        rehydrate(model.rows() if model is not None else ())
+        rehydrate(self.__dict__.get("_v2_base_grid_rows"))
+        rehydrate(self.__dict__.get("_v2_cloud_flow_base_rows"))
+        if model is not None and model.rowCount() and model.columnCount():
+            model.dataChanged.emit(
+                model.index(0, 0),
+                model.index(model.rowCount() - 1, model.columnCount() - 1),
+            )
+            grid.viewport().update()
+
+        display = self.__dict__.get("_v2_cloud_financial_display")
+        if display is not None:
+            localized = replace(
+                display,
+                summary_text=t("status.authoritative_financial_summary").format(
+                    count=display.visible_detail_count,
+                    amount=display.detail_amount_total,
+                ),
+            )
+            self._v2_cloud_financial_display = localized
+            self._v2_publish_cloud_financial_surfaces(localized)
+
     def _v2_submit_authoritative_cell_edit(
         self,
         row_id,
@@ -2654,7 +2920,7 @@ class CloudAuthorityMixin:
         if snapshot is None or not meta:
             if refresh_dialog is not None:
                 refresh_dialog.set_authority_unavailable(
-                    t("status.cloud.snapshot_edit_rejected")
+                    {"message_key": "status.cloud.snapshot_edit_rejected"}
                 )
             else:
                 self._v2_publish_cloud_empty_state(
@@ -2666,7 +2932,7 @@ class CloudAuthorityMixin:
         if not isinstance(descriptor, dict):
             if refresh_dialog is not None:
                 refresh_dialog.set_authority_unavailable(
-                    t("status.cloud.mutation_contract_missing")
+                    {"message_key": "status.cloud.mutation_contract_missing"}
                 )
             else:
                 self._v2_publish_cloud_empty_state(
@@ -2689,7 +2955,7 @@ class CloudAuthorityMixin:
         ):
             if refresh_dialog is not None:
                 refresh_dialog.set_authority_unavailable(
-                    t("status.cloud.mutation_contract_invalid")
+                    {"message_key": "status.cloud.mutation_contract_invalid"}
                 )
             else:
                 self._v2_publish_cloud_empty_state(
@@ -3071,7 +3337,7 @@ class CloudAuthorityMixin:
         if entry is None:
             return
         if _is_cloud_auth_failure(error):
-            self._v2_on_cloud_session_lost(str(error))
+            self._v2_handle_cloud_auth_failure(error)
             return
         retry_entry = None
         self._v2_cloud_last_mutation_diagnostics_raw = str(error)
@@ -3106,9 +3372,9 @@ class CloudAuthorityMixin:
                         "context": context,
                     }
             if retry_entry is None:
-                self._v2_cloud_last_mutation_error = _localized_mutation_error(error)
+                self._v2_cloud_last_mutation_error = _mutation_error_state(error)
         else:
-            self._v2_cloud_last_mutation_error = _localized_mutation_error(error)
+            self._v2_cloud_last_mutation_error = _mutation_error_state(error)
         if retry_entry is not None:
             self.__dict__.setdefault("_v2_cloud_mutation_queue", []).insert(0, retry_entry)
         if self._v2_cloud_last_mutation_error:
@@ -3116,7 +3382,9 @@ class CloudAuthorityMixin:
             if hint is not None:
                 hint.setText(
                     t("status.cloud.edit_failed_restore").format(
-                        error=self._v2_cloud_last_mutation_error
+                        error=_localized_cloud_state(
+                            self._v2_cloud_last_mutation_error
+                        )
                     )
                 )
                 hint.setStyleSheet("color: #b3261e; font-weight: bold;")
@@ -3133,14 +3401,18 @@ class CloudAuthorityMixin:
             refresh(dialog)
 
     def _v2_restore_cloud_mutation_failure_hint(self) -> None:
-        error = str(self.__dict__.get("_v2_cloud_last_mutation_error") or "")
-        if not error or self.__dict__.get("_v2_cloud_active_mutation") is not None:
+        error_state = self.__dict__.get("_v2_cloud_last_mutation_error") or ""
+        if not error_state or self.__dict__.get("_v2_cloud_active_mutation") is not None:
             return
         if self.__dict__.get("_v2_cloud_mutation_queue"):
             return
         hint = getattr(self, "lbl_table_hint", None)
         if hint is not None:
-            hint.setText(t("status.cloud.edit_failed_restored").format(error=error))
+            hint.setText(
+                t("status.cloud.edit_failed_restored").format(
+                    error=_localized_cloud_state(error_state)
+                )
+            )
             hint.setStyleSheet("color: #b3261e; font-weight: bold;")
 
     def _v2_start_authoritative_job(self, command) -> bool:
@@ -3209,7 +3481,11 @@ class CloudAuthorityMixin:
         )
         hint = getattr(self, "lbl_table_hint", None)
         if hint is not None:
-            hint.setText(t("status.cloud.job_starting").format(job=job_type))
+            from costflow.services.i18n import translator
+
+            job_key = f"job.type.{job_type}"
+            job_label = t(job_key) if translator().has(job_key) else t("common.unknown")
+            hint.setText(t("status.cloud.job_starting").format(job=job_label))
             hint.setStyleSheet("color: #b06000; font-weight: bold;")
         return self._v2_start_authoritative_job(command)
 
@@ -3236,11 +3512,17 @@ class CloudAuthorityMixin:
         if self._v2_finish_authoritative_job(generation) is None:
             return
         if _is_cloud_auth_failure(error):
-            self._v2_on_cloud_session_lost(str(error))
+            self._v2_handle_cloud_auth_failure(error)
             return
         hint = getattr(self, "lbl_table_hint", None)
         if hint is not None:
-            hint.setText(t("status.cloud.job_failed").format(error=error))
+            hint.setText(
+                _ui_error_message(
+                    "status.cloud.job_failed",
+                    error,
+                    context="cloud_authority._v2_on_authoritative_job_failed",
+                )
+            )
             hint.setStyleSheet("color: #b3261e; font-weight: bold;")
 
     def _v2_finish_authoritative_job(self, generation: int):
@@ -3288,12 +3570,215 @@ def _missing_presentation_value(value: Any) -> bool:
     return value is None or (isinstance(value, str) and not value.strip())
 
 
-def _display_value(value: Any) -> str:
+def _cloud_display_values(
+    source_values: dict[str, Any],
+    *,
+    visible_keys: set[str],
+    contract_aliases: dict[str, Any],
+) -> dict[str, Any]:
+    """Resolve canonical visible fields without translating business values."""
+
+    display_values = dict(source_values)
+    for visible_key in visible_keys:
+        current = display_values.get(visible_key)
+        if not _missing_presentation_value(current):
+            continue
+        aliases = contract_aliases.get(visible_key) or ()
+        for alias in aliases:
+            alias_value = source_values.get(str(alias))
+            if _missing_presentation_value(alias_value):
+                continue
+            display_values[visible_key] = alias_value
+            break
+    visible_key = "flow_detail"
+    if visible_key in visible_keys and _missing_presentation_value(
+        display_values.get(visible_key)
+    ):
+        stable_key = standard_field_key_for_grid_key(visible_key) or visible_key
+        if not _missing_presentation_value(source_values.get(stable_key)):
+            display_values[visible_key] = source_values[stable_key]
+        else:
+            definition = maybe_field(stable_key)
+            if definition is not None:
+                for source_column in definition.source_columns:
+                    if _missing_presentation_value(source_values.get(source_column)):
+                        continue
+                    display_values[visible_key] = source_values[source_column]
+                    break
+    return display_values
+
+
+def _display_value(
+    value: Any,
+    *,
+    field_key: str = "",
+    source_values: dict[str, Any] | None = None,
+) -> str:
+    from costflow.constants import (
+        BUCKET_TRANSLATION_KEYS,
+        SPLIT_ROW_LEVEL_LABELS,
+        split_row_type_key,
+    )
+    from costflow.dynamic_cost import parse_in_dynamic_override
+    from costflow.text_utils import attachment_display, parse_int
+
+    source = source_values or {}
     if value is None:
         return ""
+    if field_key in {
+        "include_in_dynamic",
+        "contract_standalone",
+        "op_include_dynamic",
+        "over_paid",
+        "project_info_show_in_cost_summary",
+    }:
+        parsed = parse_in_dynamic_override(value)
+        if parsed is not None:
+            return t("common.yes" if parsed else "common.no")
+    if field_key in {"cc_code", "cost_code"}:
+        semantic = str(
+            source.get("cost_code_key")
+            or source.get("scope_cost_code_key")
+            or ""
+        )
+        bucket_key = BUCKET_TRANSLATION_KEYS.get(semantic)
+        if bucket_key:
+            return t(bucket_key)
+    if field_key == "fee_category":
+        from costflow.cost_logic import fee_category_translation_key
+
+        semantic = source.get("fee_category_key", value)
+        return t(fee_category_translation_key(semantic))
+    if field_key == "fee_notes":
+        count = source.get("fee_leaf_code_count")
+        if count not in {None, ""}:
+            try:
+                return t("fee_category.notes.leaf_count").format(count=int(count))
+            except (TypeError, ValueError):
+                pass
+    if field_key == "period_label":
+        period_key = str(source.get("period_key") or "")
+        if period_key:
+            from costflow.services.payment_timeline import period_label_for_language
+
+            return period_label_for_language(
+                period_key,
+                str(source.get("granularity") or "half_month"),
+                current_language(),
+            )
+    if field_key == "attachment":
+        attachment_count = source.get("attachment_count")
+        legacy_value = str(value or "").strip()
+        if attachment_count in {None, ""} and (
+            legacy_value.startswith("有/")
+            or legacy_value.casefold().startswith("yes/")
+        ):
+            attachment_count = parse_int(legacy_value)
+        return attachment_display(value, attachment_count)
+    if field_key == "split_row_type":
+        level = source.get("level")
+        if level is not None:
+            return t(split_row_type_key(level))
+        text_value = str(value or "")
+        if text_value.startswith("split.row_type."):
+            return t(text_value)
+        legacy = {
+            label: split_row_type_key(index)
+            for index, label in enumerate(SPLIT_ROW_LEVEL_LABELS)
+        }
+        if text_value in legacy:
+            return t(legacy[text_value])
+    if field_key == "flow_detail":
+        if str(source.get("row_kind") or "").strip() == "header":
+            try:
+                flow_count = int(source.get("flow_count") or 0)
+            except (TypeError, ValueError):
+                flow_count = 0
+            if flow_count:
+                return t("presenter.flow_count").format(count=flow_count)
+        if source.get("flow_detail_semantic") is True:
+            reason = str(source.get("flow_reason") or source.get("desc_reason") or "").strip()
+            details = str(source.get("flow_details") or source.get("desc_details") or "").strip()
+            project = str(source.get("flow_project") or source.get("desc_project") or "").strip()
+            parts = []
+            if reason:
+                parts.append(t("flow_detail.reason").format(value=reason))
+            if details:
+                parts.append(t("flow_detail.details").format(value=details))
+            if project:
+                parts.append(t("flow_detail.project").format(value=project))
+            if parts:
+                return "\n".join(parts)
+        legacy_parts = []
+        legacy_prefixes = {
+            "【原因】": "flow_detail.reason",
+            "【明细】": "flow_detail.details",
+            "【归属】": "flow_detail.project",
+        }
+        for line in str(value or "").splitlines():
+            clean_line = line.strip()
+            for prefix, translation_key in legacy_prefixes.items():
+                if clean_line.startswith(prefix):
+                    legacy_parts.append(
+                        t(translation_key).format(value=clean_line[len(prefix) :])
+                    )
+                    break
+        if legacy_parts:
+            return "\n".join(legacy_parts)
+    if field_key == "subject_contract_names":
+        entries = source.get("subject_contract_entries")
+        if isinstance(entries, list):
+            if str(source.get("subject_contract_summary_mode") or "") == "count":
+                try:
+                    count = int(source.get("subject_contract_count") or len(entries))
+                except (TypeError, ValueError):
+                    count = len(entries)
+                return t("presenter.contract_count").format(count=count) if count else ""
+            lines: list[str] = []
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    continue
+                line = str(entry.get("name") or t("contract.unnamed"))
+                try:
+                    total_amount = float(entry.get("total_amount") or 0)
+                except (TypeError, ValueError):
+                    total_amount = 0.0
+                if total_amount:
+                    line += "　　" + t("presenter.contract.amount").format(
+                        value=f"{total_amount:,.2f}"
+                    )
+                details: list[str] = []
+                vendor = str(entry.get("vendor") or "").strip()
+                if vendor:
+                    details.append(t("presenter.contract.vendor").format(value=vendor))
+                method = str(entry.get("contract_method") or "").strip()
+                if method:
+                    details.append(t("presenter.contract.method").format(value=method))
+                lines.append(line + ("\n" + "　".join(details) if details else ""))
+            return "\n".join(lines)
+    if field_key in {"project_info_area_type", "summary_area_type", "metric_area_type"}:
+        area_key = {
+            "building_area": "area.type.building",
+            "living_area": "area.type.living",
+            "建筑面积": "area.type.building",
+            "总建筑面积": "area.type.building",
+            "生活面积": "area.type.living",
+        }.get(str(value or "").strip())
+        if area_key:
+            return t(area_key)
+    if field_key == "project_info_is_sub_row":
+        if isinstance(value, bool):
+            return t("project.row_type.sub") if value else ""
+        if str(value or "").strip() in {"子行", "sub", "sub_row", "yes", "true", "1"}:
+            return t("project.row_type.sub")
+        return ""
+    text_value = str(value)
+    bucket_key = BUCKET_TRANSLATION_KEYS.get(text_value)
+    if bucket_key:
+        return t(bucket_key)
     if isinstance(value, bool):
-        return "Yes" if value else "No"
-    return str(value)
+        return t("common.yes" if value else "common.no")
+    return text_value
 
 
 def _flow_query_request_cursor(query: dict[str, Any]) -> str:
@@ -3367,16 +3852,15 @@ def _is_revision_conflict(error: Any) -> bool:
 def _localized_mutation_field(field_key: str) -> str:
     """Translate a system field label without translating business values."""
 
-    from costflow.services.i18n import label_for_language
-    from costflow.views.grid_columns import COLUMN_BY_KEY
+    from costflow.views.grid_columns import COLUMN_BY_KEY, column_title_for_language
 
     column = COLUMN_BY_KEY.get(str(field_key or ""))
     label = str(getattr(column, "label", "") or field_key)
-    return label_for_language(label, current_language())
+    return column_title_for_language(str(field_key or ""), label, current_language())
 
 
-def _localized_mutation_error(error: Any) -> str:
-    """Map server failures to stable UI text while retaining diagnostic identity."""
+def _mutation_error_state(error: Any) -> dict[str, str]:
+    """Return a language-neutral mutation failure suitable for later repaint."""
 
     code = str(getattr(error, "code", "") or "").casefold()
     if code in {"business_permission_denied", "permission_denied", "forbidden"}:
@@ -3387,14 +3871,14 @@ def _localized_mutation_error(error: Any) -> str:
         key = "status.cloud.error.transport_unavailable"
     else:
         key = "status.cloud.error.mutation_failed"
-    message = t(key)
     diagnostics_id = str(getattr(error, "diagnostics_id", "") or "").strip()
-    if diagnostics_id:
-        return t("status.cloud.error.with_diagnostics").format(
-            message=message,
-            diagnostics=diagnostics_id,
-        )
-    return message
+    return {"message_key": key, "diagnostics_id": diagnostics_id}
+
+
+def _localized_mutation_error(error: Any) -> str:
+    """Map server failures to stable UI text while retaining diagnostic identity."""
+
+    return _localized_cloud_state(_mutation_error_state(error))
 
 
 def _require_mapping_keys(payload: dict[str, Any], keys: set[str]) -> None:
@@ -3411,6 +3895,7 @@ def _require_mapping_keys(payload: dict[str, Any], keys: set[str]) -> None:
 
 
 def _payment_timelines_from_payload(raw_timelines: Any) -> dict[str, Any]:
+    from costflow.constants import UNCATEGORIZED_COST_CODE_BUCKET_ID
     from costflow.services.payment_timeline import MonthlyPaymentTimeline
 
     if not isinstance(raw_timelines, dict):
@@ -3423,28 +3908,85 @@ def _payment_timelines_from_payload(raw_timelines: Any) -> dict[str, Any]:
         months = raw.get("months")
         by_code = raw.get("by_code")
         code_total = raw.get("code_total")
+        period_keys = raw.get("period_keys", months)
+        cost_code_keys = raw.get("cost_code_keys", {})
         if (
             not clean_project_id
             or not isinstance(months, list)
             or any(not isinstance(month, str) for month in months)
             or not isinstance(by_code, dict)
             or not isinstance(code_total, dict)
+            or not isinstance(period_keys, list)
+            or len(period_keys) != len(months)
+            or any(not isinstance(period, str) for period in period_keys)
+            or not isinstance(cost_code_keys, dict)
         ):
             raise TypeError("payment timeline fields are malformed")
+        canonical_periods = [
+            _canonical_payment_period(period) for period in period_keys
+        ]
+        period_map = {
+            str(legacy): canonical
+            for legacy, canonical in zip(months, canonical_periods, strict=True)
+        }
         normalized_by_code = {}
         for code, period_values in by_code.items():
             if not isinstance(period_values, dict):
                 raise TypeError("payment period values are malformed")
-            normalized_by_code[str(code)] = {
-                str(period): float(amount or 0.0) for period, amount in period_values.items()
+            canonical_code = str(cost_code_keys.get(code) or code)
+            if canonical_code in {"(未识别)", "(未分类)"}:
+                canonical_code = UNCATEGORIZED_COST_CODE_BUCKET_ID
+            normalized_by_code[canonical_code] = {
+                period_map.get(str(period), _canonical_payment_period(period)): float(
+                    amount or 0.0
+                )
+                for period, amount in period_values.items()
             }
         timelines[clean_project_id] = MonthlyPaymentTimeline(
             project_id=clean_project_id,
-            months=list(months),
+            months=canonical_periods,
             by_code=normalized_by_code,
-            code_total={str(code): float(amount or 0.0) for code, amount in code_total.items()},
+            code_total={
+                (
+                    UNCATEGORIZED_COST_CODE_BUCKET_ID
+                    if str(cost_code_keys.get(code) or code) in {"(未识别)", "(未分类)"}
+                    else str(cost_code_keys.get(code) or code)
+                ): float(amount or 0.0)
+                for code, amount in code_total.items()
+            },
         )
     return timelines
+
+
+def _canonical_payment_period(value: object) -> str:
+    text = str(value or "")
+    if text.endswith("上"):
+        return f"{text[:-1]}H1"
+    if text.endswith("下"):
+        return f"{text[:-1]}H2"
+    return text
+
+
+def _payment_amounts_from_payload(raw_amounts: Any, raw_keys: Any) -> dict[str, Any]:
+    from costflow.constants import UNCATEGORIZED_COST_CODE_BUCKET_ID
+
+    if not isinstance(raw_amounts, dict) or not isinstance(raw_keys, dict):
+        raise TypeError("payment amount maps are malformed")
+    out: dict[str, dict[str, Any]] = {}
+    for project_id, by_code in raw_amounts.items():
+        if not isinstance(by_code, dict):
+            raise TypeError("payment project amounts are malformed")
+        key_map = raw_keys.get(project_id, {})
+        if not isinstance(key_map, dict):
+            raise TypeError("payment amount identities are malformed")
+        normalized: dict[str, Any] = {}
+        for legacy_code, values in by_code.items():
+            code = str(key_map.get(legacy_code) or legacy_code)
+            if code in {"(未识别)", "(未分类)"}:
+                code = UNCATEGORIZED_COST_CODE_BUCKET_ID
+            normalized[code] = values
+        out[str(project_id)] = normalized
+    return out
 
 
 def _payment_timeline_payload_map(raw_timelines: Any) -> dict[str, Any]:
@@ -3554,6 +4096,7 @@ def _metric_table_from_payload(
             raise TypeError("metrics row is malformed")
         row_id = str(raw.get("row_id") or "")
         cells = raw.get("cells")
+        semantic_cells = raw.get("semantic_cells", {})
         raw_cells = raw.get("raw_cells")
         editable_override = raw.get("editable_override", [])
         field_mutations = raw.get("field_mutations", {})
@@ -3561,6 +4104,7 @@ def _metric_table_from_payload(
             not row_id
             or not isinstance(cells, dict)
             or not isinstance(raw_cells, dict)
+            or not isinstance(semantic_cells, dict)
             or not isinstance(editable_override, list)
             or any(not isinstance(key, str) for key in editable_override)
             or not isinstance(field_mutations, dict)
@@ -3575,6 +4119,16 @@ def _metric_table_from_payload(
                 continue
             safe_editable.add(field)
             mutation_descriptors[(kind, row_id, field)] = dict(descriptor)
+        normalized_cells = dict(cells)
+        normalized_cells.update(semantic_cells)
+        from costflow.cost_logic import canonical_area_type
+
+        for field in ("mx_benchmark", "mc_benchmark"):
+            if field not in normalized_cells:
+                continue
+            semantic = canonical_area_type(normalized_cells[field])
+            if semantic:
+                normalized_cells[field] = semantic
         normalized_raw = dict(raw_cells)
         normalized_raw["_cloud_row_id"] = row_id
         rows.append(
@@ -3583,18 +4137,39 @@ def _metric_table_from_payload(
                 record_id=-1,
                 level=0,
                 is_group=bool(raw.get("is_group")),
-                cells={str(key): _display_value(item) for key, item in cells.items()},
+                cells={
+                    str(key): _display_value(item)
+                    for key, item in normalized_cells.items()
+                },
                 raw_cells=normalized_raw,
                 editable_override=safe_editable,
                 readonly_override=column_keys - safe_editable,
                 cost_code_level=_safe_int(raw.get("cost_code_level"), default=0),
             )
         )
+    raw_mid_semantics = value.get("mid_label_semantics", {})
+    if not isinstance(raw_mid_semantics, dict):
+        raise TypeError("metrics middle-header semantics are malformed")
     normalized_mid_labels: dict[str, tuple[str, str]] = {}
     for key, labels in mid_labels.items():
         if str(key) not in column_keys or not isinstance(labels, (list, tuple)) or len(labels) != 2:
             raise TypeError("metrics middle header is malformed")
-        normalized_mid_labels[str(key)] = (str(labels[0]), str(labels[1]))
+        semantic = raw_mid_semantics.get(str(key))
+        if semantic is not None:
+            if not isinstance(semantic, dict):
+                raise TypeError("metrics middle-header semantic is malformed")
+            area_type_key = str(semantic.get("area_type_key") or "")
+            value_text = str(semantic.get("value") or "")
+            span_key = str(semantic.get("span_key") or "")
+            if area_type_key not in {"building_area", "living_area"} or not span_key:
+                raise ValueError("metrics middle-header semantic identity is malformed")
+            normalized_mid_labels[str(key)] = (value_text, span_key)
+            continue
+        legacy_text = str(labels[0])
+        span_key = str(labels[1])
+        legacy_prefix = "建筑面积" if span_key.endswith("::b") else "生活面积"
+        value_text = legacy_text.removeprefix(legacy_prefix).strip()
+        normalized_mid_labels[str(key)] = (value_text, span_key)
     if any(not isinstance(metadata, dict) for metadata in project_meta.values()):
         raise TypeError("metrics project metadata is malformed")
     return MetricTable(

@@ -17,6 +17,9 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
+from costflow.services.error_guard import (
+    safe_error_message as _ui_error_message,
+)
 from costflow.services.i18n import t
 
 
@@ -111,7 +114,7 @@ class OffProcessPaymentDialog(QDialog):
                     self._on_save(payload)
             self.accept()
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.warning(self, t("dlg.off_process_payment.title"), str(exc))
+            QMessageBox.warning(self, t("dlg.off_process_payment.title"), _ui_error_message('error.operation_failed.message', exc, context='off_process_payment_dialog._save_rows'))
 
     def _delete_selected(self) -> None:
         row = self.table.currentRow()
@@ -123,4 +126,4 @@ class OffProcessPaymentDialog(QDialog):
                 self._on_delete(payload)
             self.table.removeRow(row)
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.warning(self, t("dlg.off_process_payment.title"), str(exc))
+            QMessageBox.warning(self, t("dlg.off_process_payment.title"), _ui_error_message('error.operation_failed.message', exc, context='off_process_payment_dialog._delete_selected'))

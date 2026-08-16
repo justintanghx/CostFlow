@@ -14,6 +14,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from costflow.services.i18n import t_for_language as _ui_t_for_language
+
 from .. import ui_colors
 from ..cost_logic import area_value, compute_area_metric
 from ..cost_rollup import code_ancestors
@@ -22,6 +24,52 @@ from .grid_columns import GridColumn
 
 G_FIXED = "mx_fixed"  # 固定信息列组(Cost Code/描述/基准指标)
 G_CONTRACT = "mx_contract"  # 合同单方竖表列组
+
+
+def metric_column_translation_key(column_key: str) -> str:
+    """Return the stable translation key for one metrics system column."""
+
+    key = str(column_key or "")
+    if "::" in key:
+        _, suffix = key.split("::", 1)
+        return f"wd.metrics.column.{suffix}"
+    return f"wd.metrics.column.{key}"
+
+
+def metric_column_title_for_language(column: GridColumn, language: str) -> str:
+    """Translate a metrics column by its canonical key, never by its text."""
+
+    from costflow.services.i18n import t_for_language
+
+    return t_for_language(
+        metric_column_translation_key(column.key), language, str(column.label)
+    )
+
+
+def metric_group_title_for_language(group_id: str, default: str, language: str) -> str:
+    """Translate a system group while preserving project names verbatim."""
+
+    if str(group_id).startswith("mx_p::"):
+        return str(default)
+    if not str(default):
+        return ""
+    from costflow.services.i18n import t_for_language
+
+    return t_for_language(f"wd.metrics.group.{group_id}", language, str(default))
+
+
+def metric_mid_title_for_language(spec: tuple[str, str], language: str) -> str:
+    """Render the building/living-area band from identity plus a raw number."""
+
+    from costflow.services.i18n import t_for_language
+
+    value, span_key = spec
+    key = (
+        "wd.metrics.area.building"
+        if str(span_key).endswith("::b")
+        else "wd.metrics.area.living"
+    )
+    return f"{t_for_language(key, language)} {value}".strip()
 
 
 @dataclass
@@ -148,17 +196,13 @@ def _append_metric_total(rows: list, columns: list) -> None:
     )
     first_key = columns[0].key if columns else ""
     if first_key:
-        footer.cells[first_key] = "合计（当前筛选）"
+        from costflow.services.i18n import current_language
+
+        footer.cells[first_key] = _ui_t_for_language(
+            "status.current_filter_total", current_language()
+        )
         footer.cell_bold.add(first_key)
         footer.cell_fg[first_key] = ui_colors.FOOTER_FG
-        try:
-            from costflow.services.i18n import current_language, label_for_language
-
-            footer.cells[first_key] = label_for_language(
-                "合计（当前筛选）", current_language()
-            )
-        except Exception:
-            pass
 
     codes = {
         str(row.raw_cells.get("cost_code") or "")
@@ -240,8 +284,8 @@ def build_building_matrix(
         info = areas_by_project.get(pid) or {}
         b_area = area_value(info, "建筑面积")
         l_area = area_value(info, "生活面积")
-        b_txt = f"建筑面积 {_fmt_num(b_area)}".strip() if b_area else "建筑面积"
-        l_txt = f"生活面积 {_fmt_num(l_area)}".strip() if l_area else "生活面积"
+        b_txt = _fmt_num(b_area)
+        l_txt = _fmt_num(l_area)
         for i, (suffix, label, _src) in enumerate(per_proj_specs):
             key = f"{pid}::{suffix}"
             columns.append(
@@ -297,7 +341,7 @@ def build_benchmark_matrix(
     areas_by_project: dict,
     project_order: list[str],
     benchmark_by_code: dict | None = None,
-    default_benchmark: str = "建筑面积",
+    default_benchmark: str = "building_area",
     names_by_project: dict | None = None,
     desc_by_code: dict | None = None,
     code_list: list | None = None,

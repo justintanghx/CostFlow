@@ -40,13 +40,50 @@ SPLIT_ROW_LEVEL_LABELS = (
     "拆分项目行",
     "拆分科目行",
 )
+SPLIT_ROW_TYPE_KEYS = (
+    "split.row_type.none",
+    "split.row_type.flow",
+    "split.row_type.project",
+    "split.row_type.cost_code",
+)
 
-# 识别「无法对应主数据」与「空」两类合成桶标签 (项目/供应商筛选 + 识别列显示)。
-# owner 口径(2026-06-06): 无法对应 = 有名字但在标准表里找不到/多义; 空 = 名字本身为空。
-EMPTY_PROJECT_LABEL = "空项目名称"
-UNMATCHED_PROJECT_LABEL = "无法与标准项目名称对应"
-EMPTY_VENDOR_LABEL = "空收款单位"
-UNMATCHED_VENDOR_LABEL = "无法与标准供应商名称对应"
+
+def split_row_type_key(level: object) -> str:
+    try:
+        index = int(level)
+    except (TypeError, ValueError):
+        index = 0
+    if not 0 <= index < len(SPLIT_ROW_TYPE_KEYS):
+        index = len(SPLIT_ROW_TYPE_KEYS) - 1
+    return SPLIT_ROW_TYPE_KEYS[index]
+
+# Synthetic recognition buckets use reserved, language-neutral identities.
+# Render them only at a UI/export boundary; never compare translated labels.
+EMPTY_PROJECT_BUCKET_ID = "__costflow_bucket__:project:empty"
+UNMATCHED_PROJECT_BUCKET_ID = "__costflow_bucket__:project:unmatched"
+EMPTY_VENDOR_BUCKET_ID = "__costflow_bucket__:vendor:empty"
+UNMATCHED_VENDOR_BUCKET_ID = "__costflow_bucket__:vendor:unmatched"
+UNCATEGORIZED_COST_CODE_BUCKET_ID = "__costflow_bucket__:cost_code:uncategorized"
+
+# Compatibility aliases for older imports. Despite the historical ``LABEL``
+# suffix, these values are identities now, not user-facing text.
+EMPTY_PROJECT_LABEL = EMPTY_PROJECT_BUCKET_ID
+UNMATCHED_PROJECT_LABEL = UNMATCHED_PROJECT_BUCKET_ID
+EMPTY_VENDOR_LABEL = EMPTY_VENDOR_BUCKET_ID
+UNMATCHED_VENDOR_LABEL = UNMATCHED_VENDOR_BUCKET_ID
+
+LEGACY_EMPTY_PROJECT_LABEL = "空项目名称"
+LEGACY_UNMATCHED_PROJECT_LABEL = "无法与标准项目名称对应"
+LEGACY_EMPTY_VENDOR_LABEL = "空收款单位"
+LEGACY_UNMATCHED_VENDOR_LABEL = "无法与标准供应商名称对应"
+
+BUCKET_TRANSLATION_KEYS = {
+    EMPTY_PROJECT_BUCKET_ID: "bucket.project.empty",
+    UNMATCHED_PROJECT_BUCKET_ID: "bucket.project.unmatched",
+    EMPTY_VENDOR_BUCKET_ID: "bucket.vendor.empty",
+    UNMATCHED_VENDOR_BUCKET_ID: "bucket.vendor.unmatched",
+    UNCATEGORIZED_COST_CODE_BUCKET_ID: "bucket.cost_code.uncategorized",
+}
 
 # Maps raw category text (casefolded) to the canonical display type label.
 DISPLAY_TYPE_MAP = {

@@ -22,12 +22,15 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from costflow.services.i18n import t as _ui_t
+
 from .grid_columns import (
     COLUMN_BY_KEY,
     COLUMN_LEVEL_MANDATORY_BY_MODE,
     COLUMN_LEVELS_BY_MODE,
     COST_CODE_LAYOUT,
     ViewMode,
+    column_title,
     visible_columns,
 )
 
@@ -67,10 +70,8 @@ class CostCodeColumnLevelDialog(QDialog):
         title: Optional[str] = None,
     ):
         super().__init__(parent)
-        from costflow.services.i18n import label as _lbl  # 条28
-
         # 条1: 可传 options/levels 复用于项目预算等「动态列」表(默认仍按 ViewMode 取主网格列)。
-        self.setWindowTitle(title or _lbl("配置「列」级别显示的列"))
+        self.setWindowTitle(title or _ui_t("ui.chrome.configure_columns_per_level"))
         self.resize(460, 540)
         self._mode = mode
         self._options = list(options) if options is not None else _column_options(mode)
@@ -88,10 +89,7 @@ class CostCodeColumnLevelDialog(QDialog):
 
         root = QVBoxLayout(self)
         tip = QLabel(
-            _lbl(
-                "勾选每个「列」级别要显示的列(第 4 级恒为全部列, 无需配置)。\n"
-                "身份列恒勾不可取消。改完保存即生效并永久记住。"
-            )
+            _ui_t("ui.chrome.check_the_columns_to_show_at_each_level_level_4_always_shows_all_identity_columns_are_always_on_saved_changes_apply_immediately_and_persist")
         )
         tip.setWordWrap(True)
         tip.setStyleSheet("color:#5b6573;")
@@ -105,7 +103,8 @@ class CostCodeColumnLevelDialog(QDialog):
             pl.setSpacing(2)
             active = set(sets.get(lv) or []) | self._mandatory
             for key, label in self._options:
-                cb = QCheckBox(f"{_lbl(label)}  ({key})", page)
+                display = column_title(key, label) if key in COLUMN_BY_KEY else str(label)
+                cb = QCheckBox(f"{display}  ({key})", page)
                 cb.setChecked(key in active)
                 if key in self._mandatory:
                     cb.setChecked(True)
@@ -116,7 +115,7 @@ class CostCodeColumnLevelDialog(QDialog):
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
             scroll.setWidget(page)
-            tabs.addTab(scroll, f"{_lbl('列集')} {lv}")
+            tabs.addTab(scroll, f"{_ui_t("ui.chrome.set")} {lv}")
         root.addWidget(tabs, 1)
 
         btns = QDialogButtonBox(

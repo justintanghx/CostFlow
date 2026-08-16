@@ -8,7 +8,10 @@
 
 from __future__ import annotations
 
+from costflow.services.i18n import t_for_language as _ui_t_for_language
+
 from .. import ui_colors
+from ..constants import UNCATEGORIZED_COST_CODE_BUCKET_ID
 from ..cost_rollup import (
     budget_leaf_codes,
     code_ancestors,
@@ -16,7 +19,7 @@ from ..cost_rollup import (
     hierarchy_rollup,
 )
 from ..services.outline import classify_cost_code_level
-from ..services.payment_timeline import MonthlyPaymentTimeline
+from ..services.payment_timeline import MonthlyPaymentTimeline, period_label_for_language
 from .grid import GridRow
 from .grid_columns import GridColumn
 
@@ -46,7 +49,21 @@ def month_column_key(month: str) -> str:
     return f"pay_m_{month}"
 
 
-def build_payment_columns(months: list[str]) -> list[GridColumn]:
+def payment_column_title_for_language(column: GridColumn, language: str) -> str:
+    """Translate a static payment column by key; preserve dynamic months."""
+
+    if str(column.key).startswith("pay_m_"):
+        return str(column.label)
+    from costflow.services.i18n import t_for_language
+
+    return t_for_language(
+        f"wd.payment.column.{column.key}", language, str(column.label)
+    )
+
+
+def build_payment_columns(
+    months: list[str], language: str | None = None, granularity: str = "month"
+) -> list[GridColumn]:
     """静态信息列(含预算/动态成本, 走科目口径) + 每个月一列(动态)。"""
     cols = [
         GridColumn("pay_code", "Cost Code", G_PAY_INFO, width=170),
@@ -59,9 +76,20 @@ def build_payment_columns(months: list[str]) -> list[GridColumn]:
         GridColumn("pay_surplus", "预算结余", G_PAY_INFO, is_amount=True, align="right", width=110),
         GridColumn("pay_paid", "累计已付款", G_PAY_INFO, is_amount=True, align="right", width=110),
     ]
+    if language is None:
+        from costflow.services.i18n import current_language
+
+        language = current_language()
     for m in months:
         cols.append(
-            GridColumn(month_column_key(m), m, G_PAY_MONTH, is_amount=True, align="right", width=88)
+            GridColumn(
+                month_column_key(m),
+                period_label_for_language(m, granularity, language),
+                G_PAY_MONTH,
+                is_amount=True,
+                align="right",
+                width=88,
+            )
         )
     return cols
 
@@ -93,7 +121,7 @@ def build_payment_rows(
     desc_by_code = desc_by_code or {}
     amounts_by_code = amounts_by_code or {}
     combined_by_code = combined_by_code or {}
-    from costflow.services.i18n import current_language, label_for_language
+    from costflow.services.i18n import current_language
 
     lang = language or current_language()
     months = list(timeline.months)
@@ -149,9 +177,14 @@ def build_payment_rows(
         _ainfo = amounts_by_code.get(code, {}) if amounts_by_code else {}
         _ovr_disp = _ainfo.get("overrun_display")
         _sur_disp = _ainfo.get("surplus_display")
+        code_display = (
+            _ui_t_for_language("bucket.cost_code.uncategorized", lang)
+            if code == UNCATEGORIZED_COST_CODE_BUCKET_ID
+            else combined_by_code.get(code, code)
+        )
         cells = {
             # item6: Code 列显 combined(code␠英文描述), 与科目视角一致(不再只显数字码)。
-            "pay_code": indent + combined_by_code.get(code, code),
+            "pay_code": indent + code_display,
             "pay_desc": _desc(code),
             "pay_budget": _fmt_amount(budget_own.get(code, 0.0)),  # own, 不卷
             # owner 2026-06-26: 动态/超支/结余 取层级口径(二级算·一级汇总二级·三级空), 与科目视角同源。
@@ -210,7 +243,7 @@ def build_payment_rows(
                 _tot_sur_has = True
         _tot_dynamic = round(_tot_incurred + _tot_un, 2)
         total_cells = {
-            "pay_code": label_for_language("合计", lang),
+            "pay_code": _ui_t_for_language("grid.column.collapsed_total", lang),
             "pay_desc": "",
             "pay_budget": _fmt_amount(_tot_budget),
             "pay_dynamic": _fmt_amount(_tot_dynamic),

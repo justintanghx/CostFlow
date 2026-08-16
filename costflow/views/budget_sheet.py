@@ -37,24 +37,31 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from costflow.services.error_guard import (
+    safe_error_message as _ui_error_message,
+)
+from costflow.services.i18n import t as _ui_t
 from costflow.services.outline import classify_cost_code_level, compute_outline_groups
 from costflow.views.outline_header import OutlineHeader
 
-_RECOG_HEADERS = ("Cost Code", "科目释义中文描述")
+_RECOG_HEADERS = (
+    ("wd.budget.recognition.cost_code", "Cost Code"),
+    ("wd.budget.recognition.description_zh", "科目释义中文描述"),
+)
 _RECOG_BG = QColor("#EAF3FF")  # 浅蓝: 标记这两列是软件识别列
 _SUMMARY_BG = QColor("#FFF3C4")  # 金色: 汇总行(权威预算金额行)整行高亮
 
 # 列标签确认行可选的业务字段(值=识别/求和用的字段键, 与 budget_import 一致)。
 COLUMN_FIELD_CHOICES = (
-    ("", "（不识别）"),
-    ("cost_code", "Cost Code 列"),
-    ("item", "名称/项目 列"),
-    ("description", "描述 列"),
-    ("unit", "单位 列"),
-    ("quantity", "数量 列"),
-    ("unit_price", "单价 列"),
-    ("budget", "预算金额 列"),
-    ("remark", "备注 列"),
+    ("", "wd.budget.field.none"),
+    ("cost_code", "wd.budget.field.cost_code"),
+    ("item", "wd.budget.field.item"),
+    ("description", "wd.budget.field.description"),
+    ("unit", "wd.budget.field.unit"),
+    ("quantity", "wd.budget.field.quantity"),
+    ("unit_price", "wd.budget.field.unit_price"),
+    ("budget", "wd.budget.field.budget"),
+    ("remark", "wd.budget.field.remark"),
 )
 # Freeze at most this many top rows. We freeze through the detected column-header row
 # (metadata + header) — NOT the source file's freeze_panes, which can be excessive
@@ -251,15 +258,14 @@ class BudgetSheetModel(QAbstractTableModel):
             if role != Qt.ItemDataRole.DisplayRole:
                 return None
             if section < 2:
-                from costflow.services.i18n import label
-
-                return label(_RECOG_HEADERS[section])
+                key, default = _RECOG_HEADERS[section]
+                return _ui_t(key, default)
             return get_column_letter(section - 1)  # original col 0 → 'A'
         if role == Qt.ItemDataRole.DisplayRole:
             # 行号(折叠/展开状态改由 _OutlineHeader 在左侧画 Excel 式 +/- 方框, 见 bug4)。
             return str(section + 1)
         if role == Qt.ItemDataRole.ToolTipRole and section in self._groups:
-            return "点击 +/- 方框或行号，折叠 / 展开该分组"
+            return _ui_t("wd.budget.outline_toggle_tip")
         if role == Qt.ItemDataRole.FontRole and section == self._summary_row:
             f = QFont()
             f.setBold(True)
@@ -912,12 +918,12 @@ class BudgetSheetWidget(QWidget):
             return
         menu = QMenu(self)
         if row == self.model.summary_row_index():
-            act = menu.addAction("取消汇总行")
+            act = menu.addAction(_ui_t("ui.view.budget_sheet.on_vheader_menu.action"))
         else:
-            act = menu.addAction("设为汇总行（权威预算金额）")
+            act = menu.addAction(_ui_t("ui.view.budget_sheet.on_vheader_menu.action_2"))
         # H1(owner 2026-06-23): 该行处于「识别合并」组(识别把不同科目的行错并了)→ 提供取消合并。
         act_unmerge = (
-            menu.addAction("取消识别合并单元格")
+            menu.addAction(_ui_t("ui.view.budget_sheet.on_vheader_menu.action_3"))
             if self.model.recog_merge_group_for_row(row) is not None
             else None
         )
@@ -933,30 +939,28 @@ class BudgetSheetWidget(QWidget):
         """Pin a single-row「列标签确认行」above the sheet: one dropdown per ORIGINAL column
         (col 0/1 are the static recognition cols), aligned to the data columns and synced on
         width + horizontal scroll. Changing a label re-runs recognition + persists (#4 确认行)."""
-        from costflow.services.i18n import label as _lbl
-
         n = self.model.columnCount()
         strip = QTableWidget(1, n, self)
         strip.horizontalHeader().setVisible(False)
-        strip.setVerticalHeaderLabels([_lbl("标签")])
+        strip.setVerticalHeaderLabels([_ui_t("ui.chrome.label")])
         strip.verticalHeader().setFixedWidth(self.table.verticalHeader().width())
         strip.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         strip.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         strip.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         strip.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        strip.setToolTip(_lbl("列标签确认行：选每列对应的业务含义（Cost Code/名称/预算金额…），改后立即重识别"))
-        for c, name in enumerate(_RECOG_HEADERS):  # 静态识别列
-            it = QTableWidgetItem(_lbl(name))
+        strip.setToolTip(_ui_t("ui.chrome.column_label_confirmation_row_select_the_business_meaning_of_each_column_cost_code_name_budget_amount_recognition_updates_immediately_after_changing"))
+        for c, (key, default) in enumerate(_RECOG_HEADERS):  # 静态识别列
+            it = QTableWidgetItem(_ui_t(key, default))
             it.setFlags(Qt.ItemFlag.ItemIsEnabled)
             it.setBackground(QBrush(_RECOG_BG))
-            it.setToolTip(_lbl("软件识别列（自动识别，可在单元格手动改）"))
+            it.setToolTip(_ui_t("ui.chrome.software_recognition_column_auto_recognized_can_manually_edit_in_cell"))
             strip.setItem(0, c, it)
         field_at = {v: k for k, v in self.model._field_index_map().items()}  # original_col → field
         for c in range(2, n):
             oc = c - 2
             combo = QComboBox(strip)
-            for value, label in COLUMN_FIELD_CHOICES:
-                combo.addItem(_lbl(label), value)
+            for value, key in COLUMN_FIELD_CHOICES:
+                combo.addItem(_ui_t(key), value)
             ix = combo.findData(field_at.get(oc, ""))
             combo.setCurrentIndex(ix if ix >= 0 else 0)
             combo.currentIndexChanged.connect(
@@ -1041,8 +1045,6 @@ class BudgetSheetWidget(QWidget):
             print(f"budget cell audit warning: {e}")
 
     def retranslate(self) -> None:
-        from costflow.services.i18n import label as _lbl
-
         if self.model.columnCount() > 0:
             self.model.headerDataChanged.emit(
                 Qt.Orientation.Horizontal,
@@ -1050,21 +1052,21 @@ class BudgetSheetWidget(QWidget):
                 self.model.columnCount() - 1,
             )
         if self._label_strip is not None:
-            self._label_strip.setVerticalHeaderLabels([_lbl("标签")])
+            self._label_strip.setVerticalHeaderLabels([_ui_t("ui.chrome.label")])
             self._label_strip.setToolTip(
-                _lbl("列标签确认行：选每列对应的业务含义（Cost Code/名称/预算金额…），改后立即重识别")
+                _ui_t("ui.chrome.column_label_confirmation_row_select_the_business_meaning_of_each_column_cost_code_name_budget_amount_recognition_updates_immediately_after_changing")
             )
-            for c, name in enumerate(_RECOG_HEADERS):
+            for c, (key, default) in enumerate(_RECOG_HEADERS):
                 item = self._label_strip.item(0, c)
                 if item is not None:
-                    item.setText(_lbl(name))
-                    item.setToolTip(_lbl("软件识别列（自动识别，可在单元格手动改）"))
+                    item.setText(_ui_t(key, default))
+                    item.setToolTip(_ui_t("ui.chrome.software_recognition_column_auto_recognized_can_manually_edit_in_cell"))
             for oc, combo in self._label_combos.items():
                 current = combo.currentData()
                 combo.blockSignals(True)
                 combo.clear()
-                for value, label in COLUMN_FIELD_CHOICES:
-                    combo.addItem(_lbl(label), value)
+                for value, key in COLUMN_FIELD_CHOICES:
+                    combo.addItem(_ui_t(key), value)
                 idx = combo.findData(current)
                 combo.setCurrentIndex(idx if idx >= 0 else 0)
                 combo.blockSignals(False)
@@ -1146,7 +1148,7 @@ class BudgetSheetWidget(QWidget):
             )
         except Exception as e:  # noqa: BLE001
             print(f"budget persist warning: {e}")
-            QMessageBox.warning(self, "预算编辑", f"保存失败:\n{e}")
+            QMessageBox.warning(self, _ui_t("ui.view.budget_sheet.persist.title"), _ui_error_message('ui.view.budget_sheet.persist.message', e, context='budget_sheet._persist'))
             self._restore_persisted_current(pid)
 
     def _detail_sum(self) -> float:

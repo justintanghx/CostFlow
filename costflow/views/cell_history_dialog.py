@@ -20,9 +20,15 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from costflow.services.i18n import label as _lbl, t
+from costflow.services.i18n import t
+from costflow.views.grid_columns import column_title
 
-_COLUMNS = ("时间", "用户", "原值", "新值")
+_COLUMN_KEYS = (
+    "dlg.cell_history.col.time",
+    "dlg.cell_history.col.user",
+    "dlg.cell_history.col.old",
+    "dlg.cell_history.col.new",
+)
 
 
 def _format_time(row) -> str:
@@ -46,6 +52,7 @@ class CellHistoryDialog(QDialog):
         self,
         history: Sequence,
         *,
+        column_key: str = "",
         column_label: str = "",
         details_text: str = "",
         parent: QWidget | None = None,
@@ -59,8 +66,11 @@ class CellHistoryDialog(QDialog):
         # #9(owner 2026-06-18): 单元格点开内容「挤成一坨」→ 加大窗口/留白, 详情框自动换行、够高、可读。
         layout.setContentsMargins(16, 14, 16, 14)
         layout.setSpacing(10)
+        display_column = (
+            column_title(column_key, column_label) if column_key else str(column_label or "")
+        )
         title = (
-            t("dlg.cell_history.heading_named").format(column=_lbl(column_label))
+            t("dlg.cell_history.heading_named").format(column=display_column)
             if column_label
             else t("dlg.cell_history.heading")
         )
@@ -82,9 +92,9 @@ class CellHistoryDialog(QDialog):
             )
             layout.addWidget(detail_box)
 
-        table = QTableWidget(0, len(_COLUMNS), self)
+        table = QTableWidget(0, len(_COLUMN_KEYS), self)
         table.setObjectName("cell_history_table")
-        table.setHorizontalHeaderLabels([_lbl(c) for c in _COLUMNS])
+        table.setHorizontalHeaderLabels([t(key) for key in _COLUMN_KEYS])
         table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.table = table

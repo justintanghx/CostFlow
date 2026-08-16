@@ -27,14 +27,63 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from .metrics_view import G_FIXED, MetricTable
+from costflow.cost_logic import area_type_translation_key
+from costflow.services.i18n import t as _ui_t
+from costflow.services.i18n import t_for_language as _ui_t_for_language
+
+from .metrics_view import (
+    G_FIXED,
+    MetricTable,
+    metric_column_title_for_language,
+    metric_group_title_for_language,
+)
 from .table_column_filter import attach_excel_column_filter
 
 _EDIT_ROLE = Qt.ItemDataRole.UserRole + 1
 _CONTRACT_ID_ROLE = Qt.ItemDataRole.UserRole + 2  # 条 5: 合同单方行携带 contract_id 供右键
+_AREA_TYPE_ROLE = Qt.ItemDataRole.UserRole + 3
 
 # 基准指标可选面积类型(owner 决策 17 确认、project_info_values 有值的): 下拉项 + 默认。
-BENCHMARK_OPTIONS = ["建筑面积", "生活面积", "车库面积", "外墙面积", "屋面面积"]
+BENCHMARK_OPTIONS = [
+    "building_area",
+    "living_area",
+    "garage_area",
+    "exterior_wall_area",
+    "roof_area",
+]
+_AREA_OPTION_KEYS = {
+    "building_area": "wd.metrics.area.building",
+    "living_area": "wd.metrics.area.living",
+    "garage_area": "wd.metrics.area.garage",
+    "exterior_wall_area": "wd.metrics.area.exterior_wall",
+    "roof_area": "wd.metrics.area.roof",
+    "建筑面积": "wd.metrics.area.building",
+    "生活面积": "wd.metrics.area.living",
+    "车库面积": "wd.metrics.area.garage",
+    "外墙面积": "wd.metrics.area.exterior_wall",
+    "屋面面积": "wd.metrics.area.roof",
+}
+
+
+def _metric_header_label(
+    table: MetricTable, column, language: str, *, include_group: bool
+) -> str:
+    group = metric_group_title_for_language(
+        column.group_id,
+        table.group_labels.get(column.group_id, ""),
+        language,
+    )
+    title = metric_column_title_for_language(column, language)
+    if include_group and group and column.group_id != G_FIXED:
+        return f"{group}\n{title}"
+    return title
+
+
+def _metric_cell_text(value: object, column_key: str, language: str) -> str:
+    raw = str(value or "")
+    if column_key in {"mx_benchmark", "mc_benchmark"} and raw:
+        return _ui_t_for_language(area_type_translation_key(raw), language, raw)
+    return raw
 
 
 class _AreaTypeDelegate(QStyledItemDelegate):
@@ -54,17 +103,32 @@ class _AreaTypeDelegate(QStyledItemDelegate):
         self._options = []
 
     def createEditor(self, parent, option, index):
+        from costflow.services.i18n import current_language, t_for_language
+
         cb = QComboBox(parent)
-        cb.addItems(self._options)
+        language = current_language()
+        for value in self._options:
+            key = _AREA_OPTION_KEYS.get(value, "")
+            cb.addItem(t_for_language(key, language, value) if key else value, value)
         return cb
 
     def setEditorData(self, editor, index):
-        cur = str(index.data() or "")
-        i = editor.findText(cur)
+        cur = str(index.data(_AREA_TYPE_ROLE) or index.data() or "")
+        i = editor.findData(cur)
         editor.setCurrentIndex(i if i >= 0 else 0)
 
     def setModelData(self, editor, model, index):
-        model.setData(index, editor.currentText(), Qt.ItemDataRole.EditRole)
+        from costflow.services.i18n import current_language
+
+        value = str(editor.currentData() or "")
+        model.setData(index, value, _AREA_TYPE_ROLE)
+        model.setData(
+            index,
+            _ui_t_for_language(
+                area_type_translation_key(value), current_language(), value
+            ),
+            Qt.ItemDataRole.EditRole,
+        )
 
 
 class MetricsViewWidget(QWidget):
@@ -128,7 +192,7 @@ class MetricsViewWidget(QWidget):
     def retranslate(self) -> None:
         """语言切换后重译三子标签名 + 列名(req#4 E-M4 / 条28)。已加载过 → 重建表让列名即时随
         语言(保留当前子标签); 否则只改标签名(内容下次 load 随语言)。"""
-        from costflow.services.i18n import current_language, label_for_language, t
+        from costflow.services.i18n import current_language, t
         names = [
             t("wd.metrics.tab_building"),
             t("wd.metrics.tab_benchmark"),
@@ -137,9 +201,13 @@ class MetricsViewWidget(QWidget):
         for i, name in enumerate(names):
             if i < self._tabs.count():
                 self._tabs.setTabText(i, name)
+        for button in self.findChildren(QPushButton):
+            key = str(button.property("costflow_i18n_key") or "")
+            if key:
+                button.setText(t(key))
         lang = current_language()
         if self._contract_filter_btn is not None:
-            self._contract_filter_btn.setToolTip(label_for_language("筛选合同单方 Cost Code", lang))
+            self._contract_filter_btn.setToolTip(_ui_t_for_language("ui.chrome.filter_contract_unit_rate_cost_codes", lang))
         for kind in ("building", "benchmark", "contract"):
             self._retranslate_kind(kind, lang)
 
@@ -162,23 +230,38 @@ class MetricsViewWidget(QWidget):
             model = model.sourceModel()
         if not isinstance(model, QStandardItemModel):
             return
-        from costflow.services.i18n import label_for_language
-
         headers = []
         for c in table.columns:
-            grp = label_for_language(table.group_labels.get(c.group_id, ""), language)
-            two = kind in ("building", "benchmark") and grp and c.group_id != G_FIXED
             headers.append(
-                f"{grp}\n{label_for_language(c.label, language)}"
-                if two
-                else label_for_language(c.label, language)
+                _metric_header_label(
+                    table,
+                    c,
+                    language,
+                    include_group=kind in ("building", "benchmark"),
+                )
             )
         model.setHorizontalHeaderLabels(headers)
         last = model.rowCount() - 1
-        if last >= 0:
+        if last >= 0 and table.rows[last].row_id == "__metric_total__":
             first = model.item(last, 0)
-            if first is not None and first.text() in {"合计（当前筛选）", "Total (Current Filter)"}:
-                first.setText(label_for_language("合计（当前筛选）", language))
+            if first is not None:
+                first.setText(
+                    _ui_t_for_language("status.current_filter_total", language)
+                )
+        for row_index in range(model.rowCount()):
+            for column_index, column in enumerate(table.columns):
+                if column.key not in {"mx_benchmark", "mc_benchmark"}:
+                    continue
+                item = model.item(row_index, column_index)
+                if item is None:
+                    continue
+                value = str(item.data(_AREA_TYPE_ROLE) or "")
+                if value:
+                    item.setText(
+                        _ui_t_for_language(
+                            area_type_translation_key(value), language, value
+                        )
+                    )
 
     def load(
         self,
@@ -238,15 +321,13 @@ class MetricsViewWidget(QWidget):
     def _install_contract_filter_button(self) -> None:
         if self._tabs.count() < 3:
             return
-        from costflow.services.i18n import label as _lbl
-
         old_btn = self._contract_filter_btn
         if old_btn is not None:
             old_btn.deleteLater()
         btn = QToolButton(self._tabs)
         btn.setText("▾")
         btn.setAutoRaise(True)
-        btn.setToolTip(_lbl("筛选合同单方 Cost Code"))
+        btn.setToolTip(_ui_t("ui.chrome.filter_contract_unit_rate_cost_codes"))
         btn.setEnabled(bool(self._contract_filter_options))
         btn.clicked.connect(self._open_contract_filter_menu)
         self._contract_filter_btn = btn
@@ -256,10 +337,8 @@ class MetricsViewWidget(QWidget):
         btn = self._contract_filter_btn
         if btn is None:
             return
-        from costflow.services.i18n import label as _lbl
-
         menu = QMenu(self)
-        all_action = menu.addAction(_lbl("全部"))
+        all_action = menu.addAction(_ui_t("wd.report.filter_all"))
         all_action.setCheckable(True)
         all_action.setChecked(not self._contract_filter_keys)
         all_action.triggered.connect(self._clear_contract_filter)
@@ -323,8 +402,13 @@ class MetricsViewWidget(QWidget):
         h.setSpacing(4)
         grp = QButtonGroup(bar)
         grp.setExclusive(True)
-        for mode, label in (("all", "全部"), ("budget", "预算"), ("dynamic", "动态")):
-            btn = QPushButton(label, bar)
+        for mode, key, default in (
+            ("all", "wd.metrics.measure.all", "全部"),
+            ("budget", "wd.metrics.measure.budget", "预算"),
+            ("dynamic", "wd.metrics.measure.dynamic", "动态"),
+        ):
+            btn = QPushButton(_ui_t(key, default), bar)
+            btn.setProperty("costflow_i18n_key", key)
             btn.setCheckable(True)
             btn.setChecked(mode == "all")
             btn.setMaximumWidth(72)
@@ -333,10 +417,9 @@ class MetricsViewWidget(QWidget):
             h.addWidget(btn)
         h.addStretch(1)
         # 条5: 项目列太多不便横拖 → 「跳转项目」按钮, 弹可搜索项目浮层, 选中横向滚到该项目列组。
-        from costflow.services.i18n import label as _lbl
-
-        jump = QPushButton(_lbl("跳转项目") + " ▾", bar)
-        jump.setToolTip(_lbl("快速定位到某个项目的列"))
+        jump = QPushButton(_ui_t("wd.payment.jump_empty_title") + " ▾", bar)
+        jump.setProperty("costflow_i18n_key", "wd.metrics.jump")
+        jump.setToolTip(_ui_t("ui.chrome.quick_locate_a_project_column"))
         jump.clicked.connect(lambda _c=False, k=kind: self._jump_to_project(k))
         h.addWidget(jump)
         self._measure_groups[kind] = grp  # 保活, 否则按钮组被回收
@@ -375,7 +458,12 @@ class MetricsViewWidget(QWidget):
         choices = self._project_choices(disp)
         if not choices:
             return
-        dlg = ProjectPickerDialog(choices, multi=False, title="跳转到项目", parent=self)
+        dlg = ProjectPickerDialog(
+            choices,
+            multi=False,
+            title=_ui_t("wd.payment.jump_dialog_title"),
+            parent=self,
+        )
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
         sel = dlg.selected_ids()
@@ -432,13 +520,15 @@ class MetricsViewWidget(QWidget):
 
     def _build_table_view(self, kind: str, table: MetricTable, two_line: bool) -> QWidget:
         model = QStandardItemModel(len(table.rows), len(table.columns), self)
-        from costflow.services.i18n import label as _lbl  # 条28: 列名随语言翻译(项目名原样)
+        from costflow.services.i18n import current_language
 
-        headers = []
-        for c in table.columns:
-            grp = _lbl(table.group_labels.get(c.group_id, ""))
-            two = two_line and grp and c.group_id != G_FIXED
-            headers.append(f"{grp}\n{_lbl(c.label)}" if two else _lbl(c.label))
+        language = current_language()
+        headers = [
+            _metric_header_label(
+                table, c, language, include_group=two_line
+            )
+            for c in table.columns
+        ]
         model.setHorizontalHeaderLabels(headers)
         right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         from PyQt6.QtGui import QBrush, QColor
@@ -451,12 +541,15 @@ class MetricsViewWidget(QWidget):
                 has_bg = True
             lvl = int(getattr(row, "cost_code_level", 0) or 0)
             for ci, col in enumerate(table.columns):
-                text = str(row.cells.get(col.key, ""))
+                raw_text = str(row.cells.get(col.key, ""))
+                text = _metric_cell_text(raw_text, col.key, language)
                 # owner 2026-06-12: 建面/基准矩阵 Cost Code 列按一/二/三级缩进显示(像科目视角缩进树);
                 # 仅改显示, raw_cells 裸码 + 导出值(row.cells)不带缩进 → 筛选/编辑/导出不受影响。
                 if col.key == "mx_code" and 1 < lvl <= 3:
                     text = "　　" * (lvl - 1) + text
                 item = QStandardItem(text)
+                if col.key in {"mx_benchmark", "mc_benchmark"}:
+                    item.setData(raw_text, _AREA_TYPE_ROLE)
                 # 条7: 合计行(is_group)整行不可编辑(基准指标列等也不让改)。
                 editable = bool(col.editable or (col.key in row.editable_override)) and not getattr(
                     row, "is_group", False
@@ -576,7 +669,7 @@ class MetricsViewWidget(QWidget):
         if not cid:
             return
         menu = QMenu(view)
-        act = menu.addAction("打开该合同涉及流程…")
+        act = menu.addAction(_ui_t("ui.chrome.open_contract_processes"))
         if menu.exec(view.viewport().mapToGlobal(pos)) is act:
             self.contractProcessesRequested.emit(str(cid))
 
@@ -586,12 +679,17 @@ class MetricsViewWidget(QWidget):
         payload = item.data(_EDIT_ROLE)
         if not payload:
             return
-        self.edited.emit(payload["kind"], payload["ident"], payload["key"], item.text())
+        value = (
+            str(item.data(_AREA_TYPE_ROLE) or "")
+            if payload["key"] in {"mx_benchmark", "mc_benchmark"}
+            else item.text()
+        )
+        self.edited.emit(payload["kind"], payload["ident"], payload["key"], value)
 
     def export_current_sheet(self, language: str | None = None) -> list:
         """Return a single ExportSheet for the currently visible metrics tab."""
         from ..services.excel_workbook_export import ExportCell, ExportColumn, ExportSheet
-        from ..services.i18n import current_language, label_for_language, t_for_language
+        from ..services.i18n import current_language, t_for_language
 
         kind = self.current_kind()
         lang = language or current_language()
@@ -608,12 +706,9 @@ class MetricsViewWidget(QWidget):
             return []
         ecols = []
         for c in table.columns:
-            grp = table.group_labels.get(c.group_id, "")
-            label = (
-                f"{label_for_language(grp, lang)} {label_for_language(c.label, lang)}".strip()
-                if (grp and c.group_id != G_FIXED)
-                else label_for_language(c.label, lang)
-            )
+            label = _metric_header_label(
+                table, c, lang, include_group=True
+            ).replace("\n", " ")
             ecols.append(
                 ExportColumn(
                     c.key,
@@ -623,17 +718,22 @@ class MetricsViewWidget(QWidget):
                 )
             )
         erows = [
-            [ExportCell(value=row.cells.get(c.key, "")) for c in table.columns]
+            [
+                ExportCell(value=_metric_cell_text(row.cells.get(c.key, ""), c.key, lang))
+                for c in table.columns
+            ]
             for row in table.rows
         ]
-        if erows and erows[-1] and erows[-1][0].value in {"合计（当前筛选）", "Total (Current Filter)"}:
-            erows[-1][0].value = label_for_language("合计（当前筛选）", lang)
+        if erows and erows[-1] and table.rows[-1].row_id == "__metric_total__":
+            erows[-1][0].value = _ui_t_for_language(
+                "status.current_filter_total", lang
+            )
         return [
             ExportSheet(
                 name=(
                     t_for_language(names[kind][0], lang, names[kind][1])
                     if kind in names
-                    else label_for_language("指标分析", lang)
+                    else _ui_t_for_language("view.metrics", lang)
                 ),
                 columns=ecols,
                 rows=erows,
@@ -644,7 +744,7 @@ class MetricsViewWidget(QWidget):
     def export_sheets(self, language: str | None = None) -> list:
         """三子标签整理成带样式导出用的 ExportSheet 列表; 无数据返回空。大改造III(req6)。"""
         from ..services.excel_workbook_export import ExportCell, ExportColumn, ExportSheet
-        from ..services.i18n import current_language, label_for_language, t_for_language
+        from ..services.i18n import current_language, t_for_language
 
         lang = language or current_language()
 
@@ -653,12 +753,9 @@ class MetricsViewWidget(QWidget):
                 return None
             ecols = []
             for c in table.columns:
-                grp = table.group_labels.get(c.group_id, "")
-                label = (
-                    f"{label_for_language(grp, lang)} {label_for_language(c.label, lang)}".strip()
-                    if (grp and c.group_id != G_FIXED)
-                    else label_for_language(c.label, lang)
-                )
+                label = _metric_header_label(
+                    table, c, lang, include_group=True
+                ).replace("\n", " ")
                 ecols.append(
                     ExportColumn(
                         c.key,
@@ -668,14 +765,18 @@ class MetricsViewWidget(QWidget):
                     )
                 )
             erows = [
-                [ExportCell(value=row.cells.get(c.key, "")) for c in table.columns]
+                [
+                    ExportCell(
+                        value=_metric_cell_text(row.cells.get(c.key, ""), c.key, lang)
+                    )
+                    for c in table.columns
+                ]
                 for row in table.rows
             ]
-            if erows and erows[-1] and erows[-1][0].value in {
-                "合计（当前筛选）",
-                "Total (Current Filter)",
-            }:
-                erows[-1][0].value = label_for_language("合计（当前筛选）", lang)
+            if erows and erows[-1] and table.rows[-1].row_id == "__metric_total__":
+                erows[-1][0].value = _ui_t_for_language(
+                    "status.current_filter_total", lang
+                )
             return ExportSheet(
                 name=t_for_language(name_key, lang, name_default),
                 columns=ecols,

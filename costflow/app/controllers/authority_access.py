@@ -6,7 +6,17 @@ import time
 
 from PyQt6.QtWidgets import QMessageBox
 
+from costflow.services.error_guard import (
+    record_error_diagnostic,
+)
+from costflow.services.error_guard import (
+    safe_error_message as _ui_error_message,
+)
+from costflow.services.error_guard import (
+    safe_permission_detail as _ui_permission_detail,
+)
 from costflow.services.i18n import t
+from costflow.services.i18n import t as _ui_t
 
 
 class AuthorityAccessMixin:
@@ -254,7 +264,7 @@ class AuthorityAccessMixin:
                 QMessageBox.warning(
                     self,
                     str(title),
-                    f"当前用户无该项导入权限：\n{decision.reason}",
+                    _ui_permission_detail(decision.reason, context='authority_access.resume_import'),
                 )
                 return
             on_allowed()
@@ -293,7 +303,7 @@ class AuthorityAccessMixin:
             QMessageBox.warning(
                 self,
                 str(title),
-                f"权限检查失败：\n{self._v2_permission_snapshot_error}",
+                _ui_t('permission.check_failed.message'),
             )
 
     def _v2_clear_permission_snapshot(self) -> None:
@@ -441,19 +451,19 @@ class AuthorityAccessMixin:
         ro = self.__dict__.get("_costflow_readonly_reason")
         if ro:
             QMessageBox.warning(
-                self, title, f"软件版本过旧，已进入只读模式：\n{ro}\n\n请更新到最新版后再导入。"
+                self, title, _ui_t('import.readonly_version.message')
             )
             return False
         session_ro = self.__dict__.get("_costflow_session_readonly_reason")
         if session_ro:
             QMessageBox.warning(
-                self, title, f"当前离线会话已进入只读模式：\n{session_ro}\n\n请联网重新登录后再导入。"
+                self, title, _ui_t('import.readonly_offline_session.message')
             )
             return False
         try:
             decision = self._v2_permission_decision(action)
         except Exception as exc:
-            QMessageBox.warning(self, title, f"权限检查失败：\n{exc}")
+            QMessageBox.warning(self, title, _ui_error_message('permission.check_failed.message', exc, context='authority_access._v2_guard_import'))
             return False
         if not decision.allowed:
             request = self.__dict__.get("_v2_permission_snapshot_request")
@@ -470,11 +480,11 @@ class AuthorityAccessMixin:
                     on_allowed,
                 )
                 self._v2_publish_permission_status(
-                    "正在刷新云端权限，验证完成后将继续导入。",
+                    _ui_t("ui.controller.authority_access.v2_guard_import.text"),
                     error=False,
                 )
                 return False
-            QMessageBox.warning(self, title, f"当前用户无该项导入权限：\n{decision.reason}")
+            QMessageBox.warning(self, title, _ui_permission_detail(decision.reason, context='authority_access._v2_guard_import'))
             return False
         return True
 
@@ -592,7 +602,14 @@ class AuthorityAccessMixin:
             row.editable_override.difference_update(
                 key for key in list(row.editable_override) if key.startswith("custom_")
             )
-            row.tooltips[tooltip_key] = f"当前用户无编辑权限：{decision.reason}"
+            diagnostics_id = record_error_diagnostic(
+                PermissionError(str(decision.reason or "permission denied")),
+                context="authority_access.row_permission",
+            )
+            row.tooltips[tooltip_key] = {
+                "message_key": "grid.tooltip.permission_denied",
+                "params": {"diagnostics_id": diagnostics_id},
+            }
 
     def _v2_open_scoped_project_window(self, row_id: str):
         """Open one project scope from the currently presented authoritative row."""
@@ -608,8 +625,8 @@ class AuthorityAccessMixin:
         if not project_id:
             QMessageBox.information(
                 self,
-                "独立项目窗口",
-                "当前行没有可用 Project ID。",
+                _ui_t("ui.chrome.scoped_project_window"),
+                _ui_t("ui.chrome.no_available_project_id_for_current_row"),
             )
             return None
         return self._v2_open_scoped_cost_summary_window("project_id", project_id)
@@ -867,7 +884,7 @@ class AuthorityAccessMixin:
         runtime = getattr(self, "_v2_cloud_runtime_instance", lambda: None)()
         if runtime is None:
             dialog.set_authority_unavailable(
-                "Cloud session is unavailable; scoped business data is hidden."
+                {"message_key": "dlg.scoped.authority.session_unavailable"}
             )
             return False
 
@@ -885,7 +902,7 @@ class AuthorityAccessMixin:
         )
         if not project_ids:
             dialog.set_authority_unavailable(
-                "Verified cloud project scope is empty; local fallback is disabled."
+                {"message_key": "dlg.scoped.authority.scope_empty"}
             )
             return False
 
@@ -933,7 +950,7 @@ class AuthorityAccessMixin:
         workers = self.__dict__.setdefault("_v2_scoped_bundle_workers", {})
         requests[dialog_id] = (generation, identity, dialog)
         dialog.set_authority_loading(
-            "Loading verified cloud scope snapshots; stale rows are hidden."
+            {"message_key": "dlg.scoped.authority.loading"}
         )
         worker = CloudScopeBundleWorker(
             runtime=runtime,
@@ -1024,7 +1041,7 @@ class AuthorityAccessMixin:
         )
         if tuple(identity) != current_identity:
             dialog.set_authority_unavailable(
-                "Cloud session or scope changed; stale scoped rows remain hidden."
+                {"message_key": "dlg.scoped.authority.session_scope_changed"}
             )
             return
         session_identity = tuple(dict(result or {}).get("session_identity") or ())
@@ -1037,7 +1054,7 @@ class AuthorityAccessMixin:
             )
         ):
             dialog.set_authority_unavailable(
-                "Cloud session identity changed; scoped business data is hidden."
+                {"message_key": "dlg.scoped.authority.session_identity_changed"}
             )
             return
 
@@ -1056,7 +1073,7 @@ class AuthorityAccessMixin:
         )
         if len(snapshots) != len(expected_modes):
             dialog.set_authority_unavailable(
-                "Cloud scoped authority bundle is incomplete."
+                {"message_key": "dlg.scoped.authority.bundle_incomplete"}
             )
             return
         rows_by_mode = {}
@@ -1097,8 +1114,15 @@ class AuthorityAccessMixin:
                 revision=revision,
             )
         except Exception as exc:
+            diagnostics_id = record_error_diagnostic(
+                exc,
+                context="authority_access.scoped_bundle_validation",
+            )
             dialog.set_authority_unavailable(
-                f"Cloud scoped authority validation failed: {exc}"
+                {
+                    "message_key": "dlg.scoped.authority.validation_failed",
+                    "params": {"diagnostics_id": diagnostics_id},
+                }
             )
 
     def _v2_on_scoped_workbench_bundle_failed(
@@ -1114,8 +1138,15 @@ class AuthorityAccessMixin:
         if self._v2_scoped_auth_failure(error):
             self._v2_on_cloud_session_lost(str(error))
             return
+        diagnostics_id = record_error_diagnostic(
+            error,
+            context="authority_access.scoped_bundle_load",
+        )
         dialog.set_authority_unavailable(
-            f"Cloud scoped authority is unavailable; local fallback is disabled: {error}"
+            {
+                "message_key": "dlg.scoped.authority.load_failed",
+                "params": {"diagnostics_id": diagnostics_id},
+            }
         )
 
     def _v2_take_scoped_bundle_request(self, generation: int, identity):
@@ -1135,7 +1166,7 @@ class AuthorityAccessMixin:
         )
         return dialog, tuple(identity[3])
 
-    def _v2_clear_scoped_workbench_authority(self, reason: str) -> None:
+    def _v2_clear_scoped_workbench_authority(self, reason: object) -> None:
         """Cancel every scoped generation and hide all previously verified rows."""
         self._v2_scoped_bundle_generation = int(
             self.__dict__.get("_v2_scoped_bundle_generation") or 0
@@ -1152,7 +1183,7 @@ class AuthorityAccessMixin:
         self._nav_cloud_project_catalog_revision = ""
         for dialog in tuple(getattr(self, "_v2_scoped_dialogs", ()) or ()):
             try:
-                dialog.set_authority_unavailable(str(reason or "Cloud authority is unavailable."))
+                dialog.set_authority_unavailable(reason)
             except RuntimeError:
                 continue
 
@@ -1184,8 +1215,8 @@ class AuthorityAccessMixin:
         if not keys:
             QMessageBox.information(
                 self,
-                "独立作用域窗口",
-                "请先选择至少一个作用域。",
+                _ui_t("ui.chrome.scoped_window"),
+                _ui_t("ui.chrome.please_select_at_least_one_scope"),
             )
             return None
         scope = Scope(scope_type, keys[0], keys)
@@ -1203,8 +1234,8 @@ class AuthorityAccessMixin:
             if view_mode is None:
                 QMessageBox.information(
                     self,
-                    "独立作用域窗口",
-                    f"未注册的模块操作：{action_id}",
+                    _ui_t("ui.chrome.scoped_window"),
+                    _ui_t("ui.controller.authority_access.module_action.message").format(action_id=action_id),
                 )
                 return
             self._nav_apply_scoped(scope, view_mode)
@@ -1220,8 +1251,8 @@ class AuthorityAccessMixin:
             if not project_ids:
                 QMessageBox.warning(
                     self,
-                    "Cloud scope unavailable",
-                    "Verified cloud project scope is empty; local fallback is disabled.",
+                    _ui_t('scope.cloud_unavailable.title'),
+                    _ui_t('scope.verified_project_empty.message'),
                 )
                 return None
             dialog_kwargs.update(

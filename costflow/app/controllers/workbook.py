@@ -17,6 +17,8 @@ from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QMessageBox
 
 from costflow.paths import inputs_dir
+from costflow.services.error_guard import safe_error_message as _ui_error_message
+from costflow.services.i18n import t as _ui_t
 from costflow.workers import SplitPrecomputeWorker
 
 
@@ -85,8 +87,8 @@ class WorkbookMixin:
             if snap:
                 reply = QMessageBox.question(
                     self,
-                    "上次启动异常",
-                    f"检测到上次运行未正常退出。\n\n是否查看自动缓存快照：\n{os.path.basename(snap.path)}",
+                    _ui_t("ui.chrome.last_startup_failed"),
+                    _ui_t("workbook.recovery.previous_exit.prompt").format(snapshot_name=os.path.basename(snap.path)),
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 )
                 if reply == QMessageBox.StandardButton.Yes:
@@ -332,8 +334,8 @@ class WorkbookMixin:
         if not startup:
             QMessageBox.information(
                 self,
-                "Cloud data unavailable",
-                "CostFlow could not refresh data from Business API. Check network, login state, or contact an administrator.",
+                _ui_t('ui.workbook.cloud_data_unavailable.title'),
+                _ui_t('ui.workbook.cloud_data_unavailable.message'),
             )
 
     def _set_business_api_source_unavailable(self) -> None:
@@ -352,10 +354,10 @@ class WorkbookMixin:
                 mode=mode,
                 hidden_keys=set(getattr(self, "_v2_hidden_keys", set()) or ()),
             )
-        self.lbl_excel_status.setText("Business API cloud data unavailable (read-only)")
+        self.lbl_excel_status.setText(_ui_t('ui.workbook.source_unavailable.status'))
         self.lbl_excel_status.setStyleSheet("color: #d93025; font-weight: bold;")
         self.lbl_excel_status.setToolTip(
-            "No validated Business API source snapshot is available. Local source data is not used."
+            _ui_t('ui.workbook.source_unavailable.tooltip')
         )
 
     def _v2_business_api_source_rows_available_for_runtime(self) -> bool:
@@ -486,10 +488,10 @@ class WorkbookMixin:
         self._business_api_flow_projection_result = None
         self._business_api_flow_projection_read_only = True
         self._business_api_flow_projection_error = str(error or "Business API is unavailable")
-        self.lbl_excel_status.setText("Business API flow projection unavailable (read-only)")
+        self.lbl_excel_status.setText(_ui_t('ui.workbook.projection_unavailable.status'))
         self.lbl_excel_status.setStyleSheet("color: #d93025; font-weight: bold;")
         self.lbl_excel_status.setToolTip(
-            f"{self._business_api_flow_projection_error}. Local flow data is not used."
+            _ui_t('ui.workbook.projection_unavailable.tooltip')
         )
         if hasattr(self, "_v2_refresh_grid"):
             self._v2_refresh_grid()
@@ -528,20 +530,34 @@ class WorkbookMixin:
         self._business_api_flow_projection_read_only = True
         self._business_api_flow_projection_error = str(result.diagnostic or "")
         count = len(result.detail_rows)
-        if result.source == "api_live":
-            text = f"Business API flow projection refreshed: {count} rows (read-only)"
-            color = "#174ea6"
-            tooltip = "Cloud projection is authoritative; local flow compute is disabled."
-        else:
+        source_kind = "live" if result.source == "api_live" else "cache"
+        if source_kind == "cache":
             self._business_api_flow_projection_state = "api_cache"
-            text = f"Business API cached flow projection loaded: {count} rows (read-only)"
-            color = "#b06000"
-            tooltip = "Encrypted flow projection cache was validated online for this session."
-        self.lbl_excel_status.setText(text)
-        self.lbl_excel_status.setStyleSheet(f"color: {color}; font-weight: bold;")
-        self.lbl_excel_status.setToolTip(tooltip)
+        self._business_api_flow_projection_display = {
+            "source_kind": source_kind,
+            "row_count": count,
+        }
+        self._render_business_api_flow_projection_status()
         if hasattr(self, "_v2_refresh_grid"):
             self._v2_refresh_grid()
+
+    def _render_business_api_flow_projection_status(self) -> None:
+        state = getattr(self, "_business_api_flow_projection_display", None)
+        if not isinstance(state, dict):
+            return
+        source_kind = str(state.get("source_kind") or "cache")
+        count = int(state.get("row_count") or 0)
+        if source_kind == "live":
+            text_key = "workbook.projection.live"
+            tooltip_key = "workbook.projection.live_tooltip"
+            color = "#174ea6"
+        else:
+            text_key = "workbook.projection.cache"
+            tooltip_key = "workbook.projection.cache_tooltip"
+            color = "#b06000"
+        self.lbl_excel_status.setText(_ui_t(text_key).format(count=count))
+        self.lbl_excel_status.setStyleSheet(f"color: {color}; font-weight: bold;")
+        self.lbl_excel_status.setToolTip(_ui_t(tooltip_key))
 
     def _load_business_api_default_source_snapshot(self) -> bool:
         db = getattr(self, "_costflow_db", None)
@@ -627,13 +643,17 @@ class WorkbookMixin:
             if hasattr(self, "_v2_refresh_grid"):
                 self._v2_refresh_grid()
         except Exception as exc:
-            self._on_business_api_source_read_failed(generation, str(exc))
+            self._on_business_api_source_read_failed(generation, exc)
 
-    def _on_business_api_source_read_failed(self, generation: int, error: str) -> None:
+    def _on_business_api_source_read_failed(self, generation: int, error: object) -> None:
         guard = getattr(self, "_business_api_source_read_guard", None)
         if guard is None or not guard.is_current(generation):
             return
-        self._business_api_source_read_error = str(error or "Business API validation failed")
+        self._business_api_source_read_error = _ui_error_message(
+            "workbook.source_read.unavailable",
+            error,
+            context="workbook._on_business_api_source_read_failed",
+        )
         self._set_business_api_source_unavailable()
         self.lbl_excel_status.setToolTip(self._business_api_source_read_error)
 
@@ -661,12 +681,11 @@ class WorkbookMixin:
             self._business_api_source_runtime_state = "api_cache"
             self._business_api_source_read_only = False
             self.lbl_excel_status.setText(
-                f"Business API cached source rows loaded: {len(result.records)} "
-                "(validated online)"
+                _ui_t('ui.workbook.source_cache_loaded').format(record_count=len(result.records))
             )
             self.lbl_excel_status.setStyleSheet("color: #b06000; font-weight: bold;")
             self.lbl_excel_status.setToolTip(
-                "Business API cache was validated online for this session."
+                _ui_t('ui.workbook.source_cache_validated')
             )
             projection = getattr(self, "_business_api_flow_projection_result", None)
             if projection is not None:
@@ -674,7 +693,7 @@ class WorkbookMixin:
             return
         self._business_api_source_runtime_state = "api_live"
         self._business_api_source_read_only = False
-        self.lbl_excel_status.setText(f"Business API cloud source rows refreshed: {len(result.records)}")
+        self.lbl_excel_status.setText(_ui_t('ui.workbook.source_refreshed').format(record_count=len(result.records)))
         self.lbl_excel_status.setStyleSheet("color: #174ea6; font-weight: bold;")
         self.lbl_excel_status.setToolTip("")
         projection = getattr(self, "_business_api_flow_projection_result", None)
@@ -687,7 +706,7 @@ class WorkbookMixin:
         if loading and (
             self.lark_refresh_progress.isVisible() or self.ramp_refresh_progress.isVisible()
         ):
-            text = "正在展示数据"
+            text = _ui_t("workbook.loading.showing_data")
         if text:
             self.lbl_excel_status.setText(text)
             self.lbl_excel_status.setStyleSheet("color: #174ea6; font-weight: bold;")
@@ -828,12 +847,12 @@ class WorkbookMixin:
             self._v2_startup_apply_filters()
             self._schedule_presenter_cache_warm()
 
-            self.lbl_excel_status.setText(f"已导入 {len(records)} 条源数据 (v2)")
+            self.lbl_excel_status.setText(_ui_t("workbook.import.source_records_loaded").format(record_count=len(records)))
             self.lbl_excel_status.setStyleSheet("color: #188038; font-weight: bold;")
             if warnings:
                 preview = "\n".join(warnings[:5])
                 more = f"\n…另有 {len(warnings) - 5} 条警告" if len(warnings) > 5 else ""
-                self.lbl_excel_status.setToolTip(f"表头警告：\n{preview}{more}")
+                self.lbl_excel_status.setToolTip(_ui_t("workbook.import.header_warnings").format(preview=preview, more=more))
             if self.lark_refresh_progress.isVisible() or self.ramp_refresh_progress.isVisible():
                 self.lark_refresh_progress.setValue(100)
                 self.lark_refresh_progress.setFormat("100%")
@@ -846,7 +865,7 @@ class WorkbookMixin:
             eff_silent = self.silent_excel_load if silent is None else silent
             if not eff_silent:
                 QMessageBox.information(
-                    self, "导入完成", f"已导入 {len(records)} 行 Lark/Ramp 数据 (v2 管线)。"
+                    self, _ui_t("ui.chrome.import_complete"), _ui_t("workbook.import.lark_ramp_complete").format(record_count=len(records))
                 )
             self.silent_excel_load = False
         except Exception as e:
@@ -1036,13 +1055,11 @@ class WorkbookMixin:
             if getattr(self, "_v2_recompute_kind", None) == "version":
                 # 更新后强制完整重算: 让用户明白这是「软件已更新, 一次性按新算法重算」, 不是卡死。
                 self.lbl_excel_status.setText(
-                    f"软件已更新，正在按新版本重新计算全部数据（一次性，{missing_count:,} / "
-                    f"{total_count:,} 条，确保新算法生效）…"
+                    _ui_t("workbook.recompute.version_upgrade_progress").format(missing_count=missing_count, total_count=total_count)
                 )
             else:
                 self.lbl_excel_status.setText(
-                    f"界面已先显示现有结果；后台重新识别 {missing_count:,} / {total_count:,} 条，"
-                    "完成后自动更新…"
+                    _ui_t("workbook.recompute.background_progress").format(missing_count=missing_count, total_count=total_count)
                 )
             self.lbl_excel_status.setStyleSheet("color: #174ea6; font-weight: bold;")
         except Exception:
@@ -1078,9 +1095,15 @@ class WorkbookMixin:
         except Exception as e:  # noqa: BLE001
             print(f"deferred source reload warning: {e}")
 
-    def _on_split_precompute_progress(self, done: int, total: int, message: str):
+    def _on_split_precompute_progress(self, done: int, total: int, stage_id: str):
         try:
-            self.lbl_excel_status.setText(message)
+            key = {
+                "splitting": "workbook.split_progress.splitting",
+                "persisting": "workbook.split_progress.persisting",
+            }.get(str(stage_id), "workbook.split_progress.splitting")
+            self.lbl_excel_status.setText(
+                _ui_t(key).format(done=int(done), total=int(total))
+            )
             self.lbl_excel_status.setStyleSheet("color: #174ea6; font-weight: bold;")
         except Exception:
             pass
@@ -1113,7 +1136,7 @@ class WorkbookMixin:
         # Update status label so the user sees the cache landed.
         try:
             self.lbl_excel_status.setText(
-                f"已导入 {record_count:,} 条源数据 (v2，拆分行 {row_count:,})"
+                _ui_t("workbook.import.split_rows_loaded").format(record_count=record_count, row_count=row_count)
             )
             self.lbl_excel_status.setStyleSheet("color: #188038; font-weight: bold;")
         except Exception:
@@ -1158,6 +1181,6 @@ class WorkbookMixin:
 
     def _on_v2_load_failed(self, error):
         print(f"v2 pipeline failed: {error}")
-        self.lbl_excel_status.setText("Business API cloud data unavailable")
+        self.lbl_excel_status.setText(_ui_t('ui.workbook.source_unavailable.status'))
         self.lbl_excel_status.setStyleSheet("color: #d93025; font-weight: bold;")
         self.silent_excel_load = False

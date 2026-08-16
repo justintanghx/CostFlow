@@ -26,6 +26,11 @@ from costflow.constants import (
     SOURCE_SPEED_LARK,
 )
 from costflow.integrations import DownloadWorker
+from costflow.services.error_guard import record_error_diagnostic
+from costflow.services.error_guard import (
+    safe_error_message as _ui_error_message,
+)
+from costflow.services.i18n import t as _ui_t
 from costflow.text_utils import build_task_dir, clean_text, parse_int
 
 
@@ -61,8 +66,208 @@ def _apply_resolved_link(record, url: str, count: str = "") -> None:
             effective["attachment_count"] = count
 
 
+def _download_event_text(event: object) -> str:
+    """Render a language-neutral worker event without exposing a private cause."""
+
+    if not isinstance(event, dict):
+        diagnostics_id = record_error_diagnostic(
+            RuntimeError(str(event or "legacy download event")),
+            context="download_controller.legacy_event",
+        )
+        event = {
+            "message_key": "download.event.unavailable",
+            "params": {},
+            "diagnostics_id": diagnostics_id,
+        }
+    message_key = str(event.get("message_key") or "download.event.unavailable")
+    params = dict(event.get("params") or {})
+    try:
+        message = _ui_t(message_key).format(**params)
+    except (KeyError, ValueError):
+        message = _ui_t("download.event.unavailable")
+    diagnostics_id = str(event.get("diagnostics_id") or "")
+    if not diagnostics_id:
+        return message
+    diagnostics = _ui_t("error.detail.diagnostics_reference").format(
+        diagnostics_id=diagnostics_id
+    )
+    return _ui_t("error.message.with_diagnostics").format(
+        message=message,
+        diagnostics=diagnostics,
+    )
+
+
 class DownloadMixin:
     """Attachment download orchestration and legacy-table row bridging."""
+
+    def _v2_download_state(self) -> dict:
+        state = getattr(self, "_v2_download_dashboard_state", None)
+        if state is None:
+            state = {
+                "phase": "idle",
+                "total_tasks": 0,
+                "downloaded_tasks": 0,
+                "remaining_tasks": 0,
+                "succeeded_tasks": 0,
+                "failed_tasks": 0,
+                "skipped_tasks": 0,
+                "succeeded_files": 0,
+                "estimated_total_seconds": 0.0,
+                "elapsed_seconds": 0.0,
+                "remaining_seconds": 0.0,
+                "retry_attempt": 0,
+                "retry_max": int(getattr(self, "MAX_AUTO_RETRIES", 0) or 0),
+                "retry_delay_seconds": 0,
+            }
+            self._v2_download_dashboard_state = state
+        return state
+
+    def _v2_render_download_dashboard(self) -> None:
+        """Render download counters from semantic state in the active language."""
+        state = self._v2_download_state()
+        task_text = _ui_t("ui.controller.download_controller.update_global_dash.text").format(
+            total=int(state["total_tasks"]),
+            downloaded=int(state["downloaded_tasks"]),
+            remaining=int(state["remaining_tasks"]),
+            succeeded=int(state["succeeded_tasks"]),
+            failed=int(state["failed_tasks"]),
+            skipped=int(state["skipped_tasks"]),
+        )
+        phase = str(state.get("phase") or "idle")
+        if phase == "paused":
+            phase_text = _ui_t("download.state.paused")
+        elif phase == "auto_retry_wait":
+            phase_text = _ui_t("download.state.auto_retry_wait").format(
+                attempt=int(state["retry_attempt"]),
+                maximum=int(state["retry_max"]),
+                delay=int(state["retry_delay_seconds"]),
+            )
+        elif phase == "cancelled":
+            phase_text = _ui_t("download.state.cancelled")
+        elif phase == "finished":
+            phase_text = _ui_t("download.state.finished")
+        else:
+            phase_text = ""
+        if phase_text:
+            task_text = _ui_t("download.stats.with_state").format(
+                stats=task_text,
+                state=phase_text,
+            )
+        self.lbl_task_stats.setText(task_text)
+        self.lbl_file_stats.setText(
+            _ui_t("ui.controller.download_controller.update_global_dash.text_2").format(
+                succeeded=int(state["succeeded_files"])
+            )
+        )
+        self.lbl_time_stats.setText(
+            _ui_t("ui.controller.download_controller.update_global_dash.text_3").format(
+                estimated_total=self.format_seconds(float(state["estimated_total_seconds"])),
+                elapsed=self.format_seconds(float(state["elapsed_seconds"])),
+                remaining=self.format_seconds(float(state["remaining_seconds"])),
+            )
+        )
+
+    def _v2_retranslate_download_ui(self) -> None:
+        """Retranslate persistent download controls without changing business state."""
+        for attr, key in (
+            ("btn_select_dir", "download.destination.choose"),
+            ("chk_show_browser", "download.browser.show"),
+            ("btn_start", "download.filtered.start"),
+            ("btn_pause", "download.pause"),
+            ("btn_resume", "download.resume"),
+            ("btn_cancel", "download.cancel"),
+            ("btn_retry_failed", "download.failed.retry"),
+            ("lbl_download_hint", "download.usage.hint"),
+            ("_v2_download_layout_label", "download.layout.label"),
+            ("_v2_download_toolbar_label", "download.toolbar.title"),
+        ):
+            widget = getattr(self, attr, None)
+            if widget is not None:
+                widget.setText(_ui_t(key))
+        combo = getattr(self, "cmb_save_mode", None)
+        if combo is not None:
+            for index, key in enumerate(
+                (
+                    "download.layout.by_lark_flow",
+                    "download.layout.by_cost_code_then_lark_flow",
+                    "download.layout.flat",
+                )
+            ):
+                if index < combo.count():
+                    combo.setItemText(index, _ui_t(key))
+        directory = str(getattr(self, "save_dir", "") or "")
+        if getattr(self, "lbl_dir_status", None) is not None:
+            self.lbl_dir_status.setText(
+                _ui_t("ui.controller.download_controller.select_directory.text").format(
+                    path=directory
+                )
+                if directory
+                else _ui_t("ui.chrome.save_path_not_selected_yet")
+            )
+        self._v2_render_download_dashboard()
+        self._v2_retranslate_download_rows()
+
+    def _v2_retranslate_download_rows(self) -> None:
+        """Repaint semantic row events in the newly selected UI language."""
+        active = getattr(self, "active_tasks_by_row", {}) or {}
+        statuses = getattr(self, "_v2_download_status_by_record", {}) or {}
+        records = getattr(self, "filtered_records", ()) or ()
+        for row, record in enumerate(records):
+            task = active.get(row)
+            rid = (task or record).get("record_id")
+            status = statuses.get(rid)
+            if not status:
+                status = record.get("_download_status_state") or {
+                    "scan_pending": True,
+                    "status_event": {"message_key": "download.task.waiting"},
+                    "validation_event": {
+                        "message_key": "download.validation.waiting"
+                    },
+                    "actual": 0,
+                    "expected": None,
+                    "progress_downloaded": 0,
+                    "progress_total": 0,
+                }
+            rendered = self._v2_render_download_row_state(status)
+            if task is not None:
+                task.update(rendered)
+            record.update(rendered)
+            model = getattr(self, "table_model", None)
+            if model is not None:
+                model.update_record(row, rendered)
+        self._v2_refresh_download_cells()
+
+    @staticmethod
+    def _v2_render_download_row_state(status: dict) -> dict[str, str]:
+        expected = status.get("expected", "?")
+        actual = int(status.get("actual", 0) or 0)
+        total = status.get("progress_total", expected)
+        downloaded = int(status.get("progress_downloaded", actual) or 0)
+        progress = (
+            _ui_t("download.progress.files").format(
+                downloaded=downloaded,
+                total=total,
+            )
+            if total not in (None, "", 0, "?")
+            else "0%"
+        )
+        return {
+            "task_status_text": _download_event_text(
+                status.get("status_event")
+                or {"message_key": "download.task.waiting"}
+            ),
+            "web_count_text": (
+                _ui_t("download.scan.waiting")
+                if status.get("scan_pending")
+                else _ui_t("download.count.files").format(count=expected)
+            ),
+            "actual_count_text": str(actual),
+            "validation_text": _download_event_text(
+                status.get("validation_event")
+                or {"message_key": "download.validation.waiting"}
+            ),
+            "progress_text": progress,
+        }
 
     def _record_to_legacy_dict(self, rec):
         """Map a costflow ``Record`` to the legacy dict shape expected by
@@ -165,8 +370,8 @@ class DownloadMixin:
         if self.download_active:
             QMessageBox.information(
                 self,
-                "正在下载",
-                "当前已有下载任务运行，请完成或取消后再下载所选行。",
+                _ui_t("ui.chrome.downloading"),
+                _ui_t("ui.controller.download_controller.v2_download_authoritative_selection.message"),
             )
             return
 
@@ -174,7 +379,7 @@ class DownloadMixin:
         if not target_dir:
             target_dir = QFileDialog.getExistingDirectory(
                 self,
-                "选择所选行附件保存文件夹",
+                _ui_t("ui.controller.download_controller.v2_download_authoritative_selection.title"),
             )
             if not target_dir:
                 return
@@ -238,15 +443,15 @@ class DownloadMixin:
         if not worker_data:
             QMessageBox.information(
                 self,
-                "无法下载",
-                "所选权威行没有受支持且有效的下载链接。",
+                _ui_t("ui.chrome.unable_to_download"),
+                _ui_t("ui.controller.download_controller.v2_download_authoritative_selection.message_2"),
             )
             return
         if rejected:
             QMessageBox.warning(
                 self,
-                "部分行无法下载",
-                f"{rejected} 行缺少有效权威链接或来源类型不受支持，已跳过。",
+                _ui_t("ui.controller.download_controller.v2_download_authoritative_selection.title_2"),
+                _ui_t("ui.controller.download_controller.v2_download_authoritative_selection.message_3").format(rejected_count=rejected),
             )
 
         worker = DownloadWorker(worker_data, target_dir, show_browser)
@@ -270,13 +475,13 @@ class DownloadMixin:
     def _v2_show_authoritative_download_login_warning(self) -> None:
         QMessageBox.information(
             self,
-            "需要授权",
-            "请在弹出的浏览器窗口中完成对应服务登录，程序会自动继续下载。",
+            _ui_t("ui.chrome.authorization_required"),
+            _ui_t("ui.controller.download_controller.v2_show_authoritative_download_login_warning.message"),
         )
 
-    def _v2_show_authoritative_download_status(self, message: str) -> None:
+    def _v2_show_authoritative_download_status(self, event: object) -> None:
         try:
-            self.statusBar().showMessage(str(message or ""), 5000)
+            self.statusBar().showMessage(_download_event_text(event), 5000)
         except (AttributeError, RuntimeError):
             pass
 
@@ -296,11 +501,11 @@ class DownloadMixin:
         if failed:
             QMessageBox.warning(
                 self,
-                "部分任务未完成",
-                f"{failed} 个权威链接未能完整下载，请查看状态消息中的失败原因。",
+                _ui_t("ui.chrome.some_tasks_incomplete"),
+                _ui_t("ui.controller.download_controller.v2_on_authoritative_download_finished.message_2").format(failed_count=failed),
             )
             return
-        QMessageBox.information(self, "完成", "所选权威行的附件下载已完成。")
+        QMessageBox.information(self, _ui_t("ui.chrome.completed"), _ui_t("ui.controller.download_controller.v2_on_authoritative_download_finished.message"))
 
     def _v2_persist_resolved_record_link(self, record, url: str, count: str = "") -> None:
         return
@@ -314,13 +519,13 @@ class DownloadMixin:
         """
         rec = self._record_by_id(record_id) if hasattr(self, "_record_by_id") else None
         if rec is None:
-            QMessageBox.information(self, "下载", "未找到该行对应的流程数据，无法下载。")
+            QMessageBox.information(self, _ui_t("ui.chrome.download"), _ui_t("ui.chrome.record_not_found_unable_to_download"))
             return
         try:
             legacy = self._record_to_legacy_dict(rec)
             self.download_single_record(record_id, legacy)
         except Exception as e:
-            QMessageBox.warning(self, "下载", f"无法启动下载:\n{e}")
+            QMessageBox.warning(self, _ui_t("ui.chrome.download"), _ui_error_message('download.start_failed.message', e, context='download_controller._v2_download_single_row'))
 
     def _v2_open_row_folder(self, record_id: int) -> None:
         """右键「打开下载文件夹」—— 打开该行附件所在的文件夹。
@@ -332,7 +537,7 @@ class DownloadMixin:
         同款 dict 复算该行下载目录兜底。"""
         rec = self._record_by_id(record_id) if hasattr(self, "_record_by_id") else None
         if rec is None:
-            QMessageBox.information(self, "打开文件夹", "未找到该行对应的流程数据。")
+            QMessageBox.information(self, _ui_t("ui.chrome.open_folder"), _ui_t("ui.chrome.record_not_found"))
             return
         try:
             import subprocess
@@ -359,10 +564,10 @@ class DownloadMixin:
                         folder = cand
             if not folder or not os.path.isdir(folder):
                 if not getattr(self, "save_dir", ""):
-                    QMessageBox.information(self, "打开文件夹", "请先选择文件保存主目录。")
+                    QMessageBox.information(self, _ui_t("ui.chrome.open_folder"), _ui_t("ui.chrome.please_select_the_main_directory_for_saving_files_first"))
                 else:
                     QMessageBox.information(
-                        self, "打开文件夹", "该流程的下载文件夹不存在或尚未下载。"
+                        self, _ui_t("ui.chrome.open_folder"), _ui_t("ui.chrome.the_download_folder_for_this_workflow_does_not_exist_or_has_not_been_downloaded_yet")
                     )
                 return
             if os.name == "nt":
@@ -370,13 +575,13 @@ class DownloadMixin:
             else:
                 subprocess.Popen(["xdg-open", folder])
         except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(self, "打开文件夹", f"无法打开:\n{e}")
+            QMessageBox.warning(self, _ui_t("ui.chrome.open_folder"), _ui_error_message('download.open_folder_failed.message', e, context='download_controller._v2_open_row_folder'))
 
     def select_directory(self):
-        dir_path = QFileDialog.getExistingDirectory(self, "选择文件保存主目录")
+        dir_path = QFileDialog.getExistingDirectory(self, _ui_t("ui.controller.download_controller.select_directory.title"))
         if dir_path:
             self.save_dir = dir_path
-            self.lbl_dir_status.setText(f"已选择: {self.save_dir}")
+            self.lbl_dir_status.setText(_ui_t("ui.controller.download_controller.select_directory.text").format(path=self.save_dir))
             self.lbl_dir_status.setStyleSheet("color: #188038; font-weight: bold;")
             self.check_ready()
 
@@ -480,16 +685,35 @@ class DownloadMixin:
             if rid is None:
                 continue
             self._v2_download_status_by_record[rid] = {
+                "scan_pending": False,
                 "actual": 0,
                 "expected": parse_int(task.get("attachment_count", 0)) or "?",
-                "status": "等待中",
-                "validation": "等待校验",
-                "progress": "0%",
+                "status_event": {"message_key": "download.task.waiting"},
+                "validation_event": {
+                    "message_key": "download.validation.waiting"
+                },
+                "progress_downloaded": 0,
+                "progress_total": 0,
             }
-        self.lbl_task_stats.setText(
-            f"数量：总{len(worker_data)} 已下载0 剩余{len(worker_data)} 成功0 失败0"
+        state = self._v2_download_state()
+        state.update(
+            {
+                "phase": "running",
+                "total_tasks": len(worker_data),
+                "downloaded_tasks": 0,
+                "remaining_tasks": len(worker_data),
+                "succeeded_tasks": 0,
+                "failed_tasks": 0,
+                "skipped_tasks": 0,
+                "succeeded_files": 0,
+                "estimated_total_seconds": 0.0,
+                "elapsed_seconds": 0.0,
+                "remaining_seconds": 0.0,
+                "retry_attempt": 0,
+                "retry_delay_seconds": 0,
+            }
         )
-        self.lbl_file_stats.setText("文件：成功0")
+        self._v2_render_download_dashboard()
         self._v2_refresh_download_cells()
 
     def start_download_initial(self):
@@ -499,12 +723,12 @@ class DownloadMixin:
     def start_download(self):
         if self.refresh_active():
             QMessageBox.information(
-                self, "正在更新", "当前正在更新 Lark/Ramp 数据源，请等待完成后再下载。"
+                self, _ui_t("ui.chrome.updating"), _ui_t("ui.chrome.currently_updating_lark_ramp_data_sources_please_wait_for_completion_before_downloading")
             )
             return
         worker_data = self.build_worker_data(self._download_source_records())
         if not worker_data:
-            QMessageBox.information(self, "无可下载任务", "当前筛选结果没有可下载链接。")
+            QMessageBox.information(self, _ui_t("ui.chrome.no_download_tasks_available"), _ui_t("ui.chrome.the_current_filter_results_have_no_downloadable_links"))
             return
         self.prepare_download_ui(worker_data)
         self.worker = DownloadWorker(worker_data, self.save_dir, self.chk_show_browser.isChecked())
@@ -521,16 +745,16 @@ class DownloadMixin:
         # save_mode by default and only prompt as a last resort.
         if self.download_active:
             QMessageBox.information(
-                self, "正在下载", "当前已有下载任务运行，请完成或取消后再执行单个下载。"
+                self, _ui_t("ui.chrome.downloading"), _ui_t("ui.chrome.a_download_task_is_currently_running_please_complete_or_cancel_it_before_performing_individual_downloads")
             )
             return
         if not record.get("link"):
-            QMessageBox.information(self, "无法下载", "该流程没有可下载链接。")
+            QMessageBox.information(self, _ui_t("ui.chrome.unable_to_download"), _ui_t("ui.chrome.this_workflow_has_no_downloadable_links"))
             return
         target_dir = self.save_dir
         save_mode = self.cmb_save_mode.currentData() if self.save_dir else None
         if not target_dir:
-            target_dir = QFileDialog.getExistingDirectory(self, "选择此行附件保存文件夹")
+            target_dir = QFileDialog.getExistingDirectory(self, _ui_t("ui.controller.download_controller.download_single_record.title"))
             if not target_dir:
                 return
             save_mode = SAVE_MODE_DIRECT  # always create a named sub-folder
@@ -559,13 +783,16 @@ class DownloadMixin:
             self.worker.pause()
             self.btn_pause.setEnabled(False)
             self.btn_resume.setEnabled(True)
-            self.lbl_task_stats.setText(self.lbl_task_stats.text() + " | 已暂停")
+            self._v2_download_state()["phase"] = "paused"
+            self._v2_render_download_dashboard()
 
     def resume_download(self):
         if self.worker:
             self.worker.resume()
             self.btn_pause.setEnabled(True)
             self.btn_resume.setEnabled(False)
+            self._v2_download_state()["phase"] = "running"
+            self._v2_render_download_dashboard()
 
     def cancel_download(self, silent=False):
         authoritative_worker = self.__dict__.get("_v2_authoritative_download_worker")
@@ -583,17 +810,19 @@ class DownloadMixin:
         self.btn_select_dir.setEnabled(True)
         self.cmb_save_mode.setEnabled(True)
         self.set_table_sorting_enabled(True)
+        self._v2_download_state()["phase"] = "cancelled"
+        self._v2_render_download_dashboard()
         self.check_ready()
         if not silent:
             QMessageBox.information(
-                self, "已取消", "当前下载任务已请求取消。正在处理的浏览器动作会尽快停止。"
+                self, _ui_t("ui.chrome.cancelled"), _ui_t("ui.chrome.download_task_cancellation_requested_browser_actions_in_progress_will_stop_as_soon_as_possible")
             )
 
     def confirm_cancel_for_refilter(self):
         reply = QMessageBox.question(
             self,
-            "正在下载",
-            "当前正在下载。如果重新筛选，下载将自动取消。\n\n是否取消下载并继续筛选？",
+            _ui_t("ui.chrome.downloading"),
+            _ui_t("ui.chrome.currently_downloading_if_you_re_filter_the_download_will_be_automatically_cancelled_cancel_download_and_continue_filtering"),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         )
         if reply == QMessageBox.StandardButton.Yes:
@@ -604,8 +833,8 @@ class DownloadMixin:
     def show_login_warning(self):
         QMessageBox.information(
             self,
-            "需要授权",
-            "系统检测到您尚未登录飞书。\n\n请在刚刚弹出的浏览器窗口中完成登录，程序会自动识别并继续执行接下来的下载任务。",
+            _ui_t("ui.chrome.authorization_required"),
+            _ui_t("ui.chrome.the_system_detected_that_you_have_not_logged_in_to_feishu_please_complete_login_in_the_browser_window_that_just_appeared_the_application_will_automatically_recognize_it_and_continue_with_the_download_tasks"),
         )
 
     def _v2_record_downloaded_files(self) -> None:
@@ -655,10 +884,15 @@ class DownloadMixin:
             delay_idx = min(self.auto_retries_current, len(self.AUTO_RETRY_DELAYS_MS) - 1)
             delay = self.AUTO_RETRY_DELAYS_MS[delay_idx]
             self.auto_retries_current += 1
-            self.lbl_task_stats.setText(
-                self.lbl_task_stats.text()
-                + f" | 第 {self.auto_retries_current}/{self.MAX_AUTO_RETRIES} 次自动重试（{delay // 1000}秒后开始）"
+            self._v2_download_state().update(
+                {
+                    "phase": "auto_retry_wait",
+                    "retry_attempt": self.auto_retries_current,
+                    "retry_max": self.MAX_AUTO_RETRIES,
+                    "retry_delay_seconds": delay // 1000,
+                }
             )
+            self._v2_render_download_dashboard()
             QTimer.singleShot(delay, self.auto_execute_retry)
             return
         self.btn_refresh_lark_data.setEnabled(True)
@@ -670,14 +904,16 @@ class DownloadMixin:
         self.btn_cancel.setEnabled(False)
         self.check_ready()
         self.btn_retry_failed.setEnabled(len(self.failed_task_list) > 0)
+        self._v2_download_state()["phase"] = "finished"
+        self._v2_render_download_dashboard()
         if self.failed_task_list:
             QMessageBox.warning(
                 self,
-                "部分任务未完成",
-                f"经过 {self.auto_retries_current} 次自动重试后，仍有 {len(self.failed_task_list)} 个任务未能下载完整。\n\n请查阅表格中的错误原因，可继续手动重试。",
+                _ui_t("ui.chrome.some_tasks_incomplete"),
+                _ui_t('download.retry_exhausted.message').format(retry_count=self.auto_retries_current, failed_count=len(self.failed_task_list)),
             )
         else:
-            QMessageBox.information(self, "完成", "筛选出的附件已按照数量校验规则执行完毕。")
+            QMessageBox.information(self, _ui_t("ui.chrome.completed"), _ui_t("ui.chrome.the_filtered_attachments_have_been_processed_according_to_the_quantity_validation_rules"))
 
     def auto_execute_retry(self):
         # Auto-retry: do NOT touch the filter view; just re-enqueue the
@@ -693,7 +929,7 @@ class DownloadMixin:
         # keep the display intact, paint the failed rows yellow, and enqueue
         # only the failed tasks for re-download.
         if not self.failed_task_list:
-            QMessageBox.information(self, "提示", "当前没有失败任务可重试。")
+            QMessageBox.information(self, _ui_t("ui.chrome.tip"), _ui_t("dlg.dead_queue.status.none"))
             return
         failed_ids = {item.get("record_id") for item in self.failed_task_list}
         # Highlight failed rows yellow (will be cleared as they succeed).
@@ -751,28 +987,26 @@ class DownloadMixin:
         if not record:
             return
         if not self.save_dir:
-            QMessageBox.information(self, "提示", "请先选择保存地址。")
+            QMessageBox.information(self, _ui_t("ui.chrome.tip"), _ui_t("ui.chrome.please_select_a_save_location_first"))
             return
         record = record.copy()
         record["save_mode"] = self.cmb_save_mode.currentData()
         folder_path = build_task_dir(self.save_dir, record)
         if not os.path.isdir(folder_path):
-            QMessageBox.information(self, "提示", f"该任务文件夹还不存在：\n{folder_path}")
+            QMessageBox.information(self, _ui_t("ui.chrome.tip"), _ui_t("ui.controller.download_controller.open_task_folder.message").format(path=folder_path))
             return
         os.startfile(folder_path)
 
-    def update_row_status(self, row, text):
-        self._update_v2_download_status(row, status=text)
+    def update_row_status(self, row, event):
+        text = _download_event_text(event)
+        self._update_v2_download_status(row, status_event=event)
         if row < len(self.filtered_records):
             self.filtered_records[row]["task_status_text"] = text
         self.table_model.update_record(row, {"task_status_text": text})
         if row in self.active_tasks_by_row:
             task_copy = self.active_tasks_by_row[row].copy()
             task_copy["task_status_text"] = text
-            if any(
-                mark in text
-                for mark in ["失败", "超时", "未定位到下载入口", "未捕获下载", "❌", "数量不符"]
-            ):
+            if not isinstance(event, dict) or str(event.get("severity") or "") == "error":
                 if not any(
                     item.get("record_id") == task_copy.get("record_id")
                     for item in self.failed_task_list
@@ -781,8 +1015,8 @@ class DownloadMixin:
                     self.btn_retry_failed.setEnabled(True)
 
     def update_row_file_count(self, row, count):
-        value = f"{count} 个文件"
-        self._update_v2_download_status(row, expected=count)
+        value = _ui_t("download.count.files").format(count=count)
+        self._update_v2_download_status(row, expected=count, scan_pending=False)
         if row < len(self.filtered_records):
             self.filtered_records[row]["web_count_text"] = value
         self.table_model.update_record(row, {"web_count_text": value})
@@ -794,15 +1028,29 @@ class DownloadMixin:
             self.filtered_records[row]["actual_count_text"] = value
         self.table_model.update_record(row, {"actual_count_text": value})
 
-    def update_row_validation(self, row, text):
-        self._update_v2_download_status(row, validation=text)
+    def update_row_validation(self, row, event):
+        text = _download_event_text(event)
+        self._update_v2_download_status(row, validation_event=event)
         if row < len(self.filtered_records):
             self.filtered_records[row]["validation_text"] = text
         self.table_model.update_record(row, {"validation_text": text})
 
     def update_row_progress(self, row, downloaded, total):
-        text = f"已下 {downloaded}/{total}" if total else "0%"
-        self._update_v2_download_status(row, actual=downloaded, expected=total, progress=text)
+        text = (
+            _ui_t("download.progress.files").format(
+                downloaded=downloaded,
+                total=total,
+            )
+            if total
+            else "0%"
+        )
+        self._update_v2_download_status(
+            row,
+            actual=downloaded,
+            expected=total,
+            progress_downloaded=downloaded,
+            progress_total=total,
+        )
         if row < len(self.filtered_records):
             self.filtered_records[row]["progress_text"] = text
         self.table_model.update_record(row, {"progress_text": text})
@@ -816,17 +1064,7 @@ class DownloadMixin:
             return
         status = self._v2_download_status_by_record.setdefault(rid, {})
         status.update({k: v for k, v in updates.items() if v is not None})
-        if "validation" in updates:
-            status.setdefault("status", task.get("task_status_text", ""))
-        task.update(
-            {
-                "task_status_text": status.get("status", task.get("task_status_text", "")),
-                "web_count_text": f"{status.get('expected', '?')} 个文件",
-                "actual_count_text": str(status.get("actual", 0)),
-                "validation_text": status.get("validation", ""),
-                "progress_text": status.get("progress", ""),
-            }
-        )
+        task.update(self._v2_render_download_row_state(status))
         self.active_tasks_by_row[row] = task
         self._v2_refresh_download_cells(record_id=rid)
 
@@ -847,9 +1085,10 @@ class DownloadMixin:
                     continue
                 actual = st.get("actual", 0)
                 expected = st.get("expected", "?")
-                status = st.get("status", "")
-                progress = st.get("progress", "")
-                validation = st.get("validation", "")
+                rendered = self._v2_render_download_row_state(st)
+                status = rendered["task_status_text"]
+                progress = rendered["progress_text"]
+                validation = rendered["validation_text"]
                 grow.cells["download_info"] = (
                     f"{actual}/{expected} {progress} {status} {validation}".strip()
                 )
@@ -875,13 +1114,21 @@ class DownloadMixin:
         avg = elapsed_sec / done if done else 0
         estimated_total = avg * total_tasks if done else 0
         remaining_sec = max(estimated_total - elapsed_sec, 0)
-        self.lbl_task_stats.setText(
-            f"数量：总{total_tasks} 已下载{done} 剩余{remaining_tasks} 成功{completed_tasks} 失败{failed_tasks} 跳过{skipped_tasks}"
+        self._v2_download_state().update(
+            {
+                "total_tasks": total_tasks,
+                "downloaded_tasks": done,
+                "remaining_tasks": remaining_tasks,
+                "succeeded_tasks": completed_tasks,
+                "failed_tasks": failed_tasks,
+                "skipped_tasks": skipped_tasks,
+                "succeeded_files": total_success,
+                "estimated_total_seconds": estimated_total,
+                "elapsed_seconds": elapsed_sec,
+                "remaining_seconds": remaining_sec,
+            }
         )
-        self.lbl_file_stats.setText(f"文件：成功{total_success}")
-        self.lbl_time_stats.setText(
-            f"时间：预测总时间{self.format_seconds(estimated_total)} 已用{self.format_seconds(elapsed_sec)} 剩余{self.format_seconds(remaining_sec)}"
-        )
+        self._v2_render_download_dashboard()
 
     def format_seconds(self, seconds):
         m, s = divmod(int(seconds), 60)

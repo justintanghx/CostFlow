@@ -23,6 +23,9 @@ from PyQt6.QtWidgets import (
 )
 
 from costflow.services.cloud import CloudPasswordChangeError, validate_password_policy
+from costflow.services.error_guard import (
+    safe_error_message as _ui_error_message,
+)
 from costflow.services.i18n import t
 
 
@@ -248,7 +251,7 @@ class AdminMfaEnrollmentDialog(QDialog):
         try:
             payload = self._client.mfa_prepare_totp_enrollment()
         except Exception as e:
-            self._error(t("dlg.account.admin_mfa.err_prepare").format(error=e))
+            self._error(_ui_error_message('dlg.account.admin_mfa.err_prepare', e, context='account_dialogs._prepare_enrollment'))
             return
         self._factor_id = str(payload.get("factor_id") or "")
         self.lbl_device.setText(
@@ -277,7 +280,7 @@ class AdminMfaEnrollmentDialog(QDialog):
             self._client.mfa_verify_totp_code(self._factor_id, code)
         except Exception as e:
             self.btn_ok.setEnabled(True)
-            self._error(t("dlg.account.admin_mfa.err_verify").format(error=e))
+            self._error(_ui_error_message('dlg.account.admin_mfa.err_verify', e, context='account_dialogs._on_submit'))
             return
         QMessageBox.information(
             self,

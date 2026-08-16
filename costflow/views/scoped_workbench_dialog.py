@@ -21,11 +21,11 @@ from PyQt6.QtWidgets import (
 from costflow.cost_code import CostCodeIndex
 from costflow.db import Database
 from costflow.services.analysis_views import UnifiedAnalysisPresenter
-from costflow.services.i18n import add_listener, label, remove_listener, t
+from costflow.services.i18n import add_listener, remove_listener, t
 from costflow.services.project_views import CostSummaryFilter
 from costflow.services.scoped_views import Scope, ScopedViewService, scoped_column_view_key
 from costflow.views.grid import Grid, GridRow
-from costflow.views.grid_columns import ViewMode, visible_columns
+from costflow.views.grid_columns import ViewMode, column_title, visible_columns
 from costflow.views.presenter import build_cost_summary_rows, build_project_info_rows
 
 VIEW_BUTTONS = (
@@ -109,7 +109,7 @@ class ScopedWorkbenchDialog(QDialog):
         self._metrics_rows_provider = metrics_rows_provider
         self._on_authority_refresh = on_authority_refresh
         self._authority_ready = not self._cloud_authority
-        self._authority_message = ""
+        self._authority_message_state: dict[str, object] = {}
         self._authority_revision = ""
         self._authority_rows_by_mode: dict[ViewMode, list[GridRow]] = {}
         self._authority_columns_by_mode: dict[ViewMode, list] = {}
@@ -125,7 +125,7 @@ class ScopedWorkbenchDialog(QDialog):
         self._build_ui(dropdown_provider)
         if self._cloud_authority:
             self.set_authority_loading(
-                "Loading verified cloud scope snapshots; local fallback is disabled."
+                {"message_key": "dlg.scoped.authority.loading_initial"}
             )
         else:
             self.reload_rows()
@@ -251,21 +251,38 @@ class ScopedWorkbenchDialog(QDialog):
         if self._cloud_authority:
             if self._on_authority_refresh is None:
                 self.set_authority_unavailable(
-                    "Cloud scoped refresh is unavailable; local fallback remains disabled."
+                    {"message_key": "dlg.scoped.authority.refresh_unavailable"}
                 )
                 return
             self.set_authority_loading(
-                "Refreshing verified cloud scope snapshots; stale rows are hidden."
+                {"message_key": "dlg.scoped.authority.refreshing"}
             )
             self._on_authority_refresh()
             return
         self.reload_rows()
 
-    def set_authority_loading(self, message: str) -> None:
+    @staticmethod
+    def _authority_state(value: object, *, fallback_key: str) -> dict[str, object]:
+        if isinstance(value, dict) and str(value.get("message_key") or ""):
+            return {
+                "message_key": str(value["message_key"]),
+                "params": dict(value.get("params") or {}),
+            }
+        return {"message_key": fallback_key, "params": {}}
+
+    def _authority_message_text(self) -> str:
+        state = dict(self._authority_message_state or {})
+        key = str(state.get("message_key") or "dlg.scoped.authority.unavailable")
+        return t(key).format(**dict(state.get("params") or {}))
+
+    def set_authority_loading(self, message: object) -> None:
         if not self._cloud_authority:
             return
         self._authority_ready = False
-        self._authority_message = str(message or "")
+        self._authority_message_state = self._authority_state(
+            message,
+            fallback_key="dlg.scoped.authority.loading",
+        )
         self._authority_rows_by_mode = {}
         self._authority_columns_by_mode = {}
         self._authority_context_by_mode = {}
@@ -273,11 +290,14 @@ class ScopedWorkbenchDialog(QDialog):
         self._set_authority_controls_enabled(False)
         self.reload_rows()
 
-    def set_authority_unavailable(self, message: str) -> None:
+    def set_authority_unavailable(self, message: object) -> None:
         if not self._cloud_authority:
             return
         self._authority_ready = False
-        self._authority_message = str(message or "Cloud authority is unavailable.")
+        self._authority_message_state = self._authority_state(
+            message,
+            fallback_key="dlg.scoped.authority.unavailable",
+        )
         self._authority_rows_by_mode = {}
         self._authority_columns_by_mode = {}
         self._authority_context_by_mode = {}
@@ -318,7 +338,7 @@ class ScopedWorkbenchDialog(QDialog):
         self._authority_revision = str(revision or "")
         if not self._authority_revision:
             raise ValueError("scoped authority bundle revision binding is required")
-        self._authority_message = ""
+        self._authority_message_state = {}
         self._authority_ready = True
         self._rows_cache.clear()
         self._set_authority_controls_enabled(True)
@@ -359,7 +379,7 @@ class ScopedWorkbenchDialog(QDialog):
         self.apply_local_filter()
         self.scope_label_widget.setText(self._scope_banner_text())
         if self._cloud_authority and not self._authority_ready:
-            self.status_label.setText(self._authority_message)
+            self.status_label.setText(self._authority_message_text())
             self.status_label.setStyleSheet("color:#b3261e;font-weight:bold;")
         else:
             self.status_label.setStyleSheet("")
@@ -493,7 +513,7 @@ class ScopedWorkbenchDialog(QDialog):
             sort_parts = []
             for i, (key, direction) in enumerate(sorts.items(), start=1):
                 arrow = "▲" if direction != "desc" else "▼"
-                sort_parts.append(f"{i}.{label(label_by_key.get(key, key))}{arrow}")
+                sort_parts.append(f"{i}.{column_title(key, label_by_key.get(key, key))}{arrow}")
             self.sort_status.setText(t("dlg.scoped.sort.active").format(parts=" → ".join(sort_parts)))
             self.sort_status.setStyleSheet("color:#1A3A6C;font-weight:bold;")
         if not (self._cloud_authority and not self._authority_ready):
@@ -516,7 +536,7 @@ class ScopedWorkbenchDialog(QDialog):
             label_by_key = {c.key: c.label for c in cols}
             lines.append(t("dlg.scoped.summary.header_filter_count").format(count=len(header_filters)))
             for key in header_filters:
-                lines.append(f"  · {label(label_by_key.get(key, key))}")
+                lines.append(f"  · {column_title(key, label_by_key.get(key, key))}")
         sorts = self._header_sorts()
         if sorts:
             cols = self.grid.grid_model().columns()
@@ -524,7 +544,7 @@ class ScopedWorkbenchDialog(QDialog):
             sort_parts = []
             for i, (key, direction) in enumerate(sorts.items(), start=1):
                 arrow = t("dlg.scoped.sort.asc") if direction != "desc" else t("dlg.scoped.sort.desc")
-                sort_parts.append(f"{i}.{label(label_by_key.get(key, key))}{arrow}")
+                sort_parts.append(f"{i}.{column_title(key, label_by_key.get(key, key))}{arrow}")
             lines.append(t("dlg.scoped.summary.header_sort").format(parts=" → ".join(sort_parts)))
         if not lines:
             QMessageBox.information(self, t("dlg.scoped.summary.title"), t("dlg.scoped.summary.empty"))
@@ -594,6 +614,8 @@ class ScopedWorkbenchDialog(QDialog):
             except Exception:
                 pass
         self._update_filter_sort_labels()
+        if self._cloud_authority and not self._authority_ready:
+            self.status_label.setText(self._authority_message_text())
 
     def hide_selected_columns(self, fallback_col_key: str = "") -> None:
         model = self.grid.grid_model()
@@ -731,7 +753,7 @@ class ScopedWorkbenchDialog(QDialog):
         QMessageBox.information(
             self,
             t("dlg.scoped.title").format(scope=self.scope_label()),
-            f"{action_id}: no registered operation",
+            t('scoped.action_unavailable.message'),
         )
 
 

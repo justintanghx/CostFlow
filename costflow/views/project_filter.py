@@ -29,30 +29,39 @@ import logging
 import re
 import time
 from dataclasses import dataclass, field
-from typing import Iterable, List, Optional, Set
+from typing import Iterable, List, Set
 
 from PyQt6.QtCore import QEvent, QPoint, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (
-    QComboBox, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QMenu, QPushButton, QVBoxLayout, QWidget,
+    QComboBox,
+    QFrame,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QListWidgetItem,
+    QMenu,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
 )
 
+from costflow.services.i18n import t as _ui_t
+
+from ..constants import BUCKET_TRANSLATION_KEYS
 from ..filter_terms import parse_filter_terms
 from .app_widgets import CheckListWidget
 
 log = logging.getLogger(__name__)
 
-# A3(大改造III): 候选列表为空时, 用一个不可勾选的占位行说明原因, 取代令人困惑的纯空白。
-_PLACEHOLDER_NOT_READY = "（项目名称尚未加载——请稍候，或先导入/刷新数据后再筛选）"
-_PLACEHOLDER_NO_MATCH = "（无匹配项目——请调整关键词或点「清空」）"
 # 刷新耗时超过该阈值(毫秒)则记一条诊断日志, 便于事后定位偶发卡顿。
 _SLOW_REFRESH_MS = 150
 
 
-# Two filter modes — keep the legacy aliases so other callers don't break.
-MODE_INCLUDE = "包括"
-MODE_EXCLUDE = "不包括"
+# Filter behavior uses stable identities. Display labels are translated separately.
+MODE_INCLUDE = "include"
+MODE_EXCLUDE = "exclude"
 
 MODE_INCLUDE_ANY = MODE_INCLUDE
 MODE_INCLUDE_ALL = MODE_INCLUDE
@@ -64,8 +73,35 @@ MODE_CONTAINS_ALL = MODE_INCLUDE
 MODE_CONTAINS_ANY = MODE_INCLUDE
 MODE_CONTAINS_NONE = MODE_EXCLUDE
 
-MATCH_EXACT = "精确匹配"
-MATCH_FUZZY = "模糊匹配"
+MATCH_EXACT = "exact"
+MATCH_FUZZY = "fuzzy"
+
+_MODE_KEYS = {
+    MODE_INCLUDE: "project_filter.mode.include",
+    MODE_EXCLUDE: "project_filter.mode.exclude",
+}
+_MATCH_MODE_KEYS = {
+    MATCH_EXACT: "project_filter.match.exact",
+    MATCH_FUZZY: "project_filter.match.fuzzy",
+}
+_LEGACY_MODES = {"包括": MODE_INCLUDE, "不包括": MODE_EXCLUDE}
+_LEGACY_MATCH_MODES = {"精确匹配": MATCH_EXACT, "模糊匹配": MATCH_FUZZY}
+
+
+def _canonical_mode(value: object) -> str:
+    text = str(value or "")
+    return text if text in _MODE_KEYS else _LEGACY_MODES.get(text, MODE_INCLUDE)
+
+
+def _canonical_match_mode(value: object) -> str:
+    text = str(value or "")
+    return text if text in _MATCH_MODE_KEYS else _LEGACY_MATCH_MODES.get(text, MATCH_EXACT)
+
+
+def _project_identity_display(value: object) -> str:
+    identity = str(value or "")
+    key = BUCKET_TRANSLATION_KEYS.get(identity)
+    return _ui_t(key) if key else identity
 
 
 def _split_terms(text: str) -> List[str]:
@@ -150,39 +186,40 @@ class ProjectFilterWidget(QWidget):
         # Row 1 — 模式 + 匹配方式 + 主筛选输入框 + 添加/确认/清空。
         row1 = QHBoxLayout()
         row1.setSpacing(4)
-        row1.addWidget(QLabel("项目筛选"))
+        self.lbl_title = QLabel(_ui_t("project_filter.title"), self)
+        row1.addWidget(self.lbl_title)
         self.mode_combo = QComboBox(self)
-        self.mode_combo.addItems([MODE_INCLUDE, MODE_EXCLUDE])
+        for mode, key in _MODE_KEYS.items():
+            self.mode_combo.addItem(_ui_t(key), mode)
         self.mode_combo.setToolTip(
-            "包括：勾选的项目名称在 record 的项目名称列中命中任意一个即通过；\n"
-            "不包括：勾选的项目名称命中任意一个则被排除。"
+            _ui_t("ui.chrome.include_records_pass_if_any_checked_project_name_matches_exclude_records_are_excluded_if_any_checked_project_name_matches")
         )
-        self.mode_combo.currentTextChanged.connect(self._mark_pending)
+        self.mode_combo.currentIndexChanged.connect(self._mark_pending)
         row1.addWidget(self.mode_combo)
         self.match_combo = QComboBox(self)
-        self.match_combo.addItems([MATCH_EXACT, MATCH_FUZZY])
+        for mode, key in _MATCH_MODE_KEYS.items():
+            self.match_combo.addItem(_ui_t(key), mode)
         self.match_combo.setToolTip(
-            "精确匹配：输入 61 时匹配独立的 61 或 61 Irving Ave，不匹配 6113/761。\n"
-            "模糊匹配：输入 61 时匹配任何包含 61 的项目字段。"
+            _ui_t("ui.chrome.exact_match_61_matches_standalone_61_or_61_irving_ave_not_6113_761_fuzzy_match_61_matches_any_field_containing_61")
         )
-        self.match_combo.currentTextChanged.connect(self._on_match_mode_changed)
+        self.match_combo.currentIndexChanged.connect(self._on_match_mode_changed)
         row1.addWidget(self.match_combo)
         self.search = QLineEdit(self)
-        self.search.setPlaceholderText("输入项目名称或门牌片段（例如 61 / 1049 / 214）…")
+        self.search.setPlaceholderText(_ui_t("ui.chrome.enter_project_name_or_address_fragment_e_g_61_1049_214"))
         self.search.textChanged.connect(self._on_search)
         row1.addWidget(self.search, 1)
-        self.btn_add_term = QPushButton("添加筛选项目", self)
-        self.btn_add_term.setToolTip("把当前输入加入上方筛选项目小标；不会刷新数据展示栏。")
+        self.btn_add_term = QPushButton(_ui_t("project_filter.add_term"), self)
+        self.btn_add_term.setToolTip(_ui_t("ui.chrome.add_current_input_to_filter_tags_above_does_not_refresh_the_data_display_panel"))
         self.btn_add_term.clicked.connect(self.add_current_term)
         row1.addWidget(self.btn_add_term)
-        from . import CONFIRM_FILTER_BTN_STYLE, CONFIRM_FILTER_BTN_LABEL
-        self.btn_apply = QPushButton(CONFIRM_FILTER_BTN_LABEL, self)
+        from . import CONFIRM_FILTER_BTN_STYLE
+        self.btn_apply = QPushButton(_ui_t("filter.apply"), self)
         self.btn_apply.setStyleSheet(CONFIRM_FILTER_BTN_STYLE)
-        self.btn_apply.setToolTip("确认当前项目筛选条件并刷新数据展示栏。")
+        self.btn_apply.setToolTip(_ui_t("ui.chrome.confirm_current_project_filter_conditions_and_refresh_the_data_display_panel"))
         self.btn_apply.clicked.connect(self.apply_filter)
         row1.addWidget(self.btn_apply)
-        self.btn_clear = QPushButton("清空", self)
-        self.btn_clear.setToolTip("清空主筛选 / 小标 / 二次输入框与所有手动取消勾选。")
+        self.btn_clear = QPushButton(_ui_t("common.clear"), self)
+        self.btn_clear.setToolTip(_ui_t("ui.chrome.clear_main_filter_tags_secondary_inputs_and_all_manual_unchecked_selections"))
         self.btn_clear.clicked.connect(self.clear)
         row1.addWidget(self.btn_clear)
         layout.addLayout(row1)
@@ -190,7 +227,8 @@ class ProjectFilterWidget(QWidget):
         # Row 1.5 — selected project chips.
         self.chip_row = QHBoxLayout()
         self.chip_row.setSpacing(4)
-        self.chip_row.addWidget(QLabel("已添加:"))
+        self.lbl_added_terms = QLabel(_ui_t("project_filter.added_terms.label"), self)
+        self.chip_row.addWidget(self.lbl_added_terms)
         self.chip_container = QWidget(self)
         self.chip_layout = QHBoxLayout(self.chip_container)
         self.chip_layout.setContentsMargins(0, 0, 0, 0)
@@ -201,14 +239,20 @@ class ProjectFilterWidget(QWidget):
         # Row 2 — 二次包含 / 二次不包含。
         row2 = QHBoxLayout()
         row2.setSpacing(4)
-        row2.addWidget(QLabel("二次包含:"))
+        self.lbl_secondary_include = QLabel(
+            _ui_t("project_filter.secondary_include.label"), self
+        )
+        row2.addWidget(self.lbl_secondary_include)
         self.include_input = QLineEdit(self)
-        self.include_input.setPlaceholderText("进一步收窄：多个条件用换行或 ||，逗号按文本处理")
+        self.include_input.setPlaceholderText(_ui_t("ui.chrome.further_narrow_multiple_conditions_separated_by_newline_or_comma_treated_as_text"))
         self.include_input.textChanged.connect(self._on_refine)
         row2.addWidget(self.include_input, 1)
-        row2.addWidget(QLabel("二次不包含:"))
+        self.lbl_secondary_exclude = QLabel(
+            _ui_t("project_filter.secondary_exclude.label"), self
+        )
+        row2.addWidget(self.lbl_secondary_exclude)
         self.exclude_input = QLineEdit(self)
-        self.exclude_input.setPlaceholderText("进一步剔除：多个条件用换行或 ||，逗号按文本处理")
+        self.exclude_input.setPlaceholderText(_ui_t("ui.chrome.further_exclude_multiple_conditions_separated_by_newline_or_comma_treated_as_text"))
         self.exclude_input.textChanged.connect(self._on_refine)
         row2.addWidget(self.exclude_input, 1)
         layout.addLayout(row2)
@@ -237,16 +281,16 @@ class ProjectFilterWidget(QWidget):
         # 统计 + 全选/反选/全不选 工具按钮。
         bottom = QHBoxLayout()
         bottom.setSpacing(4)
-        self.lbl_stats = QLabel("候选 0 / 已勾选 0")
+        self.lbl_stats = QLabel(_ui_t("project_filter.stats.empty"))
         self.lbl_stats.setStyleSheet("color:#5f6368;")
         bottom.addWidget(self.lbl_stats)
         bottom.addStretch()
-        self.btn_select_all = QPushButton("全选可见", self)
+        self.btn_select_all = QPushButton(_ui_t("project_filter.select_all_visible"), self)
         self.btn_select_all.clicked.connect(self._select_all_visible)
-        self.btn_select_invert = QPushButton("反选", self)
-        self.btn_select_invert.setToolTip("可见项里勾选与未勾选互换")
+        self.btn_select_invert = QPushButton(_ui_t("ui.chrome.invert"), self)
+        self.btn_select_invert.setToolTip(_ui_t("ui.chrome.toggle_checked_and_unchecked_in_visible_items"))
         self.btn_select_invert.clicked.connect(self._invert_visible)
-        self.btn_select_none = QPushButton("全不选可见", self)
+        self.btn_select_none = QPushButton(_ui_t("project_filter.clear_visible"), self)
         self.btn_select_none.clicked.connect(self._select_none_visible)
         bottom.addWidget(self.btn_select_all)
         bottom.addWidget(self.btn_select_invert)
@@ -255,8 +299,7 @@ class ProjectFilterWidget(QWidget):
 
         cp.addWidget(self._hline())
         self.hint = QLabel(
-            "提示：点击列表行、Shift/Ctrl 多选或框选都会加入筛选范围；点击『确认筛选』后才正式刷新数据展示栏。"
-            "多个输入条件请用换行或 || 分隔，逗号会作为项目名称的一部分。"
+            _ui_t("project_filter.interaction_hint")
         )
         self.hint.setWordWrap(True)
         self.hint.setStyleSheet("color:#5f6368; font-size: 11px;")
@@ -289,6 +332,66 @@ class ProjectFilterWidget(QWidget):
         )
         for w in self._expand_triggers:
             w.installEventFilter(self)
+
+    def retranslate_ui(self) -> None:
+        """Render system chrome in the current language without changing filter state."""
+        self.lbl_title.setText(_ui_t("project_filter.title"))
+        for combo, keys in (
+            (self.mode_combo, _MODE_KEYS),
+            (self.match_combo, _MATCH_MODE_KEYS),
+        ):
+            current = combo.currentData()
+            combo.blockSignals(True)
+            try:
+                for index in range(combo.count()):
+                    value = str(combo.itemData(index) or "")
+                    if value in keys:
+                        combo.setItemText(index, _ui_t(keys[value]))
+                selected = combo.findData(current)
+                if selected >= 0:
+                    combo.setCurrentIndex(selected)
+            finally:
+                combo.blockSignals(False)
+        self.mode_combo.setToolTip(
+            _ui_t("ui.chrome.include_records_pass_if_any_checked_project_name_matches_exclude_records_are_excluded_if_any_checked_project_name_matches")
+        )
+        self.match_combo.setToolTip(
+            _ui_t("ui.chrome.exact_match_61_matches_standalone_61_or_61_irving_ave_not_6113_761_fuzzy_match_61_matches_any_field_containing_61")
+        )
+        self.search.setPlaceholderText(
+            _ui_t("ui.chrome.enter_project_name_or_address_fragment_e_g_61_1049_214")
+        )
+        self.btn_add_term.setText(_ui_t("project_filter.add_term"))
+        self.btn_add_term.setToolTip(
+            _ui_t("ui.chrome.add_current_input_to_filter_tags_above_does_not_refresh_the_data_display_panel")
+        )
+        self.btn_apply.setText(_ui_t("filter.apply"))
+        self.btn_apply.setToolTip(
+            _ui_t("ui.chrome.confirm_current_project_filter_conditions_and_refresh_the_data_display_panel")
+        )
+        self.btn_clear.setText(_ui_t("common.clear"))
+        self.btn_clear.setToolTip(
+            _ui_t("ui.chrome.clear_main_filter_tags_secondary_inputs_and_all_manual_unchecked_selections")
+        )
+        self.lbl_added_terms.setText(_ui_t("project_filter.added_terms.label"))
+        self.lbl_secondary_include.setText(_ui_t("project_filter.secondary_include.label"))
+        self.lbl_secondary_exclude.setText(_ui_t("project_filter.secondary_exclude.label"))
+        self.include_input.setPlaceholderText(
+            _ui_t("ui.chrome.further_narrow_multiple_conditions_separated_by_newline_or_comma_treated_as_text")
+        )
+        self.exclude_input.setPlaceholderText(
+            _ui_t("ui.chrome.further_exclude_multiple_conditions_separated_by_newline_or_comma_treated_as_text")
+        )
+        self.btn_select_all.setText(_ui_t("project_filter.select_all_visible"))
+        self.btn_select_invert.setText(_ui_t("ui.chrome.invert"))
+        self.btn_select_invert.setToolTip(
+            _ui_t("ui.chrome.toggle_checked_and_unchecked_in_visible_items")
+        )
+        self.btn_select_none.setText(_ui_t("project_filter.clear_visible"))
+        self.hint.setText(_ui_t("project_filter.interaction_hint"))
+        self._update_stats()
+        self._refresh_chips()
+        self._refresh_list(mark_pending=False)
 
     # ---- 候选区浮层下拉 (owner 2026-06-08, Excel 单元格筛选式) -------------
     def eventFilter(self, obj, event):  # noqa: N802 (Qt override)
@@ -467,14 +570,19 @@ class ProjectFilterWidget(QWidget):
         self._confirmed_terms = list(selected)
         self._confirmed_selected_names = set(selected)
         self._confirmed_groups = (
-            [FilterGroup(label=label or "(全部)", members=set(selected))]
+            [
+                FilterGroup(
+                    label=label or _ui_t("project_filter.group.all"),
+                    members=set(selected),
+                )
+            ]
             if selected else []
         )
         self._confirmed_mode = MODE_INCLUDE
         self._confirmed_match_mode = MATCH_EXACT
         self._confirmed = True
-        self.mode_combo.setCurrentText(MODE_INCLUDE)
-        self.match_combo.setCurrentText(MATCH_EXACT)
+        self.mode_combo.setCurrentIndex(self.mode_combo.findData(MODE_INCLUDE))
+        self.match_combo.setCurrentIndex(self.match_combo.findData(MATCH_EXACT))
         self._refresh_chips()
         self._refresh_list(mark_pending=False)
         if emit:
@@ -498,8 +606,8 @@ class ProjectFilterWidget(QWidget):
         self._confirmed_terms.clear()
         self._confirmed_selected_names.clear()
         self._confirmed_groups.clear()
-        self._confirmed_mode = self.mode_combo.currentText()
-        self._confirmed_match_mode = self.match_combo.currentText()
+        self._confirmed_mode = _canonical_mode(self.mode_combo.currentData())
+        self._confirmed_match_mode = _canonical_match_mode(self.match_combo.currentData())
         self._confirmed = False
         self._refresh_chips()
         self._refresh_list(mark_pending=False)
@@ -514,7 +622,11 @@ class ProjectFilterWidget(QWidget):
             members &= candidate_set
         if not members and not term:
             return
-        label = term or (sorted(members, key=str.casefold)[0] if members else "未命名分组")
+        label = term or (
+            sorted(members, key=str.casefold)[0]
+            if members
+            else _ui_t("project_filter.group.unnamed")
+        )
         # 同一 label 的 group 已存在时,把 members 合并进去而不是重复添加
         existing = next(
             (g for g in self._pending_groups if g.label.casefold() == label.casefold()),
@@ -563,7 +675,11 @@ class ProjectFilterWidget(QWidget):
         stray -= already_in_groups
         groups: List[FilterGroup] = list(self._pending_groups)
         if stray:
-            label = current or (sorted(stray, key=str.casefold)[0] if stray else "(未命名)")
+            label = current or (
+                sorted(stray, key=str.casefold)[0]
+                if stray
+                else _ui_t("project_filter.group.unnamed")
+            )
             # 与已有 group 同名时合并
             existing = next(
                 (g for g in groups if g.label.casefold() == label.casefold()),
@@ -586,8 +702,8 @@ class ProjectFilterWidget(QWidget):
             self._confirmed_selected_names |= g.members
         # 重置 pending 以便下次重新分批
         self._pending_groups = []
-        self._confirmed_mode = self.mode_combo.currentText()
-        self._confirmed_match_mode = self.match_combo.currentText()
+        self._confirmed_mode = _canonical_mode(self.mode_combo.currentData())
+        self._confirmed_match_mode = _canonical_match_mode(self.match_combo.currentData())
         self._confirmed = True
         self._refresh_chips()
         self._refresh_list(mark_pending=False)
@@ -632,7 +748,7 @@ class ProjectFilterWidget(QWidget):
             else:
                 names = self._matched_names()
             for name in names:
-                it = QListWidgetItem(name)
+                it = QListWidgetItem(_project_identity_display(name))
                 it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                 checked = name.casefold() not in self._user_unchecked
                 it.setCheckState(
@@ -666,7 +782,12 @@ class ProjectFilterWidget(QWidget):
             )
 
     def _make_placeholder_item(self) -> QListWidgetItem:
-        text = _PLACEHOLDER_NOT_READY if not self._all_names else _PLACEHOLDER_NO_MATCH
+        key = (
+            "project_filter.placeholder.not_ready"
+            if not self._all_names
+            else "project_filter.placeholder.no_match"
+        )
+        text = _ui_t(key)
         it = QListWidgetItem(text)
         # 不可勾选/不可选中/禁用样式; 不设 UserRole → 统计与勾选逻辑都会跳过它。
         it.setFlags(Qt.ItemFlag.NoItemFlags)
@@ -685,10 +806,10 @@ class ProjectFilterWidget(QWidget):
             if item.checkState() == Qt.CheckState.Checked:
                 checked += 1
         if not self._all_names:
-            self.lbl_stats.setText("项目名称尚未加载（请稍候或先导入/刷新数据）")
+            self.lbl_stats.setText(_ui_t("project_filter.names_not_loaded"))
         else:
             self.lbl_stats.setText(
-                f"候选 {real} / 已勾选 {checked} （总项目名称 {len(self._all_names)}）"
+                _ui_t("project_filter.stats").format(candidate_count=real, selected_count=checked, total_count=len(self._all_names))
             )
 
     def _checked_visible_names(self) -> List[str]:
@@ -798,11 +919,11 @@ class ProjectFilterWidget(QWidget):
         menu = QMenu(self)
         item = self.list_widget.itemAt(pos)
         if item is not None:
-            menu.addAction("仅筛选此项", lambda: self._select_only_visible(item))
+            menu.addAction(_ui_t("project_filter.only_this_item"), lambda: self._select_only_visible(item))
             menu.addSeparator()
-        menu.addAction("全选可见", self._select_all_visible)
-        menu.addAction("反选", self._invert_visible)
-        menu.addAction("全不选可见", self._select_none_visible)
+        menu.addAction(_ui_t("project_filter.select_all_visible"), self._select_all_visible)
+        menu.addAction(_ui_t("ui.chrome.invert"), self._invert_visible)
+        menu.addAction(_ui_t("project_filter.clear_visible"), self._select_none_visible)
         menu.exec(self.list_widget.viewport().mapToGlobal(pos))
 
     def _add_term(self, term: str) -> None:
@@ -854,7 +975,7 @@ class ProjectFilterWidget(QWidget):
         # "1343 Encina Dr…"同时出现造成混乱。
         names = self._chip_names()
         if not names:
-            empty = QLabel("未添加")
+            empty = QLabel(_ui_t("project_filter.no_terms"))
             empty.setStyleSheet("color:#9aa0a6;")
             self.chip_layout.addWidget(empty)
             self.chip_layout.addStretch()
@@ -864,8 +985,8 @@ class ProjectFilterWidget(QWidget):
         self.chip_layout.addStretch()
 
     def _make_name_chip(self, name: str) -> QPushButton:
-        btn = QPushButton(f"{name}  ×", self)
-        btn.setToolTip("点击 × 取消这个项目名称的筛选")
+        btn = QPushButton(f"{_project_identity_display(name)}  ×", self)
+        btn.setToolTip(_ui_t("ui.chrome.click_to_cancel_filtering_by_this_project_name"))
         btn.setStyleSheet(
             "QPushButton { background:#E8F0FE; color:#174EA6; "
             "border:1px solid #C6DAFC; border-radius:10px; padding:2px 10px; }"
@@ -905,7 +1026,7 @@ class ProjectFilterWidget(QWidget):
 
     def _make_term_chip(self, term: str) -> QPushButton:
         btn = QPushButton(f"{term}  ×", self)
-        btn.setToolTip("点击取消这个项目筛选关键字")
+        btn.setToolTip(_ui_t("ui.chrome.click_to_cancel_this_project_filter_keyword"))
         btn.setStyleSheet(
             "QPushButton { background:#E8F0FE; color:#174EA6; "
             "border:1px solid #C6DAFC; border-radius:10px; padding:2px 8px; }"
@@ -925,9 +1046,9 @@ class ProjectFilterWidget(QWidget):
             return
         group = groups[idx]
         menu = QMenu(self)
-        rename_act = QAction("重命名分组…", menu)
-        delete_act = QAction("删除分组", menu)
-        list_act = QAction(f"查看 {len(group.members)} 个成员…", menu)
+        rename_act = QAction(_ui_t("project_filter.group.rename_action"), menu)
+        delete_act = QAction(_ui_t("project_filter.group.delete_action"), menu)
+        list_act = QAction(_ui_t("project_filter.group.view_members_action").format(member_count=len(group.members)), menu)
         menu.addAction(rename_act)
         menu.addAction(list_act)
         menu.addSeparator()
@@ -935,7 +1056,7 @@ class ProjectFilterWidget(QWidget):
 
         def do_rename():
             new_label, ok = QInputDialog.getText(
-                self, "重命名分组", "新的分组名称:", text=group.label,
+                self, _ui_t("project_filter.group.rename_title"), _ui_t("project_filter.group.new_name_prompt"), text=group.label,
             )
             if not ok:
                 return
@@ -948,10 +1069,14 @@ class ProjectFilterWidget(QWidget):
 
         def do_list():
             names = sorted(group.members, key=str.casefold)
-            text = "\n".join(names) if names else "(无)"
+            text = (
+                "\n".join(_project_identity_display(name) for name in names)
+                if names
+                else _ui_t("project_filter.group.none")
+            )
             QInputDialog.getMultiLineText(
-                self, f"分组 [{group.label}] 成员",
-                "可在此查看(不修改),复制后粘贴可作为筛选依据。", text,
+                self, _ui_t('project_filter.group.members_title').format(group_name=group.label),
+                _ui_t('project_filter.group.members_prompt'), text,
             )
 
         def do_delete():
@@ -990,13 +1115,13 @@ class ProjectFilterWidget(QWidget):
         self._refresh_list()
 
     def _name_matches(self, name: str, term: str) -> bool:
-        return project_name_matches(name, term, self.match_combo.currentText())
+        return project_name_matches(name, term, self.match_combo.currentData())
 
 
 def project_name_matches(name: str, term: str, match_mode: str = MATCH_EXACT) -> bool:
     """Return whether one project token matches a user-entered filter term."""
     needle = str(term or "").strip().casefold()
-    hay = str(name or "").strip().casefold()
+    hay = _project_identity_display(name).strip().casefold()
     if not needle:
         return True
     # R14: 中文输入扩展英文同义词一起匹配(命中任一即可, 含 contains 口径)。英文/无扩展 → 原逻辑。
@@ -1005,7 +1130,7 @@ def project_name_matches(name: str, term: str, match_mode: str = MATCH_EXACT) ->
     expanded = expand_query(term)
     if len(expanded) > 1:
         return any(t in hay for t in expanded)
-    if match_mode == MATCH_FUZZY:
+    if _canonical_match_mode(match_mode) == MATCH_FUZZY:
         return needle in hay
     if hay == needle:
         return True

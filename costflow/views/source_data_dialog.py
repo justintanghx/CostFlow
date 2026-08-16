@@ -19,6 +19,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
+from costflow.services.error_guard import safe_error_message as _ui_error_message
 from costflow.services.i18n import t
 
 
@@ -77,8 +78,14 @@ class SourceRowDataDialog(QDialog):
         self.cancel_button.setEnabled(False)
         self.tree.resizeColumnToContents(0)
 
-    def set_error(self, message: str) -> None:
-        self.status_label.setText(t("dlg.source_row.unavailable").format(error=message))
+    def set_error(self, error: object) -> None:
+        self.status_label.setText(
+            _ui_error_message(
+                "dlg.source_row.unavailable",
+                error,
+                context="source_data_dialog.SourceRowDataDialog.set_error",
+            )
+        )
         self.cancel_button.setEnabled(False)
 
     @staticmethod
@@ -194,7 +201,13 @@ class ProjectSourceDataDialog(QDialog):
         self.cancel_button.setEnabled(False)
         self.status_label.setText(t("dlg.project_source.loaded").format(count=len(rows)))
 
-    def set_error(self, message: str) -> None:
-        self.status_label.setText(t("dlg.project_source.unavailable").format(error=message))
+    def set_error(self, error: object) -> None:
+        self.status_label.setText(
+            _ui_error_message(
+                "dlg.project_source.unavailable",
+                error,
+                context="source_data_dialog.ProjectSourceDataDialog.set_error",
+            )
+        )
         self.next_button.setEnabled(False)
         self.cancel_button.setEnabled(False)

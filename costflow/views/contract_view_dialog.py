@@ -21,7 +21,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from costflow.services.i18n import label as _lbl  # 条28: 渲染期翻译硬编码中文
+from costflow.services.i18n import t as _ui_t
 
 
 def _fmt_amount(value) -> str:
@@ -36,12 +36,12 @@ class ContractViewDialog(QDialog):
 
     def __init__(self, contracts: Sequence, *, parent: QWidget | None = None):
         super().__init__(parent)
-        self.setWindowTitle(_lbl("查看合同台账"))
+        self.setWindowTitle(_ui_t("ui.chrome.view_contract_ledger"))
         layout = QVBoxLayout(self)
         if not contracts:
             # 空: 小固定窗, 不建滚动区。
             self.resize(420, 140)
-            layout.addWidget(QLabel(_lbl("未在合同台账找到对应合同。")))
+            layout.addWidget(QLabel(_ui_t("ui.chrome.no_matching_contract_found_in_the_ledger")))
             return
         # owner 报障: 合同多份时整窗撑满屏、内容够不到。把各合同块放进 QScrollArea(内层可滚),
         # 弹窗本身夹到屏幕可用区 ~0.8, 避免超出屏幕。
@@ -79,13 +79,13 @@ class ContractViewDialog(QDialog):
 
         amt = g("contract_amount")
         text = (
-            f"<b>{_lbl('合同范围')}：</b>{g('contract_name')}　"
-            f"<b>{_lbl('供应商')}：</b>{g('vendor_name')}<br>"
-            f"<b>{_lbl('项目')}：</b>{g('project_id')}　"
-            f"<b>{_lbl('承包方式')}：</b>{g('contracting_method')}<br>"
-            f"<b>{_lbl('合同金额')}：</b>{_fmt_amount(amt) if amt else ''}　"
-            f"<b>{_lbl('报价/签订日期')}：</b>{g('signed_date')}<br>"
-            f"<b>{_lbl('备注')}：</b>{g('remark')}"
+            f"<b>{_ui_t("ui.chrome.contract_scope")}：</b>{g('contract_name')}　"
+            f"<b>{_ui_t("ui.chrome.vendor")}：</b>{g('vendor_name')}<br>"
+            f"<b>{_ui_t("ui.chrome.project")}：</b>{g('project_id')}　"
+            f"<b>{_ui_t("ui.chrome.contracting_method")}：</b>{g('contracting_method')}<br>"
+            f"<b>{_ui_t("ui.chrome.contract_amount")}：</b>{_fmt_amount(amt) if amt else ''}　"
+            f"<b>{_ui_t("ui.chrome.quote_sign_date")}：</b>{g('signed_date')}<br>"
+            f"<b>{_ui_t("ui.chrome.remark")}：</b>{g('remark')}"
         )
         label = QLabel(text)
         label.setTextFormat(Qt.TextFormat.RichText)
@@ -94,9 +94,13 @@ class ContractViewDialog(QDialog):
         return label
 
     def _lines_table(self, lines: Sequence) -> QTableWidget:
-        headers = ["拆分项目", "合同拆分 Cost Code", "拆分金额"]
+        headers = [
+            _ui_t("dlg.contract_view.col.project"),
+            _ui_t("dlg.contract_view.col.cost_code"),
+            _ui_t("dlg.contract_view.col.amount"),
+        ]
         table = QTableWidget(len(lines), len(headers))
-        table.setHorizontalHeaderLabels([_lbl(h) for h in headers])
+        table.setHorizontalHeaderLabels(headers)
         table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         table.verticalHeader().setVisible(False)
         for r, ln in enumerate(lines):

@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from costflow.services.error_guard import safe_error_message as _ui_error_message
 from costflow.services.i18n import t
 
 # 三类任务(网关计费的云端 AI)。translate 默认走本地, 这里只配云端兜底。
@@ -106,7 +107,13 @@ class AiGatewayAdminDialog(QDialog):
         try:
             cfg = client.admin_get_config() or {}
         except Exception as e:  # noqa: BLE001
-            self._default_label.setText(self._friendly_err(e))
+            self._default_label.setText(
+                self._friendly_err(
+                    e,
+                    message_key="dlg.ai_gateway.load_failed",
+                    context="ai_gateway_admin_dialog._load.config",
+                )
+            )
             return
         conf = cfg.get("config") or {}
         env = cfg.get("env_defaults") or {}
@@ -123,9 +130,15 @@ class AiGatewayAdminDialog(QDialog):
         }
         try:
             ks = (client.admin_key_status() or {}).get("providers") or {}
-        except Exception:  # noqa: BLE001
+            key_status_error = ""
+        except Exception as e:  # noqa: BLE001
             ks = {}
-        self._refresh_key_rows(ks, base_urls)
+            key_status_error = self._friendly_err(
+                e,
+                message_key="dlg.ai_gateway.key_status_unavailable",
+                context="ai_gateway_admin_dialog._load.key_status",
+            )
+        self._refresh_key_rows(ks, base_urls, unavailable_message=key_status_error)
         try:
             d = (client.admin_list_quota() or {}).get("defaults") or {}
             tasks = "+".join(d.get("tasks") or [])
@@ -136,10 +149,22 @@ class AiGatewayAdminDialog(QDialog):
                     tasks=tasks,
                 )
             )
-        except Exception:  # noqa: BLE001
-            self._default_label.setText("")
+        except Exception as e:  # noqa: BLE001
+            self._default_label.setText(
+                self._friendly_err(
+                    e,
+                    message_key="dlg.ai_gateway.quota_status_unavailable",
+                    context="ai_gateway_admin_dialog._load.quota",
+                )
+            )
 
-    def _refresh_key_rows(self, key_status: dict, base_urls: dict) -> None:
+    def _refresh_key_rows(
+        self,
+        key_status: dict,
+        base_urls: dict,
+        *,
+        unavailable_message: str = "",
+    ) -> None:
         """按「内置常用 + 已设key + 已配接口地址」动态铺供应商行(自定义供应商也显出来)。"""
         while self._key_rows_layout.count():
             item = self._key_rows_layout.takeAt(0)
@@ -162,12 +187,16 @@ class AiGatewayAdminDialog(QDialog):
                 name.setToolTip(str(base_urls[prov]))
             h.addWidget(name, 1)
             masked = key_status.get(prov)
-            st = QLabel(
-                t("dlg.ai_gateway.key_set").format(masked=masked)
-                if masked
-                else t("dlg.ai_gateway.key_missing"),
-                row,
+            status_text = (
+                unavailable_message
+                if unavailable_message
+                else (
+                    t("dlg.ai_gateway.key_set").format(masked=masked)
+                    if masked
+                    else t("dlg.ai_gateway.key_missing")
+                )
             )
+            st = QLabel(status_text, row)
             self._key_status[prov] = st
             h.addWidget(st)
             btn = QPushButton(t("dlg.ai_gateway.set_replace"), row)
@@ -271,7 +300,12 @@ class AiGatewayAdminDialog(QDialog):
         self._load()
 
     @staticmethod
-    def _friendly_err(e) -> str:
+    def _friendly_err(
+        e,
+        *,
+        message_key: str = "dlg.ai_gateway.save_failed",
+        context: str = "ai_gateway_admin_dialog._friendly_err",
+    ) -> str:
         from costflow.services.cloud_ai import (
             GatewayAuthError,
             GatewayForbidden,
@@ -284,4 +318,8 @@ class AiGatewayAdminDialog(QDialog):
             return t("dlg.ai_quota.err_auth")
         if isinstance(e, GatewayUnavailable):
             return t("dlg.ai_quota.err_unavailable")
-        return t("dlg.ai_quota.err_failed").format(error=e)
+        return _ui_error_message(
+            message_key,
+            e,
+            context=context,
+        )

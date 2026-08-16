@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from PyQt6.QtWidgets import QMessageBox
 
+from costflow.services.i18n import t as _ui_t
 from costflow.services.source_data_read import SourceDataReadService
 from costflow.views.source_data_dialog import ProjectSourceDataDialog, SourceRowDataDialog
 from costflow.workers.source_data_read_worker import SourceDataReadWorker
@@ -35,19 +36,19 @@ class SourceDataMixin:
         return (
             SourceDataAction(
                 action_id="source_data.row",
-                label="查看该行源数据",
+                label=_ui_t("menu.source_data.row"),
                 enabled=identity is not None,
                 identity=identity,
-                disabled_reason="The selected row has no authoritative source identity."
+                disabled_reason=_ui_t("source_data.row.identity_missing")
                 if identity is None
                 else "",
             ),
             SourceDataAction(
                 action_id="source_data.project",
-                label="查看该项目源数据",
+                label=_ui_t("menu.source_data.project"),
                 enabled=bool(project_id),
                 project_id=project_id,
-                disabled_reason="The selected row has no exact recognized project ID."
+                disabled_reason=_ui_t("source_data.project.identity_missing")
                 if not project_id
                 else "",
             ),
@@ -108,8 +109,8 @@ class SourceDataMixin:
         if not clean_project:
             QMessageBox.information(
                 self,
-                "Project Source Data",
-                "The selected row has no exact recognized project ID.",
+                _ui_t('project_source_data.title'),
+                _ui_t('project_source_data.missing_project_id.message'),
             )
             return None
         dialog = ProjectSourceDataDialog(project_id=clean_project, parent=self)

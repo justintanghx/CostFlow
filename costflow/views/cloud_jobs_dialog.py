@@ -21,14 +21,67 @@ from PyQt6.QtWidgets import (
 )
 
 from costflow.services.business_api_client import (
+    BusinessApiAuthError,
+    BusinessApiClientVersionError,
     BusinessApiError,
+    BusinessApiUnavailable,
     build_business_api_client_from_cloud,
 )
-from costflow.services.i18n import t
+from costflow.services.error_guard import safe_error_detail as _ui_error_detail
+from costflow.services.i18n import t, translator
+
+_COLUMN_KEYS = (
+    "dlg.cloud_jobs.column.created",
+    "dlg.cloud_jobs.column.type",
+    "dlg.cloud_jobs.column.status",
+    "dlg.cloud_jobs.column.source",
+    "dlg.cloud_jobs.column.batch",
+    "dlg.cloud_jobs.column.rows",
+    "dlg.cloud_jobs.column.scopes",
+    "dlg.cloud_jobs.column.diagnostics",
+)
+
+
+def _enum_label(prefix: str, value: Any) -> str:
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    key = f"{prefix}.{raw}"
+    return t(key) if translator().has(key) else t("common.unknown")
+
+
+def _job_error_detail(exc: Exception, *, context: str) -> str:
+    message_key = ""
+    if isinstance(exc, BusinessApiAuthError):
+        message_key = "dlg.cloud_jobs.auth_required"
+    elif isinstance(exc, BusinessApiClientVersionError):
+        message_key = "dlg.cloud_jobs.update_required"
+    elif isinstance(exc, BusinessApiUnavailable):
+        message_key = "dlg.cloud_jobs.service_unavailable"
+    if message_key:
+        message = t(message_key)
+        diagnostics_id = str(getattr(exc, "diagnostics_id", "") or "").strip()
+        if diagnostics_id:
+            diagnostics = t("error.detail.diagnostics_reference").format(
+                diagnostics_id=diagnostics_id
+            )
+            return t("error.message.with_diagnostics").format(
+                message=message,
+                diagnostics=diagnostics,
+            )
+        return message
+    return _ui_error_detail(
+        exc,
+        context=context,
+        correlation_id=(
+            str(getattr(exc, "diagnostics_id", "") or "")
+            if isinstance(exc, BusinessApiError)
+            else ""
+        ),
+    )
 
 
 class CloudJobsDialog(QDialog):
-    COLS = ("Created", "Type", "Status", "Source", "Batch", "Rows", "Scopes", "Diagnostics")
 
     def __init__(self, db, cloud=None, *, client=None, parent=None) -> None:
         super().__init__(parent)
@@ -78,8 +131,7 @@ class CloudJobsDialog(QDialog):
         bar.addWidget(self.lbl_status)
         outer.addLayout(bar)
 
-        self.table = QTableWidget(0, len(self.COLS), self)
-        self.table.setHorizontalHeaderLabels(list(self.COLS))
+        self.table = QTableWidget(0, len(_COLUMN_KEYS), self)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -108,6 +160,7 @@ class CloudJobsDialog(QDialog):
         self.input_source_batch_id.setPlaceholderText(t("dlg.cloud_jobs.source_batch_ph"))
         self.btn_refresh.setText(t("dlg.cloud_jobs.refresh"))
         self.detail.setPlaceholderText(t("dlg.cloud_jobs.detail_placeholder"))
+        self.table.setHorizontalHeaderLabels([t(key) for key in _COLUMN_KEYS])
 
     def closeEvent(self, event) -> None:  # noqa: N802
         self._timer.stop()
@@ -137,16 +190,12 @@ class CloudJobsDialog(QDialog):
                         return
             self.table.selectRow(0)
             self._load_selected_detail()
-        except BusinessApiError as exc:
-            self._rows = []
-            self.table.setRowCount(0)
-            self.detail.setPlainText(str(exc))
-            self.lbl_status.setText(t("dlg.cloud_jobs.load_failed").format(error=exc))
         except Exception as exc:  # noqa: BLE001
             self._rows = []
             self.table.setRowCount(0)
-            self.detail.setPlainText(str(exc))
-            self.lbl_status.setText(t("dlg.cloud_jobs.load_failed").format(error=exc))
+            detail = _job_error_detail(exc, context="cloud_jobs_dialog.refresh")
+            self.detail.setPlainText(detail)
+            self.lbl_status.setText(t("dlg.cloud_jobs.load_failed").format(error=detail))
 
     def _populate_table(self, *, selected_job_id: str = "") -> None:
         del selected_job_id
@@ -155,12 +204,16 @@ class CloudJobsDialog(QDialog):
             rows_imported = max(0, int(row.get("rows_imported") or 0))
             cells = (
                 str(row.get("created_at") or ""),
-                str(row.get("job_type") or ""),
-                str(row.get("status") or ""),
-                str(row.get("source_key") or ""),
+                _enum_label("job.type", row.get("job_type")),
+                _enum_label("job.status", row.get("status")),
+                _enum_label("source", row.get("source_key")),
                 str(row.get("source_batch_id") or ""),
                 str(rows_imported) if rows_imported else "",
-                ", ".join(str(item) for item in (row.get("cache_scopes") or []) if str(item)),
+                ", ".join(
+                    _enum_label("job.scope", item)
+                    for item in (row.get("cache_scopes") or [])
+                    if str(item)
+                ),
                 str(row.get("diagnostics_id") or ""),
             )
             for col_index, text in enumerate(cells):
@@ -177,9 +230,9 @@ class CloudJobsDialog(QDialog):
         source_key = self.input_source_key.text().strip()
         source_batch_id = self.input_source_batch_id.text().strip()
         if source_key:
-            filters.append(f"source={source_key}")
+            filters.append(t("dlg.cloud_jobs.filter.source").format(value=source_key))
         if source_batch_id:
-            filters.append(f"batch={source_batch_id}")
+            filters.append(t("dlg.cloud_jobs.filter.batch").format(value=source_batch_id))
         filter_text = f" | {'; '.join(filters)}" if filters else ""
         self.lbl_status.setText(
             t("dlg.cloud_jobs.status").format(
@@ -209,10 +262,10 @@ class CloudJobsDialog(QDialog):
         try:
             payload = self._api_client().read_job(job_id)
             self.detail.setPlainText(json.dumps(payload, ensure_ascii=False, indent=2))
-        except BusinessApiError as exc:
-            self.detail.setPlainText(str(exc))
         except Exception as exc:  # noqa: BLE001
-            self.detail.setPlainText(str(exc))
+            self.detail.setPlainText(
+                _job_error_detail(exc, context="cloud_jobs_dialog._load_selected_detail")
+            )
 
     def _api_client(self):
         if self._client is None:

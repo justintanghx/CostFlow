@@ -10,11 +10,17 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Callable, Dict, List, Optional
 
-from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
-    QCheckBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout,
+    QCheckBox,
+    QDialog,
+    QDialogButtonBox,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QVBoxLayout,
 )
 
+from costflow.services.i18n import t as _ui_t
 
 REFRESH_KEYS = [
     ("speed_lark",   "Speed Lark (Construction Cost Request)"),
@@ -37,14 +43,13 @@ class StartupDialog(QDialog):
         on_import: Optional[Callable[[str], bool]] = None,
     ):
         super().__init__(parent)
-        from costflow.services.i18n import label as _lbl  # 条28
 
-        self.setWindowTitle(_lbl("启动检查 — 数据库更新"))
+        self.setWindowTitle(_ui_t("ui.chrome.startup_check_database_update"))
         self.setMinimumWidth(440)
         self._on_import = on_import
 
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel(_lbl("是否需要更新以下数据库？(可多选)")))
+        layout.addWidget(QLabel(_ui_t("ui.chrome.update_these_databases_multi_select")))
 
         self.checks = {}
         self._status_labels: Dict[str, QLabel] = {}
@@ -56,13 +61,11 @@ class StartupDialog(QDialog):
                 row = QHBoxLayout()
                 row.addWidget(cb)
                 row.addStretch(1)
-                btn = QPushButton(_lbl("导入 Excel/CSV…"), self)
+                btn = QPushButton(_ui_t("ui.chrome.import_excel_csv"), self)
                 btn.setObjectName(f"source_import_{key}")
                 btn.setProperty("costflow_action_id", f"source_import.{key}")
                 btn.setToolTip(
-                    _lbl(
-                        "在线下载失败时的替代方案：选择本地 Excel/CSV 文件，走与下载相同的处理流程直接导入该数据源"
-                    )
+                    _ui_t("ui.chrome.fallback_when_online_acquisition_fails_choose_an_excel_csv_file_the_desktop_uploads_it_to_the_cloud_business_api_for_parsing_and_import")
                 )
                 btn.clicked.connect(lambda _checked=False, k=key: self._handle_import(k))
                 row.addWidget(btn)
@@ -73,7 +76,7 @@ class StartupDialog(QDialog):
             updated_at = meta.get("updated_at")
             if updated_at:
                 ts = datetime.fromtimestamp(float(updated_at)).strftime("%Y-%m-%d %H:%M")
-                text = f"  {_lbl('上次更新：')}{ts} ({meta.get('status') or 'unknown'})"
+                text = f"  {_ui_t("ui.chrome.last_updated")}{ts} ({meta.get('status') or 'unknown'})"
             else:
                 text = ""
             lbl = QLabel(text, self)
@@ -83,17 +86,17 @@ class StartupDialog(QDialog):
 
         layout.addSpacing(6)
 
-        self.chk_cloud = QCheckBox(_lbl("从其他用户同步修改 (云端)"), self)
+        self.chk_cloud = QCheckBox(_ui_t("ui.chrome.pull_changes_from_others_cloud"), self)
         self.chk_cloud.setEnabled(cloud_enabled)
         if not cloud_enabled:
-            self.chk_cloud.setToolTip(_lbl("未配置云端账号 — 在 设置 中绑定后启用。"))
+            self.chk_cloud.setToolTip(_ui_t("ui.chrome.no_cloud_account_configured_bind_one_in_settings_to_enable_this"))
         layout.addWidget(self.chk_cloud)
 
         layout.addStretch(1)
 
         buttons = QDialogButtonBox(parent=self)
-        btn_ok = buttons.addButton(_lbl("确认更新"), QDialogButtonBox.ButtonRole.AcceptRole)
-        btn_skip = buttons.addButton(_lbl("跳过"), QDialogButtonBox.ButtonRole.RejectRole)
+        btn_ok = buttons.addButton(_ui_t("ui.chrome.confirm_update"), QDialogButtonBox.ButtonRole.AcceptRole)
+        btn_skip = buttons.addButton(_ui_t("ui.chrome.skip"), QDialogButtonBox.ButtonRole.RejectRole)
         btn_ok.clicked.connect(self.accept)
         btn_skip.clicked.connect(self.reject)
         layout.addWidget(buttons)
@@ -110,9 +113,8 @@ class StartupDialog(QDialog):
             ts = datetime.now().strftime("%Y-%m-%d %H:%M")
             lbl = self._status_labels.get(key)
             if lbl is not None:
-                from costflow.services.i18n import label as _lbl
 
-                lbl.setText(f"  {_lbl('上次更新：')}{ts} ({_lbl('导入成功')})")
+                lbl.setText(f"  {_ui_t("ui.chrome.last_updated")}{ts} ({_ui_t("ui.chrome.import_successful")})")
             # 已手动导入该源 → 取消其下载勾选, 避免「确认更新」又去下载覆盖。
             cb = self.checks.get(key)
             if cb is not None:

@@ -130,7 +130,6 @@ def _run_self_test(out_path: str) -> int:
             "costflow.integrations.lark_refresh",
             "costflow.integrations.ramp_refresh",
             "costflow.integrations.download",
-            "costflow.services.uitext",
         ):
             __import__(mod)
             lines.append(f"import ok: {mod}")
@@ -139,10 +138,12 @@ def _run_self_test(out_path: str) -> int:
 
         _app = QApplication.instance() or QApplication([])
         lines.append("QApplication: ok")
-        # 全局英译挂钩可安装。
-        from costflow.services.uitext import install_global_ui_translation
+        # Explicit key registry is available without installing a global Qt text hook.
+        from costflow.services.i18n import t_for_language
 
-        lines.append(f"i18n hook installed: {install_global_ui_translation()}")
+        if t_for_language("view.cost_summary", "en") != "Cost Summary":
+            raise RuntimeError("explicit i18n registry is unavailable")
+        lines.append("explicit i18n registry: ok")
         # 确认自动更新地址已烤进这个打包件(分发件应能自查 COS 有没有新版)。
         from costflow.services.update_checker import resolve_manifest_url
 

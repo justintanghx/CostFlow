@@ -18,6 +18,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from costflow.services.i18n import t as _ui_t
+
 
 class TopToolbar(QWidget):
     triggered = pyqtSignal(str, dict)
@@ -126,7 +128,7 @@ class TopToolbar(QWidget):
         self._i18n_actions.append(
             (
                 split_menu.addAction(
-                    "Show split rows", lambda: self.triggered.emit("splits.show", {})
+                    _ui_t('tb.splits.show'), lambda: self.triggered.emit("splits.show", {})
                 ),
                 "tb.splits.show",
             )
@@ -134,7 +136,7 @@ class TopToolbar(QWidget):
         self._i18n_actions.append(
             (
                 split_menu.addAction(
-                    "Hide split rows", lambda: self.triggered.emit("splits.hide", {})
+                    _ui_t('tb.splits.hide'), lambda: self.triggered.emit("splits.hide", {})
                 ),
                 "tb.splits.hide",
             )
@@ -143,7 +145,7 @@ class TopToolbar(QWidget):
         self._i18n_actions.append(
             (
                 split_menu.addAction(
-                    "Open current project split rows",
+                    _ui_t('tb.splits.open_parents'),
                     lambda: self.triggered.emit("splits.open_parents", {}),
                 ),
                 "tb.splits.open_parents",

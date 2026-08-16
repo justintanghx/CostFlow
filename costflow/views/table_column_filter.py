@@ -27,6 +27,8 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
+from costflow.services.i18n import t as _ui_t
+
 _FUNNEL = " ▾"
 
 
@@ -84,7 +86,7 @@ class _ColumnFilterPopup(QFrame):
         lay.setContentsMargins(4, 4, 4, 4)
         lay.setSpacing(3)
         self._search = QLineEdit(self)
-        self._search.setPlaceholderText("搜索…")
+        self._search.setPlaceholderText(_ui_t("column_filter.search.placeholder"))
         self._search.textChanged.connect(self._refilter)
         lay.addWidget(self._search)
         self._list = QListWidget(self)
@@ -94,7 +96,7 @@ class _ColumnFilterPopup(QFrame):
         # checked=None → 该列尚未筛选 = 全选(全部允许)。
         want = set(checked) if checked is not None else set(values)
         for v in values:
-            it = QListWidgetItem("(空)" if v == "" else v)
+            it = QListWidgetItem(_ui_t("filter.empty_value") if v == "" else v)
             it.setData(Qt.ItemDataRole.UserRole, v)
             it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             it.setCheckState(
@@ -104,17 +106,17 @@ class _ColumnFilterPopup(QFrame):
         self._list.itemPressed.connect(self._toggle)
         lay.addWidget(self._list)
         btns = QHBoxLayout()
-        for text, slot in (
-            ("全选", lambda: self._set_all(True)),
-            ("清空", lambda: self._set_all(False)),
+        for text_key, slot in (
+            ("dlg.restore.select_all", lambda: self._set_all(True)),
+            ("common.clear", lambda: self._set_all(False)),
         ):
-            b = QPushButton(text, self)
+            b = QPushButton(_ui_t(text_key), self)
             b.clicked.connect(slot)
             btns.addWidget(b)
         btns.addStretch(1)
-        ok = QPushButton("确定", self)
+        ok = QPushButton(_ui_t("common.ok"), self)
         ok.clicked.connect(self._apply)
-        cancel = QPushButton("取消", self)
+        cancel = QPushButton(_ui_t("common.cancel"), self)
         cancel.clicked.connect(self.close)
         btns.addWidget(ok)
         btns.addWidget(cancel)
@@ -179,19 +181,24 @@ def attach_column_filter(view: QTableView, source_model) -> ColumnFilterProxy:
     proxy.setSourceModel(source_model)
     view.setModel(proxy)
     header = view.horizontalHeader()
-    # 记录各列原始表头文字(加/去 ▾ 标记时复原)。
-    base_labels = {
-        c: str(source_model.headerData(c, Qt.Orientation.Horizontal) or "")
-        for c in range(source_model.columnCount())
-    }
+    def _current_base_label(col: int) -> str:
+        label = str(source_model.headerData(col, Qt.Orientation.Horizontal) or "")
+        return label[: -len(_FUNNEL)] if label.endswith(_FUNNEL) else label
 
     def _refresh_header(col: int) -> None:
-        base = base_labels.get(col, "")
-        source_model.setHeaderData(
-            col,
-            Qt.Orientation.Horizontal,
-            base + _FUNNEL if proxy.is_filtered(col) else base,
-        )
+        base = _current_base_label(col)
+        rendered = base + _FUNNEL if proxy.is_filtered(col) else base
+        if source_model.headerData(col, Qt.Orientation.Horizontal) != rendered:
+            source_model.setHeaderData(col, Qt.Orientation.Horizontal, rendered)
+
+    def _on_header_changed(orientation, first: int, last: int) -> None:
+        if orientation != Qt.Orientation.Horizontal:
+            return
+        for col in range(first, last + 1):
+            if proxy.is_filtered(col):
+                _refresh_header(col)
+
+    source_model.headerDataChanged.connect(_on_header_changed)
 
     def _open(col: int) -> None:
         values = _distinct_values(source_model, col)
@@ -295,18 +302,24 @@ def attach_excel_column_filter(view: QTableView, source_model) -> ExcelColumnFil
     proxy.setSourceModel(source_model)
     view.setModel(proxy)
     header = view.horizontalHeader()
-    base_labels = {
-        c: str(source_model.headerData(c, Qt.Orientation.Horizontal) or "")
-        for c in range(source_model.columnCount())
-    }
+    def _current_base_label(col: int) -> str:
+        label = str(source_model.headerData(col, Qt.Orientation.Horizontal) or "")
+        return label[: -len(_FUNNEL)] if label.endswith(_FUNNEL) else label
 
     def _refresh_header(col: int) -> None:
-        base = base_labels.get(col, "")
-        source_model.setHeaderData(
-            col,
-            Qt.Orientation.Horizontal,
-            base + _FUNNEL if proxy.is_filtered(col) else base,
-        )
+        base = _current_base_label(col)
+        rendered = base + _FUNNEL if proxy.is_filtered(col) else base
+        if source_model.headerData(col, Qt.Orientation.Horizontal) != rendered:
+            source_model.setHeaderData(col, Qt.Orientation.Horizontal, rendered)
+
+    def _on_header_changed(orientation, first: int, last: int) -> None:
+        if orientation != Qt.Orientation.Horizontal:
+            return
+        for col in range(first, last + 1):
+            if proxy.is_filtered(col):
+                _refresh_header(col)
+
+    source_model.headerDataChanged.connect(_on_header_changed)
 
     def _rows_passing_others(exclude_col: int) -> list[int]:
         out: list[int] = []
@@ -342,7 +355,7 @@ def attach_excel_column_filter(view: QTableView, source_model) -> ExcelColumnFil
         current_sort = getattr(prev, "sort", "") if prev is not None else ""
         dlg = ExcelHeaderMenu(
             str(col),
-            base_labels.get(col, ""),
+            _current_base_label(col),
             values,
             current_sort=current_sort,
             candidate_colors=colors,

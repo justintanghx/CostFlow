@@ -30,6 +30,44 @@ from costflow.integrations import (
     SpeedLarkRefreshWorker,
 )
 from costflow.master_data_sync import LOCAL_ORG_ID
+from costflow.services.error_guard import safe_error_detail, safe_error_message
+from costflow.services.i18n import t as _ui_t
+
+_SOURCE_STAGE_KEYS = {
+    "idle": "refresh.stage.idle",
+    "waiting": "refresh.stage.waiting",
+    "skipped": "refresh.stage.skipped",
+    "fetching_latest": "refresh.stage.fetching_latest",
+    "organizing_analysis": "refresh.stage.organizing_analysis",
+    "presenting_data": "refresh.stage.presenting_data",
+    "preparing_cloud_preview": "refresh.stage.preparing_cloud_preview",
+    "awaiting_display_refresh": "refresh.stage.awaiting_display_refresh",
+    "triggering_ramp_export": "refresh.stage.triggering_ramp_export",
+    "waiting_for_mail_link": "refresh.stage.waiting_for_mail_link",
+    "downloading_ramp_file": "refresh.stage.downloading_ramp_file",
+    "parsing_ramp_file": "refresh.stage.parsing_ramp_file",
+    "writing_ramp_data": "refresh.stage.writing_ramp_data",
+    "complete": "refresh.stage.complete",
+    "saved": "refresh.data.saved",
+    "failed": "ui.chrome.update_failed",
+    "action_required": "refresh.source.action_required",
+    "confirmed_waiting": "refresh.ramp.confirmed_waiting",
+    "opening_browser": "refresh.ramp.opening_browser",
+    "uploaded_reloading": "refresh.source.uploaded_reloading",
+}
+
+_RAMP_SUMMARY_FIELD_KEYS = {
+    "amount": "import.ramp.field.amount",
+    "transaction_date": "import.ramp.field.transaction_date",
+    "project": "import.ramp.field.project",
+    "merchant_name": "import.ramp.field.merchant_name",
+    "user": "import.ramp.field.user",
+    "card_last_4": "import.ramp.field.card_last_4",
+    "memo": "import.ramp.field.memo",
+    "category": "import.ramp.field.category",
+    "cost_code_id": "import.ramp.field.cost_code_id",
+    "cost_code": "import.ramp.field.cost_code",
+}
 
 
 def format_ingest_summary(
@@ -39,22 +77,39 @@ def format_ingest_summary(
     """R13: 数据源导入/更新摘要——本次行数 + 新增条数 + 涉及项目(大概内容)。manual 与 online 共用。
 
     R1/R2: 另带「自动迁移改名流程的手改」与「源改∩你改过、待复核」(默认 0 → 不显示, 向后兼容)。"""
-    parts = [f"{label}：本次共 {int(rows_imported or 0)} 行"]
+    parts = [
+        _ui_t("refresh.ingest.rows").format(
+            label=label,
+            rows=int(rows_imported or 0),
+        )
+    ]
     if new_count:
-        seg = f"其中新增 {int(new_count)} 条"
+        seg = _ui_t("refresh.ingest.new_rows").format(count=int(new_count))
         projs = list(affected_projects or [])
         if projs:
-            preview = "、".join(projs[:5])
-            more = f" 等 {len(projs)} 个项目" if len(projs) > 5 else ""
-            seg += f"，涉及项目：{preview}{more}"
+            preview = _ui_t("common.list_separator").join(map(str, projs[:5]))
+            more = (
+                _ui_t("refresh.ingest.more_projects").format(count=len(projs))
+                if len(projs) > 5
+                else ""
+            )
+            seg = _ui_t("refresh.ingest.projects").format(
+                summary=seg,
+                projects=preview,
+                more=more,
+            )
         parts.append(seg)
     if identity_migrated:
-        parts.append(f"自动迁移 {int(identity_migrated)} 笔改名流程的手改")
+        parts.append(
+            _ui_t("refresh.ingest.identity_migrated").format(
+                count=int(identity_migrated)
+            )
+        )
     if conflicts_logged:
         parts.append(
-            f"{int(conflicts_logged)} 笔流程源已变更且你改过、待复核（账户▾ → 同步冲突）"
+            _ui_t("refresh.ingest.conflicts").format(count=int(conflicts_logged))
         )
-    return "，".join(parts)
+    return _ui_t("refresh.ingest.segment_separator").join(parts)
 
 
 def format_source_import_preview(label: str, preview: dict) -> str:
@@ -66,6 +121,20 @@ def format_source_import_preview(label: str, preview: dict) -> str:
     rows = report.get("rows", report.get("rows_imported", report.get("rows_parsed", 0)))
     rows_skipped = report.get("rows_skipped", report.get("skipped", 0))
     import_mode = str(report.get("import_mode") or "incremental")
+    import_mode_text = t(
+        {
+            "incremental": "import.preview.mode.incremental",
+            "snapshot": "import.preview.mode.snapshot",
+        }.get(import_mode, "import.preview.identity.unknown")
+    )
+    form_key = str(report.get("form_key") or "")
+    form_text = t(
+        {
+            "construction_ramp": "import.ramp.form.construction",
+            "other_ramp": "import.ramp.form.other",
+            "": "common.not_applicable",
+        }.get(form_key, "import.preview.identity.unknown")
+    )
     reconciliation = report.get("identity_reconciliation")
     reconciliation = reconciliation if isinstance(reconciliation, dict) else {}
     counts = reconciliation.get("counts")
@@ -93,8 +162,8 @@ def format_source_import_preview(label: str, preview: dict) -> str:
             label=label,
             rows=int(rows or 0),
             rows_skipped=int(rows_skipped or 0),
-            import_mode=import_mode,
-            form_key=str(report.get("form_key") or ""),
+            import_mode=import_mode_text,
+            form_key=form_text,
             exact_existing=int(exact_existing or 0),
             new_rows=int(new_rows or 0),
             amount_changes=int(counts.get("amount_only_change") or 0),
@@ -119,8 +188,17 @@ def format_source_import_preview(label: str, preview: dict) -> str:
         impact_lines.append(
             t("import.preview.manual_impact.line").format(
                 record_key=str(impact.get("record_key") or ""),
-                kind=str(impact.get("kind") or ""),
-                overlay_hash=str(impact.get("manual_overlay_hash") or ""),
+                kind=t(
+                    {
+                        "retire": "import.preview.impact.retire",
+                        "amount_only_change": "import.preview.impact.amount_only_change",
+                        "reactivate": "import.preview.impact.reactivate",
+                        "new": "import.preview.impact.new",
+                    }.get(
+                        str(impact.get("kind") or ""),
+                        "import.preview.identity.unknown",
+                    )
+                ),
                 inactive=(
                     yes_word
                     if bool(impact.get("manual_overlay_becomes_inactive"))
@@ -171,16 +249,36 @@ def format_source_import_preview(label: str, preview: dict) -> str:
     return "".join(lines)
 
 
-def format_source_import_failure(error: Exception) -> str:
-    """Expose safe lifecycle diagnostics without credentials or payloads."""
+def _source_import_failure_facts(error: object) -> dict:
+    """Log a raw source failure once and return language-neutral UI facts."""
     import uuid
 
-    from costflow.services.i18n import t
-
-    code = str(getattr(error, "code", "") or type(error).__name__).strip()
+    error_obj = error if isinstance(error, Exception) else RuntimeError(str(error))
+    code = str(getattr(error_obj, "code", "") or type(error_obj).__name__).strip()
     diagnostics_id = str(getattr(error, "diagnostics_id", "") or uuid.uuid4().hex).strip()
     operation_id = str(getattr(error, "operation_id", "") or "").strip()
     status = int(getattr(error, "status", 0) or 0)
+    safe_error_detail(
+        error_obj,
+        context="source import lifecycle failure",
+        correlation_id=diagnostics_id,
+    )
+    return {
+        "code": code,
+        "diagnostics_id": diagnostics_id,
+        "operation_id": operation_id,
+        "status": status,
+    }
+
+
+def _render_source_import_failure(facts: dict) -> str:
+    """Render language-neutral failure facts in the active UI language."""
+    from costflow.services.i18n import t
+
+    code = str(facts.get("code") or "Error")
+    diagnostics_id = str(facts.get("diagnostics_id") or "")
+    operation_id = str(facts.get("operation_id") or "")
+    status = int(facts.get("status") or 0)
     lines = [
         t("import.failed.lifecycle"),
         t("import.failed.code").format(code=code),
@@ -190,11 +288,253 @@ def format_source_import_failure(error: Exception) -> str:
         lines.append(t("import.failed.operation").format(operation_id=operation_id))
     if status:
         lines.append(t("import.failed.http").format(status=status))
+    lines.append(
+        t("error.detail.diagnostics_reference").format(
+            diagnostics_id=diagnostics_id,
+        )
+    )
     return "\n".join(lines)
+
+
+def format_source_import_failure(error: Exception) -> str:
+    """Expose safe lifecycle diagnostics without credentials or payloads."""
+    return _render_source_import_failure(_source_import_failure_facts(error))
 
 
 class RefreshMixin:
     """Sequences Lark/Ramp refresh workers and reacts to their Qt signals."""
+
+    def _v2_source_refresh_states(self) -> dict:
+        states = getattr(self, "_v2_source_refresh_ui_state", None)
+        if states is None:
+            states = {}
+            self._v2_source_refresh_ui_state = states
+        return states
+
+    @staticmethod
+    def _v2_source_status_style(tone: str) -> str:
+        color = {
+            "success": "#188038",
+            "failed": "#d93025",
+            "idle": "#5f6368",
+            "warning": "#6f42c1",
+        }.get(tone, "#174ea6")
+        return f"color: {color}; font-weight: bold;"
+
+    def _v2_set_source_refresh_state(
+        self,
+        source_key: str,
+        stage_id: str,
+        percent: int | None,
+        *,
+        visible: bool = True,
+        tone: str = "active",
+        stage_params: dict | None = None,
+    ) -> None:
+        state = {
+            "source_key": str(source_key),
+            "stage_id": str(stage_id),
+            "stage_params": dict(stage_params or {}),
+            "percent": None if percent is None else max(0, min(100, int(percent))),
+            "visible": bool(visible),
+            "tone": str(tone),
+        }
+        self._v2_source_refresh_states()[str(source_key)] = state
+        self._v2_render_source_refresh_state(source_key)
+
+    def _v2_render_source_refresh_state(self, source_key: str) -> None:
+        state = self._v2_source_refresh_states().get(str(source_key))
+        if not state:
+            return
+        stage_key = _SOURCE_STAGE_KEYS.get(
+            str(state.get("stage_id") or ""),
+            "refresh.stage.unknown",
+        )
+        stage_text = _ui_t(stage_key).format(**dict(state.get("stage_params") or {}))
+        source_text = SOURCE_LABELS.get(str(source_key), str(source_key))
+        text = _ui_t("refresh.source.status").format(
+            source=source_text,
+            stage=stage_text,
+        )
+        label = None
+        bar = None
+        if source_key == SOURCE_SPEED_LARK:
+            label = getattr(self, "lbl_speed_refresh_status", None)
+            bar = getattr(self, "speed_refresh_progress", None)
+        elif source_key == SOURCE_PAYMENT_LARK:
+            label = getattr(self, "lbl_payment_refresh_status", None)
+            bar = getattr(self, "payment_refresh_progress", None)
+        elif source_key == SOURCE_RAMP:
+            label = getattr(self, "lbl_ramp_refresh_status", None)
+            bar = getattr(self, "ramp_refresh_progress", None)
+        if label is not None:
+            label.setText(text)
+            label.setStyleSheet(self._v2_source_status_style(str(state.get("tone") or "active")))
+        if bar is not None:
+            bar.setVisible(bool(state.get("visible")))
+            percent = state.get("percent")
+            if percent is not None:
+                bar.setValue(int(percent))
+                bar.setFormat(f"{int(percent)}%")
+
+    def _v2_render_source_refresh_statuses(self) -> None:
+        states = self._v2_source_refresh_states()
+        for source_key in (SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK, SOURCE_RAMP):
+            states.setdefault(
+                source_key,
+                {
+                    "source_key": source_key,
+                    "stage_id": "idle",
+                    "stage_params": {},
+                    "percent": 0,
+                    "visible": False,
+                    "tone": "idle",
+                },
+            )
+        for source_key in tuple(states):
+            self._v2_render_source_refresh_state(source_key)
+        lark_state = getattr(self, "_v2_lark_refresh_ui_state", None)
+        lark_label = getattr(self, "lbl_lark_refresh_status", None)
+        if lark_label is not None:
+            lark_state = lark_state or {
+                "source_key": "",
+                "stage_id": "idle",
+                "stage_params": {},
+                "tone": "idle",
+            }
+            source_key = str(lark_state.get("source_key") or "")
+            stage_key = _SOURCE_STAGE_KEYS.get(
+                str(lark_state.get("stage_id") or ""),
+                "refresh.stage.unknown",
+            )
+            source_text = SOURCE_LABELS.get(source_key, source_key) if source_key else "Lark"
+            lark_label.setText(
+                _ui_t("refresh.source.status").format(
+                    source=source_text,
+                    stage=_ui_t(stage_key).format(**dict(lark_state.get("stage_params") or {})),
+                )
+            )
+            lark_label.setStyleSheet(
+                self._v2_source_status_style(str(lark_state.get("tone") or "active"))
+            )
+        render_overall = getattr(self, "_v2_render_refresh_overall_state", None)
+        if callable(render_overall):
+            render_overall()
+
+    def _v2_record_source_refresh_failure(self, source_key: str, error: object) -> dict:
+        facts = _source_import_failure_facts(error)
+        failure = {
+            "source_key": str(source_key),
+            "facts": facts,
+        }
+        self.refresh_failures.append(failure)
+        self.refresh_results[str(source_key)] = ("failed", dict(facts))
+        set_meta = getattr(self, "_set_source_meta", None)
+        if callable(set_meta):
+            set_meta(
+                source_key,
+                status="failed",
+                detail=(
+                    f"code={facts['code']};"
+                    f"diagnostics_id={facts['diagnostics_id']}"
+                ),
+                excel_path="",
+            )
+        self._v2_set_source_refresh_state(
+            source_key,
+            "failed",
+            100,
+            visible=True,
+            tone="failed",
+        )
+        return failure
+
+    def _v2_refresh_failure_detail(self, failures=None) -> str:
+        parts: list[str] = []
+        normalized: list[dict] = []
+        for failure in failures if failures is not None else getattr(self, "refresh_failures", ()):
+            if isinstance(failure, dict) and isinstance(failure.get("facts"), dict):
+                source_key = str(failure.get("source_key") or "")
+                facts = dict(failure.get("facts") or {})
+            else:
+                # Legacy in-memory state can survive a language toggle during an
+                # upgrade.  Do not expose its raw rendered text; log it and show
+                # only a fresh diagnostic reference.
+                source_key = ""
+                facts = _source_import_failure_facts(RuntimeError(str(failure)))
+            normalized.append({"source_key": source_key, "facts": facts})
+            source_text = SOURCE_LABELS.get(source_key, source_key)
+            parts.append(
+                _ui_t("refresh.failure.detail").format(
+                    source=source_text or _ui_t("refresh.sources.selected"),
+                    detail=_render_source_import_failure(facts),
+                )
+            )
+        if failures is None:
+            self.refresh_failures = normalized
+        return "\n\n".join(parts)
+
+    @staticmethod
+    def _v2_normalize_source_key(value: object) -> str:
+        text = str(value or "")
+        if text in SOURCE_LABELS:
+            return text
+        for source_key, label in SOURCE_LABELS.items():
+            if text == label:
+                return source_key
+        return text
+
+    def _v2_source_list_text(self, values) -> str:
+        labels = [
+            SOURCE_LABELS.get(self._v2_normalize_source_key(value), str(value))
+            for value in values or ()
+        ]
+        return _ui_t("common.list_separator").join(labels)
+
+    def _v2_render_refresh_overall_state(self) -> None:
+        state = getattr(self, "_v2_refresh_overall_ui_state", None)
+        label = getattr(self, "lbl_excel_status", None)
+        if not state or label is None:
+            return
+        kind = str(state.get("kind") or "")
+        sources = self._v2_source_list_text(state.get("source_keys") or ())
+        if kind == "running":
+            text = _ui_t("refresh.background.sources_in_progress").format(sources=sources)
+            style = self._v2_source_status_style("active")
+        elif kind == "uploaded_reloading":
+            text = _ui_t("refresh.source.uploaded_reloading")
+            style = self._v2_source_status_style("active")
+        elif kind == "partial_failed":
+            text = _ui_t("refresh.sources.partial_failed")
+            style = self._v2_source_status_style("failed")
+        elif kind == "failed":
+            text = _ui_t("refresh.sources.failed")
+            style = self._v2_source_status_style("failed")
+        elif kind == "success_new_rows":
+            text = _ui_t("refresh.sources.updated_reloading").format(
+                sources=sources or _ui_t("refresh.sources.selected"),
+                new_count=int(state.get("new_count") or 0),
+            )
+            style = self._v2_source_status_style("success")
+        else:
+            text = _ui_t("refresh.sources.success_reloading").format(
+                sources=sources or _ui_t("refresh.sources.selected")
+            )
+            style = self._v2_source_status_style("success")
+        if kind in {"partial_failed", "failed"}:
+            tooltip = self._v2_refresh_failure_detail(state.get("failures") or ())
+        elif kind == "success_new_rows":
+            tooltip = format_ingest_summary(
+                _ui_t("refresh.ingest.current_update"),
+                int(state.get("new_count") or 0),
+                int(state.get("new_count") or 0),
+                list(state.get("projects") or ()),
+            )
+        else:
+            tooltip = ""
+        label.setText(text)
+        label.setStyleSheet(style)
+        label.setToolTip(tooltip)
 
     def _build_flow_source_import_adapter(self):
         import_adapter = None
@@ -293,13 +633,13 @@ class RefreshMixin:
             print(f"StartupDialog failed, falling back to QMessageBox: {e}")
         # Fallback if StartupDialog import/exec fails.
         box = QMessageBox(self)
-        box.setWindowTitle("获取最新 Lark/Ramp 数据")
-        box.setText("请选择程序启动时要更新的数据源：")
-        box.setInformativeText("如果暂时只调试 Ramp，可以选择“只更新 Ramp”。")
-        btn_lark = box.addButton("只更新 Lark", QMessageBox.ButtonRole.AcceptRole)
-        btn_ramp = box.addButton("只更新 Ramp", QMessageBox.ButtonRole.AcceptRole)
-        btn_both = box.addButton("都更新", QMessageBox.ButtonRole.AcceptRole)
-        box.addButton("暂不更新", QMessageBox.ButtonRole.RejectRole)
+        box.setWindowTitle(_ui_t("ui.chrome.fetch_latest_lark_ramp_data"))
+        box.setText(_ui_t("ui.chrome.please_select_the_data_source_to_update_when_the_program_starts"))
+        box.setInformativeText(_ui_t("refresh.initial.ramp_only_hint"))
+        btn_lark = box.addButton(_ui_t('refresh.choice.lark_only'), QMessageBox.ButtonRole.AcceptRole)
+        btn_ramp = box.addButton(_ui_t('refresh.choice.ramp_only'), QMessageBox.ButtonRole.AcceptRole)
+        btn_both = box.addButton(_ui_t('refresh.choice.all'), QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(_ui_t('refresh.choice.not_now'), QMessageBox.ButtonRole.RejectRole)
         box.setDefaultButton(btn_ramp)
         box.exec()
         clicked = box.clickedButton()
@@ -325,7 +665,7 @@ class RefreshMixin:
                 source_meta=self._load_source_meta(),
                 on_import=self._import_source_artifact_manual,
             )
-            dlg.setWindowTitle("更新 Lark/Ramp 数据源")
+            dlg.setWindowTitle(_ui_t("ui.chrome.update_lark_ramp_data_source"))
             accepted = dlg.exec() == QDialog.DialogCode.Accepted
             selected_sources = set()
             if accepted:
@@ -351,13 +691,13 @@ class RefreshMixin:
             print(f"StartupDialog (manual) failed, fallback: {e}")
         # Fallback if StartupDialog import/exec fails.
         box = QMessageBox(self)
-        box.setWindowTitle("更新 Lark/Ramp 数据源")
-        box.setText("请选择要更新的数据源：")
-        box.setInformativeText("Source files will be uploaded to cloud and the display will refresh.")
-        btn_lark = box.addButton("只更新 Lark", QMessageBox.ButtonRole.AcceptRole)
-        btn_ramp = box.addButton("只更新 Ramp", QMessageBox.ButtonRole.AcceptRole)
-        btn_both = box.addButton("都更新", QMessageBox.ButtonRole.AcceptRole)
-        box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
+        box.setWindowTitle(_ui_t("ui.chrome.update_lark_ramp_data_source"))
+        box.setText(_ui_t("ui.chrome.please_select_the_data_source_to_update"))
+        box.setInformativeText(_ui_t('refresh.upload_then_reload.info'))
+        btn_lark = box.addButton(_ui_t('refresh.choice.lark_only'), QMessageBox.ButtonRole.AcceptRole)
+        btn_ramp = box.addButton(_ui_t('refresh.choice.ramp_only'), QMessageBox.ButtonRole.AcceptRole)
+        btn_both = box.addButton(_ui_t('refresh.choice.all'), QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(_ui_t('common.cancel'), QMessageBox.ButtonRole.RejectRole)
         box.setDefaultButton(btn_ramp)
         box.exec()
         clicked = box.clickedButton()
@@ -404,9 +744,9 @@ class RefreshMixin:
             if not form_key:
                 return False
         if source_key == SOURCE_RAMP:
-            file_filter = "数据文件 (*.xlsx *.xlsm *.csv *.zip);;所有文件 (*.*)"
+            file_filter = _ui_t("file_dialog.import_ramp.filter")
         else:
-            file_filter = "Excel (*.xlsx *.xlsm);;CSV (*.csv);;所有文件 (*.*)"
+            file_filter = _ui_t("file_dialog.import_source.filter")
         path = str(artifact_path or "").strip()
         if not path:
             path, _ = QFileDialog.getOpenFileName(
@@ -422,8 +762,10 @@ class RefreshMixin:
             self._build_flow_source_import_adapter()
         )
         if import_adapter is None:
-            message = t("import.setup_failed").format(
-                error=str(import_adapter_error or "unavailable")
+            message = safe_error_message(
+                "import.setup_failed",
+                import_adapter_error or RuntimeError("import_adapter_unavailable"),
+                context=f"source_import_setup:{source_key}",
             )
             QMessageBox.warning(self, t("import.title"), message)
             return False
@@ -525,7 +867,11 @@ class RefreshMixin:
 
             dialog.setLabelText(
                 t("import.progress.uploading").format(
-                    file=getattr(self, "_manual_source_import_label", "data source")
+                    file=getattr(
+                        self,
+                        "_manual_source_import_label",
+                        t("import.source_fallback"),
+                    )
                 )
             )
             return
@@ -591,8 +937,8 @@ class RefreshMixin:
 
         proceed = QMessageBox.question(
             self,
-            "Resolve Ramp Matches",
-            preview_text + "\n\nResolve these groups now?",
+            _ui_t('ramp.match.resolve.title'),
+            preview_text + '\n\n' + _ui_t('ramp.match.resolve_now.prompt'),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
         )
@@ -642,9 +988,10 @@ class RefreshMixin:
 
             def summary_text(item: dict) -> str:
                 return ", ".join(
-                    f"{key}={value}"
+                    f"{_ui_t(_RAMP_SUMMARY_FIELD_KEYS[key])}={value}"
                     for key, value in item.items()
                     if key not in {"record_key", "incoming_index"}
+                    and key in _RAMP_SUMMARY_FIELD_KEYS
                     and value not in (None, "")
                 )
 
@@ -657,12 +1004,16 @@ class RefreshMixin:
                     for record_key in remaining
                     if (record_key, incoming_index) not in forbidden_pairs
                 ]
-                pair_options = tuple(
-                    f"Pair with existing: {record_key}"
+                choices = tuple(
+                    (
+                        "pair",
+                        record_key,
+                        _ui_t("ramp.match.choice.pair").format(record_key=record_key),
+                    )
                     for record_key in allowed_existing
                 )
-                as_new_label = "Treat as a new source row"
-                options = pair_options + (as_new_label,)
+                choices += (("new", "", _ui_t("ramp.match.choice.as_new")),)
+                options = tuple(item[2] for item in choices)
                 incoming_summary = summary_text(
                     dict(incoming_summaries.get(incoming_index) or {})
                 )
@@ -675,13 +1026,9 @@ class RefreshMixin:
                 ]
                 choice, accepted = QInputDialog.getItem(
                     self,
-                    f"Ramp Match {group_number}",
+                    _ui_t('ramp.match.group.title').format(group_number=group_number),
                     (
-                        f"Incoming row #{incoming_index}: {incoming_summary}\n"
-                        "Existing candidates:\n"
-                        + "\n".join(old_summary_lines)
-                        + "\n\nChoose an allowed existing row, or explicitly "
-                        "treat it as new."
+                        _ui_t('ramp.match.group.prompt').format(incoming_index=incoming_index, incoming_summary=incoming_summary, existing_candidates='\n'.join(old_summary_lines))
                     ),
                     options,
                     len(options) - 1,
@@ -689,10 +1036,13 @@ class RefreshMixin:
                 )
                 if not accepted:
                     return None
-                if choice == as_new_label:
+                try:
+                    choice_kind, selected, _label = choices[options.index(choice)]
+                except ValueError:
+                    return None
+                if choice_kind == "new":
                     as_new.append(incoming_index)
                     continue
-                selected = choice.removeprefix("Pair with existing: ")
                 if selected not in allowed_existing:
                     return None
                 remaining.remove(selected)
@@ -719,13 +1069,9 @@ class RefreshMixin:
         )
         confirmed = QMessageBox.question(
             self,
-            "Confirm Ramp Match Resolutions",
+            _ui_t('ramp.match.confirm.title'),
             (
-                f"Pair existing rows: {pair_count}\n"
-                f"Treat incoming rows as new: {new_count}\n"
-                f"Retire unmatched existing rows: {retire_count}\n\n"
-                "These choices preserve manual history but may make retired "
-                "overlays inactive. Continue?"
+                _ui_t('ramp.match.confirm.message').format(pair_count=pair_count, new_count=new_count, retire_count=retire_count)
             ),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
@@ -983,12 +1329,12 @@ class RefreshMixin:
     def start_lark_data_refresh(self, update_lark=True, update_ramp=True, sources=None):
         if self.download_active:
             QMessageBox.information(
-                self, "正在下载", "当前已有下载任务运行，请完成或取消后再更新数据源。"
+                self, _ui_t("ui.chrome.downloading"), _ui_t("ui.chrome.a_download_task_is_running_please_complete_or_cancel_it_before_updating_the_data_source")
             )
             return
         if self.excel_worker and self.excel_worker.isRunning():
             QMessageBox.information(
-                self, "正在导入", "当前正在导入 Excel，请等待完成后再更新数据源。"
+                self, _ui_t("ui.chrome.importing"), _ui_t("ui.chrome.excel_is_being_imported_please_wait_for_completion_before_updating_the_data_source")
             )
             return
         if self.refresh_active():
@@ -1036,29 +1382,43 @@ class RefreshMixin:
         ]
         show_lark = bool(selected_sources & {SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK})
         show_ramp = SOURCE_RAMP in selected_sources
-        labels = "、".join(SOURCE_LABELS.get(s, s) for s in selected_sources)
-        self.set_refresh_ui(True, f"后台更新中：{labels}", show_lark=show_lark, show_ramp=show_ramp)
+        labels = self._v2_source_list_text(selected_sources)
+        self._v2_refresh_overall_ui_state = {
+            "kind": "running",
+            "source_keys": sorted(selected_sources),
+            "tooltip": "",
+        }
+        self.set_refresh_ui(
+            True,
+            _ui_t("refresh.background.sources_in_progress").format(sources=labels),
+            show_lark=show_lark,
+            show_ramp=show_ramp,
+        )
         if show_lark:
-            self.update_lark_refresh_stage("Speed/Payment 后台更新中", 0)
+            self.update_lark_refresh_stage("waiting", 0)
             self.set_source_refresh_progress(
-                SOURCE_SPEED_LARK, "等待开始", 0, visible=SOURCE_SPEED_LARK in selected_sources
+                SOURCE_SPEED_LARK, "waiting", 0, visible=SOURCE_SPEED_LARK in selected_sources
             )
             self.set_source_refresh_progress(
-                SOURCE_PAYMENT_LARK, "等待开始", 0, visible=SOURCE_PAYMENT_LARK in selected_sources
+                SOURCE_PAYMENT_LARK, "waiting", 0, visible=SOURCE_PAYMENT_LARK in selected_sources
             )
         else:
-            self.lbl_lark_refresh_status.setText("Lark: 本次跳过")
-            self.lbl_lark_refresh_status.setStyleSheet("color: #5f6368; font-weight: bold;")
-            self.set_source_refresh_progress(SOURCE_SPEED_LARK, "本次跳过", 0, visible=False)
-            self.set_source_refresh_progress(SOURCE_PAYMENT_LARK, "本次跳过", 0, visible=False)
+            self.update_lark_refresh_stage("skipped", 0, tone="idle")
+            self.set_source_refresh_progress(SOURCE_SPEED_LARK, "skipped", 0, visible=False)
+            self.set_source_refresh_progress(SOURCE_PAYMENT_LARK, "skipped", 0, visible=False)
         if show_ramp:
-            self.update_ramp_refresh_stage("正在打开 Ramp 采集浏览器", 0)
+            self.update_ramp_refresh_stage("opening_browser", 0)
             if hasattr(self, "btn_ramp_manual_done"):
                 self.btn_ramp_manual_done.setVisible(False)
                 self.btn_ramp_manual_done.setEnabled(False)
         else:
-            self.lbl_ramp_refresh_status.setText("Ramp: 本次跳过")
-            self.lbl_ramp_refresh_status.setStyleSheet("color: #5f6368; font-weight: bold;")
+            self._v2_set_source_refresh_state(
+                SOURCE_RAMP,
+                "skipped",
+                0,
+                visible=False,
+                tone="idle",
+            )
 
         for source_key in list(selected_sources):
             if source_key in {SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK}:
@@ -1066,8 +1426,9 @@ class RefreshMixin:
             worker = self._create_source_refresh_worker(source_key)
             if worker is None:
                 self.refresh_pending.discard(source_key)
-                self.refresh_failures.append(
-                    f"{SOURCE_LABELS.get(source_key, source_key)}: 暂未接入自动更新"
+                self._v2_record_source_refresh_failure(
+                    source_key,
+                    RuntimeError("source refresh worker is unavailable"),
                 )
                 continue
             self.source_refresh_workers[source_key] = worker
@@ -1108,13 +1469,14 @@ class RefreshMixin:
             worker = self._create_source_refresh_worker(source_key)
         except Exception as e:
             self.refresh_pending.discard(source_key)
-            self.refresh_failures.append(f"{SOURCE_LABELS.get(source_key, source_key)}: {e}")
+            self._v2_record_source_refresh_failure(source_key, e)
             self._start_next_lark_source_refresh()
             return
         if worker is None:
             self.refresh_pending.discard(source_key)
-            self.refresh_failures.append(
-                f"{SOURCE_LABELS.get(source_key, source_key)}: 暂未接入自动更新"
+            self._v2_record_source_refresh_failure(
+                source_key,
+                RuntimeError("source refresh worker is unavailable"),
             )
             self._start_next_lark_source_refresh()
             return
@@ -1165,10 +1527,13 @@ class RefreshMixin:
             self.btn_ramp_manual_done.setVisible(False)
         if not refreshing:
             for key in (SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK):
-                self.set_source_refresh_progress(key, "空闲", 0, visible=False)
+                self.set_source_refresh_progress(key, "idle", 0, visible=False)
         if text:
-            self.lbl_excel_status.setText(text)
-            self.lbl_excel_status.setStyleSheet("color: #174ea6; font-weight: bold;")
+            if getattr(self, "_v2_refresh_overall_ui_state", None):
+                self._v2_render_refresh_overall_state()
+            else:
+                self.lbl_excel_status.setText(text)
+                self.lbl_excel_status.setStyleSheet("color: #174ea6; font-weight: bold;")
 
     def restore_after_refresh(self):
         self.btn_refresh_lark_data.setEnabled(True)
@@ -1176,7 +1541,7 @@ class RefreshMixin:
         self.btn_retry_failed.setEnabled(len(self.failed_task_list) > 0)
 
     def on_lark_refresh_progress(self, text):
-        if text.startswith("__STAGE__|"):
+        if text.startswith("__STAGE_ID__|"):
             parts = text.split("|", 2)
             if len(parts) == 3:
                 try:
@@ -1184,52 +1549,49 @@ class RefreshMixin:
                 except ValueError:
                     pass
 
-    def update_lark_refresh_stage(self, stage, percent):
+    def update_lark_refresh_stage(self, stage_id, percent, source_key="", tone="active"):
         percent = max(0, min(100, percent))
-        self.lbl_lark_refresh_status.setText(f"Lark: {stage}")
-        self.lbl_lark_refresh_status.setStyleSheet("color: #174ea6; font-weight: bold;")
+        self._v2_lark_refresh_ui_state = {
+            "source_key": str(source_key or ""),
+            "stage_id": str(stage_id),
+            "stage_params": {},
+            "tone": str(tone),
+        }
+        self._v2_render_source_refresh_statuses()
         self.lark_refresh_progress.setVisible(True)
         self.lark_refresh_progress.setValue(percent)
         self.lark_refresh_progress.setFormat(f"{percent}%")
 
     def on_lark_source_refresh_progress(self, source_key, text):
-        if text.startswith("__STAGE__|"):
+        if text.startswith("__STAGE_ID__|"):
             parts = text.split("|", 2)
             if len(parts) == 3:
                 try:
-                    label = SOURCE_LABELS.get(source_key, source_key)
-                    self.update_lark_refresh_stage(f"{label}: {parts[1]}", int(parts[2]))
+                    self.update_lark_refresh_stage(parts[1], int(parts[2]), source_key)
                     self.set_source_refresh_progress(
                         source_key, parts[1], int(parts[2]), visible=True
                     )
                 except ValueError:
                     pass
 
-    def set_source_refresh_progress(self, source_key, stage, percent, visible=True):
-        if source_key == SOURCE_SPEED_LARK:
-            label = getattr(self, "lbl_speed_refresh_status", None)
-            bar = getattr(self, "speed_refresh_progress", None)
-            prefix = "Speed"
-        elif source_key == SOURCE_PAYMENT_LARK:
-            label = getattr(self, "lbl_payment_refresh_status", None)
-            bar = getattr(self, "payment_refresh_progress", None)
-            prefix = "Payment"
-        else:
-            return
-        if label is not None:
-            label.setText(f"{prefix}: {stage}")
-            label.setStyleSheet(
-                "color: #174ea6; font-weight: bold;"
-                if visible
-                else "color: #5f6368; font-weight: bold;"
-            )
-        if bar is not None:
-            bar.setVisible(bool(visible))
-            bar.setValue(max(0, min(100, int(percent))))
-            bar.setFormat(f"{max(0, min(100, int(percent)))}%")
+    def set_source_refresh_progress(
+        self,
+        source_key,
+        stage_id,
+        percent,
+        visible=True,
+        tone=None,
+    ):
+        self._v2_set_source_refresh_state(
+            source_key,
+            stage_id,
+            percent,
+            visible=visible,
+            tone=str(tone or ("active" if visible else "idle")),
+        )
 
     def on_ramp_refresh_progress(self, text):
-        if text.startswith("__STAGE__|"):
+        if text.startswith("__STAGE_ID__|"):
             parts = text.split("|", 2)
             if len(parts) == 3:
                 try:
@@ -1237,24 +1599,33 @@ class RefreshMixin:
                 except ValueError:
                     pass
 
-    def update_ramp_refresh_stage(self, stage, percent):
-        percent = max(0, min(100, percent))
-        self.lbl_ramp_refresh_status.setText(f"Ramp: {stage}")
-        self.lbl_ramp_refresh_status.setStyleSheet("color: #6f42c1; font-weight: bold;")
-        self.ramp_refresh_progress.setVisible(True)
-        self.ramp_refresh_progress.setValue(percent)
-        self.ramp_refresh_progress.setFormat(f"{percent}%")
+    def update_ramp_refresh_stage(self, stage_id, percent):
+        self._v2_set_source_refresh_state(
+            SOURCE_RAMP,
+            stage_id,
+            percent,
+            visible=True,
+            tone="warning" if stage_id in {"opening_browser", "action_required"} else "active",
+        )
 
     def show_lark_refresh_login_warning(self):
         QMessageBox.information(
             self,
-            "需要飞书登录",
-            "系统检测到您尚未登录飞书。\n\n请在弹出的浏览器窗口中完成登录，程序会自动继续导出最新数据。",
+            _ui_t("ui.chrome.lark_login_required"),
+            _ui_t("ui.chrome.the_system_detects_you_have_not_logged_into_lark_please_complete_login_in_the_browser_window_that_appears_the_program_will_automatically_continue_exporting_the_latest_data"),
         )
 
     def show_ramp_refresh_action_warning(self, message):
-        self.lbl_ramp_refresh_status.setText(f"Ramp: {message}")
-        self.lbl_ramp_refresh_status.setStyleSheet("color: #6f42c1; font-weight: bold;")
+        # The worker message can contain provider wording in either language.
+        # Keep it out of the persistent UI state; the worker log remains the
+        # diagnostic source and the user sees a stable localized instruction.
+        self._v2_set_source_refresh_state(
+            SOURCE_RAMP,
+            "action_required",
+            None,
+            visible=True,
+            tone="warning",
+        )
         if hasattr(self, "btn_ramp_manual_done"):
             self.btn_ramp_manual_done.setVisible(False)
             self.btn_ramp_manual_done.setEnabled(False)
@@ -1263,13 +1634,17 @@ class RefreshMixin:
         worker = getattr(self, "source_refresh_workers", {}).get(SOURCE_RAMP)
         if worker is not None and hasattr(worker, "confirm_manual_download_link_sent"):
             worker.confirm_manual_download_link_sent()
-            self.lbl_ramp_refresh_status.setText("Ramp: 已确认，后台等待飞书链接表")
-            self.lbl_ramp_refresh_status.setStyleSheet("color: #6f42c1; font-weight: bold;")
+            self._v2_set_source_refresh_state(
+                SOURCE_RAMP,
+                "confirmed_waiting",
+                None,
+                visible=True,
+                tone="warning",
+            )
             self.btn_ramp_manual_done.setEnabled(False)
             self.btn_ramp_manual_done.setVisible(False)
 
     def on_source_refresh_succeeded(self, source_key, target_path, artifact_path):
-        label = SOURCE_LABELS.get(source_key, source_key)
         db = getattr(self, "_costflow_db", None)
         if db is not None:
             from costflow.services.business_api_read_models import (
@@ -1300,7 +1675,7 @@ class RefreshMixin:
                     if callable(cleanup):
                         cleanup()
         self.refresh_pending.discard(source_key)
-        self.refresh_successes.append(label)
+        self.refresh_successes.append(source_key)
         self.refresh_results[source_key] = ("success", target_path, artifact_path)
         self._set_source_meta(
             source_key,
@@ -1309,12 +1684,24 @@ class RefreshMixin:
             excel_path=target_path or "",
         )
         if source_key == SOURCE_RAMP:
-            self.update_ramp_refresh_stage("Ramp 数据已保存", 100)
+            self._v2_set_source_refresh_state(
+                SOURCE_RAMP,
+                "saved",
+                100,
+                visible=True,
+                tone="success",
+            )
             if hasattr(self, "btn_ramp_manual_done"):
                 self.btn_ramp_manual_done.setVisible(False)
         else:
-            self.update_lark_refresh_stage(f"{label} 数据已保存", 100)
-            self.set_source_refresh_progress(source_key, "数据已保存", 100, visible=True)
+            self.update_lark_refresh_stage("saved", 100, source_key, tone="success")
+            self.set_source_refresh_progress(
+                source_key,
+                "saved",
+                100,
+                visible=True,
+                tone="success",
+            )
             self._start_next_lark_source_refresh()
         if db is not None:
             from costflow.services.business_api_read_models import business_api_read_models_enabled
@@ -1337,20 +1724,13 @@ class RefreshMixin:
         self.on_source_refresh_succeeded(source_key, target_path, artifact_path)
 
     def on_source_refresh_failed(self, source_key, error):
-        label = SOURCE_LABELS.get(source_key, source_key)
         self.refresh_pending.discard(source_key)
-        self.refresh_failures.append(f"{label}: {error}")
-        self.refresh_results[source_key] = ("failed", error)
-        self._set_source_meta(source_key, status="failed", detail=str(error), excel_path="")
+        self._v2_record_source_refresh_failure(source_key, error)
         if source_key == SOURCE_RAMP:
-            self.lbl_ramp_refresh_status.setText("Ramp: 更新失败")
-            self.lbl_ramp_refresh_status.setStyleSheet("color: #d93025; font-weight: bold;")
             if hasattr(self, "btn_ramp_manual_done"):
                 self.btn_ramp_manual_done.setVisible(False)
         else:
-            self.lbl_lark_refresh_status.setText(f"{label}: 更新失败")
-            self.lbl_lark_refresh_status.setStyleSheet("color: #d93025; font-weight: bold;")
-            self.set_source_refresh_progress(source_key, "更新失败", 100, visible=True)
+            self.update_lark_refresh_stage("failed", 100, source_key, tone="failed")
             self._start_next_lark_source_refresh()
         self.finish_combined_refresh_if_ready()
 
@@ -1365,8 +1745,17 @@ class RefreshMixin:
         if self.excel_worker and self.excel_worker.isRunning():
             self.schedule_refresh_reload()
             return
-        self.lbl_excel_status.setText("Source data uploaded to cloud; refreshing display")
-        self.lbl_excel_status.setStyleSheet("color: #174ea6; font-weight: bold;")
+        previous = getattr(self, "_v2_refresh_overall_ui_state", {}) or {}
+        self._v2_refresh_overall_ui_state = {
+            "kind": "uploaded_reloading",
+            "source_keys": list(previous.get("source_keys") or self.refresh_successes),
+            **{
+                key: value
+                for key, value in previous.items()
+                if key not in {"kind", "source_keys"}
+            },
+        }
+        self._v2_render_refresh_overall_state()
         self.load_default_excel(startup=True, allow_during_refresh=True)
 
     def finish_combined_refresh_if_ready(self):
@@ -1374,46 +1763,45 @@ class RefreshMixin:
             return
         self.restore_after_refresh()
         if self.refresh_failures:
-            detail = "\n\n".join(self.refresh_failures)
+            detail = self._v2_refresh_failure_detail()
             if self.refresh_successes:
-                self.lbl_excel_status.setText("部分数据源更新失败；成功项已写入并将自动刷新")
-                self.lbl_excel_status.setStyleSheet("color: #d93025; font-weight: bold;")
-                self.lbl_excel_status.setToolTip(detail)
+                kind = "partial_failed"
             else:
-                self.lbl_excel_status.setText("数据源更新失败")
-                self.lbl_excel_status.setStyleSheet("color: #d93025; font-weight: bold;")
-                self.lbl_excel_status.setToolTip(detail)
-            # G1(owner 2026-06-23): 把**真实失败原因**弹出来——原来只埋在状态栏 tooltip 里, 用户只看到
-            # 「更新失败」无从排查。常见真因=Lark/Ramp 未登录或网络不通(浏览器自动化连不上)。
+                kind = "failed"
+            self._v2_refresh_overall_ui_state = {
+                "kind": kind,
+                "source_keys": list(self.refresh_successes),
+                "failures": list(self.refresh_failures),
+            }
+            self._v2_render_refresh_overall_state()
             try:
                 from PyQt6.QtWidgets import QMessageBox
 
                 box = QMessageBox(self)
                 box.setIcon(QMessageBox.Icon.Warning)
-                box.setWindowTitle("数据源更新失败")
+                box.setWindowTitle(_ui_t("refresh.sources.failed"))
                 box.setText(
-                    "以下数据源更新失败。常见原因: Lark/Ramp 未登录、网络不通、"
-                    "或工作簿被其它程序占用。点「Show Details」看具体错误:"
+                    _ui_t("refresh.sources.failed_help")
                 )
                 box.setDetailedText(detail)
                 box.exec()
             except Exception as e:  # noqa: BLE001 — 弹窗失败不应中断刷新收尾
                 print(f"refresh failure dialog warning: {e}")
         else:
-            updated = " 和 ".join(self.refresh_successes) if self.refresh_successes else "所选"
-            label_text = f"{updated} 数据源已更新，正在自动刷新"
-            tip = ""
+            success_keys = [
+                self._v2_normalize_source_key(value)
+                for value in self.refresh_successes
+            ]
+            new_count = 0
+            projects = []
             # R13: diff 刷新前后 record_key → 告知"新增几条 / 涉及哪些项目"。
             try:
                 before = getattr(self, "_r13_keys_before", None)
                 if before is not None:
                     new_keys = self._r13_all_flow_keys() - before
                     if new_keys:
-                        projs = self._r13_projects_for_keys(new_keys)
-                        label_text = (
-                            f"{updated} 数据源已更新：新增 {len(new_keys)} 条，正在自动刷新"
-                        )
-                        tip = format_ingest_summary("本次更新", len(new_keys), len(new_keys), projs)
+                        projects = self._r13_projects_for_keys(new_keys)
+                        new_count = len(new_keys)
                         if hasattr(self, "_v2_set_import_flash"):
                             self._v2_set_import_flash(new_keys)  # R13: 流程视角短暂标色新增行
             except Exception as e:
@@ -1428,7 +1816,10 @@ class RefreshMixin:
                 if hasattr(self, "_set_business_api_source_unavailable"):
                     self._set_business_api_source_unavailable()
                 return
-            status_style = "color: #188038; font-weight: bold;"
-            self.lbl_excel_status.setText(label_text)
-            self.lbl_excel_status.setStyleSheet(status_style)
-            self.lbl_excel_status.setToolTip(tip)
+            self._v2_refresh_overall_ui_state = {
+                "kind": "success_new_rows" if new_count else "success",
+                "source_keys": success_keys,
+                "new_count": new_count,
+                "projects": list(projects),
+            }
+            self._v2_render_refresh_overall_state()

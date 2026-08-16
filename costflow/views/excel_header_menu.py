@@ -14,31 +14,42 @@ externally (the dialog doesn't touch the data model directly).
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import List, Optional, Sequence, Set
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
-    QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QPushButton, QRadioButton, QTabWidget, QVBoxLayout,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QDoubleSpinBox,
+    QFormLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidgetItem,
+    QPushButton,
+    QRadioButton,
+    QTabWidget,
+    QVBoxLayout,
     QWidget,
 )
 
 from costflow import ui_colors
+from costflow.services.i18n import t as _ui_t
 from costflow.views.app_widgets import CheckListWidget
-
 
 SORT_NONE = ""
 SORT_ASC = "asc"
 SORT_DESC = "desc"
 
-TEXT_CONTAINS = "包含"
-TEXT_NOT_CONTAINS = "不包含"
-TEXT_EQUALS = "等于"
-TEXT_NOT_EQUALS = "不等于"
-TEXT_STARTS = "开头是"
-TEXT_ENDS = "结尾是"
+TEXT_CONTAINS = "contains"
+TEXT_NOT_CONTAINS = "not_contains"
+TEXT_EQUALS = "equals"
+TEXT_NOT_EQUALS = "not_equals"
+TEXT_STARTS = "starts_with"
+TEXT_ENDS = "ends_with"
 
 # 文本筛选下拉里展示的全部操作符顺序（列筛选 + 自定义筛选共用）。
 TEXT_MODES = (
@@ -51,8 +62,38 @@ TEXT_MODES = (
 )
 
 # 自定义筛选: 条件1 与 条件2 的组合方式。
-TEXT_JOIN_AND = "与"
-TEXT_JOIN_OR = "或"
+TEXT_JOIN_AND = "and"
+TEXT_JOIN_OR = "or"
+
+_TEXT_MODE_KEYS = {
+    TEXT_CONTAINS: "column_filter.text.contains",
+    TEXT_NOT_CONTAINS: "column_filter.text.not_contains",
+    TEXT_EQUALS: "column_filter.text.equals",
+    TEXT_NOT_EQUALS: "column_filter.text.not_equals",
+    TEXT_STARTS: "column_filter.text.starts_with",
+    TEXT_ENDS: "column_filter.text.ends_with",
+}
+_LEGACY_TEXT_MODES = {
+    "包含": TEXT_CONTAINS,
+    "不包含": TEXT_NOT_CONTAINS,
+    "等于": TEXT_EQUALS,
+    "不等于": TEXT_NOT_EQUALS,
+    "开头是": TEXT_STARTS,
+    "结尾是": TEXT_ENDS,
+}
+_LEGACY_TEXT_JOINS = {"与": TEXT_JOIN_AND, "或": TEXT_JOIN_OR}
+
+
+def _canonical_text_mode(value: object) -> str:
+    text = str(value or "")
+    return text if text in _TEXT_MODE_KEYS else _LEGACY_TEXT_MODES.get(text, TEXT_CONTAINS)
+
+
+def _canonical_text_join(value: object) -> str:
+    text = str(value or "")
+    return text if text in {TEXT_JOIN_AND, TEXT_JOIN_OR} else _LEGACY_TEXT_JOINS.get(
+        text, TEXT_JOIN_AND
+    )
 
 
 def _text_cond_ok(mode: str, query: str, value: str) -> bool:
@@ -64,6 +105,7 @@ def _text_cond_ok(mode: str, query: str, value: str) -> bool:
         return True
     q = query.lower()
     v = (value or "").lower()
+    mode = _canonical_text_mode(mode)
     if mode == TEXT_CONTAINS:
         return q in v
     if mode == TEXT_NOT_CONTAINS:
@@ -80,16 +122,16 @@ def _text_cond_ok(mode: str, query: str, value: str) -> bool:
 
 
 # 单元格背景颜色 → 人类可读标签 (颜色筛选用)。色值统一取自 costflow.ui_colors(精简调色板)。
-_COLOR_LABELS = {
-    "": "无填充",
-    ui_colors.RECOGNITION_UNMATCHED: "黄(识别有误)",
-    ui_colors.RECOGNITION_EMPTY: "灰(识别为空)",
-    ui_colors.USER_MODIFIED: "紫(已修改)",
-    ui_colors.WARN: "红(复核)",
-    ui_colors.UNCONFIRMED_BG: "粉(未确认项目)",
-    ui_colors.SUGGESTION: "浅黄(建议)",
-    ui_colors.LEVEL_L1: "浅蓝(流程行)",
-    ui_colors.LEVEL_SUB: "绿(拆分行)",
+_COLOR_LABEL_KEYS = {
+    "": "column_filter.color.none",
+    ui_colors.RECOGNITION_UNMATCHED: "column_filter.color.recognition_error",
+    ui_colors.RECOGNITION_EMPTY: "column_filter.color.recognition_empty",
+    ui_colors.USER_MODIFIED: "column_filter.color.modified",
+    ui_colors.WARN: "column_filter.color.review",
+    ui_colors.UNCONFIRMED_BG: "column_filter.color.unconfirmed",
+    ui_colors.SUGGESTION: "column_filter.color.suggestion",
+    ui_colors.LEVEL_L1: "column_filter.color.flow",
+    ui_colors.LEVEL_SUB: "column_filter.color.split",
 }
 
 
@@ -103,7 +145,8 @@ def _norm_color(color: str) -> str:
 
 def _color_label(color: str) -> str:
     c = _norm_color(color)
-    return _COLOR_LABELS.get(c) or _COLOR_LABELS.get(c.title()) or (c or "无填充")
+    key = _COLOR_LABEL_KEYS.get(c) or _COLOR_LABEL_KEYS.get(c.title())
+    return _ui_t(key) if key else (c or _ui_t("column_filter.color.none"))
 
 
 @dataclass
@@ -146,7 +189,11 @@ class HeaderFilterSpec:
             r2 = _text_cond_ok(self.text_mode2, self.text_query2, value)
             if self.text_query and self.text_query2:
                 # 自定义筛选: 两条件都活跃 → 按 与/或 组合
-                ok = (r1 or r2) if self.text_join == TEXT_JOIN_OR else (r1 and r2)
+                ok = (
+                    (r1 or r2)
+                    if _canonical_text_join(self.text_join) == TEXT_JOIN_OR
+                    else (r1 and r2)
+                )
             elif self.text_query:
                 ok = r1
             else:
@@ -168,11 +215,11 @@ class HeaderFilterSpec:
         payload = {
             "column_key": self.column_key,
             "sort": self.sort,
-            "text_mode": self.text_mode,
+            "text_mode": _canonical_text_mode(self.text_mode),
             "text_query": self.text_query,
-            "text_mode2": self.text_mode2,
+            "text_mode2": _canonical_text_mode(self.text_mode2),
             "text_query2": self.text_query2,
-            "text_join": self.text_join,
+            "text_join": _canonical_text_join(self.text_join),
             "cleared": self.cleared,
         }
         if self.selected_values is not None:
@@ -194,11 +241,11 @@ class HeaderFilterSpec:
             sort=str(data.get("sort") or SORT_NONE),
             selected_values=set(selected) if selected is not None else None,
             selected_colors=set(colors) if colors is not None else None,
-            text_mode=str(data.get("text_mode") or TEXT_CONTAINS),
+            text_mode=_canonical_text_mode(data.get("text_mode")),
             text_query=str(data.get("text_query") or ""),
-            text_mode2=str(data.get("text_mode2") or TEXT_CONTAINS),
+            text_mode2=_canonical_text_mode(data.get("text_mode2")),
             text_query2=str(data.get("text_query2") or ""),
-            text_join=str(data.get("text_join") or TEXT_JOIN_AND),
+            text_join=_canonical_text_join(data.get("text_join")),
             num_min=data.get("num_min"),
             num_max=data.get("num_max"),
             cleared=bool(data.get("cleared")),
@@ -220,7 +267,7 @@ class ExcelHeaderMenu(QDialog):
     ):
         super().__init__(parent)
         self.setWindowFlags(Qt.WindowType.Popup)
-        self.setWindowTitle(f"筛选 / 排序 — {column_label}")
+        self.setWindowTitle(_ui_t("column_filter.title").format(column=column_label))
         self.setMinimumWidth(360)
         self._column_key = column_key
         self._column_label = column_label
@@ -237,11 +284,11 @@ class ExcelHeaderMenu(QDialog):
         outer.addWidget(QLabel(f"<b>{self._column_label}</b>"))
 
         # ---- sort buttons (single row) ----
-        sort_box = QGroupBox("排序", self)
+        sort_box = QGroupBox(_ui_t("column_filter.sort.label"), self)
         sort_row = QHBoxLayout(sort_box)
-        self.rb_sort_none = QRadioButton("不排序", sort_box)
-        self.rb_sort_asc = QRadioButton("升序 ↑", sort_box)
-        self.rb_sort_desc = QRadioButton("降序 ↓", sort_box)
+        self.rb_sort_none = QRadioButton(_ui_t("column_filter.sort.none"), sort_box)
+        self.rb_sort_asc = QRadioButton(_ui_t("column_filter.sort.ascending"), sort_box)
+        self.rb_sort_desc = QRadioButton(_ui_t("column_filter.sort.descending"), sort_box)
         sort_row.addWidget(self.rb_sort_none)
         sort_row.addWidget(self.rb_sort_asc)
         sort_row.addWidget(self.rb_sort_desc)
@@ -260,13 +307,13 @@ class ExcelHeaderMenu(QDialog):
         cv = QVBoxLayout(check_tab)
         cv.setContentsMargins(4, 4, 4, 4)
         self.search_box = QLineEdit(check_tab)
-        self.search_box.setPlaceholderText("搜索值…")
+        self.search_box.setPlaceholderText(_ui_t("ui.chrome.search_value"))
         self.search_box.textChanged.connect(self._on_search)
         cv.addWidget(self.search_box)
         actions = QHBoxLayout()
-        btn_all = QPushButton("全选", check_tab)
-        btn_none = QPushButton("反选", check_tab)
-        btn_clear = QPushButton("清空", check_tab)
+        btn_all = QPushButton(_ui_t("dlg.restore.select_all"), check_tab)
+        btn_none = QPushButton(_ui_t("ui.chrome.invert"), check_tab)
+        btn_clear = QPushButton(_ui_t("common.clear"), check_tab)
         btn_all.clicked.connect(lambda: self._set_all(True))
         btn_none.clicked.connect(self._invert)
         btn_clear.clicked.connect(lambda: self._set_all(False))
@@ -280,37 +327,43 @@ class ExcelHeaderMenu(QDialog):
         self.list_widget = CheckListWidget(check_tab, show_only_btn=True)
         cv.addWidget(self.list_widget, 1)
         for v in sorted(set(candidate_values)):
-            it = QListWidgetItem(v, self.list_widget)
+            it = QListWidgetItem(
+                _ui_t("filter.empty_value") if v == "" else v,
+                self.list_widget,
+            )
+            it.setData(Qt.ItemDataRole.UserRole, v)
             it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             it.setCheckState(Qt.CheckState.Checked)
-        tabs.addTab(check_tab, "勾选筛选")
+        tabs.addTab(check_tab, _ui_t("column_filter.tab.checklist"))
 
         # Tab 2: text condition —— 条件1 +（与/或）+ 条件2(自定义筛选)。
         # 只填条件1 = 普通文本筛选；两条都填 = WPS「自定义筛选」(按 与/或 组合)。
         text_tab = QWidget(tabs)
         tf = QFormLayout(text_tab)
         self.text_mode = QComboBox(text_tab)
-        self.text_mode.addItems(list(TEXT_MODES))
+        for mode in TEXT_MODES:
+            self.text_mode.addItem(_ui_t(_TEXT_MODE_KEYS[mode]), mode)
         self.text_input = QLineEdit(text_tab)
-        tf.addRow("条件1：", self.text_mode)
-        tf.addRow("值1：", self.text_input)
+        tf.addRow(_ui_t("column_filter.text.condition_1"), self.text_mode)
+        tf.addRow(_ui_t("column_filter.text.value_1"), self.text_input)
         # 与/或 组合方式(默认「与」)
         join_box = QWidget(text_tab)
         join_row = QHBoxLayout(join_box)
         join_row.setContentsMargins(0, 0, 0, 0)
-        self.rb_join_and = QRadioButton(TEXT_JOIN_AND, join_box)
-        self.rb_join_or = QRadioButton(TEXT_JOIN_OR, join_box)
+        self.rb_join_and = QRadioButton(_ui_t("column_filter.text.join_and"), join_box)
+        self.rb_join_or = QRadioButton(_ui_t("column_filter.text.join_or"), join_box)
         self.rb_join_and.setChecked(True)
         join_row.addWidget(self.rb_join_and)
         join_row.addWidget(self.rb_join_or)
         join_row.addStretch()
-        tf.addRow("组合：", join_box)
+        tf.addRow(_ui_t("column_filter.text.join_label"), join_box)
         self.text_mode2 = QComboBox(text_tab)
-        self.text_mode2.addItems(list(TEXT_MODES))
+        for mode in TEXT_MODES:
+            self.text_mode2.addItem(_ui_t(_TEXT_MODE_KEYS[mode]), mode)
         self.text_input2 = QLineEdit(text_tab)
-        tf.addRow("条件2：", self.text_mode2)
-        tf.addRow("值2：", self.text_input2)
-        tabs.addTab(text_tab, "文本条件")
+        tf.addRow(_ui_t("column_filter.text.condition_2"), self.text_mode2)
+        tf.addRow(_ui_t("column_filter.text.value_2"), self.text_input2)
+        tabs.addTab(text_tab, _ui_t("column_filter.tab.text"))
 
         # Tab 3: number range
         num_tab = QWidget(tabs)
@@ -318,16 +371,16 @@ class ExcelHeaderMenu(QDialog):
         self.num_min = QDoubleSpinBox(num_tab)
         self.num_min.setRange(-1e12, 1e12)
         self.num_min.setDecimals(2)
-        self.num_min.setSpecialValueText("(无下限)")
+        self.num_min.setSpecialValueText(_ui_t("column_filter.number.no_min"))
         self.num_min.setValue(self.num_min.minimum())
         self.num_max = QDoubleSpinBox(num_tab)
         self.num_max.setRange(-1e12, 1e12)
         self.num_max.setDecimals(2)
-        self.num_max.setSpecialValueText("(无上限)")
+        self.num_max.setSpecialValueText(_ui_t("column_filter.number.no_max"))
         self.num_max.setValue(self.num_max.maximum())
         nf.addRow("≥", self.num_min)
         nf.addRow("≤", self.num_max)
-        tabs.addTab(num_tab, "数值范围")
+        tabs.addTab(num_tab, _ui_t("column_filter.tab.number"))
 
         # Tab 4: 按颜色筛选 (Excel 式) — 仅当该列出现 ≥2 种背景色时才有意义。
         norm_colors = []
@@ -342,7 +395,7 @@ class ExcelHeaderMenu(QDialog):
             cf = QVBoxLayout(color_tab)
             # 颜色筛选 UX（③ 修复）: 默认全不勾选，勾选哪种颜色就只显示该颜色的行。
             # 旧设计默认全勾，用户点某颜色反而是「取消」该颜色，方向相反导致看起来没效果。
-            cf.addWidget(QLabel("勾选要显示的颜色（不勾=不筛选）："))
+            cf.addWidget(QLabel(_ui_t("column_filter.colors.hint")))
             self.color_list = CheckListWidget(color_tab, show_only_btn=True)
             for nc in norm_colors:
                 it = QListWidgetItem(_color_label(nc), self.color_list)
@@ -354,15 +407,15 @@ class ExcelHeaderMenu(QDialog):
 
                     it.setBackground(QColor(nc))
             cf.addWidget(self.color_list, 1)
-            tabs.addTab(color_tab, "颜色筛选")
+            tabs.addTab(color_tab, _ui_t("column_filter.tab.color"))
 
         # ---- bottom buttons ----
-        from . import CONFIRM_FILTER_BTN_STYLE, CONFIRM_FILTER_BTN_LABEL
+        from . import CONFIRM_FILTER_BTN_STYLE
         btn_box = QDialogButtonBox(parent=self)
-        ok = btn_box.addButton(CONFIRM_FILTER_BTN_LABEL, QDialogButtonBox.ButtonRole.AcceptRole)
+        ok = btn_box.addButton(_ui_t("filter.apply"), QDialogButtonBox.ButtonRole.AcceptRole)
         ok.setStyleSheet(CONFIRM_FILTER_BTN_STYLE)
-        clear = btn_box.addButton("清除筛选", QDialogButtonBox.ButtonRole.ResetRole)
-        cancel = btn_box.addButton("取消", QDialogButtonBox.ButtonRole.RejectRole)
+        clear = btn_box.addButton(_ui_t('filter.clear'), QDialogButtonBox.ButtonRole.ResetRole)
+        cancel = btn_box.addButton(_ui_t('common.cancel'), QDialogButtonBox.ButtonRole.RejectRole)
         ok.clicked.connect(self.accept)
         cancel.clicked.connect(self.reject)
         clear.clicked.connect(self._on_clear)
@@ -411,12 +464,12 @@ class ExcelHeaderMenu(QDialog):
         for i in range(total):
             it = self.list_widget.item(i)
             if it.checkState() == Qt.CheckState.Checked:
-                checked.append(it.text())
+                checked.append(str(it.data(Qt.ItemDataRole.UserRole)))
         if 0 < len(checked) < total:
             spec.selected_values = set(checked)
         # Text condition (条件1)
         if self.text_input.text():
-            spec.text_mode = self.text_mode.currentText()
+            spec.text_mode = str(self.text_mode.currentData() or TEXT_CONTAINS)
             spec.text_query = self.text_input.text().strip()
         elif self.search_box.text().strip() and len(checked) == total:
             # Users naturally type in the first search box and press Apply.
@@ -426,7 +479,7 @@ class ExcelHeaderMenu(QDialog):
             spec.text_query = self.search_box.text().strip()
         # 条件2 + 与/或(自定义筛选): 条件2 有值才生效，与/或 决定两条件组合
         if self.text_input2.text():
-            spec.text_mode2 = self.text_mode2.currentText()
+            spec.text_mode2 = str(self.text_mode2.currentData() or TEXT_CONTAINS)
             spec.text_query2 = self.text_input2.text().strip()
         spec.text_join = TEXT_JOIN_OR if self.rb_join_or.isChecked() else TEXT_JOIN_AND
         # Number range

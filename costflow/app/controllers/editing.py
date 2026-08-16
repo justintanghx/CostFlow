@@ -27,7 +27,14 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
-from costflow.services.i18n import t
+from costflow.services.error_guard import (
+    safe_error_message as _ui_error_message,
+)
+from costflow.services.error_guard import (
+    safe_permission_detail as _ui_permission_detail,
+)
+from costflow.services.i18n import t as _ui_t
+from costflow.services.i18n import translator as _ui_translator
 from costflow.text_utils import clean_text, parse_amount
 from costflow.views.app_widgets import SearchDialog
 
@@ -38,6 +45,19 @@ from costflow.views.app_widgets import SearchDialog
 #: 正常重算**(test_edit_line_marks_user_edited_and_survives_amount_regen 保持绿)。默认开; 置
 #: ``COSTFLOW_FREEZE_USER_CONTRACT=0`` 应急回退旧行为。
 _FREEZE_USER_EDITED_CONTRACTS = os.environ.get("COSTFLOW_FREEZE_USER_CONTRACT", "1") != "0"
+
+
+def _use_case_failure_message(result, fallback_key: str) -> str:
+    """Render a stable use-case reason without exposing backend wording."""
+    diagnostics = getattr(result, "diagnostics", None)
+    if not isinstance(diagnostics, dict):
+        return _ui_t(fallback_key)
+    reason_code = str(diagnostics.get("reason_code") or "").strip()
+    message_key = f"ui.edit.reason.{reason_code}"
+    if not reason_code or not _ui_translator().has(message_key):
+        return _ui_t(fallback_key)
+    params = diagnostics.get("reason_params")
+    return _ui_t(message_key).format(**(params if isinstance(params, dict) else {}))
 
 
 class CellEditCommand(QUndoCommand):
@@ -250,8 +270,8 @@ class EditingMixin:
             return
         ans = QMessageBox.question(
             self,
-            "返回初始",
-            "返回初始会丢弃本流程的人工拆分/识别，恢复系统自动拆分。是否继续？",
+            _ui_t("ui.chrome.reset_to_start"),
+            _ui_t("ui.chrome.return_to_initial_will_discard_manual_splits_recognition_for_this_workflow_and_restore_automatic_splits_continue"),
         )
         if ans != QMessageBox.StandardButton.Yes:
             return
@@ -512,7 +532,7 @@ class EditingMixin:
             )
             if not submitted:
                 self._v2_reject_local_business_authority(
-                    t("status.cloud.session_edit_rejected")
+                    {"message_key": "status.cloud.session_edit_rejected"}
                 )
             return
         import time as _t
@@ -685,7 +705,7 @@ class EditingMixin:
             and self._v2_cloud_authority_active()
         ):
             self._v2_reject_local_business_authority(
-                t("status.cloud.legacy_undo_edit_rejected")
+                {"message_key": "status.cloud.legacy_undo_edit_rejected"}
             )
             return
         rid = str(row_id or "")
@@ -984,11 +1004,11 @@ class EditingMixin:
             if project_number and any(
                 str(r["project_number"] or "") == project_number for r in rows
             ):
-                QMessageBox.warning(self, "项目信息表", f"项目编号“{project_id}”已存在。")
+                QMessageBox.warning(self, _ui_t("ui.chrome.project_info"), _ui_t("ui.controller.editing.v2_save_project_info_draft_field.message").format(project_id=project_id))
                 self._v2_refresh_grid()
                 return
             if name_conflict(project_name, [str(r["project_name"] or "") for r in rows]):
-                QMessageBox.warning(self, "项目信息表", f"已存在同名“{project_name}”。")
+                QMessageBox.warning(self, _ui_t("ui.chrome.project_info"), _ui_t("ui.controller.editing.v2_save_project_info_draft_field.message_2").format(project_name=project_name))
                 self._v2_refresh_grid()
                 return
             parent = (
@@ -1027,7 +1047,7 @@ class EditingMixin:
             )
             self._v2_after_master_data_changed()
         except Exception as e:
-            QMessageBox.warning(self, "项目信息表", f"新增项目失败：\n{e}")
+            QMessageBox.warning(self, _ui_t("ui.chrome.project_info"), _ui_error_message('ui.edit.project.create_failed', e, context='editing._v2_save_project_info_draft_field'))
             self._v2_refresh_grid()
 
     def _v2_save_project_info_field(self, row_id: str, col_key: str, value) -> None:
@@ -1042,10 +1062,10 @@ class EditingMixin:
                 scope={"project_id": project_id},
             )
             if not decision.allowed:
-                QMessageBox.warning(self, "项目信息表", f"当前用户无编辑权限：\n{decision.reason}")
+                QMessageBox.warning(self, _ui_t("ui.chrome.project_info"), _ui_permission_detail(decision.reason, context='editing._v2_save_project_info_field'))
                 return
         except Exception as e:
-            QMessageBox.warning(self, "项目信息表", f"权限检查失败：\n{e}")
+            QMessageBox.warning(self, _ui_t("ui.chrome.project_info"), _ui_error_message('ui.edit.permission.check_failed', e, context='editing._v2_save_project_info_field'))
             return
         from costflow.services.business_api_read_models import business_api_read_models_enabled
 
@@ -1069,7 +1089,7 @@ class EditingMixin:
                     source_window="project_info",
                 )
             except Exception as e:
-                QMessageBox.warning(self, "Project Info", f"Saving custom column failed:\n{e}")
+                QMessageBox.warning(self, _ui_t('ui.chrome.project_info'), _ui_error_message('ui.edit.custom_column.save_failed', e, context='editing._v2_save_project_info_field'))
             return
         if str(col_key).startswith("custom_"):
             try:
@@ -1101,7 +1121,7 @@ class EditingMixin:
                     },
                 )
             except Exception as e:
-                QMessageBox.warning(self, "项目信息表", f"保存自定义列失败：\n{e}")
+                QMessageBox.warning(self, _ui_t("ui.chrome.project_info"), _ui_error_message('ui.edit.custom_column.save_failed', e, context='editing._v2_save_project_info_field'))
             return
         field_by_col = {
             "project_info_project_type": "project_type",
@@ -1159,7 +1179,7 @@ class EditingMixin:
                     source_window="project_info",
                 )
         except Exception as e:
-            QMessageBox.warning(self, "项目信息表", f"保存项目字段失败：\n{e}")
+            QMessageBox.warning(self, _ui_t("ui.chrome.project_info"), _ui_error_message('ui.edit.project_field.save_failed', e, context='editing._v2_save_project_info_field'))
 
     def _v2_save_project_master_field(self, row_id: str, col_key: str, old, new) -> None:
         """编辑项目信息视角里的标准项目主数据列(编号 / 名称 / 是否为子行)。
@@ -1182,11 +1202,11 @@ class EditingMixin:
                 scope={"project_id": project_id},
             )
             if not decision.allowed:
-                QMessageBox.warning(self, "项目信息表", f"当前用户无编辑权限：\n{decision.reason}")
+                QMessageBox.warning(self, _ui_t("ui.chrome.project_info"), _ui_permission_detail(decision.reason, context='editing._v2_save_project_master_field'))
                 self._v2_refresh_grid()
                 return
         except Exception as e:
-            QMessageBox.warning(self, "项目信息表", f"权限检查失败：\n{e}")
+            QMessageBox.warning(self, _ui_t("ui.chrome.project_info"), _ui_error_message('ui.edit.permission.check_failed', e, context='editing._v2_save_project_master_field'))
             self._v2_refresh_grid()
             return
 
@@ -1220,7 +1240,7 @@ class EditingMixin:
                 ]
                 if name_conflict(new_name, others):
                     QMessageBox.warning(
-                        self, "项目信息表", f"已存在同名标准项目「{new_name}」，名称必须唯一。"
+                        self, _ui_t("ui.chrome.project_info"), _ui_t("ui.controller.editing.v2_save_project_master_field.message_4").format(project_name=new_name)
                     )
                     self._v2_refresh_grid()
                     return
@@ -1240,7 +1260,7 @@ class EditingMixin:
                     if str(r["project_id"]) != project_id
                 ):
                     QMessageBox.warning(
-                        self, "Project Info", f"Project number {new_number} already exists."
+                        self, _ui_t('ui.chrome.project_info'), _ui_t('ui.edit.project_number.exists').format(project_number=new_number)
                     )
                     self._v2_refresh_grid()
                     return
@@ -1266,7 +1286,7 @@ class EditingMixin:
                 self._v2_refresh_grid()
                 return
         except Exception as e:
-            QMessageBox.warning(self, "项目信息表", f"保存标准项目失败：\n{e}")
+            QMessageBox.warning(self, _ui_t("ui.chrome.project_info"), _ui_error_message('ui.edit.project_master.save_failed', e, context='editing._v2_save_project_master_field'))
             self._v2_refresh_grid()
             return
         self._v2_enqueue_sync(
@@ -1308,9 +1328,8 @@ class EditingMixin:
         if row.raw_cells.get("is_unmatched") or not row.raw_cells.get("is_master"):
             QMessageBox.information(
                 self,
-                "供应商视角",
-                "「无法对应」/「空收款单位」行只展示流程原始收款单位，不可编辑；"
-                "如需成为标准供应商，请用「新增行」添加。",
+                _ui_t("view.supplier"),
+                _ui_t("ui.chrome.unmatched_no_payee_rows_display_the_workflow_s_original_payee_information_and_are_read_only_to_create_a_standard_vendor_use_add_row"),
             )
             self._v2_refresh_grid()
             return
@@ -1319,11 +1338,11 @@ class EditingMixin:
 
             decision = self._v2_permission_decision(ACTION_EDIT_BUSINESS)
             if not decision.allowed:
-                QMessageBox.warning(self, "供应商视角", f"当前用户无编辑权限：\n{decision.reason}")
+                QMessageBox.warning(self, _ui_t("view.supplier"), _ui_permission_detail(decision.reason, context='editing._v2_save_vendor_master_field'))
                 self._v2_refresh_grid()
                 return
         except Exception as e:
-            QMessageBox.warning(self, "供应商视角", f"权限检查失败：\n{e}")
+            QMessageBox.warning(self, _ui_t("view.supplier"), _ui_error_message('ui.edit.permission.check_failed', e, context='editing._v2_save_vendor_master_field'))
             self._v2_refresh_grid()
             return
 
@@ -1346,7 +1365,7 @@ class EditingMixin:
                     return
                 if any(str(r["vendor_number"] or "") == new_number for r in rows):
                     QMessageBox.warning(
-                        self, "Supplier", f"Vendor number {new_number} already exists."
+                        self, _ui_t('ui.edit.vendor.title'), _ui_t('ui.edit.vendor_number.exists').format(vendor_number=new_number)
                     )
                     self._v2_refresh_grid()
                     return
@@ -1358,7 +1377,7 @@ class EditingMixin:
                     self._v2_refresh_grid()
                     return
                 if name_conflict(new_name, [str(r["vendor_name"] or "") for r in rows]):
-                    QMessageBox.warning(self, "Supplier", f"Vendor name {new_name} already exists.")
+                    QMessageBox.warning(self, _ui_t('ui.edit.vendor.title'), _ui_t('ui.edit.vendor_name.exists').format(vendor_name=new_name))
                     self._v2_refresh_grid()
                     return
                 dao.upsert_vendor(LOCAL_ORG_ID, new_vendor_id, new_name, vendor_number=cur_number)
@@ -1383,7 +1402,7 @@ class EditingMixin:
             # 条8: 末尾空白新增行 → 必须先填 Vendor ID 才能落库; 先填名称/范围给提示。
             if str(new or "").strip():
                 QMessageBox.information(
-                    self, "供应商视角", "请先在「Vendor ID」列填写编号，再补名称/承包范围。"
+                    self, _ui_t("view.supplier"), _ui_t("ui.chrome.please_fill_in_the_vendor_id_first_then_add_the_name_scope_of_work")
                 )
             self._v2_refresh_grid()
             return
@@ -1395,7 +1414,7 @@ class EditingMixin:
                 ]
                 if name_conflict(new_name, others):
                     QMessageBox.warning(
-                        self, "供应商视角", f"已存在同名标准供应商「{new_name}」，名称必须唯一。"
+                        self, _ui_t("view.supplier"), _ui_t("ui.controller.editing.v2_save_vendor_master_field.message_4").format(vendor_name=new_name)
                     )
                     self._v2_refresh_grid()
                     return
@@ -1411,7 +1430,7 @@ class EditingMixin:
                     if str(r["vendor_id"]) != vendor_id
                 ):
                     QMessageBox.warning(
-                        self, "Supplier", f"Vendor number {new_number} already exists."
+                        self, _ui_t('ui.edit.vendor.title'), _ui_t('ui.edit.vendor_number.exists').format(vendor_number=new_number)
                     )
                     self._v2_refresh_grid()
                     return
@@ -1441,7 +1460,7 @@ class EditingMixin:
                 self._v2_refresh_grid()
                 return
         except Exception as e:
-            QMessageBox.warning(self, "供应商视角", f"保存标准供应商失败：\n{e}")
+            QMessageBox.warning(self, _ui_t("view.supplier"), _ui_error_message('ui.edit.vendor_master.save_failed', e, context='editing._v2_save_vendor_master_field'))
             self._v2_refresh_grid()
             return
         self._v2_enqueue_sync(
@@ -1551,14 +1570,18 @@ class EditingMixin:
             diagnostic_id = uuid.uuid4().hex
             QMessageBox.warning(
                 self,
-                "Project Info",
-                f"Cloud project save failed (diagnostic {diagnostic_id}):\n{e}",
+                _ui_t('ui.chrome.project_info'),
+                _ui_error_message('ui.edit.cloud_project.save_failed', e, context='editing._v2_save_project_master_field', correlation_id=diagnostic_id, diagnostic_id=diagnostic_id),
             )
             self._v2_refresh_grid()
             return
         if not result.ok:
             if result.message:
-                QMessageBox.warning(self, "Project Info", result.message)
+                QMessageBox.warning(
+                    self,
+                    _ui_t('ui.chrome.project_info'),
+                    _use_case_failure_message(result, "ui.edit.project_master.save_failed"),
+                )
             self._v2_refresh_grid()
             return
         self._v2_apply_master_edit_refresh_hint(result.refresh_hint, changed=result.changed)
@@ -1573,8 +1596,8 @@ class EditingMixin:
         if row.raw_cells.get("is_unmatched") or not row.raw_cells.get("is_master"):
             QMessageBox.information(
                 self,
-                "Supplier",
-                "This row only shows the unmatched payee text and cannot be edited as master data.",
+                _ui_t('ui.edit.vendor.title'),
+                _ui_t('ui.edit.vendor.unmatched_read_only'),
             )
             self._v2_refresh_grid()
             return
@@ -1634,19 +1657,20 @@ class EditingMixin:
             diagnostic_id = uuid.uuid4().hex
             QMessageBox.warning(
                 self,
-                "Supplier",
-                f"Cloud supplier save failed (diagnostic {diagnostic_id}):\n{e}",
+                _ui_t('ui.edit.vendor.title'),
+                _ui_error_message('ui.edit.cloud_vendor.save_failed', e, context='editing._v2_save_vendor_master_field', correlation_id=diagnostic_id, diagnostic_id=diagnostic_id),
             )
             self._v2_refresh_grid()
             return
         if not result.ok:
             if result.message:
-                box = (
-                    QMessageBox.information
-                    if "Please fill Vendor ID first." in result.message
-                    else QMessageBox.warning
+                reason_code = str((result.diagnostics or {}).get("reason_code") or "")
+                box = QMessageBox.information if reason_code == "vendor_id_required" else QMessageBox.warning
+                box(
+                    self,
+                    _ui_t("view.supplier"),
+                    _use_case_failure_message(result, "ui.edit.vendor_master.save_failed"),
                 )
-                box(self, "Supplier", result.message)
             self._v2_refresh_grid()
             return
         self._v2_apply_master_edit_refresh_hint(result.refresh_hint, changed=result.changed)
@@ -1671,13 +1695,13 @@ class EditingMixin:
             if not new_code:
                 if str(new or "").strip():  # 用户在空白行先填了别的列
                     QMessageBox.information(
-                        self, "科目释义", "请先在「Cost Code」列填写编号，再补其它字段。"
+                        self, _ui_t("view.cost_code_dict"), _ui_t("ui.chrome.please_fill_in_the_cost_code_first_then_add_other_fields")
                     )
                 self._v2_refresh_grid()
                 return
             if dao.get("local", new_code) is not None:
                 QMessageBox.warning(
-                    self, "科目释义", f"Cost Code「{new_code}」已存在，编号必须唯一。"
+                    self, _ui_t("view.cost_code_dict"), _ui_t("ui.controller.editing.v2_save_cost_code_dict_field.message").format(cost_code=new_code)
                 )
                 self._v2_refresh_grid()
                 return
@@ -1692,7 +1716,7 @@ class EditingMixin:
                     source="manual",
                 )
             except Exception as e:
-                QMessageBox.warning(self, "科目释义", f"新增科目释义失败：\n{e}")
+                QMessageBox.warning(self, _ui_t("view.cost_code_dict"), _ui_error_message('ui.edit.cost_code_dictionary.create_failed', e, context='editing._v2_save_cost_code_dict_field'))
                 self._v2_refresh_grid()
                 return
             self._v2_enqueue_sync("cost_code_dict", new_code, {"org_id": "local", "code": new_code})
@@ -1727,7 +1751,7 @@ class EditingMixin:
                     return
                 if dao.get("local", new_code) is not None:
                     QMessageBox.warning(
-                        self, "科目释义", f"Cost Code「{new_code}」已存在，编号必须唯一。"
+                        self, _ui_t("view.cost_code_dict"), _ui_t("ui.controller.editing.v2_save_cost_code_dict_field.message_4").format(cost_code=new_code)
                     )
                     self._v2_refresh_grid()
                     return
@@ -1762,7 +1786,7 @@ class EditingMixin:
                 kwargs[field] = str(new if new is not None else "")
                 dao.upsert("local", code, source="manual", **kwargs)
         except Exception as e:
-            QMessageBox.warning(self, "科目释义", f"保存科目释义失败：\n{e}")
+            QMessageBox.warning(self, _ui_t("view.cost_code_dict"), _ui_error_message('ui.edit.cost_code_dictionary.save_failed', e, context='editing._v2_save_cost_code_dict_field'))
             self._v2_refresh_grid()
             return
         self._v2_enqueue_sync("cost_code_dict", code, {"org_id": "local", "code": code})
@@ -1905,7 +1929,7 @@ class EditingMixin:
         except Exception as e:
             from PyQt6.QtWidgets import QMessageBox
 
-            QMessageBox.warning(self, "合同台账", f"保存合同台账失败：\n{e}")
+            QMessageBox.warning(self, _ui_t("dlg.conflict.entity.contract_ledger"), _ui_error_message('ui.edit.contract_ledger.save_failed', e, context='editing._v2_save_contract_ledger_field'))
         self._v2_enqueue_contract_sync(cid)  # M4.1c: 合同头 + 其全部明细一起入队
         # R10: 合同改动影响科目/费用类别等动态成本视图 → 重算刷新所有视角。
         self._v2_recalc_and_refresh()
@@ -1981,7 +2005,7 @@ class EditingMixin:
             from PyQt6.QtWidgets import QMessageBox
 
             QMessageBox.information(
-                self, "合同台账", "未找到这份合同，可能已被刷新或同步移除；已刷新合同台账。"
+                self, _ui_t("dlg.conflict.entity.contract_ledger"), _ui_t("ui.controller.editing.v2_ledger_add_line.message")
             )
             self._v2_recalc_and_refresh()
             return
@@ -2017,7 +2041,7 @@ class EditingMixin:
         except Exception as e:
             from PyQt6.QtWidgets import QMessageBox
 
-            QMessageBox.warning(self, "合同台账", f"新增明细行失败：\n{e}")
+            QMessageBox.warning(self, _ui_t("dlg.conflict.entity.contract_ledger"), _ui_error_message('ui.edit.contract_ledger.add_line_failed', e, context='editing._v2_ledger_add_line'))
             return
         self._v2_ledger_mark_just_added(cid)  # 条 26: 新明细行绕过当前列筛选显示
         self._v2_enqueue_contract_sync(cid)  # M4.1c
@@ -2088,17 +2112,17 @@ class EditingMixin:
                 if existing is None:
                     QMessageBox.information(
                         self,
-                        "合同台账",
-                        "未找到这条明细行，可能已被刷新或同步移除；已刷新合同台账。",
+                        _ui_t("dlg.conflict.entity.contract_ledger"),
+                        _ui_t("ui.controller.editing.v2_ledger_delete_line.message_2"),
                     )
                 else:
-                    QMessageBox.information(self, "合同台账", "这条明细行已删除；已刷新合同台账。")
+                    QMessageBox.information(self, _ui_t("dlg.conflict.entity.contract_ledger"), _ui_t("ui.controller.editing.v2_ledger_delete_line.message_3"))
                 self._v2_recalc_and_refresh()
                 return
         except Exception as e:
             from PyQt6.QtWidgets import QMessageBox
 
-            QMessageBox.warning(self, "合同台账", f"删除明细行失败：\n{e}")
+            QMessageBox.warning(self, _ui_t("dlg.conflict.entity.contract_ledger"), _ui_error_message('ui.edit.contract_ledger.delete_line_failed', e, context='editing._v2_ledger_delete_line'))
             return
         self._v2_ledger_mark_just_added(cid)  # 删后该合同块仍显示, 用户即时看到该行已消失
         self._v2_enqueue_contract_sync(cid)
@@ -2439,7 +2463,7 @@ class EditingMixin:
         except Exception as e:
             from PyQt6.QtWidgets import QMessageBox
 
-            QMessageBox.warning(self, "工人名单", f"保存工人名单失败：\n{e}")
+            QMessageBox.warning(self, _ui_t("dlg.conflict.entity.worker_master"), _ui_error_message('ui.edit.worker_roster.save_failed', e, context='editing._v2_save_worker_roster_field'))
             _wk_saved_ok = False
             saved_wid = wid
         # R10: 工人 Cost Code 改动影响科目视角 R4 归位 → 重算刷新所有视角。
@@ -2477,8 +2501,8 @@ class EditingMixin:
         if not business_api_read_models_enabled(self._costflow_db):
             QMessageBox.warning(
                 self,
-                "无流程成本",
-                "云端业务权威未就绪，编辑已拒绝；不会写入本地业务数据库。",
+                _ui_t("grid.group.off_process_band"),
+                _ui_t("ui.controller.editing.v2_save_off_process_field.message"),
             )
             self._v2_refresh_grid()
             return
@@ -2536,8 +2560,8 @@ class EditingMixin:
                 if val and parse_payment_date(val) is None:
                     QMessageBox.warning(
                         self,
-                        "无流程成本",
-                        "支付时间必须是 8 位 YYYYMMDD(如 20241015)。付款视角按它分月取数。",
+                        _ui_t("grid.group.off_process_band"),
+                        _ui_t("ui.chrome.payment_date_must_be_8_digits_yyyymmdd_e_g_20241015_the_payment_view_groups_data_by_month_based_on_this"),
                     )
                     self._v2_refresh_grid()  # 还原非法输入
                     return
@@ -2570,7 +2594,7 @@ class EditingMixin:
             self._v2_recalc_and_refresh()
             return
         except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(self, "无流程成本", f"保存无流程成本失败：\n{e}")
+            QMessageBox.warning(self, _ui_t("grid.group.off_process_band"), _ui_error_message('ui.edit.off_process_cost.save_failed', e, context='editing._v2_save_off_process_field'))
             self._v2_refresh_grid()
             return
         # 改动影响动态成本 → 重算刷新所有视角(科目/供应商/费用类别/付款/工人即时跟随)。
@@ -2713,7 +2737,7 @@ class EditingMixin:
                     source_window="flow",
                 )
             except Exception as e:
-                QMessageBox.warning(self, "归属合同", f"保存归属合同失败：\n{e}")
+                QMessageBox.warning(self, _ui_t("column.attributed_contract"), _ui_error_message('ui.edit.attributed_contract.save_failed', e, context='editing._v2_save_attributed_contract'))
                 self._v2_refresh_grid()
                 return
             self._v2_refresh_grid()
@@ -2837,7 +2861,7 @@ class EditingMixin:
                 record_id, INCLUDE_IN_DYNAMIC_COL, flag, source="user"
             )
         except Exception as e:
-            QMessageBox.warning(self, "是否计入动态", f"保存失败：\n{e}")
+            QMessageBox.warning(self, _ui_t("column.include_in_dynamic"), _ui_error_message('ui.edit.include_in_dynamic.save_failed', e, context='editing._v2_set_include_in_dynamic'))
             return
         # 内存记录同步, 让流程/科目/合约三视角立即一致。
         rec = self._record_by_id(record_id) if hasattr(self, "_record_by_id") else None
@@ -2907,10 +2931,10 @@ class EditingMixin:
                 scope={"project_id": project_id},
             )
             if not decision.allowed:
-                QMessageBox.warning(self, "成本汇总", f"当前用户无编辑权限：\n{decision.reason}")
+                QMessageBox.warning(self, _ui_t("grid.group.summary_cost_band"), _ui_permission_detail(decision.reason, context='editing._v2_save_cost_summary_field'))
                 return
         except Exception as e:
-            QMessageBox.warning(self, "成本汇总", f"权限检查失败：\n{e}")
+            QMessageBox.warning(self, _ui_t("grid.group.summary_cost_band"), _ui_error_message('ui.edit.permission.check_failed', e, context='editing._v2_save_cost_summary_field'))
             return
         profile_field_by_col = {
             "summary_project_type": "project_type",
@@ -3028,7 +3052,7 @@ class EditingMixin:
                         )
                     saved = True
         except Exception as e:
-            QMessageBox.warning(self, "成本汇总", f"保存成本汇总字段失败：\n{e}")
+            QMessageBox.warning(self, _ui_t("grid.group.summary_cost_band"), _ui_error_message('ui.edit.cost_summary.save_failed', e, context='editing._v2_save_cost_summary_field'))
             return
         # ★审计 A1(2026-06-21): 成功落库后必须失效成本汇总缓存——否则 _revision_memo 记旧版 + 持久
         # presenter_cache 留旧值 → 改「待发生成本」/项目类型/面积类型后界面仍显示旧值(连锁派生列全旧)。
@@ -3185,7 +3209,20 @@ class EditingMixin:
                     )
                     for p in propagations or []:
                         if getattr(p, "op", "") == "warn" and getattr(p, "message", ""):
-                            QMessageBox.warning(self, "拆分行调整", p.message)
+                            message_key = str(getattr(p, "message_key", "") or "")
+                            params = getattr(p, "message_params", {})
+                            message = (
+                                _ui_t(message_key).format(
+                                    **(params if isinstance(params, dict) else {})
+                                )
+                                if message_key and _ui_translator().has(message_key)
+                                else _ui_t("ui.edit.split.warning")
+                            )
+                            QMessageBox.warning(
+                                self,
+                                _ui_t("ui.chrome.split_row_adjustment"),
+                                message,
+                            )
                 except Exception as e:
                     print(f"split row write failed for {row_id}/{col_key}: {e}")
             elif schema_key in EDITABLE_KEYS or schema_key in admin_data_schema_keys:
@@ -3388,8 +3425,8 @@ class EditingMixin:
         if not records:
             QMessageBox.information(
                 self,
-                "\u62c6\u5206\u9875\u9762",
-                "\u5f53\u524d\u7b5b\u9009\u4e0b\u6ca1\u6709\u53ef\u5c55\u793a\u7684\u6570\u636e\u3002",
+                _ui_t("ui.chrome.split_page"),
+                _ui_t("ui.chrome.no_data_to_display_under_current_filter"),
             )
             return
         self._v2_ensure_splits_for_records(records)
@@ -3411,13 +3448,13 @@ class EditingMixin:
         if not allowed:
             QMessageBox.information(
                 self,
-                "\u62c6\u5206\u9875\u9762",
-                "\u5f53\u524d\u7b5b\u9009\u9879\u76ee\u6ca1\u6709\u88ab\u62c6\u5206\u884c\u3002",
+                _ui_t("ui.chrome.split_page"),
+                _ui_t("ui.chrome.current_filtered_projects_have_no_split_rows"),
             )
             return
 
         dlg = QDialog(self)
-        dlg.setWindowTitle("\u5f53\u524d\u9879\u76ee\u6240\u6709\u88ab\u62c6\u5206\u884c")
+        dlg.setWindowTitle(_ui_t("ui.chrome.all_split_rows_for_current_project"))
         dlg.setWindowFlags(
             Qt.WindowType.Window
             | Qt.WindowType.WindowMinimizeButtonHint
@@ -3427,17 +3464,17 @@ class EditingMixin:
         dlg.resize(1400, 820)
         layout = QVBoxLayout(dlg)
         hint = QLabel(
-            "\u5c55\u793a\u5f53\u524d\u7b5b\u9009\u9879\u76ee\u6d89\u53ca\u7684\u6240\u6709\u88ab\u62c6\u5206\u884c\u53ca\u5176\u62c6\u5206\u884c\uff1b\u7f16\u8f91\u4f1a\u540c\u6b65\u56de\u4e3b\u6570\u636e\u5c55\u793a\u680f\u3002"
+            _ui_t("ui.controller.editing.v2_open_current_project_split_parents.text")
         )
         hint.setStyleSheet("color:#5f6368;background:#f1f3f4;border-radius:4px;padding:4px 8px;")
         layout.addWidget(hint)
         tools = QHBoxLayout()
-        btn_find = QPushButton("Ctrl+F 检索/替换", dlg)
+        btn_find = QPushButton(_ui_t("ui.controller.editing.v2_open_current_project_split_parents.text_2"), dlg)
         tools.addWidget(btn_find)
-        btn_translate = QPushButton("翻译所选单元格", dlg)
+        btn_translate = QPushButton(_ui_t("menu.table.translate_cell"), dlg)
         btn_translate.clicked.connect(lambda: self._v2_on_toolbar_action("translate.cell", {}))
         tools.addWidget(btn_translate)
-        btn_columns = QPushButton("列显示/隐藏", dlg)
+        btn_columns = QPushButton(_ui_t("ui.controller.editing.v2_open_current_project_split_parents.text_4"), dlg)
         btn_columns.clicked.connect(self._v2_open_column_dialog)
         tools.addWidget(btn_columns)
         tools.addStretch()
@@ -3607,7 +3644,7 @@ class EditingMixin:
             try:
                 amount = float(str(value).replace(",", "")) if str(value).strip() else None
             except (TypeError, ValueError):
-                QMessageBox.warning(self, "合同金额", "请输入有效数字。")
+                QMessageBox.warning(self, _ui_t("column.fee_contract_amount"), _ui_t("ui.chrome.please_enter_a_valid_number"))
                 return
             engine.set_amount_override(meta.contract_id, amount)
         except Exception as e:
@@ -3627,7 +3664,7 @@ class EditingMixin:
                 try:
                     amount = float(str(value).replace(",", "")) if str(value).strip() else None
                 except (TypeError, ValueError):
-                    QMessageBox.warning(self, "合同金额拆分", "请输入有效数字。")
+                    QMessageBox.warning(self, _ui_t("column.contract_split_amount"), _ui_t("ui.chrome.please_enter_a_valid_number"))
                     return
             # Preserve the other half of the split row when editing one cell.
             try:
@@ -3660,8 +3697,8 @@ class EditingMixin:
             if contract_limit is not None and split_total > float(contract_limit) + 0.01:
                 QMessageBox.warning(
                     self,
-                    "合同金额拆分",
-                    f"合同金额拆分合计 {split_total:,.2f} 不能大于主合同/变更合同金额 {float(contract_limit):,.2f}。",
+                    _ui_t("column.contract_split_amount"),
+                    _ui_t("ui.controller.editing.v2_save_contract_split.message").format(split_total=split_total, contract_limit=float(contract_limit)),
                 )
                 return
             engine.set_split(meta.contract_id, subject, amount)
@@ -3722,8 +3759,8 @@ class EditingMixin:
                     if contract_limit is not None and split_total > float(contract_limit) + 0.01:
                         QMessageBox.warning(
                             self,
-                            "合同金额拆分",
-                            f"合同金额拆分合计 {split_total:,.2f} 不能大于主合同/变更合同金额 {float(contract_limit):,.2f}。",
+                            _ui_t("column.contract_split_amount"),
+                            _ui_t("ui.controller.editing.v2_save_contract_split_row.message").format(split_total=split_total, contract_limit=float(contract_limit)),
                         )
                         return
                     engine.set_split(contract_id, subject, amount)
@@ -3756,7 +3793,7 @@ class EditingMixin:
                 record_id = self._v2_row_id_to_record_id(row_id)
                 meta = self._v2_contract_meta_for_row(record_id, row_id=row_id)
             if meta is None:
-                QMessageBox.information(self, "合同拆分行", "请先在此行填写或选择合同名称。")
+                QMessageBox.information(self, _ui_t("ui.chrome.contract_split_row"), _ui_t("ui.chrome.please_fill_in_or_select_a_contract_name_for_this_row_first"))
                 return
             existing = {
                 s
@@ -3901,8 +3938,8 @@ class EditingMixin:
         if new_row is None:
             QMessageBox.information(
                 self,
-                "\u63d2\u5165\u62c6\u5206\u884c",
-                "\u65e0\u6cd5\u7ee7\u7eed\u63d2\u5165\uff08\u5df2\u8fbe\u5230\u4e09\u7ea7\u884c\u4e0a\u9650\uff09\u3002",
+                _ui_t("ui.chrome.insert_split_row"),
+                _ui_t("ui.chrome.unable_to_insert_maximum_three_level_row_limit_reached"),
             )
             return
         self._v2_persist_split_records([new_row.record_id])
@@ -3927,8 +3964,8 @@ class EditingMixin:
                 return
             reply = QMessageBox.question(
                 self,
-                "Delete split row",
-                "Delete this split row and its descendants from cloud authority?",
+                _ui_t('ui.edit.split_row.delete_title'),
+                _ui_t('ui.edit.split_row.delete_confirm'),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
                 QMessageBox.StandardButton.Cancel,
             )
@@ -3983,8 +4020,8 @@ class EditingMixin:
         record_id = self._v2_row_id_to_record_id(row_id)
         reply = QMessageBox.question(
             self,
-            "\u5220\u9664\u62c6\u5206\u884c",
-            "\u786e\u5b9a\u5220\u9664\u6b64\u62c6\u5206\u884c\uff08\u53ca\u5176\u6240\u6709\u5b50\u884c\uff09\uff1f",
+            _ui_t("ui.chrome.delete_split_row"),
+            _ui_t("ui.chrome.confirm_deletion_of_this_split_row_and_all_its_sub_rows"),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
         )
@@ -4022,7 +4059,7 @@ class EditingMixin:
         deleted_ids = [str(d.get("row_id")) for d in (snapshot or []) if d.get("row_id")]
         warnings = eng.delete_row(row_id)
         for w in warnings:
-            QMessageBox.warning(self, "\u5220\u9664\u62c6\u5206\u884c", w)
+            QMessageBox.warning(self, _ui_t("ui.chrome.delete_split_row"), w)
         self._v2_persist_split_records([record_id])
         # v28 \u5168\u91cf\u4e0a\u4e91 Part 2: \u624b\u52a8\u884c\u6539\u300c\u8f6f\u5220\u9664\u300d(tombstone)\u624d\u80fd\u628a\u5220\u9664\u540c\u6b65\u5230\u522b\u673a\u3002\u88ab\u5220\u5b50\u6811\u91cc**\u624b\u52a8\u884c**
         # (is_user_modified=1, \u7ecf\u4e0a\u9762 persist \u540e\u4ecd\u7559\u5728 DB)\u6807 is_deleted=1; \u81ea\u52a8\u540e\u4ee3\u5df2\u88ab update_for_records
@@ -4060,10 +4097,10 @@ class EditingMixin:
 
         if self._v2_dyn_grid is None:
             return
-        old, ok = QInputDialog.getText(self, "批量替换", f"在「{col_key}」列中查找：")
+        old, ok = QInputDialog.getText(self, _ui_t("ui.chrome.batch_replace"), _ui_t("ui.controller.editing.v2_open_batch_replace.prompt").format(column_key=col_key))
         if not ok or not old:
             return
-        new, ok = QInputDialog.getText(self, "批量替换", "替换为：")
+        new, ok = QInputDialog.getText(self, _ui_t("ui.chrome.batch_replace"), _ui_t("ui.controller.editing.v2_open_batch_replace.prompt_2"))
         if not ok:
             return
         model = self._v2_dyn_grid.grid_model()
@@ -4074,7 +4111,7 @@ class EditingMixin:
         except StopIteration:
             return
         if not cols[col_idx].editable:
-            QMessageBox.information(self, "批量替换", "该列不可编辑，无法替换。")
+            QMessageBox.information(self, _ui_t("ui.chrome.batch_replace"), _ui_t("ui.chrome.this_column_is_read_only_and_cannot_be_replaced"))
             return
         n_replaced = 0
         for r_idx, row in enumerate(rows):
@@ -4090,6 +4127,6 @@ class EditingMixin:
                 print(f"batch replace setData failed at row {r_idx}: {e}")
         QMessageBox.information(
             self,
-            "批量替换",
-            f"已替换 {n_replaced} 个单元格。",
+            _ui_t("ui.chrome.batch_replace"),
+            _ui_t("ui.controller.editing.v2_open_batch_replace.message").format(replaced_count=n_replaced),
         )

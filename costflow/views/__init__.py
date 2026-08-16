@@ -14,4 +14,3 @@ CONFIRM_FILTER_BTN_STYLE = (
     "QPushButton:pressed { background-color: #0a5a2f; }"
     "QPushButton:disabled { background-color: #b7d5c0; color: #f1f1f1; }"
 )
-CONFIRM_FILTER_BTN_LABEL = "确认筛选"

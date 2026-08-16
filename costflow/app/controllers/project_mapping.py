@@ -6,9 +6,28 @@ from types import MappingProxyType
 
 from PyQt6.QtWidgets import QMessageBox
 
+from costflow.services.error_guard import (
+    record_error_diagnostic,
+)
+from costflow.services.error_guard import (
+    safe_error_message as _ui_error_message,
+)
+from costflow.services.i18n import t as _ui_t
+
 
 class ProjectMappingMixin:
     """Open the mapping editor only after a complete verified snapshot arrives."""
+
+    def _v2_project_mapping_handle_auth_failure(self, error: object) -> None:
+        """Route auth failures without requiring this mixin's standalone harnesses."""
+
+        handler = getattr(self, "_v2_handle_cloud_auth_failure", None)
+        if callable(handler):
+            handler(error)
+            return
+        fallback = getattr(self, "_v2_on_cloud_session_lost", None)
+        if callable(fallback):
+            fallback(error)
 
     def _v2_get_cost_summary_token_overrides(self) -> dict:
         if self._v2_business_api_mode():
@@ -55,7 +74,7 @@ class ProjectMappingMixin:
         key_to_token: dict,
         old_overrides: dict,
         new_overrides: dict,
-    ) -> list[str]:
+    ) -> list[dict[str, str]]:
         if self._costflow_db is None:
             return []
         try:
@@ -63,8 +82,16 @@ class ProjectMappingMixin:
         except Exception as exc:
             if self._v2_project_mapping_auth_failure(exc):
                 raise
-            return [f"项目映射服务不可用：{exc}"]
-        warnings: list[str] = []
+            return [
+                {
+                    "token": "",
+                    "diagnostics_id": record_error_diagnostic(
+                        exc,
+                        context="project_mapping.service_unavailable",
+                    ),
+                }
+            ]
+        warnings: list[dict[str, str]] = []
         target_key = str(target_key or "")
         for key in sorted(set(old_overrides or {}) | set(new_overrides or {})):
             old_target = str((old_overrides or {}).get(key, "__default__"))
@@ -98,8 +125,70 @@ class ProjectMappingMixin:
             except Exception as exc:
                 if self._v2_project_mapping_auth_failure(exc):
                     raise
-                warnings.append(f"{token}: {exc}")
+                warnings.append(
+                    {
+                        "token": token,
+                        "diagnostics_id": record_error_diagnostic(
+                            exc,
+                            context=f"project_mapping.commit token={token}",
+                        ),
+                    }
+                )
         return warnings
+
+    @staticmethod
+    def _v2_project_mapping_failure_text(failure: object) -> str:
+        if isinstance(failure, dict):
+            reason_code = str(failure.get("reason_code") or "mutation_failed")
+            diagnostics_id = str(failure.get("diagnostics_id") or "")
+            if reason_code == "session_lost":
+                return _ui_t("project_mapping.session_lost")
+            message = _ui_t("project_mapping.mutation_failed")
+            if diagnostics_id:
+                diagnostics = _ui_t("error.detail.diagnostics_reference").format(
+                    diagnostics_id=diagnostics_id
+                )
+                return _ui_t("error.message.with_diagnostics").format(
+                    message=message,
+                    diagnostics=diagnostics,
+                )
+            return message
+        return _ui_t("project_mapping.mutation_failed")
+
+    @staticmethod
+    def _v2_project_mapping_warning_text(warning: object) -> str:
+        values = dict(warning) if isinstance(warning, dict) else {}
+        diagnostics = _ui_t("error.detail.diagnostics_reference").format(
+            diagnostics_id=str(values.get("diagnostics_id") or "-")
+        )
+        token = str(values.get("token") or "")
+        if token:
+            return _ui_t("project_mapping.partial_failure.line").format(
+                token=token,
+                diagnostics=diagnostics,
+            )
+        return diagnostics
+
+    @staticmethod
+    def _v2_project_mapping_state_text(value: object) -> str:
+        state = str(value or "").strip().casefold()
+        key = {
+            "confirmed": "project_mapping.state.confirmed",
+            "manual_override": "project_mapping.state.manual_override",
+            "unmatched": "project_mapping.state.unmatched",
+            "ambiguous": "project_mapping.state.ambiguous",
+        }.get(state, "project_mapping.state.unknown")
+        return _ui_t(key)
+
+    @staticmethod
+    def _v2_project_mapping_method_text(value: object) -> str:
+        method = str(value or "").strip().casefold()
+        key = {
+            "manual": "project_mapping.method.manual",
+            "system": "project_mapping.method.system",
+            "automatic": "project_mapping.method.system",
+        }.get(method, "project_mapping.method.unknown")
+        return _ui_t(key)
 
     def _v2_start_project_mapping_mutation(
         self,
@@ -116,7 +205,7 @@ class ProjectMappingMixin:
             is_running = getattr(active, "isRunning", None)
             if not callable(is_running) or is_running():
                 self._v2_publish_project_mapping_status(
-                    "已有项目映射正在提交，请等待云端确认。",
+                    _ui_t("ui.controller.project_mapping.v2_start_project_mapping_mutation.text"),
                     error=True,
                 )
                 return False
@@ -189,17 +278,31 @@ class ProjectMappingMixin:
         self._v2_project_mapping_mutation_worker = None
         self._v2_project_mapping_mutation_context = None
         if self._v2_project_mapping_auth_failure(error):
-            context["aborted"](str(error or "Cloud session unavailable"))
-            self._v2_on_cloud_session_lost(str(error))
+            context["aborted"]({"reason_code": "session_lost", "diagnostics_id": ""})
+            self._v2_project_mapping_handle_auth_failure(error)
             return
-        context["failed"](str(error or "项目映射提交失败"))
+        context["failed"](
+            {
+                "reason_code": "mutation_failed",
+                "diagnostics_id": record_error_diagnostic(
+                    error,
+                    context="project_mapping.mutation_failed",
+                ),
+            }
+        )
 
-    def _v2_publish_project_mapping_status(self, text: str, *, error: bool) -> None:
+    def _v2_publish_project_mapping_status(self, text: object, *, error: bool) -> None:
         label = self.__dict__.get("lbl_table_hint")
         if label is None:
             return
-        label.setText(str(text or ""))
-        label.setToolTip(str(text or ""))
+        rendered = (
+            self._v2_project_mapping_failure_text(text)
+            if isinstance(text, dict)
+            else str(text or "")
+        )
+        label.setText(rendered)
+        label.setToolTip(rendered)
+        self._v2_project_mapping_status_active = True
         label.setStyleSheet(
             "color: #d93025; font-weight: bold;"
             if error
@@ -209,7 +312,7 @@ class ProjectMappingMixin:
     def _v2_clear_project_mapping_workers(
         self,
         *,
-        reason: str = "Cloud authority changed; pending project mapping was cancelled.",
+        reason: object = None,
         notify: bool = True,
     ) -> None:
         """Invalidate mapping generations and cancel publication after session loss."""
@@ -217,11 +320,12 @@ class ProjectMappingMixin:
             self.__dict__.get("_v2_project_mapping_mutation_context") or {}
         )
         callback = mutation_context.get("aborted")
+        reason_state = reason or {"reason_code": "session_lost", "diagnostics_id": ""}
         if callable(callback):
-            callback(str(reason or "Project mapping authority changed."))
+            callback(reason_state)
         if notify:
             self._v2_publish_project_mapping_status(
-                str(reason or "Project mapping authority changed."),
+                reason_state,
                 error=True,
             )
         for dialog in tuple(
@@ -327,15 +431,14 @@ class ProjectMappingMixin:
         return _t("dlg.project_mapping.item").format(
             token=f"{token}",
             bucket=bucket_text,
-            state=state,
-            method=method,
+            state=self._v2_project_mapping_state_text(state),
+            method=self._v2_project_mapping_method_text(method),
             confidence=confidence_text,
             flow_count=flow_count,
             amount=amount_text,
         )
 
     def _v2_open_mapping_editor(self, row_id: str) -> None:
-        from costflow.services.i18n import label as _lbl
 
         context = self._v2_project_mapping_editor_context(row_id)
         if context is None:
@@ -375,7 +478,7 @@ class ProjectMappingMixin:
         )
         label = self.__dict__.get("lbl_table_hint")
         if label is not None:
-            label.setText(_lbl("正在验证云端项目映射快照，编辑器暂未打开。"))
+            label.setText(_ui_t("ui.chrome.the_authoritative_project_mapping_snapshot_is_being_verified_the_editor_is_not_open_yet"))
             label.setStyleSheet("color: #b06000; font-weight: bold;")
         worker = ProjectMappingReadWorker(
             generation=generation,
@@ -393,8 +496,6 @@ class ProjectMappingMixin:
         if self._costflow_db is None:
             return False
         try:
-            from costflow.services.i18n import label as _lbl
-            from costflow.services.i18n import t as _t
             from costflow.services.permission_contract import ACTION_EDIT_MAPPING
 
             decision = self._v2_permission_decision(
@@ -405,20 +506,15 @@ class ProjectMappingMixin:
                 return True
             QMessageBox.warning(
                 self,
-                _lbl("项目映射"),
-                _t("dlg.project_mapping.permission_denied").format(
-                    reason=decision.reason
-                ),
+                _ui_t("ui.chrome.project_mapping"),
+                _ui_t("permission.denied"),
             )
             return False
         except Exception as exc:
-            from costflow.services.i18n import label as _lbl
-            from costflow.services.i18n import t as _t
-
             QMessageBox.warning(
                 self,
-                _lbl("项目映射"),
-                _t("dlg.project_mapping.permission_failed").format(error=exc),
+                _ui_t("ui.chrome.project_mapping"),
+                _ui_error_message('dlg.project_mapping.permission_failed', exc, context='project_mapping._v2_cost_summary_mapping_allowed'),
             )
             return False
 
@@ -586,16 +682,18 @@ class ProjectMappingMixin:
         if guard is None or not guard.is_current(generation):
             return
         if self._v2_project_mapping_auth_failure(error):
-            self._v2_on_cloud_session_lost(str(error))
+            self._v2_project_mapping_handle_auth_failure(error)
             return
-        from costflow.services.i18n import label as _lbl
 
         self._v2_clear_project_mapping_pending_status()
         QMessageBox.warning(
             self,
-            _lbl("项目映射不可用"),
-            _lbl("无法加载并验证云端项目映射快照，编辑器未打开。")
-            + f"\n{error}",
+            _ui_t("ui.chrome.project_mapping_unavailable"),
+            _ui_error_message(
+                "project_mapping.snapshot_failed",
+                error,
+                context="project_mapping._v2_on_project_mapping_snapshot_failed",
+            ),
         )
 
     def _v2_project_mapping_session_id(self) -> str:
@@ -617,8 +715,11 @@ class ProjectMappingMixin:
 
     def _v2_clear_project_mapping_pending_status(self) -> None:
         label = self.__dict__.get("lbl_table_hint")
-        if label is not None and "项目映射" in str(label.text() or ""):
+        if label is not None and bool(
+            self.__dict__.pop("_v2_project_mapping_status_active", False)
+        ):
             label.setText("")
+            label.setToolTip("")
             label.setStyleSheet("")
 
     def _v2_show_mapping_editor_from_snapshot(
@@ -639,7 +740,6 @@ class ProjectMappingMixin:
             QVBoxLayout,
         )
 
-        from costflow.services.i18n import label as _lbl
         from costflow.services.i18n import t as _t
 
         row = self._v2_grid_row_by_id(row_id)
@@ -716,11 +816,11 @@ class ProjectMappingMixin:
             )
         )
         search = QLineEdit(dialog)
-        search.setPlaceholderText(_lbl("搜索 token (支持中英文片段)…"))
+        search.setPlaceholderText(_ui_t("ui.chrome.search_token_supports_chinese_and_english_fragments"))
         layout.addWidget(search)
 
         layout.addWidget(
-            QLabel(_lbl("本项目当前包含的 token (取消勾选 = 从本项目剔除):"))
+            QLabel(_ui_t("ui.chrome.tokens_currently_in_this_project_uncheck_remove_from_project"))
         )
         own_list = QListWidget(dialog)
         for token, key in sorted(
@@ -743,7 +843,7 @@ class ProjectMappingMixin:
             own_list.addItem(item)
         layout.addWidget(own_list, 2)
 
-        layout.addWidget(QLabel(_lbl("其他项目的 token (勾选 = 重路由到本项目):")))
+        layout.addWidget(QLabel(_ui_t("ui.chrome.tokens_in_other_projects_check_reroute_to_this_project")))
         other_list = QListWidget(dialog)
         own_keys = {key for _, key in own_tokens}
         other_tokens = [
@@ -783,17 +883,17 @@ class ProjectMappingMixin:
         search.textChanged.connect(_do_search)
 
         button_row = QHBoxLayout()
-        unmatched_button = QPushButton(_lbl("只看未匹配 token"), dialog)
-        low_confidence_button = QPushButton(_lbl("只看低置信度 token"), dialog)
-        affected_button = QPushButton(_lbl("查看受影响流程明细"), dialog)
-        restore_button = QPushButton(_lbl("恢复系统自动识别"), dialog)
+        unmatched_button = QPushButton(_ui_t("ui.chrome.show_unmatched_tokens_only"), dialog)
+        low_confidence_button = QPushButton(_ui_t("ui.chrome.show_low_confidence_tokens_only"), dialog)
+        affected_button = QPushButton(_ui_t("ui.chrome.view_affected_flow_details"), dialog)
+        restore_button = QPushButton(_ui_t("ui.chrome.restore_automatic_recognition"), dialog)
         button_row.addWidget(unmatched_button)
         button_row.addWidget(low_confidence_button)
         button_row.addWidget(affected_button)
         button_row.addWidget(restore_button)
         button_row.addStretch()
-        cancel_button = QPushButton(_lbl("取消"), dialog)
-        save_button = QPushButton(_lbl("应用并刷新"), dialog)
+        cancel_button = QPushButton(_ui_t("common.cancel"), dialog)
+        save_button = QPushButton(_ui_t("ui.chrome.apply_and_refresh"), dialog)
         save_button.setStyleSheet("font-weight: bold;")
         button_row.addWidget(cancel_button)
         button_row.addWidget(save_button)
@@ -836,8 +936,8 @@ class ProjectMappingMixin:
             if not tokens:
                 QMessageBox.information(
                     dialog,
-                    _lbl("受影响流程"),
-                    _lbl("请先选中一个 token。"),
+                    _ui_t("ui.chrome.affected_flows"),
+                    _ui_t("ui.chrome.please_select_a_token_first"),
                 )
                 return
             rows, state = self._v2_affected_flow_preview_rows(tokens[:1])
@@ -846,13 +946,15 @@ class ProjectMappingMixin:
                 for item in rows[:30]
             )
             if state in {"api_unavailable", "unavailable"}:
-                preview = "Business API flow projection unavailable (read-only)."
+                preview = _ui_t("project_mapping.preview.unavailable")
             elif state == "api_cache_stale" and preview:
-                preview = "Cloud projection cache is stale (read-only).\n\n" + preview
+                preview = (
+                    _ui_t("project_mapping.preview.cache_stale") + "\n\n" + preview
+                )
             QMessageBox.information(
                 dialog,
-                _lbl("受影响流程"),
-                preview or _lbl("未找到受影响流程。"),
+                _ui_t("ui.chrome.affected_flows"),
+                preview or _ui_t("ui.chrome.no_affected_flows_found"),
             )
 
         def _restore_selected() -> None:
@@ -860,8 +962,8 @@ class ProjectMappingMixin:
             if not tokens:
                 QMessageBox.information(
                     dialog,
-                    _lbl("恢复系统自动识别"),
-                    _lbl("请先选中一个 token。"),
+                    _ui_t("ui.chrome.restore_automatic_recognition"),
+                    _ui_t("ui.chrome.please_select_a_token_first"),
                 )
                 return
 
@@ -877,7 +979,15 @@ class ProjectMappingMixin:
                     except Exception as exc:
                         if self._v2_project_mapping_auth_failure(exc):
                             raise
-                        warnings.append(f"{token}: {exc}")
+                        warnings.append(
+                            {
+                                "token": token,
+                                "diagnostics_id": record_error_diagnostic(
+                                    exc,
+                                    context=f"project_mapping.restore token={token}",
+                                ),
+                            }
+                        )
                 return tuple(warnings)
 
             def _restore_completed(warnings) -> None:
@@ -885,23 +995,26 @@ class ProjectMappingMixin:
                 if warnings:
                     QMessageBox.warning(
                         dialog,
-                        _lbl("恢复系统自动识别"),
-                        "\n".join(tuple(warnings)[:8]),
+                        _ui_t("ui.chrome.restore_automatic_recognition"),
+                        "\n".join(
+                            self._v2_project_mapping_warning_text(item)
+                            for item in tuple(warnings)[:8]
+                        ),
                     )
                 self._v2_bump_data_gen()
                 self._v2_refresh_after_project_mapping_mutation()
                 dialog.accept()
 
-            def _restore_failed(error: str) -> None:
+            def _restore_failed(error: object) -> None:
                 dialog.setEnabled(True)
                 self._v2_publish_project_mapping_status(error, error=True)
                 QMessageBox.warning(
                     dialog,
-                    _lbl("恢复系统自动识别"),
-                    error,
+                    _ui_t("ui.chrome.restore_automatic_recognition"),
+                    self._v2_project_mapping_failure_text(error),
                 )
 
-            def _restore_aborted(error: str) -> None:
+            def _restore_aborted(error: object) -> None:
                 self._v2_publish_project_mapping_status(error, error=True)
                 dialog.setEnabled(False)
                 dialog.reject()
@@ -909,7 +1022,7 @@ class ProjectMappingMixin:
             dialog.setEnabled(False)
             if not self._v2_start_project_mapping_mutation(
                 _commit_restore,
-                pending_message="正在提交项目映射恢复，等待云端确认。",
+                pending_message=_ui_t("project_mapping.restore_pending"),
                 completed=_restore_completed,
                 failed=_restore_failed,
                 aborted=_restore_aborted,
@@ -939,7 +1052,7 @@ class ProjectMappingMixin:
                 elif new_overrides.get(key) == target_key:
                     del new_overrides[key]
 
-            def _commit_changes() -> tuple[str, ...]:
+            def _commit_changes() -> tuple[dict[str, str], ...]:
                 return tuple(
                     self._v2_commit_project_mapping_service_changes(
                         target_key,
@@ -958,23 +1071,26 @@ class ProjectMappingMixin:
                 if service_warnings:
                     QMessageBox.warning(
                         self,
-                        _lbl("项目映射"),
-                        _t("dlg.project_mapping.partial_write_failed").format(
-                            warnings="\n".join(tuple(service_warnings)[:5])
+                        _ui_t("ui.chrome.project_mapping"),
+                        _ui_t("dlg.project_mapping.partial_write_failed").format(
+                            warnings="\n".join(
+                                self._v2_project_mapping_warning_text(item)
+                                for item in tuple(service_warnings)[:5]
+                            )
                         ),
                     )
                 dialog.accept()
 
-            def _save_failed(error: str) -> None:
+            def _save_failed(error: object) -> None:
                 dialog.setEnabled(True)
                 self._v2_publish_project_mapping_status(error, error=True)
                 QMessageBox.warning(
                     self,
-                    _lbl("项目映射"),
-                    error,
+                    _ui_t("ui.chrome.project_mapping"),
+                    self._v2_project_mapping_failure_text(error),
                 )
 
-            def _save_aborted(error: str) -> None:
+            def _save_aborted(error: object) -> None:
                 self._v2_publish_project_mapping_status(error, error=True)
                 dialog.setEnabled(False)
                 dialog.reject()
@@ -982,7 +1098,7 @@ class ProjectMappingMixin:
             dialog.setEnabled(False)
             if not self._v2_start_project_mapping_mutation(
                 _commit_changes,
-                pending_message="正在提交项目映射，等待云端确认。",
+                pending_message=_ui_t("project_mapping.save_pending"),
                 completed=_save_completed,
                 failed=_save_failed,
                 aborted=_save_aborted,

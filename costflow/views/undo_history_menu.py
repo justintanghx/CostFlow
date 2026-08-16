@@ -20,6 +20,8 @@ from PyQt6.QtWidgets import (
     QWidgetAction,
 )
 
+from costflow.services.i18n import t
+
 #: 下拉最多显示的步骤数(与 QUndoStack.setUndoLimit 一致, 控制内存)。
 MAX_STEPS = 10
 
@@ -58,21 +60,21 @@ class _UndoHistoryContent(QWidget):
         for label, target in items:
             self._list.addItem(QListWidgetItem(str(label)))
             self._targets.append(int(target))
-        verb = "撤销" if direction == "undo" else "重做"
         if items:
             self._apply_highlight(0)  # 默认高亮首项 = 撤/重做 1 步
             rows = min(len(items), MAX_STEPS)
             self._list.setFixedHeight(rows * 24 + 4)
         else:
-            self._footer.setText(f"无可{verb}步骤")
+            self._footer.setText(t(f"undo_history.empty.{direction}"))
             self._list.setFixedHeight(28)
 
     def _apply_highlight(self, upto_row: int) -> None:
         for r in range(self._list.count()):
             it = self._list.item(r)
             it.setBackground(QColor(_HOVER_BG) if r <= upto_row else QColor(Qt.GlobalColor.transparent))
-        verb = "撤销" if self._direction == "undo" else "重做"
-        self._footer.setText(f"{verb} {upto_row + 1} 步")
+        self._footer.setText(
+            t(f"undo_history.steps.{self._direction}").format(count=upto_row + 1)
+        )
 
     def _on_hover(self, item: QListWidgetItem) -> None:
         self._apply_highlight(self._list.row(item))
@@ -109,13 +111,13 @@ class UndoHistoryMenu(QMenu):
             # 已做命令, 最新在上: command i in [idx-1 .. idx-MAX]; 选它 → setIndex(i)(撤到该步前)。
             i = idx - 1
             while i >= 0 and len(items) < MAX_STEPS:
-                items.append((stack.text(i) or "编辑", i))
+                items.append((stack.text(i) or t("undo_history.fallback_edit"), i))
                 i -= 1
         else:
             # 已撤销命令, 下一个在上: command i in [idx .. idx+MAX]; 选它 → setIndex(i+1)(重做到含该步)。
             i = idx
             while i < count and len(items) < MAX_STEPS:
-                items.append((stack.text(i) or "编辑", i + 1))
+                items.append((stack.text(i) or t("undo_history.fallback_edit"), i + 1))
                 i += 1
         self._content.set_items(items, self._direction)
 

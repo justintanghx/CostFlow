@@ -29,6 +29,11 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from costflow.services.error_guard import (
+    safe_error_message as _ui_error_message,
+)
+from costflow.services.i18n import t as _ui_t
+
 _GREY = QColor("#9aa0a6")  # 未下载行置灰
 _DISABLED_BG = QColor("#f1f3f4")
 
@@ -84,7 +89,7 @@ class AICostBatchSelectDialog(QDialog):
         super().__init__(parent)
         self._flows = [self._norm(f) for f in (flows or [])]
         self.setObjectName("ai_cost_batch_select_dialog")
-        self.setWindowTitle("批量 AI 分析流程造价 — 选择流程")
+        self.setWindowTitle(_ui_t("ui.view.ai_cost_batch_dialog.init.title"))
         self.resize(1040, 560)
         self._build()
         self._fill()
@@ -114,16 +119,15 @@ class AICostBatchSelectDialog(QDialog):
         n_total = len(self._flows)
         n_dl = sum(1 for f in self._flows if f["downloaded"])
         head = QLabel(
-            f"当前视角共 {n_total} 条流程，其中 {n_dl} 条附件已下载可分析。"
-            "勾选要批量分析的流程（未下载附件的已置灰，需先下载）。",
+            _ui_t("ui.view.ai_cost_batch_dialog.build.text").format(total=n_total, downloaded=n_dl),
             self,
         )
         head.setWordWrap(True)
         layout.addWidget(head)
 
         tools = QHBoxLayout()
-        btn_all = QPushButton("全选（已下载）", self)
-        btn_none = QPushButton("全不选", self)
+        btn_all = QPushButton(_ui_t("ui.view.ai_cost_batch_dialog.build.text_2"), self)
+        btn_none = QPushButton(_ui_t("ui.view.ai_cost_batch_dialog.build.text_3"), self)
         btn_all.clicked.connect(lambda: self._set_all(True))
         btn_none.clicked.connect(lambda: self._set_all(False))
         tools.addWidget(btn_all)
@@ -156,8 +160,8 @@ class AICostBatchSelectDialog(QDialog):
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
             self,
         )
-        box.button(QDialogButtonBox.StandardButton.Ok).setText("开始分析")
-        box.button(QDialogButtonBox.StandardButton.Cancel).setText("取消")
+        box.button(QDialogButtonBox.StandardButton.Ok).setText(_ui_t("ui.view.ai_cost_batch_dialog.build.text_4"))
+        box.button(QDialogButtonBox.StandardButton.Cancel).setText(_ui_t("common.cancel"))
         box.accepted.connect(self._on_ok)
         box.rejected.connect(self.reject)
         layout.addWidget(box)
@@ -215,7 +219,7 @@ class AICostBatchSelectDialog(QDialog):
 
                 self._table.setItem(row, self._COL_STATUS, QTableWidgetItem(f["status"]))
 
-                dlcell = QTableWidgetItem("已下载" if dl else "未下载")
+                dlcell = QTableWidgetItem(_ui_t('download.status.downloaded') if dl else _ui_t('download.status.not_downloaded'))
                 self._table.setItem(row, self._COL_DL, dlcell)
 
                 # 未下载: 全行置灰(owner: 未下载附件无法分析)。
@@ -243,7 +247,7 @@ class AICostBatchSelectDialog(QDialog):
 
     def _refresh_count(self) -> None:
         n = len(self.selected_record_ids())
-        self._lbl_count.setText(f"已选 {n} 条")
+        self._lbl_count.setText(_ui_t("ui.view.ai_cost_batch_dialog.refresh_count.text").format(count=n))
 
     def selected_record_ids(self) -> list[int]:
         out: list[int] = []
@@ -261,7 +265,7 @@ class AICostBatchSelectDialog(QDialog):
 
     def _on_ok(self) -> None:
         if not self.selected_record_ids():
-            QMessageBox.information(self, "批量 AI 造价分析", "请先勾选至少一条已下载附件的流程。")
+            QMessageBox.information(self, _ui_t("ai.cost_analysis.batch.title"), _ui_t("ui.view.ai_cost_batch_dialog.on_ok.message"))
             return
         self.accept()
 
@@ -313,7 +317,7 @@ class AICostSummaryDialog(QDialog):
         self._discard_cb = discard_cb
         self._reload_cb = reload_cb
         self.setObjectName("ai_cost_summary_dialog")
-        self.setWindowTitle("AI 造价分析汇总（待确认）")
+        self.setWindowTitle(_ui_t("ui.view.ai_cost_batch_dialog.init.title_2"))
         self.resize(960, 560)
         self._build()
         self._render()
@@ -343,10 +347,10 @@ class AICostSummaryDialog(QDialog):
         layout.addWidget(self._table)
 
         box = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
-        btn_refresh = box.addButton("刷新", QDialogButtonBox.ButtonRole.ActionRole)
+        btn_refresh = box.addButton(_ui_t('common.refresh'), QDialogButtonBox.ButtonRole.ActionRole)
         btn_refresh.clicked.connect(self._reload)
         box.rejected.connect(self.reject)
-        box.button(QDialogButtonBox.StandardButton.Close).setText("关闭")
+        box.button(QDialogButtonBox.StandardButton.Close).setText(_ui_t("about.close"))
         layout.addWidget(box)
 
     def _render(self) -> None:
@@ -356,22 +360,21 @@ class AICostSummaryDialog(QDialog):
         n = len(self._entries)
         if n:
             self._lbl_head.setText(
-                f"共 {n} 条待确认的 AI 造价分析结果。逐条「查看并确认」回填到流程，或「丢弃」。"
-                "本窗可从菜单「AI」→「AI 造价分析汇总…」随时重开，结果不会因误关而丢失。"
+                _ui_t("ui.view.ai_cost_batch_dialog.render.text").format(count=n)
             )
         else:
-            self._lbl_head.setText("暂无待确认的 AI 造价分析结果。")
+            self._lbl_head.setText(_ui_t("ui.view.ai_cost_batch_dialog.render.text_2"))
 
     def _append_entry(self, entry: dict) -> None:
         row = self._table.rowCount()
         self._table.insertRow(row)
 
-        no = QTableWidgetItem(str(entry.get("request_no") or f"流程 {entry.get('record_id')}"))
+        no = QTableWidgetItem(str(entry.get('request_no') or _ui_t('flow.record_fallback').format(record_id=entry.get('record_id'))))
         self._table.setItem(row, self._COL_NO, no)
 
         # 流程详情缺省回退 label(项目地址)。
         flow = QTableWidgetItem(
-            str(entry.get("desc") or entry.get("label") or f"流程 {entry.get('record_id')}")
+            str(entry.get('desc') or entry.get('label') or _ui_t('flow.record_fallback').format(record_id=entry.get('record_id')))
         )
         flow.setToolTip(str(entry.get("label") or ""))
         self._table.setItem(row, self._COL_FLOW, flow)
@@ -405,8 +408,8 @@ class AICostSummaryDialog(QDialog):
         h = QHBoxLayout(ops)
         h.setContentsMargins(4, 2, 4, 2)
         h.setSpacing(6)
-        btn_open = QPushButton("查看并确认", ops)
-        btn_discard = QPushButton("丢弃", ops)
+        btn_open = QPushButton(_ui_t("ui.view.ai_cost_batch_dialog.append_entry.text"), ops)
+        btn_discard = QPushButton(_ui_t("ui.view.ai_cost_batch_dialog.append_entry.text_2"), ops)
         btn_open.clicked.connect(lambda _c=False, e=entry: self._on_open(e))
         btn_discard.clicked.connect(lambda _c=False, e=entry: self._on_discard(e))
         h.addWidget(btn_open)
@@ -421,14 +424,14 @@ class AICostSummaryDialog(QDialog):
             try:
                 self._open_cb(entry)
             except Exception as e:  # noqa: BLE001 — 单条出错不连累汇总窗
-                QMessageBox.warning(self, "AI 造价分析", f"打开确认窗失败：\n{e}")
+                QMessageBox.warning(self, _ui_t("ai.cost_analysis.title"), _ui_error_message('ui.view.ai_cost_batch_dialog.on_open.message', e, context='ai_cost_batch_dialog._on_open'))
         self._reload()
 
     def _on_discard(self, entry: dict) -> None:
         reply = QMessageBox.question(
             self,
-            "丢弃 AI 造价分析",
-            f"确定丢弃「{entry.get('label') or entry.get('record_id')}」的这份分析结果吗？",
+            _ui_t("ui.view.ai_cost_batch_dialog.on_discard.title"),
+            _ui_t("ui.view.ai_cost_batch_dialog.on_discard.message").format(label=entry.get('label') or entry.get('record_id')),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         )
         if reply != QMessageBox.StandardButton.Yes:
@@ -437,7 +440,7 @@ class AICostSummaryDialog(QDialog):
             try:
                 self._discard_cb(entry)
             except Exception as e:  # noqa: BLE001
-                QMessageBox.warning(self, "AI 造价分析", f"丢弃失败：\n{e}")
+                QMessageBox.warning(self, _ui_t("ai.cost_analysis.title"), _ui_error_message('ui.view.ai_cost_batch_dialog.on_discard.message_2', e, context='ai_cost_batch_dialog._on_discard'))
         self._reload()
 
     def _reload(self) -> None:

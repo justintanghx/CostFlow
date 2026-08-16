@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from costflow.services.error_guard import safe_error_message as _ui_error_message
 from costflow.services.i18n import t
 
 
@@ -95,7 +96,13 @@ class AiQuotaDialog(QDialog):
         try:
             q = self._client.admin_get_quota(self._user_id) or {}
         except Exception as e:  # noqa: BLE001
-            self._usage_label.setText(self._friendly_err(e))
+            self._usage_label.setText(
+                self._friendly_err(
+                    e,
+                    message_key="dlg.ai_quota.load_failed",
+                    context="ai_quota_dialog._load",
+                )
+            )
             return
         self._usage_label.setText(
             t("dlg.ai_quota.usage").format(
@@ -136,7 +143,12 @@ class AiQuotaDialog(QDialog):
         self.accept()
 
     @staticmethod
-    def _friendly_err(e) -> str:
+    def _friendly_err(
+        e,
+        *,
+        message_key: str = "dlg.ai_quota.save_failed",
+        context: str = "ai_quota_dialog._friendly_err",
+    ) -> str:
         from costflow.services.cloud_ai import (
             GatewayAuthError,
             GatewayForbidden,
@@ -149,4 +161,8 @@ class AiQuotaDialog(QDialog):
             return t("dlg.ai_quota.err_auth")
         if isinstance(e, GatewayUnavailable):
             return t("dlg.ai_quota.err_unavailable")
-        return t("dlg.ai_quota.err_failed").format(error=e)
+        return _ui_error_message(
+            message_key,
+            e,
+            context=context,
+        )

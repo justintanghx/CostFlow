@@ -22,6 +22,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from costflow.services.i18n import t as _ui_t
 from costflow.views.shell.sidebar_icons import make_icon
 
 
@@ -49,6 +50,7 @@ class SecondarySidebar(QFrame):
         self.setObjectName("SecondarySidebar")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setFixedWidth(WIDTH)
+        self._scope_type = "project_type"
         self._scope_key = ""
         self._projects: list[tuple[str, str]] = []
         self._active = ""
@@ -102,6 +104,7 @@ class SecondarySidebar(QFrame):
         v.addWidget(self.scroll, 1)
 
     def show_scope(self, scope_type: str, scope_key: str, projects: list[tuple[str, str]]) -> None:
+        self._scope_type = scope_type
         self._scope_key = scope_key
         self._projects = list(projects)
         self.lbl_kind.setText(
@@ -114,6 +117,17 @@ class SecondarySidebar(QFrame):
         self._active = ""
         self._rebuild_list("")
 
+    def retranslate(self) -> None:
+        """Retranslate system chrome while preserving scope and project business values."""
+        self.lbl_kind.setText(
+            _t("nav.project_type", "项目类型")
+            if self._scope_type == "project_type"
+            else _t("nav.cost_owner", "成本经办人")
+        )
+        self.btn_collapse.setToolTip(_t("nav.collapse", "收起"))
+        self.search.setPlaceholderText(_t("nav.search_project", "搜索项目…"))
+        self._rebuild_list(self.search.text())
+
     def _rebuild_list(self, query: str) -> None:
         for b in self._buttons.values():
             b.setParent(None)
@@ -125,7 +139,14 @@ class SecondarySidebar(QFrame):
             if w is not None:
                 w.setParent(None)
         self._lv.addWidget(
-            self._make_row("__summary__", f"{self._scope_key}汇总", "summary", summary=True)
+            self._make_row(
+                "__summary__",
+                _ui_t("navigation.scope_summary", "{scope}汇总").format(
+                    scope=self._scope_key
+                ),
+                "summary",
+                summary=True,
+            )
         )
         q = query.strip().casefold()
         for pid, name in self._projects:

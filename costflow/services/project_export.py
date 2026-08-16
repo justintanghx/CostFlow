@@ -14,10 +14,11 @@ from __future__ import annotations
 import re
 
 
-def safe_filename(name: str) -> str:
+def safe_filename(name: str, *, fallback: str = "project") -> str:
     """项目名 → 安全文件名片段(去 Windows 非法字符, 截断)。"""
     cleaned = re.sub(r'[\\/:*?"<>|]+', "_", str(name or "").strip())
-    return (cleaned or "项目")[:80]
+    fallback_name = re.sub(r'[\\/:*?"<>|]+', "_", str(fallback or "project").strip())
+    return (cleaned or fallback_name or "project")[:80]
 
 
 def qtableview_to_export_sheet(view, name: str, language: str | None = None):
@@ -26,12 +27,9 @@ def qtableview_to_export_sheet(view, name: str, language: str | None = None):
     from PyQt6.QtCore import Qt
 
     from .excel_workbook_export import ExportCell, ExportColumn, ExportSheet
-    from .i18n import current_language, label_for_language
-
     model = view.model() if view is not None else None
     if model is None:
         return None
-    lang = language or current_language()
     nrows, ncols = model.rowCount(), model.columnCount()
     if ncols == 0:
         return None
@@ -54,7 +52,7 @@ def qtableview_to_export_sheet(view, name: str, language: str | None = None):
         out_cols.append(
             ExportColumn(
                 key=f"c{c}",
-                label="" if label is None else label_for_language(str(label), lang),
+                label="" if label is None else str(label),
                 width_chars=max(4.0, round(width / 7.0, 1)),
                 align="left",
             )
@@ -84,7 +82,7 @@ def qtableview_to_export_sheet(view, name: str, language: str | None = None):
                                 covered.add((rr, cc))
         out_rows.append(cells)
     return ExportSheet(
-        name=label_for_language(name, lang),
+        name=str(name),
         columns=out_cols,
         rows=out_rows,
         freeze_header_rows=1,

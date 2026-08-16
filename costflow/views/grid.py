@@ -24,6 +24,9 @@ import os
 import time
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
+from costflow.services.i18n import t as _ui_t
+from costflow.services.i18n import t_for_language as _ui_t_for_language
+
 # 修#10 (卡顿·2026-06-24): 自 2026-06-20 单控件 frozen-column refactor 后, self._frozen_view
 # 是一个**永久隐藏**的 QTableView (init 后 hide(), 从未 show()); frozen columns 现在通过
 # Grid.paintEvent → paint_frozen_columns 原地画。但代码仍把每次 setSpan/setRowHidden/
@@ -46,7 +49,6 @@ from PyQt6.QtCore import (
     pyqtSignal,
 )
 from PyQt6.QtGui import (
-    QAction,
     QBrush,
     QColor,
     QFont,
@@ -69,11 +71,9 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
-    QMenu,
     QStyle,
-    QStyleOptionHeader,
-    QStyleOptionViewItem,
     QStyledItemDelegate,
+    QStyleOptionViewItem,
     QTableView,
     QToolButton,
     QToolTip,
@@ -86,9 +86,7 @@ from costflow.ui_colors import HIGHLIGHT_JUMP
 
 from .grid_columns import (
     ADMIN_EDITABLE_KEYS,
-    COLUMN_BY_KEY,
     COLUMNS,
-    GROUPS,
     GROUP_BY_ID,
     GridColumn,
     GridGroup,
@@ -96,11 +94,9 @@ from .grid_columns import (
     ViewMode,
     collapsed_total_label,
     visible_columns,
-    visible_groups,
 )
 from .outline_corner import OutlineCornerControl
 from .outline_header import OutlineHeader
-
 
 # 运行时矩阵组覆盖:GroupedHeader / GridModel 在画 group band 时优先看这个
 # 字典,再回退到 GROUP_BY_ID。Grid.set_matrix_columns() 会写入这里;
@@ -413,19 +409,15 @@ class GroupedHeader(QHeaderView):
         like "主合同/变更合同金额" don't get cut off mid-character.
 
         Fourteen-view column/group headers resolve stable translation keys.
-        The legacy label reverse map remains only as a fallback for unrelated
-        compatibility surfaces."""
+        Text without a key is treated as business data and remains unchanged."""
         if not text:
             return
         try:
-            from costflow.services.i18n import current_language, label_for_language, t_for_language
+            from costflow.services.i18n import current_language, t_for_language
 
             language = current_language()
-            text = (
-                t_for_language(translation_key, language, text)
-                if translation_key
-                else label_for_language(text, language)
-            )
+            if translation_key:
+                text = t_for_language(translation_key, language, text)
         except Exception:  # noqa: BLE001 — 翻译失败按原文画, 不影响渲染
             pass
         fm = painter.fontMetrics()
@@ -909,6 +901,26 @@ class GridModel(QAbstractTableModel):
             # raw cell text so long elided values are inspectable on hover.
             tip = r.tooltips.get(c.key)
             if tip:
+                if isinstance(tip, dict):
+                    message_key = str(tip.get("message_key") or "")
+                    params = tip.get("params")
+                    if message_key:
+                        try:
+                            render_params = {}
+                            for name, value in (
+                                dict(params).items() if isinstance(params, dict) else ()
+                            ):
+                                if name.endswith("_key"):
+                                    render_params[name.removesuffix("_key")] = _ui_t(
+                                        str(value)
+                                    )
+                                else:
+                                    render_params[name] = value
+                            return _ui_t(message_key).format(
+                                **render_params
+                            )
+                        except (KeyError, ValueError):
+                            return _ui_t("grid.tooltip.unavailable")
                 return tip
             text = r.cells.get(c.key, "")
             # Skip tooltips for trivially short values to avoid hover noise.
@@ -1010,7 +1022,7 @@ class FilterDropdownEditor(QFrame):
 
         # 顶部搜索输入行 (WPS 式 "第一行是搜索框"; bug4: 字号/高度调大看得清打字)
         self._search = QLineEdit(self)
-        self._search.setPlaceholderText("输入关键字筛选选项…")
+        self._search.setPlaceholderText(_ui_t("ui.chrome.enter_keyword_to_filter_options"))
         self._search.setStyleSheet(
             "QLineEdit{border:1px solid #90A4AE;border-radius:2px;padding:4px 6px;}"
         )
@@ -1066,7 +1078,7 @@ class FilterDropdownEditor(QFrame):
     # ---- internal ----------------------------------------------------------
     def _update_summary(self) -> None:
         cur = str(self._value or "").strip()
-        self._summary.setText(f"已选：{cur}" if cur else "已选：（未选）")
+        self._summary.setText(_ui_t('grid.selection.single').format(value=cur) if cur else _ui_t('grid.selection.none'))
         self._summary.setToolTip(cur)
 
     def _clear(self) -> None:
@@ -1134,7 +1146,7 @@ def _build_dropdown_header(parent: QWidget) -> "_DropdownHeader":
     _readable(summary, 10)
     row.addWidget(summary, 1)
     clear_btn = QToolButton(parent)
-    clear_btn.setText("清空选项")
+    clear_btn.setText(_ui_t("ui.view.grid.build_dropdown_header.text"))
     clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
     clear_btn.setStyleSheet(
         "QToolButton{border:1px solid #BDBDBD;border-radius:3px;padding:2px 8px;"
@@ -1173,7 +1185,7 @@ class MultiFilterDropdownEditor(QFrame):
         layout.addLayout(header.layout)
 
         self._search = QLineEdit(self)
-        self._search.setPlaceholderText("输入关键字筛选选项…")
+        self._search.setPlaceholderText(_ui_t("ui.chrome.enter_keyword_to_filter_options"))
         self._search.setStyleSheet(
             "QLineEdit{border:1px solid #90A4AE;border-radius:2px;padding:4px 6px;}"
         )
@@ -1233,7 +1245,7 @@ class MultiFilterDropdownEditor(QFrame):
     def _update_summary(self) -> None:
         checked = self._checked_texts()
         text = " | ".join(checked)
-        self._summary.setText(f"已选({len(checked)})：{text}" if checked else "已选：（未选）")
+        self._summary.setText(_ui_t('grid.selection.multiple').format(count=len(checked), values=text) if checked else _ui_t('grid.selection.none'))
         self._summary.setToolTip(text)
 
     def _clear(self) -> None:
@@ -2350,12 +2362,18 @@ class Grid(QTableView):
                                 covered.add((rr, cc))
         return origin
 
-    def export_snapshot(self, sheet_name: str = "", language: str | None = None):
+    def export_snapshot(
+        self,
+        sheet_name: str = "",
+        language: str | None = None,
+        *,
+        sheet_name_key: str | None = None,
+    ):
         """把当前视图渲染态整理成 ExportSheet(所见即所得): 可见列/行 + 文字/背景/前景/粗体 +
         合并(读视图实际 span) + 折叠层级(cost_code_level)/折叠隐藏(isRowHidden) + http 单元格超链接
         (流程视角原始网址)。供 services.excel_workbook_export.export_views 写出带样式 xlsx。大改造III B2b。"""
         from costflow.services.excel_workbook_export import ExportCell, ExportColumn, ExportSheet
-        from costflow.services.i18n import current_language, label_for_language, t_for_language
+        from costflow.services.i18n import current_language, t_for_language
 
         lang = language or current_language()
 
@@ -2395,7 +2413,7 @@ class Grid(QTableView):
                     label=t_for_language(
                         "grid.column.authoritative_link",
                         lang,
-                        label_for_language("链接", lang),
+                        _ui_t_for_language("ui.chrome.link", lang),
                     ),
                     width_chars=32.0,
                     align="left",
@@ -2458,8 +2476,10 @@ class Grid(QTableView):
             for c in range(ncols):
                 key = cols[c].key
                 v = fr.cells.get(key, "")
-                if c == 0 and isinstance(v, str) and v:
-                    v = label_for_language(v, lang)
+                if c == 0 and str(getattr(fr, "row_id", "")) == "__totals__":
+                    v = t_for_language(
+                        "status.current_filter_total", lang, str(v or "")
+                    )
                 fcells.append(
                     ExportCell(
                         value="" if v is None else v,
@@ -2473,8 +2493,13 @@ class Grid(QTableView):
             rows_out.append(fcells)
             outline_levels.append(0)
             collapsed_rows.append(False)
+        resolved_sheet_name = (
+            t_for_language(sheet_name_key, lang, sheet_name or "Sheet")
+            if sheet_name_key
+            else (sheet_name or "Sheet")
+        )
         return ExportSheet(
-            name=label_for_language(sheet_name or "Sheet", lang),
+            name=resolved_sheet_name,
             columns=out_cols,
             rows=rows_out,
             freeze_header_rows=1,
@@ -2795,15 +2820,15 @@ class Grid(QTableView):
     def retranslate_headers(self) -> None:
         """Redraw stable key-based grid headers after a language change."""
         try:
-            from costflow.services.i18n import current_language, label_for_language
+            from costflow.services.i18n import current_language
 
             frows = self._footer_model.rows() if self._footer_model.rowCount() else []
             fcols = self._footer_model.columns() if self._footer_model.rowCount() else []
             if frows and fcols:
                 first_key = getattr(fcols[0], "key", "")
                 if first_key:
-                    frows[0].cells[first_key] = label_for_language(
-                        "合计（当前筛选）", current_language()
+                    frows[0].cells[first_key] = _ui_t_for_language(
+                        "status.current_filter_total", current_language()
                     )
                     self._footer_model.dataChanged.emit(
                         self._footer_model.index(0, 0),

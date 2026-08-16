@@ -16,38 +16,41 @@ import os
 import re
 import threading
 from collections import defaultdict
-from dataclasses import dataclass
 from difflib import SequenceMatcher
-from typing import TYPE_CHECKING, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import TYPE_CHECKING, Dict, List, Optional, Sequence, Set, Tuple
 
+from costflow.services.i18n import t as _ui_t
+
+from .. import cost_rollup, ui_colors
+from ..amount_classifier import BASIS_MANUAL as _BASIS_MANUAL
+from ..constants import (
+    EMPTY_PROJECT_LABEL,
+    EMPTY_VENDOR_LABEL,
+    UNCATEGORIZED_COST_CODE_BUCKET_ID,
+    split_row_type_key,
+)
+from ..cost_code import LEVEL_BG, CostCodeIndex
 from ..cost_logic import (
     FEE_CATEGORIES,
     METRIC_MODE_AREA,
     classify_fee_category,
     compute_area_metric,
     compute_unit_price_metric,
+    fee_category_key,
+    fee_category_translation_key,
     is_signed_contract_amount,
 )
-from .. import cost_rollup
-from .. import ui_colors
-from ..amount_classifier import BASIS_MANUAL as _BASIS_MANUAL
-from ..constants import EMPTY_PROJECT_LABEL, EMPTY_VENDOR_LABEL
-from ..services.outline import classify_cost_code_level
 from ..dynamic_cost import display_flag as _dynamic_display_flag
+from ..dynamic_cost import parse_in_dynamic_override as _parse_in_dynamic_override
 from ..dynamic_cost import record_in_dynamic as _record_in_dynamic
-from ..cost_code import CostCodeIndex, LEVEL_BG
 from ..schema import Record, split_multi_token
+from ..services.outline import classify_cost_code_level
 from ..split_engine import (
-    COLOR_L1,
-    COLOR_L2,
-    COLOR_L3,
-    COLOR_NONE,
     COLOR_WARN,
     SplitEngine,
     SplitRow,
 )
 from ..text_utils import attachment_display
-from ..project_map import normalize_address_core
 from .grid_columns import GridRow, ViewMode
 
 if TYPE_CHECKING:
@@ -56,7 +59,26 @@ if TYPE_CHECKING:
 
 # Status -> short text for the download_info cell.
 _DEFAULT_DOWNLOAD_TEXT = "0 / —"
-_NO_COST_CODE_LABEL = "(未分类)"
+_NO_COST_CODE_LABEL = UNCATEGORIZED_COST_CODE_BUCKET_ID
+
+
+def _download_status_text(status: dict) -> str:
+    """Render semantic download state while accepting the legacy text field."""
+
+    event = status.get("status_event")
+    if isinstance(event, dict):
+        key = str(event.get("message_key") or "download.event.unavailable")
+        params = dict(event.get("params") or {})
+        try:
+            return _ui_t(key).format(**params)
+        except (KeyError, ValueError):
+            return _ui_t("download.event.unavailable")
+    return str(status.get("status") or "")
+
+
+def _tooltip(message_key: str, **params: object) -> dict[str, object]:
+    """Store semantic tooltip state so Grid renders it in the current language."""
+    return {"message_key": message_key, "params": dict(params)}
 
 # ③b 用户手动编辑色：经 CellStateDAO 持久化的流程级数据列(schema key → grid 列 key)。
 # 命中 user_modified_cells 即上 USER_EDITED 色。payee 另用补充绿；项目名/科目/拆分金额走
@@ -251,7 +273,7 @@ def build_project_info_draft_row(draft: dict, ordinal: int) -> GridRow:
             "draft_index": ordinal,
         }
     )
-    row.tooltips["project_info_project_id"] = "在此行直接输入项目编号和项目名称后自动创建项目"
+    row.tooltips["project_info_project_id"] = _tooltip("grid.tooltip.project_info.create")
     row.cell_bold.update({"project_info_project_id", "project_info_project_name"})
     return row
 
@@ -313,9 +335,7 @@ def build_cost_code_dict_rows(db) -> List[GridRow]:
         blank.cells[k] = ""
     blank.editable_override.update(_COST_CODE_DICT_GRID_KEYS)
     blank.raw_cells.update({"code": "", "view_key": "cost_code_dict", "is_blank_add": True})
-    blank.tooltips["ccd_code"] = (
-        "在此行直接输入新的 Cost Code 即新增一条科目释义(其余字段可随后补)。"
-    )
+    blank.tooltips["ccd_code"] = _tooltip("grid.tooltip.cost_code_dict.create")
     rows.append(blank)
     return rows
 
@@ -369,9 +389,8 @@ def build_off_process_rows_from_source(source_rows: Sequence[dict]) -> List[Grid
         row.cells["op_cost_desc"] = str(r["cost_desc"] or "")
         row.cells["op_payee"] = str(r["payee"] or "")
         row.cells["op_pay_date"] = str(r["pay_date"] or "")
-        row.cells["op_include_dynamic"] = (
-            "否" if str(r["include_in_dynamic"] or "").strip() == "否" else "是"
-        )
+        include_flag = _parse_in_dynamic_override(r["include_in_dynamic"])
+        row.cells["op_include_dynamic"] = _dynamic_display_flag(include_flag is not False)
         row.editable_override.update(_OFF_PROCESS_GRID_KEYS)
         row.raw_cells.update(
             {
@@ -391,13 +410,13 @@ def build_off_process_rows_from_source(source_rows: Sequence[dict]) -> List[Grid
         background="#FFFFFF",
     )
     for k in _OFF_PROCESS_GRID_KEYS:
-        blank.cells[k] = "是" if k == "op_include_dynamic" else ""
+        blank.cells[k] = _dynamic_display_flag(True) if k == "op_include_dynamic" else ""
     blank.cells["op_paid_amount"] = ""
     blank.editable_override.update(_OFF_PROCESS_GRID_KEYS)
     blank.raw_cells.update(
         {"off_process_id": "", "view_key": "off_process_cost", "is_blank_add": True}
     )
-    blank.tooltips["op_project"] = "在此行直接录入即新增一条无流程成本(支付时间填 8 位 YYYYMMDD)。"
+    blank.tooltips["op_project"] = _tooltip("grid.tooltip.off_process.create")
     rows.append(blank)
     return rows
 
@@ -768,7 +787,9 @@ def build_cost_summary_rows(
         row.cell_bold.update({"summary_project_id", "summary_project_name"})
         if presented.section == "unconfirmed":
             row.cell_fg["summary_project_name"] = ui_colors.UNCONFIRMED_FG
-            row.tooltips["summary_project_name"] = "SQL 项目 token 未确认或未匹配 Project master。"
+            row.tooltips["summary_project_name"] = _tooltip(
+                "grid.tooltip.project.unconfirmed"
+            )
         rows.append(row)
     return rows
 
@@ -1147,17 +1168,9 @@ def build_footer_row(
     )
     first_key = getattr(columns[0], "key", "") if columns else ""
     if first_key:
-        footer.cells[first_key] = "合计（当前筛选）"
+        footer.cells[first_key] = _ui_t("status.current_filter_total")
         footer.cell_bold.add(first_key)
         footer.cell_fg[first_key] = ui_colors.FOOTER_FG
-        try:
-            from costflow.services.i18n import current_language, label_for_language
-
-            footer.cells[first_key] = label_for_language(
-                "合计（当前筛选）", current_language()
-            )
-        except Exception:
-            pass
     parent_row_ids: Set[str] = set()
     row_ids = {str(r.row_id or "") for r in rows}
     for row in rows:
@@ -1330,7 +1343,8 @@ def _populate(
     cells["request_no"] = rec.get("request_no")
     cells["flow_status"] = rec.status_text
     cells["attachment"] = _compose_attachment(rec)
-    cells["split_row_type"] = sr.level_label
+    cells["split_row_type"] = _ui_t(split_row_type_key(sr.level))
+    grow.raw_cells["split_row_type_key"] = split_row_type_key(sr.level)
     cells["split_basis"] = sr.split_basis
     cells["remark"] = rec.get("remark")
     cells["sw_cost_code"] = sr.cost_code
@@ -1349,8 +1363,8 @@ def _populate(
             cells["recognized_cost_code"] = _combined or _eff
             if not _combined:
                 grow.cell_backgrounds["recognized_cost_code"] = ui_colors.RECOGNITION_UNMATCHED
-                grow.tooltips["recognized_cost_code"] = (
-                    "未在「科目释义」匹配到对应科目，已保留原 Cost Code，请确认。"
+                grow.tooltips["recognized_cost_code"] = _tooltip(
+                    "grid.tooltip.cost_code.unmatched"
                 )
         elif _rcc:
             _combined = _g_cost_code_combined().get(_rcc, "")
@@ -1359,13 +1373,15 @@ def _populate(
             )
             if (sr.recognized_cost_code_state or "") == "user":
                 grow.cell_backgrounds["recognized_cost_code"] = ui_colors.USER_MODIFIED
-                grow.tooltips["recognized_cost_code"] = "识别Cost Code 由用户人工确认/修改。"
+                grow.tooltips["recognized_cost_code"] = _tooltip(
+                    "grid.tooltip.cost_code.user_confirmed"
+                )
         else:
             cells["recognized_cost_code"] = sr.cost_code or ""
             if (sr.cost_code or "").strip():
                 grow.cell_backgrounds["recognized_cost_code"] = ui_colors.RECOGNITION_UNMATCHED
-                grow.tooltips["recognized_cost_code"] = (
-                    "未在「科目释义」匹配到对应科目，已保留原 Cost Code，请确认。"
+                grow.tooltips["recognized_cost_code"] = _tooltip(
+                    "grid.tooltip.cost_code.unmatched"
                 )
     else:
         cells["recognized_cost_code"] = sr.cost_code or ""
@@ -1374,8 +1390,8 @@ def _populate(
         if sr.row_id in _g_contract_ambiguous():
             cells["attributed_contract"] = ""
             grow.cell_backgrounds["attributed_contract"] = ui_colors.RECOGNITION_UNMATCHED
-            grow.tooltips["attributed_contract"] = (
-                "多个合同含此科目，软件无法唯一判定，请手动指定归属合同。"
+            grow.tooltips["attributed_contract"] = _tooltip(
+                "grid.tooltip.contract.ambiguous"
             )
         elif contract:
             cells["attributed_contract"] = str(contract.get("name") or "")
@@ -1393,18 +1409,29 @@ def _populate(
         _disp = live or (sr.recognized_project_name or "")
         # owner ①: 识别项目名称为空 → 统一显示「空项目名称」(仅叶子行; L1 汇总行见 else 分支)。
         _proj_empty = not _disp.strip()
-        cells["recognized_project_name"] = _disp if not _proj_empty else EMPTY_PROJECT_LABEL
+        cells["recognized_project_name"] = (
+            _disp if not _proj_empty else _ui_t("bucket.project.empty")
+        )
+        grow.raw_cells["recognized_project_bucket_id"] = (
+            "" if not _proj_empty else EMPTY_PROJECT_LABEL
+        )
         # 统一色规则(owner): 用户改过→紫; 为空→灰; 有误(无法对应/多义)→黄。
         _pstate = sr.recognized_project_state or ""
         if _pstate == "user":
             grow.cell_backgrounds["recognized_project_name"] = ui_colors.USER_MODIFIED
-            grow.tooltips["recognized_project_name"] = "识别项目由用户人工确认/修改。"
+            grow.tooltips["recognized_project_name"] = _tooltip(
+                "grid.tooltip.project.user_confirmed"
+            )
         elif _proj_empty:
             grow.cell_backgrounds["recognized_project_name"] = ui_colors.RECOGNITION_EMPTY
-            grow.tooltips["recognized_project_name"] = "识别项目名称为空。"
+            grow.tooltips["recognized_project_name"] = _tooltip(
+                "grid.tooltip.project.empty"
+            )
         elif _pstate in ("ambiguous", "unmatched"):
             grow.cell_backgrounds["recognized_project_name"] = ui_colors.RECOGNITION_UNMATCHED
-            grow.tooltips["recognized_project_name"] = "项目无法对应标准库(多义/识别不出)，请确认。"
+            grow.tooltips["recognized_project_name"] = _tooltip(
+                "grid.tooltip.project.unmatched"
+            )
         # 识别收款单位 per-flow(loader 存 Record.derived)。同一套色规则。
         _vd = getattr(rec, "derived", None) or {}
         _vname = str(_vd.get("recognized_vendor_name") or "").strip()
@@ -1414,21 +1441,33 @@ def _populate(
             cells["recognized_vendor_name"] = _vname
         else:
             _payee = str(rec.get("payee") or "").strip()
-            cells["recognized_vendor_name"] = _payee or EMPTY_VENDOR_LABEL
-        _vendor_empty = cells["recognized_vendor_name"] == EMPTY_VENDOR_LABEL
+            cells["recognized_vendor_name"] = _payee or _ui_t("bucket.vendor.empty")
+        _vendor_empty = not _vname and not str(rec.get("payee") or "").strip()
+        grow.raw_cells["recognized_vendor_bucket_id"] = (
+            EMPTY_VENDOR_LABEL if _vendor_empty else ""
+        )
         if _vstate == "user":
             grow.cell_backgrounds["recognized_vendor_name"] = ui_colors.USER_MODIFIED
-            grow.tooltips["recognized_vendor_name"] = "收款单位由用户人工确认/修改。"
+            grow.tooltips["recognized_vendor_name"] = _tooltip(
+                "grid.tooltip.vendor.user_confirmed"
+            )
         elif _vendor_empty:
             grow.cell_backgrounds["recognized_vendor_name"] = ui_colors.RECOGNITION_EMPTY
-            grow.tooltips["recognized_vendor_name"] = "识别收款单位为空。"
+            grow.tooltips["recognized_vendor_name"] = _tooltip(
+                "grid.tooltip.vendor.empty"
+            )
         elif not _vid:
             grow.cell_backgrounds["recognized_vendor_name"] = ui_colors.RECOGNITION_UNMATCHED
-            grow.tooltips["recognized_vendor_name"] = "收款单位无法对应标准供应商，请确认。"
+            grow.tooltips["recognized_vendor_name"] = _tooltip(
+                "grid.tooltip.vendor.unmatched"
+            )
     elif sr.level == 1:
         # C1: 一级行识别格显示其二级子行识别名的 | 合成(也是多选编辑器的预勾来源)。
         _l1text, _l1bg = _g_l1_recognized().get(sr.row_id, ("", ui_colors.RECOGNITION_EMPTY))
-        cells["recognized_project_name"] = _l1text or EMPTY_PROJECT_LABEL
+        cells["recognized_project_name"] = _l1text or _ui_t("bucket.project.empty")
+        grow.raw_cells["recognized_project_bucket_id"] = (
+            "" if _l1text else EMPTY_PROJECT_LABEL
+        )
         if _l1bg:
             grow.cell_backgrounds["recognized_project_name"] = _l1bg
         cells["recognized_vendor_name"] = ""
@@ -1440,7 +1479,7 @@ def _populate(
         grow.editable_override.add("payee")
     if (rec.record_id, "payee") in user_modified_cells:
         grow.cell_backgrounds["payee"] = ui_colors.USER_SUPPLEMENT
-        grow.tooltips["payee"] = "此付款单位由用户手动补充"
+        grow.tooltips["payee"] = _tooltip("grid.tooltip.payee.user_supplied")
 
     # ③b 用户手动修改过的数据单元格 → 专属"已编辑"色（区别于补充绿/识别黄/复核红）。
     # 这些都是经 CellStateDAO 持久化的流程级编辑（payee 仍用补充绿；拆分行金额/科目走
@@ -1448,7 +1487,7 @@ def _populate(
     for _schema_key, _col in _USER_EDITED_SCHEMA_TO_COL.items():
         if (rec.record_id, _schema_key) in user_modified_cells:
             grow.cell_backgrounds[_col] = ui_colors.USER_EDITED
-            grow.tooltips.setdefault(_col, "此单元格由用户手动修改。")
+            grow.tooltips.setdefault(_col, _tooltip("grid.tooltip.cell.user_modified"))
 
     # Contract band ----------------------------------------------------------
     if contract:
@@ -1461,8 +1500,10 @@ def _populate(
         cells["contract_split_amount"] = _fmt_amount(
             contract.get("split_amount", contract.get("amount", 0.0))
         )
-        cells["contract_kind"] = contract.get("kind", "主合同")
-        cells["contract_standalone"] = "是" if contract.get("standalone_change") else "否"
+        cells["contract_kind"] = contract.get("kind") or _ui_t("contract.kind.main")
+        cells["contract_standalone"] = _dynamic_display_flag(
+            bool(contract.get("standalone_change"))
+        )
         # 项目 8.4 — 合约规划金额（per-contract，跨行合并）。
         cells["contract_planned_no"] = contract.get("planned_no", "")
         cells["contract_planned_name"] = contract.get("planned_name", "")
@@ -1490,12 +1531,12 @@ def _populate(
             cells["remain_amount"] = _fmt_amount(remaining)
             cells["remain_ratio"] = f"{max(0.0, (1 - ratio)) * 100:.2f}%"
             if contract.get("overpaid", paid > total):
-                cells["over_paid"] = "是"
+                cells["over_paid"] = _dynamic_display_flag(True)
                 grow.cell_backgrounds["over_paid"] = ui_colors.OVERPAID_BG
                 grow.cell_fg["over_paid"] = ui_colors.OVERPAID_FG
                 grow.cell_bold.add("over_paid")
             else:
-                cells["over_paid"] = "否"
+                cells["over_paid"] = _dynamic_display_flag(False)
         else:
             cells["paid_ratio"] = ""
             cells["remain_amount"] = ""
@@ -1508,7 +1549,7 @@ def _populate(
     if download:
         cells["download_info"] = (
             f"{download.get('actual', 0)}/{download.get('expected', '?')} "
-            f"{download.get('status', '')}"
+            f"{_download_status_text(download)}"
         ).strip()
     else:
         cells["download_info"] = _DEFAULT_DOWNLOAD_TEXT
@@ -1534,30 +1575,27 @@ def _populate(
     # Per-bullet warnings ----------------------------------------------------
     if "cost_code_count_mismatch" in (sr.warning_flags or []):
         grow.cell_backgrounds["sw_cost_code"] = COLOR_WARN
-        grow.tooltips["sw_cost_code"] = "Cost Code 数量与项目数量不一致，请检查。"
+        grow.tooltips["sw_cost_code"] = _tooltip("grid.tooltip.split.cost_code_count_mismatch")
     if "unknown_cost_code" in (sr.warning_flags or []):
         grow.cell_backgrounds["sw_cost_code"] = COLOR_WARN
-        grow.tooltips["sw_cost_code"] = (
-            "动态成本 Cost Code 与科目释义 Excel 不匹配，请检查或更换科目释义版本。"
-        )
+        grow.tooltips["sw_cost_code"] = _tooltip("grid.tooltip.split.unknown_cost_code")
     if "split_amount_total_mismatch" in (sr.warning_flags or []):
         grow.cell_backgrounds["split_amount"] = COLOR_WARN
-        grow.tooltips["split_amount"] = "明细项目金额合计与流程 Amount 不一致，请复核。"
+        grow.tooltips["split_amount"] = _tooltip("grid.tooltip.split.total_mismatch")
     if "amount_assumed_average" in (sr.warning_flags or []):
         grow.cell_backgrounds["split_amount"] = COLOR_WARN
-        grow.tooltips["split_amount"] = (
-            "源数据未给出各项目工天/金额，已按项目数平均分配，请确认或手动修改。"
-        )
+        grow.tooltips["split_amount"] = _tooltip("grid.tooltip.split.average_assumed")
     if "amount_needs_user" in (sr.warning_flags or []):
         grow.cell_backgrounds["split_amount"] = COLOR_WARN
-        grow.tooltips["split_amount"] = "新增项目行，请填写金额。"
+        grow.tooltips["split_amount"] = _tooltip("grid.tooltip.split.amount_required")
     if sr.level == 1:
         flow_amount = _to_float(rec.get("amount"))
         if abs(float(split_compare_total or 0.0) - flow_amount) > 0.01:
             grow.cell_backgrounds["split_amount"] = COLOR_WARN
-            grow.tooltips["split_amount"] = (
-                f"流程行拆分金额合计 {split_compare_total:,.2f} "
-                f"与流程金额 {flow_amount:,.2f} 不一致，请复核。"
+            grow.tooltips["split_amount"] = _tooltip(
+                "grid.tooltip.split.flow_total_mismatch",
+                split_total=f"{split_compare_total:,.2f}",
+                flow_amount=f"{flow_amount:,.2f}",
             )
 
     # bug D4(owner 2026-06-23): 用户手动改过「识别拆分金额」(split_basis=人工拆分) → 该格紫色
@@ -1587,11 +1625,11 @@ def _compose_detail(rec: Record) -> str:
     detail = (rec.get("desc_details") or "").strip()
     parts: List[str] = []
     if reason:
-        parts.append(f"【原因】{reason}")
+        parts.append(_ui_t("flow_detail.reason").format(value=reason))
     if detail:
-        parts.append(f"【明细】{detail}")
+        parts.append(_ui_t("flow_detail.details").format(value=detail))
     if project:
-        parts.append(f"【归属】{project}")
+        parts.append(_ui_t("flow_detail.project").format(value=project))
     return "\n".join(parts)
 
 
@@ -1640,14 +1678,18 @@ def _format_contract_scope_line(c: dict) -> str:
     (此前 4a5816a B1 修复只补了 name, 漏 metadata, owner 报障)。``c`` 形状同
     contract_matching._contract_dict: {name, total_amount, vendor, contract_method, ...}。
     """
-    _l1 = str(c.get("name") or "(未命名合同)")
+    _l1 = str(c.get("name") or _ui_t("contract.unnamed"))
     if _to_float(c.get("total_amount")):
-        _l1 += f"　　合同金额 {_fmt_amount(c.get('total_amount'))}"
+        _l1 += "　　" + _ui_t("presenter.contract.amount").format(
+            value=_fmt_amount(c.get("total_amount"))
+        )
     _bits: List[str] = []
     if c.get("vendor"):
-        _bits.append(f"供应商 {c.get('vendor')}")
+        _bits.append(_ui_t("presenter.contract.vendor").format(value=c.get("vendor")))
     if c.get("contract_method"):
-        _bits.append(f"承包方式 {c.get('contract_method')}")
+        _bits.append(
+            _ui_t("presenter.contract.method").format(value=c.get("contract_method"))
+        )
     return _l1 + ("\n" + "　".join(_bits) if _bits else "")
 
 
@@ -1908,7 +1950,12 @@ def _build_flow_cost_code_view(
             is_group=True,
             background=LEVEL_BG.get(ent.level if ent else 3, "#ECEFF1"),
         )
-        header.cells["sw_cost_code"] = code
+        header.cells["sw_cost_code"] = (
+            _ui_t("bucket.cost_code.uncategorized")
+            if code == _NO_COST_CODE_LABEL
+            else code
+        )
+        header.raw_cells["sw_cost_code"] = code
         header.cells["flow_detail"] = ent.description if ent else ""
         header.cells["flow_amount"] = _fmt_amount(_sum_unique_flow_amount(bucket))
         header.cells["split_amount"] = _fmt_amount(_sum_leaf_split_amount(bucket))
@@ -2007,7 +2054,15 @@ def _build_cost_code_view(
         cc_desc = ent.description if ent else ""
         cc_desc_zh = ent.desc_zh if ent else ""
         # 动态成本大改造 M6/需求3: Cost Code 列显示 "码␠描述"(合并); 裸码存 raw_cells 供分组/键用。
-        cc_combined = ent.combined if ent else code
+        cc_combined = (
+            ent.combined
+            if ent
+            else (
+                _ui_t("bucket.cost_code.uncategorized")
+                if code == _NO_COST_CODE_LABEL
+                else code
+            )
+        )
         # Group header row。科目视角重做 Step B: 给每个码的小计行打 cost_code_level(L1/L2/L3),
         # 主 Grid 的 OutlineHeader 据此画左侧 +/- 缩进树折叠(默认全展开)。
         _cc_semantic_level = classify_cost_code_level(code) or (ent.level if ent and ent.level else 0)
@@ -2221,7 +2276,9 @@ def _build_cost_code_view(
                 _n_ct += 1
         if _aggregate_contract_row and _scope_lines:
             # 一级行: 两列各合并成一行(Σ合同额 / Σ已付), 保持逐行严格对齐(各 1 行)。
-            header.cells["subject_contract_names"] = f"{_n_ct} 份合同"
+            header.cells["subject_contract_names"] = _ui_t(
+                "presenter.contract_count"
+            ).format(count=_n_ct)
             header.cells["subject_contract_amount"] = (
                 f"{_fmt_amount(_sum_x)} / {_format_amount_or_dash(_sum_y)}"
             )
@@ -2230,7 +2287,9 @@ def _build_cost_code_view(
             header.cells["subject_contract_amount"] = "\n".join(_amount_lines)
         _n_flows = len(bucket)
         if _n_flows:
-            header.cells["flow_detail"] = f"流程合计{_n_flows}笔"
+            header.cells["flow_detail"] = _ui_t("presenter.flow_count").format(
+                count=_n_flows
+            )
         header.cell_bold.add("split_amount")
         # 科目嵌套合并块(Task #45 / owner 2026-06-13 定案): 小计行(header) + 按合同分组的流程行 同属
         # merge_group=cc-{code}。左侧「一行一码」列—— Cost Code/中文 + 动态/已发生/待发生/待发生备注
@@ -2483,7 +2542,7 @@ def _build_cost_summary_view(
         else:
             disp = (
                 prow.recognized_project_name or prow.project_name or ""
-            ).strip() or "(未填写项目)"
+            ).strip() or EMPTY_PROJECT_LABEL
             project_id = ""
             project_name = disp
             bucket_key = f"raw:{disp.casefold()}"
@@ -2551,16 +2610,16 @@ def _build_cost_summary_view(
         over_budget = dynamic - budget if budget else 0.0
         states = set(bucket["states"])
         if not states:
-            status = "Project清单"
+            status = "project_master"
             bg = ui_colors.LEVEL_L0
         elif "ambiguous" in states or "unmatched" in states:
-            status = "未确认项目"
+            status = "unconfirmed"
             bg = ui_colors.UNCONFIRMED_BG
         elif "suggested" in states:
-            status = "自动建议，待确认"
+            status = "suggested"
             bg = ui_colors.SUGGESTION
         else:
-            status = "已确认"
+            status = "confirmed"
             bg = ui_colors.LEVEL_L0
         row = GridRow(
             row_id=f"summary-{bucket['project_key']}",
@@ -2570,7 +2629,11 @@ def _build_cost_summary_view(
             background=bg,
         )
         row.cells["summary_project_id"] = project_id
-        row.cells["summary_project_name"] = project_name
+        row.cells["summary_project_name"] = (
+            _ui_t("bucket.project.empty")
+            if project_name == EMPTY_PROJECT_LABEL
+            else project_name
+        )
         row.cells["summary_project_type"] = override.get("summary_project_type", "")
         row.cells["summary_cost_owner"] = override.get("summary_cost_owner", "")
         row.cells["summary_latest_progress"] = override.get("summary_latest_progress", "")
@@ -2687,7 +2750,11 @@ def _build_supplier_view(
         if vid and vid in master_key_by_vid:
             target = clusters[master_key_by_vid[vid]]  # ① 正常识别
         elif not payee:
-            target = _cluster(EMPTY_KEY, name=EMPTY_VENDOR_LABEL, is_unmatched=True)  # ② 空
+            target = _cluster(
+                EMPTY_KEY,
+                name=_ui_t("bucket.vendor.empty"),
+                is_unmatched=True,
+            )  # ② 空
         else:
             target = _cluster(
                 f"na:{payee}", name=payee, is_unmatched=True
@@ -2743,10 +2810,12 @@ def _build_supplier_view(
             row.editable_override.update({"vendor_id", "supplier_name", "vendor_scope_of_work"})
         elif key == EMPTY_KEY:
             row.cell_backgrounds["supplier_name"] = ui_colors.RECOGNITION_EMPTY
-            row.tooltips["supplier_name"] = "识别收款单位为空。"
+            row.tooltips["supplier_name"] = _tooltip("grid.tooltip.vendor.empty")
         else:
             row.cell_backgrounds["supplier_name"] = ui_colors.RECOGNITION_UNMATCHED
-            row.tooltips["supplier_name"] = "收款单位无法对应标准供应商(展示流程原始收款单位)。"
+            row.tooltips["supplier_name"] = _tooltip(
+                "grid.tooltip.vendor.unmatched_showing_source"
+            )
         out.append(row)
     # 条8: 末尾空白「新增标准供应商」行(vendor_id="")——在此行直接输入 Vendor ID 即新建, 去掉弹窗。
     blank = GridRow(row_id="supplier-", record_id=-1, level=0, is_group=True, background="#E8F0FE")
@@ -2764,9 +2833,7 @@ def _build_supplier_view(
             "is_blank_add": True,
         }
     )
-    blank.tooltips["vendor_id"] = (
-        "在此行直接输入新的 Vendor ID 即新增标准供应商(随后补名称/承包范围)。"
-    )
+    blank.tooltips["vendor_id"] = _tooltip("grid.tooltip.vendor.create")
     out.append(blank)
     return out
 
@@ -3548,8 +3615,9 @@ def _build_fee_category_view(
         bucket = buckets[category]
         if not bucket["rows"]:
             continue  # 整类无叶子 → 不出空类
+        category_key = fee_category_key(category)
         row = GridRow(
-            row_id=f"fee-{category}",
+            row_id=f"fee-{category_key}",
             record_id=-1,
             level=0,
             is_group=True,
@@ -3559,7 +3627,8 @@ def _build_fee_category_view(
         # owner 2026-06-23: 类别级 待发生/动态 一律按**该类**算(max(0,类预算−类已发生)), 与科目视角逐级
         # 口径一致 —— **不**把各叶子待发生逐个相加(那样未超支码剩余预算累加→类合计虚高, 与科目视角/状态栏
         # /成本报告对不上)。明细行仍显各叶子自身待发生/动态(叶子级=该级, 一致)。
-        row.cells["fee_category"] = category
+        row.cells["fee_category"] = _ui_t(fee_category_translation_key(category_key))
+        row.raw_cells["fee_category"] = category_key
         row.cells["fee_budget_amount"] = _fmt_amount(round(bucket["budget"], 2))
         row.cells["fee_incurred_dynamic_cost"] = _fmt_amount(round(bucket["incurred"], 2))
         # owner 2026-06-26 (560 报障): 类别行三列 = 该类**聚合单元**口径(类预算 vs 类已发生, compute_three_cols
@@ -3575,7 +3644,10 @@ def _build_fee_category_view(
         row.cells["fee_dynamic_cost"] = _fmt_amount(_cat_dyn)
         row.cells["fee_budget_overrun"] = _fmt_amount(_cat_ovr) if _cat_ovr is not None else ""
         row.cells["fee_budget_surplus"] = _fmt_amount(_cat_sur) if _cat_sur is not None else ""
-        row.cells["fee_notes"] = f"叶子 Cost Code {int(bucket['codes'])} 项(已去重一级/有子二级)。"
+        row.cells["fee_notes"] = _ui_t("fee_category.notes.leaf_count").format(
+            count=int(bucket["codes"])
+        )
+        row.raw_cells["fee_leaf_code_count"] = int(bucket["codes"])
         row.cell_bold.update(
             {
                 "fee_category",
@@ -3590,14 +3662,17 @@ def _build_fee_category_view(
         out.append(row)
         for item in bucket["rows"]:
             detail = GridRow(
-                row_id=f"fee-{category}-{item['code']}",
+                row_id=f"fee-{category_key}-{item['code']}",
                 record_id=-1,
                 level=0,
                 is_group=False,
                 background="#FFFFFF",
                 cost_code_level=2,  # 大改造III: 费用类别明细行 = 二级(类别下的码)
             )
-            detail.cells["fee_category"] = category
+            detail.cells["fee_category"] = _ui_t(
+                fee_category_translation_key(category_key)
+            )
+            detail.raw_cells["fee_category"] = category_key
             detail.cells["fee_cc_code"] = item["combined"]  # R8: code␠desc 合并一列
             detail.cells["fee_cc_desc_zh"] = item["desc_zh"]
             detail.cells["fee_budget_amount"] = _fmt_amount(round(item["budget"], 2))
@@ -3636,7 +3711,7 @@ def _build_metrics_view(
                 sr.project_name
                 or rec.get("sw_project_addr")
                 or rec.get("desc_project_addr")
-                or "(未分项目)"
+                or EMPTY_PROJECT_LABEL
             ).strip()
             for rec, sr in flat
         }
@@ -3709,12 +3784,22 @@ def _build_metrics_view(
         header.cells["dynamic_area_metric"] = (
             _fmt_amount(dynamic_area.value) if dynamic_area.value is not None else ""
         )
-        if metric_mode == METRIC_MODE_AREA and budget_area.reason:
-            header.tooltips["budget_area_metric"] = budget_area.reason
-            header.tooltips["dynamic_area_metric"] = dynamic_area.reason
-        elif metric_mode != METRIC_MODE_AREA and budget_unit.reason:
-            header.tooltips["budget_unit_metric"] = budget_unit.reason
-            header.tooltips["dynamic_unit_metric"] = dynamic_unit.reason
+        if metric_mode == METRIC_MODE_AREA and budget_area.reason_code:
+            header.tooltips["budget_area_metric"] = _tooltip(
+                f"grid.tooltip.metric.{budget_area.reason_code}",
+                denominator_key="grid.tooltip.metric.denominator.area",
+            )
+            header.tooltips["dynamic_area_metric"] = dict(
+                header.tooltips["budget_area_metric"]
+            )
+        elif metric_mode != METRIC_MODE_AREA and budget_unit.reason_code:
+            header.tooltips["budget_unit_metric"] = _tooltip(
+                f"grid.tooltip.metric.{budget_unit.reason_code}",
+                denominator_key="grid.tooltip.metric.denominator.quantity",
+            )
+            header.tooltips["dynamic_unit_metric"] = dict(
+                header.tooltips["budget_unit_metric"]
+            )
         header.cell_bold.update({"metric_cc_code", "metric_budget_amount", "metric_dynamic_cost"})
         out.append(header)
     return out

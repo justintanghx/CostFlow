@@ -12,14 +12,21 @@ returns the mapping.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Sequence
 
-from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLabel, QMessageBox,
-    QVBoxLayout, QWidget,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFormLayout,
+    QLabel,
+    QMessageBox,
+    QVBoxLayout,
+    QWidget,
 )
+
+from costflow.services.i18n import t as _ui_t
 
 
 @dataclass
@@ -37,23 +44,22 @@ class ColumnMappingDialog(QDialog):
         source_columns: Sequence[str],
         targets: Sequence[TargetSpec],
         *,
-        title: str = "列匹配",
-        parent: Optional[QWidget] = None,
+        title: str | None = None,
+        parent: QWidget | None = None,
     ):
         super().__init__(parent)
-        self.setWindowTitle(title)
+        self.setWindowTitle(title or _ui_t("ui.view.column_mapping_dialog.on_accept.title"))
         self.setMinimumWidth(480)
         self._targets = list(targets)
         self._source_columns = list(source_columns)
-        self._combos: Dict[str, QComboBox] = {}
+        self._combos: dict[str, QComboBox] = {}
         self._build_ui()
 
     # ---- UI ---------------------------------------------------------------
     def _build_ui(self) -> None:
         outer = QVBoxLayout(self)
         intro = QLabel(
-            "无法自动识别下列列。请为每个目标字段选择匹配的源列：\n"
-            "（必填字段不能留空）"
+            _ui_t("ui.view.column_mapping_dialog.build_ui.text")
         )
         intro.setWordWrap(True)
         intro.setStyleSheet("color:#555;padding:4px;")
@@ -63,7 +69,7 @@ class ColumnMappingDialog(QDialog):
         outer.addLayout(form)
         for tgt in self._targets:
             combo = QComboBox(self)
-            combo.addItem("(不导入)", "")
+            combo.addItem(_ui_t("ui.view.column_mapping_dialog.build_ui.item"), "")
             for sc in self._source_columns:
                 combo.addItem(sc, sc)
             # Heuristic — best-guess preselection by literal match.
@@ -90,7 +96,7 @@ class ColumnMappingDialog(QDialog):
         outer.addWidget(btns)
 
     # ---- result ----------------------------------------------------------
-    def selection(self) -> Dict[str, str]:
+    def selection(self) -> dict[str, str]:
         """Return ``{target_key: source_column_name}`` (empty string = skipped)."""
         return {key: combo.currentData() or "" for key, combo in self._combos.items()}
 
@@ -99,8 +105,10 @@ class ColumnMappingDialog(QDialog):
                    if t.required and not self._combos[t.key].currentData()]
         if missing:
             QMessageBox.warning(
-                self, "列匹配",
-                "以下必填字段尚未匹配源列:\n" + "\n".join(f"  • {m}" for m in missing),
+                self, _ui_t("ui.view.column_mapping_dialog.on_accept.title"),
+                _ui_t("ui.view.column_mapping_dialog.on_accept.message").format(
+                    required_fields="\n".join(f"  • {m}" for m in missing)
+                ),
             )
             return
         self.accept()

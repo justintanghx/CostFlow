@@ -15,12 +15,13 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
+from ..constants import UNCATEGORIZED_COST_CODE_BUCKET_ID
 from ..db import Database
 from ..dynamic_cost import effective_in_dynamic, include_in_dynamic_overrides
 from ..schema import record_id_for_key
 from .project_views import _to_float
 
-UNRECOGNIZED_CODE = "(未识别)"
+UNRECOGNIZED_CODE = UNCATEGORIZED_COST_CODE_BUCKET_ID
 
 # 粒度(owner 决策: 付款视角可切 月/周/半月/季度)。
 GRANULARITIES = ("month", "week", "half_month", "quarter")
@@ -39,14 +40,14 @@ def parse_payment_date(request_no: object) -> date | None:
 
 
 def period_key(d: date, granularity: str = "month") -> str:
-    """``date`` → 周期标签: 月 ``24M4`` / 周 ``24W15``(ISO) / 半月 ``24M4上``/``24M4下`` / 季度 ``24Q2``。"""
+    """Return a language-neutral month/week/half-month/quarter identity."""
     if granularity == "quarter":
         return f"{d.year % 100}Q{(d.month - 1) // 3 + 1}"
     if granularity == "week":
         iso = d.isocalendar()
         return f"{iso[0] % 100}W{iso[1]:02d}"  # ISO 年/周(跨年边界按 ISO 年)
     if granularity == "half_month":
-        return f"{d.year % 100}M{d.month}{'上' if d.day <= 15 else '下'}"
+        return f"{d.year % 100}M{d.month}H{1 if d.day <= 15 else 2}"
     return f"{d.year % 100}M{d.month}"
 
 
@@ -60,8 +61,11 @@ def period_first_date(label: str, granularity: str = "month") -> date:
         yy, ww = s.split("W")
         return date.fromisocalendar(2000 + int(yy), int(ww), 1)
     if granularity == "half_month":
-        yy, mm = s[:-1].split("M")
-        return date(2000 + int(yy), int(mm), 1 if s[-1] == "上" else 16)
+        match = re.fullmatch(r"(\d{2})M(\d+)(H[12]|[上下])", s)
+        if match is None:
+            raise ValueError("half-month period identity is invalid")
+        yy, mm, half = match.groups()
+        return date(2000 + int(yy), int(mm), 1 if half in {"H1", "上"} else 16)
     yy, mm = s.split("M")
     return date(2000 + int(yy), int(mm), 1)
 
@@ -88,6 +92,20 @@ def month_key(d: date) -> str:
 def month_range(first: date, last: date) -> list[str]:
     """逐月标签(向后兼容包装, = period_range month)。"""
     return period_range(first, last, "month")
+
+
+def period_label_for_language(label: str, granularity: str, language: str) -> str:
+    """Render one stable period identity without changing its storage key."""
+
+    value = str(label or "")
+    if granularity != "half_month":
+        return value
+    match = re.fullmatch(r"(\d{2}M\d+)(H[12]|[上下])", value)
+    if match is None:
+        return value
+    prefix, half = match.groups()
+    half_number = 1 if half in {"H1", "上"} else 2
+    return f"{prefix}{'上' if half_number == 1 else '下'}" if language == "zh" else f"{prefix} H{half_number}"
 
 
 def _flow_value(row: object, key: str) -> object:

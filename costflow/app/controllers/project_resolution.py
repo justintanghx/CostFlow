@@ -16,6 +16,7 @@ from __future__ import annotations
 from PyQt6.QtWidgets import QMessageBox
 
 from costflow.constants import EMPTY_PROJECT_LABEL, UNMATCHED_PROJECT_LABEL
+from costflow.services.i18n import t as _ui_t
 
 
 class ProjectResolutionMixin:
@@ -213,19 +214,27 @@ class ProjectResolutionMixin:
                         f"{tok} → " + " / ".join(p.display for p in projs[:3])
                         for tok, projs in ambs
                     )
-                    preview_lines.append(f"  • record #{rid}  «{addr}»\n      {cand_text}")
+                    preview_lines.append(
+                        _ui_t("project_resolution.ambiguous.preview").format(
+                            record_id=rid,
+                            address=addr,
+                            candidates=cand_text,
+                        )
+                    )
                 more = (
-                    f"\n…另有 {len(self._costflow_ambiguous_addrs) - 8} 行未列出。"
+                    _ui_t("project_resolution.ambiguous.more").format(
+                        count=len(self._costflow_ambiguous_addrs) - 8
+                    )
                     if len(self._costflow_ambiguous_addrs) > 8
                     else ""
                 )
                 QMessageBox.information(
                     self,
-                    "项目地址歧义提示",
-                    "以下行的项目地址数字相同（无法自动唯一映射），\n"
-                    "请人工在数据展示栏修改对应的项目名称单元格：\n\n"
-                    + "\n".join(preview_lines)
-                    + more,
+                    _ui_t("ui.controller.project_resolution.auto_resolve_project_addresses.title"),
+                    _ui_t("project_resolution.ambiguous.message").format(
+                        preview_lines="\n".join(preview_lines),
+                        more_text=more,
+                    ),
                 )
             except Exception as e:
                 print(f"ambiguous prompt warning: {e}")

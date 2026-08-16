@@ -21,6 +21,9 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
+from costflow.services.error_guard import (
+    safe_error_message as _ui_error_message,
+)
 from costflow.services.i18n import t
 
 
@@ -87,7 +90,7 @@ class OnlineSessionsDialog(QDialog):
             QMessageBox.warning(
                 self,
                 t("dlg.online_sessions.title"),
-                t("dlg.online_sessions.load_failed").format(error=e),
+                _ui_error_message('dlg.online_sessions.load_failed', e, context='online_sessions_dialog.refresh'),
             )
             return
         QGuiApplication.restoreOverrideCursor()
@@ -150,7 +153,7 @@ class OnlineSessionsDialog(QDialog):
             QMessageBox.warning(
                 self,
                 t("dlg.online_sessions.force_offline"),
-                t("dlg.online_sessions.action_failed").format(error=e),
+                _ui_error_message('dlg.online_sessions.action_failed', e, context='online_sessions_dialog._on_force_offline'),
             )
             return
         self.refresh()

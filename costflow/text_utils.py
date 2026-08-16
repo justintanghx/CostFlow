@@ -50,11 +50,22 @@ def parse_int(value):
 
 
 def attachment_display(has_attachment, attachment_count):
+    from costflow.services.i18n import t
+
     count = parse_int(attachment_count)
+    if count > 0:
+        return t("attachment.present_count").format(count=count)
+    return t("attachment.present" if attachment_present(has_attachment, count) else "attachment.none")
+
+
+def attachment_present(has_attachment, attachment_count=0) -> bool:
+    count = parse_int(attachment_count)
+    if count > 0:
+        return True
+    if isinstance(has_attachment, bool):
+        return has_attachment
     has = clean_text(has_attachment).casefold()
-    if count > 0 or has in {"yes", "是", "有", "true", "1"}:
-        return f"有/{count}" if count > 0 else "有"
-    return "无"
+    return has in {"yes", "y", "是", "有", "true", "1"}
 
 
 def normalize_for_search(value):

@@ -20,7 +20,42 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from costflow.services.error_guard import (
+    log_exception,
+)
+from costflow.services.error_guard import (
+    safe_error_message as _ui_error_message,
+)
+from costflow.services.i18n import t as _ui_t
+
 _DETACHED_LOGIN_WORKERS: set[object] = set()
+
+_LOGIN_FAILURE_KEYS = {
+    "credentials_required": "login.credentials_required.message",
+    "authentication_failed": "login.authentication_failed.message",
+    "invalid_token": "login.authentication_failed.message",
+    "session_backend_unavailable": "login.service_unavailable.message",
+    "session_registration_failed": "login.service_unavailable.message",
+    "session_not_active": "login.active_session_missing.message",
+    "identity_incomplete": "login.identity_incomplete.message",
+    "credential_protection_failed": "login.credential_protection_failed.message",
+    "identity_persistence_failed": "login.identity_persistence_failed.message",
+}
+
+
+def _login_failure_message(reason_code: str, diagnostics_id: str = "") -> str:
+    message_key = _LOGIN_FAILURE_KEYS.get(
+        str(reason_code or "").strip(),
+        "login.generic_failed.message",
+    )
+    message = _ui_t(message_key)
+    clean_diagnostics_id = str(diagnostics_id or "").strip()
+    if not clean_diagnostics_id:
+        return message
+    return _ui_t("login.failed_with_diagnostics.message").format(
+        message=message,
+        diagnostics_id=clean_diagnostics_id,
+    )
 
 
 def _disconnect_login_worker(worker) -> None:
@@ -65,9 +100,8 @@ def _cancel_login_worker(owner) -> None:
 class CloudLoginDialog(QDialog):
     def __init__(self, client=None, parent=None):
         super().__init__(parent)
-        from costflow.services.i18n import label as _lbl  # 条28
 
-        self.setWindowTitle(_lbl("云端同步登录"))
+        self.setWindowTitle(_ui_t("ui.chrome.cloud_sync_login"))
         self.setMinimumWidth(420)
         self._client = client  # may be None
         self._login_worker = None
@@ -76,15 +110,11 @@ class CloudLoginDialog(QDialog):
         self._restore_config()
 
     def _build_ui(self) -> None:
-        from costflow.services.i18n import label as _lbl  # 条28
 
         outer = QVBoxLayout(self)
 
         intro = QLabel(
-            _lbl(
-                "登录并建立活动会话后，业务数据仅从云端权威服务读取和提交。\n"
-                "离线或会话未就绪时不会展示旧业务数据。"
-            )
+            _ui_t("ui.chrome.after_login_establishes_an_active_session_business_data_is_read_from_and_submitted_only_to_the_authoritative_cloud_service_stale_business_data_is_not_shown_while_offline_or_before_the_session_is_ready")
         )
         intro.setWordWrap(True)
         intro.setStyleSheet("color:#555;")
@@ -96,14 +126,14 @@ class CloudLoginDialog(QDialog):
 
         self.edt_email = QLineEdit(self)
         self.edt_email.setPlaceholderText("you@example.com")
-        form.addRow(_lbl("邮箱:"), self.edt_email)
+        form.addRow(_ui_t("ui.chrome.email"), self.edt_email)
 
         self.edt_password = QLineEdit(self)
         self.edt_password.setEchoMode(QLineEdit.EchoMode.Password)
-        form.addRow(_lbl("密码:"), self.edt_password)
+        form.addRow(_ui_t("ui.chrome.password"), self.edt_password)
 
         remember_row = QHBoxLayout()
-        self.chk_remember = QCheckBox(_lbl("下次自动登录"), self)
+        self.chk_remember = QCheckBox(_ui_t("ui.chrome.auto_login_next_time"), self)
         self.chk_remember.setChecked(True)
         remember_row.addWidget(self.chk_remember)
         remember_row.addStretch(1)
@@ -124,7 +154,7 @@ class CloudLoginDialog(QDialog):
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
             parent=self,
         )
-        self.btns.button(QDialogButtonBox.StandardButton.Ok).setText(_lbl("登录"))
+        self.btns.button(QDialogButtonBox.StandardButton.Ok).setText(_ui_t("ui.chrome.log_in"))
         self.btns.accepted.connect(self._on_login)
         self.btns.rejected.connect(self.reject)
         outer.addWidget(self.btns)
@@ -145,8 +175,8 @@ class CloudLoginDialog(QDialog):
     def _account_creation_disabled_notice(self) -> None:
         QMessageBox.information(
             self,
-            "注册",
-            "注册功能将在后续版本接入。当前请联系管理员开通 Supabase 账号。",
+            _ui_t("ui.chrome.sign_up"),
+            _ui_t("ui.chrome.account_registration_will_be_available_in_a_future_version_please_contact_your_administrator_to_set_up_a_supabase_account"),
         )
 
     def _on_login(self) -> None:
@@ -155,15 +185,15 @@ class CloudLoginDialog(QDialog):
         if self._client is None:
             QMessageBox.warning(
                 self,
-                "登录失败",
-                "云端登录服务不可用；未建立活动会话，应用不会进入业务界面。",
+                _ui_t("login.failed.title"),
+                _ui_t("login.service_unavailable.message"),
             )
             return
 
         email = self.edt_email.text().strip()
         pwd = self.edt_password.text()
         if not email or not pwd:
-            QMessageBox.information(self, "请填写", "请同时填写邮箱与密码后再登录。")
+            QMessageBox.information(self, _ui_t("login.fields_required.title"), _ui_t("ui.chrome.please_fill_in_both_email_and_password_before_logging_in"))
             return
 
         from costflow.workers.cloud_session import CloudSessionLoginWorker
@@ -195,19 +225,22 @@ class CloudLoginDialog(QDialog):
         if worker is not self._login_worker:
             return
         if not isinstance(result, dict) or result.get("active") is not True:
-            self._legacy_login_failed(worker, "服务器未确认活动会话。", "")
+            self._legacy_login_failed(worker, "session_not_active", "")
             return
         self.session_result = dict(result)
         self.btns.button(QDialogButtonBox.StandardButton.Ok).setEnabled(True)
-        QMessageBox.information(self, "登录成功", "云端账号已登录。")
+        QMessageBox.information(self, _ui_t("ui.chrome.login_successful"), _ui_t("ui.chrome.cloud_account_logged_in"))
         self.accept()
 
-    def _legacy_login_failed(self, worker, message: str, diagnostics_id: str) -> None:
+    def _legacy_login_failed(self, worker, reason_code: str, diagnostics_id: str) -> None:
         if worker is not self._login_worker:
             return
         self.btns.button(QDialogButtonBox.StandardButton.Ok).setEnabled(True)
-        suffix = f"\n诊断编号：{diagnostics_id}" if diagnostics_id else ""
-        QMessageBox.warning(self, "登录失败", f"{message}{suffix}")
+        QMessageBox.warning(
+            self,
+            _ui_t("login.failed.title"),
+            _login_failure_message(reason_code, diagnostics_id),
+        )
 
     def _login_worker_finished(self, worker) -> None:
         if worker is not self._login_worker:
@@ -320,10 +353,10 @@ class LoginForm(QWidget):
         header.addStretch(1)
         outer.addLayout(header)
 
-        self.lbl_heading = QLabel("登录", self)
+        self.lbl_heading = QLabel(_ui_t("ui.chrome.log_in"), self)
         self.lbl_heading.setObjectName("Heading")
         outer.addWidget(self.lbl_heading)
-        self.lbl_sub = QLabel("欢迎回来，请登录你的账号。", self)
+        self.lbl_sub = QLabel(_ui_t("login.welcome.subtitle"), self)
         self.lbl_sub.setObjectName("Subtitle")
         self.lbl_sub.setWordWrap(True)
         outer.addWidget(self.lbl_sub)
@@ -375,7 +408,7 @@ class LoginForm(QWidget):
     def _on_offline(self) -> None:
         """2.2.2 is cloud-authoritative and never admits an offline identity."""
         self.offline_login = False
-        self._error("2.2.2 需要在线验证云端会话；离线时不会展示旧业务数据。")
+        self._error(_ui_t("login.online_session_required.message"))
 
     def _build_signin_page(self) -> QWidget:
         page = QWidget(self)
@@ -383,25 +416,25 @@ class LoginForm(QWidget):
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(12)
 
-        pill_u, self.edt_username = self._pill("👤", "用户名")
+        pill_u, self.edt_username = self._pill("👤", _ui_t("dlg.account_requests.col_username"))
         v.addWidget(pill_u)
-        pill_p, self.edt_password = self._pill("🔒", "密码", password=True)
+        pill_p, self.edt_password = self._pill("🔒", _ui_t("login.password.placeholder"), password=True)
         v.addWidget(pill_p)
         self.edt_username.returnPressed.connect(self.edt_password.setFocus)
         self.edt_password.returnPressed.connect(self._on_login)
 
         row = QHBoxLayout()
-        self.chk_remember = QCheckBox("记住用户名", page)
+        self.chk_remember = QCheckBox(_ui_t("login.remember_username"), page)
         self.chk_remember.setChecked(True)
         row.addWidget(self.chk_remember)
-        self.chk_remember_pw = QCheckBox("记住密码", page)
+        self.chk_remember_pw = QCheckBox(_ui_t("login.remember_password"), page)
         # 记住密码隐含记住用户名(没用户名没法自动填密码)。
         self.chk_remember_pw.toggled.connect(
             lambda on: self.chk_remember.setChecked(True) if on else None
         )
         row.addWidget(self.chk_remember_pw)
         row.addStretch(1)
-        self.btn_forgot = QPushButton("忘记密码？", page)
+        self.btn_forgot = QPushButton(_ui_t("login.forgot_password"), page)
         self.btn_forgot.setObjectName("Forgot")
         self.btn_forgot.setFlat(True)
         self.btn_forgot.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -410,7 +443,7 @@ class LoginForm(QWidget):
         v.addLayout(row)
 
         v.addSpacing(2)
-        self.btn_login = QPushButton("登 录", page)
+        self.btn_login = QPushButton(_ui_t("login.submit"), page)
         self.btn_login.setObjectName("Primary")
         self.btn_login.setFixedHeight(46)
         self.btn_login.setDefault(True)
@@ -429,7 +462,7 @@ class LoginForm(QWidget):
         return page
 
     def _forgot_stub(self) -> None:
-        QMessageBox.information(self, "忘记密码", "请联系管理员重置你的密码。")
+        QMessageBox.information(self, _ui_t("ui.chrome.forgot_password"), _ui_t("ui.chrome.please_contact_your_administrator_to_reset_your_password"))
 
     def _error(self, msg: str) -> None:
         self.lbl_error.setText(msg)
@@ -440,12 +473,12 @@ class LoginForm(QWidget):
         if self._login_worker is not None:
             return
         if not self._client.is_configured:
-            self._error("尚未连接服务器，暂时无法登录，请联系管理员。")
+            self._error(_ui_t("login.server_not_connected.message"))
             return
         username = self.edt_username.text().strip()
         pwd = self.edt_password.text()
         if not username or not pwd:
-            self._error("请输入用户名和密码。")
+            self._error(_ui_t("login.credentials_required.message"))
             return
         self.btn_login.setEnabled(False)
         remember_pw = self.chk_remember_pw.isChecked()
@@ -482,7 +515,7 @@ class LoginForm(QWidget):
             return
         self.btn_login.setEnabled(True)
         if not isinstance(result, dict) or result.get("active") is not True:
-            self._login_failed(worker, "服务器未确认活动会话。", "")
+            self._login_failed(worker, "session_not_active", "")
             return
         self.session_result = dict(result)
         try:
@@ -510,12 +543,11 @@ class LoginForm(QWidget):
             pass
         self.submitted.emit()
 
-    def _login_failed(self, worker, message: str, diagnostics_id: str) -> None:
+    def _login_failed(self, worker, reason_code: str, diagnostics_id: str) -> None:
         if worker is not self._login_worker:
             return
         self.btn_login.setEnabled(True)
-        suffix = f"（诊断编号：{diagnostics_id}）" if diagnostics_id else ""
-        self._error(f"登录失败：{message}{suffix}")
+        self._error(_login_failure_message(reason_code, diagnostics_id))
 
     def _login_worker_finished(self, worker) -> None:
         if worker is not self._login_worker:
@@ -621,11 +653,11 @@ def _apply_session(
 
 
 def _apply_session_readonly_reason(window, reason: str) -> None:
-    """Attach or clear the Phase 9S offline-relogin read-only reason on the window."""
+    """Attach or clear a stable offline/read-only reason code on the window."""
     try:
         window._costflow_session_readonly_reason = reason or None
-    except Exception as e:
-        print(f"session readonly reason warning: {e}")
+    except Exception as exc:
+        log_exception(exc, context="cloud_login_dialog.apply_session_readonly_reason")
 
 
 def _configure_cloud_authority(window, cloud, login_result: dict[str, object]) -> None:
@@ -678,12 +710,12 @@ def run_login_gate(window, *, login_parent="use_window") -> bool:
     if cloud is None or not cloud.is_configured:
         _apply_session_readonly_reason(
             window,
-            "Cloud business data requires an active online session.",
+            "online_session_required",
         )
         QMessageBox.warning(
             window,
-            "Cloud login unavailable",
-            "CostFlow 2.2.2 requires the configured cloud service and cannot use a local identity.",
+            _ui_t('login.cloud_unavailable.title'),
+            _ui_t('login.cloud_required.message'),
         )
         return False
 
@@ -698,7 +730,7 @@ def run_login_gate(window, *, login_parent="use_window") -> bool:
     if dlg.exec() != QDialog.DialogCode.Accepted:
         _apply_session_readonly_reason(
             window,
-            "Cloud business data requires an active online session.",
+            "online_session_required",
         )
         return False
     if getattr(dlg, "offline_login", False):
@@ -707,7 +739,7 @@ def run_login_gate(window, *, login_parent="use_window") -> bool:
             clear_live_session()
         _apply_session_readonly_reason(
             window,
-            "Cloud business data requires an active online session.",
+            "online_session_required",
         )
         return False
     login_result = getattr(dlg, "session_result", None)
@@ -717,7 +749,7 @@ def run_login_gate(window, *, login_parent="use_window") -> bool:
             clear_live_session()
         _apply_session_readonly_reason(
             window,
-            "Cloud business data requires an active online session.",
+            "online_session_required",
         )
         return False
     user_id = str(login_result.get("user_id") or "").strip()
@@ -737,7 +769,7 @@ def run_login_gate(window, *, login_parent="use_window") -> bool:
             clear_live_session()
         _apply_session_readonly_reason(
             window,
-            "Cloud login did not return an authoritative identity.",
+            "authoritative_identity_missing",
         )
         return False
     if cloud.current_user_requires_password_change():
@@ -749,7 +781,7 @@ def run_login_gate(window, *, login_parent="use_window") -> bool:
                 clear_live_session()
             _apply_session_readonly_reason(
                 window,
-                "Cloud business data requires an active online session.",
+                "online_session_required",
             )
             return False
     if bool(login_result["needs_admin_mfa_enrollment"]):
@@ -761,7 +793,7 @@ def run_login_gate(window, *, login_parent="use_window") -> bool:
                 clear_live_session()
             _apply_session_readonly_reason(
                 window,
-                "Cloud business data requires an active online session.",
+                "online_session_required",
             )
             return False
     try:
@@ -778,9 +810,17 @@ def run_login_gate(window, *, login_parent="use_window") -> bool:
             clear_live_session()
         _apply_session_readonly_reason(
             window,
-            "Cloud identity could not be applied to the desktop session.",
+            "desktop_identity_apply_failed",
         )
-        QMessageBox.warning(window, "Cloud login failed", str(exc))
+        QMessageBox.warning(
+            window,
+            _ui_t('login.cloud_failed.title'),
+            _ui_error_message(
+                "login.cloud_identity_apply_failed",
+                exc,
+                context="cloud_login_dialog.run_login_gate.apply_session",
+            ),
+        )
         return False
     try:
         _configure_cloud_authority(window, cloud, login_result)
@@ -793,9 +833,17 @@ def run_login_gate(window, *, login_parent="use_window") -> bool:
             reset_local()
         _apply_session_readonly_reason(
             window,
-            "Cloud authority scope could not be attached to the desktop.",
+            "desktop_authority_attach_failed",
         )
-        QMessageBox.warning(window, "Cloud login failed", str(exc))
+        QMessageBox.warning(
+            window,
+            _ui_t('login.cloud_failed.title'),
+            _ui_error_message(
+                "login.cloud_authority_attach_failed",
+                exc,
+                context="cloud_login_dialog.run_login_gate.configure_authority",
+            ),
+        )
         return False
     _apply_session_readonly_reason(window, "")
     return True

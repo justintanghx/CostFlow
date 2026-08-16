@@ -25,6 +25,10 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
+from costflow.services.error_guard import (
+    safe_error_message as _ui_error_message,
+)
+
 from ..services.cloud import validate_password_policy
 from ..services.i18n import t
 
@@ -465,7 +469,7 @@ class AccountRequestsDialog(QDialog):
             QMessageBox.warning(
                 self,
                 t("dlg.account_requests.title"),
-                t("dlg.account_requests.load_failed").format(error=exc),
+                _ui_error_message('dlg.account_requests.load_failed', exc, context='user_management_dialog.refresh'),
             )
             return
         QGuiApplication.restoreOverrideCursor()
@@ -511,7 +515,7 @@ class AccountRequestsDialog(QDialog):
             QMessageBox.warning(
                 self,
                 t("dlg.account_requests.approve_dialog.title"),
-                t("dlg.account_requests.approve_failed").format(error=exc),
+                _ui_error_message('dlg.account_requests.approve_failed', exc, context='user_management_dialog._on_approve'),
             )
             return
         self.approved_any = True
@@ -541,7 +545,7 @@ class AccountRequestsDialog(QDialog):
             QMessageBox.warning(
                 self,
                 t("dlg.account_requests.reject_title"),
-                t("dlg.account_requests.reject_failed").format(error=exc),
+                _ui_error_message('dlg.account_requests.reject_failed', exc, context='user_management_dialog._on_reject'),
             )
             return
         self.refresh()
@@ -834,7 +838,11 @@ class PermissionCustomizeDialog(QDialog):
         self._loaded_session_identity = None
         self._set_cloud_controls_enabled(False)
         self._set_cloud_status(
-            t("dlg.permission_customize.load_failed").format(error=error),
+            _ui_error_message(
+                "dlg.permission_customize.load_failed",
+                error,
+                context="user_management_dialog._cloud_load_failed",
+            ),
             error=True,
         )
 
@@ -914,7 +922,7 @@ class PermissionCustomizeDialog(QDialog):
             QMessageBox.warning(
                 self,
                 t("dlg.permission_customize.title").format(username=self._username),
-                t("dlg.permission_customize.save_failed").format(error=exc),
+                _ui_error_message('dlg.permission_customize.save_failed', exc, context='user_management_dialog._save'),
             )
             return
         self.accept()
@@ -988,7 +996,11 @@ class PermissionCustomizeDialog(QDialog):
             generation
         ):
             return
-        message = t("dlg.permission_customize.save_failed").format(error=error)
+        message = _ui_error_message(
+            "dlg.permission_customize.save_failed",
+            error,
+            context="user_management_dialog._cloud_save_failed",
+        )
         self._set_cloud_status(message, error=True)
         self._set_cloud_controls_enabled(True)
         QMessageBox.warning(
@@ -1106,7 +1118,7 @@ class UserManagementDialog(QDialog):
             QMessageBox.warning(
                 self,
                 t("dlg.user_mgmt.title"),
-                t("dlg.user_mgmt.load_failed").format(error=exc),
+                _ui_error_message('dlg.user_mgmt.load_failed', exc, context='user_management_dialog.refresh'),
             )
             return
         QGuiApplication.restoreOverrideCursor()
@@ -1158,7 +1170,7 @@ class UserManagementDialog(QDialog):
             QMessageBox.warning(
                 self,
                 t("dlg.user_mgmt.create.title"),
-                t("dlg.user_mgmt.create_failed").format(error=exc),
+                _ui_error_message('dlg.user_mgmt.create_failed', exc, context='user_management_dialog._on_create'),
             )
             return
         QMessageBox.information(
@@ -1181,7 +1193,7 @@ class UserManagementDialog(QDialog):
             QMessageBox.warning(
                 self,
                 t("dlg.user_mgmt.password.title"),
-                t("dlg.user_mgmt.reset_failed").format(error=exc),
+                _ui_error_message('dlg.user_mgmt.reset_failed', exc, context='user_management_dialog._on_reset_password'),
             )
             return
         QMessageBox.information(
@@ -1209,7 +1221,7 @@ class UserManagementDialog(QDialog):
             QMessageBox.warning(
                 self,
                 t("dlg.user_mgmt.edit_profile"),
-                t("dlg.user_mgmt.edit_failed").format(error=exc),
+                _ui_error_message('dlg.user_mgmt.edit_failed', exc, context='user_management_dialog._on_edit_user'),
             )
             return
         self.refresh()
@@ -1241,7 +1253,7 @@ class UserManagementDialog(QDialog):
             QMessageBox.warning(
                 self,
                 t("dlg.user_mgmt.customize_permissions"),
-                t("dlg.user_mgmt.load_failed").format(error=exc),
+                _ui_error_message('dlg.user_mgmt.load_failed', exc, context='user_management_dialog._on_customize_permissions'),
             )
             return
         finally:
@@ -1300,7 +1312,7 @@ class UserManagementDialog(QDialog):
             QMessageBox.warning(
                 self,
                 verb,
-                t("dlg.user_mgmt.toggle_failed").format(error=exc),
+                _ui_error_message('dlg.user_mgmt.toggle_failed', exc, context='user_management_dialog._on_toggle_active'),
             )
             return
         self.refresh()

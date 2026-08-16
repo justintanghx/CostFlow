@@ -15,8 +15,12 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
+from costflow.services.error_guard import (
+    safe_error_message as _ui_error_message,
+)
+
 from ..services import project_restore as pr
-from ..services.i18n import label, t
+from ..services.i18n import t
 
 _KIND_LABEL_KEYS = {
     "change": "dlg.restore.kind.change",
@@ -45,7 +49,7 @@ _TABLE_LABELS = {
 def _table_label(table: str) -> str:
     mapped = _TABLE_LABELS.get(table)
     if mapped:
-        return t(f"dlg.table.{table}", label(mapped))
+        return t(f"dlg.table.{table}", mapped)
     return table
 
 
@@ -194,7 +198,7 @@ class RestoreDialog(QDialog):
             QMessageBox.warning(
                 self,
                 t("dlg.restore.title"),
-                t("dlg.restore.open_snapshot_failed").format(error=exc),
+                _ui_error_message('dlg.restore.open_snapshot_failed', exc, context='restore_dialog._do_preview'),
             )
             return
         try:
@@ -203,7 +207,7 @@ class RestoreDialog(QDialog):
             QMessageBox.warning(
                 self,
                 t("dlg.restore.title"),
-                t("dlg.restore.preview_failed").format(error=exc),
+                _ui_error_message('dlg.restore.preview_failed', exc, context='restore_dialog._do_preview'),
             )
             pr.close_snapshot_db(conn, tmp)
             return
@@ -326,7 +330,7 @@ class RestoreDialog(QDialog):
             QMessageBox.warning(
                 self,
                 t("dlg.restore.execute_title"),
-                t("dlg.restore.err_open_snapshot_execute").format(error=exc),
+                _ui_error_message('dlg.restore.err_open_snapshot_execute', exc, context='restore_dialog._do_execute'),
             )
             return
         try:
@@ -338,7 +342,7 @@ class RestoreDialog(QDialog):
             QMessageBox.critical(
                 self,
                 t("dlg.restore.execute_title"),
-                t("dlg.restore.err_execute_failed").format(error=exc),
+                _ui_error_message('dlg.restore.err_execute_failed', exc, context='restore_dialog._do_execute'),
             )
             return
         pr.close_snapshot_db(conn, tmp)
@@ -349,7 +353,7 @@ class RestoreDialog(QDialog):
             QMessageBox.critical(
                 self,
                 t("dlg.restore.execute_title"),
-                t("dlg.restore.err_batch_failed").format(errors="; ".join(res.errors)),
+                _ui_error_message('dlg.restore.err_batch_failed', res.errors, context='restore_dialog._report'),
             )
             return
 

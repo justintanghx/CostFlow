@@ -6,7 +6,8 @@ import base64
 import os
 import re
 
-from costflow.services.i18n import current_language, label_for_language
+from costflow.services.i18n import current_language
+from costflow.services.i18n import t_for_language as _ui_t_for_language
 
 _DATA_IMG_RE = re.compile(r'src="(data:image/png;base64,([^"]+))"')
 
@@ -58,7 +59,7 @@ def word_doc_html(
     html: str, *, document_title: str | None = None, language: str | None = None
 ) -> str:
     """Wrap report HTML in Word-compatible HTML."""
-    title = document_title or label_for_language("成本报告", language or current_language())
+    title = document_title or _ui_t_for_language("view.cost_report", language or current_language())
     return (
         "<html xmlns:o='urn:schemas-microsoft-com:office:office' "
         "xmlns:w='urn:schemas-microsoft-com:office:word' "

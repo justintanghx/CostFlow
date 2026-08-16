@@ -20,9 +20,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 from costflow.field_catalog import standard_field_key_for_grid_key
+from costflow.services.i18n import t as _ui_t
 
 
 class ViewMode(str, Enum):
@@ -58,7 +59,7 @@ class GridRow:
     cell_backgrounds: dict[str, str] = field(default_factory=dict)
     cell_fg: dict[str, str] = field(default_factory=dict)
     cell_bold: set[str] = field(default_factory=set)
-    tooltips: dict[str, str] = field(default_factory=dict)
+    tooltips: dict[str, object] = field(default_factory=dict)
     merge_group: str | None = None
     shared_columns: set[str] = field(default_factory=set)
     span_overrides: dict[str, str] = field(default_factory=dict)
@@ -161,6 +162,43 @@ class GridColumn:
     def __post_init__(self) -> None:
         if self.field_key is None:
             self.field_key = standard_field_key_for_grid_key(self.key)
+
+
+def column_title_for_language(key: str, default: str, language: str) -> str:
+    """Return a system column title by canonical column identity.
+
+    ``default`` is only a safe fallback for extension columns that do not yet
+    have a registered presentation key. Business cell values never pass
+    through this helper.
+    """
+
+    from costflow.services.i18n import t_for_language
+
+    return t_for_language(f"grid.column.{key}", language, str(default))
+
+
+def column_title(key: str, default: str) -> str:
+    """Return a system column title in the current UI language."""
+
+    from costflow.services.i18n import t
+
+    return t(f"grid.column.{key}", str(default))
+
+
+def group_title_for_language(group_id: str, default: str, language: str) -> str:
+    """Return a system header-band title by canonical group identity."""
+
+    from costflow.services.i18n import t_for_language
+
+    return t_for_language(f"grid.group.{group_id}", language, str(default))
+
+
+def group_title(group_id: str, default: str) -> str:
+    """Return a system header-band title in the current UI language."""
+
+    from costflow.services.i18n import t
+
+    return t(f"grid.group.{group_id}", str(default))
 
 
 # ---------------------------------------------------------------------------
@@ -2275,9 +2313,7 @@ def collapsed_total_label(
         grp = GROUP_BY_ID.get(group_id)
         if grp is not None and getattr(grp, "collapse_total_key", None) == col_key:
             try:
-                from costflow.services.i18n import label
-
-                return label("合计")
+                return _ui_t("grid.column.collapsed_total")
             except Exception:
                 return "合计"
     return default_label

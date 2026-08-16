@@ -19,7 +19,12 @@ from PyQt6.QtGui import QColor, QPainter, QPen
 from PyQt6.QtWidgets import QHeaderView
 
 from .grid_columns import GridColumn
-from .metrics_view import G_FIXED
+from .metrics_view import (
+    G_FIXED,
+    metric_column_title_for_language,
+    metric_group_title_for_language,
+    metric_mid_title_for_language,
+)
 
 _ROW_H = 26
 _TOP_BG = "#DCE7F7"
@@ -96,15 +101,22 @@ class MetricsHeaderView(QHeaderView):
         return f"leaf::{col.key}"  # 列名行: 各列独立
 
     def _label(self, idx: int, level: int) -> str:
+        from costflow.services.i18n import current_language
+
+        language = current_language()
         col = self._cols[idx]
         if col.group_id == G_FIXED:
-            return col.label  # 固定列: 纵向合并显示列名
+            return metric_column_title_for_language(col, language)
         if level == 0:
-            return str(self._group_labels.get(col.group_id, ""))
+            return metric_group_title_for_language(
+                col.group_id,
+                str(self._group_labels.get(col.group_id, "")),
+                language,
+            )
         if level == 1 and self._levels == 3:
             spec = self._mid_labels.get(col.key)
-            return spec[0] if spec else ""
-        return col.label
+            return metric_mid_title_for_language(spec, language) if spec else ""
+        return metric_column_title_for_language(col, language)
 
     def _level_colors(self, level: int) -> Tuple[QColor, QColor]:
         if level == 0:
@@ -153,7 +165,11 @@ class MetricsHeaderView(QHeaderView):
                         painter.setPen(border)
                         painter.drawRect(full.adjusted(0, 0, -1, -1))
                         painter.setPen(QColor(_LEAF_FG))
-                        self._draw_text(painter, full.adjusted(4, 0, -4, 0), col.label)
+                        self._draw_text(
+                            painter,
+                            full.adjusted(4, 0, -4, 0),
+                            self._label(idx, level),
+                        )
                     idx = end + 1
                     continue
                 bg, fg = self._level_colors(level)
@@ -214,7 +230,11 @@ class MetricsHeaderView(QHeaderView):
                         painter.setPen(border)
                         painter.drawRect(full.adjusted(0, 0, -1, -1))
                         painter.setPen(QColor(_LEAF_FG))
-                        self._draw_text(painter, full.adjusted(4, 0, -4, 0), col.label)
+                        self._draw_text(
+                            painter,
+                            full.adjusted(4, 0, -4, 0),
+                            self._label(c0, level),
+                        )
                     i = j + 1
                     continue
                 bg, fg = self._level_colors(level)
@@ -230,17 +250,6 @@ class MetricsHeaderView(QHeaderView):
     def _draw_text(self, painter: QPainter, rect: QRect, text: str) -> None:
         if not text:
             return
-        # 条28: 列名/固定列/面积词随语言翻译(项目名等未登记串原样返回)。中间行「建筑面积 1234」
-        # 整串不命中 → 拆「词 + 数值」单独翻词。
-        from costflow.services.i18n import label as _lbl
-
-        translated = _lbl(text)
-        if translated == text and " " in text:
-            head, _, tail = text.partition(" ")
-            head2 = _lbl(head)
-            if head2 != head:
-                translated = f"{head2} {tail}"
-        text = translated
         fm = painter.fontMetrics()
         if fm.horizontalAdvance(text) > rect.width():
             text = fm.elidedText(text, Qt.TextElideMode.ElideRight, rect.width())

@@ -25,7 +25,11 @@ from PyQt6.QtWidgets import (
     QMessageBox,
 )
 
+from costflow.services.error_guard import (
+    safe_error_message as _ui_error_message,
+)
 from costflow.services.i18n import current_language, t
+from costflow.services.i18n import t as _ui_t
 
 # P3(增补15) 增量重识别替代「导入完成」全量重拆 总开关。默认开('1'); 置 "0" 退回原行为(不推进
 # 指纹, 下次启动照常全量重拆)做全量对照。这里管 runtime 字典/台账变后『重识别+推进指纹』的护栏路径。
@@ -68,16 +72,13 @@ class GridMixin:
         from PyQt6.QtWidgets import QMessageBox
 
         box = QMessageBox(self)
-        box.setWindowTitle("重算")
+        box.setWindowTitle(_ui_t("ui.chrome.recalculate"))
         box.setText(
-            "选择重算方式：\n\n"
-            "• 快速重算（秒级）：按当前已识别的数据重新加总、匹配合同、刷新所有视角。\n"
-            "• 完整重新识别（约 1–3 分钟）：在软件内重新拆分 + 重新识别 Cost Code/项目/收款单位"
-            "（保留你手改过的识别），不用重开软件。"
+            _ui_t("ui.chrome.select_recalculation_method_quick_recalculate_seconds_re_sum_by_currently_recognized_data_match_contracts_refresh_all_views_complete_re_recognize_about_13_minutes_re_split_within_software_re_recognize_cost_code_project_payee_retain_your_manual_changes_no_need_to_restart")
         )
-        quick_btn = box.addButton("快速重算", QMessageBox.ButtonRole.AcceptRole)
-        full_btn = box.addButton("完整重新识别", QMessageBox.ButtonRole.ActionRole)
-        box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
+        quick_btn = box.addButton(_ui_t('ui.recalculate.quick'), QMessageBox.ButtonRole.AcceptRole)
+        full_btn = box.addButton(_ui_t('ui.recalculate.full_recognition'), QMessageBox.ButtonRole.ActionRole)
+        box.addButton(_ui_t('common.cancel'), QMessageBox.ButtonRole.RejectRole)
         box.exec()
         clicked = box.clickedButton()
         if clicked is full_btn:
@@ -117,9 +118,8 @@ class GridMixin:
         self._v2_refresh_all_views()
         QMessageBox.information(
             self,
-            "重算",
-            "已按当前数据重新计算并刷新所有视角"
-            f"（重识别流程 Cost Code {flows_changed} 处 + 预算 + 合同范围 + 工人名单；手改的已保留）。",
+            _ui_t("ui.chrome.recalculate"),
+            _ui_t("ui.controller.grid_controller.v2_force_recalc.message").format(flow_count=flows_changed),
         )
 
     def _v2_commitment_vendor_resolver(self):
@@ -377,13 +377,13 @@ class GridMixin:
             if auto:
                 print("force_resplit(auto): 当前无可重拆数据, 跳过(下次加载再试)")
             else:
-                QMessageBox.warning(self, "重新识别", "当前没有可重拆的数据。")
+                QMessageBox.warning(self, _ui_t("common.recognize_again"), _ui_t("ui.chrome.no_data_available_for_re_splitting"))
             return
         if getattr(self, "_split_precompute_worker", None) is not None:
             if auto:
                 print("force_resplit(auto): 已有重拆任务在运行, 跳过")
             else:
-                QMessageBox.information(self, "重新识别", "已有重拆任务在运行，请稍候。")
+                QMessageBox.information(self, _ui_t("common.recognize_again"), _ui_t("ui.chrome.a_re_splitting_task_is_already_running_please_wait"))
             return
         # 标记本次为「完整重算」: 重拆完成回调(_on_split_precompute_finished)据此记下版本号;
         # ``kind`` 还驱动进度提示文案(version=更新后自动 / manual=菜单手动)。
@@ -427,7 +427,7 @@ class GridMixin:
             if auto:
                 print(f"force_resplit(auto) 启动重拆失败: {e}")
             else:
-                QMessageBox.warning(self, "重新识别", f"启动重拆失败：\n{e}")
+                QMessageBox.warning(self, _ui_t("common.recognize_again"), _ui_error_message('ui.recalculate.full_start_failed', e, context='grid_controller._v2_force_resplit'))
             return
         if not started:
             # 没有需要重拆的记录(全是用户手改) → 完整重算已完成 → 记下版本 + 刷新。
@@ -438,7 +438,7 @@ class GridMixin:
             self._v2_refresh_all_views()
             if not auto:
                 QMessageBox.information(
-                    self, "重新识别", "没有需要重新识别的自动行（你手改的已保留）。"
+                    self, _ui_t("common.recognize_again"), _ui_t("ui.chrome.no_automatic_rows_to_re_recognize_your_manual_changes_are_retained")
                 )
 
     def _v2_apply_import_flash(self, rows) -> None:
@@ -1254,10 +1254,10 @@ class GridMixin:
         btn.setVisible(is_metrics)
         pids = getattr(self, "_v2_metrics_scope_pids", None)
         if pids is None:
-            btn.setText("筛选范围：全部 ▾")
+            btn.setText(_ui_t("status.metrics_scope.all"))
             btn.setStyleSheet("")
         else:
-            btn.setText(f"筛选范围：{len(pids)} 个项目 ▾")
+            btn.setText(_ui_t("ui.controller.grid_controller.v2_update_metrics_scope_button.text_2").format(project_count=len(pids)))
             btn.setStyleSheet("color: #1a73e8; font-weight: bold;")
 
     def _v2_open_metrics_scope_menu(self) -> None:
@@ -1265,16 +1265,16 @@ class GridMixin:
 
         menu = QMenu(self)
         menu.addAction(
-            "按项目类型…", lambda: self._v2_pick_metrics_scope("project_type", "按项目类型筛选")
+            _ui_t("ui.controller.grid_controller.v2_open_metrics_scope_menu.action"), lambda: self._v2_pick_metrics_scope("project_type", _ui_t("ui.controller.grid_controller.v2_open_metrics_scope_menu.title"))
         )
         menu.addAction(
-            "按成本经办人…", lambda: self._v2_pick_metrics_scope("cost_owner", "按成本经办人筛选")
+            _ui_t("ui.controller.grid_controller.v2_open_metrics_scope_menu.action_3"), lambda: self._v2_pick_metrics_scope("cost_owner", _ui_t("ui.controller.grid_controller.v2_open_metrics_scope_menu.title_2"))
         )
         menu.addAction(
-            "批量选择项目…", lambda: self._v2_pick_metrics_scope("project_id", "批量选择项目")
+            _ui_t("ui.controller.grid_controller.v2_open_metrics_scope_menu.action_5"), lambda: self._v2_pick_metrics_scope("project_id", _ui_t("ui.controller.grid_controller.v2_open_metrics_scope_menu.title_3"))
         )
         menu.addSeparator()
-        menu.addAction("显示全部项目", self._v2_clear_metrics_scope)
+        menu.addAction(_ui_t("ui.controller.grid_controller.v2_open_metrics_scope_menu.action_7"), self._v2_clear_metrics_scope)
         btn = getattr(self, "_v2_metrics_scope_btn", None)
         if btn is not None:
             menu.exec(btn.mapToGlobal(btn.rect().bottomLeft()))
@@ -1302,7 +1302,7 @@ class GridMixin:
             )
             candidates = [(str(r["v"]), str(r["v"])) for r in rows]
         if not candidates:
-            QMessageBox.information(self, title, "当前没有可选择的值。")
+            QMessageBox.information(self, title, _ui_t("ui.controller.grid_controller.v2_pick_metrics_scope.message"))
             return
         chosen = self._v2_metrics_checklist_dialog(title, candidates)
         if not chosen:
@@ -1315,7 +1315,7 @@ class GridMixin:
             scope = Scope(dimension, chosen[0], tuple(chosen))
             pids = ScopedViewService(db).project_ids_for_scope(scope)
         if not pids:
-            QMessageBox.information(self, title, "所选范围下没有项目。")
+            QMessageBox.information(self, title, _ui_t("ui.controller.grid_controller.v2_pick_metrics_scope.message_2"))
             return
         self._v2_metrics_scope_pids = pids
         self._v2_update_metrics_scope_button()
@@ -1329,7 +1329,7 @@ class GridMixin:
         dlg.setWindowTitle(title)
         dlg.resize(420, 520)
         lay = QVBoxLayout(dlg)
-        lay.addWidget(QLabel("勾选一个或多个（不选=取消）：", dlg))
+        lay.addWidget(QLabel(_ui_t("ui.controller.grid_controller.v2_metrics_checklist_dialog.text_3"), dlg))
         lst = QListWidget(dlg)
         for key, label in candidates:
             it = QListWidgetItem(label, lst)
@@ -1339,8 +1339,8 @@ class GridMixin:
         lay.addWidget(lst, 1)
         bar = QHBoxLayout()
         bar.addStretch()
-        b_cancel = QPushButton("取消", dlg)
-        b_ok = QPushButton("应用", dlg)
+        b_cancel = QPushButton(_ui_t("common.cancel"), dlg)
+        b_ok = QPushButton(_ui_t("dlg.ai_cost.apply"), dlg)
         b_ok.setStyleSheet("font-weight:bold;")
         bar.addWidget(b_cancel)
         bar.addWidget(b_ok)
@@ -1471,15 +1471,22 @@ class GridMixin:
         }.get(str(action), False)
         if available:
             return False
-        message = (
-            f"Cloud cost report action {action!r} has no validated server descriptor; "
-            "local fallback is disabled."
+        action_key = {
+            "capture": "cost_report.action.capture",
+            "open": "cost_report.action.open",
+            "generate": "cost_report.action.generate",
+            "history": "cost_report.action.history",
+            "export": "cost_report.action.export",
+            "delete": "cost_report.action.delete",
+        }.get(str(action), "cost_report.action.generic")
+        message = _ui_t("ui.cloud_action.unavailable.message").format(
+            action=_ui_t(action_key)
         )
         hint = getattr(self, "lbl_table_hint", None)
         if hint is not None:
             hint.setText(message)
             hint.setStyleSheet("color: #b3261e; font-weight: bold;")
-        QMessageBox.warning(self, "Cloud action unavailable", message)
+        QMessageBox.warning(self, _ui_t('ui.cloud_action.unavailable.title'), message)
         return True
 
     def _v2_on_cost_report_capture(self):
@@ -1498,14 +1505,14 @@ class GridMixin:
                 if not authorized:
                     QMessageBox.warning(
                         self,
-                        "Cloud snapshot",
-                        "No authorized project is available for snapshot capture.",
+                        _ui_t('ui.cloud_snapshot.title'),
+                        _ui_t('ui.cloud_snapshot.no_authorized_project'),
                     )
                     return
                 project_id, ok = QInputDialog.getItem(
                     self,
-                    "Cloud snapshot",
-                    "Project ID:",
+                    _ui_t('ui.cloud_snapshot.title'),
+                    _ui_t('ui.cloud_snapshot.project_id_prompt'),
                     authorized,
                     0,
                     False,
@@ -1866,12 +1873,12 @@ class GridMixin:
             reverse=True,
         )
         if not rows:
-            QMessageBox.information(self, "Cloud report history", "No cloud snapshots.")
+            QMessageBox.information(self, _ui_t('ui.cloud_report.history.title'), _ui_t('ui.cloud_report.history.empty'))
             return
         dialog = QDialog(self)
-        dialog.setWindowTitle("Cloud report history")
+        dialog.setWindowTitle(_ui_t('ui.cloud_report.history.title'))
         layout = QVBoxLayout(dialog)
-        layout.addWidget(QLabel("Select an authoritative cloud snapshot:", dialog))
+        layout.addWidget(QLabel(_ui_t('ui.cloud_report.history.select'), dialog))
         listing = QListWidget(dialog)
         for row in rows:
             item = QListWidgetItem(
@@ -1912,9 +1919,8 @@ class GridMixin:
             if not isinstance(descriptor, dict) or not isinstance(payload, dict):
                 QMessageBox.warning(
                     self,
-                    "Cloud report",
-                    "The authoritative snapshot lifecycle is unavailable; "
-                    "local fallback is disabled.",
+                    _ui_t('ui.cloud_report.title'),
+                    _ui_t('ui.cloud_report.lifecycle_unavailable'),
                 )
                 return
             label = str(payload.get("label") or payload.get("created_at") or snapshot_id)
@@ -1966,8 +1972,8 @@ class GridMixin:
             if not self._v2_render_cloud_cost_reports([snapshot_id]):
                 QMessageBox.warning(
                     self,
-                    "Cloud report",
-                    "The selected authoritative snapshot is unavailable; local fallback is disabled.",
+                    _ui_t('ui.cloud_report.title'),
+                    _ui_t('ui.cloud_report.snapshot_unavailable'),
                 )
             return
         import json
@@ -2065,8 +2071,8 @@ class GridMixin:
             ):
                 QMessageBox.information(
                     self,
-                    "Cloud report",
-                    "No verified cloud snapshot is available.",
+                    _ui_t('ui.cloud_report.title'),
+                    _ui_t('ui.cloud_report.no_verified_snapshot'),
                 )
             return
         from PyQt6.QtCore import Qt
@@ -2205,14 +2211,11 @@ class GridMixin:
             if business_api_read_models_enabled(db) and (
                 dynamic_snapshot_result is None or post_snapshot_result is None
             ):
-                from costflow.services.i18n import label as _lbl
 
                 QMessageBox.warning(
                     self,
                     t("dlg.report_generate.title"),
-                    _lbl(
-                        "云端预照已生成，但云端正式报告快照未完成，本次不会进入正式报告历史；正式报告导出也会被禁用。"
-                    ),
+                    _ui_t("ui.chrome.a_cloud_preview_was_generated_but_the_authoritative_cloud_report_snapshot_did_not_complete_this_run_will_not_enter_report_history_and_final_report_export_remains_disabled"),
                 )
             else:
                 QMessageBox.information(
@@ -2225,7 +2228,7 @@ class GridMixin:
             QMessageBox.warning(
                 self,
                 t("dlg.report_generate.failed_title"),
-                t("dlg.report_generate.failed").format(error=e),
+                _ui_error_message('dlg.report_generate.failed', e, context='grid_controller._v2_on_cost_report_generate'),
             )
 
     def _v2_pick_report_versions(self, project_ids, names):
@@ -2402,8 +2405,8 @@ class GridMixin:
             ):
                 QMessageBox.warning(
                     self,
-                    "导出受限",
-                    "正式导出必须基于云端正式报告快照。请先生成正式报告，或从已上传云端的历次报告中打开后再导出。",
+                    _ui_t("ui.controller.grid_controller.v2_on_cost_report_export.title"),
+                    _ui_t("ui.controller.grid_controller.v2_on_cost_report_export.message"),
                 )
                 return
         if fmt == "word":
@@ -2951,7 +2954,7 @@ class GridMixin:
                 if hasattr(self, "_v2_wire_widget_tables"):
                     self._v2_wire_widget_tables(wb)  # 选区合计接入(560 后续)
                 if hasattr(self, "lbl_table_hint"):
-                    self.lbl_table_hint.setText("项目预算工作簿")
+                    self.lbl_table_hint.setText(_ui_t("ui.chrome.project_budget_workbook"))
                     self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
                 return
             # 付款视角(大改造III C): 复合控件(汇总+各项目子标签, 表+图), 同样走栈页。
@@ -2971,7 +2974,7 @@ class GridMixin:
                 if hasattr(self, "_v2_wire_widget_tables"):
                     self._v2_wire_widget_tables(pv)  # 选区合计接入(560 后续)
                 if hasattr(self, "lbl_table_hint"):
-                    self.lbl_table_hint.setText("付款视角")
+                    self.lbl_table_hint.setText(_ui_t("view.payment"))
                     self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
                 return
             # 指标分析(大改造III C2): 建面/基准/合同三子标签复合控件, 走栈页。
@@ -2991,7 +2994,7 @@ class GridMixin:
                 if hasattr(self, "_v2_wire_widget_tables"):
                     self._v2_wire_widget_tables(mw)  # 选区合计接入(560 后续)
                 if hasattr(self, "lbl_table_hint"):
-                    self.lbl_table_hint.setText("指标分析")
+                    self.lbl_table_hint.setText(_ui_t("grid.group.analysis_band"))
                     self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
                 return
             # 成本报告(大改造III D): 拍照对比 + 后评估复合控件, 走栈页。
@@ -3009,7 +3012,7 @@ class GridMixin:
                 except Exception as e:
                     print(f"cost report view load warning: {e}")
                 if hasattr(self, "lbl_table_hint"):
-                    self.lbl_table_hint.setText("成本报告")
+                    self.lbl_table_hint.setText(_ui_t("dlg.dead_queue.entity.report_version"))
                     self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
                 return
             stack.setCurrentWidget(self._v2_dyn_grid)
@@ -4345,43 +4348,57 @@ class GridMixin:
             from costflow.views.grid_columns import ViewMode
 
             cfg = {
-                ViewMode.PROJECT_INFO: ("＋新增项目", "－删除选中项目", True),
-                ViewMode.SUPPLIER: ("＋新增供应商", "－删除选中供应商", True),
-                ViewMode.COST_CODE_DICT: ("＋新增科目", "－删除选中科目", True),
-                ViewMode.CONTRACT_LEDGER: ("＋新增合同", "－删除选中合同", True),
-                ViewMode.WORKER_ROSTER: ("＋新增工人", "－删除选中工人", True),
-                ViewMode.OFF_PROCESS_COST: ("＋新增无流程成本", "－删除选中行", True),
+                ViewMode.PROJECT_INFO: ("tb.master.add_project", "tb.master.delete_project", True),
+                ViewMode.SUPPLIER: ("tb.master.add_vendor", "tb.master.delete_vendor", True),
+                ViewMode.COST_CODE_DICT: (
+                    "tb.master.add_cost_code",
+                    "tb.master.delete_cost_code",
+                    True,
+                ),
+                ViewMode.CONTRACT_LEDGER: (
+                    "tb.master.add_contract",
+                    "tb.master.delete_contract",
+                    True,
+                ),
+                ViewMode.WORKER_ROSTER: ("tb.master.add_worker", "tb.master.delete_worker", True),
+                ViewMode.OFF_PROCESS_COST: (
+                    "tb.master.add_off_process",
+                    "tb.master.delete_row",
+                    True,
+                ),
             }.get(self._v2_view_mode)
             # 导入按钮文案/提示按视角上下文化(让 owner 一眼看懂这是导入「什么」)。
             imp_label = {
                 ViewMode.PROJECT_INFO: (
-                    "从 Excel 导入…",
-                    "从含 Project / Vendor 工作表的 Excel 批量导入标准项目与供应商",
+                    "tb.master.import_excel",
+                    "tb.master.import_project_vendor_tip",
                 ),
                 ViewMode.SUPPLIER: (
-                    "从 Excel 导入…",
-                    "从含 Project / Vendor 工作表的 Excel 批量导入标准项目与供应商",
+                    "tb.master.import_excel",
+                    "tb.master.import_project_vendor_tip",
                 ),
                 ViewMode.COST_CODE_DICT: (
-                    "导入科目释义…",
-                    "从 Excel 导入科目释义字典(按 Cost Code 合并, 保护手动改过的行); 导入后即时重算识别与归类",
+                    "tb.master.import_cost_code_dict",
+                    "tb.master.import_cost_code_dict_tip",
                 ),
-                ViewMode.CONTRACT_LEDGER: ("导入合同台账…", "从 Excel 批量导入合同台账"),
+                ViewMode.CONTRACT_LEDGER: (
+                    "tb.master.import_contract_ledger",
+                    "tb.master.import_contract_ledger_tip",
+                ),
                 ViewMode.WORKER_ROSTER: (
-                    "导入工人名单…",
-                    "从 Excel 批量导入工人名单(列含 工人姓名/工种/日薪/时薪/Cost Code); "
-                    "按姓名+工种合并, 工种自动识别 Cost Code",
+                    "tb.master.import_worker_roster",
+                    "tb.master.import_worker_roster_tip",
                 ),
                 ViewMode.OFF_PROCESS_COST: (
-                    "导入无流程成本…",
-                    "从 Excel 批量导入无流程成本(由你选择各列匹配哪个字段)",
+                    "tb.master.import_off_process",
+                    "tb.master.import_off_process_tip",
                 ),
             }.get(self._v2_view_mode)
         except Exception:
             cfg = None
             imp_label = None
         show = cfg is not None
-        from costflow.services.i18n import label as _lbl  # 条28: 按视角文案随语言翻译
+        from costflow.services.i18n import t
 
         add_btn = getattr(tb, "btn_master_add_row", None)
         del_btn = getattr(tb, "btn_master_del_row", None)
@@ -4389,25 +4406,24 @@ class GridMixin:
         if add_btn is not None:
             add_btn.setVisible(show)
             if cfg:
-                add_btn.setText(_lbl(cfg[0]))
+                add_btn.setText(t(cfg[0]))
                 add_btn.setToolTip(add_btn.text())
         if del_btn is not None:
             del_btn.setVisible(show)
             if cfg:
-                del_btn.setText(_lbl(cfg[1]))
+                del_btn.setText(t(cfg[1]))
                 del_btn.setToolTip(del_btn.text())
         if imp_btn is not None:
             imp_btn.setVisible(show and bool(cfg[2]))
             if cfg and cfg[2] and imp_label:
-                imp_btn.setText(_lbl(imp_label[0]))
-                imp_btn.setToolTip(imp_label[1])
-                imp_btn.setToolTip(_lbl(imp_label[1]))
+                imp_btn.setText(t(imp_label[0]))
+                imp_btn.setToolTip(t(imp_label[1]))
         # 条23: 修改记录按钮在所有可编辑主数据视角显示(增/删/改记录 + 恢复被删行)。
         log_btn = getattr(tb, "btn_master_changelog", None)
         if log_btn is not None:
             log_btn.setVisible(show)
-            log_btn.setToolTip(_lbl("查看增/删/改记录，并可恢复被删除的行(条23)"))
-            log_btn.setText(_lbl("查看修改记录…"))
+            log_btn.setToolTip(_ui_t("ui.chrome.view_add_delete_edit_logs_and_restore_deleted_rows_item_23"))
+            log_btn.setText(_ui_t("ui.chrome.view_change_log"))
 
     def _v2_update_metric_mode_button(self) -> None:
         btn = getattr(self, "_v2_metric_mode_btn", None)
@@ -4665,21 +4681,21 @@ class GridMixin:
         # #16b: 付款/预算/报告无主 grid 且无自带冻结 → 禁用冻结按钮, 防错乱。
         if target is None:
             btn.setEnabled(False)
-            btn.setText("冻结到当前列")
+            btn.setText(_ui_t("ui.chrome.freeze_to_current_column"))
             btn.setStyleSheet("")
-            btn.setToolTip("本视图不支持冻结列")
+            btn.setToolTip(_ui_t("ui.controller.grid_controller.v2_update_freeze_status.tooltip"))
             return
         btn.setEnabled(True)
         if target == "metrics":
             # 指标分析: 文案随当前子标签自己的冻结状态(各子标签独立)。
             mw = getattr(self, "_v2_metrics_widget", None)
             n = mw.frozen_count_current() if mw is not None else 0
-        btn.setToolTip("把表格当前选中列以左的所有列固定在左侧不随横向滚动；已冻结时点此取消冻结")
+        btn.setToolTip(_ui_t("ui.chrome.fix_all_columns_left_of_the_currently_selected_column_click_again_to_unfreeze"))
         if n <= 0:
-            btn.setText("冻结到当前列")
+            btn.setText(_ui_t("ui.chrome.freeze_to_current_column"))
             btn.setStyleSheet("")
         else:
-            btn.setText(f"取消冻结（前 {n} 列）")
+            btn.setText(_ui_t("ui.controller.grid_controller.v2_update_freeze_status.text").format(column_count=n))
             btn.setStyleSheet("color: #1a73e8; font-weight: bold;")
 
     def _v2_apply_frozen_count_for_mode(self) -> None:
@@ -5023,12 +5039,12 @@ class GridMixin:
         if self._costflow_projects is not None:
             options = [p.display for p in self._costflow_projects.parent_projects()]
         if not options:
-            QMessageBox.information(self, "项目映射", "Project 表暂无可选项目。")
+            QMessageBox.information(self, _ui_t("ui.chrome.project_mapping"), _ui_t("ui.chrome.no_available_projects_in_project_table"))
             return
         choice, ok = QInputDialog.getItem(
             self,
-            "调整项目映射",
-            f"将原始项目名「{raw_token}」映射到：",
+            _ui_t("ui.controller.grid_controller.v2_adjust_project_mapping.title"),
+            _ui_t("ui.controller.grid_controller.v2_adjust_project_mapping.prompt").format(raw_project_name=raw_token),
             options,
             0,
             False,

@@ -17,7 +17,7 @@ import base64
 import io
 import logging
 
-from costflow.services.i18n import current_language, label_for_language
+from costflow.services.i18n import current_language, t_for_language
 
 log = logging.getLogger(__name__)
 
@@ -73,8 +73,8 @@ def _lang(language: str | None) -> str:
     return language or current_language()
 
 
-def _lbl(text: str, language: str | None) -> str:
-    return label_for_language(text, _lang(language))
+def _tr(key: str, language: str | None, default: str) -> str:
+    return t_for_language(key, _lang(language), default)
 
 
 def _bar_value_labels(ax, xs, values, *, color="#202124") -> None:
@@ -109,7 +109,7 @@ def pie_png(
         colors=_PIE[: len(items)],
         textprops={"fontsize": 8},
     )
-    ax.set_title(title or _lbl("动态成本按费用类别构成", language), fontsize=10)
+    ax.set_title(title or _tr('report.text.dynamic_cost_mix', language, '动态成本按费用类别构成'), fontsize=10)
     return _to_data_uri(fig)
 
 
@@ -126,18 +126,18 @@ def bar_budget_vs_dynamic_png(l1_agg: dict, *, language: str | None = None) -> s
     dynamics = [float((l1_agg[k] or {}).get("dynamic", 0.0) or 0.0) for k in keys]
     x = list(range(len(keys)))
     w = 0.38
-    ax.bar([i - w / 2 for i in x], budgets, width=w, color=_BUDGET, label=_lbl("预算", language))
+    ax.bar([i - w / 2 for i in x], budgets, width=w, color=_BUDGET, label=_tr('report.text.budget', language, '预算'))
     ax.bar(
         [i + w / 2 for i in x],
         dynamics,
         width=w,
         color=_DYNAMIC,
-        label=_lbl("动态成本", language),
+        label=_tr('report.text.dynamic_cost', language, '动态成本'),
     )
     ax.set_xticks(x)
     ax.set_xticklabels([_label(l1_agg, k) for k in keys], rotation=45, ha="right", fontsize=8)
     ax.legend(fontsize=8)
-    ax.set_title(_lbl("本次动态成本 vs 预算（一级科目）", language), fontsize=10)
+    ax.set_title(_tr('report.text.current_dynamic_cost_vs_budget_l1_subjects', language, '本次动态成本 vs 预算（一级科目）'), fontsize=10)
     ax.grid(axis="y", linestyle=":", alpha=0.4)
     return _to_data_uri(fig)
 
@@ -166,20 +166,20 @@ def bar_current_vs_previous_png(
         prev,
         width=w,
         color=_PREV,
-        label=_lbl("上次拍照", language),
+        label=_tr('report.text.previous_snapshot', language, '上次拍照'),
     )
     ax.bar(
         [i + w / 2 for i in x],
         now,
         width=w,
         color=_DYNAMIC,
-        label=_lbl("本次拍照", language),
+        label=_tr('report.text.current_snapshot', language, '本次拍照'),
     )
     labels = [_label(l1_now, k) if k in (l1_now or {}) else _label(l1_prev, k) for k in keys]
     ax.set_xticks(x)
     ax.set_xticklabels(labels, rotation=45, ha="right", fontsize=8)
     ax.legend(fontsize=8)
-    ax.set_title(_lbl("本次 vs 上次拍照 动态成本（一级科目）", language), fontsize=10)
+    ax.set_title(_tr('report.text.current_vs_previous_snapshot_dynamic_cost_l1_subjects', language, '本次 vs 上次拍照 动态成本（一级科目）'), fontsize=10)
     ax.grid(axis="y", linestyle=":", alpha=0.4)
     return _to_data_uri(fig)
 
@@ -197,14 +197,14 @@ def history_png(series: dict, *, language: str | None = None) -> str:
     ax = fig.add_subplot(111)
     x = list(range(len(labels)))
     colors = [_OVER if (budget_line and d > budget_line) else _DYNAMIC for d in dynamics]
-    ax.bar(x, dynamics, color=colors, width=0.6, label=_lbl("动态成本", language))
+    ax.bar(x, dynamics, color=colors, width=0.6, label=_tr('report.text.dynamic_cost', language, '动态成本'))
     ax.plot(
         x,
         dynamics,
         color="#264478",
         marker="o",
         linewidth=1.6,
-        label=_lbl("动态趋势", language),
+        label=_tr('report.text.dynamic_trend', language, '动态趋势'),
     )
     if budget_line:
         ax.axhline(
@@ -212,7 +212,7 @@ def history_png(series: dict, *, language: str | None = None) -> str:
             color=_BUDGET,
             linestyle="--",
             linewidth=1.6,
-            label=_lbl("预算", language),
+            label=_tr('report.text.budget', language, '预算'),
         )
     # 条17: 留出柱顶空间再标金额, 避免数字被画布上沿裁掉。
     ymax = max(dynamics + ([budget_line] if budget_line else [])) or 1.0
@@ -221,6 +221,6 @@ def history_png(series: dict, *, language: str | None = None) -> str:
     ax.set_xticks(x)
     ax.set_xticklabels(labels, rotation=45, ha="right", fontsize=8)
     ax.legend(fontsize=8, loc="upper left")
-    ax.set_title(_lbl("历次拍照动态成本（柱超预算线 = 超支）", language), fontsize=10)
+    ax.set_title(_tr('report.text.dynamic_cost_across_snapshots_bars_above_the_budget_line_are_over_budget', language, '历次拍照动态成本（柱超预算线 = 超支）'), fontsize=10)
     ax.grid(axis="y", linestyle=":", alpha=0.4)
     return _to_data_uri(fig)

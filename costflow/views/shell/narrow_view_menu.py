@@ -10,6 +10,7 @@ from __future__ import annotations
 from PyQt6.QtCore import QSize, Qt, pyqtSignal
 from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QToolButton, QVBoxLayout
 
+from costflow.services.i18n import t as _ui_t
 from costflow.views.shell.sidebar_icons import make_icon
 
 
@@ -32,7 +33,7 @@ NARROW_VIEWS = (
     ("cost_code", "科目视角", "", "dict"),
     ("contract_ledger", "合同台账", "", "contract"),
     ("flow", "流程视角", "", "flow"),
-    ("off_process_cost", "无流程付款", "", "payment"),
+    ("off_process_cost", "无流程成本", "", "payment"),
     ("supplier", "供应商视角", "", "vendor"),
     ("fee_category", "费用类别视角", "", "type"),
     ("payment", "付款视角", "", "payment"),
@@ -54,6 +55,8 @@ class NarrowViewMenu(QFrame):
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setFixedWidth(WIDTH)
         self._active = ""
+        self._scope_value = ""
+        self._scope_template_key: str | None = None
         self._rows: list[tuple[QToolButton, str, str]] = []  # (btn, key, icon)
         self._build()
         self._apply_style()
@@ -72,7 +75,7 @@ class NarrowViewMenu(QFrame):
         self.btn_collapse = QToolButton(self)
         self.btn_collapse.setObjectName("NvCollapse")
         self.btn_collapse.setText("«")
-        self.btn_collapse.setToolTip("收起")
+        self.btn_collapse.setToolTip(_ui_t("nav.collapse", "收起"))
         self.btn_collapse.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_collapse.setFixedSize(22, 22)
         self.btn_collapse.clicked.connect(self.collapseRequested.emit)
@@ -85,6 +88,8 @@ class NarrowViewMenu(QFrame):
             btn.setProperty("active", "false")
             tkey = f"cost_report.{sub}" if view_mode == "cost_report" else f"view.{view_mode}"
             tlabel = _t(tkey, label)  # 跟随中/EN(view.* / cost_report.* 词条已注册)
+            btn.setProperty("i18n_key", tkey)
+            btn.setProperty("i18n_fallback", label)
             btn.setText(tlabel)
             btn.setIcon(make_icon(icon, _ICON, 20))
             btn.setIconSize(QSize(20, 20))
@@ -99,8 +104,29 @@ class NarrowViewMenu(QFrame):
             self._rows.append((btn, key, icon))
         v.addStretch(1)
 
-    def set_scope_label(self, text: str) -> None:
-        self.lbl_scope.setText(text)
+    def retranslate(self) -> None:
+        """Retranslate system view labels without changing the business scope label."""
+        self.btn_collapse.setToolTip(_ui_t("nav.collapse", "收起"))
+        self._render_scope_label()
+        for btn, _key, _icon in self._rows:
+            i18n_key = str(btn.property("i18n_key") or "")
+            fallback = str(btn.property("i18n_fallback") or "")
+            label = _t(i18n_key, fallback)
+            btn.setText(label)
+            btn.setToolTip(label)
+
+    def set_scope_label(self, text: str, *, template_key: str | None = None) -> None:
+        self._scope_value = text
+        self._scope_template_key = template_key
+        self._render_scope_label()
+
+    def _render_scope_label(self) -> None:
+        if self._scope_template_key:
+            self.lbl_scope.setText(
+                _ui_t(self._scope_template_key, "{scope}汇总").format(scope=self._scope_value)
+            )
+        else:
+            self.lbl_scope.setText(self._scope_value)
 
     def set_active_view(self, view_mode: str, sub_mode: str) -> None:
         """恢复高亮(体验感#1: 展开侧边栏重开级联时, 高亮上次选中的视角), 不发信号。"""

@@ -25,7 +25,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ..db import ConflictLogDAO
-from ..services.i18n import label, t
+from ..services.i18n import t
 from ..services.ports import ConflictEntry
 from ..services.repository_adapters import SQLiteConflictMutationAdapter
 from ..services.use_cases import ConflictResolutionUseCase
@@ -144,7 +144,7 @@ def _translate_note(text: str) -> str:
     key = _KNOWN_NOTE_KEYS.get(text)
     if key:
         return t(key, text)
-    return label(text)
+    return text
 
 
 def _row_summary(row: dict) -> str:

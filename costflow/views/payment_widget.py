@@ -22,14 +22,22 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from costflow.services.i18n import t_for_language as _ui_t_for_language
+
 from ..services.payment_timeline import (
     GRANULARITIES,
     GRANULARITY_LABELS,
     MonthlyPaymentTimeline,
     merge_timelines,
+    period_label_for_language,
 )
 from .payment_chart import payment_chart_widget
-from .payment_view import build_payment_columns, build_payment_rows, is_payment_total_row
+from .payment_view import (
+    build_payment_columns,
+    build_payment_rows,
+    is_payment_total_row,
+    payment_column_title_for_language,
+)
 from .table_column_filter import attach_excel_column_filter
 
 SUMMARY_TAB_LABEL = "汇总"
@@ -99,7 +107,7 @@ class PaymentViewWidget(QWidget):
 
     def retranslate(self) -> None:
         """Update visible chrome in place without reloading payment data."""
-        from costflow.services.i18n import current_language, label_for_language, t
+        from costflow.services.i18n import current_language, t
 
         self._gran_label.setText(t("wd.payment.gran_label"))
         # 粒度下拉项按当前语言重设(userData=g 不变, 仅显示文字)。
@@ -142,11 +150,11 @@ class PaymentViewWidget(QWidget):
         return [self._tabs.tabText(i) for i in range(self._tabs.count())]
 
     def _summary_text_for_language(self, language: str) -> str:
-        from costflow.services.i18n import label_for_language, t_for_language
+        from costflow.services.i18n import t_for_language
 
         timelines, _desc, _names = self._loaded
         if not timelines:
-            return label_for_language("付款视角：当前没有付款数据（请先筛选含数据的项目）。", language)
+            return _ui_t_for_language("ui.chrome.payments_no_payment_data_is_available_in_the_current_scope_select_projects_that_contain_payment_data", language)
         merged = merge_timelines(timelines, granularity=self.current_granularity())
         paid = sum(float(v or 0.0) for v in merged.code_total.values())
         gran = t_for_language(
@@ -154,12 +162,11 @@ class PaymentViewWidget(QWidget):
             language,
             GRANULARITY_LABELS.get(self.current_granularity(), "月"),
         )
-        return label_for_language(
-            (
-                f"当前展示：付款视角 · 项目 {len(timelines):,} · "
-                f"Cost Code {len(merged.by_code):,} · 累计已付款 {paid:,.2f} · 时间粒度 {gran}"
-            ),
-            language,
+        return t_for_language("wd.payment.summary_status", language).format(
+            project_count=len(timelines),
+            code_count=len(merged.by_code),
+            paid=paid,
+            granularity=gran,
         )
 
     def _tab_timeline(self, index: int) -> MonthlyPaymentTimeline | None:
@@ -180,8 +187,11 @@ class PaymentViewWidget(QWidget):
     def _retranslate_tab_content(self, index: int, language: str) -> None:
         from PyQt6.QtWidgets import QLabel, QTableView
 
+        from costflow.services.i18n import t_for_language
+
         from .payment_chart import monthly_totals
 
+        timelines, _desc, _names = self._loaded
         page = self._tabs.widget(index)
         if page is None:
             return
@@ -201,10 +211,7 @@ class PaymentViewWidget(QWidget):
                 self._tabs.setTabText(index, t_for_language("wd.payment.more_tab", language))
             else:
                 placeholder.setText(
-                    label_for_language(
-                        "图表需要 matplotlib —— 请运行： pip install matplotlib",
-                        language,
-                    )
+                    _ui_t_for_language("ui.chrome.charts_require_matplotlib_run_pip_install_matplotlib", language)
                 )
             return
         chart = None
@@ -236,33 +243,50 @@ class PaymentViewWidget(QWidget):
                 if len(texts) > 1:
                     texts[1].set_text(t_for_language("wd.payment.chart_legend_line", language))
             if months:
-                ax.set_xticklabels(months, rotation=45, ha="right", fontsize=8)
+                ax.set_xticklabels(
+                    [
+                        period_label_for_language(
+                            month, self.current_granularity(), language
+                        )
+                        for month in months
+                    ],
+                    rotation=45,
+                    ha="right",
+                    fontsize=8,
+                )
             chart.draw_idle()
         elif isinstance(chart, QLabel):
-            chart.setText(label_for_language(chart.text(), language))
+            chart.setText(
+                _ui_t_for_language(
+                    "ui.chrome.charts_require_matplotlib_run_pip_install_matplotlib",
+                    language,
+                )
+            )
 
     def _retranslate_table_view(
         self, view: QTableView, timeline: MonthlyPaymentTimeline | None, language: str
     ) -> None:
-        from costflow.services.i18n import label_for_language
-
         model = view.model()
         if model is None or timeline is None:
             return
-        cols = build_payment_columns(timeline.months)
-        model.setHorizontalHeaderLabels([label_for_language(c.label, language) for c in cols])
+        cols = build_payment_columns(
+            timeline.months, language=language, granularity=self.current_granularity()
+        )
+        model.setHorizontalHeaderLabels(
+            [payment_column_title_for_language(c, language) for c in cols]
+        )
         last = model.rowCount() - 1
         if last >= 0:
             first = model.item(last, 0)
             if first is not None and first.text() in {"合计", "Total"}:
-                first.setText(label_for_language("合计", language))
+                first.setText(_ui_t_for_language("grid.column.collapsed_total", language))
 
     def _on_jump_clicked(self) -> None:
         """条 2: WPS 式快速跳转——弹可搜索项目清单, 选中即跳到该项目标签。"""
         from PyQt6.QtWidgets import QDialog, QMessageBox
 
-        from costflow.views.project_picker_dialog import ProjectPickerDialog
         from costflow.services.i18n import t
+        from costflow.views.project_picker_dialog import ProjectPickerDialog
 
         projects = []
         for i in range(self._tabs.count()):
@@ -390,7 +414,9 @@ class PaymentViewWidget(QWidget):
         desc_by_code: dict[str, str] | None,
         amounts_by_code: dict[str, dict] | None = None,
     ) -> QTableView:
-        cols = build_payment_columns(timeline.months)
+        cols = build_payment_columns(
+            timeline.months, granularity=self.current_granularity()
+        )
         # 付款合计预算用项目预算工作簿合计(锚, 与科目 footer 同源); 汇总标签的合并时间轴查不到 pid →
         # None 退回叶子去重和。
         _pid = getattr(timeline, "project_id", "") or ""
@@ -409,9 +435,12 @@ class PaymentViewWidget(QWidget):
             incurred_total=incurred_total,
         )
         model = QStandardItemModel(len(rows), len(cols), self)
-        from costflow.services.i18n import label as _lbl  # 条28: 列名随语言翻译
+        from costflow.services.i18n import current_language
 
-        model.setHorizontalHeaderLabels([_lbl(c.label) for c in cols])
+        language = current_language()
+        model.setHorizontalHeaderLabels(
+            [payment_column_title_for_language(c, language) for c in cols]
+        )
         right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         from PyQt6.QtGui import QBrush, QColor
 
@@ -473,7 +502,7 @@ class PaymentViewWidget(QWidget):
             ExportColumn,
             ExportSheet,
         )
-        from ..services.i18n import current_language, label_for_language, t_for_language
+        from ..services.i18n import current_language, t_for_language
 
         timelines, desc, names = self._loaded
         if not timelines:
@@ -483,7 +512,9 @@ class PaymentViewWidget(QWidget):
         def _sheet(
             name: str, timeline: MonthlyPaymentTimeline, amounts: dict | None
         ) -> ExportSheet:
-            cols = build_payment_columns(timeline.months)
+            cols = build_payment_columns(
+                timeline.months, language=lang, granularity=self.current_granularity()
+            )
             budget_total = self._budget_total_by_project.get(
                 getattr(timeline, "project_id", "") or ""
             )
@@ -499,7 +530,7 @@ class PaymentViewWidget(QWidget):
             ecols = [
                 ExportColumn(
                     c.key,
-                    label_for_language(c.label, lang),
+                    payment_column_title_for_language(c, lang),
                     width_chars=max(4.0, round((getattr(c, "width", 90) or 90) / 7.0, 1)),
                     align=getattr(c, "align", "left"),
                 )
@@ -507,7 +538,7 @@ class PaymentViewWidget(QWidget):
             ]
             erows = [[ExportCell(value=row.cells.get(c.key, "")) for c in cols] for row in rows]
             sheet = ExportSheet(
-                name=label_for_language(name, lang),
+                name=name,
                 columns=ecols,
                 rows=erows,
                 freeze_header_rows=1,

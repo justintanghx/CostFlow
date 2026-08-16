@@ -16,6 +16,7 @@ import time
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import QAbstractItemView, QDialog
 
+from costflow.services.i18n import t as _ui_t
 from costflow.text_utils import clean_text
 from costflow.views.app_widgets import SearchDialog
 
@@ -199,7 +200,7 @@ class FilteringMixin:
         self._v2_summary_drilldown_label = ""
         self.save_dir = ""
         if hasattr(self, "lbl_dir_status"):
-            self.lbl_dir_status.setText("尚未选择保存路径")
+            self.lbl_dir_status.setText(_ui_t("ui.chrome.save_path_not_selected_yet"))
             self.lbl_dir_status.setStyleSheet("color: #d93025; font-weight: bold;")
         if self._v2_combo_panel is not None:
             try:
@@ -219,11 +220,13 @@ class FilteringMixin:
         if not hasattr(self, "lbl_table_hint"):
             return
         if show:
+            self._v2_project_select_hint_active = True
             self.lbl_table_hint.setText(
-                "请先在「项目 + 数据源」页勾选至少一个项目，数据展示栏才会加载数据。"
+                _ui_t("ui.chrome.please_first_select_at_least_one_project_on_the_project_data_source_page_the_data_display_panel_will_load_data_after_selection")
             )
             self.lbl_table_hint.setStyleSheet("color: #d93025; font-weight: bold;")
-        elif not self.lbl_table_hint.text().startswith("当前显示"):
+        elif getattr(self, "_v2_project_select_hint_active", False):
+            self._v2_project_select_hint_active = False
             self.lbl_table_hint.setText("")
             self.lbl_table_hint.setStyleSheet("")
 
@@ -330,12 +333,19 @@ class FilteringMixin:
     @staticmethod
     def _v2_project_filter_match(state, *, addr_text: str = ""):
         """Match project filter terms against each ``|``-separated token."""
-        from costflow.views.project_filter import MATCH_EXACT, MODE_EXCLUDE, project_name_matches
+        from costflow.views.project_filter import (
+            MATCH_EXACT,
+            MODE_EXCLUDE,
+            _canonical_match_mode,
+            _canonical_mode,
+            project_name_matches,
+        )
 
         selected = getattr(state, "selected_names", set()) or set()
         if not selected:
             return True
-        match_mode = getattr(state, "match_mode", MATCH_EXACT) or MATCH_EXACT
+        match_mode = _canonical_match_mode(getattr(state, "match_mode", MATCH_EXACT))
+        mode = _canonical_mode(getattr(state, "mode", ""))
         tokens = [t.strip() for t in (addr_text or "").split("|") if t.strip()]
         if match_mode == MATCH_EXACT:
             selected_cf = {str(term).casefold() for term in selected}
@@ -346,7 +356,7 @@ class FilteringMixin:
                 for token in tokens
                 for term in selected
             )
-        if state.mode == MODE_EXCLUDE:
+        if mode == MODE_EXCLUDE:
             return not hit
         return hit  # MODE_INCLUDE 默认
 
@@ -365,13 +375,19 @@ class FilteringMixin:
 
         Keep the matching rules here in sync with :meth:`_v2_project_filter_match`.
         """
-        from costflow.views.project_filter import MATCH_EXACT, MODE_EXCLUDE, project_name_matches
+        from costflow.views.project_filter import (
+            MATCH_EXACT,
+            MODE_EXCLUDE,
+            _canonical_match_mode,
+            _canonical_mode,
+            project_name_matches,
+        )
 
         selected = getattr(state, "selected_names", set()) or set()
         if not selected:
             return lambda _text: True
-        match_mode = getattr(state, "match_mode", MATCH_EXACT) or MATCH_EXACT
-        exclude = state.mode == MODE_EXCLUDE
+        match_mode = _canonical_match_mode(getattr(state, "match_mode", MATCH_EXACT))
+        exclude = _canonical_mode(getattr(state, "mode", "")) == MODE_EXCLUDE
         cache: dict = {}
 
         if match_mode == MATCH_EXACT:
@@ -711,7 +727,7 @@ class FilteringMixin:
         owner = self._v2_resolve_header_owner(state_owner)
         try:
             from costflow.views.excel_header_menu import SORT_NONE, ExcelHeaderMenu
-            from costflow.views.grid_columns import COLUMN_BY_KEY
+            from costflow.views.grid_columns import COLUMN_BY_KEY, column_title
         except Exception as e:
             print(f"_v2_show_grid_header_menu import warning: {e}")
             return
@@ -758,7 +774,7 @@ class FilteringMixin:
         current_sort = header_sorts.get(col_key, SORT_NONE)
         dlg = ExcelHeaderMenu(
             col_key,
-            col.label,
+            column_title(col.key, col.label),
             values,
             current_sort=current_sort,
             candidate_colors=colors,
@@ -826,7 +842,21 @@ class FilteringMixin:
         if pf is None:
             return
         try:
-            names = list(payload.get("selected_names") or [])
+            from costflow.constants import (
+                EMPTY_PROJECT_BUCKET_ID,
+                LEGACY_EMPTY_PROJECT_LABEL,
+                LEGACY_UNMATCHED_PROJECT_LABEL,
+                UNMATCHED_PROJECT_BUCKET_ID,
+            )
+
+            legacy_identities = {
+                LEGACY_EMPTY_PROJECT_LABEL: EMPTY_PROJECT_BUCKET_ID,
+                LEGACY_UNMATCHED_PROJECT_LABEL: UNMATCHED_PROJECT_BUCKET_ID,
+            }
+            names = [
+                legacy_identities.get(str(name), str(name))
+                for name in (payload.get("selected_names") or [])
+            ]
             if names:
                 pf.set_confirmed_names(names, emit=True)
         except Exception as e:
@@ -872,22 +902,24 @@ class FilteringMixin:
             return
         sorts = getattr(self, "_v2_grid_header_sorts", {}) or {}
         if not sorts:
-            lbl.setText("排序：无")
+            lbl.setText(_ui_t("dlg.scoped.sort.none"))
             lbl.setStyleSheet("color:#5f6368;")
-            lbl.setToolTip("尚未设置多级排序")
+            lbl.setToolTip(_ui_t("status.sort.none_tip"))
             return
         try:
+            from costflow.views.grid_columns import column_title
+
             cols = self._v2_dyn_grid.grid_model().columns() if self._v2_dyn_grid else []
-            label_by_key = {c.key: c.label for c in cols}
+            label_by_key = {c.key: column_title(c.key, c.label) for c in cols}
         except Exception:
             label_by_key = {}
         parts = []
         for i, (key, direction) in enumerate(sorts.items(), start=1):
             arrow = "▲" if direction != "desc" else "▼"
             parts.append(f"{i}.{label_by_key.get(key, key)}{arrow}")
-        lbl.setText("排序：" + " → ".join(parts))
+        lbl.setText(_ui_t("status.sort.active").format(parts=" → ".join(parts)))
         lbl.setStyleSheet("color:#1A3A6C;font-weight:bold;")
-        lbl.setToolTip("多级排序优先级（从左到右）。点击右侧『清空排序』可一次性清除全部排序。")
+        lbl.setToolTip(_ui_t("ui.chrome.multi_level_sort_priority_left_to_right_click_clear_sort_on_the_right_to_remove_all_sorts_at_once"))
 
     def _v2_clear_all_header_sorts(self) -> None:
         """清空当前视角的全部多级排序条件并立即刷新。"""
@@ -923,7 +955,7 @@ class FilteringMixin:
                 state = pf.state()
                 names = getattr(state, "selected_names", set()) or set()
                 if names:
-                    parts.append(f"项目 {len(names)}")
+                    parts.append(_ui_t("status.filter.part_projects").format(count=len(names)))
             except Exception:
                 pass
         cp = getattr(self, "_v2_combo_panel", None)
@@ -931,29 +963,29 @@ class FilteringMixin:
             try:
                 cond_count = len([c for c in cp.conditions() if not c.is_empty()])
                 if cond_count:
-                    parts.append(f"组合 {cond_count}")
+                    parts.append(_ui_t("status.filter.part_combos").format(count=cond_count))
             except Exception:
                 pass
         header_filters = getattr(self, "_v2_grid_header_filters", {}) or {}
         if header_filters:
-            parts.append(f"表头筛 {len(header_filters)}")
+            parts.append(_ui_t("status.filter.part_headers").format(count=len(header_filters)))
         header_sorts = getattr(self, "_v2_grid_header_sorts", {}) or {}
         if header_sorts:
-            parts.append(f"排序 {len(header_sorts)}")
+            parts.append(_ui_t("status.filter.part_sorts").format(count=len(header_sorts)))
         display_state = getattr(self, "_v2_summary_display_filter", None)
         if display_state and any(
             getattr(display_state, attr, None)
             for attr in ("cost_owners", "project_types", "project_ids")
         ):
-            parts.append("汇总展示")
+            parts.append(_ui_t("status.filter.part_summary_display"))
         if not parts:
-            lbl.setText("筛选：无")
+            lbl.setText(_ui_t("dlg.scoped.filter.none"))
             lbl.setStyleSheet("color:#5f6368;")
-            lbl.setToolTip("尚未设置额外筛选。点击「查看筛选」可查看详情。")
+            lbl.setToolTip(_ui_t("ui.chrome.no_additional_filters_configured_click_view_filters_to_see_details"))
             return
-        lbl.setText("筛选：" + " · ".join(parts))
+        lbl.setText(_ui_t("status.filter.active").format(parts=" · ".join(parts)))
         lbl.setStyleSheet("color:#1A3A6C;font-weight:bold;")
-        lbl.setToolTip("当前视角活跃筛选摘要。点击「查看筛选」查看完整条件。")
+        lbl.setToolTip(_ui_t("status.filter.active_tip"))
 
     def _v2_clear_all_view_filters(self) -> None:
         """Clear combo/header/summary-display filters for the active view."""
@@ -1136,7 +1168,8 @@ class FilteringMixin:
         self._v2_perf("legacy_filter.full", start, records=len(filtered))
 
     def _v2_update_sort_status_label(self) -> None:
-        from costflow.services.i18n import label, t
+        from costflow.services.i18n import current_language, t
+        from costflow.views.grid_columns import column_title_for_language
 
         lbl = getattr(self, "_v2_sort_status", None)
         if lbl is None:
@@ -1149,7 +1182,11 @@ class FilteringMixin:
             return
         try:
             cols = self._v2_dyn_grid.grid_model().columns() if self._v2_dyn_grid else []
-            label_by_key = {c.key: label(c.label) for c in cols}
+            language = current_language()
+            label_by_key = {
+                c.key: column_title_for_language(c.key, c.label, language)
+                for c in cols
+            }
         except Exception:
             label_by_key = {}
         parts = []

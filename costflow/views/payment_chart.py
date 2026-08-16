@@ -11,7 +11,13 @@ import logging
 
 from PyQt6.QtWidgets import QLabel, QWidget
 
-from ..services.payment_timeline import GRANULARITY_LABELS, MonthlyPaymentTimeline
+from costflow.services.i18n import t as _ui_t
+
+from ..services.payment_timeline import (
+    GRANULARITY_LABELS,
+    MonthlyPaymentTimeline,
+    period_label_for_language,
+)
 
 log = logging.getLogger(__name__)
 
@@ -53,6 +59,11 @@ def _build_payment_figure(timeline: MonthlyPaymentTimeline, granularity: str):
     from ..services.i18n import t
 
     months, totals = monthly_totals(timeline)
+    from costflow.services.i18n import current_language
+
+    display_months = [
+        period_label_for_language(month, granularity, current_language()) for month in months
+    ]
     period_label = t(f"gran.{granularity}", GRANULARITY_LABELS.get(granularity, "月"))
     try:
         import matplotlib
@@ -83,12 +94,12 @@ def _build_payment_figure(timeline: MonthlyPaymentTimeline, granularity: str):
             label=t("wd.payment.chart_legend_line"),
         )
         ax.set_xticks(x)
-        ax.set_xticklabels(months, rotation=45, ha="right", fontsize=8)
+        ax.set_xticklabels(display_months, rotation=45, ha="right", fontsize=8)
         ax.legend(fontsize=8, loc="upper left")
     ax.set_title(t("wd.payment.chart_title").format(p=period_label), fontsize=10)
     ax.grid(axis="y", linestyle=":", alpha=0.4)
     fig.tight_layout()
-    return fig, ax, bars, months, totals
+    return fig, ax, bars, display_months, totals
 
 
 def payment_chart_widget(
@@ -107,13 +118,13 @@ def payment_chart_widget(
         from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
     except Exception as e:  # pragma: no cover - 仅在未装 matplotlib 时走到
         log.info("matplotlib 不可用, 付款视角图表降级: %s", e)
-        lbl = QLabel("图表需要 matplotlib —— 请运行: pip install matplotlib", parent)
+        lbl = QLabel(_ui_t("payment.chart.matplotlib_required"), parent)
         lbl.setStyleSheet("color:#9aa0a6; padding:12px;")
         return lbl
 
-    fig, ax, bars, months, totals = _build_payment_figure(timeline, granularity)
+    fig, ax, bars, display_months, totals = _build_payment_figure(timeline, granularity)
     if fig is None:
-        lbl = QLabel("图表需要 matplotlib —— 请运行: pip install matplotlib", parent)
+        lbl = QLabel(_ui_t("payment.chart.matplotlib_required"), parent)
         lbl.setStyleSheet("color:#9aa0a6; padding:12px;")
         return lbl
     canvas = FigureCanvasQTAgg(fig)
@@ -137,7 +148,7 @@ def payment_chart_widget(
                 if event.inaxes is not ax:
                     idx = None
                 else:
-                    idx = _bar_index_at(event.xdata, len(months))
+                    idx = _bar_index_at(event.xdata, len(display_months))
                 if idx == state["hot"]:
                     return
                 # 复位旧高亮。
@@ -149,7 +160,7 @@ def payment_chart_widget(
                 else:
                     bars[idx].set_color(_BAR_HOVER_COLOR)
                     annot.xy = (idx, totals[idx])
-                    annot.set_text(f"{months[idx]}\n${totals[idx]:,.2f}")
+                    annot.set_text(f"{display_months[idx]}\n${totals[idx]:,.2f}")
                     annot.set_visible(True)
                 canvas.draw_idle()
             except Exception:  # pragma: no cover — 交互异常不应影响展示

@@ -30,6 +30,50 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
+from costflow.services.error_guard import (
+    safe_error_message as _ui_error_message,
+)
+from costflow.services.i18n import t as _ui_t
+
+
+def _local_save_report_text(report) -> str:
+    """Render a semantic local-save report without exposing backend exceptions."""
+
+    lines = [
+        _ui_t("ui.persistence.save.summary").format(
+            cells=int(getattr(report, "cells_written", 0) or 0),
+            records=int(getattr(report, "records_touched", 0) or 0),
+        ),
+        _ui_t("ui.persistence.save.target").format(
+            path=str(getattr(report, "file_path", "") or "")
+        ),
+    ]
+    backup_path = str(getattr(report, "backup_path", "") or "")
+    if backup_path:
+        lines.append(_ui_t("ui.persistence.save.backup").format(path=backup_path))
+    errors = tuple(getattr(report, "errors", ()) or ())
+    if errors:
+        lines.append(_ui_t("ui.persistence.save.issues"))
+    for error in errors:
+        values = dict(error) if isinstance(error, dict) else {}
+        reason_code = str(values.get("reason_code") or "unexpected")
+        key = f"ui.persistence.save.error.{reason_code}"
+        params = dict(values.get("params") or {})
+        try:
+            message = _ui_t(key).format(**params)
+        except (KeyError, ValueError):
+            message = _ui_t("ui.persistence.save.error.unexpected")
+        diagnostics_id = str(values.get("diagnostics_id") or "")
+        if diagnostics_id:
+            message = _ui_t("error.message.with_diagnostics").format(
+                message=message,
+                diagnostics=_ui_t("error.detail.diagnostics_reference").format(
+                    diagnostics_id=diagnostics_id
+                ),
+            )
+        lines.append(f"  • {message}")
+    return "\n".join(lines)
+
 
 class PersistenceMixin:
     """DB-dirty tracking, cache snapshots, local save and cloud sync glue."""
@@ -439,11 +483,11 @@ class PersistenceMixin:
     def _v2_open_cache_folder(self) -> None:
         cache = getattr(self, "_costflow_cache", None)
         if cache is None:
-            QMessageBox.information(self, "缓存管理", "缓存服务尚未就绪。")
+            QMessageBox.information(self, _ui_t("ui.chrome.cache_management"), _ui_t("ui.chrome.cache_service_is_not_ready"))
             return
         path = cache.cache_dir_path()
         if not path or not os.path.isdir(path):
-            QMessageBox.warning(self, "缓存管理", f"缓存目录不存在：{path}")
+            QMessageBox.warning(self, _ui_t("ui.chrome.cache_management"), _ui_t("ui.controller.persistence.v2_open_cache_folder.message").format(path=path))
             return
         try:
             if sys.platform.startswith("win"):
@@ -453,68 +497,69 @@ class PersistenceMixin:
             else:
                 subprocess.Popen(["xdg-open", path])
         except Exception as e:
-            QMessageBox.warning(self, "缓存管理", f"打开目录失败：{e}")
+            QMessageBox.warning(self, _ui_t("ui.chrome.cache_management"), _ui_error_message('ui.cache.open_folder_failed', e, context='persistence._v2_open_cache_folder'))
 
     def _v2_snapshot_now(self) -> None:
         cache = getattr(self, "_costflow_cache", None)
         if cache is None:
-            QMessageBox.information(self, "缓存管理", "缓存服务尚未就绪。")
+            QMessageBox.information(self, _ui_t("ui.chrome.cache_management"), _ui_t("ui.chrome.cache_service_is_not_ready"))
             return
         try:
             if hasattr(cache, "mark_dirty"):
                 cache.mark_dirty()
             cache.snapshot_async()
         except Exception as e:
-            QMessageBox.warning(self, "缓存管理", f"启动快照失败：{e}")
+            QMessageBox.warning(self, _ui_t("ui.chrome.cache_management"), _ui_error_message('ui.cache.snapshot_start_failed', e, context='persistence._v2_snapshot_now'))
             return
         QMessageBox.information(
-            self, "缓存管理", "已在后台开始生成快照，完成后会写入自动缓存目录。"
+            self, _ui_t("ui.chrome.cache_management"), _ui_t("ui.chrome.snapshot_generation_started_in_the_background_it_will_be_written_to_the_auto_cache_directory_upon_completion")
         )
 
     def _v2_export_latest_snapshot(self) -> None:
         cache = getattr(self, "_costflow_cache", None)
         if cache is None:
-            QMessageBox.information(self, "缓存管理", "缓存服务尚未就绪。")
+            QMessageBox.information(self, _ui_t("ui.chrome.cache_management"), _ui_t("ui.chrome.cache_service_is_not_ready"))
             return
         snaps = cache.list_snapshots()
         if not snaps:
             QMessageBox.information(
-                self, "缓存管理", "暂无可导出的快照，请先点击『立即生成快照』。"
+                self, _ui_t("ui.chrome.cache_management"), _ui_t("ui.chrome.no_snapshots_available_for_export_please_click_generate_snapshot_now_first")
             )
             return
         latest = snaps[-1]
         default_name = os.path.basename(latest.path)
         dest, _ = QFileDialog.getSaveFileName(
-            self, "导出快照为…", default_name, "Zip Archive (*.zip)"
+            self,
+            _ui_t("ui.controller.persistence.v2_export_latest_snapshot.title"),
+            default_name,
+            _ui_t("file_dialog.zip_archive.filter"),
         )
         if not dest:
             return
         try:
             cache.export_snapshot(latest.path, dest)
-            QMessageBox.information(self, "缓存管理", f"已导出快照到：\n{dest}")
+            QMessageBox.information(self, _ui_t("ui.chrome.cache_management"), _ui_t("ui.controller.persistence.v2_export_latest_snapshot.message").format(path=dest))
         except Exception as e:
-            QMessageBox.warning(self, "缓存管理", f"导出失败：{e}")
+            QMessageBox.warning(self, _ui_t("ui.chrome.cache_management"), _ui_error_message('ui.cache.snapshot_export_failed', e, context='persistence._v2_export_latest_snapshot'))
 
     def _v2_show_protected_cells_dialog(self) -> None:
         cache = getattr(self, "_costflow_cache", None)
         if cache is None:
-            QMessageBox.information(self, "缓存管理", "缓存服务尚未就绪。")
+            QMessageBox.information(self, _ui_t("ui.chrome.cache_management"), _ui_t("ui.chrome.cache_service_is_not_ready"))
             return
         rows = cache.protected_cells_dump()
         dlg = QDialog(self)
-        dlg.setWindowTitle("被保护 / 冲突单元格")
+        dlg.setWindowTitle(_ui_t("ui.chrome.protected_conflict_cells"))
         dlg.resize(900, 520)
         layout = QVBoxLayout(dlg)
         hint = QLabel(
-            f"以下 {len(rows)} 个单元格被标记为用户已修改，"
-            "刷新 Lark&Ramp 数据时不会被覆盖。"
-            "你可以选择行并点击下方按钮导出 CSV 留底。"
+            _ui_t("ui.controller.persistence.v2_show_protected_cells_dialog.text").format(cell_count=len(rows))
         )
         hint.setWordWrap(True)
         hint.setStyleSheet("color:#5f6368;background:#f1f3f4;border-radius:4px;padding:6px;")
         layout.addWidget(hint)
         table = QTableWidget(len(rows), 5, dlg)
-        table.setHorizontalHeaderLabels(["record_id", "column", "value", "source", "updated_at"])
+        table.setHorizontalHeaderLabels([_ui_t('ui.protected_cells.column.record_id'), _ui_t('ui.protected_cells.column.column'), _ui_t('ui.protected_cells.column.value'), _ui_t('ui.protected_cells.column.source'), _ui_t('ui.protected_cells.column.updated_at')])
         table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         for i, r in enumerate(rows):
@@ -524,15 +569,18 @@ class PersistenceMixin:
         table.resizeColumnsToContents()
         layout.addWidget(table, 1)
         btns = QHBoxLayout()
-        btn_export = QPushButton("导出为 CSV…", dlg)
-        btn_close = QPushButton("关闭", dlg)
+        btn_export = QPushButton(_ui_t("ui.controller.persistence.v2_show_protected_cells_dialog.text_2"), dlg)
+        btn_close = QPushButton(_ui_t("common.close"), dlg)
 
         def export_csv():
             if not rows:
-                QMessageBox.information(dlg, "导出", "没有可导出的数据。")
+                QMessageBox.information(dlg, _ui_t("common.export"), _ui_t("ui.chrome.no_data_to_export"))
                 return
             dest, _ = QFileDialog.getSaveFileName(
-                dlg, "导出受保护单元格", "protected_cells.csv", "CSV (*.csv)"
+                dlg,
+                _ui_t("ui.controller.persistence.export_csv.title"),
+                "protected_cells.csv",
+                _ui_t("file_dialog.csv.filter"),
             )
             if not dest:
                 return
@@ -541,7 +589,15 @@ class PersistenceMixin:
 
                 with open(dest, "w", encoding="utf-8-sig", newline="") as f:
                     writer = _csv.writer(f)
-                    writer.writerow(["record_id", "column", "value", "source", "updated_at"])
+                    writer.writerow(
+                        [
+                            _ui_t("ui.protected_cells.column.record_id"),
+                            _ui_t("ui.protected_cells.column.column"),
+                            _ui_t("ui.protected_cells.column.value"),
+                            _ui_t("ui.protected_cells.column.source"),
+                            _ui_t("ui.protected_cells.column.updated_at"),
+                        ]
+                    )
                     for r in rows:
                         writer.writerow(
                             [
@@ -552,9 +608,9 @@ class PersistenceMixin:
                                 r.get("updated_at", ""),
                             ]
                         )
-                QMessageBox.information(dlg, "导出", f"已导出：\n{dest}")
+                QMessageBox.information(dlg, _ui_t("common.export"), _ui_t("ui.controller.persistence.export_csv.message").format(path=dest))
             except Exception as e:
-                QMessageBox.warning(dlg, "导出", f"导出失败：{e}")
+                QMessageBox.warning(dlg, _ui_t("common.export"), _ui_error_message('ui.protected_cells.export_failed', e, context='persistence.export_csv'))
 
         btn_export.clicked.connect(export_csv)
         btn_close.clicked.connect(dlg.accept)
@@ -578,16 +634,16 @@ class PersistenceMixin:
         if not excel_path:
             QMessageBox.warning(
                 self,
-                "保存至本地",
-                "尚未加载任何 Lark&Ramp 文件，无法保存。",
+                _ui_t("tb.save.local"),
+                _ui_t("ui.chrome.no_lark_ramp_file_has_been_loaded_cannot_save"),
             )
             return
         if self._costflow_db is None:
-            QMessageBox.warning(self, "保存至本地", "数据库未初始化。")
+            QMessageBox.warning(self, _ui_t("tb.save.local"), _ui_t("ui.chrome.database_not_initialized"))
             return
         records = getattr(self, "_costflow_records", None) or []
         if not records:
-            QMessageBox.warning(self, "保存至本地", "尚未加载任何记录。")
+            QMessageBox.warning(self, _ui_t("tb.save.local"), _ui_t("ui.chrome.no_records_have_been_loaded"))
             return
 
         # Phase 4.5 — block saves while split-row counts are invalid.
@@ -600,18 +656,17 @@ class PersistenceMixin:
                 issues = []
             if issues:
                 preview = "\n".join(f"• {iss.message}" for iss in issues[:10])
-                more = f"\n... 共 {len(issues)} 条" if len(issues) > 10 else ""
                 QMessageBox.warning(
                     self,
-                    "保存前需修复",
-                    "拆分行结构不完整，请修复后再保存：\n\n" + preview + more,
+                    _ui_t("ui.chrome.repair_required_before_saving"),
+                    _ui_t('ui.persistence.save.split_structure_incomplete').format(issue_preview=preview) + (_ui_t('ui.persistence.save.additional_issues').format(extra_count=len(issues) - 10) if len(issues) > 10 else ''),
                 )
                 return
 
         reply = QMessageBox.question(
             self,
-            "保存至本地",
-            f"将把所有用户修改保存回:\n{excel_path}\n\n原文件会先备份。是否继续？",
+            _ui_t("tb.save.local"),
+            _ui_t("ui.controller.persistence.v2_save_local.message").format(path=excel_path),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Yes,
         )
@@ -621,7 +676,7 @@ class PersistenceMixin:
         try:
             from costflow.services.local_save import save_user_edits_to_workbook
         except Exception as e:
-            QMessageBox.critical(self, "保存至本地", f"加载保存模块失败:\n{e}")
+            QMessageBox.critical(self, _ui_t("tb.save.local"), _ui_error_message('ui.persistence.save.module_unavailable', e, context='persistence._v2_save_local'))
             return
 
         # Heavy openpyxl roundtrip can block the UI on big files. Wrap in a
@@ -631,18 +686,33 @@ class PersistenceMixin:
 
         QGuiApplication.setOverrideCursor(_Qt.CursorShape.WaitCursor)
         try:
-            report = save_user_edits_to_workbook(
-                excel_path,
-                records,
-                self._costflow_db,
-            )
+            try:
+                report = save_user_edits_to_workbook(
+                    excel_path,
+                    records,
+                    self._costflow_db,
+                )
+            except Exception as error:
+                QMessageBox.warning(
+                    self,
+                    _ui_t("ui.chrome.save_notice"),
+                    _ui_error_message(
+                        "ui.persistence.save.error.unexpected",
+                        error,
+                        context="persistence._v2_save_local",
+                    ),
+                )
+                return
         finally:
             QGuiApplication.restoreOverrideCursor()
 
+        summary = _local_save_report_text(report)
         if report.ok:
-            QMessageBox.information(self, "保存成功", report.summary())
+            QMessageBox.information(
+                self, _ui_t("ui.chrome.save_successful"), summary
+            )
         else:
-            QMessageBox.warning(self, "保存提示", report.summary())
+            QMessageBox.warning(self, _ui_t("ui.chrome.save_notice"), summary)
 
     def _cloud_sync_action(self, *, direction: str, silent_if_logged_out: bool = False) -> None:
         """Handle ``sync.upload`` / ``sync.pull`` toolbar actions.
@@ -668,8 +738,8 @@ class PersistenceMixin:
                 if not silent_if_logged_out:
                     QMessageBox.information(
                         self,
-                        "Cloud sync",
-                        "Business API mode is enabled; legacy mirror sync is disabled.",
+                        _ui_t('ui.chrome.cloud_sync'),
+                        _ui_t('ui.cloud_sync.business_api_mode'),
                     )
                 return
         except Exception:
@@ -698,7 +768,7 @@ class PersistenceMixin:
                 if dlg.exec() != QDialog.DialogCode.Accepted:
                     return
             except Exception as e:
-                QMessageBox.warning(self, "云端同步", f"无法打开登录对话框：\n{e}")
+                QMessageBox.warning(self, _ui_t("ui.chrome.cloud_sync"), _ui_error_message('ui.cloud_sync.login_dialog_unavailable', e, context='persistence._cloud_sync_action'))
                 return
             if client is None or not client.is_logged_in:
                 # Either supabase isn't installed (stub case) or the user
@@ -721,8 +791,8 @@ class PersistenceMixin:
                 )
                 QMessageBox.information(
                     self,
-                    "上传完成",
-                    f"已推送 {pushed} 个修改到云端。" if pushed else "没有需要上传的修改。",
+                    _ui_t("ui.controller.persistence.cloud_sync_action.title"),
+                    _ui_t('ui.cloud_sync.uploaded').format(change_count=pushed) if pushed else _ui_t('ui.cloud_sync.nothing_to_upload'),
                 )
             elif direction == "sync":
                 res = engine.sync()
@@ -735,29 +805,27 @@ class PersistenceMixin:
                 conflicts = int(res["pull"].get("conflicts", 0)) + int(
                     res["pull"].get("cell_state_conflicts", 0)
                 )
-                msg = f"已上传 {up} 个、下载 {down} 个修改。"
+                msg = _ui_t("ui.controller.persistence.cloud_sync_action.message_3").format(uploaded_count=up, downloaded_count=down)
                 if conflicts:
-                    msg += (
-                        f"\n冲突 {conflicts} 条已采用云端当前版本显示"
-                        "(本机草稿可在「账户 ▾ → 同步冲突」里查看/处理)。"
+                    msg += _ui_t("ui.cloud_sync.conflicts_resolved").format(
+                        conflict_count=conflicts
                     )
-                QMessageBox.information(self, "同步完成", msg)
+                QMessageBox.information(self, _ui_t("ui.controller.persistence.cloud_sync_action.title_2"), msg)
             else:  # pull / 其它 → 拉取
                 res = engine.pull()
                 applied = int(res.get("applied", 0)) + int(res.get("cell_state", 0))
                 conflicts = int(res.get("conflicts", 0)) + int(res.get("cell_state_conflicts", 0))
-                msg = f"已同步 {applied} 个云端修改。"
+                msg = _ui_t("ui.controller.persistence.cloud_sync_action.message_4").format(applied_count=applied)
                 if conflicts:
-                    msg += (
-                        f"\n冲突 {conflicts} 条已采用云端当前版本显示"
-                        "(本机草稿可在「账户 ▾ → 同步冲突」里查看/处理)。"
+                    msg += _ui_t("ui.cloud_sync.conflicts_resolved").format(
+                        conflict_count=conflicts
                     )
-                QMessageBox.information(self, "同步完成", msg)
+                QMessageBox.information(self, _ui_t("ui.controller.persistence.cloud_sync_action.title_3"), msg)
         except Exception as e:
             import traceback
 
             traceback.print_exc()
-            QMessageBox.warning(self, "云端同步", str(e))
+            QMessageBox.warning(self, _ui_t("ui.chrome.cloud_sync"), _ui_error_message('error.operation_failed.message', e, context='persistence._cloud_sync_action'))
         finally:
             # B4: 手动同步后刷新「同步冲突」角标(可能刚产生新的被覆盖记录)。
             try:

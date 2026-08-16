@@ -9,7 +9,6 @@ refresh orchestration and downloads) and wires together the views and workers.
 available) and shows the window. The thin ``CostFlow.py`` launcher bootstraps
 dependencies and then calls :func:`main`.
 """
-
 import csv
 import os
 import sys
@@ -85,6 +84,11 @@ from costflow.paths import (
     resolve_script_dir,
     scope_path,
 )
+from costflow.services.error_guard import (
+    safe_error_message as _ui_error_message,
+)
+from costflow.services.i18n import t as _ui_t
+from costflow.services.i18n import t_for_language as _ui_t_for_language
 from costflow.services.session import SessionContext
 from costflow.text_utils import (
     attachment_display,
@@ -99,9 +103,7 @@ from costflow.views.app_widgets import (
     TableViewerDialog,
     V2GridDetachedDialog,
 )
-from costflow.workers import (
-    TranslationWorker,
-)
+from costflow.workers import TranslationWorker
 
 HEADER_FILTER_BLANK_TOKEN = "__cf_header_blank__"
 
@@ -147,7 +149,9 @@ class MainWindow(
             Qt.ConnectionType.QueuedConnection,
         )
         # 产品名(与「软件信息」about_content.APP_NAME 一致); 旧名「Lark&Ramp数据中心」已退役。
-        self.setWindowTitle("CostFlow_X")
+        self._v2_readonly_chrome_state = "normal"
+        self._v2_readonly_reason_params: dict[str, str] = {}
+        self.setWindowTitle(_ui_t("app.window_title"))
         self.resize(1600, 900)
         self.setMinimumSize(980, 620)
         self.save_dir = ""
@@ -392,7 +396,6 @@ class MainWindow(
 
     # ---- Phase 2 账户菜单 ----
     def _v2_refresh_account_menu(self) -> None:
-        from costflow.services.i18n import label as _lbl
         from costflow.services.i18n import t
 
         try:
@@ -404,13 +407,13 @@ class MainWindow(
         try:
             static_actions = (
                 (getattr(self, "_v2_cloud_jobs_action", None), t("account.cloud_jobs")),
-                (getattr(self, "_v2_change_password_action", None), _lbl("修改密码…")),
-                (getattr(self, "_v2_user_mgmt_action", None), _lbl("用户管理…")),
-                (getattr(self, "_v2_online_action", None), _lbl("在线用户…")),
-                (getattr(self, "_v2_ai_settings_action", None), _lbl("AI 设置…")),
-                (getattr(self, "_v2_changelog_action", None), _lbl("修改记录…")),
-                (getattr(self, "_v2_admin_log_action", None), _lbl("管理日志…")),
-                (getattr(self, "_v2_logout_action", None), _lbl("退出登录")),
+                (getattr(self, "_v2_change_password_action", None), _ui_t("ui.chrome.change_password")),
+                (getattr(self, "_v2_user_mgmt_action", None), _ui_t("ui.chrome.user_management")),
+                (getattr(self, "_v2_online_action", None), _ui_t("ui.chrome.online_users")),
+                (getattr(self, "_v2_ai_settings_action", None), _ui_t("ui.chrome.ai_settings_c452b744")),
+                (getattr(self, "_v2_changelog_action", None), _ui_t("ui.chrome.change_log")),
+                (getattr(self, "_v2_admin_log_action", None), _ui_t("ui.chrome.admin_logs")),
+                (getattr(self, "_v2_logout_action", None), _ui_t("ui.chrome.logout")),
             )
             for act, text in static_actions:
                 if act is not None:
@@ -451,7 +454,7 @@ class MainWindow(
             QMessageBox.warning(
                 self,
                 t("dlg.cloud_jobs.title"),
-                t("dlg.cloud_jobs.open_failed").format(error=e),
+                _ui_error_message('dlg.cloud_jobs.open_failed', e, context='main_window._v2_show_cloud_jobs'),
             )
 
     def _v2_source_data_fingerprint(self) -> str:
@@ -637,21 +640,17 @@ class MainWindow(
         if grace_expired:
             from PyQt6.QtWidgets import QMessageBox
 
-            self._costflow_readonly_reason = "已超过 7 天未连接更新服务器，无法确认版本是否最新。"
-            try:
-                self.setWindowTitle(self.windowTitle().split("  —")[0] + "  —（只读·离线超期）")
-            except Exception:
-                pass
+            self._v2_readonly_chrome_state = "offline"
+            self._v2_readonly_reason_params = {}
+            self._v2_render_readonly_chrome()
             box = QMessageBox(self)
             box.setIcon(QMessageBox.Icon.Warning)
-            box.setWindowTitle("请联网")
+            box.setWindowTitle(_ui_t("ui.update.network_required.title"))
             box.setText(
-                "已超过 7 天未能连上更新服务器，无法确认您的版本是否为最新。\n\n"
-                "已进入只读模式：可以查看，但无法编辑或保存。\n"
-                "请接入网络后点「重试」，或稍后会每 4 小时自动重试。"
+                _ui_t("ui.update.offline_expired_readonly.message")
             )
-            btn_retry = box.addButton("重试", QMessageBox.ButtonRole.AcceptRole)
-            box.addButton("我知道了", QMessageBox.ButtonRole.RejectRole)
+            btn_retry = box.addButton(_ui_t('common.retry'), QMessageBox.ButtonRole.AcceptRole)
+            box.addButton(_ui_t('common.acknowledge'), QMessageBox.ButtonRole.RejectRole)
             box.setDefaultButton(btn_retry)
             box.exec()
             if box.clickedButton() is btn_retry:
@@ -671,22 +670,25 @@ class MainWindow(
             self._v2_force_update_or_readonly(info)
             return
         # 受支持: 解除可能存在的旧只读态(用户更新后重开/服务器降低门槛/网恢复后周期复检通过)。
-        self._costflow_readonly_reason = None
-        # 同时清掉窗口标题里残留的「(只读·...)」后缀(grace_expired 那条会设)。
-        try:
-            self.setWindowTitle(self.windowTitle().split("  —（只读")[0])
-        except Exception:
-            pass
+        self._v2_readonly_chrome_state = "normal"
+        self._v2_readonly_reason_params = {}
+        self._v2_render_readonly_chrome()
         if available and not self._costflow_update_notified:
             self._costflow_update_notified = True
             notes = getattr(info, "notes", "") or ""
-            extra = f"\n\n更新内容：\n{notes}" if notes else ""
+            extra = (
+                _ui_t("update.available.notes_section").format(notes=notes)
+                if notes
+                else ""
+            )
             reply = QMessageBox.question(
                 self,
-                "发现新版本",
-                f"发现新版本 {latest}（当前 {current}）。是否立即更新？\n"
-                "（只下载更新的代码，约几十 MB；不会重下翻译模型，也不会动你的数据。"
-                "更新完成后软件会自动重启。）" + extra,
+                _ui_t("ui.update.available.title"),
+                _ui_t("update.available.prompt").format(
+                    latest=latest,
+                    current=current,
+                    notes_section=extra,
+                ),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             )
             if reply == QMessageBox.StandardButton.Yes:
@@ -698,11 +700,26 @@ class MainWindow(
 
     def _v2_enter_readonly_old_version(self, current: str, floor: str) -> None:
         """兜底: 进入只读模式(可看不可改)。用于「强制更新」但更新不可行时, 绝不把人锁死在数据外。"""
-        self._costflow_readonly_reason = f"当前版本 {current}，服务器要求至少 {floor}。"
-        try:
-            self.setWindowTitle(self.windowTitle().split("  —")[0] + "  —（只读·版本过旧）")
-        except Exception:
-            pass
+        self._v2_readonly_chrome_state = "version"
+        self._v2_readonly_reason_params = {"current": str(current), "floor": str(floor)}
+        self._v2_render_readonly_chrome()
+
+    def _v2_render_readonly_chrome(self) -> None:
+        """Render the structured read-only state in the active UI language."""
+        state = str(getattr(self, "_v2_readonly_chrome_state", "normal") or "normal")
+        params = dict(getattr(self, "_v2_readonly_reason_params", {}) or {})
+        if state == "offline":
+            title_key = "app.window_title.readonly_offline"
+            reason_key = "update.readonly.offline_reason"
+        elif state == "version":
+            title_key = "app.window_title.readonly_version"
+            reason_key = "update.readonly.version_reason"
+        else:
+            self._costflow_readonly_reason = None
+            self.setWindowTitle(_ui_t("app.window_title"))
+            return
+        self._costflow_readonly_reason = _ui_t(reason_key).format(**params)
+        self.setWindowTitle(_ui_t(title_key))
 
     def _v2_force_update_or_readonly(self, info) -> None:
         """★强制更新闸(owner 2026-06-23): 版本过旧(低于 min_supported)→ 必须更新才能继续使用,
@@ -720,21 +737,18 @@ class MainWindow(
             self._v2_enter_readonly_old_version(current, floor)
             QMessageBox.warning(
                 self,
-                "软件版本过旧",
-                f"您的版本（{current}）过旧（服务器要求至少 {floor}），且暂无可用的自动更新包。\n\n"
-                "已进入只读模式：可以查看，但无法编辑或保存。请尽快更新到最新版。",
+                _ui_t("ui.chrome.software_version_outdated"),
+                _ui_t("ui.update.package_unavailable_readonly.message").format(current=current, floor=floor),
             )
             return
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Icon.Warning)
-        box.setWindowTitle("必须更新")
+        box.setWindowTitle(_ui_t("ui.update.required.title"))
         box.setText(
-            f"您的版本（{current}）过旧，可能使用了已被修正的旧计算逻辑。\n"
-            f"必须更新到最新版（{latest}）才能继续使用。\n\n"
-            "现在更新吗？（选「退出软件」将关闭；若更新失败会自动退回只读模式，绝不会锁住您的数据。）"
+            _ui_t("ui.update.required.prompt").format(current=current, latest=latest)
         )
-        btn_update = box.addButton("立即更新", QMessageBox.ButtonRole.AcceptRole)
-        btn_exit = box.addButton("退出软件", QMessageBox.ButtonRole.RejectRole)
+        btn_update = box.addButton(_ui_t('update.action.update_now'), QMessageBox.ButtonRole.AcceptRole)
+        btn_exit = box.addButton(_ui_t('update.action.exit'), QMessageBox.ButtonRole.RejectRole)
         box.setDefaultButton(btn_update)
         box.exec()
         if box.clickedButton() is btn_exit:
@@ -1023,8 +1037,8 @@ class MainWindow(
 
         current = getattr(info, "current_version", "") or ""
         floor = getattr(info, "min_supported_version", "") or ""
-        dlg = QProgressDialog("正在下载更新…", None, 0, 100, self)  # 无取消按钮: 强制
-        dlg.setWindowTitle("必须更新")
+        dlg = QProgressDialog(_ui_t("ui.update.download.in_progress"), None, 0, 100, self)  # 无取消按钮: 强制
+        dlg.setWindowTitle(_ui_t("ui.update.required.title"))
         dlg.setWindowModality(Qt.WindowModality.ApplicationModal)
         dlg.setAutoClose(False)
         dlg.setAutoReset(False)
@@ -1038,7 +1052,7 @@ class MainWindow(
             if total > 0:
                 dlg.setMaximum(100)
                 dlg.setValue(int(done * 100 / total))
-                dlg.setLabelText(f"正在下载更新… {done // (1 << 20)} / {total // (1 << 20)} MB")
+                dlg.setLabelText(_ui_t("ui.update.download.progress_mb").format(downloaded_mb=done // (1 << 20), total_mb=total // (1 << 20)))
             else:
                 dlg.setMaximum(0)
 
@@ -1050,7 +1064,7 @@ class MainWindow(
 
             from costflow.services.velopack_bridge import log_update_phase
 
-            dlg.setLabelText("正在安装更新，请稍候，完成后会自动重启，无需任何操作…")
+            dlg.setLabelText(_ui_t("ui.update.install.in_progress"))
             dlg.setRange(0, 0)  # 不确定模式: 持续转圈
             QApplication.processEvents()  # 让新文案立刻刷出来
             log_update_phase("on_finished installing_shown (forced)")
@@ -1077,8 +1091,8 @@ class MainWindow(
                 self._v2_enter_readonly_old_version(current, floor)
                 QMessageBox.warning(
                     self,
-                    "更新失败",
-                    f"启动更新助手失败：\n{e}\n\n已退回只读模式：可以查看，但无法编辑或保存。",
+                    _ui_t("ui.chrome.update_failed"),
+                    _ui_error_message('ui.update.helper_launch_failed_readonly.message', e, context='main_window.on_finished'),
                 )
                 return
 
@@ -1089,15 +1103,18 @@ class MainWindow(
 
             QTimer.singleShot(3500, _do_exit)
 
-        def on_failed(msg: str) -> None:
+        def on_failed(failure: object) -> None:
             # ★兜底: 更新失败 → 退回只读(绝不锁死)。
+            from costflow.services.update_apply import update_failure_message
+
             dlg.close()
             self._v2_enter_readonly_old_version(current, floor)
             QMessageBox.warning(
                 self,
-                "更新失败",
-                f"更新未能完成：\n{msg}\n\n已退回只读模式：可以查看，但无法编辑或保存。"
-                "请稍后重试更新（网络好时重开软件即会再次提示）。",
+                _ui_t("ui.chrome.update_failed"),
+                _ui_t("ui.update.failed_readonly.message").format(
+                    reason=update_failure_message(failure)
+                ),
             )
 
         worker.progress.connect(on_progress)
@@ -1115,14 +1132,14 @@ class MainWindow(
         if not getattr(_sys, "frozen", False):
             QMessageBox.information(
                 self,
-                "自动更新",
-                "自动更新仅在打包版（EXE）中可用；当前是源码运行。",
+                _ui_t("ui.update.automatic.title"),
+                _ui_t("ui.update.packaged_only.message"),
             )
             return
         from costflow.services.update_checker import UpdateDownloadWorker
 
-        dlg = QProgressDialog("正在下载更新…", "取消", 0, 100, self)
-        dlg.setWindowTitle("软件更新")
+        dlg = QProgressDialog(_ui_t("ui.update.download.in_progress"), _ui_t("common.cancel"), 0, 100, self)
+        dlg.setWindowTitle(_ui_t("ui.update.software.title"))
         dlg.setAutoClose(False)
         dlg.setAutoReset(False)
         dlg.setMinimumDuration(0)
@@ -1135,7 +1152,7 @@ class MainWindow(
             if total > 0:
                 dlg.setMaximum(100)
                 dlg.setValue(int(done * 100 / total))
-                dlg.setLabelText(f"正在下载更新… {done // (1 << 20)} / {total // (1 << 20)} MB")
+                dlg.setLabelText(_ui_t("ui.update.download.progress_mb").format(downloaded_mb=done // (1 << 20), total_mb=total // (1 << 20)))
             else:
                 dlg.setMaximum(0)  # 不确定进度
 
@@ -1150,7 +1167,7 @@ class MainWindow(
             from costflow.services.velopack_bridge import log_update_phase
 
             dlg.setCancelButton(None)  # 安装阶段不可取消
-            dlg.setLabelText("正在安装更新，请稍候，完成后会自动重启，无需任何操作…")
+            dlg.setLabelText(_ui_t("ui.update.install.in_progress"))
             dlg.setRange(0, 0)  # 不确定模式: 持续转圈, 不卡进度
             QApplication.processEvents()  # 让新文案立刻刷出来
             log_update_phase("on_finished installing_shown (manual)")
@@ -1175,7 +1192,7 @@ class MainWindow(
                     stage_and_relaunch(payload, current_install_dir(), current_exe_name())
             except Exception as e:  # noqa: BLE001 — 启动助手失败则提示并不退出, 数据安全
                 dlg.close()
-                QMessageBox.warning(self, "软件更新失败", f"启动更新助手失败：\n{e}")
+                QMessageBox.warning(self, _ui_t("ui.update.failed.title"), _ui_error_message('ui.update.helper_launch_failed.message', e, context='main_window.on_finished'))
                 return
 
             # 固定 dwell: 下载框继续举着"正在安装更新…"几秒, 盖住 Velopack 进度窗启动+画窗,
@@ -1186,9 +1203,17 @@ class MainWindow(
 
             QTimer.singleShot(3500, _do_exit)
 
-        def on_failed(msg: str) -> None:
+        def on_failed(failure: object) -> None:
+            from costflow.services.update_apply import update_failure_message
+
             dlg.close()
-            QMessageBox.warning(self, "软件更新失败", f"更新未完成：\n{msg}")
+            QMessageBox.warning(
+                self,
+                _ui_t("ui.update.failed.title"),
+                _ui_t("ui.update.failed.message").format(
+                    reason=update_failure_message(failure)
+                ),
+            )
 
         worker.progress.connect(on_progress)
         worker.finished.connect(on_finished)
@@ -1210,15 +1235,15 @@ class MainWindow(
                 is_admin = False
             if not is_admin:
                 QMessageBox.information(
-                    self, "检查更新", "尚未配置更新服务器地址。请联系管理员设置。"
+                    self, _ui_t("ui.update.check.title"), _ui_t("ui.update.feed_not_configured.message")
                 )
                 return
             from PyQt6.QtWidgets import QInputDialog
 
             text, ok = QInputDialog.getText(
                 self,
-                "检查更新",
-                "请输入更新清单地址（manifest.json，放在你服务器上的）：",
+                _ui_t("ui.update.check.title"),
+                _ui_t("ui.update.feed_url.prompt"),
             )
             if not ok or not str(text).strip():
                 return
@@ -1238,21 +1263,20 @@ class MainWindow(
             lambda info: (
                 None
                 if getattr(info, "available", False)
-                else QMessageBox.information(self, "检查更新", "已是最新版本（或服务器暂无更新）。")
+                else QMessageBox.information(self, _ui_t("ui.update.check.title"), _ui_t("ui.update.already_latest.message"))
             )
         )
         svc.checkFailed.connect(
-            lambda m: QMessageBox.information(self, "检查更新", f"无法读取更新信息：\n{m}")
+            lambda m: QMessageBox.information(self, _ui_t("ui.update.check.title"), _ui_t("ui.update.read_failed.message").format(reason=m))
         )
         self._costflow_manual_update_checker = svc  # 保活
         svc.check_async()
 
     def _v2_user_management(self) -> None:
-        from costflow.services.i18n import label as _lbl
 
         client = getattr(self, "_costflow_cloud", None)
         if client is None or not client.is_configured:
-            QMessageBox.information(self, _lbl("用户管理"), _lbl("尚未连接服务器，无法管理用户。"))
+            QMessageBox.information(self, _ui_t("dlg.user_mgmt.title"), _ui_t("ui.chrome.server_not_connected_user_management_unavailable"))
             return
         from costflow.services.cloud_ai import build_gateway_client, load_gateway_url
         from costflow.views.user_management_dialog import UserManagementDialog
@@ -1267,13 +1291,12 @@ class MainWindow(
 
         经网关 super-admin 端点; 客户端只挡个大概(显隐), 服务器再按 super_admin 校验(非超管回 403)。"""
         from costflow.services.cloud_ai import build_gateway_client, load_gateway_url
-        from costflow.services.i18n import label as _lbl
 
         if not load_gateway_url(self._costflow_db):
             QMessageBox.information(
                 self,
-                _lbl("AI 设置"),
-                _lbl("尚未配置 AI 网关地址（请先在设置里填网关地址）。"),
+                _ui_t("ui.chrome.ai_settings"),
+                _ui_t("ui.chrome.the_ai_gateway_url_is_not_configured_configure_it_in_settings_first"),
             )
             return
         cloud = getattr(self, "_costflow_cloud", None)
@@ -1284,35 +1307,32 @@ class MainWindow(
         AiGatewayAdminDialog(client, parent=self).exec()
 
     def _v2_online_sessions(self) -> None:
-        from costflow.services.i18n import label as _lbl
 
         client = getattr(self, "_costflow_cloud", None)
         if client is None or not client.is_configured:
-            QMessageBox.information(self, _lbl("在线用户"), _lbl("尚未连接服务器，无法查看在线用户。"))
+            QMessageBox.information(self, _ui_t("dlg.online_sessions.title"), _ui_t("ui.chrome.server_not_connected_unable_to_view_online_users"))
             return
         from costflow.views.online_sessions_dialog import OnlineSessionsDialog
 
         OnlineSessionsDialog(client, parent=self).exec()
 
     def _v2_change_password(self) -> None:
-        from costflow.services.i18n import label as _lbl
 
         client = getattr(self, "_costflow_cloud", None)
         if client is None or not client.is_logged_in:
-            QMessageBox.information(self, _lbl("修改密码"), _lbl("请先登录后再修改密码。"))
+            QMessageBox.information(self, _ui_t("dlg.account.change_password.title"), _ui_t("ui.chrome.please_log_in_before_changing_your_password"))
             return
         from costflow.views.account_dialogs import ChangePasswordDialog
 
         ChangePasswordDialog(client, parent=self).exec()
 
     def _v2_logout(self) -> None:
-        from costflow.services.i18n import label as _lbl
 
         if (
             QMessageBox.question(
                 self,
-                _lbl("退出登录"),
-                _lbl("退出后需要重新登录才能继续使用。确定退出吗？"),
+                _ui_t("ui.chrome.logout"),
+                _ui_t("ui.chrome.you_will_need_to_log_in_again_to_continue_using_the_app_confirm_logout"),
             )
             != QMessageBox.StandardButton.Yes
         ):
@@ -1411,7 +1431,12 @@ class MainWindow(
                 parts.append(
                     f"{SOURCE_LABELS.get(key, key)} {datetime.fromtimestamp(float(ts)).strftime('%m-%d %H:%M')}"
                 )
-        label.setText("上次更新：" + (" | ".join(parts) if parts else "暂无记录"))
+        if parts:
+            label.setText(
+                _ui_t("status.source.last_updated").format(details=" | ".join(parts))
+            )
+        else:
+            label.setText(_ui_t("status.source.never_updated"))
 
     def closeEvent(self, event):
         # Production asks explicitly before exit. The default pytest fixture close stays
@@ -1536,18 +1561,17 @@ class MainWindow(
             print(f"TopToolbar init failed: {e}")
             self._v2_top_toolbar = None
 
-        from costflow.services.i18n import label as _lbl  # 条4: 顶部静态按钮随语言
 
-        self.btn_refresh_lark_data = QPushButton(_lbl("从 Lark/Ramp 更新数据源"))
-        self.btn_info = QPushButton(_lbl("软件信息"))
-        self.lbl_excel_status = QLabel("尚未刷新云端数据")
+        self.btn_refresh_lark_data = QPushButton(_ui_t("menu.refresh_source"))
+        self.btn_info = QPushButton(_ui_t("about.title"))
+        self.lbl_excel_status = QLabel(_ui_t("status.cloud.not_refreshed"))
         # 闲置态用柔和灰(非刺眼红); 成功/失败的动态着色在加载流程里仍会覆盖。
         self.lbl_excel_status.setStyleSheet("color: #8A94A6; font-weight: 600;")
-        self.lbl_source_meta_status = QLabel("上次更新：暂无记录")
+        self.lbl_source_meta_status = QLabel(_ui_t("status.source.never_updated"))
         self.lbl_source_meta_status.setStyleSheet("color: #5f6368;")
-        self.lbl_lark_refresh_status = QLabel("Lark: 空闲")
+        self.lbl_lark_refresh_status = QLabel(_ui_t("status.source.lark_idle"))
         self.lbl_lark_refresh_status.setStyleSheet("color: #5f6368; font-weight: bold;")
-        self.lbl_speed_refresh_status = QLabel("Speed: 空闲")
+        self.lbl_speed_refresh_status = QLabel(_ui_t("status.source.speed_idle"))
         self.lbl_speed_refresh_status.setStyleSheet("color: #5f6368; font-weight: bold;")
         self.speed_refresh_progress = QProgressBar()
         self.speed_refresh_progress.setRange(0, 100)
@@ -1560,7 +1584,7 @@ class MainWindow(
             "background: #eef3fb; text-align: center; color: #174ea6; font-weight: bold; }"
             "QProgressBar::chunk { border-radius: 6px; background: #1a73e8; }"
         )
-        self.lbl_payment_refresh_status = QLabel("Payment: 空闲")
+        self.lbl_payment_refresh_status = QLabel(_ui_t("status.source.payment_idle"))
         self.lbl_payment_refresh_status.setStyleSheet("color: #5f6368; font-weight: bold;")
         self.payment_refresh_progress = QProgressBar()
         self.payment_refresh_progress.setRange(0, 100)
@@ -1584,9 +1608,9 @@ class MainWindow(
             "background: #eef3fb; text-align: center; color: #174ea6; font-weight: bold; }"
             "QProgressBar::chunk { border-radius: 6px; background: #1a73e8; }"
         )
-        self.lbl_ramp_refresh_status = QLabel("Ramp: 空闲")
+        self.lbl_ramp_refresh_status = QLabel(_ui_t("status.source.ramp_idle"))
         self.lbl_ramp_refresh_status.setStyleSheet("color: #5f6368; font-weight: bold;")
-        self.btn_ramp_manual_done = QPushButton("已手动发送下载链接，程序继续操作")
+        self.btn_ramp_manual_done = QPushButton(_ui_t("status.download.manual_link_sent"))
         self.btn_ramp_manual_done.setVisible(False)
         self.btn_ramp_manual_done.clicked.connect(self.confirm_ramp_manual_download_link)
         self.ramp_refresh_progress = QProgressBar()
@@ -1641,10 +1665,10 @@ class MainWindow(
         self._v2_status_bar.addPermanentWidget(self.lbl_source_meta_status)
         # 视角内缩放指示(Excel 式, owner 2026-06-20): 右下角显示当前 %; 点击复位 100%。
         # 实际缩放由 Grid.wheelEvent(Ctrl+滚轮)/快捷键(Ctrl±、Ctrl0)驱动, 本标签订阅 zoomChanged 更新。
-        self.lbl_zoom = QLabel("缩放 100%")
+        self.lbl_zoom = QLabel(_ui_t("status.zoom.percent_100"))
         self.lbl_zoom.setStyleSheet("color:#5f6368; padding:0 10px;")
         self.lbl_zoom.setToolTip(
-            "视角内缩放: Ctrl+滚轮 或 Ctrl+加号/减号 放大缩小, Ctrl+0 复位。点此复位 100%。"
+            _ui_t("tooltip.view_zoom_controls")
         )
         self.lbl_zoom.setCursor(Qt.CursorShape.PointingHandCursor)
         self.lbl_zoom.mousePressEvent = lambda _e: self._v2_reset_zoom()
@@ -1731,28 +1755,36 @@ class MainWindow(
         # (不分类型/状态)。保留筛选栏供用户手动临时缩小; 全勾时 selected_sources/selected_statuses
         # 返回空集(=不过滤, 连列表外的新状态也放行)。老用户的旧窄筛选由 _v2_restore_active_filters
         # 的一次性迁移(show_all_flows_migrated_v1)重置为全勾。
-        self.cmb_source_filter = CheckableComboBox("筛选流程类型 (映射流程类型列)")
+        self.cmb_source_filter = CheckableComboBox(
+            _ui_t("filter.source.flow_type.placeholder")
+        )
         for ft in _LP_DISPLAY_FLOW_TYPES:
             self.cmb_source_filter.add_check_item(ft, ft, True)
-        self.cmb_status_filter = CheckableComboBox("筛选流程状态")
+        self.cmb_status_filter = CheckableComboBox(
+            _ui_t("filter.source.status.placeholder")
+        )
         for status in list(LARK_STATUSES) + ["Ramp"]:
             self.cmb_status_filter.add_check_item(status, status, True)
         # 数据源筛选改为“确认筛选”按钮触发：勾选数据源/状态时只暂存改动，
         # 显示“有待确认改动”提示，点击按钮才真正应用，避免每勾选一行就重新筛选。
-        from costflow.views import CONFIRM_FILTER_BTN_LABEL, CONFIRM_FILTER_BTN_STYLE
+        from costflow.views import CONFIRM_FILTER_BTN_STYLE
 
-        self.btn_apply_source_filter = QPushButton(CONFIRM_FILTER_BTN_LABEL)
+        self.btn_apply_source_filter = QPushButton(_ui_t("filter.apply"))
         self.btn_apply_source_filter.setStyleSheet(CONFIRM_FILTER_BTN_STYLE)
-        self.btn_apply_source_filter.setToolTip("勾选/取消勾选数据源后点击此按钮才会应用筛选")
+        self.btn_apply_source_filter.setToolTip(_ui_t("ui.chrome.click_this_button_after_checking_unchecking_data_sources_to_apply_the_filter"))
         self.lbl_source_filter_pending = QLabel("")
+        self._v2_source_filter_pending = False
         self.lbl_source_filter_pending.setStyleSheet("color:#d93025;font-weight:bold;")
-        source_layout.addWidget(QLabel("数据源 (流程类型)"), 0, 0)
+        self.lbl_source_flow_type = QLabel(_ui_t("filter.source.flow_type"))
+        source_layout.addWidget(self.lbl_source_flow_type, 0, 0)
         source_layout.addWidget(self.cmb_source_filter, 0, 1)
-        source_layout.addWidget(QLabel("流程状态"), 0, 2)
+        self.lbl_source_flow_status = QLabel(_ui_t("grid.column.flow_status"))
+        source_layout.addWidget(self.lbl_source_flow_status, 0, 2)
         source_layout.addWidget(self.cmb_status_filter, 0, 3)
         source_layout.addWidget(self.btn_apply_source_filter, 0, 4)
         source_layout.addWidget(self.lbl_source_filter_pending, 1, 0, 1, 5)
-        self.filter_tab_layout.addWidget(QLabel("数据源筛选栏"))
+        self.lbl_source_filter_toolbar = QLabel(_ui_t("filter.source.toolbar"))
+        self.filter_tab_layout.addWidget(self.lbl_source_filter_toolbar)
         self.filter_tab_layout.addWidget(self.source_box)
 
         # 项目1: 项目筛选 — 单一 ProjectFilterWidget，下拉选项=Project 表 ID+Name。
@@ -1763,7 +1795,8 @@ class MainWindow(
             self._v2_project_filter.setMinimumHeight(300)
             self._v2_project_filter.filterChanged.connect(self._v2_apply_filters)
             self._v2_project_filter.listExpandChanged.connect(self._v2_on_project_filter_expand)
-            self.filter_tab_layout.addWidget(QLabel("项目筛选"))
+            self.lbl_project_filter_title = QLabel(_ui_t("filter.project.title"))
+            self.filter_tab_layout.addWidget(self.lbl_project_filter_title)
             self.filter_tab_layout.addWidget(self._v2_project_filter, 1)
         except Exception as e:
             print(f"ProjectFilterWidget init warning: {e}")
@@ -1799,7 +1832,10 @@ class MainWindow(
                 parent=self,
             )
             self._v2_combo_panel.filterChanged.connect(self._v2_apply_filters)
-            self.combo_tab_layout.addWidget(QLabel("组合筛选"))
+            self._v2_combo_filter_tab_label = QLabel(
+                _ui_t("ribbon.tab.combined_filter")
+            )
+            self.combo_tab_layout.addWidget(self._v2_combo_filter_tab_label)
             self.combo_tab_layout.addWidget(self._v2_combo_panel, 1)
         except Exception as e:
             import traceback
@@ -1815,9 +1851,9 @@ class MainWindow(
         data_layout.setContentsMargins(16, 12, 16, 14)
         data_layout.setSpacing(8)
         # 内容页眉: 当前视角标题 + 副标题(随视角变化, 见 _nav_update_header)。
-        self._v2_content_title = QLabel("成本汇总", data_widget)
+        self._v2_content_title = QLabel(_ui_t("view.cost_summary.title"), data_widget)
         self._v2_content_title.setObjectName("ContentTitle")
-        self._v2_content_subtitle = QLabel("跨项目成本大盘", data_widget)
+        self._v2_content_subtitle = QLabel(_ui_t("view_subtitle.cost_summary"), data_widget)
         self._v2_content_subtitle.setObjectName("ContentSubtitle")
         _hdr = QVBoxLayout()
         _hdr.setContentsMargins(2, 0, 0, 0)
@@ -1890,7 +1926,7 @@ class MainWindow(
         self.btn_export_excel.setVisible(False)
         self.btn_export_csv.setVisible(False)
         self.lbl_table_hint = QLabel(
-            "提示：双击链接列打开链接；点击表头可选择排序/筛选，右键表格可单个下载或翻译。"
+            _ui_t("grid.user_actions.hint")
         )
         self.lbl_table_hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.lbl_table_hint.setStyleSheet("color: #d93025; font-weight: bold;")
@@ -1907,21 +1943,21 @@ class MainWindow(
         # to grid-display actions.
         grid_bar = QHBoxLayout()
         grid_bar.setSpacing(8)
-        grid_bar.addWidget(QLabel("冻结列："))
+        grid_bar.addWidget(QLabel(_ui_t("grid.freeze.label")))
         # 条 3: 冻结/取消冻结合并为一个切换按钮——未冻结时显「冻结到当前列」, 已冻结时显
         # 「取消冻结（前 N 列）」; 去掉单独的「当前未冻结」状态标签。文案由 _v2_update_freeze_status 维护。
-        self._v2_freeze_btn = QPushButton("冻结到当前列")
+        self._v2_freeze_btn = QPushButton(_ui_t("ui.chrome.freeze_to_current_column"))
         self._v2_freeze_btn.setToolTip(
-            "把表格当前选中列以左的所有列固定在左侧不随横向滚动；已冻结时点此取消冻结"
+            _ui_t("ui.chrome.fix_all_columns_left_of_the_currently_selected_column_click_again_to_unfreeze")
         )
         self._v2_freeze_btn.clicked.connect(self._v2_toggle_freeze)
         grid_bar.addWidget(self._v2_freeze_btn)
         grid_bar.addSpacing(16)
         # #16a: 指标分析专属「筛选范围」按钮(默认全部, 可按项目类型/成本经办人/批量项目缩)。
         self._v2_metrics_scope_pids = None  # None = 全部项目
-        self._v2_metrics_scope_btn = QPushButton("筛选范围：全部 ▾")
+        self._v2_metrics_scope_btn = QPushButton(_ui_t("status.metrics_scope.all"))
         self._v2_metrics_scope_btn.setToolTip(
-            "指标分析专属：默认显示全部项目；可按项目类型 / 成本经办人 / 批量项目缩小范围"
+            _ui_t("metrics.scope.tooltip")
         )
         self._v2_metrics_scope_btn.clicked.connect(self._v2_open_metrics_scope_menu)
         self._v2_metrics_scope_btn.setVisible(False)
@@ -1955,34 +1991,33 @@ class MainWindow(
         self._v2_rebuild_summary_project_menu()
         grid_bar.addWidget(self._v2_summary_project_btn)
         self._v2_project_info_btn = QToolButton(self)
-        from costflow.services.i18n import label as _lbl_pi
 
-        self._v2_project_info_btn.setText(_lbl_pi("项目信息列 ▾"))
+        self._v2_project_info_btn.setText(_ui_t("ui.chrome.project_info_columns"))
         self._v2_project_info_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self._v2_project_info_btn.setVisible(False)
         self._v2_rebuild_project_info_menu()
         grid_bar.addWidget(self._v2_project_info_btn)
 
         # 筛选 / 排序 状态：只读摘要标签。
-        self._v2_filter_status = QLabel("筛选：无")
+        self._v2_filter_status = QLabel(_ui_t("dlg.scoped.filter.none"))
         self._v2_filter_status.setStyleSheet("color:#5f6368;")
         self._v2_filter_status.setToolTip(
-            "当前视角活跃筛选摘要。点「筛选/排序 ▾」查看完整条件或清空。"
+            _ui_t("ui.chrome.active_filter_summary_for_current_view_click_filter_sort_to_view_complete_conditions_or_clear")
         )
         grid_bar.addWidget(self._v2_filter_status)
-        self._v2_sort_status = QLabel("排序：无")
+        self._v2_sort_status = QLabel(_ui_t("dlg.scoped.sort.none"))
         self._v2_sort_status.setStyleSheet("color:#5f6368;")
-        self._v2_sort_status.setToolTip("当前视角多级排序摘要。点「筛选/排序 ▾」清空排序。")
+        self._v2_sort_status.setToolTip(_ui_t("ui.chrome.multi_level_sort_summary_for_current_view_click_filter_sort_to_clear_sorting"))
         grid_bar.addWidget(self._v2_sort_status)
         # 条 12: 查看筛选 / 清空全部筛选 / 清空表头筛选 / 清空排序 合并为一个「筛选/排序 ▾」下拉。
         # 保留下面 4 个按钮对象(供测试与原槽函数复用)但不单独摆出, 改由下拉菜单触发同样动作。
-        self._v2_view_filters_btn = QPushButton("查看筛选")
+        self._v2_view_filters_btn = QPushButton(_ui_t("dlg.scoped.btn.view_filters"))
         self._v2_view_filters_btn.clicked.connect(self._v2_show_view_filters_dialog)
-        self._v2_clear_filters_btn = QPushButton("清空全部筛选")
+        self._v2_clear_filters_btn = QPushButton(_ui_t("menu.clear_all_filters"))
         self._v2_clear_filters_btn.clicked.connect(self._v2_clear_all_view_filters)
-        self._v2_clear_header_filters_btn = QPushButton("清空表头筛选")
+        self._v2_clear_header_filters_btn = QPushButton(_ui_t("menu.clear_header_filters"))
         self._v2_clear_header_filters_btn.clicked.connect(self._v2_clear_all_header_filters)
-        self._v2_clear_sorts_btn = QPushButton("清空排序")
+        self._v2_clear_sorts_btn = QPushButton(_ui_t("dlg.scoped.btn.clear_sorts"))
         self._v2_clear_sorts_btn.clicked.connect(self._v2_clear_all_header_sorts)
         self._v2_filter_menu_btn = QToolButton(self)
         self._v2_filter_menu_btn.setText(_t("menu.filter_sort"))
@@ -2062,7 +2097,6 @@ class MainWindow(
 
         # Phase3b: 去掉这里的 stretch —— grid_bar 要与 toolbar 合并成一条左对齐工具条。
         # Phase 2 账户菜单(右上角): 修改密码 / 用户管理(仅管理员) / 退出登录
-        from costflow.services.i18n import label as _lbl
         from costflow.services.i18n import t as _t
 
         self._v2_account_btn = QToolButton(self)
@@ -2075,36 +2109,36 @@ class MainWindow(
         self._v2_account_header.setEnabled(False)
         account_menu.addSeparator()
         self._v2_change_password_action = account_menu.addAction(
-            _lbl("修改密码…"), self._v2_change_password
+            _ui_t("ui.chrome.change_password"), self._v2_change_password
         )
         # 用户管理 / 在线用户 仅管理员可见(在 aboutToShow 里按角色显隐)。
         self._v2_user_mgmt_action = account_menu.addAction(
-            _lbl("用户管理…"), self._v2_user_management
+            _ui_t("ui.chrome.user_management"), self._v2_user_management
         )
         self._v2_online_action = account_menu.addAction(
-            _lbl("在线用户…"), self._v2_online_sessions
+            _ui_t("ui.chrome.online_users"), self._v2_online_sessions
         )
         # AI 设置(换模型/输入 key/默认额度) 仅超级管理员(服务器端再校验 super_admin)。
         self._v2_ai_settings_action = account_menu.addAction(
-            _lbl("AI 设置…"), self._v2_ai_gateway_admin
+            _ui_t("ui.chrome.ai_settings_c452b744"), self._v2_ai_gateway_admin
         )
         # ★Bug2 修改记录入口可见性根治(owner 2026-06-24): 旧版「查看修改记录…」按钮藏在主数据工具条,
         # owner 在 科目/流程视角根本找不到 → 在账户▾下加入口(所有用户可见, 与「管理日志…」并列)。
         # 智能 scope: 顶部项目筛选单选时自动按该项目过滤, 否则全局; 对话框内可手动「项目↔全部」切换。
         self._v2_changelog_action = account_menu.addAction(
-            _lbl("修改记录…"), self._v2_show_change_log_smart
+            _ui_t("ui.chrome.change_log"), self._v2_show_change_log_smart
         )
         # 审计重做 Step3: 管理日志(权限/角色/账号 等管理操作)另开一页, 仅管理员可见。
         # 数据改动(改格子/增删行)在主数据工具条「查看修改记录…」, 两者分离不互相糊。
         self._v2_admin_log_action = account_menu.addAction(
-            _lbl("管理日志…"), self._v2_show_admin_log
+            _ui_t("ui.chrome.admin_logs"), self._v2_show_admin_log
         )
         self._v2_cloud_jobs_action = account_menu.addAction(
             _t("account.cloud_jobs"), self._v2_show_cloud_jobs
         )
         self._v2_cloud_jobs_action.setVisible(False)
         account_menu.addSeparator()
-        self._v2_logout_action = account_menu.addAction(_lbl("退出登录"), self._v2_logout)
+        self._v2_logout_action = account_menu.addAction(_ui_t("ui.chrome.logout"), self._v2_logout)
         account_menu.aboutToShow.connect(self._v2_refresh_account_menu)
         self._v2_account_btn.setMenu(account_menu)
         grid_bar.addWidget(self._v2_account_btn)
@@ -2380,26 +2414,26 @@ class MainWindow(
 
         self.download_box = QGroupBox()
         download_layout = QGridLayout(self.download_box)
-        self.btn_select_dir = QPushButton("选择保存地址")
-        self.lbl_dir_status = QLabel("尚未选择保存路径")
+        self.btn_select_dir = QPushButton(_ui_t("download.destination.choose"))
+        self.lbl_dir_status = QLabel(_ui_t("ui.chrome.save_path_not_selected_yet"))
         self.lbl_dir_status.setStyleSheet("color: #d93025; font-weight: bold;")
         self.cmb_save_mode = QComboBox()
-        self.cmb_save_mode.addItem("按Lark流程归类保存", SAVE_MODE_DIRECT)
-        self.cmb_save_mode.addItem("按成本代码归类后再按Lark流程归类保存", SAVE_MODE_COST_CODE)
-        self.cmb_save_mode.addItem("直接保存到所选地址", SAVE_MODE_FLAT)
-        self.chk_show_browser = QCheckBox("显示下载浏览器窗口")
-        self.btn_start = QPushButton("开始下载筛选出的附件")
-        self.btn_pause = QPushButton("暂停下载")
-        self.btn_resume = QPushButton("继续下载")
-        self.btn_cancel = QPushButton("取消下载")
-        self.btn_retry_failed = QPushButton("手动重试失败任务")
+        self.cmb_save_mode.addItem(_ui_t("download.layout.by_lark_flow"), SAVE_MODE_DIRECT)
+        self.cmb_save_mode.addItem(_ui_t("download.layout.by_cost_code_then_lark_flow"), SAVE_MODE_COST_CODE)
+        self.cmb_save_mode.addItem(_ui_t("download.layout.flat"), SAVE_MODE_FLAT)
+        self.chk_show_browser = QCheckBox(_ui_t("download.browser.show"))
+        self.btn_start = QPushButton(_ui_t("download.filtered.start"))
+        self.btn_pause = QPushButton(_ui_t("download.pause"))
+        self.btn_resume = QPushButton(_ui_t("download.resume"))
+        self.btn_cancel = QPushButton(_ui_t("download.cancel"))
+        self.btn_retry_failed = QPushButton(_ui_t("download.failed.retry"))
         self.lbl_download_hint = QLabel(
-            "批量下载：选择保存地址和保存方式后点击开始。单个下载：在数据展示栏某一行右键选择下载。翻译：右键单元格选择翻译，需联网。"
+            _ui_t("download.usage.hint")
         )
         self.lbl_download_hint.setWordWrap(True)
-        self.lbl_task_stats = QLabel("数量：总0 已下载0 剩余0 成功0 失败0")
-        self.lbl_file_stats = QLabel("文件：成功0")
-        self.lbl_time_stats = QLabel("时间：预测总时间00:00:00 已用00:00:00 剩余00:00:00")
+        self.lbl_task_stats = QLabel(_ui_t("download.stats.initial"))
+        self.lbl_file_stats = QLabel(_ui_t("ui.chrome.files_success_0"))
+        self.lbl_time_stats = QLabel(_ui_t("download.time.initial"))
         self.btn_start.setEnabled(False)
         self.btn_pause.setEnabled(False)
         self.btn_resume.setEnabled(False)
@@ -2407,7 +2441,8 @@ class MainWindow(
         self.btn_retry_failed.setEnabled(False)
         download_layout.addWidget(self.btn_select_dir, 0, 0)
         download_layout.addWidget(self.lbl_dir_status, 0, 1, 1, 2)
-        download_layout.addWidget(QLabel("保存方式"), 0, 3)
+        self._v2_download_layout_label = QLabel(_ui_t("download.layout.label"))
+        download_layout.addWidget(self._v2_download_layout_label, 0, 3)
         download_layout.addWidget(self.cmb_save_mode, 0, 4)
         download_layout.addWidget(self.chk_show_browser, 0, 5)
         download_layout.addWidget(self.btn_start, 1, 0)
@@ -2419,15 +2454,16 @@ class MainWindow(
         download_layout.addWidget(self.lbl_task_stats, 3, 0, 1, 2)
         download_layout.addWidget(self.lbl_file_stats, 3, 2)
         download_layout.addWidget(self.lbl_time_stats, 3, 3, 1, 3)
-        self.download_tab_layout.addWidget(QLabel("下载功能栏"))
+        self._v2_download_toolbar_label = QLabel(_ui_t("download.toolbar.title"))
+        self.download_tab_layout.addWidget(self._v2_download_toolbar_label)
         self.download_tab_layout.addWidget(self.download_box)
         self.download_tab_layout.addStretch()
         if self._v2_ribbon is not None:
             if self._v2_top_toolbar is not None:
-                self._v2_ribbon.add_page("开始", self._v2_top_toolbar)
-            self._v2_ribbon.add_page("数据源", self.filter_tab)
-            self._v2_ribbon.add_page("组合筛选", self.combo_tab)
-            self._v2_ribbon.add_page("下载", self.download_tab)
+                self._v2_ribbon.add_page("ribbon.tab.start", self._v2_top_toolbar)
+            self._v2_ribbon.add_page("ribbon.tab.sources", self.filter_tab)
+            self._v2_ribbon.add_page("ribbon.tab.combined_filter", self.combo_tab)
+            self._v2_ribbon.add_page("ribbon.tab.download", self.download_tab)
             self.controls_layout.addWidget(self._v2_ribbon)
         QTimer.singleShot(0, self.adjust_controls_splitter_height)
 
@@ -2706,7 +2742,7 @@ class MainWindow(
             count = len(values)
             if count == 0:
                 self.lbl_selection_stats.setText(
-                    "选区：金额数量 0 合计 0.00 平均 0.00 最小 0.00 最大 0.00"
+                    _ui_t("grid.selection.amount_stats_empty")
                 )
                 return
             total = sum(values)
@@ -2714,8 +2750,7 @@ class MainWindow(
             mn = min(values)
             mx = max(values)
             self.lbl_selection_stats.setText(
-                f"选区：金额数量 {count} 合计 {total:,.2f} 平均 {avg:,.2f} "
-                f"最小 {mn:,.2f} 最大 {mx:,.2f}"
+                _ui_t("grid.selection.amount_stats").format(count=count, total=total, average=avg, minimum=mn, maximum=mx)
             )
         except Exception as e:
             # Never let stats updates crash the grid signal flow.
@@ -2784,8 +2819,8 @@ class MainWindow(
         if not os.path.isfile(path):
             QMessageBox.information(
                 self,
-                "未找到文件",
-                f"未找到「{fname}」。\n请放置该文件到程序目录后再点击此按钮。",
+                _ui_t("ui.chrome.file_not_found"),
+                _ui_t("scope_file.missing.message").format(filename=fname),
             )
             return
         try:
@@ -2794,7 +2829,7 @@ class MainWindow(
             else:
                 subprocess.Popen(["xdg-open", path])
         except Exception as e:
-            QMessageBox.warning(self, "打开失败", f"无法打开文件:\n{e}")
+            QMessageBox.warning(self, _ui_t("ui.chrome.failed_to_open"), _ui_error_message('scope_file.open_failed.message', e, context='main_window._scope_bar_action'))
 
     # ------------------------------------------------------------------
     # Phase 8.2 — Excel-like header menu
@@ -2806,8 +2841,8 @@ class MainWindow(
 
     def _show_scope_file_menu(self, button, pos) -> None:
         menu = QMenu(self)
-        menu.addAction("打开当前版本", self.open_scope_excel)
-        menu.addAction("更换科目释义版本…", self._v2_import_scope_file)
+        menu.addAction(_ui_t("scope_file.open_current"), self.open_scope_excel)
+        menu.addAction(_ui_t("scope_file.change_dictionary_version"), self._v2_import_scope_file)
         menu.exec(button.mapToGlobal(pos))
 
     # ------------------------------------------------------------------
@@ -2916,7 +2951,7 @@ class MainWindow(
         lbl = getattr(self, "lbl_zoom", None)
         if lbl is not None:
             try:
-                lbl.setText(f"缩放 {round(float(z) * 100)}%")
+                lbl.setText(_ui_t("status.zoom.percent").format(percent=round(float(z) * 100)))
             except RuntimeError:
                 pass
 
@@ -3188,8 +3223,8 @@ class MainWindow(
             if not values:
                 QMessageBox.information(
                     self,
-                    "打开链接",
-                    "当前云端权威行已失效，请刷新后重试。",
+                    _ui_t("link.title"),
+                    _ui_t("link.authoritative_row_stale.message"),
                 )
                 return
             authoritative_row = dict(values)
@@ -3203,8 +3238,8 @@ class MainWindow(
             if not authoritative_row["url"].strip():
                 QMessageBox.information(
                     self,
-                    "打开链接",
-                    "当前已验证的云端权威行没有可用链接。",
+                    _ui_t("link.title"),
+                    _ui_t("link.authoritative_row_missing.message"),
                 )
                 return
             self._v2_open_authoritative_record_link(authoritative_row)
@@ -3416,53 +3451,110 @@ class MainWindow(
         result = RightClickActionService(self._costflow_db).modify_details(context)
         QMessageBox.information(
             self,
-            "单元格详情",
+            _ui_t("ui.chrome.cell_details"),
             self._v2_format_modify_details_payload(result.payload)
             if result.allowed
-            else result.reason,
+            else _ui_t("right_click.details_unavailable"),
         )
 
     def _v2_format_modify_details_payload(self, payload) -> str:
+        from collections.abc import Mapping
+
+        from costflow.views.grid_columns import COLUMN_BY_KEY, column_title
+
         details = (payload or {}).get("details") if isinstance(payload, dict) else None
         if not isinstance(details, dict):
-            return str(payload or "")
-        kind = details.get("kind", "")
-        field_key = details.get("field_key", "")
-        lines = [f"字段：{field_key}", f"类型：{kind or 'unknown'}"]
+            return _ui_t("right_click.details_unavailable")
+        kind = str(details.get("kind") or "")
+        field_key = str(details.get("field_key") or "")
+        column = COLUMN_BY_KEY.get(field_key)
+        field_label = (
+            column_title(column.key, column.label)
+            if column is not None
+            else str(details.get("field_label") or "")
+            or _ui_t("ui.modify_details.unknown_field")
+        )
+        kind_label = _ui_t(
+            {
+                "formula": "ui.modify_details.kind.formula",
+                "override": "ui.modify_details.kind.override",
+                "authoritative": "ui.modify_details.kind.authoritative",
+            }.get(kind, "ui.modify_details.kind.unknown")
+        )
+        lines = [
+            _ui_t("ui.modify_details.field").format(field=field_label),
+            _ui_t("ui.modify_details.kind").format(kind=kind_label),
+        ]
+
+        def lineage_value(lineage, name, default=None):
+            if isinstance(lineage, Mapping):
+                return lineage.get(name, default)
+            return getattr(lineage, name, default)
+
         if kind == "formula":
             lineage = details.get("lineage") or {}
-            formula = getattr(lineage, "formula", None) or getattr(lineage, "expression", None)
-            result = getattr(lineage, "value", None)
-            inputs = getattr(lineage, "inputs", None)
-            warnings = getattr(lineage, "warnings", None)
-            lines.append(f"公式：{formula or lineage}")
+            formula = lineage_value(lineage, "formula") or lineage_value(
+                lineage, "expression"
+            )
+            result = lineage_value(lineage, "value")
+            inputs = lineage_value(lineage, "inputs")
+            warnings = lineage_value(lineage, "warnings")
+            lines.append(
+                _ui_t("ui.modify_details.formula").format(
+                    formula=formula or _ui_t("ui.modify_details.formula_unavailable")
+                )
+            )
             if result not in (None, ""):
-                lines.append(f"结果：{result}")
+                lines.append(_ui_t("ui.modify_details.result").format(result=result))
             if inputs:
-                lines.append(f"输入：{inputs}")
-            for attr, label in (
-                ("included_record_keys", "参与流程"),
-                ("included_split_row_ids", "参与拆分行"),
-                ("included_budget_row_ids", "参与预算行"),
-                ("included_contract_ids", "参与合同"),
-                ("included_override_ids", "参与覆盖记录"),
+                lines.append(_ui_t("ui.modify_details.inputs").format(inputs=inputs))
+            for attr, label_key in (
+                ("included_record_keys", "ui.modify_details.included_records"),
+                ("included_split_row_ids", "ui.modify_details.included_split_rows"),
+                ("included_budget_row_ids", "ui.modify_details.included_budget_rows"),
+                ("included_contract_ids", "ui.modify_details.included_contracts"),
+                ("included_override_ids", "ui.modify_details.included_overrides"),
             ):
-                values = getattr(lineage, attr, None)
+                values = lineage_value(lineage, attr)
                 if values:
-                    lines.append(f"{label}：{', '.join(map(str, values))}")
+                    lines.append(
+                        _ui_t(label_key).format(values=", ".join(map(str, values)))
+                    )
             if warnings:
-                lines.append(f"异常说明：{'; '.join(map(str, warnings))}")
+                lines.append(
+                    _ui_t("ui.modify_details.warnings").format(
+                        warnings="; ".join(map(str, warnings))
+                    )
+                )
         elif kind == "override":
-            lines.append(f"默认值：{details.get('default_value', '')}")
-            lines.append(f"覆盖值：{details.get('override_value', '')}")
+            lines.append(
+                _ui_t("ui.modify_details.default_value").format(
+                    value=details.get("default_value", "")
+                )
+            )
+            lines.append(
+                _ui_t("ui.modify_details.override_value").format(
+                    value=details.get("override_value", "")
+                )
+            )
             if details.get("reason"):
-                lines.append(f"原因：{details.get('reason')}")
+                lines.append(
+                    _ui_t("ui.modify_details.reason").format(
+                        reason=details.get("reason")
+                    )
+                )
         else:
-            lines.append(f"当前值：{details.get('current_value', '')}")
+            if details.get("message_key"):
+                lines.append(_ui_t(str(details["message_key"])))
+            lines.append(
+                _ui_t("ui.modify_details.current_value").format(
+                    value=details.get("current_value", "")
+                )
+            )
         audit = details.get("audit_history") or ()
         if audit:
             lines.append("")
-            lines.append("修改历史：")
+            lines.append(_ui_t("ui.modify_details.audit_history"))
             for row in list(audit)[:8]:
                 if isinstance(row, dict):
                     lines.append(
@@ -3474,7 +3566,9 @@ class MainWindow(
         conflicts = details.get("conflicts") or ()
         if conflicts:
             lines.append("")
-            lines.append(f"冲突记录：{len(conflicts)} 条")
+            lines.append(
+                _ui_t("ui.modify_details.conflict_count").format(count=len(conflicts))
+            )
         return "\n".join(lines)
 
     def _v2_show_cost_code_explanation_for_grid(self, grid, row_id, col_key):
@@ -3495,11 +3589,11 @@ class MainWindow(
                 en, zh = self._costflow_cost_codes.explain(code)
                 if not en and not zh:
                     QMessageBox.information(
-                        self, "科目解释", f"未找到 Cost Code「{code}」对应的释义。"
+                        self, _ui_t("cost_code.explanation.title"), _ui_t("cost_code.explanation.not_found.message").format(code=code)
                     )
                     return
                 QMessageBox.information(
-                    self, f"科目解释 — {code}", f"English:\n{en}\n\n中文:\n{zh}"
+                    self, _ui_t("cost_code.explanation.code_title").format(code=code), _ui_t("cost_code.explanation.bilingual_body").format(english=en, chinese=zh)
                 )
                 return
         except Exception as e:
@@ -3525,7 +3619,7 @@ class MainWindow(
             names = [t.strip() for t in cell.split("|") if t.strip()]
             contracts = lookup_contracts_by_name(self._costflow_db, names)
             if not contracts:
-                QMessageBox.information(self, "查看合同", "该单元格没有对应的合同台账记录。")
+                QMessageBox.information(self, _ui_t("ui.chrome.view_contract"), _ui_t("ui.chrome.no_contract_ledger_record_for_this_cell"))
                 return
             ContractViewDialog(contracts, parent=self).exec()
         except Exception as e:  # noqa: BLE001
@@ -3551,7 +3645,7 @@ class MainWindow(
                     desc = str(row.cells.get("cc_desc") or "")
                     break
             if not detail:
-                QMessageBox.information(self, "预算明细", "该 Cost Code 没有项目预算工作簿明细。")
+                QMessageBox.information(self, _ui_t("ui.chrome.budget_details"), _ui_t("ui.chrome.no_budget_details_for_this_cost_code_in_the_project_budget_workbook"))
                 return
             BudgetDetailDialog(code, desc, detail, parent=self).exec()
         except Exception as e:  # noqa: BLE001
@@ -3830,11 +3924,11 @@ class MainWindow(
                     en, zh = self._costflow_cost_codes.explain(code)
                     if not en and not zh:
                         QMessageBox.information(
-                            self, "科目解释", f"未找到 Cost Code「{code}」对应的释义。"
+                            self, _ui_t("cost_code.explanation.title"), _ui_t("cost_code.explanation.not_found.message").format(code=code)
                         )
                         return
                     QMessageBox.information(
-                        self, f"科目解释 — {code}", f"English:\n{en}\n\n中文:\n{zh}"
+                        self, _ui_t("cost_code.explanation.code_title").format(code=code), _ui_t("cost_code.explanation.bilingual_body").format(english=en, chinese=zh)
                     )
                     return
         except Exception as e:
@@ -3856,15 +3950,15 @@ class MainWindow(
                 break
             parent = ancestor
         if parent is None:
-            QMessageBox.information(self, "上级行内容", "当前行没有可展示的上级行。")
+            QMessageBox.information(self, _ui_t("ui.chrome.parent_row_content"), _ui_t("ui.chrome.no_parent_row_available_for_current_row"))
             return
         rec = self._record_by_id(parent.record_id)
         if rec is None:
-            QMessageBox.information(self, "上级行内容", "未找到上级行对应的流程数据。")
+            QMessageBox.information(self, _ui_t("ui.chrome.parent_row_content"), _ui_t("ui.chrome.no_flow_data_found_for_parent_row"))
             return
         cost_codes = getattr(self, "_costflow_cost_codes", None)
         if cost_codes is None:
-            QMessageBox.information(self, "上级行内容", "成本科目索引尚未加载，无法展示。")
+            QMessageBox.information(self, _ui_t("ui.chrome.parent_row_content"), _ui_t("ui.chrome.cost_code_index_not_loaded_cannot_display"))
             return
 
         # 展示「目标父行 + 其全部下级」子树, 隐藏该 record 下其它无关行。
@@ -3915,11 +4009,21 @@ class MainWindow(
                 r.cost_code_level = 2
             return prow + crow, self._v2_view_mode, hidden
 
-        hint_text = (
-            f"上级行：{parent.level_label} / {clean_text(parent.project_name)} / "
-            f"{clean_text(parent.cost_code) or '(无 Cost Code)'}"
+        level_key = {
+            0: "split.level.none",
+            1: "split.level.1",
+            2: "split.level.2",
+            3: "split.level.3",
+        }.get(parent.level, "split.level.3")
+        hint_text = _ui_t("rowset.parent.hint").format(
+            level=_ui_t(level_key),
+            project=clean_text(parent.project_name),
+            cost_code=clean_text(parent.cost_code)
+            or _ui_t("rowset.parent.no_cost_code"),
         )
-        title = f"上级行完整内容 — {clean_text(parent.project_name) or parent.row_id}"
+        title = _ui_t("rowset.parent.title").format(
+            project=clean_text(parent.project_name) or parent.row_id
+        )
         self._v2_open_rowset_dialog(title=title, hint_text=hint_text, build_rows_fn=build)
 
     def _v2_open_rowset_dialog(self, *, title: str, hint_text: str, build_rows_fn):
@@ -3956,18 +4060,18 @@ class MainWindow(
         state = {"show_all_columns": False, "sel_wired": False}
 
         tools = QHBoxLayout()
-        btn_toggle = QPushButton("显示全部列", dlg)
+        btn_toggle = QPushButton(_ui_t("grid.columns.show_all"), dlg)
         btn_toggle.setCheckable(True)
         search_edit = QLineEdit(dlg)
         search_edit.setObjectName("rowset_search_edit")
-        search_edit.setPlaceholderText("Ctrl+F 在本窗内检索…")
+        search_edit.setPlaceholderText(_ui_t("ui.chrome.ctrl_f_search_in_this_window"))
         search_edit.setClearButtonEnabled(True)
         tools.addWidget(btn_toggle)
         tools.addWidget(search_edit, 1)
         layout.addLayout(tools)
         layout.addWidget(grid, 1)
 
-        sum_label = QLabel("选区：金额数量 0 合计 0.00 平均 0.00", dlg)
+        sum_label = QLabel(_ui_t("ui.chrome.selection_amount_count_0_total_0_00_average_0_00"), dlg)
         sum_label.setObjectName("rowset_sum_label")
         sum_label.setAlignment(Qt.AlignmentFlag.AlignRight)
         sum_label.setStyleSheet("font-weight:bold;color:#188038;padding:4px;")
@@ -4005,11 +4109,11 @@ class MainWindow(
                     except ValueError:
                         continue
                 if not vals:
-                    sum_label.setText("选区：金额数量 0 合计 0.00 平均 0.00")
+                    sum_label.setText(_ui_t("ui.chrome.selection_amount_count_0_total_0_00_average_0_00"))
                 else:
                     tot = sum(vals)
                     sum_label.setText(
-                        f"选区：金额数量 {len(vals)} 合计 {tot:,.2f} 平均 {tot / len(vals):,.2f}"
+                        _ui_t("grid.selection.amount_stats_compact").format(count=len(vals), total=tot, average=tot / len(vals))
                     )
             except Exception:
                 pass
@@ -4027,7 +4131,7 @@ class MainWindow(
 
         def on_toggle(checked: bool) -> None:
             state["show_all_columns"] = bool(checked)
-            btn_toggle.setText("仅显示当前视角列" if checked else "显示全部列")
+            btn_toggle.setText(_ui_t('grid.columns.show_current_view_only') if checked else _ui_t('grid.columns.show_all'))
             render()
 
         btn_toggle.toggled.connect(on_toggle)
@@ -4076,7 +4180,7 @@ class MainWindow(
         """
         cid = str(contract_id or "").strip()
         if not cid:
-            QMessageBox.information(self, "合同涉及流程", "未指定合同，无法展示。")
+            QMessageBox.information(self, _ui_t("ui.chrome.contract_flow"), _ui_t("contract.processes.contract_required.message"))
             return
         # owner 2026-06-26 报障: 合同台账视角(只读 DB 台账、不建 split engine)右键此项时
         # _costflow_split_engine 可能为 None → 旧守卫误报「数据尚未加载或合同无效」。这里诚实区分:
@@ -4095,12 +4199,12 @@ class MainWindow(
         if eng is None:
             QMessageBox.information(
                 self,
-                "合同涉及流程",
-                "流程数据尚未加载（请先加载/同步数据源后再查看该合同涉及的流程）。",
+                _ui_t("ui.chrome.contract_flow"),
+                _ui_t("contract.processes.source_not_loaded.message"),
             )
             return
         if cost_codes is None:
-            QMessageBox.information(self, "合同涉及流程", "科目字典尚未加载，无法展示。")
+            QMessageBox.information(self, _ui_t("ui.chrome.contract_flow"), _ui_t("contract.processes.dictionary_not_loaded.message"))
             return
         contracts_by_row = self._v2_build_contracts_by_row(eng)
         matched_leaf_ids = {
@@ -4109,7 +4213,7 @@ class MainWindow(
             if str((c or {}).get("contract_id") or "") == cid
         }
         if not matched_leaf_ids:
-            QMessageBox.information(self, "合同涉及流程", "该合同暂未匹配到任何流程拆分行。")
+            QMessageBox.information(self, _ui_t("ui.chrome.contract_flow"), _ui_t("ui.chrome.no_flow_split_rows_matched_for_this_contract_yet"))
             return
         record_ids: set = set()
         keep_row_ids: set = set()
@@ -4125,7 +4229,7 @@ class MainWindow(
                 pid = getattr(eng.all_rows[pid], "parent_row_id", None)
         records = [r for r in (self._costflow_records or []) if r.record_id in record_ids]
         if not records:
-            QMessageBox.information(self, "合同涉及流程", "未找到该合同涉及的流程数据。")
+            QMessageBox.information(self, _ui_t("ui.chrome.contract_flow"), _ui_t("ui.chrome.no_flow_data_found_for_this_contract"))
             return
 
         def build(show_all_columns: bool):
@@ -4168,10 +4272,12 @@ class MainWindow(
                 r.cost_code_level = 2 if (s and getattr(s, "parent_row_id", None)) else 1
             return rows, ViewMode.FLOW, hidden
 
-        title = f"合同涉及流程 — {contract_label or cid}"
-        hint = (
-            f"合同「{contract_label or cid}」涉及 {len(record_ids)} 个流程、"
-            f"{len(matched_leaf_ids)} 笔拆分。可在此查看并打开各流程附件链接。"
+        contract_display = contract_label or cid
+        title = _ui_t("contract.processes.title").format(contract=contract_display)
+        hint = _ui_t("contract.processes.hint").format(
+            contract=contract_display,
+            record_count=len(record_ids),
+            split_count=len(matched_leaf_ids),
         )
         self._v2_open_rowset_dialog(title=title, hint_text=hint, build_rows_fn=build)
 
@@ -4222,7 +4328,7 @@ class MainWindow(
         try:
             self.save_dir = ""
             if hasattr(self, "lbl_dir_status"):
-                self.lbl_dir_status.setText("尚未选择保存路径")
+                self.lbl_dir_status.setText(_ui_t("ui.chrome.save_path_not_selected_yet"))
                 self.lbl_dir_status.setStyleSheet("color: #d93025; font-weight: bold;")
             self.column_filters = {}
             self.refresh_header_filter_styles()
@@ -4243,12 +4349,14 @@ class MainWindow(
         """勾选数据源/状态时只显示“有待确认改动”，不立即重新筛选。"""
         if self.resetting_filters:
             return
+        self._v2_source_filter_pending = True
         lbl = getattr(self, "lbl_source_filter_pending", None)
         if lbl is not None:
-            lbl.setText("有待确认的筛选改动，点击右侧『确认筛选』后生效。")
+            lbl.setText(_ui_t("ui.chrome.pending_filter_changes_click_confirm_filter_on_the_right_to_apply"))
 
     def _on_source_filter_confirmed(self):
         """点击数据源/状态的『确认筛选』后真正应用筛选。"""
+        self._v2_source_filter_pending = False
         lbl = getattr(self, "lbl_source_filter_pending", None)
         if lbl is not None:
             lbl.setText("")
@@ -4729,22 +4837,15 @@ class MainWindow(
 
             download_note = ""
             if getattr(self, "download_active", False):
-                total = len(getattr(self, "active_tasks_by_row", {}) or {})
-                status_values = list(
-                    (getattr(self, "_v2_download_status_by_record", {}) or {}).values()
+                state = self._v2_download_state()
+                total = int(state.get("total_tasks", 0) or 0)
+                success = int(state.get("succeeded_tasks", 0) or 0)
+                failed = int(state.get("failed_tasks", 0) or 0)
+                skipped = int(state.get("skipped_tasks", 0) or 0)
+                done = min(
+                    total,
+                    int(state.get("downloaded_tasks", success + failed + skipped) or 0),
                 )
-                success = sum(
-                    1
-                    for st in status_values
-                    if "完成" in str(st.get("status", "")) or "✅" in str(st.get("status", ""))
-                )
-                failed = sum(
-                    1
-                    for st in status_values
-                    if "失败" in str(st.get("status", "")) or "❌" in str(st.get("status", ""))
-                )
-                skipped = sum(1 for st in status_values if "跳过" in str(st.get("status", "")))
-                done = min(total, success + failed + skipped)
                 progress = f"{done}/{total}" if total else "0/0"
                 download_note = t("status.download_progress").format(
                     progress=progress,
@@ -4916,15 +5017,21 @@ class MainWindow(
     def open_scope_excel(self):
         path = scope_path(self.script_dir())
         if not os.path.exists(path):
-            QMessageBox.warning(self, "未找到文件", f"未找到：\n{path}")
+            QMessageBox.warning(self, _ui_t("ui.chrome.file_not_found"), _ui_t("scope_file.missing_path.message").format(path=path))
             return
         os.startfile(path)
 
     def show_header_menu(self, section, table=None):
-        from costflow.services.i18n import label, t
+        from costflow.services.i18n import current_language, t
+        from costflow.views.grid_columns import column_title_for_language
+
         table = table or self.table
         field = self.table_model.column_key(section)
-        label_text = label(self.table_model.column_label(section))
+        label_text = column_title_for_language(
+            field,
+            self.table_model.column_label(section),
+            current_language(),
+        )
         if field in {"attachment_display", "link_action", "folder_action"}:
             return
         menu = QMenu(self)
@@ -4995,7 +5102,9 @@ class MainWindow(
             self.detached_table_window.table.horizontalHeader().setSortIndicator(section, order)
 
     def show_header_filter_dialog(self, section):
-        from costflow.services.i18n import label, t
+        from costflow.services.i18n import current_language, t
+        from costflow.views.grid_columns import column_title_for_language
+
         field = self.table_model.column_key(section)
         if field in {"attachment_display", "link_action", "folder_action"}:
             return
@@ -5036,7 +5145,11 @@ class MainWindow(
             }
         dialog = ColumnFilterDialog(
             t("menu.header.filter_dialog_title").format(
-                label=label(self.table_model.column_label(section))
+                label=column_title_for_language(
+                    field,
+                    self.table_model.column_label(section),
+                    current_language(),
+                )
             ),
             values,
             current,
@@ -5134,7 +5247,7 @@ class MainWindow(
 
     def _v2_current_view_label(self, language: str | None = None) -> str:
         """当前视图的中文名(给导出 sheet 命名); 取不到时回退"数据"。"""
-        from costflow.services.i18n import current_language, label_for_language
+        from costflow.services.i18n import current_language, t_for_language
 
         labels = {
             "cost_summary": "成本汇总",
@@ -5157,7 +5270,8 @@ class MainWindow(
         except AttributeError:
             mode = ""
         raw = labels.get(mode)
-        return label_for_language(raw or "数据", language or current_language())
+        lang = language or current_language()
+        return t_for_language(f"view.{mode}", lang, raw or t_for_language("view.data", lang))
 
     def _v2_export_project_profiles_for_picker(self, names):
         """[{pid,name,project_type,cost_owner}] 供 ProjectPickerDialog(它按类型/经办人二级筛选)。"""
@@ -5235,17 +5349,17 @@ class MainWindow(
     # owner 2026-06-19 指定顺序 + kind: grid=主表格(export_snapshot 所见即所得) / budget=项目预算工作簿 /
     # payment=付款控件。成本报告 owner 决定**跳过**(富文本非表格, 不进 Excel)。
     _V2_EXPORT_VIEWS = (
-        ("grid", "cost_summary", "成本汇总"),
-        ("grid", "project_info", "项目信息"),
-        ("budget", "", "项目预算"),
-        ("grid", "cost_code", "科目视角"),
-        ("grid", "contract_ledger", "合同台账"),
-        ("grid", "flow", "流程视角"),
-        ("grid", "off_process_cost", "无流程付款"),
-        ("grid", "supplier", "供应商视角"),
-        ("grid", "fee_category", "费用类别视角"),
-        ("payment", "", "付款视角"),
-        ("grid", "worker_roster", "工人名单"),
+        ("grid", "cost_summary", "view.cost_summary"),
+        ("grid", "project_info", "view.project_info"),
+        ("budget", "", "view.project_budget"),
+        ("grid", "cost_code", "view.cost_code"),
+        ("grid", "contract_ledger", "view.contract_ledger"),
+        ("grid", "flow", "view.flow"),
+        ("grid", "off_process_cost", "view.off_process_cost"),
+        ("grid", "supplier", "view.supplier"),
+        ("grid", "fee_category", "view.fee_category"),
+        ("payment", "", "view.payment"),
+        ("grid", "worker_roster", "view.worker_roster"),
     )
 
     def _v2_export_grid_view_specs(self):
@@ -5253,11 +5367,13 @@ class MainWindow(
         from costflow.views.grid_columns import ViewMode
 
         out = []
-        for kind, val, name in self._V2_EXPORT_VIEWS:
+        from costflow.services.i18n import t
+
+        for kind, val, name_key in self._V2_EXPORT_VIEWS:
             if kind != "grid":
                 continue
             try:
-                out.append((ViewMode(val), name))
+                out.append((ViewMode(val), t(name_key)))
             except Exception:
                 pass
         return out
@@ -5348,17 +5464,23 @@ class MainWindow(
             self._v2_dyn_grid.set_frozen_count(0)
         except Exception:
             pass
-        from costflow.services.error_guard import log_exception
+        from costflow.services.error_guard import record_error_diagnostic
 
         written = []
-        errors = []  # 收集真实错误(写日志 + 失败时弹给 owner 看, 不再只 print 到看不见的 stdout)。
+        errors = []  # 只保留稳定操作身份和诊断号；原始异常仅进入诊断日志。
 
-        def _record_err(where, exc):
-            try:
-                log_exception(exc, context=f"导出 {where}")
-            except Exception:
-                pass
-            errors.append(f"{where}：{type(exc).__name__}: {exc}")
+        def _record_err(operation_key, exc, **params):
+            diagnostics_id = record_error_diagnostic(
+                exc,
+                context=f"project_hierarchy_export:{operation_key}",
+            )
+            errors.append(
+                {
+                    "operation_key": operation_key,
+                    "params": params,
+                    "diagnostics_id": diagnostics_id,
+                }
+            )
 
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         previous_export_language = self._v2_apply_export_ui_language(export_language)
@@ -5371,7 +5493,7 @@ class MainWindow(
                 try:
                     self._v2_export_scope_to_project(pid, names.get(pid, pid))
                     sheets = []
-                    for kind, view_val, name in self._V2_EXPORT_VIEWS:
+                    for kind, view_val, view_name_key in self._V2_EXPORT_VIEWS:
                         try:
                             if kind == "grid":
                                 self._v2_export_render_view(
@@ -5379,8 +5501,9 @@ class MainWindow(
                                 )
                                 sheets.append(
                                     self._v2_dyn_grid.export_snapshot(
-                                        name,
+                                        t(view_name_key),
                                         language=export_language,
+                                        sheet_name_key=f"view.{view_val}",
                                     )
                                 )
                             elif kind == "budget":
@@ -5392,21 +5515,34 @@ class MainWindow(
                                 if s is not None:
                                     sheets.append(s)
                         except Exception as e:  # noqa: BLE001 — 单 sheet 失败不连累整本
-                            _record_err(f"{name}({pid})", e)
+                            _record_err(
+                                "export.hierarchy.operation.view",
+                                e,
+                                view_key=view_name_key,
+                                project_id=pid,
+                            )
                     if sheets:
-                        base = f"{safe_filename(pid)}_{safe_filename(names.get(pid, pid))}"
+                        fallback = t("export.filename.project")
+                        base = (
+                            f"{safe_filename(pid, fallback=fallback)}_"
+                            f"{safe_filename(names.get(pid, pid), fallback=fallback)}"
+                        )
                         try:
                             written.append(self._v2_export_write_workbook(sheets, out_dir, base))
                         except PermissionError as e:
                             _record_err(
-                                f"写文件 {base}.xlsx 无写入权限——多半是同名 Excel 正开着, "
-                                f"或目录是只读/OneDrive 同步中。请关掉已打开的 Excel、或换个普通文件夹",
+                                "export.hierarchy.operation.write_permission",
                                 e,
+                                filename=f"{base}.xlsx",
                             )
                         except Exception as e:  # noqa: BLE001 — 写盘失败(openpyxl): 单独记, 别误归视角
-                            _record_err(f"写文件 {base}.xlsx", e)
+                            _record_err(
+                                "export.hierarchy.operation.write",
+                                e,
+                                filename=f"{base}.xlsx",
+                            )
                 except Exception as e:  # noqa: BLE001 — 单项目失败不连累其余
-                    _record_err(f"项目 {pid}", e)
+                    _record_err("export.hierarchy.operation.project", e, project_id=pid)
         finally:
             self._v2_export_in_progress = False  # 还原刷新走正常(异步)路径
             QApplication.restoreOverrideCursor()
@@ -5420,7 +5556,22 @@ class MainWindow(
             QMessageBox.information(self, t("export.generic.success_title"), tip)
             return
 
-        detail = "\n".join(errors[:6]) if errors else t("export.hierarchy.failed_detail_empty")
+        def _render_export_error(item):
+            params = dict(item["params"])
+            view_key = params.pop("view_key", "")
+            if view_key:
+                params["view"] = t(view_key)
+            operation = t(item["operation_key"]).format(**params)
+            return t("export.hierarchy.failure_item").format(
+                operation=operation,
+                diagnostics_id=item["diagnostics_id"],
+            )
+
+        detail = (
+            "\n".join(_render_export_error(item) for item in errors[:6])
+            if errors
+            else t("export.hierarchy.failed_detail_empty")
+        )
         more = (
             t("export.hierarchy.more").format(count=len(errors) - 6)
             if len(errors) > 6
@@ -5549,6 +5700,7 @@ class MainWindow(
     def _v2_export_budget_sheet(self, pid, language: str | None = None):
         """项目预算 sheet(所见即所得): 把预算工作簿 scope 到该项目、重载, 取当前预算版本表(BudgetSheetWidget
         的 QTableView, 含合并/样式)做通用快照。该项目无预算 → None。"""
+        from costflow.services.i18n import current_language
         from costflow.services.project_export import qtableview_to_export_sheet
         from costflow.views.budget_sheet import BudgetSheetWidget
 
@@ -5578,7 +5730,7 @@ class MainWindow(
             return None  # 该项目无导入预算
         return qtableview_to_export_sheet(
             getattr(sheet_w, "table", None),
-            "项目预算",
+            _ui_t_for_language("view.project_budget", language or current_language()),
             language=language,
         )
 
@@ -5586,7 +5738,7 @@ class MainWindow(
         """付款视角 sheet(所见即所得): 已 scope 到该项目, 切到付款视角(载入付款控件)再用其自身
         ``export_sheets()`` 导出。单项目→取该项目 sheet(非汇总), 重命名「付款视角」。无数据返回 None。"""
         from costflow.services.excel_workbook_export import ExportSheet
-        from costflow.services.i18n import current_language, label_for_language, t_for_language
+        from costflow.services.i18n import current_language, t_for_language
         from costflow.views.grid_columns import ViewMode
 
         pw = getattr(self, "_v2_payment_widget", None)
@@ -5606,7 +5758,7 @@ class MainWindow(
         proj = [s for s in sheets if s.name != summary_name] or sheets
         src = proj[-1]
         return ExportSheet(
-            name=label_for_language("付款视角", lang),
+            name=_ui_t_for_language("view.payment", lang),
             columns=src.columns,
             rows=src.rows,
             freeze_header_rows=getattr(src, "freeze_header_rows", 1),
@@ -5630,8 +5782,8 @@ class MainWindow(
             QWidget,
         )
 
-        from costflow.services.i18n import label, t
-        from costflow.views.grid_columns import visible_columns
+        from costflow.services.i18n import current_language, t
+        from costflow.views.grid_columns import column_title_for_language, visible_columns
 
         dlg = QDialog(self)
         dlg.setWindowTitle(t("export.columns.title"))
@@ -5643,12 +5795,21 @@ class MainWindow(
         inner = QWidget()
         il = QVBoxLayout(inner)
         boxes = {}  # (view_value, col_key) -> QCheckBox
+        language = current_language()
         for vm, name in grid_views:
-            header = QLabel(f"【{label(name)}】")
+            view_value = str(getattr(vm, "value", ""))
+            header = QLabel(f"【{t(f'view.{view_value}', name)}】")
             header.setStyleSheet("font-weight:bold; color:#107c41; margin-top:6px;")
             il.addWidget(header)
             for c in visible_columns(vm):
-                cb = QCheckBox(label(str(getattr(c, "label", "") or getattr(c, "key", ""))))
+                key = str(getattr(c, "key", ""))
+                cb = QCheckBox(
+                    column_title_for_language(
+                        key,
+                        str(getattr(c, "label", "") or key),
+                        language,
+                    )
+                )
                 cb.setChecked(True)
                 il.addWidget(cb)
                 boxes[(getattr(vm, "value", ""), str(getattr(c, "key", "")))] = cb
@@ -5791,6 +5952,7 @@ class MainWindow(
                         sheet = self._v2_dyn_grid.export_snapshot(
                             self._v2_current_view_label(export_language),
                             language=export_language,
+                            sheet_name_key=f"view.{self._v2_view_mode.value}",
                         )
                         export_views([sheet], path)
                     finally:
@@ -5942,7 +6104,7 @@ class MainWindow(
                     items.append((ix.row() + 1, label, text))
             self.translate_cell_texts(items)
         except Exception as e:
-            QMessageBox.warning(self, "翻译失败", f"读取选区失败：\n{e}")
+            QMessageBox.warning(self, _ui_t("ui.chrome.translation_failed"), _ui_error_message('translation.selection_read_failed.message', e, context='main_window.translate_selected_legacy_cells'))
 
     def translate_cell_text(self, text):
         self.translate_cell_texts([(1, "当前单元格", clean_text(text))])
@@ -5952,7 +6114,7 @@ class MainWindow(
             (row, label, clean_text(text)) for row, label, text in (items or []) if clean_text(text)
         ]
         if not items:
-            QMessageBox.information(self, "翻译", "所选单元格没有可翻译内容。")
+            QMessageBox.information(self, _ui_t("ui.chrome.translate"), _ui_t("ui.chrome.selected_cell_has_no_content_to_translate"))
             return
         if self._translation_worker is not None and self._translation_worker.isRunning():
             return
@@ -5968,25 +6130,41 @@ class MainWindow(
 
     def _on_translation_finished(self, translated, source_text, item_count):
         msg = QMessageBox(self)
-        msg.setWindowTitle("翻译结果")
+        msg.setWindowTitle(_ui_t("ui.chrome.translation_result"))
         msg.setText(translated)
-        msg.setDetailedText(f"原文（{item_count} 个单元格，本地模型 Hy-MT2）：\n{source_text}")
-        copy_button = msg.addButton("复制译文", QMessageBox.ButtonRole.ActionRole)
-        msg.addButton("关闭", QMessageBox.ButtonRole.RejectRole)
+        msg.setDetailedText(_ui_t("translation.source_details").format(item_count=item_count, source_text=source_text))
+        copy_button = msg.addButton(_ui_t('translation.copy_result'), QMessageBox.ButtonRole.ActionRole)
+        msg.addButton(_ui_t('common.close'), QMessageBox.ButtonRole.RejectRole)
         msg.exec()
         if msg.clickedButton() == copy_button:
             QApplication.clipboard().setText(translated)
 
     def _on_translation_failed(self, error):
+        payload = error if isinstance(error, dict) else {"reason_code": "unexpected", "error": error}
+        reason_code = str(payload.get("reason_code") or "unexpected")
+        underlying = payload.get("error") or RuntimeError("translation failed")
         msg = QMessageBox(self)
-        msg.setWindowTitle("翻译失败")
+        msg.setWindowTitle(_ui_t("ui.chrome.translation_failed"))
         msg.setIcon(QMessageBox.Icon.Warning)
-        msg.setText(str(error))
+        if reason_code == "cancelled":
+            msg.setText(_ui_t("translation.failure.cancelled"))
+        else:
+            message_key = {
+                "timeout": "translation.failure.timeout",
+                "unavailable": "translation.failure.unavailable",
+            }.get(reason_code, "translation.failure.unexpected")
+            msg.setText(
+                _ui_error_message(
+                    message_key,
+                    underlying,
+                    context="main_window._on_translation_failed",
+                    timeout_seconds=int(payload.get("timeout_seconds") or 15),
+                )
+            )
         msg.setInformativeText(
-            "单元格翻译走本机本地模型（Hy-MT2），无需联网或 API Key。请确认：\n"
-            "① 已安装并启动 Ollama；② 已运行 ollama pull maternion/hy-mt2:1.8b。"
+            _ui_t("translation.local_model_setup_help")
         )
-        msg.addButton("关闭", QMessageBox.ButtonRole.RejectRole)
+        msg.addButton(_ui_t('common.close'), QMessageBox.ButtonRole.RejectRole)
         msg.exec()
 
     def show_about(self):
@@ -6197,22 +6375,13 @@ def main():
                     QMessageBox.information(
                         None,
                         "CostFlow",
-                        "CostFlow 已经在运行。\n请使用任务栏里已打开的窗口，不要重复打开。",
+                        _ui_t("app.single_instance.message"),
                     )
                 return
         # 挂到 app 上, 锁随进程存活, 进程退出/对象析构时自动释放。
         app._costflow_single_instance = _si_guard
     except Exception as e:  # noqa: BLE001 - guard must never block legit startup
         print(f"single-instance guard warning: {e}")
-    # 全量 app i18n: 安装全局界面英译挂钩(QMessageBox/标题/标签/按钮/动作/工具提示经 i18n.label()
-    # 反查英文)。零风险——中文界面或未登记串原样返回, 仅英文界面命中已登记中文才换英文。必须在
-    # 建任何窗口前装好, 让后续一切控件文本落地都过这层。详见 services/uitext.py。
-    try:
-        from costflow.services.uitext import install_global_ui_translation
-
-        install_global_ui_translation()
-    except Exception as e:  # noqa: BLE001
-        print(f"global ui i18n hook warning: {e}")
     # Phase6 字体整体设计(owner): 全局企业级字体(Segoe UI Variable + 雅黑回退), 让原生
     # 菜单/对话框/表头也统一(不只 QSS 命中的控件)。
     try:

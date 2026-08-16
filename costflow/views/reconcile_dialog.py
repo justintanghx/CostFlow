@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import time
 
 from PyQt6.QtCore import Qt
@@ -16,7 +17,11 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
-from ..services.i18n import label, t
+from costflow.services.error_guard import (
+    safe_error_message as _ui_error_message,
+)
+
+from ..services.i18n import t
 from ..services.reconcile import (
     content_reconcile,
     reconcile,
@@ -41,12 +46,44 @@ _TABLE_LABELS = {
     "cell_state": "单元格修改",
 }
 
+_PUSH_PROGRESS_RE = re.compile(
+    r"^同步上行: 推 (?P<pushed>\d+) / 删 (?P<deleted>\d+) / "
+    r"单元格 (?P<cells>\d+)\(失败 (?P<failed>\d+)\)。$"
+)
+_PULL_PROGRESS_RE = re.compile(
+    r"^同步下行: 应用 (?P<applied>\d+) / 冲突 (?P<conflicts>\d+) / "
+    r"单元格 (?P<cells>\d+)。$"
+)
+
 
 def _table_label(table: str) -> str:
     mapped = _TABLE_LABELS.get(table)
     if mapped:
-        return t(f"dlg.table.{table}", label(mapped))
+        return t(f"dlg.table.{table}", mapped)
     return table
+
+
+def _localized_progress(message: str) -> str:
+    """Render the finite SyncEngine progress contract without leaking raw UI text."""
+
+    clean = str(message or "").strip()
+    exact = {
+        "拉取云端数据 …": "dlg.reconcile.progress.pull_cloud",
+        "核对本地独有数据 …": "dlg.reconcile.progress.check_local_only",
+        "上传本地缺失数据 …": "dlg.reconcile.progress.upload_missing",
+        "收口云端过期手改拆分行 …": "dlg.reconcile.progress.close_demoted",
+    }
+    if clean in exact:
+        return t(exact[clean])
+    if clean.startswith("核对 ") and clean.endswith(" …"):
+        return t("dlg.reconcile.progress.check_table").format(table=clean[3:-2].strip())
+    match = _PUSH_PROGRESS_RE.fullmatch(clean)
+    if match:
+        return t("dlg.reconcile.progress.push_summary").format(**match.groupdict())
+    match = _PULL_PROGRESS_RE.fullmatch(clean)
+    if match:
+        return t("dlg.reconcile.progress.pull_summary").format(**match.groupdict())
+    return t("dlg.reconcile.progress.working")
 
 
 class _ProgressThrottle:
@@ -133,7 +170,7 @@ class ReconcileDialog(QDialog):
             QMessageBox.warning(
                 self,
                 t("dlg.reconcile.title"),
-                t("dlg.reconcile.refresh_failed").format(error=exc),
+                _ui_error_message('dlg.reconcile.refresh_failed', exc, context='reconcile_dialog.refresh'),
             )
             return
         QGuiApplication.restoreOverrideCursor()
@@ -188,7 +225,7 @@ class ReconcileDialog(QDialog):
             QMessageBox.warning(
                 self,
                 t("dlg.reconcile.deep_title"),
-                t("dlg.reconcile.deep_failed").format(error=exc),
+                _ui_error_message('dlg.reconcile.deep_failed', exc, context='reconcile_dialog.deep_check'),
             )
             return
         QGuiApplication.restoreOverrideCursor()
@@ -275,7 +312,7 @@ class ReconcileDialog(QDialog):
             from costflow.services.sync_engine import SyncEngine
 
             progress = _ProgressThrottle(
-                self.lbl_status.setText,
+                lambda message: self.lbl_status.setText(_localized_progress(message)),
                 QGuiApplication.processEvents,
             )
             res = SyncEngine(self._cloud, self._db).reconcile_and_converge(progress=progress)
@@ -284,7 +321,7 @@ class ReconcileDialog(QDialog):
             QMessageBox.warning(
                 self,
                 t("dlg.reconcile.converge"),
-                t("dlg.reconcile.converge_failed").format(error=exc),
+                _ui_error_message('dlg.reconcile.converge_failed', exc, context='reconcile_dialog.converge'),
             )
             return
         QGuiApplication.restoreOverrideCursor()

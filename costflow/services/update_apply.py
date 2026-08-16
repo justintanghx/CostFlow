@@ -27,7 +27,10 @@ import subprocess
 import sys
 import tempfile
 import zipfile
-from typing import Callable, Optional
+from collections.abc import Callable
+
+from costflow.services.error_guard import record_error_diagnostic
+from costflow.services.i18n import t as _ui_t
 
 from . import updater
 
@@ -35,10 +38,18 @@ from . import updater
 PACKAGE_INTERNAL = "_internal"
 
 
+class UpdateApplyError(RuntimeError):
+    """Expected update failure with a stable presentation reason code."""
+
+    def __init__(self, reason_code: str, detail: str = "") -> None:
+        super().__init__(detail or reason_code)
+        self.reason_code = str(reason_code)
+
+
 def download_package(
     url: str,
     dest_path: str,
-    on_progress: Optional[Callable[[int, int], None]] = None,
+    on_progress: Callable[[int, int], None] | None = None,
     *,
     timeout: float = 120.0,
     verify_tls: bool = True,
@@ -158,7 +169,7 @@ def build_swap_script(
 
 
 def stage_and_relaunch(
-    staging_dir: str, install_dir: str, exe_name: str, *, pid: Optional[int] = None
+    staging_dir: str, install_dir: str, exe_name: str, *, pid: int | None = None
 ) -> str:
     """把助手脚本写到临时区并**脱离父进程**启动它; 返回脚本路径。调用方随后应退出本程序。"""
     pid = os.getpid() if pid is None else int(pid)
@@ -224,9 +235,12 @@ def stage_and_relaunch(
     # — 此时调用方应在 os._exit 前看到这个抛异常的机会而退回错误路径。
     rc = proc.poll()
     if rc is not None and rc != 0:
-        raise RuntimeError(
-            f"helper cmd.exe 立刻退出 (rc={rc}). 可能是 cmd 解析脚本失败(编码/路径含特殊字符)。"
-            f"helper 脚本: {cmd_path}"
+        raise UpdateApplyError(
+            "helper_launch_failed",
+            (
+                f"helper cmd.exe exited immediately rc={rc}; "
+                f"helper_script={cmd_path}"
+            ),
         )
     return cmd_path
 
@@ -291,52 +305,85 @@ def check_and_prompt_swap_failure(parent=None) -> bool:
         os.path.join(tempfile.gettempdir(), "costflow_update_staged.txt")
     )
 
-    body = None
+    state = ""
+    diagnostics_id = ""
     if detail is not None:
-        body = (
-            f"检测到上次更新没有正常完成（换码助手报告失败）。\n"
-            f"详情：{detail or '(无)'}\n\n"
-            "软件可能处于新旧文件混杂状态。"
+        state = "helper_failed"
+        diagnostics_id = record_error_diagnostic(
+            RuntimeError(detail or "empty update failure marker"),
+            context="update_apply.swap_failure_marker",
         )
     elif alive_exists and not ok_exists:
-        body = (
-            "检测到上次更新启动了但中途被打断（可能是关机/重启/杀软强行结束）。\n"
-            "软件可能处于新旧文件混杂状态。"
-        )
+        state = "helper_interrupted"
     elif staged_exists and not alive_exists and not ok_exists:
-        body = (
-            "检测到上次自动更新没能启动成功（换码助手没运行）。\n"
-            "原因可能是杀毒软件拦截、组策略限制或编码问题。"
-        )
-    if body is None:
+        state = "helper_not_started"
+    if not state:
         return False
+    body = swap_failure_message(state, diagnostics_id=diagnostics_id)
     try:
         from PyQt6.QtWidgets import QMessageBox
     except Exception:
         return False
-    body += (
-        "\n\n请尽快用「一键修复工具」恢复：\n"
-        "1) 完全关闭 CostFlow（确认任务管理器无 CostFlow.exe）\n"
-        "2) 双击运行 fix_update.cmd（找管理员要，或下载：\n"
-        "   https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/fix_update.cmd ）\n"
-        "3) 它会自动下载最新版并安装，约 2 分钟完成"
-    )
     box = QMessageBox(parent)
     box.setIcon(QMessageBox.Icon.Warning)
-    box.setWindowTitle("上次更新未完成")
+    box.setWindowTitle(_ui_t("ui.service.update_apply.check_and_prompt_swap_failure.title"))
     box.setText(body)
-    box.addButton("我知道了", QMessageBox.ButtonRole.AcceptRole)
+    box.addButton(_ui_t('common.acknowledge'), QMessageBox.ButtonRole.AcceptRole)
     box.exec()
     clear_swap_markers()
     return True
 
 
+def swap_failure_message(state: str, *, diagnostics_id: str = "") -> str:
+    """Render one startup recovery state without exposing helper marker contents."""
+
+    key = {
+        "helper_failed": "update.recovery.helper_failed",
+        "helper_interrupted": "update.recovery.helper_interrupted",
+        "helper_not_started": "update.recovery.helper_not_started",
+    }.get(str(state), "update.recovery.helper_failed")
+    body = _ui_t(key)
+    if diagnostics_id:
+        body = _ui_t("error.message.with_diagnostics").format(
+            message=body,
+            diagnostics=_ui_t("error.detail.diagnostics_reference").format(
+                diagnostics_id=diagnostics_id
+            ),
+        )
+    return body + "\n\n" + _ui_t("update.recovery.instructions")
+
+
+def update_failure_message(failure: object) -> str:
+    """Render one structured download/apply failure in the active language."""
+
+    values = dict(failure) if isinstance(failure, dict) else {}
+    reason_code = str(values.get("reason_code") or "unexpected")
+    key = {
+        "manifest_incomplete": "update.failure.manifest_incomplete",
+        "integrity_failed": "update.failure.integrity_failed",
+        "package_structure_invalid": "update.failure.package_structure_invalid",
+        "helper_launch_failed": "update.failure.helper_launch_failed",
+        "velopack_download_failed": "update.failure.download_failed",
+        "unexpected": "update.failure.unexpected",
+    }.get(reason_code, "update.failure.unexpected")
+    message = _ui_t(key)
+    diagnostics_id = str(values.get("diagnostics_id") or "")
+    if not diagnostics_id:
+        return message
+    return _ui_t("error.message.with_diagnostics").format(
+        message=message,
+        diagnostics=_ui_t("error.detail.diagnostics_reference").format(
+            diagnostics_id=diagnostics_id
+        ),
+    )
+
+
 def download_and_apply(
     info,
-    on_progress: Optional[Callable[[int, int], None]] = None,
+    on_progress: Callable[[int, int], None] | None = None,
     *,
-    install_dir: Optional[str] = None,
-    exe_name: Optional[str] = None,
+    install_dir: str | None = None,
+    exe_name: str | None = None,
     verify_tls: bool = True,
     launch: bool = True,
 ) -> str:
@@ -351,7 +398,7 @@ def download_and_apply(
     url = getattr(info, "url", "") or ""
     sha = getattr(info, "sha256", "") or ""
     if not url or not sha:
-        raise RuntimeError("更新清单缺少下载地址或校验码，已中止。")
+        raise UpdateApplyError("manifest_incomplete")
     install_dir = install_dir or current_install_dir()
     exe_name = exe_name or current_exe_name()
 
@@ -359,11 +406,11 @@ def download_and_apply(
     zip_path = os.path.join(work, "update.zip")
     download_package(url, zip_path, on_progress, verify_tls=verify_tls)
     if not updater.verify_download(zip_path, sha):
-        raise RuntimeError("更新包校验失败（sha256 不符），为安全起见已中止。")
+        raise UpdateApplyError("integrity_failed")
     staging = os.path.join(work, "pkg")
     extract_zip(zip_path, staging)
     if not os.path.isdir(os.path.join(staging, PACKAGE_INTERNAL)):
-        raise RuntimeError("更新包结构异常（缺 _internal），已中止。")
+        raise UpdateApplyError("package_structure_invalid")
     if not launch:
         return staging  # 交回 UI; UI 确认后才 stage_and_relaunch + os._exit
     return stage_and_relaunch(staging, install_dir, exe_name)

@@ -7,7 +7,8 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable, Optional, Sequence
+from collections.abc import Callable, Sequence
+from typing import Any
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
@@ -22,8 +23,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from costflow.services.i18n import current_language, label_for_language, t
-from costflow.services.i18n import label as _lbl
+from costflow.services.i18n import current_language, t
 
 #: 审计重做(owner 2026-06-16): 加「视角」列(用户在哪个视角改的) + 单元格统一并账后, 列尽量可读
 #: (字段显列中文名而非内部 key, 类型含「单元格」等)。「操作」保持末列(恢复按钮)。
@@ -114,11 +114,11 @@ def _field_label(field_key: str) -> str:
     if not key:
         return ""
     try:
-        from costflow.views.grid_columns import COLUMN_BY_KEY
+        from costflow.views.grid_columns import COLUMN_BY_KEY, column_title_for_language
 
         col = COLUMN_BY_KEY.get(key)
         if col is not None and getattr(col, "label", ""):
-            return label_for_language(str(col.label), current_language())
+            return column_title_for_language(key, str(col.label), current_language())
     except Exception:
         pass
     return key
@@ -129,7 +129,7 @@ def _source_window_label(value: Any) -> str:
 
     clean = str(value or "")
     key = _SOURCE_WINDOW_KEYS.get(clean)
-    return t(key) if key else _lbl(clean)
+    return t(key) if key else clean
 
 
 class ChangeLogDialog(QDialog):
@@ -144,15 +144,15 @@ class ChangeLogDialog(QDialog):
         records: Sequence[dict],
         *,
         title: str = "",
-        on_restore: Optional[Callable[[Any], None]] = None,
-        on_reload: Optional[Callable[[str], Sequence[dict]]] = None,
+        on_restore: Callable[[Any], None] | None = None,
+        on_reload: Callable[[str], Sequence[dict]] | None = None,
         initial_project_id: str = "",
         initial_project_name: str = "",
-        parent: Optional[QWidget] = None,
+        parent: QWidget | None = None,
     ):
         super().__init__(parent)
         self.setObjectName("change_log_dialog")
-        self.setWindowTitle(_lbl(title) if title else t("dlg.change_log.title"))
+        self.setWindowTitle(title if title else t("dlg.change_log.title"))
         self.resize(960, 520)
         self._on_restore = on_restore
         self._on_reload = on_reload
@@ -167,8 +167,8 @@ class ChangeLogDialog(QDialog):
         # ★Bug3(owner 2026-06-26): 顶部「作用域」工具栏 = 两个显式标签(原为单切换按钮)。
         #   ①查看全部修改记录(所有用户·所有项目) / ②查看本项目修改记录(只本项目)。
         #   仅 on_reload 给到时才显(否则保持旧静态行为, 兼容行右键等不带 reload 的入口)。
-        self._tab_all: Optional[QPushButton] = None
-        self._tab_proj: Optional[QPushButton] = None
+        self._tab_all: QPushButton | None = None
+        self._tab_proj: QPushButton | None = None
         if self._on_reload is not None:
             bar = QHBoxLayout()
             self._tab_all = QPushButton(t("dlg.change_log.scope_all"), self)
@@ -284,7 +284,7 @@ class ChangeLogDialog(QDialog):
                 _field_label(rec.get("field_key")),
                 str(rec.get("old_value") or ""),
                 str(rec.get("new_value") or ""),
-                _lbl(status),
+                status,
             )
             for col, val in enumerate(values):
                 item = QTableWidgetItem(val)

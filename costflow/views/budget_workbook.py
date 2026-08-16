@@ -33,8 +33,14 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from costflow.services.error_guard import (
+    safe_error_message as _ui_error_message,
+)
+from costflow.services.i18n import t as _ui_t
+
 from .budget_sheet import BudgetSheetWidget, parse_version_row
 from .grid import FilterDropdownEditor
+from .grid_columns import column_title
 
 LOCAL_ORG = "local"
 
@@ -56,28 +62,27 @@ class ProjectBudgetWorkbookWidget(QWidget):
         layout.setContentsMargins(2, 2, 2, 2)
         layout.setSpacing(2)
 
-        from costflow.services.i18n import label as _lbl  # 条28
         from costflow.services.i18n import t as _t
 
         bar = QHBoxLayout()
         self.btn_import = QPushButton(_t("wd.budget.import"), self)
         self.btn_import.setProperty("costflow_action_id", "project_budget.import")
-        self.btn_import.setToolTip(_lbl("批量导入一个或多个预算 Excel 文件"))
+        self.btn_import.setToolTip(_ui_t("ui.chrome.batch_import_one_or_more_budget_excel_files"))
         self.btn_import.clicked.connect(self._on_import_clicked)
         bar.addWidget(self.btn_import)
         self.btn_summary = QPushButton(_t("wd.budget.summary_btn"), self)
-        self.btn_summary.setToolTip(_lbl("快速回到预算汇总表(始终是第一个标签)"))
+        self.btn_summary.setToolTip(_ui_t("ui.chrome.quickly_return_to_budget_summary_always_the_first_tab"))
         self.btn_summary.clicked.connect(self._go_summary)
         bar.addWidget(self.btn_summary)
         # 条 2: WPS 式快速跳转——项目标签太多时, 弹可搜索清单跳到目标项目预算。
         self.btn_jump = QPushButton(_t("wd.budget.jump"), self)
         self.btn_jump.setObjectName("budget_jump_project")
         self.btn_jump.setProperty("costflow_action_id", "budget.jump_project")
-        self.btn_jump.setToolTip(_lbl("项目太多时, 快速搜索并跳转到某个项目预算标签"))
+        self.btn_jump.setToolTip(_ui_t("ui.chrome.when_there_are_many_projects_quickly_search_and_jump_to_a_project_budget_tab"))
         self.btn_jump.clicked.connect(self._on_jump_clicked)
         bar.addWidget(self.btn_jump)
         self.btn_restore = QPushButton(_t("wd.budget.restore"), self)
-        self.btn_restore.setToolTip(_lbl("恢复之前软删除的项目预算标签"))
+        self.btn_restore.setToolTip(_ui_t("ui.chrome.restore_previously_soft_deleted_project_budget_tabs"))
         self.btn_restore.clicked.connect(self._on_restore_clicked)
         bar.addWidget(self.btn_restore)
         bar.addStretch()
@@ -384,8 +389,8 @@ class ProjectBudgetWorkbookWidget(QWidget):
         ):
             QMessageBox.warning(
                 self,
-                "Cloud action unavailable",
-                "The verified cloud budget action is unavailable; local fallback is disabled.",
+                _ui_t('budget.cloud_action_unavailable.title'),
+                _ui_t('budget.cloud_action_unavailable.message'),
             )
             return False
         self._authoritative_submit(descriptor, operation, dict(payload or {}))
@@ -399,17 +404,16 @@ class ProjectBudgetWorkbookWidget(QWidget):
 
     def retranslate(self) -> None:
         """条28: 语言切换后重译工具条按钮 + 重建标签(汇总表名/列名随语言)。"""
-        from costflow.services.i18n import label as _lbl
         from costflow.services.i18n import t as _t
 
         self.btn_import.setText(_t("wd.budget.import"))
-        self.btn_import.setToolTip(_lbl("批量导入一个或多个预算 Excel 文件"))
+        self.btn_import.setToolTip(_ui_t("ui.chrome.batch_import_one_or_more_budget_excel_files"))
         self.btn_summary.setText(_t("wd.budget.summary_btn"))
-        self.btn_summary.setToolTip(_lbl("快速回到预算汇总表(始终是第一个标签)"))
+        self.btn_summary.setToolTip(_ui_t("ui.chrome.quickly_return_to_budget_summary_always_the_first_tab"))
         self.btn_jump.setText(_t("wd.budget.jump"))
-        self.btn_jump.setToolTip(_lbl("项目太多时, 快速搜索并跳转到某个项目预算标签"))
+        self.btn_jump.setToolTip(_ui_t("ui.chrome.when_there_are_many_projects_quickly_search_and_jump_to_a_project_budget_tab"))
         self.btn_restore.setText(_t("wd.budget.restore"))
-        self.btn_restore.setToolTip(_lbl("恢复之前软删除的项目预算标签"))
+        self.btn_restore.setToolTip(_ui_t("ui.chrome.restore_previously_soft_deleted_project_budget_tabs"))
         if self.tabs.count() > 0:
             self.tabs.setTabText(0, _t("wd.budget.summary_tab"))
         count = sum(
@@ -438,7 +442,6 @@ class ProjectBudgetWorkbookWidget(QWidget):
 
     def _on_jump_clicked(self) -> None:
         """条 2: WPS 式快速跳转——弹可搜索项目清单, 选中即跳到该项目预算标签。"""
-        from costflow.services.i18n import label as _lbl
         from costflow.views.project_picker_dialog import ProjectPickerDialog
 
         projects = []
@@ -456,9 +459,9 @@ class ProjectBudgetWorkbookWidget(QWidget):
                 }
             )
         if not projects:
-            QMessageBox.information(self, _lbl("跳转项目"), _lbl("暂无项目预算标签。"))
+            QMessageBox.information(self, _ui_t("wd.payment.jump_empty_title"), _ui_t("ui.chrome.no_project_budget_tabs_available"))
             return
-        dlg = ProjectPickerDialog(projects, multi=False, title=_lbl("跳转到项目预算"), parent=self)
+        dlg = ProjectPickerDialog(projects, multi=False, title=_ui_t("ui.chrome.jump_to_project_budget"), parent=self)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             ids = dlg.selected_ids()
             if ids:
@@ -474,14 +477,13 @@ class ProjectBudgetWorkbookWidget(QWidget):
         pid = str(w.property("project_id") or "") if w is not None else ""
         if not pid:
             return
-        from costflow.services.i18n import label as _lbl  # 条28: 菜单每次重建→随语言
 
         menu = QMenu(self)
-        act_hist = menu.addAction(_lbl("查看版本历史…"))
-        act_rename = menu.addAction(_lbl("重挂到其它项目…"))
+        act_hist = menu.addAction(_ui_t("ui.chrome.view_version_history"))
+        act_rename = menu.addAction(_ui_t("ui.chrome.reassign_to_another_project"))
         menu.addSeparator()
-        act_del = menu.addAction(_lbl("软删除此标签（可恢复）"))
-        act_hard = menu.addAction(_lbl("真删除此标签（不可恢复）"))
+        act_del = menu.addAction(_ui_t("ui.chrome.soft_delete_this_tab_recoverable"))
+        act_hard = menu.addAction(_ui_t("ui.chrome.permanently_delete_this_tab"))
         chosen = menu.exec(bar.mapToGlobal(pos))
         if chosen is None:
             return
@@ -495,7 +497,6 @@ class ProjectBudgetWorkbookWidget(QWidget):
             self._hard_delete_tab(pid)
 
     def open_version_history(self, project_id) -> None:
-        from costflow.services.i18n import label as _lbl
 
         if self._authoritative_payload is not None:
             versions = [
@@ -506,8 +507,8 @@ class ProjectBudgetWorkbookWidget(QWidget):
             if not versions:
                 QMessageBox.information(
                     self,
-                    _lbl("鐗堟湰鍘嗗彶"),
-                    "No cloud budget versions are available.",
+                    _ui_t("dlg.budget_history.title"),
+                    _ui_t('budget.no_cloud_versions.message'),
                 )
                 return
 
@@ -536,7 +537,7 @@ class ProjectBudgetWorkbookWidget(QWidget):
         budget_api = self._budget_api()
         parsed = [parse_version_row(r) for r in dao.history_for_project(LOCAL_ORG, project_id)]
         if not parsed:
-            QMessageBox.information(self, _lbl("版本历史"), _lbl("该项目暂无预算版本。"))
+            QMessageBox.information(self, _ui_t("ui.chrome.version_history"), _ui_t("ui.chrome.this_project_has_no_budget_versions_yet"))
             return
 
         def _on_set_current(version_id):
@@ -564,7 +565,6 @@ class ProjectBudgetWorkbookWidget(QWidget):
         ).exec()
 
     def _rename_tab(self, project_id) -> None:
-        from costflow.services.i18n import label as _lbl
 
         if self._authoritative_payload is not None:
             current_version_id = str(
@@ -572,8 +572,8 @@ class ProjectBudgetWorkbookWidget(QWidget):
             )
             target_project_id, ok = QInputDialog.getText(
                 self,
-                "Move cloud budget",
-                "Target project ID (the server validates availability and permissions):",
+                _ui_t('budget.move.title'),
+                _ui_t('budget.move.target_project.prompt'),
             )
             target_project_id = str(target_project_id or "").strip()
             if not ok or not target_project_id:
@@ -599,12 +599,12 @@ class ProjectBudgetWorkbookWidget(QWidget):
             pname = str(r["project_name"] or "")
             mapping[(f"{pname}  ({pid})" if pname else pid)] = (pid, pname)
         if not mapping:
-            QMessageBox.information(self, _lbl("重挂项目"), _lbl("没有其它项目可重挂。"))
+            QMessageBox.information(self, _ui_t("ui.chrome.reattach_project"), _ui_t("ui.chrome.no_other_projects_available_to_reattach"))
             return
         choice, ok = QInputDialog.getItem(
             self,
-            _lbl("重挂到其它项目"),
-            _lbl("选择要重挂到的项目（必须尚无预算）："),
+            _ui_t("ui.chrome.reattach_to_another_project"),
+            _ui_t("ui.chrome.select_a_project_to_reattach_to_must_not_have_budget_yet"),
             list(mapping.keys()),
             0,
             True,
@@ -625,24 +625,23 @@ class ProjectBudgetWorkbookWidget(QWidget):
             ):
                 QMessageBox.warning(
                     self,
-                    _lbl("重挂项目"),
-                    _lbl("目标项目已有预算数据，无法重挂。\n请先删除其预算，或选一个尚无预算的项目。"),
+                    _ui_t("ui.chrome.reattach_project"),
+                    _ui_t("ui.chrome.target_project_already_has_budget_data_and_cannot_be_reattached_please_delete_its_budget_first_or_select_a_project_without_budget"),
                 )
                 return
         except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(self, _lbl("重挂项目"), f"{_lbl('保存失败：')}{e}")
+            QMessageBox.warning(self, _ui_t("ui.chrome.reattach_project"), _ui_error_message('error.operation_failed.message', e, context='budget_workbook._rename_tab'))
             return
         self.reload()
         self.select_project_tab(new_pid)
 
     def _soft_delete_tab(self, project_id) -> None:
-        from costflow.services.i18n import label as _lbl
 
         if (
             QMessageBox.question(
                 self,
-                _lbl("软删除标签"),
-                _lbl("软删除此项目预算标签？\n（数据保留，可点工具栏「已删标签…」恢复）"),
+                _ui_t("ui.chrome.soft_delete_tab"),
+                _ui_t("ui.chrome.soft_delete_this_project_budget_tab_data_retained_can_be_restored_via_toolbar_deleted_tabs"),
             )
             != QMessageBox.StandardButton.Yes
         ):
@@ -668,21 +667,18 @@ class ProjectBudgetWorkbookWidget(QWidget):
             else:
                 ProjectBudgetVersionDAO(db).soft_delete_tab(LOCAL_ORG, str(project_id))
         except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(self, "软删除标签", f"删除失败:\n{e}")
+            QMessageBox.warning(self, _ui_t("ui.chrome.soft_delete_tab"), _ui_error_message('ui.view.budget_workbook.soft_delete_tab.message', e, context='budget_workbook._soft_delete_tab'))
             return
         self.reload()
 
     def _hard_delete_tab(self, project_id) -> None:
         """真删除此项目预算(标签 + 全部版本快照), 不可恢复(owner 需求#4)。"""
-        from costflow.services.i18n import label as _lbl
 
         if (
             QMessageBox.question(
                 self,
-                _lbl("真删除标签"),
-                _lbl(
-                    "永久删除此项目预算及其全部历史版本？\n⚠ 不可恢复（不同于软删除，无法在「已删标签…」里找回）。"
-                ),
+                _ui_t("ui.chrome.hard_delete_tab"),
+                _ui_t("ui.chrome.permanently_delete_this_project_budget_and_all_of_its_historical_versions_this_cannot_be_undone_unlike_soft_delete_it_cannot_be_restored_from_deleted_tabs"),
             )
             != QMessageBox.StandardButton.Yes
         ):
@@ -708,7 +704,7 @@ class ProjectBudgetWorkbookWidget(QWidget):
             else:
                 ProjectBudgetVersionDAO(db).hard_delete_tab(LOCAL_ORG, str(project_id))
         except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(self, "真删除标签", f"删除失败:\n{e}")
+            QMessageBox.warning(self, _ui_t("ui.chrome.hard_delete_tab"), _ui_error_message('ui.view.budget_workbook.hard_delete_tab.message', e, context='budget_workbook._hard_delete_tab'))
             return
         self.reload()
         # 真删除预算 → 联动重算动态成本视图(R10)。
@@ -720,14 +716,12 @@ class ProjectBudgetWorkbookWidget(QWidget):
                 print(f"hard delete recalc warning: {e}")
 
     def _on_restore_clicked(self) -> None:
-        from costflow.services.i18n import label as _lbl
 
         if self._authoritative_payload is not None:
             QMessageBox.warning(
                 self,
-                "Cloud restore unavailable",
-                "Deleted cloud budget versions are not present in this verified snapshot; "
-                "local fallback is disabled.",
+                _ui_t('budget.cloud_restore_unavailable.title'),
+                _ui_t('budget.cloud_restore_unavailable.message'),
             )
             return
 
@@ -743,12 +737,12 @@ class ProjectBudgetWorkbookWidget(QWidget):
             pid = str(t["project_id"])
             mapping[self._tab_label(pid, t["tab_alias"])] = pid
         if not mapping:
-            QMessageBox.information(self, _lbl("恢复已删标签"), _lbl("没有已删除的标签。"))
+            QMessageBox.information(self, _ui_t("ui.chrome.restore_deleted_tabs"), _ui_t("ui.chrome.no_deleted_tabs"))
             return
         choice, ok = QInputDialog.getItem(
             self,
-            _lbl("恢复已删标签"),
-            _lbl("选择要恢复的标签："),
+            _ui_t("ui.chrome.restore_deleted_tabs"),
+            _ui_t("ui.chrome.select_a_tab_to_restore"),
             list(mapping.keys()),
             0,
             False,
@@ -764,7 +758,7 @@ class ProjectBudgetWorkbookWidget(QWidget):
             else:
                 dao.restore_tab(LOCAL_ORG, mapping[choice])
         except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(self, "恢复已删标签", f"恢复失败:\n{e}")
+            QMessageBox.warning(self, _ui_t("ui.chrome.restore_deleted_tabs"), _ui_error_message('ui.view.budget_workbook.on_restore_clicked.message', e, context='budget_workbook._on_restore_clicked'))
             return
         self.reload()
         self.select_project_tab(mapping[choice])
@@ -776,7 +770,7 @@ class ProjectBudgetWorkbookWidget(QWidget):
             return
         from PyQt6.QtWidgets import QMessageBox
 
-        QMessageBox.information(self, "导入预算", "导入向导将在下一步接入。")
+        QMessageBox.information(self, _ui_t("dlg.permission_customize.import_budget"), _ui_t("ui.chrome.the_import_wizard_will_be_added_in_the_next_step"))
 
 
 _SORT_ROLE = Qt.ItemDataRole.UserRole + 1  # 数值/文本排序键
@@ -922,6 +916,15 @@ class BudgetSummaryWidget(QWidget):
         "预算金额",
         "预算版本",
     )
+    HEADER_KEYS = (
+        "project_info_project_id",
+        "project_info_project_name",
+        "project_info_project_type",
+        "project_info_cost_owner",
+        "project_info_house_type",
+        "project_info_floor_count",
+        "project_info_building_area",
+    )
     _CELL_KEYS = (
         "project_info_project_id",
         "project_info_project_name",
@@ -942,9 +945,7 @@ class BudgetSummaryWidget(QWidget):
 
         # model → proxy → view
         self.src = QStandardItemModel(0, len(self.HEADERS), self)
-        from costflow.services.i18n import label as _lbl  # 条28: 汇总表列名随语言
-
-        self.src.setHorizontalHeaderLabels([_lbl(h) for h in self.HEADERS])
+        self.src.setHorizontalHeaderLabels(self._translated_headers())
         self.proxy = _SummaryFilterProxy(self)
         self.proxy.setSourceModel(self.src)
         self.table = QTableView(self)
@@ -962,23 +963,23 @@ class BudgetSummaryWidget(QWidget):
         # filter bar (search + 类型 + 经办人 + 预算有无)
         bar = QHBoxLayout()
         self._search = QLineEdit(self)
-        self._search.setPlaceholderText(_lbl("搜索 项目编号/名称/经办人…"))
+        self._search.setPlaceholderText(_ui_t("ui.chrome.search_project_code_name_cost_owner"))
         self._search.setClearButtonEnabled(True)
         bar.addWidget(self._search, 2)
-        self._type_label = QLabel(_lbl("类型："), self)
+        self._type_label = QLabel(_ui_t("ui.chrome.type"), self)
         bar.addWidget(self._type_label)
         self._type_cb = QComboBox(self)
         bar.addWidget(self._type_cb, 1)
-        self._owner_label = QLabel(_lbl("经办人："), self)
+        self._owner_label = QLabel(_ui_t("ui.chrome.cost_owner"), self)
         bar.addWidget(self._owner_label)
         self._owner_cb = QComboBox(self)
         bar.addWidget(self._owner_cb, 1)
-        self._budget_label = QLabel(_lbl("预算："), self)
+        self._budget_label = QLabel(_ui_t("ui.chrome.budget"), self)
         bar.addWidget(self._budget_label)
         self._budget_cb = QComboBox(self)
-        self._budget_cb.addItem(_lbl("（全部）"), "")
-        self._budget_cb.addItem(_lbl("有预算"), "has")
-        self._budget_cb.addItem(_lbl("无预算"), "none")
+        self._budget_cb.addItem(_ui_t("ui.chrome.all"), "")
+        self._budget_cb.addItem(_ui_t("ui.chrome.has_budget"), "has")
+        self._budget_cb.addItem(_ui_t("ui.chrome.no_budget"), "none")
         bar.addWidget(self._budget_cb, 1)
         layout.addLayout(bar)
         layout.addWidget(self.table, 1)
@@ -1068,9 +1069,8 @@ class BudgetSummaryWidget(QWidget):
             amt_it.setEditable(False)
             amt_it.setData(float(cur["budget_amount"]) if has_amt else -1.0, _SORT_ROLE)
             amt_it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            from costflow.services.i18n import label as _lbl
 
-            ver_text = _lbl("查看版本") if cur is not None else ""
+            ver_text = _ui_t("ui.chrome.view_version") if cur is not None else ""
             ver_it = QStandardItem(ver_text)
             ver_it.setEditable(False)
             ver_it.setData(pid, _PID_ROLE)
@@ -1113,7 +1113,7 @@ class BudgetSummaryWidget(QWidget):
         amount_item = QStandardItem(amount_text)
         amount_item.setEditable(False)
         amount_item.setData(float(amount or 0.0), _SORT_ROLE)
-        version_item = QStandardItem("" if current is None else "View versions")
+        version_item = QStandardItem(QStandardItem('' if current is None else _ui_t('budget.view_versions')))
         version_item.setEditable(False)
         version_item.setData(project_id, _PID_ROLE)
         version_item.setData(version_item.text(), _SORT_ROLE)
@@ -1123,13 +1123,12 @@ class BudgetSummaryWidget(QWidget):
         self._repopulate_options([], [])
 
     def _repopulate_options(self, types, owners) -> None:
-        from costflow.services.i18n import label as _lbl
 
         for cb, vals in ((self._type_cb, types), (self._owner_cb, owners)):
             prev = cb.currentData()
             cb.blockSignals(True)
             cb.clear()
-            cb.addItem(_lbl("（全部）"), "")
+            cb.addItem(_ui_t("ui.chrome.all"), "")
             for v in vals:
                 cb.addItem(v, v)
             ix = cb.findData(prev)
@@ -1138,9 +1137,9 @@ class BudgetSummaryWidget(QWidget):
         prev_budget = self._budget_cb.currentData()
         self._budget_cb.blockSignals(True)
         self._budget_cb.clear()
-        self._budget_cb.addItem(_lbl("（全部）"), "")
-        self._budget_cb.addItem(_lbl("有预算"), "has")
-        self._budget_cb.addItem(_lbl("无预算"), "none")
+        self._budget_cb.addItem(_ui_t("ui.chrome.all"), "")
+        self._budget_cb.addItem(_ui_t("ui.chrome.has_budget"), "has")
+        self._budget_cb.addItem(_ui_t("ui.chrome.no_budget"), "none")
         ix = self._budget_cb.findData(prev_budget)
         self._budget_cb.setCurrentIndex(ix if ix >= 0 else 0)
         self._budget_cb.blockSignals(False)
@@ -1157,15 +1156,13 @@ class BudgetSummaryWidget(QWidget):
 
     def _update_total_footer(self) -> None:
         """条7: 底部合计行 = 当前筛选可见行的 面积 + 预算金额 求和(层数等不合计)。"""
-        from costflow.services.i18n import label as _lbl
-
         n = self.proxy.rowCount()
         area = budget = 0.0
         for r in range(n):
             area += _summary_num(self.proxy.index(r, 6).data())
             budget += _summary_num(self.proxy.index(r, 7).data())
         cells = [""] * len(self.HEADERS)
-        cells[0] = _lbl("合计（当前筛选）")
+        cells[0] = _ui_t("ui.chrome.total_current_filter")
         cells[6] = f"{area:,.2f}" if area else ""
         cells[7] = f"{budget:,.2f}" if budget else ""
         for c in range(len(self.HEADERS)):
@@ -1182,17 +1179,15 @@ class BudgetSummaryWidget(QWidget):
         self.footer_view.setVisible(n > 0)
 
     def retranslate(self) -> None:
-        from costflow.services.i18n import label as _lbl
-
-        self.src.setHorizontalHeaderLabels([_lbl(h) for h in self.HEADERS])
-        self._search.setPlaceholderText(_lbl("搜索 项目编号/名称/经办人…"))
-        self._type_label.setText(_lbl("类型："))
-        self._owner_label.setText(_lbl("经办人："))
-        self._budget_label.setText(_lbl("预算："))
+        self.src.setHorizontalHeaderLabels(self._translated_headers())
+        self._search.setPlaceholderText(_ui_t("ui.chrome.search_project_code_name_cost_owner"))
+        self._type_label.setText(_ui_t("ui.chrome.type"))
+        self._owner_label.setText(_ui_t("ui.chrome.cost_owner"))
+        self._budget_label.setText(_ui_t("ui.chrome.budget"))
         for row in range(self.src.rowCount()):
             item = self.src.item(row, 8)
             if item is not None and item.text():
-                item.setText(_lbl("查看版本"))
+                item.setText(_ui_t("ui.chrome.view_version"))
         self._repopulate_options(
             [
                 self._type_cb.itemData(i)
@@ -1206,6 +1201,19 @@ class BudgetSummaryWidget(QWidget):
             ],
         )
         self._update_total_footer()
+
+    def _translated_headers(self) -> list[str]:
+        labels = [
+            column_title(key, default)
+            for key, default in zip(self.HEADER_KEYS, self.HEADERS[:7], strict=True)
+        ]
+        labels.extend(
+            (
+                _ui_t("wd.budget.summary.column.budget_amount"),
+                _ui_t("wd.budget.summary.column.version"),
+            )
+        )
+        return labels
 
     def _on_clicked(self, index) -> None:
         if not index.isValid() or self._workbook is None:
@@ -1230,12 +1238,10 @@ class ProjectPickerButton(QPushButton):
     (顶部搜索框 + 单选宽列表 + 横向滚动, 点选即定), 替代原可编辑 QComboBox。"""
 
     picked = pyqtSignal()  # 选中某项目后发出(宿主据此自动取消「不导入」)
-    PLACEHOLDER = "（点此搜索并选择项目）"
+    PLACEHOLDER_KEY = "wd.budget.project_picker.placeholder"
 
     def __init__(self, projects, current_pid="", parent=None):
         super().__init__(parent)
-        from costflow.services.i18n import label as _lbl
-
         self._options: list[str] = []
         self._disp_to_pid: dict[str, str] = {}
         self._pid_to_disp: dict[str, str] = {}
@@ -1246,15 +1252,13 @@ class ProjectPickerButton(QPushButton):
             self._pid_to_disp[str(pid)] = disp
         self._pid = ""
         self.setStyleSheet("QPushButton{text-align:left; padding:2px 8px;}")
-        self.setToolTip(_lbl("点击搜索并选择项目（单选）"))
+        self.setToolTip(_ui_t("ui.chrome.click_to_search_and_select_a_project_single_selection"))
         self.clicked.connect(self._open_popup)
         self.set_pid(current_pid)
 
     def set_pid(self, pid) -> None:
-        from costflow.services.i18n import label as _lbl
-
         self._pid = str(pid or "")
-        self.setText(self._pid_to_disp.get(self._pid, _lbl(self.PLACEHOLDER)))
+        self.setText(self._pid_to_disp.get(self._pid, _ui_t(self.PLACEHOLDER_KEY)))
 
     def current_pid(self) -> str:
         return self._pid
@@ -1288,28 +1292,29 @@ class BudgetProjectMatchDialog(QDialog):
 
     def __init__(self, scans, projects, parent=None):
         super().__init__(parent)
-        from costflow.services.i18n import label as _lbl  # 条28
-
-        self.setWindowTitle(_lbl("确认项目预算匹配"))
+        self.setWindowTitle(_ui_t("ui.chrome.confirm_budget_match"))
         self.resize(820, 500)
         self._scans = list(scans)
         self._projects = list(projects)
         layout = QVBoxLayout(self)
         layout.addWidget(
-            QLabel(_lbl("请逐个确认工作表对应的项目（点「匹配项目」搜索单选）；需要导入的请勾「导入」。"))
+            QLabel(_ui_t("ui.chrome.please_confirm_the_project_for_each_worksheet_click_match_project_to_search_and_select_check_import_for_worksheets_to_import"))
         )
         # 顶部搜索栏: 按 文件/工作表/项目 过滤显示行, 便于在多工作表里快速定位(仅定位, 不影响导入范围)。
         self._row_search = QLineEdit(self)
-        self._row_search.setPlaceholderText(_lbl("🔍 搜索 文件 / 工作表 / 项目，快速定位想导入的那一行…"))
+        self._row_search.setPlaceholderText(_ui_t("ui.chrome.search_file_worksheet_project_to_quickly_locate_the_row_you_want_to_import"))
         self._row_search.setClearButtonEnabled(True)
         self._row_search.textChanged.connect(self._filter_rows)
         layout.addWidget(self._row_search)
 
         self.table = QTableWidget(len(self._scans), 4, self)
-        from costflow.services.i18n import label as _lbl  # 条28
-
         self.table.setHorizontalHeaderLabels(
-            [_lbl(h) for h in ("文件", "工作表", "匹配项目", "导入")]
+            [
+                _ui_t("wd.budget.match.column.file"),
+                _ui_t("wd.budget.match.column.sheet"),
+                _ui_t("wd.budget.match.column.project"),
+                _ui_t("wd.budget.match.column.import"),
+            ]
         )
         self.table.verticalHeader().setVisible(False)
         self.table.setColumnWidth(0, 190)
@@ -1322,10 +1327,27 @@ class BudgetProjectMatchDialog(QDialog):
             f_item = QTableWidgetItem(str(scan.get("file_name", "")))
             f_item.setFlags(Qt.ItemFlag.ItemIsEnabled)
             self.table.setItem(r, 0, f_item)
-            s_item = QTableWidgetItem(str(scan.get("sheet_name", "")))
+            sheet_name = str(scan.get("sheet_name", ""))
+            if scan.get("sheet_scope") == "whole_file":
+                sheet_name = _ui_t("budget.scan.whole_file")
+            error_code = str(scan.get("error_code") or "")
+            visible_sheet = (
+                _ui_t("budget.scan.sheet_failed").format(sheet=sheet_name)
+                if error_code
+                else sheet_name
+            )
+            s_item = QTableWidgetItem(visible_sheet)
             s_item.setFlags(Qt.ItemFlag.ItemIsEnabled)
-            if scan.get("error"):
-                s_item.setToolTip(str(scan["error"]))
+            if error_code == "file_read_failed":
+                s_item.setToolTip(
+                    _ui_error_message(
+                        "budget.scan.file_failed",
+                        scan.get("error"),
+                        context="budget_workbook.BudgetProjectMatchDialog.file_scan",
+                    )
+                )
+            elif error_code == "cost_code_missing":
+                s_item.setToolTip(_ui_t("budget.scan.cost_code_missing"))
             self.table.setItem(r, 1, s_item)
             sug = str(scan.get("suggested_project_id") or "")
             picker = ProjectPickerButton(self._projects, sug, self)
@@ -1353,12 +1375,12 @@ class BudgetProjectMatchDialog(QDialog):
                 self._checks[i].setChecked(False)  # 重复 → 默认不勾「导入」(不导入)
                 item = self.table.item(i, 1)
                 if item is not None:
-                    item.setToolTip(_lbl("重复项目: 默认只保留最后一个工作表, 其余不导入(可手动改)"))
+                    item.setToolTip(_ui_t("ui.chrome.duplicate_project_by_default_only_the_last_worksheet_is_imported_others_are_not_can_be_manually_changed"))
         layout.addWidget(self.table, 1)
         sel_bar = QHBoxLayout()
-        btn_all = QPushButton(_lbl("全部导入"), self)
+        btn_all = QPushButton(_ui_t("ui.chrome.import_all"), self)
         btn_all.clicked.connect(lambda: self._set_all_imported(True))
-        btn_none = QPushButton(_lbl("全部不导入"), self)
+        btn_none = QPushButton(_ui_t("ui.chrome.import_none"), self)
         btn_none.clicked.connect(lambda: self._set_all_imported(False))
         sel_bar.addWidget(btn_all)
         sel_bar.addWidget(btn_none)
@@ -1510,7 +1532,7 @@ class BudgetVersionHistoryDialog(QDialog):
         try:
             new_versions = self._on_set_current(version_id)
         except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(self, "设为当前版本", f"设置失败:\n{e}")
+            QMessageBox.warning(self, _ui_t("dlg.budget_history.set_current_title"), _ui_error_message('ui.view.budget_workbook.set_current.message', e, context='budget_workbook._set_current'))
             return
         if new_versions is None:
             QMessageBox.warning(

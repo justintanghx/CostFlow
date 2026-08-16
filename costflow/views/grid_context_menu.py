@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from PyQt6.QtCore import QPoint
 from PyQt6.QtWidgets import QMenu, QWidget
 
+from costflow.services.i18n import t as _ui_t
 from costflow.services.right_click_actions import (
     ACTION_DOWNLOAD,
     ACTION_MODIFY_DETAILS,
@@ -25,6 +26,11 @@ ACTION_LABELS_ZH = {
     ACTION_MODIFY_DETAILS: "查看修改详情 / 公式来源",
     ACTION_TRANSLATE: "翻译所选单元格",
     ACTION_DOWNLOAD: "下载所选行附件",
+}
+ACTION_TRANSLATION_KEYS = {
+    ACTION_MODIFY_DETAILS: "menu.table.modify_details",
+    ACTION_TRANSLATE: "menu.table.translate_cell",
+    ACTION_DOWNLOAD: "menu.table.download_row_attachments",
 }
 
 # 条 6(右键梳理): 「查看修改详情/公式来源」已并入「查看单元格历史」, 故标准块去掉 MODIFY_DETAILS;
@@ -59,22 +65,23 @@ class GridContextMenuRequest:
 def populate_standard_grid_context_menu(menu: QMenu, request: GridContextMenuRequest) -> None:
     """Fill *menu* with the redesign-standard action order.
 
-    E-M3(req#4): 菜单每次打开都重建, 故各项文字经 ``i18n.label`` 按中文原文翻译 → 自动随当前
-    语言(英文界面显英文), 无需 retranslate; owner 特别强调右键菜单也要切。"""
-    import costflow.i18n_strings  # noqa: F401 — 确保菜单标签已注册
-    from costflow.services.i18n import label as _ml
+    Menu entries are rebuilt on demand from stable action identities. Extra
+    section labels are already localized by their owning feature."""
 
     actions_by_id = {action.action_id: action for action in request.service_actions}
     for action_id in STANDARD_ACTION_ORDER:
         action = actions_by_id.get(action_id)
         if action is None:
             continue
-        label = _ml(ACTION_LABELS_ZH.get(action_id, action.label))
+        label = _ui_t(
+            ACTION_TRANSLATION_KEYS.get(action_id, ""),
+            ACTION_LABELS_ZH.get(action_id, action.label),
+        )
         act = menu.addAction(label)
         act.setProperty("costflow_action_id", action_id)
         act.setEnabled(action.allowed)
         if not action.allowed and action.reason:
-            act.setToolTip(action.reason)
+            act.setToolTip(_ui_t("grid.action.unavailable"))
         act.triggered.connect(lambda _checked=False, aid=action_id: request.on_service_action(aid))
 
     has_standard = any(aid in actions_by_id for aid in STANDARD_ACTION_ORDER)
@@ -82,15 +89,15 @@ def populate_standard_grid_context_menu(menu: QMenu, request: GridContextMenuReq
         menu.addSeparator()
 
     if request.copy_fn is not None:
-        act_copy = menu.addAction(_ml("复制单元格 (Ctrl+C)"))
+        act_copy = menu.addAction(_ui_t("ui.chrome.copy_cell_ctrl_c"))
         act_copy.setProperty("costflow_action_id", "clipboard.copy_cell")
         act_copy.triggered.connect(request.copy_fn)
     if request.paste_fn is not None:
-        act_paste = menu.addAction(_ml("粘贴 (Ctrl+V)"))
+        act_paste = menu.addAction(_ui_t("ui.chrome.paste_ctrl_v"))
         act_paste.setProperty("costflow_action_id", "clipboard.paste")
         act_paste.triggered.connect(request.paste_fn)
     if request.hide_columns_fn is not None:
-        act_hide = menu.addAction(_ml("隐藏所选列"))
+        act_hide = menu.addAction(_ui_t("ui.chrome.hide_selected_columns"))
         act_hide.setProperty("costflow_action_id", "columns.hide_selected")
         act_hide.triggered.connect(request.hide_columns_fn)
 
@@ -104,7 +111,7 @@ def populate_standard_grid_context_menu(menu: QMenu, request: GridContextMenuReq
             menu.addSeparator()
         for entry in section.actions:
             label, handler, enabled = entry[:3]
-            act = menu.addAction(_ml(label))
+            act = menu.addAction(label)
             if len(entry) == 4 and str(entry[3] or "").strip():
                 act.setProperty("costflow_action_id", str(entry[3]).strip())
             act.setEnabled(enabled)

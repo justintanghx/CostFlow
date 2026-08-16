@@ -21,6 +21,10 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
+from costflow.services.error_guard import (
+    safe_error_message as _ui_error_message,
+)
+
 from ..db import SyncQueueDAO
 from ..services.i18n import t
 
@@ -145,7 +149,7 @@ class DeadQueueDialog(QDialog):
             self._rows = self._dao.dead_items()
         except Exception as e:  # noqa: BLE001
             self._rows = []
-            self.lbl_status.setText(t("dlg.dead_queue.read_failed").format(error=e))
+            self.lbl_status.setText(_ui_error_message('dlg.dead_queue.read_failed', e, context='dead_queue_dialog.refresh'))
         self.table.setRowCount(len(self._rows))
         for i, r in enumerate(self._rows):
             cells = [
@@ -183,7 +187,7 @@ class DeadQueueDialog(QDialog):
             QMessageBox.warning(
                 self,
                 t("dlg.dead_queue.retry_failed_title"),
-                t("dlg.dead_queue.retry_failed").format(error=e),
+                _ui_error_message('dlg.dead_queue.retry_failed', e, context='dead_queue_dialog._on_retry_all'),
             )
             return
         QMessageBox.information(

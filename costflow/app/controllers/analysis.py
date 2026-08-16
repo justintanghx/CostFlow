@@ -41,6 +41,13 @@ from costflow.constants import (
     SOURCE_SPEED_LARK,
 )
 from costflow.paths import inputs_dir
+from costflow.services.error_guard import (
+    record_error_diagnostic,
+)
+from costflow.services.error_guard import (
+    safe_error_message as _ui_error_message,
+)
+from costflow.services.i18n import t as _ui_t
 from costflow.text_utils import clean_text
 
 
@@ -155,6 +162,18 @@ class AnalysisMixin:
         在此追加 顶部工具栏 / 列名 / 右键菜单 / 对话框 等模块的 retranslate。"""
         from costflow.services.i18n import t
 
+        render_readonly = getattr(self, "_v2_render_readonly_chrome", None)
+        if callable(render_readonly):
+            render_readonly()
+
+        for attr in ("_v2_primary_sidebar", "_v2_second_sidebar", "_v2_narrow_menu"):
+            sidebar = getattr(self, attr, None)
+            if sidebar is not None and hasattr(sidebar, "retranslate"):
+                try:
+                    sidebar.retranslate()
+                except Exception as error:  # noqa: BLE001
+                    print(f"{attr} retranslate warning: {error}")
+
         if getattr(self, "_v2_views_label", None) is not None:
             self._v2_views_label.setText(t("common.views_label", "常用视角："))
         for mode_value, btn in (getattr(self, "_v2_home_view_buttons", {}) or {}).items():
@@ -189,25 +208,57 @@ class AnalysisMixin:
             except Exception as e:  # noqa: BLE001
                 print(f"account menu retranslate warning: {e}")
         # 条4: 功能区标签页(开始/数据源/组合筛选/下载)+ 顶部静态按钮 随语言。
-        from costflow.services.i18n import label as _lbl
-
         rb = getattr(self, "_v2_ribbon", None)
         if rb is not None and hasattr(rb, "retranslate"):
             try:
                 rb.retranslate()
             except Exception as e:  # noqa: BLE001
                 print(f"ribbon retranslate warning: {e}")
-        for attr, zh in (
-            ("btn_refresh_lark_data", "从 Lark/Ramp 更新数据源"),
-            ("btn_info", "软件信息"),
-            ("_v2_project_info_btn", "项目信息列 ▾"),
+        for attr, key in (
+            ("btn_refresh_lark_data", "menu.refresh_source"),
+            ("btn_info", "about.title"),
+            ("_v2_project_info_btn", "ui.chrome.project_info_columns"),
+            ("btn_apply_source_filter", "filter.apply"),
+            ("_v2_combo_filter_tab_label", "ribbon.tab.combined_filter"),
+            ("lbl_source_flow_type", "filter.source.flow_type"),
+            ("lbl_source_flow_status", "grid.column.flow_status"),
+            ("lbl_source_filter_toolbar", "filter.source.toolbar"),
+            ("lbl_project_filter_title", "filter.project.title"),
         ):
             b = getattr(self, attr, None)
             if b is not None:
                 try:
-                    b.setText(_lbl(zh))
+                    b.setText(t(key))
                 except Exception:  # noqa: BLE001
                     pass
+        for attr in ("_v2_project_filter", "_v2_combo_panel"):
+            widget = getattr(self, attr, None)
+            if widget is None or not hasattr(widget, "retranslate_ui"):
+                continue
+            try:
+                widget.retranslate_ui()
+            except Exception as error:  # noqa: BLE001
+                from costflow.services.error_guard import record_error_diagnostic
+
+                record_error_diagnostic(
+                    error,
+                    context=f"analysis.retranslate.{attr}",
+                )
+        for attr, key in (
+            ("cmb_source_filter", "filter.source.flow_type.placeholder"),
+            ("cmb_status_filter", "filter.source.status.placeholder"),
+        ):
+            combo = getattr(self, attr, None)
+            if combo is not None and combo.lineEdit() is not None:
+                combo.placeholder = t(key)
+                combo.lineEdit().setPlaceholderText(t(key))
+        pending_label = getattr(self, "lbl_source_filter_pending", None)
+        if pending_label is not None:
+            pending_label.setText(
+                t("ui.chrome.pending_filter_changes_click_confirm_filter_on_the_right_to_apply")
+                if getattr(self, "_v2_source_filter_pending", False)
+                else ""
+            )
         for attr, key in (
             ("btn_columns", "tb.data_columns"),
             ("btn_export_excel", "tb.export_excel"),
@@ -270,6 +321,13 @@ class AnalysisMixin:
                 self._v2_update_master_edit_buttons()
             except Exception as e:  # noqa: BLE001
                 print(f"master buttons retranslate warning: {e}")
+        # 已加载的云端行从 stable raw_cells 原地重译；不触发网络或数据重载。
+        retranslate_rows = getattr(self, "_v2_retranslate_loaded_cloud_rows", None)
+        if callable(retranslate_rows):
+            try:
+                retranslate_rows()
+            except Exception as e:  # noqa: BLE001
+                print(f"cloud rows retranslate warning: {e}")
         # 主网格表头列名/分组名(E-M2): 重绘即按当前语言翻译。
         grid = getattr(self, "_v2_dyn_grid", None)
         if grid is not None and hasattr(grid, "retranslate_headers"):
@@ -290,14 +348,6 @@ class AnalysisMixin:
                     w.retranslate()
                 except Exception as e:  # noqa: BLE001
                     print(f"{attr} retranslate warning: {e}")
-        # 全量 app i18n: 兜底遍历所有顶层窗口/对话框/持久控件, 据挂钩存下的原文双向重译
-        # (上面是逐一重设主窗 chrome; 这步覆盖一切经全局挂钩落地过的文本)。详见 services/uitext.py。
-        try:
-            from costflow.services.uitext import retranslate_tree
-
-            retranslate_tree()
-        except Exception as e:  # noqa: BLE001
-            print(f"retranslate_tree warning: {e}")
         for attr, key in (
             ("_v2_view_filters_btn", "menu.view_filters"),
             ("_v2_clear_filters_btn", "menu.clear_all_filters"),
@@ -322,6 +372,35 @@ class AnalysisMixin:
                     cb()
                 except Exception as e:  # noqa: BLE001
                     print(f"{fn} retranslate warning: {e}")
+        retranslate_download = getattr(self, "_v2_retranslate_download_ui", None)
+        if callable(retranslate_download):
+            retranslate_download()
+        render_source_refresh = getattr(self, "_v2_render_source_refresh_statuses", None)
+        if callable(render_source_refresh):
+            render_source_refresh()
+        update_source_meta = getattr(self, "_update_source_meta_label", None)
+        if callable(update_source_meta):
+            update_source_meta()
+        render_projection = getattr(self, "_render_business_api_flow_projection_status", None)
+        if callable(render_projection):
+            render_projection()
+        dialogs = [
+            getattr(self, "search_dialog", None),
+            getattr(self, "detached_table_window", None),
+            *(getattr(self, "_v2_detached_dialogs", None) or ()),
+        ]
+        seen_dialogs: set[int] = set()
+        for dialog in dialogs:
+            if dialog is None or id(dialog) in seen_dialogs:
+                continue
+            seen_dialogs.add(id(dialog))
+            retranslate = getattr(dialog, "retranslate", None)
+            if callable(retranslate):
+                try:
+                    retranslate()
+                except RuntimeError:
+                    # Qt may already have destroyed a just-closed non-modal dialog.
+                    continue
         self._v2_update_lang_button()
 
     def _v2_create_summary_filter_button(self, parent=None):
@@ -588,29 +667,25 @@ class AnalysisMixin:
             runtime = getattr(self, "_v2_cloud_runtime_instance", lambda: None)()
             if runtime is not None:
                 return True
-            message = "Cloud session is unavailable; scoped business data is hidden."
+            message = _ui_t("scope.cloud_unavailable.session_message")
             self.lbl_table_hint.setText(message)
             self.lbl_table_hint.setStyleSheet("color: #b3261e; font-weight: bold;")
-            QMessageBox.warning(self, "Cloud scope unavailable", message)
+            QMessageBox.warning(self, _ui_t('scope.cloud_unavailable.title'), message)
             return False
         if self._costflow_db is None:
-            QMessageBox.warning(self, "独立作用域窗口", "数据库未初始化。")
+            QMessageBox.warning(self, _ui_t("ui.chrome.scoped_window"), _ui_t("ui.chrome.database_not_initialized"))
             return False
         from costflow.recovery.runtime_mode import local_flow_recovery_explicitly_enabled
 
         if not local_flow_recovery_explicitly_enabled(self._costflow_db):
-            message = (
-                "Scoped workbench requires a verified cloud scope snapshot; "
-                "stale or local business-data fallback is disabled."
-            )
+            message = _ui_t("scope.cloud_unavailable.snapshot_required_message")
             self.lbl_table_hint.setText(message)
             self.lbl_table_hint.setStyleSheet("color: #b3261e; font-weight: bold;")
-            QMessageBox.warning(self, "Cloud scope unavailable", message)
+            QMessageBox.warning(self, _ui_t('scope.cloud_unavailable.title'), message)
             return False
         return True
 
     def _v2_open_scoped_profile_picker(self, field_key: str) -> None:
-        from costflow.services.i18n import label as _label
         from costflow.services.i18n import t
 
         scope_key = {
@@ -627,7 +702,7 @@ class AnalysisMixin:
                 QMessageBox.warning(
                     self,
                     title,
-                    "Verified cloud project catalog is unavailable; local fallback is disabled.",
+                    _ui_t('scope.project_catalog_unavailable.message'),
                 )
                 return
             values = sorted(
@@ -639,7 +714,7 @@ class AnalysisMixin:
             )
         else:
             if self._costflow_db is None:
-                QMessageBox.warning(self, title, _label("数据库未初始化。"))
+                QMessageBox.warning(self, title, _ui_t("ui.chrome.database_not_initialized"))
                 return
             rows = self._costflow_db.fetchall(
                 f"""
@@ -655,7 +730,7 @@ class AnalysisMixin:
                 if str(row["value"] or "").strip()
             ]
         if not values:
-            QMessageBox.information(self, title, "当前没有可选择的值。")
+            QMessageBox.information(self, title, _ui_t("ui.controller.analysis.v2_open_scoped_profile_picker.message"))
             return
         dlg = QDialog(self)
         dlg.setWindowTitle(title)
@@ -751,11 +826,11 @@ class AnalysisMixin:
             if decision.allowed:
                 return True
             QMessageBox.warning(
-                self, "成本汇总自定义列", f"当前用户无权限管理自定义列：\n{decision.reason}"
+                self, _ui_t("ui.chrome.cost_summary_custom_columns"), _ui_t("permission.denied")
             )
             return False
         except Exception as e:
-            QMessageBox.warning(self, "成本汇总自定义列", f"权限检查失败：\n{e}")
+            QMessageBox.warning(self, _ui_t("ui.chrome.cost_summary_custom_columns"), _ui_error_message('common.permission_check_failed', e, context='analysis._v2_cost_summary_custom_columns_allowed'))
             return False
 
     def _v2_cost_summary_custom_column_records(self, *, include_deleted: bool = True) -> list[dict]:
@@ -852,7 +927,7 @@ class AnalysisMixin:
         hideable = [c.key for c in all_cols[1:]]
         all_hidden = bool(hideable) and all(k in hidden_keys for k in hideable)
         menu = QMenu(self)
-        top = QAction("显示全部列" if all_hidden else "隐藏全部列(除首列)", self, checkable=True)
+        top = QAction(_ui_t('grid.columns.show_all') if all_hidden else _ui_t('grid.columns.hide_all_except_first'), self, checkable=True)
         top.setChecked(all_hidden)
         top.triggered.connect(lambda _c=False, m=mode: self._v2_toggle_all_columns_hidden(m))
         menu.addAction(top)
@@ -948,26 +1023,26 @@ class AnalysisMixin:
 
     def _v2_open_cost_summary_custom_column_dialog(self) -> None:
         if self._costflow_db is None:
-            QMessageBox.warning(self, "插入列", "数据库未初始化。")
+            QMessageBox.warning(self, _ui_t("ui.chrome.insert_column"), _ui_t("ui.chrome.database_not_initialized"))
             return
-        label, ok = QInputDialog.getText(self, "插入成本汇总自定义列", "列名称：")
+        label, ok = QInputDialog.getText(self, _ui_t("ui.controller.analysis.v2_open_cost_summary_custom_column_dialog.title"), _ui_t("custom_columns.name_prompt"))
         if not ok:
             return
         try:
             self._v2_add_cost_summary_custom_column(label)
         except Exception as e:
-            QMessageBox.warning(self, "插入列", f"新增自定义列失败：\n{e}")
+            QMessageBox.warning(self, _ui_t("ui.chrome.insert_column"), _ui_error_message('custom_columns.add_failed', e, context='analysis._v2_open_cost_summary_custom_column_dialog'))
 
     def _v2_open_cost_summary_columns_manager(self) -> None:
         if self._costflow_db is None:
-            QMessageBox.warning(self, "成本汇总列管理", "数据库未初始化。")
+            QMessageBox.warning(self, _ui_t("ui.chrome.cost_summary_column_management"), _ui_t("ui.chrome.database_not_initialized"))
             return
         dlg = QDialog(self)
-        dlg.setWindowTitle("管理成本汇总自定义列 / 列显示")
+        dlg.setWindowTitle(_ui_t("ui.controller.analysis.v2_open_cost_summary_columns_manager.title"))
         dlg.resize(640, 460)
         layout = QVBoxLayout(dlg)
         hint = QLabel(
-            "勾选表示显示自定义列；取消勾选表示隐藏。固定列请使用“列显示/隐藏”，固定列不能删除。"
+            _ui_t("custom_columns.visibility_help")
         )
         hint.setWordWrap(True)
         layout.addWidget(hint)
@@ -989,14 +1064,14 @@ class AnalysisMixin:
                 else Qt.CheckState.Checked
             )
             if deleted:
-                item.setToolTip("该自定义列已软删除；点击“恢复所选列”后重新出现在成本汇总。")
+                item.setToolTip(_ui_t("ui.controller.analysis.v2_open_cost_summary_columns_manager.tooltip"))
         layout.addWidget(items, 1)
 
         buttons = QHBoxLayout()
-        btn_apply_visibility = QPushButton("应用显示/隐藏", dlg)
-        btn_delete = QPushButton("删除所选列", dlg)
-        btn_restore = QPushButton("恢复所选列", dlg)
-        btn_close = QPushButton("关闭", dlg)
+        btn_apply_visibility = QPushButton(_ui_t("custom_columns.apply_visibility"), dlg)
+        btn_delete = QPushButton(_ui_t("custom_columns.delete_selected"), dlg)
+        btn_restore = QPushButton(_ui_t("custom_columns.restore_selected"), dlg)
+        btn_close = QPushButton(_ui_t("common.close"), dlg)
         buttons.addWidget(btn_apply_visibility)
         buttons.addWidget(btn_delete)
         buttons.addWidget(btn_restore)
@@ -1026,24 +1101,24 @@ class AnalysisMixin:
         def delete_selected() -> None:
             column_key = selected_column_key()
             if not column_key:
-                QMessageBox.information(dlg, "删除自定义列", "请先选择一个自定义列。")
+                QMessageBox.information(dlg, _ui_t("ui.chrome.delete_custom_column"), _ui_t("ui.chrome.please_select_a_custom_column_first"))
                 return
             try:
                 self._v2_soft_delete_cost_summary_custom_column(column_key)
                 dlg.accept()
             except Exception as e:
-                QMessageBox.warning(dlg, "删除自定义列", f"删除失败：\n{e}")
+                QMessageBox.warning(dlg, _ui_t("ui.chrome.delete_custom_column"), _ui_error_message('common.delete_failed', e, context='analysis.delete_selected'))
 
         def restore_selected() -> None:
             column_key = selected_column_key()
             if not column_key:
-                QMessageBox.information(dlg, "恢复自定义列", "请先选择一个自定义列。")
+                QMessageBox.information(dlg, _ui_t("ui.chrome.restore_custom_column"), _ui_t("ui.chrome.please_select_a_custom_column_first"))
                 return
             try:
                 self._v2_restore_cost_summary_custom_column(column_key)
                 dlg.accept()
             except Exception as e:
-                QMessageBox.warning(dlg, "恢复自定义列", f"恢复失败：\n{e}")
+                QMessageBox.warning(dlg, _ui_t("ui.chrome.restore_custom_column"), _ui_error_message('common.restore_failed', e, context='analysis.restore_selected'))
 
         btn_apply_visibility.clicked.connect(apply_visibility)
         btn_delete.clicked.connect(delete_selected)
@@ -1103,11 +1178,11 @@ class AnalysisMixin:
             if decision.allowed:
                 return True
             QMessageBox.warning(
-                self, "项目信息自定义列", f"当前用户无权限管理自定义列：\n{decision.reason}"
+                self, _ui_t("ui.chrome.project_info_custom_columns"), _ui_t("permission.denied")
             )
             return False
         except Exception as e:
-            QMessageBox.warning(self, "项目信息自定义列", f"权限检查失败：\n{e}")
+            QMessageBox.warning(self, _ui_t("ui.chrome.project_info_custom_columns"), _ui_error_message('common.permission_check_failed', e, context='analysis._v2_project_info_custom_columns_allowed'))
             return False
 
     def _v2_project_info_custom_column_records(self, *, include_deleted: bool = True) -> list[dict]:
@@ -1228,26 +1303,26 @@ class AnalysisMixin:
 
     def _v2_open_project_info_custom_column_dialog(self) -> None:
         if self._costflow_db is None:
-            QMessageBox.warning(self, "插入列", "数据库未初始化。")
+            QMessageBox.warning(self, _ui_t("ui.chrome.insert_column"), _ui_t("ui.chrome.database_not_initialized"))
             return
-        label, ok = QInputDialog.getText(self, "插入项目信息自定义列", "列名称：")
+        label, ok = QInputDialog.getText(self, _ui_t("ui.controller.analysis.v2_open_project_info_custom_column_dialog.title"), _ui_t("custom_columns.name_prompt"))
         if not ok:
             return
         try:
             self._v2_add_project_info_custom_column(label)
         except Exception as e:
-            QMessageBox.warning(self, "插入列", f"新增自定义列失败：\n{e}")
+            QMessageBox.warning(self, _ui_t("ui.chrome.insert_column"), _ui_error_message('custom_columns.add_failed', e, context='analysis._v2_open_project_info_custom_column_dialog'))
 
     def _v2_open_project_info_columns_manager(self) -> None:
         if self._costflow_db is None:
-            QMessageBox.warning(self, "项目信息列管理", "数据库未初始化。")
+            QMessageBox.warning(self, _ui_t("ui.chrome.project_info_column_management"), _ui_t("ui.chrome.database_not_initialized"))
             return
         dlg = QDialog(self)
-        dlg.setWindowTitle("管理项目信息自定义列 / 列显示")
+        dlg.setWindowTitle(_ui_t("ui.controller.analysis.v2_open_project_info_columns_manager.title"))
         dlg.resize(640, 460)
         layout = QVBoxLayout(dlg)
         hint = QLabel(
-            "勾选表示显示自定义列；取消勾选表示隐藏。固定列请使用“列显示/隐藏”，固定列不能删除。"
+            _ui_t("custom_columns.visibility_help")
         )
         hint.setWordWrap(True)
         layout.addWidget(hint)
@@ -1269,14 +1344,14 @@ class AnalysisMixin:
                 else Qt.CheckState.Checked
             )
             if deleted:
-                item.setToolTip("该自定义列已软删除；点击“恢复所选列”后重新出现在项目信息表。")
+                item.setToolTip(_ui_t("ui.controller.analysis.v2_open_project_info_columns_manager.tooltip"))
         layout.addWidget(items, 1)
 
         buttons = QHBoxLayout()
-        btn_apply_visibility = QPushButton("应用显示/隐藏", dlg)
-        btn_delete = QPushButton("删除所选列", dlg)
-        btn_restore = QPushButton("恢复所选列", dlg)
-        btn_close = QPushButton("关闭", dlg)
+        btn_apply_visibility = QPushButton(_ui_t("custom_columns.apply_visibility"), dlg)
+        btn_delete = QPushButton(_ui_t("custom_columns.delete_selected"), dlg)
+        btn_restore = QPushButton(_ui_t("custom_columns.restore_selected"), dlg)
+        btn_close = QPushButton(_ui_t("common.close"), dlg)
         buttons.addWidget(btn_apply_visibility)
         buttons.addWidget(btn_delete)
         buttons.addWidget(btn_restore)
@@ -1306,24 +1381,24 @@ class AnalysisMixin:
         def delete_selected() -> None:
             column_key = selected_column_key()
             if not column_key:
-                QMessageBox.information(dlg, "删除自定义列", "请先选择一个自定义列。")
+                QMessageBox.information(dlg, _ui_t("ui.chrome.delete_custom_column"), _ui_t("ui.chrome.please_select_a_custom_column_first"))
                 return
             try:
                 self._v2_soft_delete_project_info_custom_column(column_key)
                 dlg.accept()
             except Exception as e:
-                QMessageBox.warning(dlg, "删除自定义列", f"删除失败：\n{e}")
+                QMessageBox.warning(dlg, _ui_t("ui.chrome.delete_custom_column"), _ui_error_message('common.delete_failed', e, context='analysis.delete_selected'))
 
         def restore_selected() -> None:
             column_key = selected_column_key()
             if not column_key:
-                QMessageBox.information(dlg, "恢复自定义列", "请先选择一个自定义列。")
+                QMessageBox.information(dlg, _ui_t("ui.chrome.restore_custom_column"), _ui_t("ui.chrome.please_select_a_custom_column_first"))
                 return
             try:
                 self._v2_restore_project_info_custom_column(column_key)
                 dlg.accept()
             except Exception as e:
-                QMessageBox.warning(dlg, "恢复自定义列", f"恢复失败：\n{e}")
+                QMessageBox.warning(dlg, _ui_t("ui.chrome.restore_custom_column"), _ui_error_message('common.restore_failed', e, context='analysis.restore_selected'))
 
         btn_apply_visibility.clicked.connect(apply_visibility)
         btn_delete.clicked.connect(delete_selected)
@@ -1336,8 +1411,8 @@ class AnalysisMixin:
         if btn is None:
             return
         menu = QMenu(btn)
-        menu.addAction("插入项目信息自定义列…", self._v2_open_project_info_custom_column_dialog)
-        menu.addAction("管理项目信息自定义列/列显示…", self._v2_open_project_info_columns_manager)
+        menu.addAction(_ui_t("ui.controller.analysis.v2_rebuild_project_info_menu.action"), self._v2_open_project_info_custom_column_dialog)
+        menu.addAction(_ui_t("ui.controller.analysis.v2_rebuild_project_info_menu.action_2"), self._v2_open_project_info_columns_manager)
         btn.setMenu(menu)
 
     def _v2_save_summary_project_filter(self) -> None:
@@ -1496,12 +1571,12 @@ class AnalysisMixin:
         )
 
         dlg = QDialog(self)
-        dlg.setWindowTitle("筛选汇总展示项目")
+        dlg.setWindowTitle(_ui_t("ui.chrome.filter_summary_display_projects"))
         dlg.setObjectName("summary_display_filter_dialog")
         dlg.resize(760, 620)
         layout = QVBoxLayout(dlg)
         hint = QLabel(
-            "该筛选只控制当前成本汇总表展示哪些项目；不影响项目数据源筛选，也不打开独立窗口。"
+            _ui_t("ui.controller.analysis.v2_build_summary_display_filter_dialog.text")
         )
         hint.setWordWrap(True)
         layout.addWidget(hint)
@@ -1526,20 +1601,20 @@ class AnalysisMixin:
             return widget
 
         owner_list = make_list(
-            "成本经办人",
+            _ui_t("ui.controller.analysis.v2_build_summary_display_filter_dialog.title"),
             owners,
             state.get("cost_owners") or set(),
             "summary_display_owner_list",
         )
         type_list = make_list(
-            "项目类型",
+            _ui_t("ui.controller.analysis.v2_build_summary_display_filter_dialog.title_2"),
             types,
             state.get("project_types") or set(),
             "summary_display_type_list",
         )
         project_values = [f"{row['project_id']} | {row['project_name'] or ''}" for row in rows]
         project_list = make_list(
-            "点选多选项目",
+            _ui_t("ui.controller.analysis.v2_build_summary_display_filter_dialog.title_3"),
             project_values,
             set(),
             "summary_display_project_list",
@@ -1556,11 +1631,11 @@ class AnalysisMixin:
             )
 
         buttons = QHBoxLayout()
-        btn_clear = QPushButton("清除筛选", dlg)
+        btn_clear = QPushButton(_ui_t("ui.controller.analysis.v2_build_summary_display_filter_dialog.text_2"), dlg)
         btn_clear.setObjectName("summary_display_clear_btn")
-        btn_cancel = QPushButton("取消", dlg)
+        btn_cancel = QPushButton(_ui_t("common.cancel"), dlg)
         btn_cancel.setObjectName("summary_display_cancel_btn")
-        btn_save = QPushButton("保存为个人视图并应用", dlg)
+        btn_save = QPushButton(_ui_t("ui.controller.analysis.v2_build_summary_display_filter_dialog.text_4"), dlg)
         btn_save.setObjectName("summary_display_save_btn")
         btn_save.setStyleSheet("font-weight:bold;")
         buttons.addWidget(btn_clear)
@@ -1593,7 +1668,7 @@ class AnalysisMixin:
         try:
             dlg = self._v2_build_summary_display_filter_dialog()
         except RuntimeError as e:
-            QMessageBox.warning(self, "筛选汇总展示项目", str(e))
+            QMessageBox.warning(self, _ui_t("ui.chrome.filter_summary_display_projects"), _ui_error_message('error.operation_failed.message', e, context='analysis._v2_open_summary_display_filter_dialog'))
             return
         dlg.exec()
 
@@ -1624,9 +1699,7 @@ class AnalysisMixin:
                 QMessageBox.warning(
                     self,
                     t("dlg.import_help.open_failed_title", "导入格式说明"),
-                    t("dlg.import_help.open_failed", "无法打开导入格式说明：\n{error}").format(
-                        error=str(exc)
-                    ),
+                    _ui_error_message('dlg.import_help.open_failed', exc, context='analysis._v2_on_toolbar_action'),
                 )
             return
 
@@ -1642,7 +1715,7 @@ class AnalysisMixin:
             return
         if action_id == "auto_update.project":
             QMessageBox.information(
-                self, "Project 更新", "Project 表的自动更新将在后续版本接入，敬请期待。"
+                self, _ui_t("ui.controller.analysis.v2_on_toolbar_action.title"), _ui_t("ui.controller.analysis.v2_on_toolbar_action.message")
             )
             return
 
@@ -1655,8 +1728,8 @@ class AnalysisMixin:
                 if mode == "csv":
                     QMessageBox.information(
                         self,
-                        "导出项目层级表",
-                        "「按项目导出」是多 sheet 的 Excel 文件，CSV 不支持多 sheet。\n请改用 Excel。",
+                        _ui_t("ui.controller.analysis.v2_on_toolbar_action.title_2"),
+                        _ui_t("ui.controller.analysis.v2_on_toolbar_action.message_2"),
                     )
                     return
                 self._v2_export_project_hierarchy(
@@ -1835,11 +1908,10 @@ class AnalysisMixin:
         self._business_api_flow_projection_error = ""
         label = getattr(self, "lbl_excel_status", None)
         if label is not None:
-            label.setText("Business API flow projection pending (read-only)")
+            label.setText(_ui_t('flow.projection.pending_readonly.status'))
             label.setStyleSheet("color: #b06000; font-weight: bold;")
             label.setToolTip(
-                "Master data changed. Cloud projection refresh is queued; "
-                "local flow compute is disabled."
+                _ui_t('flow.projection.queued_readonly.tooltip')
             )
         if hasattr(self, "_v2_refresh_grid"):
             self._v2_refresh_grid()
@@ -2180,31 +2252,31 @@ class AnalysisMixin:
         from costflow.services.master_data_edit import name_conflict
 
         dao = MasterDataMirrorDAO(self._costflow_db)
-        title = "新增标准项目"
+        title = _ui_t("ui.controller.analysis.v2_master_add_row.title")
         rows = list(dao.list_projects(LOCAL_ORG_ID))
         existing_ids = {str(r["project_id"]) for r in rows}
         existing_names = [str(r["project_name"] or "") for r in rows]
-        new_id, ok = QInputDialog.getText(self, title, "项目编号：")
+        new_id, ok = QInputDialog.getText(self, title, _ui_t("ui.controller.analysis.v2_master_add_row.prompt"))
         if not ok:
             return
         new_id = str(new_id or "").strip()
         if not new_id:
-            QMessageBox.warning(self, title, "项目编号不能为空。")
+            QMessageBox.warning(self, title, _ui_t("master.project.add.id_required"))
             return
         if new_id in existing_ids:
-            QMessageBox.warning(self, title, f"项目编号「{new_id}」已存在。")
+            QMessageBox.warning(self, title, _ui_t("ui.controller.analysis.v2_master_add_row.message").format(project_id=new_id))
             return
-        new_name, ok = QInputDialog.getText(self, title, "项目名称：")
+        new_name, ok = QInputDialog.getText(self, title, _ui_t("ui.controller.analysis.v2_master_add_row.prompt_2"))
         if not ok:
             return
         new_name = str(new_name or "").strip()
         if name_conflict(new_name, existing_names):
-            QMessageBox.warning(self, title, f"已存在同名「{new_name}」，名称必须唯一。")
+            QMessageBox.warning(self, title, _ui_t("ui.controller.analysis.v2_master_add_row.message_2").format(project_name=new_name))
             return
         try:
             dao.upsert_project(LOCAL_ORG_ID, new_id, new_name, "")  # 默认顶层(非子行)
         except Exception as e:
-            QMessageBox.warning(self, title, f"新增失败：\n{e}")
+            QMessageBox.warning(self, title, _ui_error_message('ui.controller.analysis.v2_master_add_row.message_3', e, context='analysis._v2_master_add_row'))
             return
         self._v2_enqueue_sync(  # M4.1d
             "project_master", new_id, {"org_id": "local", "project_id": new_id}
@@ -2309,7 +2381,7 @@ class AnalysisMixin:
                     )
                     self._v2_log_master_change("delete", "vendor", i, label=labels.get(i, i))
         except Exception as e:
-            QMessageBox.warning(self, "删除选中行", f"删除失败：\n{e}")
+            QMessageBox.warning(self, _ui_t("master.delete.title"), _ui_error_message('common.delete_failed', e, context='analysis._v2_master_delete_selected'))
             return
         self._v2_after_master_data_changed()
 
@@ -2359,10 +2431,10 @@ class AnalysisMixin:
 
             if not business_api_read_models_enabled(self._costflow_db):
                 return False
-            project_id, accepted = QInputDialog.getText(self, "Add project", "Project ID:")
+            project_id, accepted = QInputDialog.getText(self, _ui_t('project.add.title'), _ui_t('project.add.project_id.prompt'))
             if not accepted:
                 return True
-            project_name, accepted = QInputDialog.getText(self, "Add project", "Project name:")
+            project_name, accepted = QInputDialog.getText(self, _ui_t('project.add.title'), _ui_t('project.add.project_name.prompt'))
             if not accepted:
                 return True
             BusinessApiProjectRepositoryAdapter(
@@ -2374,8 +2446,8 @@ class AnalysisMixin:
             diagnostic_id = uuid.uuid4().hex
             QMessageBox.warning(
                 self,
-                "Add project",
-                f"Cloud project creation failed (diagnostic {diagnostic_id}):\n{exc}",
+                _ui_t('project.add.title'),
+                _ui_error_message('project.create.failed.message', exc, context='analysis._v2_business_api_add_project', correlation_id=diagnostic_id, diagnostic_id=diagnostic_id),
             )
             self._v2_refresh_grid()
             return True
@@ -2441,8 +2513,8 @@ class AnalysisMixin:
             diagnostic_id = uuid.uuid4().hex
             QMessageBox.warning(
                 self,
-                "Delete selected rows",
-                f"Cloud delete failed (diagnostic {diagnostic_id}):\n{exc}",
+                _ui_t('master.delete_selected.title'),
+                _ui_error_message('master.delete.failed.message', exc, context='analysis._v2_business_api_delete_master_rows', correlation_id=diagnostic_id, diagnostic_id=diagnostic_id),
             )
             self._v2_refresh_grid()
             return True
@@ -2585,7 +2657,7 @@ class AnalysisMixin:
         except Exception as e:  # noqa: BLE001
             from PyQt6.QtWidgets import QMessageBox
 
-            QMessageBox.warning(self, "修改记录", f"打开失败：\n{e}")
+            QMessageBox.warning(self, _ui_t("dlg.change_log.title"), _ui_error_message('common.open_failed', e, context='analysis._v2_show_change_log'))
 
     def _v2_show_cloud_recoverable_changes(self, project_id=None) -> None:
         """Show only server-authoritative deletes that the current user may restore."""
@@ -2761,16 +2833,21 @@ class AnalysisMixin:
 
         try:
             if hasattr(self, "_v2_is_admin_user") and not self._v2_is_admin_user():
-                QMessageBox.information(self, "管理日志", "仅管理员可查看管理日志。")
+                QMessageBox.information(self, _ui_t("ui.chrome.admin_log"), _ui_t("ui.chrome.only_administrators_can_view_the_admin_log"))
                 return
             from costflow.db import ChangeLogDAO
             from costflow.views.change_log_dialog import ChangeLogDialog
 
             records = ChangeLogDAO(self._costflow_db).list_global(limit=500, kind="admin")
             records = self._v2_humanize_change_records(records)
-            ChangeLogDialog(records, title="管理日志", on_restore=None, parent=self).exec()
+            ChangeLogDialog(
+                records,
+                title=_ui_t("ui.chrome.admin_log"),
+                on_restore=None,
+                parent=self,
+            ).exec()
         except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(self, "管理日志", f"打开失败：\n{e}")
+            QMessageBox.warning(self, _ui_t("ui.chrome.admin_log"), _ui_error_message('common.open_failed', e, context='analysis._v2_show_admin_log'))
 
     def _v2_restore_change(self, audit_id: int) -> None:
         """条23: 恢复某条「删除」记录对应的行。主数据=翻 is_deleted=0(项目/供应商先复核名称唯一性,
@@ -2815,8 +2892,8 @@ class AnalysisMixin:
             if name and name_conflict(name, actives):
                 QMessageBox.warning(
                     self,
-                    "恢复",
-                    f"无法恢复：已存在同名「{name}」。请先给冲突项改名或删除后再恢复。",
+                    _ui_t("dlg.change_log.action.restore"),
+                    _ui_t("ui.controller.analysis.v2_restore_change.message").format(name=name),
                 )
                 return
         try:
@@ -2847,17 +2924,17 @@ class AnalysisMixin:
                 eng = getattr(self, "_costflow_split_engine", None)
                 if eng is None or not snap:
                     QMessageBox.information(
-                        self, "恢复", "无法恢复该拆分行(快照为空或引擎不可用)。"
+                        self, _ui_t("dlg.change_log.action.restore"), _ui_t("ui.controller.analysis.v2_restore_change.message_3")
                     )
                     return
                 affected = eng.restore_rows(snap)  # is_user_modified=1 防重拆再删
                 self._v2_persist_split_records(affected)
             else:
-                QMessageBox.information(self, "恢复", "该类型暂不支持一键恢复。")
+                QMessageBox.information(self, _ui_t("dlg.change_log.action.restore"), _ui_t("ui.chrome.this_type_does_not_support_one_click_restore_yet"))
                 return
             log.log_restore(audit_id, restored_by=self._v2_current_author())
         except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(self, "恢复", f"恢复失败：\n{e}")
+            QMessageBox.warning(self, _ui_t("dlg.change_log.action.restore"), _ui_error_message('common.restore_failed', e, context='analysis._v2_restore_change'))
             return
         # 刷新: 科目释义影响识别→重建 index; 合同/工人/拆分行→联动重算; 项目/供应商→主数据刷新。
         if et == "cost_code":
@@ -2866,7 +2943,7 @@ class AnalysisMixin:
             self._v2_recalc_and_refresh()
         else:
             self._v2_after_master_data_changed()
-        QMessageBox.information(self, "恢复", "已恢复。")
+        QMessageBox.information(self, _ui_t("dlg.change_log.action.restore"), _ui_t("ui.chrome.restored"))
 
     def _v2_ledger_add_contract(self) -> None:
         """Add a contract through the active authority's supported workflow.
@@ -2897,20 +2974,20 @@ class AnalysisMixin:
         if cloud_authority and not pid:
             QMessageBox.warning(
                 self,
-                "新增合同",
-                "云端新增合同只能在单个项目范围内进行。请先进入一个项目的合同台账。",
+                _ui_t("ui.controller.analysis.v2_ledger_add_contract.title"),
+                _ui_t("ui.controller.analysis.v2_ledger_add_contract.message"),
             )
             return
         contract_name = ""
         if cloud_authority:
             contract_name, accepted = QInputDialog.getText(
-                self, "新增合同", "合同名称："
+                self, _ui_t("ui.controller.analysis.v2_ledger_add_contract.title_2"), _ui_t("ui.controller.analysis.v2_ledger_add_contract.prompt")
             )
             if not accepted:
                 return
             contract_name = str(contract_name or "").strip()
             if not contract_name:
-                QMessageBox.warning(self, "新增合同", "合同名称不能为空。")
+                QMessageBox.warning(self, _ui_t("ui.controller.analysis.v2_ledger_add_contract.title_3"), _ui_t("ui.controller.analysis.v2_ledger_add_contract.message_2"))
                 return
         # 显式 uuid id: 每次新增都是独立新合同, 不以可编辑内容派生 identity。
         new_cid = uuid.uuid4().hex
@@ -3205,10 +3282,7 @@ class AnalysisMixin:
             decision = QMessageBox.question(
                 self,
                 t("import.preview.confirm.title"),
-                format_source_import_preview(
-                    str(getattr(self, "_v2_business_import_preview_label", "Cloud import")),
-                    preview,
-                ),
+                format_source_import_preview(str(getattr(self, '_v2_business_import_preview_label', '') or _ui_t('import.preview.cloud_import')), preview),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
                 QMessageBox.StandardButton.Cancel,
             )
@@ -3409,7 +3483,7 @@ class AnalysisMixin:
                 title=t("import.type.vendor_master"),
             )
             return
-        QMessageBox.information(self, "Import", "This view has no supported cloud file import.")
+        QMessageBox.information(self, _ui_t('common.import'), _ui_t('import.cloud.unsupported_view.message'))
 
     def _v2_import_scope_file(self) -> None:
         from costflow.services.i18n import t
@@ -3457,7 +3531,7 @@ class AnalysisMixin:
 
         paths, _ = QFileDialog.getOpenFileNames(
             self,
-            "选择预算文件(可多选)",
+            _ui_t("ui.controller.analysis.v2_import_project_budget.title"),
             self.script_dir(),
             "Excel/CSV (*.xlsx *.xls *.xlsm *.csv)",
         )
@@ -3467,10 +3541,10 @@ class AnalysisMixin:
         try:
             scans = scan_budget_files(self._costflow_db, paths, resolver)
         except Exception as exc:  # noqa: BLE001 - visible import failure
-            QMessageBox.warning(self, "导入预算", f"读取预算文件失败：\n{exc}")
+            QMessageBox.warning(self, _ui_t("dlg.permission_customize.import_budget"), _ui_error_message('ui.controller.analysis.v2_import_project_budget.message_3', exc, context='analysis._v2_import_project_budget'))
             return
         if not scans:
-            QMessageBox.information(self, "导入预算", "未在所选文件里找到工作表。")
+            QMessageBox.information(self, _ui_t("dlg.permission_customize.import_budget"), _ui_t("ui.chrome.no_sheets_found_in_selected_files"))
             return
         projects = [
             (str(row["project_id"]), str(row["project_name"] or ""))
@@ -3481,7 +3555,7 @@ class AnalysisMixin:
             return
         selections = dialog.selections()
         if not selections:
-            QMessageBox.information(self, "导入预算", "没有可导入的工作表。")
+            QMessageBox.information(self, _ui_t("dlg.permission_customize.import_budget"), _ui_t("ui.controller.analysis.v2_import_project_budget.message_2"))
             return
         api_adapter = None
         if business_api_read_models_enabled(self._costflow_db):
@@ -3516,7 +3590,7 @@ class AnalysisMixin:
                     label=f"项目预算导入·{imported} 个项目",
                 )
             except Exception as exc:  # noqa: BLE001 - one sheet must not write locally on failure
-                QMessageBox.warning(self, "导入预算", f"导入预算失败：\n{exc}")
+                QMessageBox.warning(self, _ui_t("dlg.permission_customize.import_budget"), _ui_error_message('ui.controller.analysis.v2_import_project_budget.message_4', exc, context='analysis._v2_import_project_budget'))
         if not imported:
             return
         from costflow.views.grid_columns import ViewMode
@@ -3525,7 +3599,7 @@ class AnalysisMixin:
         workbook = getattr(self, "_v2_budget_workbook", None)
         if workbook is not None:
             workbook.reload()
-        QMessageBox.information(self, "导入预算", f"已导入 {imported} 个项目预算。")
+        QMessageBox.information(self, _ui_t("dlg.permission_customize.import_budget"), _ui_t("ui.controller.analysis.v2_import_project_budget.message").format(count=imported))
 
     def _v2_ledger_delete_selected(self) -> None:
         """删除当前选中的合同(含其全部 Cost Code 明细, 软删)。"""
@@ -3555,10 +3629,10 @@ class AnalysisMixin:
                     cprojs[cid] = str(r.raw_cells.get("project_id") or "")
         cids = [c for c in dict.fromkeys(cids) if c]
         if not cids:
-            QMessageBox.information(self, "删除选中行", "请先选中要删除的合同行。")
+            QMessageBox.information(self, _ui_t("master.delete.title"), _ui_t("ui.chrome.please_select_the_contract_row_to_delete_first"))
             return
         if (
-            QMessageBox.question(self, "删除选中行", f"确认删除 {len(cids)} 份合同(含其明细)？")
+            QMessageBox.question(self, _ui_t("master.delete.title"), _ui_t("ui.controller.analysis.v2_ledger_delete_selected.message").format(count=len(cids)))
             != QMessageBox.StandardButton.Yes
         ):
             return
@@ -3605,7 +3679,7 @@ class AnalysisMixin:
                     "delete", "contract", c, project_id=cprojs.get(c, ""), label=clabels.get(c, c)
                 )
         except Exception as e:
-            QMessageBox.warning(self, "删除选中行", f"删除失败：\n{e}")
+            QMessageBox.warning(self, _ui_t("master.delete.title"), _ui_error_message('common.delete_failed', e, context='analysis._v2_ledger_delete_selected'))
             return
         self._v2_recalc_and_refresh()  # R10
 
@@ -3640,10 +3714,10 @@ class AnalysisMixin:
                     wlabels[wid] = str(r.cells.get("wk_name") or r.cells.get("worker_name") or wid)
         wids = [w for w in dict.fromkeys(wids) if w]
         if not wids:
-            QMessageBox.information(self, "删除选中行", "请先选中要删除的工人行。")
+            QMessageBox.information(self, _ui_t("master.delete.title"), _ui_t("ui.chrome.please_select_the_worker_row_to_delete_first"))
             return
         if (
-            QMessageBox.question(self, "删除选中行", f"确认删除 {len(wids)} 名工人？")
+            QMessageBox.question(self, _ui_t("master.delete.title"), _ui_t("ui.controller.analysis.v2_worker_delete_selected.message").format(count=len(wids)))
             != QMessageBox.StandardButton.Yes
         ):
             return
@@ -3686,7 +3760,7 @@ class AnalysisMixin:
                 self._v2_enqueue_sync("worker_master", w, {"org_id": "local", "id": w})  # M4.1d
                 self._v2_log_master_change("delete", "worker", w, label=wlabels.get(w, w))  # 条23
         except Exception as e:
-            QMessageBox.warning(self, "删除选中行", f"删除失败：\n{e}")
+            QMessageBox.warning(self, _ui_t("master.delete.title"), _ui_error_message('common.delete_failed', e, context='analysis._v2_worker_delete_selected'))
             return
         self._v2_recalc_and_refresh()  # R10
 
@@ -3719,10 +3793,10 @@ class AnalysisMixin:
                     oprojects[oid] = str(r.cells.get("op_project") or "")
         oids = [o for o in dict.fromkeys(oids) if o]
         if not oids:
-            QMessageBox.information(self, "删除选中行", "请先选中要删除的无流程成本行。")
+            QMessageBox.information(self, _ui_t("master.delete.title"), _ui_t("ui.chrome.please_select_the_off_process_cost_row_to_delete_first"))
             return
         if (
-            QMessageBox.question(self, "删除选中行", f"确认删除 {len(oids)} 条无流程成本？")
+            QMessageBox.question(self, _ui_t("master.delete.title"), _ui_t("ui.controller.analysis.v2_off_process_delete_selected.message").format(count=len(oids)))
             != QMessageBox.StandardButton.Yes
         ):
             return
@@ -3759,7 +3833,7 @@ class AnalysisMixin:
                 for o in oids:
                     adapter.soft_delete_row(row_id=o, source_window="off_process_cost")
             except Exception as e:
-                QMessageBox.warning(self, "Off-process Costs", f"Delete failed:\n{e}")
+                QMessageBox.warning(self, _ui_t('view.off_process_cost'), _ui_error_message('off_process.delete.failed.message', e, context='analysis._v2_off_process_delete_selected'))
                 return
             self._v2_recalc_and_refresh()
             return
@@ -3776,7 +3850,7 @@ class AnalysisMixin:
                     label=olabels.get(o, o),
                 )
         except Exception as e:
-            QMessageBox.warning(self, "删除选中行", f"删除失败：\n{e}")
+            QMessageBox.warning(self, _ui_t("master.delete.title"), _ui_error_message('common.delete_failed', e, context='analysis._v2_off_process_delete_selected'))
             return
         self._v2_recalc_and_refresh()
 
@@ -3813,31 +3887,45 @@ class AnalysisMixin:
 
         if getattr(preview, "overwrites", 0) <= 0:
             return True  # 只新增 / 没改动 → 无覆盖风险, 不打扰
+        changed_count = preview.projects_changed + preview.vendors_changed
+        deleted_count = preview.projects_deleted + preview.vendors_deleted
         lines = [
-            f"本次导入将改动 {preview.projects_changed + preview.vendors_changed} 行已有数据"
+            _ui_t("master_import.overwrite.summary").format(changed_count=changed_count)
             + (
-                f"、软删 {preview.projects_deleted + preview.vendors_deleted} 行"
+                " "
+                + _ui_t("master_import.overwrite.deleted").format(
+                    deleted_count=deleted_count
+                )
                 if mode == "replace"
                 else ""
-            )
-            + "。",
-            "这些改动可能覆盖别人最近的修改。请确认后再继续。",
+            ),
+            _ui_t("master_import.overwrite.risk"),
         ]
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Icon.Warning)
-        box.setWindowTitle("导入前确认")
+        box.setWindowTitle(_ui_t("ui.chrome.import_confirmation"))
         box.setText("\n".join(lines))
         # 抽样清单(旧值 → 新值)放「详细信息」, 不挤主窗。
         samples = getattr(preview, "changed_samples", ()) or ()
         if samples:
+            kind_keys = {
+                "project": "master_import.entity.project",
+                "vendor": "master_import.entity.vendor",
+            }
             detail = "\n".join(
-                f"[{kind}] {sid}: 「{old}」→「{new}」" for (kind, sid, old, new) in samples
+                _ui_t("master_import.overwrite.detail").format(
+                    kind=_ui_t(kind_keys.get(str(kind), "master_import.entity.unknown")),
+                    identity=sid,
+                    old=old,
+                    new=new,
+                )
+                for (kind, sid, old, new) in samples
             )
             if preview.projects_changed + preview.vendors_changed > len(samples):
-                detail += "\n…(仅显示前若干条)"
+                detail += "\n" + _ui_t("master_import.overwrite.truncated")
             box.setDetailedText(detail)
-        go = box.addButton("继续导入", QMessageBox.ButtonRole.AcceptRole)
-        box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
+        go = box.addButton(_ui_t('common.continue_import'), QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(_ui_t('common.cancel'), QMessageBox.ButtonRole.RejectRole)
         box.exec()
         return box.clickedButton() is go
 
@@ -3853,32 +3941,29 @@ class AnalysisMixin:
         if mp.bundle_dir() is None:
             QMessageBox.information(
                 self,
-                "本地翻译模型",
-                "当前程序未附带本地翻译模型（开发态运行时如此）。\n"
-                "正式发布的 EXE 会附带模型，无需单独下载。\n\n"
-                f"如需手动获取，可运行：ollama pull {mp.DEFAULT_MODEL}",
+                _ui_t("translation.local_model.title"),
+                _ui_t("ui.controller.analysis.v2_install_local_translation_model.message").format(model=mp.DEFAULT_MODEL),
             )
             return
         try:
             result = mp.provision()
         except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(self, "本地翻译模型", f"安装失败：\n{e}")
+            QMessageBox.warning(self, _ui_t("translation.local_model.title"), _ui_error_message('ui.controller.analysis.v2_install_local_translation_model.message_3', e, context='analysis._v2_install_local_translation_model'))
             return
         status = result.get("status")
         if status == "provisioned":
             QMessageBox.information(
                 self,
-                "本地翻译模型",
-                "本地翻译模型已从附带文件安装完成（未走网络下载）。\n"
-                "请确认已安装并启动 Ollama，即可使用单元格/文件翻译。",
+                _ui_t("translation.local_model.title"),
+                _ui_t("ui.controller.analysis.v2_install_local_translation_model.message_2"),
             )
         elif status == "present":
-            QMessageBox.information(self, "本地翻译模型", "本地翻译模型已就绪，无需重复安装。")
+            QMessageBox.information(self, _ui_t("translation.local_model.title"), _ui_t("ui.controller.analysis.v2_install_local_translation_model.message_4"))
         elif status == "no_bundle":
-            QMessageBox.information(self, "本地翻译模型", "当前程序未附带本地翻译模型。")
+            QMessageBox.information(self, _ui_t("translation.local_model.title"), _ui_t("ui.controller.analysis.v2_install_local_translation_model.message_5"))
         else:
             QMessageBox.warning(
-                self, "本地翻译模型", f"安装未完成：{result.get('detail') or status}"
+                self, _ui_t("translation.local_model.title"), _ui_t("ui.controller.analysis.v2_install_local_translation_model.message_6").format(detail=result.get('detail') or status)
             )
 
     def _v2_selected_records(self):
@@ -4051,7 +4136,7 @@ class AnalysisMixin:
         rows = [r for r in (rows or []) if r and r[2]]  # 有 Cost Code 的行
         if not rows:
             QMessageBox.information(
-                self, "本地核对", "没有可写回的拆分（请在「拆分编辑」里填项目/科目/金额）。"
+                self, _ui_t("ui.chrome.local_reconciliation"), _ui_t("ui.chrome.no_splits_to_write_back_please_fill_in_project_cost_code_amount_in_split_edit")
             )
             return
         eng = getattr(self, "_costflow_split_engine", None)
@@ -4069,17 +4154,19 @@ class AnalysisMixin:
             for lf in existing
         ]
         user_edited = any(getattr(lf, "is_user_modified", False) for lf in existing)
-        body = (
-            f"将用你编辑的 {len(rows)} 条拆分，替换本流程现有的 {len(existing)} 条拆分行。\n\n"
-            "现有（将被删除）：\n" + ("\n".join(lines) if lines else "（无）")
+        body = _ui_t("split.replace.confirmation").format(
+            new_count=len(rows),
+            existing_count=len(existing),
+            existing_lines="\n".join(lines) if lines else _ui_t("split.replace.none"),
+            manual_warning=(
+                _ui_t("split.replace.manual_warning") if user_edited else ""
+            ),
         )
-        if user_edited:
-            body += "\n\n⚠ 现有拆分里有手动修改过的行，替换会覆盖你的修改。"
         if (
             QMessageBox.question(
                 self,
-                "应用拆分（替换现有）",
-                body + "\n\n确定替换吗？",
+                _ui_t("ui.chrome.apply_splits_replace_existing"),
+                body,
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             )
             != QMessageBox.StandardButton.Yes
@@ -4094,7 +4181,7 @@ class AnalysisMixin:
         try:
             eng.rebuild_record_structure(int(rid), branches)
         except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(self, "本地核对", f"写回失败：{e}")
+            QMessageBox.warning(self, _ui_t("ui.chrome.local_reconciliation"), _ui_error_message('ui.controller.analysis.v2_apply_split_edit.message_3', e, context='analysis._v2_apply_split_edit'))
             return
         self._v2_replace_record_rows([int(rid)])
         self._v2_log_adjustment(
@@ -4111,7 +4198,7 @@ class AnalysisMixin:
         self._v2_log_split_replace(int(rid), existing, rows)
         self._v2_refresh_grid()
         QMessageBox.information(
-            self, "本地核对", f"已替换为 {len(rows)} 条拆分（紫色标记、可撤销）。"
+            self, _ui_t("ui.chrome.local_reconciliation"), _ui_t("ui.controller.analysis.v2_apply_split_edit.message").format(count=len(rows))
         )
 
     # =====================================================================
@@ -4187,8 +4274,8 @@ class AnalysisMixin:
                 )
                 QMessageBox.information(
                     self,
-                    "AI 造价分析",
-                    "当前已验证云快照中找不到该流程；请刷新后重试。",
+                    _ui_t("ai.cost_analysis.title"),
+                    _ui_t("ui.controller.analysis.v2_ai_cost_analysis_single.message_3"),
                 )
                 return
             # owner 真机报障(2026-06-26): 实库取证证此 record_id **确实可加载**，且科目/流程视角
@@ -4210,12 +4297,12 @@ class AnalysisMixin:
             # ② 兜底自愈: 不信任单一内存缓存, 直接回**数据库(真理来源)**重取该条记录, 让功能不死在这里。
             rec = self._v2_ai_cost_reload_record_from_db(rid)
             if rec is None:
-                QMessageBox.information(self, "AI 造价分析", "未找到该行对应的流程数据。")
+                QMessageBox.information(self, _ui_t("ai.cost_analysis.title"), _ui_t("ui.chrome.record_not_found"))
                 return
             log_ai("record_recovered_from_db", record_id=rid)
         db = getattr(self, "_costflow_db", None)
         if db is None:
-            QMessageBox.warning(self, "AI 造价分析", "数据库未初始化，无法分析。")
+            QMessageBox.warning(self, _ui_t("ai.cost_analysis.title"), _ui_t("ai.cost_analysis.database_unavailable"))
             return
         di = DownloadsIndexDAO(db)
         path = self._v2_attachment_path_for(rec, di)
@@ -4223,8 +4310,8 @@ class AnalysisMixin:
             # 未下载 → 弹窗引导先下载, 下载完自动续分析(复用现有下载器与回调链, 不重造)。
             reply = QMessageBox.question(
                 self,
-                "AI 造价分析",
-                "该流程附件尚未下载。需要先下载附件才能分析。\n\n是否立即下载并分析？",
+                _ui_t("ai.cost_analysis.title"),
+                _ui_t("ui.controller.analysis.v2_ai_cost_analysis_single.message_2"),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             )
             if reply != QMessageBox.StandardButton.Yes:
@@ -4374,10 +4461,10 @@ class AnalysisMixin:
         from costflow.workers.ai_cost_worker import AICostAnalysisWorker
 
         if getattr(self, "_v2_ai_cost_worker", None) is not None:
-            QMessageBox.information(self, "AI 造价分析", "已有一条流程正在分析，请等它完成后再试。")
+            QMessageBox.information(self, _ui_t("ai.cost_analysis.title"), _ui_t("ui.controller.analysis.v2_ai_cost_run_analysis.message"))
             return
         if getattr(self, "_v2_ai_cost_batch_worker", None) is not None:
-            QMessageBox.information(self, "AI 造价分析", "正在批量分析，请等批量完成后再单条分析。")
+            QMessageBox.information(self, _ui_t("ai.cost_analysis.title"), _ui_t("ui.controller.analysis.v2_ai_cost_run_analysis.message_2"))
             return
         payload = read_attachment_payload(path)
         log_ai(
@@ -4389,7 +4476,7 @@ class AnalysisMixin:
             path=str(path),
         )
         if not payload or payload.get("kind") == "empty":
-            QMessageBox.warning(self, "AI 造价分析", "附件无法读取或内容为空，无法分析。")
+            QMessageBox.warning(self, _ui_t("ai.cost_analysis.title"), _ui_t("ui.controller.analysis.v2_ai_cost_run_analysis.message_3"))
             return
 
         flow_amount = ac._to_float(rec.get("amount"))
@@ -4400,8 +4487,8 @@ class AnalysisMixin:
         if fns is None or (is_image and fns.get("vision_fn") is None):
             QMessageBox.warning(
                 self,
-                "AI 造价分析",
-                "云端 AI 不可用（未登录或网络/网关不可用）。请登录后重试。",
+                _ui_t("ai.cost_analysis.title"),
+                _ui_t("ai.cost_analysis.cloud_unavailable"),
             )
             return
         index = fns["index"]
@@ -4409,8 +4496,8 @@ class AnalysisMixin:
         chat_fn = fns["chat_fn"]
 
         # 进度提示(不可取消的忙等; 分析在后台线程, 不阻塞 UI)。
-        progress = QProgressDialog("正在分析此流程造价（云端 AI，可能需要几十秒）…", "", 0, 0, self)
-        progress.setWindowTitle("AI 造价分析")
+        progress = QProgressDialog(_ui_t("ui.controller.analysis.v2_ai_cost_run_analysis.text"), "", 0, 0, self)
+        progress.setWindowTitle(_ui_t("ai.cost_analysis.title"))
         progress.setCancelButton(None)
         progress.setMinimumDuration(0)
         progress.setWindowModality(Qt.WindowModality.WindowModal)
@@ -4440,7 +4527,15 @@ class AnalysisMixin:
         worker.done.connect(_cleanup)
         worker.failed.connect(_cleanup)
         worker.failed.connect(
-            lambda msg: QMessageBox.warning(self, "AI 造价分析", f"分析失败：\n{msg}")
+            lambda error: QMessageBox.warning(
+                self,
+                _ui_t("ai.cost_analysis.title"),
+                _ui_error_message(
+                    "ui.controller.analysis.v2_ai_cost_run_analysis.message_5",
+                    error,
+                    context="analysis._v2_ai_cost_run_analysis",
+                ),
+            )
         )
         worker.start()
 
@@ -4462,13 +4557,17 @@ class AnalysisMixin:
             error=str(err or ""),
         )
         if err and not rows:
-            QMessageBox.warning(self, "AI 造价分析", f"未能完成分析：{err}")
+            QMessageBox.warning(self, _ui_t("ai.cost_analysis.title"), _ui_error_message('ui.controller.analysis.v2_ai_cost_on_analyzed.message', err, context='analysis._v2_ai_cost_on_analyzed'))
             return
         if not rows:
-            QMessageBox.information(self, "AI 造价分析", "AI 未能从附件读出可配码的费用明细。")
+            QMessageBox.information(self, _ui_t("ai.cost_analysis.title"), _ui_t("ui.controller.analysis.v2_ai_cost_on_analyzed.message_2"))
             return
 
-        label = str(rec.get("desc_project_addr") or rec.get("sw_project_addr") or f"流程 {rid}")
+        label = str(
+            rec.get("desc_project_addr")
+            or rec.get("sw_project_addr")
+            or _ui_t("ai.cost.flow_fallback").format(record_id=rid)
+        )
         cloud_active = bool(
             hasattr(self, "_v2_cloud_authority_active")
             and self._v2_cloud_authority_active()
@@ -4562,7 +4661,7 @@ class AnalysisMixin:
         rid = int(record_id)
         eng = getattr(self, "_costflow_split_engine", None)
         if eng is None:
-            QMessageBox.warning(self, "AI 造价分析", "拆分引擎未就绪，无法写回。")
+            QMessageBox.warning(self, _ui_t("ai.cost_analysis.title"), _ui_t("ui.controller.analysis.v2_ai_cost_apply.message_2"))
             return
         # 写回前快照现有叶子(供审计「替换拆分」一笔)。
         existing = []
@@ -4573,11 +4672,11 @@ class AnalysisMixin:
         try:
             res = apply_ai_cost_split(eng, rid, rows, record=rec, flow_amount=flow_amount)
         except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(self, "AI 造价分析", f"写回失败：\n{e}")
+            QMessageBox.warning(self, _ui_t("ai.cost_analysis.title"), _ui_error_message('ui.controller.analysis.v2_ai_cost_apply.message_4', e, context='analysis._v2_ai_cost_apply'))
             return
         if not res.get("ok"):
             QMessageBox.information(
-                self, "AI 造价分析", f"未写回：{res.get('reason') or '没有可落账的拆分'}"
+                self, _ui_t("ai.cost_analysis.title"), _ui_error_message('ai.cost_apply.no_postable_split.message', res.get('reason'), context='analysis._v2_ai_cost_apply')
             )
             return
         # 持久化拆分行 + 刷新视图(同 _v2_apply_split_edit 的写回链)。
@@ -4610,9 +4709,8 @@ class AnalysisMixin:
             print(f"AI 造价分析 DAO upsert(applied) warning: {e}")
         QMessageBox.information(
             self,
-            "AI 造价分析",
-            f"已写回 {res.get('leaf_count', 0)} 条拆分（涉及 {res.get('project_count', 0)} 个项目，"
-            f"合计 {ac._to_float(res.get('anchored_total')):,.2f}）。",
+            _ui_t("ai.cost_analysis.title"),
+            _ui_t("ui.controller.analysis.v2_ai_cost_apply.message").format(leaf_count=res.get('leaf_count', 0), project_count=res.get('project_count', 0), total=ac._to_float(res.get('anchored_total'))),
         )
 
     def _v2_ai_cost_save_pending(
@@ -4665,10 +4763,10 @@ class AnalysisMixin:
                 created_by=self._v2_ai_cost_user_name(),
             )
             QMessageBox.information(
-                self, "AI 造价分析", "已保存为待确认（未写回流程）。可稍后在汇总窗继续。"
+                self, _ui_t("ai.cost_analysis.title"), _ui_t("ui.controller.analysis.v2_ai_cost_save_pending.message")
             )
         except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(self, "AI 造价分析", f"保存待确认失败：\n{e}")
+            QMessageBox.warning(self, _ui_t("ai.cost_analysis.title"), _ui_error_message('ui.controller.analysis.v2_ai_cost_save_pending.message_2', e, context='analysis._v2_ai_cost_save_pending'))
 
     def _v2_ai_cost_submit_cloud_result(
         self,
@@ -4794,13 +4892,15 @@ class AnalysisMixin:
             self._v2_open_ai_cost_summary_from_snapshot()
             return
         if action == "batch_pending":
-            message = str(
-                self.__dict__.pop(
-                    "_v2_ai_cost_batch_completion_message",
-                    "批量分析结果已保存到云端。",
-                )
+            state = self.__dict__.pop(
+                "_v2_ai_cost_batch_completion_state",
+                {"completed": 0, "total": 0, "saved": 0, "empty": 0, "failures": []},
             )
-            QMessageBox.information(self, "批量 AI 造价分析", message)
+            QMessageBox.information(
+                self,
+                _ui_t("ai.cost_analysis.batch.title"),
+                self._v2_ai_cost_batch_completion_text(state),
+            )
             self._v2_open_ai_cost_summary()
             return
         if action == "discard":
@@ -4809,20 +4909,20 @@ class AnalysisMixin:
         if action == "pending":
             QMessageBox.information(
                 self,
-                "AI 造价分析",
-                "已保存为云端待确认结果（未写回流程）。",
+                _ui_t("ai.cost_analysis.title"),
+                _ui_t("ui.controller.analysis.v2_ai_cost_on_cloud_result_completed.message"),
             )
         elif action == "apply":
             QMessageBox.information(
                 self,
-                "AI 造价分析",
-                "云端已应用分析结果并刷新权威流程数据。",
+                _ui_t("ai.cost_analysis.title"),
+                _ui_t("ui.controller.analysis.v2_ai_cost_on_cloud_result_completed.message_2"),
             )
         if hasattr(self, "_v2_request_authoritative_view"):
             self._v2_request_authoritative_view()
 
     def _v2_ai_cost_on_cloud_result_failed(self, action: str, error: str) -> None:
-        QMessageBox.warning(self, "AI 造价分析", f"云端 {action} 失败：\n{error}")
+        QMessageBox.warning(self, _ui_t("ai.cost_analysis.title"), _ui_error_message('ui.controller.analysis.v2_ai_cost_on_cloud_result_failed.message', error, context='analysis._v2_ai_cost_on_cloud_result_failed', action=action))
         if hasattr(self, "_v2_request_authoritative_view"):
             self._v2_request_authoritative_view()
 
@@ -4853,7 +4953,7 @@ class AnalysisMixin:
         """
         rid = int(getattr(rec, "record_id", 0) or 0) if rec is not None else 0
         if rec is None:
-            return f"流程 {rid}"
+            return _ui_t("ai.cost.flow_fallback").format(record_id=rid)
         info = self._v2_ai_cost_flow_info(rec)
         bits = []
         if info.get("request_no"):
@@ -4863,7 +4963,11 @@ class AnalysisMixin:
             bits.append(str(payee))
         if info.get("project"):
             bits.append(str(info["project"]))
-        return " · ".join(bits) if bits else f"流程 {rid}"
+        return (
+            " · ".join(bits)
+            if bits
+            else _ui_t("ai.cost.flow_fallback").format(record_id=rid)
+        )
 
     def _v2_ai_cost_flow_info(self, rec, *, engine=None, downloaded=None) -> dict:
         """流程的富信息(批量选流程窗多列显示用)。
@@ -4955,16 +5059,16 @@ class AnalysisMixin:
         from costflow.views.ai_cost_batch_dialog import AICostBatchSelectDialog
 
         if getattr(self, "_v2_ai_cost_batch_worker", None) is not None:
-            QMessageBox.information(self, "批量 AI 造价分析", "已有批量分析在进行，请等它完成。")
+            QMessageBox.information(self, _ui_t("ai.cost_analysis.batch.title"), _ui_t("ui.controller.analysis.v2_batch_ai_cost_analysis.message"))
             return
         if getattr(self, "_v2_ai_cost_worker", None) is not None:
             QMessageBox.information(
-                self, "批量 AI 造价分析", "有单条分析正在进行，请等它完成后再批量。"
+                self, _ui_t("ai.cost_analysis.batch.title"), _ui_t("ui.controller.analysis.v2_batch_ai_cost_analysis.message_2")
             )
             return
         db = getattr(self, "_costflow_db", None)
         if db is None:
-            QMessageBox.warning(self, "批量 AI 造价分析", "数据库未初始化，无法分析。")
+            QMessageBox.warning(self, _ui_t("ai.cost_analysis.batch.title"), _ui_t("ai.cost_analysis.database_unavailable"))
             return
         cloud_active = bool(
             hasattr(self, "_v2_cloud_authority_active")
@@ -4976,7 +5080,7 @@ class AnalysisMixin:
             else self._v2_visible_flow_records()
         )
         if not records:
-            QMessageBox.information(self, "批量 AI 造价分析", "当前视角没有可分析的流程。")
+            QMessageBox.information(self, _ui_t("ai.cost_analysis.batch.title"), _ui_t("ui.controller.analysis.v2_batch_ai_cost_analysis.message_4"))
             return
         di = DownloadsIndexDAO(db)
         engine = None if cloud_active else getattr(self, "_costflow_split_engine", None)
@@ -5004,8 +5108,8 @@ class AnalysisMixin:
         if fns is None:
             QMessageBox.warning(
                 self,
-                "批量 AI 造价分析",
-                "云端 AI 不可用（未登录或网络/网关不可用）。请登录后重试。",
+                _ui_t("ai.cost_analysis.batch.title"),
+                _ui_t("ai.cost_analysis.cloud_unavailable"),
             )
             return
         # usage() 预检: 已 429(今日额度用完)→ 直接停, 别白跑一圈(其它错误不阻断, 让逐条时再判)。
@@ -5018,7 +5122,7 @@ class AnalysisMixin:
 
                 if isinstance(e, GatewayQuotaError):
                     QMessageBox.information(
-                        self, "批量 AI 造价分析", "今日云端 AI 额度已用完，请明天再来。"
+                        self, _ui_t("ai.cost_analysis.batch.title"), _ui_t("ui.controller.analysis.v2_batch_ai_cost_analysis.message_7")
                     )
                     return
         # 建 jobs(选中且能解析出真实附件路径的; 全量解析含自愈)。
@@ -5040,7 +5144,7 @@ class AnalysisMixin:
             )
         if not jobs:
             QMessageBox.information(
-                self, "批量 AI 造价分析", "选中的流程都没有可读的附件，无法分析。"
+                self, _ui_t("ai.cost_analysis.batch.title"), _ui_t("ui.controller.analysis.v2_batch_ai_cost_analysis.message_6")
             )
             return
         self._v2_ai_cost_batch_start(jobs, fns, rec_by_id)
@@ -5073,13 +5177,13 @@ class AnalysisMixin:
         # owner 报障(2026-06-26)「进度条没动」: 原来用确定型(0..total), 单条批量时值恒为 0 看着像卡死。
         # 改**不确定型(0,0)忙等动画**——逐条云端调用时长不可知, 动画转圈表示在跑, 标签显「第 i/n 条」。
         progress = QProgressDialog(
-            f"正在批量分析流程造价（共 {total} 条，云端 AI 逐条，每条可能十几秒）…",
-            "在后台继续",
+            _ui_t("ui.controller.analysis.v2_ai_cost_batch_start.text").format(total=total),
+            _ui_t("ui.controller.analysis.v2_ai_cost_batch_start.text_2"),
             0,
             0,
             self,
         )
-        progress.setWindowTitle("批量 AI 造价分析")
+        progress.setWindowTitle(_ui_t("ai.cost_analysis.batch.title"))
         progress.setWindowModality(Qt.WindowModality.NonModal)
         progress.setMinimumDuration(0)
         progress.canceled.connect(progress.close)  # 「在后台继续」只藏进度条, worker 不停
@@ -5099,7 +5203,7 @@ class AnalysisMixin:
         def _on_progress(i, n, label):
             try:
                 # 不确定型进度条: 只更新标签(忙等动画自转), 不再 setValue(否则会停掉动画停在 0)。
-                progress.setLabelText(f"正在分析第 {i}/{n} 条：{label}")
+                progress.setLabelText(_ui_t("ui.controller.analysis.on_progress.progress").format(index=i, count=n, label=label))
             except Exception:  # noqa: BLE001
                 pass
 
@@ -5116,7 +5220,15 @@ class AnalysisMixin:
         worker.finished_all.connect(lambda *_: _cleanup())
         worker.failed.connect(lambda *_: _cleanup())
         worker.failed.connect(
-            lambda msg: QMessageBox.warning(self, "批量 AI 造价分析", f"批量分析失败：\n{msg}")
+            lambda error: QMessageBox.warning(
+                self,
+                _ui_t("ai.cost_analysis.batch.title"),
+                _ui_error_message(
+                    "ui.controller.analysis.v2_ai_cost_batch_start.message",
+                    error,
+                    context="analysis._v2_ai_cost_batch_start",
+                ),
+            )
         )
         worker.start()
 
@@ -5145,9 +5257,20 @@ class AnalysisMixin:
             # 现收集每条的**真因**(analyze_one 的 error, 缺则泛述), 完成弹窗里逐条列出可诊断。
             stats["empty"] = int(stats.get("empty", 0)) + 1
             rec = (getattr(self, "_v2_ai_cost_batch_recs", None) or {}).get(rid)
-            reason = str(result.get("error") or "未读出可配码的费用明细")
-            label = self._v2_ai_cost_flow_label(rec) if rec is not None else f"流程 {rid}"
-            stats.setdefault("failures", []).append((label, reason))
+            label = (
+                self._v2_ai_cost_flow_label(rec)
+                if rec is not None
+                else _ui_t("ai.cost.flow_fallback").format(record_id=rid)
+            )
+            raw_error = result.get("error")
+            failure = {"label": label, "reason_code": "no_details", "diagnostics_id": ""}
+            if raw_error:
+                failure["reason_code"] = "analysis_failed"
+                failure["diagnostics_id"] = record_error_diagnostic(
+                    raw_error,
+                    context=f"analysis._v2_ai_cost_batch_on_one record_id={rid}",
+                )
+            stats.setdefault("failures", []).append(failure)
             self._v2_ai_cost_batch_stats = stats
             return
         rec = (getattr(self, "_v2_ai_cost_batch_recs", None) or {}).get(rid)
@@ -5193,31 +5316,66 @@ class AnalysisMixin:
             print(f"批量 AI 造价分析 DAO upsert warning rid={rid}: {e}")
         self._v2_ai_cost_batch_stats = stats
 
+    def _v2_ai_cost_batch_completion_text(self, state: dict) -> str:
+        """Render semantic batch state in the currently selected UI language."""
+
+        completed = int(state.get("completed") or 0)
+        total = int(state.get("total") or 0)
+        saved = int(state.get("saved") or 0)
+        empty = int(state.get("empty") or 0)
+        failures = list(state.get("failures") or [])
+        parts = [
+            _ui_t("ai.cost.batch.summary.processed").format(
+                completed=completed,
+                total=total,
+            )
+        ]
+        if saved:
+            parts.append(_ui_t("ai.cost.batch.summary.saved").format(saved=saved))
+        if empty:
+            parts.append(_ui_t("ai.cost.batch.summary.empty").format(empty=empty))
+        message = _ui_t("ai.cost.batch.summary.joiner").join(parts) + _ui_t(
+            "ai.cost.batch.summary.period"
+        )
+        if failures:
+            lines = []
+            for failure in failures[:8]:
+                reason_code = str(failure.get("reason_code") or "no_details")
+                if reason_code == "analysis_failed":
+                    reason = _ui_t("error.detail.diagnostics_reference").format(
+                        diagnostics_id=failure.get("diagnostics_id") or "-"
+                    )
+                else:
+                    reason = _ui_t("ai.cost.batch.failure.no_details")
+                lines.append(
+                    _ui_t("ai.cost.batch.failure.line").format(
+                        label=str(failure.get("label") or ""),
+                        reason=reason,
+                    )
+                )
+            message += _ui_t("ai.cost.batch.failure.section").format(lines="\n".join(lines))
+            if len(failures) > len(lines):
+                message += _ui_t("ai.cost.batch.failure.more").format(
+                    count=len(failures) - len(lines)
+                )
+        if state.get("quota_stopped"):
+            message += _ui_t("ai.cost.batch.summary.quota_stopped").format(
+                completed=completed,
+                remaining=max(0, total - completed),
+            )
+        return message + _ui_t("ai.cost.batch.summary.next_step")
+
     def _v2_ai_cost_batch_on_done(self, completed, total, quota_stopped) -> None:
         """批量全部跑完(主线程槽): 弹完成提醒 → 打开汇总窗逐条确认。"""
         stats = getattr(self, "_v2_ai_cost_batch_stats", None) or {}
-        saved = int(stats.get("saved", 0))
-        empty = int(stats.get("empty", 0))
-        failures = list(stats.get("failures") or [])
-        parts = [f"批量分析完成：处理 {int(completed)}/{int(total)} 条"]
-        if saved:
-            parts.append(f"成功 {saved} 条已存为待确认")
-        if empty:
-            parts.append(f"{empty} 条未读出可配码费用")
-        msg = "，".join(parts) + "。"
-        # 失败逐条列真因(最多列 8 条, 防弹窗过长), 让用户能定位是网关/登录还是附件问题。
-        if failures:
-            shown = failures[:8]
-            lines = "\n".join(f"· {lbl}：{reason}" for lbl, reason in shown)
-            more = f"\n…另有 {len(failures) - len(shown)} 条" if len(failures) > len(shown) else ""
-            msg += f"\n\n未成功的流程及原因：\n{lines}{more}"
-        if quota_stopped:
-            remain = max(0, int(total) - int(completed))
-            msg += (
-                f"\n\n⚠ 因今日云端 AI 额度用完，已停在第 {int(completed)} 条，"
-                f"剩余 {remain} 条请明日继续。"
-            )
-        msg += "\n\n现在打开汇总窗，逐条「查看并确认」回填到流程。"
+        state = {
+            "completed": int(completed),
+            "total": int(total),
+            "saved": int(stats.get("saved", 0)),
+            "empty": int(stats.get("empty", 0)),
+            "failures": list(stats.get("failures") or []),
+            "quota_stopped": bool(quota_stopped),
+        }
         cloud_active = bool(
             hasattr(self, "_v2_cloud_authority_active")
             and self._v2_cloud_authority_active()
@@ -5225,7 +5383,7 @@ class AnalysisMixin:
         commands = tuple(getattr(self, "_v2_ai_cost_batch_cloud_commands", ()) or ())
         self._v2_ai_cost_batch_cloud_commands = []
         if cloud_active and commands:
-            self._v2_ai_cost_batch_completion_message = msg
+            self._v2_ai_cost_batch_completion_state = state
             self._v2_ai_cost_start_cloud_worker(
                 action="batch_pending",
                 runtime=self._v2_cloud_runtime_instance(),
@@ -5233,7 +5391,11 @@ class AnalysisMixin:
                 scope=self._v2_cloud_scope_for_mode("ai_cost_analysis"),
             )
             return
-        QMessageBox.information(self, "批量 AI 造价分析", msg)
+        QMessageBox.information(
+            self,
+            _ui_t("ai.cost_analysis.batch.title"),
+            self._v2_ai_cost_batch_completion_text(state),
+        )
         self._v2_open_ai_cost_summary()
 
     # ---- 汇总窗(可重开; 读 pending 表) ----------------------------------
@@ -5306,7 +5468,11 @@ class AnalysisMixin:
                 {
                     "id": str(r["id"]),
                     "record_id": rid,
-                    "label": self._v2_ai_cost_flow_label(rec) if rec is not None else f"流程 {rid}",
+                    "label": (
+                        self._v2_ai_cost_flow_label(rec)
+                        if rec is not None
+                        else _ui_t("ai.cost.flow_fallback").format(record_id=rid)
+                    ),
                     "request_no": str(fi.get("request_no") or ""),
                     "desc": str(fi.get("desc") or ""),
                     "payee": str(fi.get("payee") or fi.get("recognized_payee") or ""),
@@ -5350,7 +5516,7 @@ class AnalysisMixin:
         )
         db = getattr(self, "_costflow_db", None)
         if not cloud_active and db is None:
-            QMessageBox.warning(self, "AI 造价分析汇总", "数据库未初始化。")
+            QMessageBox.warning(self, _ui_t("ui.controller.analysis.v2_open_ai_cost_summary_from_snapshot.title"), _ui_t("ui.chrome.database_not_initialized"))
             return
         entries = self._v2_ai_cost_summary_entries()
         dlg = AICostSummaryDialog(
@@ -5378,7 +5544,7 @@ class AnalysisMixin:
         )
         if rec is None:
             QMessageBox.information(
-                self, "AI 造价分析", "找不到该流程数据，无法回填。可在汇总窗「丢弃」此结果。"
+                self, _ui_t("ai.cost_analysis.title"), _ui_t("ui.controller.analysis.v2_ai_cost_summary_open.message")
             )
             return
         flow_amount = ac._to_float(rec.get("amount"))
@@ -5405,7 +5571,10 @@ class AnalysisMixin:
             warnings=entry.get("warnings") or {},
             project_picklist=project_picklist,
             cost_code_picklist=cost_code_picklist,
-            record_label=str(entry.get("label") or f"流程 {rid}"),
+            record_label=str(
+                entry.get("label")
+                or _ui_t("ai.cost.flow_fallback").format(record_id=rid)
+            ),
             flow_info=self._v2_ai_cost_flow_info(rec, engine=engine),
             parent=self,
         )
@@ -5490,7 +5659,7 @@ class AnalysisMixin:
                     items.append((ix.row() + 1, label, text))
             self.translate_cell_texts(items)
         except Exception as e:
-            QMessageBox.warning(self, "翻译失败", f"读取选区失败：\n{e}")
+            QMessageBox.warning(self, _ui_t("ui.chrome.translation_failed"), _ui_error_message('ui.controller.analysis.v2_translate_selected_cells.message', e, context='analysis._v2_translate_selected_cells'))
 
     def _v2_reload_cost_code_index(self) -> None:
         """字典(科目释义)增删改/导入后的统一收尾: 用 DB 重建内存 CostCodeIndex,
@@ -5612,10 +5781,10 @@ class AnalysisMixin:
                     code_row_ids[c] = str(all_rows[i].row_id)
         codes = [c for c in dict.fromkeys(codes) if c]
         if not codes:
-            QMessageBox.information(self, "删除选中行", "请先选中要删除的科目释义行。")
+            QMessageBox.information(self, _ui_t("master.delete.title"), _ui_t("ui.chrome.please_select_the_cost_code_dictionary_row_to_delete"))
             return
         if (
-            QMessageBox.question(self, "删除选中行", f"确认删除 {len(codes)} 条科目释义？")
+            QMessageBox.question(self, _ui_t("master.delete.title"), _ui_t("ui.controller.analysis.v2_dict_delete_selected.message").format(count=len(codes)))
             != QMessageBox.StandardButton.Yes
         ):
             return
@@ -5642,7 +5811,7 @@ class AnalysisMixin:
                 )
                 self._v2_log_master_change("delete", "cost_code", c, label=c)  # 条23
         except Exception as e:
-            QMessageBox.warning(self, "删除选中行", f"删除失败：\n{e}")
+            QMessageBox.warning(self, _ui_t("master.delete.title"), _ui_error_message('common.delete_failed', e, context='analysis._v2_dict_delete_selected'))
             return
         self._v2_reload_cost_code_index()
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 from PyQt6.QtCore import QRectF, Qt
 from PyQt6.QtGui import QColor, QFont, QPainter, QPainterPath
 
+from costflow.dynamic_cost import parse_in_dynamic_override
 from costflow.views.shell import theme
 
 # ── 进度条列（值=百分比文本 "67.0%" 或 0-1 数）────────────────────────────
@@ -33,7 +34,7 @@ def badge_palette_for(col_key: str, text: str):
     if not t:
         return None
     if col_key == "op_include_dynamic":  # 是否计入动态
-        return _GREEN if t == "是" else _GRAY
+        return _GREEN if parse_in_dynamic_override(t) is True else _GRAY
     if col_key == "led_award_status":  # 合同台账 招标/授标状态
         if any(k in t for k in ("已签", "签约", "完成", "授标", "中标")):
             return _GREEN

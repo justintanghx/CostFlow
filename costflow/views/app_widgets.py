@@ -49,13 +49,15 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from costflow.services.i18n import label as _lbl  # 条28: 渲染期翻译硬编码中文
+from costflow.services.error_guard import safe_error_message as _ui_error_message
+from costflow.services.i18n import t as _ui_t
 from costflow.text_utils import (
     attachment_display,
     clean_text,
     normalize_for_search,
     split_filter_terms,
 )
+from costflow.views.grid_columns import column_title
 
 
 def _attachment_display(record: dict) -> str:
@@ -80,7 +82,7 @@ class CheckableComboBox(QComboBox):
         self._clear_action = self.lineEdit().addAction(
             clear_icon, QLineEdit.ActionPosition.TrailingPosition
         )
-        self._clear_action.setToolTip(_lbl("清空所选"))
+        self._clear_action.setToolTip(_ui_t("ui.chrome.clear_selected"))
         self._clear_action.triggered.connect(self._on_clear_all)
         self._clear_action.setVisible(False)
 
@@ -161,7 +163,7 @@ class CheckableComboBox(QComboBox):
         elif len(texts) <= 3:
             display = "、".join(texts)
         else:
-            display = f"已选择 {len(texts)} 项"
+            display = _ui_t("ui.view.app_widgets.refresh_text.text").format(count=len(texts))
         self.lineEdit().setText(display)
         # #20: 有勾选才显示「清空」✕(setup 阶段 add_check_item 也会调到这里, 故 guard)。
         if getattr(self, "_clear_action", None) is not None:
@@ -189,7 +191,7 @@ class CheckListWidget(QListWidget):
         if show_only_btn:
             self.viewport().setMouseTracking(True)
             self.viewport().installEventFilter(self)
-            self._only_btn = QPushButton(_lbl("仅选此项"), self.viewport())
+            self._only_btn = QPushButton(_ui_t("ui.chrome.only_this"), self.viewport())
             self._only_btn.setFixedHeight(20)
             self._only_btn.setStyleSheet(
                 "QPushButton{background:#1A73E8;color:white;border:none;"
@@ -420,17 +422,17 @@ class SearchDialog(QDialog):
         self._target_grid = target_grid
         self.matches = []
         self.match_index = -1
-        self.setWindowTitle("Ctrl+F 检索")
+        self.setWindowTitle(_ui_t("tb.search_window"))
         self.resize(520, 360)
         self.setWindowModality(Qt.WindowModality.NonModal)
 
         layout = QVBoxLayout(self)
         controls = QHBoxLayout()
         self.txt_query = QLineEdit()
-        self.txt_query.setPlaceholderText(_lbl("输入关键词，检索当前筛选结果"))
-        self.btn_search = QPushButton(_lbl("检索全部"))
-        self.btn_prev = QPushButton(_lbl("上一个"))
-        self.btn_next = QPushButton(_lbl("下一个"))
+        self.txt_query.setPlaceholderText(_ui_t("ui.chrome.enter_keyword_to_search_current_results"))
+        self.btn_search = QPushButton(_ui_t("ui.chrome.search_all"))
+        self.btn_prev = QPushButton(_ui_t("ui.chrome.previous"))
+        self.btn_next = QPushButton(_ui_t("ui.chrome.next"))
         controls.addWidget(self.txt_query)
         controls.addWidget(self.btn_search)
         controls.addWidget(self.btn_prev)
@@ -438,9 +440,9 @@ class SearchDialog(QDialog):
         layout.addLayout(controls)
         replace_controls = QHBoxLayout()
         self.txt_replace = QLineEdit()
-        self.txt_replace.setPlaceholderText(_lbl("替换为…"))
-        self.btn_replace = QPushButton(_lbl("替换当前"))
-        self.btn_replace_all = QPushButton(_lbl("全部替换"))
+        self.txt_replace.setPlaceholderText(_ui_t("ui.chrome.replace_with"))
+        self.btn_replace = QPushButton(_ui_t("ui.chrome.replace"))
+        self.btn_replace_all = QPushButton(_ui_t("ui.chrome.replace_all"))
         replace_controls.addWidget(self.txt_replace)
         replace_controls.addWidget(self.btn_replace)
         replace_controls.addWidget(self.btn_replace_all)
@@ -455,6 +457,20 @@ class SearchDialog(QDialog):
         self.btn_replace_all.clicked.connect(self.replace_all)
         self.lst_results.itemClicked.connect(self.jump_to_item)
         self.txt_query.returnPressed.connect(self.search_all)
+
+    def retranslate(self) -> None:
+        """Refresh dialog chrome without changing query or business results."""
+
+        self.setWindowTitle(_ui_t("tb.search_window"))
+        self.txt_query.setPlaceholderText(
+            _ui_t("ui.chrome.enter_keyword_to_search_current_results")
+        )
+        self.btn_search.setText(_ui_t("ui.chrome.search_all"))
+        self.btn_prev.setText(_ui_t("ui.chrome.previous"))
+        self.btn_next.setText(_ui_t("ui.chrome.next"))
+        self.txt_replace.setPlaceholderText(_ui_t("ui.chrome.replace_with"))
+        self.btn_replace.setText(_ui_t("ui.chrome.replace"))
+        self.btn_replace_all.setText(_ui_t("ui.chrome.replace_all"))
 
     def _resolve_target_grid(self):
         """优先使用构造时绑定的 Grid（如拆分行独立窗口的 grid），
@@ -498,7 +514,7 @@ class SearchDialog(QDialog):
             self.btn_replace_all.setToolTip("")
             prepare = getattr(self.parent_window, "_v2_prepare_search_rows", None)
             if callable(prepare) and prepare(query, self):
-                self.lst_results.addItem("正在权威云端完整集合中检索…")
+                self.lst_results.addItem(_ui_t("ui.view.app_widgets.search_all.item_3"))
                 return
         grid = self._resolve_target_grid()
         if grid is not None:
@@ -514,12 +530,16 @@ class SearchDialog(QDialog):
                         pos = ("v2", row.row_id, col.key)
                         self.matches.append(pos)
                         item = QListWidgetItem(
-                            f"第 {row_idx + 1} 行 | {col.label}: {clean_text(display)[:120]}"
+                            _ui_t("search.result.row").format(
+                                row_number=row_idx + 1,
+                                column=column_title(col.key, col.label),
+                                value=clean_text(display)[:120],
+                            )
                         )
                         item.setData(Qt.ItemDataRole.UserRole, pos)
                         self.lst_results.addItem(item)
             if not self.matches:
-                self.lst_results.addItem("没有找到匹配内容。")
+                self.lst_results.addItem(_ui_t("search.no_matches"))
             else:
                 self.jump(1)
             return
@@ -531,11 +551,17 @@ class SearchDialog(QDialog):
                 display = model.data(model.index(row, col), Qt.ItemDataRole.DisplayRole)
                 if query in normalize_for_search(display):
                     self.matches.append((row, col))
-                    item = QListWidgetItem(f"第 {row + 1} 行 | {label}: {clean_text(display)[:120]}")
+                    item = QListWidgetItem(
+                        _ui_t("search.result.row").format(
+                            row_number=row + 1,
+                            column=column_title(key, label),
+                            value=clean_text(display)[:120],
+                        )
+                    )
                     item.setData(Qt.ItemDataRole.UserRole, (row, col))
                     self.lst_results.addItem(item)
         if not self.matches:
-            self.lst_results.addItem("没有找到匹配内容。")
+            self.lst_results.addItem(_ui_t("search.no_matches"))
         else:
             self.jump(1)
 
@@ -589,7 +615,7 @@ class SearchDialog(QDialog):
         for pos in list(self.matches):
             if self._replace_match(pos):
                 count += 1
-        QMessageBox.information(self, "替换完成", f"已替换 {count} 个单元格。")
+        QMessageBox.information(self, _ui_t("ui.chrome.replacement_complete"), _ui_t("ui.view.app_widgets.replace_all.message").format(count=count))
         self.search_all()
 
     def _replace_match(self, pos) -> bool:
@@ -641,19 +667,19 @@ class ColumnFilterDialog(QDialog):
         self.current_filter = self.normalize_filter(selected_values, values)
         layout = QVBoxLayout(self)
         self.txt_search = QLineEdit()
-        self.txt_search.setPlaceholderText(_lbl("搜索候选值；多个关键词用逗号/分号/换行分隔"))
+        self.txt_search.setPlaceholderText(_ui_t("ui.chrome.search_values_separate_keywords_with_comma_semicolon_newline"))
         layout.addWidget(self.txt_search)
 
         keyword_layout = QGridLayout()
         self.txt_include = QLineEdit()
-        self.txt_include.setPlaceholderText(_lbl("包含关键词，可输入空格和任意字符"))
+        self.txt_include.setPlaceholderText(_ui_t("ui.chrome.include_keyword_spaces_and_any_chars_allowed"))
         self.txt_exclude = QLineEdit()
-        self.txt_exclude.setPlaceholderText(_lbl("不包含关键词，可输入一个或多个字符"))
+        self.txt_exclude.setPlaceholderText(_ui_t("ui.chrome.exclude_keyword_one_or_more_chars"))
         self.txt_include.setText(", ".join(self.current_filter.get("include_terms", [])))
         self.txt_exclude.setText(", ".join(self.current_filter.get("exclude_terms", [])))
-        keyword_layout.addWidget(QLabel(_lbl("包含")), 0, 0)
+        keyword_layout.addWidget(QLabel(_ui_t("ui.chrome.include")), 0, 0)
         keyword_layout.addWidget(self.txt_include, 0, 1)
-        keyword_layout.addWidget(QLabel(_lbl("不包含")), 1, 0)
+        keyword_layout.addWidget(QLabel(_ui_t("ui.chrome.exclude")), 1, 0)
         keyword_layout.addWidget(self.txt_exclude, 1, 1)
         layout.addLayout(keyword_layout)
 
@@ -661,11 +687,11 @@ class ColumnFilterDialog(QDialog):
         date_layout = QHBoxLayout(self.date_box)
         date_layout.setContentsMargins(0, 0, 0, 0)
         self.cmb_date_mode = QComboBox()
-        self.cmb_date_mode.addItem(_lbl("不筛选时间"), "none")
-        self.cmb_date_mode.addItem(_lbl("按年"), "year")
-        self.cmb_date_mode.addItem(_lbl("按月"), "month")
-        self.cmb_date_mode.addItem(_lbl("按日"), "day")
-        self.cmb_date_mode.addItem(_lbl("按区间"), "range")
+        self.cmb_date_mode.addItem(_ui_t("ui.chrome.no_date_filter"), "none")
+        self.cmb_date_mode.addItem(_ui_t("ui.chrome.by_year"), "year")
+        self.cmb_date_mode.addItem(_ui_t("ui.chrome.by_month"), "month")
+        self.cmb_date_mode.addItem(_ui_t("ui.chrome.by_day"), "day")
+        self.cmb_date_mode.addItem(_ui_t("ui.chrome.by_range"), "range")
         default_date = QDate.currentDate()
         self.date_from = QDateEdit(default_date)
         self.date_from.setCalendarPopup(True)
@@ -673,28 +699,28 @@ class ColumnFilterDialog(QDialog):
         self.date_to = QDateEdit(default_date)
         self.date_to.setCalendarPopup(True)
         self.date_to.setDisplayFormat("yyyy-MM-dd")
-        date_layout.addWidget(QLabel(_lbl("时间筛选")))
+        date_layout.addWidget(QLabel(_ui_t("ui.chrome.date_filter")))
         date_layout.addWidget(self.cmb_date_mode)
         date_layout.addWidget(self.date_from)
-        date_layout.addWidget(QLabel(_lbl("至")))
+        date_layout.addWidget(QLabel(_ui_t("ui.chrome.to")))
         date_layout.addWidget(self.date_to)
         layout.addWidget(self.date_box)
         self.date_box.setVisible(field == "process_id")
         self.restore_date_filter()
 
         search_btns = QHBoxLayout()
-        self.btn_match = QPushButton(_lbl("仅保留输入匹配项"))
-        self.btn_clear_search = QPushButton(_lbl("清空输入"))
+        self.btn_match = QPushButton(_ui_t("ui.chrome.keep_matches_only"))
+        self.btn_clear_search = QPushButton(_ui_t("ui.chrome.clear_input"))
         search_btns.addWidget(self.btn_match)
         search_btns.addWidget(self.btn_clear_search)
         search_btns.addStretch()
         layout.addLayout(search_btns)
         btns = QHBoxLayout()
-        self.btn_all = QPushButton(_lbl("全选"))
-        self.btn_none = QPushButton(_lbl("全不选"))
-        self.btn_invert = QPushButton(_lbl("反选"))
-        self.btn_ok = QPushButton(_lbl("筛选完成"))
-        self.btn_cancel = QPushButton(_lbl("取消"))
+        self.btn_all = QPushButton(_ui_t("dlg.restore.select_all"))
+        self.btn_none = QPushButton(_ui_t("ui.chrome.deselect_all"))
+        self.btn_invert = QPushButton(_ui_t("ui.chrome.invert"))
+        self.btn_ok = QPushButton(_ui_t("ui.chrome.apply_filter"))
+        self.btn_cancel = QPushButton(_ui_t("common.cancel"))
         btns.addWidget(self.btn_all)
         btns.addWidget(self.btn_none)
         btns.addWidget(self.btn_invert)
@@ -888,7 +914,7 @@ class V2GridDetachedDialog(QDialog):
     def __init__(self, parent_window):
         super().__init__(parent_window)
         self.parent_window = parent_window
-        self.setWindowTitle(_lbl("动态成本数据 - 独立窗口"))
+        self.setWindowTitle(_ui_t("ui.chrome.dynamic_cost_data_standalone_window"))
         self.setWindowFlags(
             Qt.WindowType.Window
             | Qt.WindowType.WindowMinimizeButtonHint
@@ -903,13 +929,11 @@ class V2GridDetachedDialog(QDialog):
         layout.setContentsMargins(6, 4, 6, 4)
         layout.setSpacing(4)
 
-        hint = QLabel(
-            "提示：此窗口与主窗口同步显示同一份数据，所有编辑会实时联动。"
-        )
-        hint.setStyleSheet(
+        self.lbl_hint = QLabel(_ui_t("ui.view.app_widgets.init.text"))
+        self.lbl_hint.setStyleSheet(
             "color:#5f6368;background:#f1f3f4;border-radius:4px;padding:4px 8px;"
         )
-        layout.addWidget(hint)
+        layout.addWidget(self.lbl_hint)
 
         try:
             from costflow.views.grid import Grid
@@ -960,9 +984,21 @@ class V2GridDetachedDialog(QDialog):
 
             QShortcut(QKeySequence("Ctrl+F"), self, _open_local_search)
         except Exception as e:
-            err = QLabel(f"打开独立网格失败：{e}")
+            err = QLabel(_ui_error_message('ui.view.app_widgets.init.text_5', e, context='app_widgets.__init__'))
             err.setStyleSheet("color:#d93025;")
             layout.addWidget(err)
+
+    def retranslate(self) -> None:
+        """Refresh detached system chrome while preserving shared row data."""
+
+        self.setWindowTitle(_ui_t("ui.chrome.dynamic_cost_data_standalone_window"))
+        self.lbl_hint.setText(_ui_t("ui.view.app_widgets.init.text"))
+        grid = getattr(self, "grid", None)
+        if grid is not None:
+            grid.retranslate_headers()
+        search = getattr(self, "_search_dialog", None)
+        if search is not None:
+            search.retranslate()
 
 
 class TableViewerDialog(QDialog):
@@ -970,7 +1006,7 @@ class TableViewerDialog(QDialog):
         super().__init__(parent_window)
         self.parent_window = parent_window
         self.auto_row_height = False
-        self.setWindowTitle(_lbl("数据展示栏 - 单独查看"))
+        self.setWindowTitle(_ui_t("ui.chrome.data_panel_standalone_view"))
         self.setWindowFlags(
             Qt.WindowType.Window
             | Qt.WindowType.WindowMinimizeButtonHint
@@ -983,9 +1019,9 @@ class TableViewerDialog(QDialog):
 
         layout = QVBoxLayout(self)
         toolbar = QHBoxLayout()
-        self.btn_auto_height = QPushButton(_lbl("自动调整行高"))
-        self.btn_reset_height = QPushButton(_lbl("还原行高"))
-        self.lbl_hint = QLabel("提示：双击链接列可打开链接；窗口可自由放大缩小。")
+        self.btn_auto_height = QPushButton(_ui_t("ui.chrome.auto_row_height"))
+        self.btn_reset_height = QPushButton(_ui_t("ui.chrome.reset_row_height"))
+        self.lbl_hint = QLabel(_ui_t("ui.view.app_widgets.init.text_2"))
         toolbar.addWidget(self.btn_auto_height)
         toolbar.addWidget(self.btn_reset_height)
         toolbar.addWidget(self.lbl_hint)
@@ -995,7 +1031,7 @@ class TableViewerDialog(QDialog):
         # Item 11: filter-status chip — keeps the detached window aware of
         # the current filter state even though the main window's combo
         # filter panel is hidden. Updated whenever the parent re-filters.
-        self.lbl_filter_chip = QLabel("筛选概要：(等待筛选)")
+        self.lbl_filter_chip = QLabel(_ui_t("ui.view.app_widgets.init.text_3"))
         self.lbl_filter_chip.setWordWrap(True)
         self.lbl_filter_chip.setStyleSheet(
             "background:#fff8e1;border:1px solid #ffe082;border-radius:6px;"
@@ -1023,7 +1059,7 @@ class TableViewerDialog(QDialog):
         self.table.customContextMenuRequested.connect(lambda pos: parent_window.show_table_context_menu(pos, self.table))
         self.table.selectionModel().selectionChanged.connect(self.update_selection_stats)
         layout.addWidget(self.table, 1)
-        self.lbl_selection_stats = QLabel("选区：金额数量0 合计0.00 平均0.00 最小0.00 最大0.00")
+        self.lbl_selection_stats = QLabel(_ui_t("ui.view.app_widgets.init.text_4"))
         self.lbl_selection_stats.setAlignment(Qt.AlignmentFlag.AlignRight)
         self.lbl_selection_stats.setStyleSheet("font-size: 13px; font-weight: bold; color: #188038; padding: 4px;")
         layout.addWidget(self.lbl_selection_stats)
@@ -1031,6 +1067,16 @@ class TableViewerDialog(QDialog):
         self.btn_auto_height.clicked.connect(self.apply_auto_row_height)
         self.btn_reset_height.clicked.connect(self.reset_row_height)
         QShortcut(QKeySequence.StandardKey.Copy, self.table, self.copy_selection)
+        self.update_selection_stats()
+
+    def retranslate(self) -> None:
+        """Refresh detached table chrome without touching the shared model."""
+
+        self.setWindowTitle(_ui_t("ui.chrome.data_panel_standalone_view"))
+        self.btn_auto_height.setText(_ui_t("ui.chrome.auto_row_height"))
+        self.btn_reset_height.setText(_ui_t("ui.chrome.reset_row_height"))
+        self.lbl_hint.setText(_ui_t("ui.view.app_widgets.init.text_2"))
+        self._refresh_filter_chip()
         self.update_selection_stats()
 
     def apply_auto_row_height(self):
@@ -1062,7 +1108,7 @@ class TableViewerDialog(QDialog):
         except Exception:
             txt = ""
         if txt:
-            self.lbl_filter_chip.setText(f"筛选概要：{txt}")
+            self.lbl_filter_chip.setText(_ui_t('filter.summary').format(summary=txt))
 
     def eventFilter(self, obj, event):
         try:

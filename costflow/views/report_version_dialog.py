@@ -85,6 +85,8 @@ class ReportVersionDialog(QDialog):
         bb = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, self
         )
+        bb.button(QDialogButtonBox.StandardButton.Ok).setText(t("common.ok"))
+        bb.button(QDialogButtonBox.StandardButton.Cancel).setText(t("common.cancel"))
         bb.accepted.connect(self.accept)
         bb.rejected.connect(self.reject)
         root.addWidget(bb)
