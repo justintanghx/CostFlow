@@ -1703,7 +1703,7 @@ class MainWindow(
             self.function_tabs = QTabWidget()
             self.function_tabs.setDocumentMode(True)
             self.function_panel = CollapsiblePanel(
-                "功能区：项目+数据源 / 组合筛选 / 下载（点击展开）",
+                _ui_t("ribbon.legacy.panel"),
                 self.function_tabs,
                 self,
                 expanded=False,
@@ -1730,9 +1730,18 @@ class MainWindow(
         # Phase 7.3 — 3 fixed tabs. In the v2 UI these pages are hosted by the
         # Excel-style ribbon; legacy mode keeps the old QTabWidget host.
         if self.function_tabs is not None:
-            self.function_tabs.addTab(self.filter_tab, "项目 + 数据源")
-            self.function_tabs.addTab(self.combo_tab, "组合筛选")
-            self.function_tabs.addTab(self.download_tab, "下载")
+            self.function_tabs.addTab(
+                self.filter_tab,
+                _ui_t("ribbon.legacy.project_sources"),
+            )
+            self.function_tabs.addTab(
+                self.combo_tab,
+                _ui_t("ribbon.tab.combined_filter"),
+            )
+            self.function_tabs.addTab(
+                self.download_tab,
+                _ui_t("ribbon.tab.download"),
+            )
 
         # 项目1: 项目门牌号筛选已删除；改为单一 Project 工作表精确筛选。
         # 数据源筛选改为 6 类流程类型（项目2）。
@@ -4015,18 +4024,37 @@ class MainWindow(
             2: "split.level.2",
             3: "split.level.3",
         }.get(parent.level, "split.level.3")
-        hint_text = _ui_t("rowset.parent.hint").format(
-            level=_ui_t(level_key),
-            project=clean_text(parent.project_name),
-            cost_code=clean_text(parent.cost_code)
-            or _ui_t("rowset.parent.no_cost_code"),
-        )
-        title = _ui_t("rowset.parent.title").format(
-            project=clean_text(parent.project_name) or parent.row_id
-        )
-        self._v2_open_rowset_dialog(title=title, hint_text=hint_text, build_rows_fn=build)
+        project_display = clean_text(parent.project_name)
+        cost_code_display = clean_text(parent.cost_code)
 
-    def _v2_open_rowset_dialog(self, *, title: str, hint_text: str, build_rows_fn):
+        def chrome_text() -> tuple[str, str]:
+            return (
+                _ui_t("rowset.parent.title").format(
+                    project=project_display or parent.row_id
+                ),
+                _ui_t("rowset.parent.hint").format(
+                    level=_ui_t(level_key),
+                    project=project_display,
+                    cost_code=cost_code_display or _ui_t("rowset.parent.no_cost_code"),
+                ),
+            )
+
+        title, hint_text = chrome_text()
+        self._v2_open_rowset_dialog(
+            title=title,
+            hint_text=hint_text,
+            build_rows_fn=build,
+            chrome_text_factory=chrome_text,
+        )
+
+    def _v2_open_rowset_dialog(
+        self,
+        *,
+        title: str,
+        hint_text: str,
+        build_rows_fn,
+        chrome_text_factory=None,
+    ):
         """条 1/5/15: 可复用「行集」弹窗。``build_rows_fn(show_all_columns)`` 返回
         ``(rows, view_mode, hidden_keys)``。提供: 显示全部列切换 / Ctrl+F 检索 / 选区拖动求和 /
         +/- 折叠(行级 cost_code_level) / 单元格编辑联动 / 双击打开附件链接。条 1 与条 5 共用。"""
@@ -4047,13 +4075,14 @@ class MainWindow(
         layout.setContentsMargins(6, 4, 6, 4)
         layout.setSpacing(4)
 
+        hint_label = None
         if hint_text:
-            hint = QLabel(hint_text)
-            hint.setWordWrap(True)
-            hint.setStyleSheet(
+            hint_label = QLabel(hint_text)
+            hint_label.setWordWrap(True)
+            hint_label.setStyleSheet(
                 "color:#5f6368;background:#f1f3f4;border-radius:4px;padding:4px 8px;"
             )
-            layout.addWidget(hint)
+            layout.addWidget(hint_label)
 
         grid = Grid(dropdown_provider=self._dropdown_options, parent=dlg)
         dlg.grid = grid
@@ -4134,9 +4163,32 @@ class MainWindow(
             btn_toggle.setText(_ui_t('grid.columns.show_current_view_only') if checked else _ui_t('grid.columns.show_all'))
             render()
 
+        def retranslate() -> None:
+            localized_title, localized_hint = (
+                chrome_text_factory()
+                if callable(chrome_text_factory)
+                else (title, hint_text)
+            )
+            dlg.setWindowTitle(localized_title)
+            if hint_label is not None:
+                hint_label.setText(localized_hint)
+            btn_toggle.setText(
+                _ui_t("grid.columns.show_current_view_only")
+                if state["show_all_columns"]
+                else _ui_t("grid.columns.show_all")
+            )
+            search_edit.setPlaceholderText(
+                _ui_t("ui.chrome.ctrl_f_search_in_this_window")
+            )
+            if hasattr(grid, "retranslate_headers"):
+                grid.retranslate_headers()
+            _update_sum()
+
         btn_toggle.toggled.connect(on_toggle)
         search_edit.textChanged.connect(_apply_search)
         render()
+        dlg.retranslate = retranslate
+        retranslate()
 
         QShortcut(QKeySequence("Ctrl+F"), dlg, activated=search_edit.setFocus)
 
@@ -4273,13 +4325,24 @@ class MainWindow(
             return rows, ViewMode.FLOW, hidden
 
         contract_display = contract_label or cid
-        title = _ui_t("contract.processes.title").format(contract=contract_display)
-        hint = _ui_t("contract.processes.hint").format(
-            contract=contract_display,
-            record_count=len(record_ids),
-            split_count=len(matched_leaf_ids),
+
+        def chrome_text() -> tuple[str, str]:
+            return (
+                _ui_t("contract.processes.title").format(contract=contract_display),
+                _ui_t("contract.processes.hint").format(
+                    contract=contract_display,
+                    record_count=len(record_ids),
+                    split_count=len(matched_leaf_ids),
+                ),
+            )
+
+        title, hint = chrome_text()
+        self._v2_open_rowset_dialog(
+            title=title,
+            hint_text=hint,
+            build_rows_fn=build,
+            chrome_text_factory=chrome_text,
         )
-        self._v2_open_rowset_dialog(title=title, hint_text=hint, build_rows_fn=build)
 
     # 项目1: 门牌号筛选已删除，refresh_door_filter_options 改为 no-op。
     def refresh_door_filter_options(self):

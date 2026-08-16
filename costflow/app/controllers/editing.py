@@ -3526,14 +3526,33 @@ class EditingMixin:
             except Exception as e:
                 print(f"split parent dialog refresh warning: {e}")
 
+        def retranslate() -> None:
+            dlg.setWindowTitle(_ui_t("ui.chrome.all_split_rows_for_current_project"))
+            hint.setText(
+                _ui_t("ui.controller.editing.v2_open_current_project_split_parents.text")
+            )
+            btn_find.setText(
+                _ui_t("ui.controller.editing.v2_open_current_project_split_parents.text_2")
+            )
+            btn_translate.setText(_ui_t("menu.table.translate_cell"))
+            btn_columns.setText(
+                _ui_t("ui.controller.editing.v2_open_current_project_split_parents.text_4")
+            )
+            grid.retranslate_headers()
+            search_dialog = getattr(dlg, "_search_dialog", None)
+            if search_dialog is not None and hasattr(search_dialog, "retranslate"):
+                search_dialog.retranslate()
+
         # ① 编辑联动地基：写回中枢 _v2_write_cell 会广播刷新所有窗口（含本弹窗），
         # 故这里直接接 _v2_on_cell_edited，并注册本弹窗的刷新回调供广播调用。
         dlg._v2_refresh = refresh_rows
+        dlg.retranslate = retranslate
         grid.cellEdited.connect(self._v2_on_cell_edited)
         grid.contextRequest.connect(self._v2_grid_context_stub)
         grid.headerMenuRequested.connect(self._v2_show_grid_header_menu)
         grid.rowDoubleClicked.connect(self._v2_on_row_double_clicked)
         refresh_rows()
+        retranslate()
         dlg.show()
         dlg.raise_()
         dlg.activateWindow()

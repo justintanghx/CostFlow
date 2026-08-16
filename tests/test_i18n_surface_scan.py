@@ -70,8 +70,24 @@ def test_empty_supplier_semantic_identity_is_translated_only_at_display_boundary
     try:
         set_language("zh")
         assert _display_value(EMPTY_VENDOR_BUCKET_ID, field_key="supplier_name") == "空收款单位"
+        assert (
+            _display_value(
+                EMPTY_VENDOR_BUCKET_ID,
+                field_key="company_standard_description",
+            )
+            == EMPTY_VENDOR_BUCKET_ID
+        )
+        assert _display_value(True, field_key="company_business_flag") == "True"
         set_language("en")
         assert _display_value(EMPTY_VENDOR_BUCKET_ID, field_key="supplier_name") == "Empty Payee"
+        assert (
+            _display_value(
+                EMPTY_VENDOR_BUCKET_ID,
+                field_key="company_standard_description",
+            )
+            == EMPTY_VENDOR_BUCKET_ID
+        )
+        assert _display_value(False, field_key="company_business_flag") == "False"
     finally:
         set_language(original)
 
@@ -89,6 +105,11 @@ def test_final_cloud_surface_terms_are_registered_in_both_languages() -> None:
     for key, (zh, en) in expected.items():
         assert t_for_language(key, "zh") == zh
         assert t_for_language(key, "en") == en
+
+
+def test_language_controls_do_not_leave_chinese_in_english_mode() -> None:
+    for key in ("common.lang_toggle_tip", "menu.language"):
+        assert not CJK_RE.search(t_for_language(key, "en")), key
 
 
 def _collect_widget_texts(widget: QWidget) -> list[str]:

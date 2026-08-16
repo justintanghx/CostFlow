@@ -214,6 +214,23 @@ class AnalysisMixin:
                 rb.retranslate()
             except Exception as e:  # noqa: BLE001
                 print(f"ribbon retranslate warning: {e}")
+        legacy_tabs = getattr(self, "function_tabs", None)
+        if legacy_tabs is not None:
+            for index, key in enumerate(
+                (
+                    "ribbon.legacy.project_sources",
+                    "ribbon.tab.combined_filter",
+                    "ribbon.tab.download",
+                )
+            ):
+                if index < legacy_tabs.count():
+                    legacy_tabs.setTabText(index, t(key))
+        legacy_panel = getattr(self, "function_panel", None)
+        if legacy_panel is not None:
+            legacy_panel.title = t("ribbon.legacy.panel")
+            title_label = getattr(legacy_panel, "lbl_title", None)
+            if title_label is not None:
+                title_label.setText(legacy_panel.title)
         for attr, key in (
             ("btn_refresh_lark_data", "menu.refresh_source"),
             ("btn_info", "about.title"),
@@ -394,6 +411,9 @@ class AnalysisMixin:
             getattr(self, "search_dialog", None),
             getattr(self, "detached_table_window", None),
             *(getattr(self, "_v2_detached_dialogs", None) or ()),
+            *(getattr(self, "_v2_parent_row_dialogs", None) or ()),
+            *(getattr(self, "_v2_split_parent_dialogs", None) or ()),
+            *(getattr(self, "_v2_source_data_objects", None) or ()),
         ]
         seen_dialogs: set[int] = set()
         for dialog in dialogs:

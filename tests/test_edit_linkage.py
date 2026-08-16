@@ -108,6 +108,7 @@ def test_parent_row_popup_chrome_is_bilingual_without_translating_project(
         set_language("zh")
         window._v2_show_parent_row_content(child.row_id)
         set_language("en")
+        retranslated_title, retranslated_hint = captured[0]["chrome_text_factory"]()
         window._v2_show_parent_row_content(child.row_id)
     finally:
         set_language("zh")
@@ -118,3 +119,41 @@ def test_parent_row_popup_chrome_is_bilingual_without_translating_project(
     assert "Full Parent Row" in captured[1]["title"]
     assert "一级拆分" in captured[0]["hint_text"]
     assert "Level 1 Split" in captured[1]["hint_text"]
+    assert "100 Main St" in retranslated_title
+    assert "Full Parent Row" in retranslated_title
+    assert "Level 1 Split" in retranslated_hint
+
+
+def test_split_parent_popup_retranslates_persistent_chrome_without_business_values(
+    loaded_window,
+):
+    from PyQt6.QtWidgets import QPushButton
+
+    from costflow.services.i18n import set_language
+
+    window = loaded_window
+    _select_projects(window, ["100 Main St"])
+    engine = window._costflow_split_engine
+    record = next(r for r in window._costflow_records if r.get("request_no") == "REQ-001")
+    parent = engine.rows_by_record[record.record_id][0]
+    assert engine.insert_child(parent.row_id) is not None
+    window._v2_refresh_all_views()
+    window._v2_open_current_project_split_parents()
+    dialog = window._v2_split_parent_dialogs[-1]
+
+    try:
+        set_language("en")
+        dialog.retranslate()
+        button_texts = [button.text() for button in dialog.findChildren(QPushButton)]
+        business_values = [
+            str(value)
+            for row in dialog.grid.grid_model().rows()
+            for value in row.cells.values()
+        ]
+        assert dialog.windowTitle() == "All Split Rows for Current Project"
+        assert "Ctrl+F Find/Replace" in button_texts
+        assert "Show/Hide Columns" in button_texts
+        assert any("100 Main St" in value for value in business_values)
+    finally:
+        set_language("zh")
+        dialog.close()

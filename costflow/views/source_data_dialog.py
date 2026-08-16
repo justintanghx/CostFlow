@@ -19,8 +19,15 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
-from costflow.services.error_guard import safe_error_message as _ui_error_message
+from costflow.services.error_guard import record_error_diagnostic
 from costflow.services.i18n import t
+
+
+def _diagnostic_status(message_key: str, diagnostics_id: str) -> str:
+    diagnostics = t("error.detail.diagnostics_reference").format(
+        diagnostics_id=diagnostics_id
+    )
+    return t(message_key).format(error=diagnostics)
 
 
 class SourceRowDataDialog(QDialog):
@@ -30,6 +37,10 @@ class SourceRowDataDialog(QDialog):
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
+        self._status_key = "dlg.source_row.loading"
+        self._status_params: dict[str, Any] = {}
+        self._status_diagnostics_id = ""
+        self._section_items: list[tuple[QTreeWidgetItem, str]] = []
         self.setWindowTitle(t("dlg.source_row.title"))
         self.resize(780, 620)
         layout = QVBoxLayout(self)
@@ -45,13 +56,37 @@ class SourceRowDataDialog(QDialog):
         self.cancel_button = QPushButton(t("common.cancel"), self)
         self.cancel_button.clicked.connect(self.cancel_requested)
         controls.addWidget(self.cancel_button)
-        close_button = QPushButton(t("about.close"), self)
-        close_button.clicked.connect(self.close)
-        controls.addWidget(close_button)
+        self.close_button = QPushButton(t("about.close"), self)
+        self.close_button.clicked.connect(self.close)
+        controls.addWidget(self.close_button)
         layout.addLayout(controls)
+        self.retranslate()
+
+    def _render_status(self) -> None:
+        if self._status_diagnostics_id:
+            text = _diagnostic_status(self._status_key, self._status_diagnostics_id)
+        else:
+            text = t(self._status_key).format(**self._status_params)
+        self.status_label.setText(text)
+
+    def _set_status(self, key: str, **params: Any) -> None:
+        self._status_key = key
+        self._status_params = dict(params)
+        self._status_diagnostics_id = ""
+        self._render_status()
+
+    def retranslate(self) -> None:
+        self.setWindowTitle(t("dlg.source_row.title"))
+        self.tree.setHeaderLabels([t("dlg.source_data.field"), t("dlg.source_data.value")])
+        for item, label_key in self._section_items:
+            item.setText(0, t(label_key))
+        self.cancel_button.setText(t("common.cancel"))
+        self.close_button.setText(t("about.close"))
+        self._render_status()
 
     def set_payload(self, payload: dict[str, Any]) -> None:
         self.tree.clear()
+        self._section_items = []
         for key in (
             "source_type",
             "record_key",
@@ -66,6 +101,7 @@ class SourceRowDataDialog(QDialog):
         ):
             parent = QTreeWidgetItem([t(label_key), ""])
             self.tree.addTopLevelItem(parent)
+            self._section_items.append((parent, label_key))
             value = payload.get(section_key)
             if isinstance(value, dict):
                 for key, item in value.items():
@@ -74,18 +110,18 @@ class SourceRowDataDialog(QDialog):
                 for index, item in enumerate(value, start=1):
                     self._item(parent, str(index), item)
             parent.setExpanded(True)
-        self.status_label.setText(t("dlg.source_row.loaded"))
+        self._set_status("dlg.source_row.loaded")
         self.cancel_button.setEnabled(False)
         self.tree.resizeColumnToContents(0)
 
     def set_error(self, error: object) -> None:
-        self.status_label.setText(
-            _ui_error_message(
-                "dlg.source_row.unavailable",
-                error,
-                context="source_data_dialog.SourceRowDataDialog.set_error",
-            )
+        self._status_key = "dlg.source_row.unavailable"
+        self._status_params = {}
+        self._status_diagnostics_id = record_error_diagnostic(
+            error,
+            context="source_data_dialog.SourceRowDataDialog.set_error",
         )
+        self._render_status()
         self.cancel_button.setEnabled(False)
 
     @staticmethod
@@ -116,11 +152,15 @@ class ProjectSourceDataDialog(QDialog):
         super().__init__(parent)
         self.project_id = str(project_id or "")
         self._next_cursor = ""
+        self._status_key = "dlg.project_source.ready"
+        self._status_params: dict[str, Any] = {}
+        self._status_diagnostics_id = ""
         self.setWindowTitle(t("dlg.project_source.title").format(project=self.project_id))
         self.resize(980, 650)
         layout = QVBoxLayout(self)
         toolbar = QHBoxLayout()
-        toolbar.addWidget(QLabel(t("dlg.project_source.source"), self))
+        self.source_label = QLabel(t("dlg.project_source.source"), self)
+        toolbar.addWidget(self.source_label)
         self.source_filter = QComboBox(self)
         for label_key, sources in self._SOURCE_FILTERS:
             self.source_filter.addItem(t(label_key), sources)
@@ -154,10 +194,47 @@ class ProjectSourceDataDialog(QDialog):
         self.cancel_button = QPushButton(t("common.cancel"), self)
         self.cancel_button.clicked.connect(self.cancel_requested)
         controls.addWidget(self.cancel_button)
-        close_button = QPushButton(t("about.close"), self)
-        close_button.clicked.connect(self.close)
-        controls.addWidget(close_button)
+        self.close_button = QPushButton(t("about.close"), self)
+        self.close_button.clicked.connect(self.close)
+        controls.addWidget(self.close_button)
         layout.addLayout(controls)
+        self.retranslate()
+
+    def _render_status(self) -> None:
+        if self._status_diagnostics_id:
+            text = _diagnostic_status(self._status_key, self._status_diagnostics_id)
+        else:
+            text = t(self._status_key).format(**self._status_params)
+        self.status_label.setText(text)
+
+    def _set_status(self, key: str, **params: Any) -> None:
+        self._status_key = key
+        self._status_params = dict(params)
+        self._status_diagnostics_id = ""
+        self._render_status()
+
+    def retranslate(self) -> None:
+        self.setWindowTitle(
+            t("dlg.project_source.title").format(project=self.project_id)
+        )
+        self.source_label.setText(t("dlg.project_source.source"))
+        for index, (label_key, _sources) in enumerate(self._SOURCE_FILTERS):
+            self.source_filter.setItemText(index, t(label_key))
+        self.table.setHorizontalHeaderLabels(
+            [
+                t("dlg.project_source.col.source"),
+                t("dlg.project_source.col.record_key"),
+                t("dlg.project_source.col.project"),
+                t("dlg.project_source.col.cost_code"),
+                t("dlg.project_source.col.payee"),
+                t("dlg.project_source.col.amount"),
+                t("dlg.project_source.col.link"),
+            ]
+        )
+        self.next_button.setText(t("dlg.project_source.next_page"))
+        self.cancel_button.setText(t("common.cancel"))
+        self.close_button.setText(t("about.close"))
+        self._render_status()
 
     def selected_sources(self) -> tuple[str, ...]:
         value = self.source_filter.currentData()
@@ -171,7 +248,7 @@ class ProjectSourceDataDialog(QDialog):
             self._request(self._next_cursor)
 
     def _request(self, cursor: str) -> None:
-        self.status_label.setText(t("dlg.project_source.loading"))
+        self._set_status("dlg.project_source.loading")
         self.cancel_button.setEnabled(True)
         self.next_button.setEnabled(False)
         self.page_requested.emit(str(cursor or ""), self.selected_sources())
@@ -199,15 +276,15 @@ class ProjectSourceDataDialog(QDialog):
         self._next_cursor = str(payload.get("next_cursor") or "")
         self.next_button.setEnabled(bool(payload.get("has_more") and self._next_cursor))
         self.cancel_button.setEnabled(False)
-        self.status_label.setText(t("dlg.project_source.loaded").format(count=len(rows)))
+        self._set_status("dlg.project_source.loaded", count=len(rows))
 
     def set_error(self, error: object) -> None:
-        self.status_label.setText(
-            _ui_error_message(
-                "dlg.project_source.unavailable",
-                error,
-                context="source_data_dialog.ProjectSourceDataDialog.set_error",
-            )
+        self._status_key = "dlg.project_source.unavailable"
+        self._status_params = {}
+        self._status_diagnostics_id = record_error_diagnostic(
+            error,
+            context="source_data_dialog.ProjectSourceDataDialog.set_error",
         )
+        self._render_status()
         self.next_button.setEnabled(False)
         self.cancel_button.setEnabled(False)

@@ -3773,11 +3773,14 @@ def _display_value(
             return t("project.row_type.sub")
         return ""
     text_value = str(value)
-    bucket_key = BUCKET_TRANSLATION_KEYS.get(text_value)
-    if bucket_key:
-        return t(bucket_key)
-    if isinstance(value, bool):
-        return t("common.yes" if value else "common.no")
+    # Synthetic supplier buckets are system semantics, but an arbitrary field
+    # whose business value happens to equal the reserved token is still business
+    # authority and must pass through unchanged.  Boolean translation is likewise
+    # limited to the explicit system fields handled above.
+    if field_key == "supplier_name":
+        bucket_key = BUCKET_TRANSLATION_KEYS.get(text_value)
+        if bucket_key:
+            return t(bucket_key)
     return text_value
 
 

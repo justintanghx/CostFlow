@@ -31,6 +31,14 @@ RIBBON: dict[str, dict[str, str]] = {
     "ribbon.tab.sources": {"zh": "数据源", "en": "Data Sources"},
     "ribbon.tab.combined_filter": {"zh": "组合筛选", "en": "Combined Filter"},
     "ribbon.tab.download": {"zh": "下载", "en": "Download"},
+    "ribbon.legacy.project_sources": {
+        "zh": "项目 + 数据源",
+        "en": "Projects + Data Sources",
+    },
+    "ribbon.legacy.panel": {
+        "zh": "功能区：项目+数据源 / 组合筛选 / 下载（点击展开）",
+        "en": "Ribbon: Projects + Data Sources / Combined Filter / Download (click to expand)",
+    },
 }
 
 # Stable translations for special grid presentation identities that are not
@@ -377,7 +385,7 @@ COMMON: dict[str, dict[str, str]] = {
     "common.lang_toggle_to_zh": {"zh": "中", "en": "Chinese"},
     "common.lang_toggle_tip": {
         "zh": "切换界面语言（中 / English）",
-        "en": "Switch UI language (中 / English)",
+        "en": "Switch UI language (Chinese / English)",
     },
     # 「软件信息」对话框: 标题 + 关闭按钮(正文中英内容在 costflow.about_content)。
     "about.title": {"zh": "软件信息", "en": "About"},
@@ -984,7 +992,7 @@ SHELL: dict[str, dict[str, str]] = {
         "en": "Filter / Batch-download Panels (toggle)",
     },
     "menu.ai": {"zh": "AI", "en": "AI"},
-    "menu.language": {"zh": "中 / EN", "en": "中 / EN"},
+    "menu.language": {"zh": "中 / EN", "en": "Chinese / EN"},
     # 左侧侧边栏 / 级联(primary_sidebar / navigation / secondary / narrow)。
     "nav.section": {"zh": "导航", "en": "Navigation"},
     "nav.expand": {"zh": "展开", "en": "Expand"},

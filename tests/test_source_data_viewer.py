@@ -182,6 +182,23 @@ def test_source_row_dialog_repaints_authoritative_payload(qapp) -> None:
     assert dialog.tree.topLevelItemCount() >= 6
     assert dialog.status_label.text() == "已加载权威源数据"
     assert not any("revision" in value.casefold() or "content_hash" in value for value in rendered)
+    try:
+        set_language("en")
+        dialog.retranslate()
+        assert dialog.windowTitle() == "Source Row"
+        assert dialog.status_label.text() == "Loaded authoritative source row"
+        assert dialog.tree.headerItem().text(0) == "Field"
+        assert any(
+            child.text(1) == "A & B"
+            for index in range(dialog.tree.topLevelItemCount())
+            for child in (
+                dialog.tree.topLevelItem(index).child(child_index)
+                for child_index in range(dialog.tree.topLevelItem(index).childCount())
+            )
+        )
+    finally:
+        set_language("zh")
+        dialog.close()
 
 
 def test_project_dialog_filters_sources_and_emits_keyset_page_request(qapp) -> None:
@@ -218,6 +235,18 @@ def test_project_dialog_filters_sources_and_emits_keyset_page_request(qapp) -> N
     assert dialog.next_button.isEnabled() is True
     dialog.next_button.click()
     assert requests[-1] == ("cursor-2", ("ramp",))
+    try:
+        set_language("en")
+        dialog.retranslate()
+        assert dialog.windowTitle() == "Project Source Data — p-1"
+        assert dialog.status_label.text() == "Loading authoritative project source data…"
+        assert dialog.source_filter.currentData() == ("ramp",)
+        assert dialog.source_filter.currentText() == "Ramp"
+        assert dialog.table.horizontalHeaderItem(4).text() == "Payee"
+        assert dialog.table.item(0, 4).text() == "Vendor"
+    finally:
+        set_language("zh")
+        dialog.close()
 
 
 def test_source_data_worker_is_cancellable_and_never_runs_on_ui_thread(qapp) -> None:

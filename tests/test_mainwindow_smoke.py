@@ -23,6 +23,8 @@ from PyQt6.QtWidgets import (
     QListWidget,
     QMessageBox,
     QPushButton,
+    QTabWidget,
+    QWidget,
 )
 
 from costflow.views.grid_columns import ViewMode
@@ -248,6 +250,13 @@ def test_language_toggle_retranslates_without_heavy_widget_reload(main_window, m
     search_dialog = _StubView()
     detached_grid = _StubView()
     detached_table = _StubView()
+    parent_row_dialog = _StubView()
+    split_parent_dialog = _StubView()
+    source_data_dialog = _StubView()
+    legacy_tabs = QTabWidget()
+    for _ in range(3):
+        legacy_tabs.addTab(QWidget(), "")
+    legacy_panel = SimpleNamespace(title="", lbl_title=QLabel())
     header_calls = []
     row_retranslate_calls = []
 
@@ -266,6 +275,11 @@ def test_language_toggle_retranslates_without_heavy_widget_reload(main_window, m
     monkeypatch.setattr(win, "search_dialog", search_dialog)
     monkeypatch.setattr(win, "detached_table_window", detached_table)
     monkeypatch.setattr(win, "_v2_detached_dialogs", [detached_grid], raising=False)
+    monkeypatch.setattr(win, "_v2_parent_row_dialogs", [parent_row_dialog], raising=False)
+    monkeypatch.setattr(win, "_v2_split_parent_dialogs", [split_parent_dialog], raising=False)
+    monkeypatch.setattr(win, "_v2_source_data_objects", [source_data_dialog], raising=False)
+    monkeypatch.setattr(win, "function_tabs", legacy_tabs)
+    monkeypatch.setattr(win, "function_panel", legacy_panel)
 
     set_language("en")
     win._v2_retranslate_ui()
@@ -281,6 +295,16 @@ def test_language_toggle_retranslates_without_heavy_widget_reload(main_window, m
     assert search_dialog.retranslate_calls == 1
     assert detached_grid.retranslate_calls == 1
     assert detached_table.retranslate_calls == 1
+    assert parent_row_dialog.retranslate_calls == 1
+    assert split_parent_dialog.retranslate_calls == 1
+    assert source_data_dialog.retranslate_calls == 1
+    assert [legacy_tabs.tabText(index) for index in range(3)] == [
+        "Projects + Data Sources",
+        "Combined Filter",
+        "Download",
+    ]
+    assert legacy_panel.title == legacy_panel.lbl_title.text()
+    assert not CJK_RE.search(legacy_panel.title)
     set_language("zh")
 
 
