@@ -321,6 +321,12 @@ class AnalysisMixin:
                 self._v2_update_master_edit_buttons()
             except Exception as e:  # noqa: BLE001
                 print(f"master buttons retranslate warning: {e}")
+        record_model = getattr(self, "table_model", None)
+        if record_model is not None and hasattr(record_model, "retranslate"):
+            try:
+                record_model.retranslate()
+            except Exception as e:  # noqa: BLE001
+                print(f"record table retranslate warning: {e}")
         # 已加载的云端行从 stable raw_cells 原地重译；不触发网络或数据重载。
         retranslate_rows = getattr(self, "_v2_retranslate_loaded_cloud_rows", None)
         if callable(retranslate_rows):

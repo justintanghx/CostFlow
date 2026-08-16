@@ -283,6 +283,33 @@ GRID_COLUMN_STRINGS: dict[str, dict[str, str]] = {'adjustment_log': {'en': 'Adju
  'wk_recognized_name': {'en': 'Recognized Worker Name', 'zh': '识别工人名称'},
  'wk_trade': {'en': 'Trade', 'zh': '工种'}}
 
+RECORD_TABLE_COLUMN_STRINGS: dict[str, dict[str, str]] = {
+    "record_table.column.display_type": {"zh": "类型", "en": "Type"},
+    "record_table.column.status_text": {"zh": "流程状态", "en": "Workflow Status"},
+    "record_table.column.process_id": {"zh": "编号/支付时间", "en": "No. / Payment Time"},
+    "record_table.column.name": {"zh": "项目/费用名称", "en": "Project / Expense Name"},
+    "record_table.column.door_numbers": {"zh": "门牌号", "en": "Street No."},
+    "record_table.column.reason": {"zh": "支付原因", "en": "Payment Reason"},
+    "record_table.column.detail": {"zh": "支付明细", "en": "Payment Details"},
+    "record_table.column.cost_code": {"zh": "成本代码", "en": "Cost Code"},
+    "record_table.column.payer": {"zh": "付款人", "en": "Payer"},
+    "record_table.column.payee": {"zh": "收款人", "en": "Payee"},
+    "record_table.column.amount": {"zh": "流程金额", "en": "Workflow Amount"},
+    "record_table.column.attachment_display": {"zh": "附件及数量", "en": "Attachments & Count"},
+    "record_table.column.web_count_text": {"zh": "网页识别数量", "en": "Web-Detected Count"},
+    "record_table.column.actual_count_text": {"zh": "实际下载数量", "en": "Downloaded Count"},
+    "record_table.column.validation_text": {"zh": "数量校验", "en": "Count Validation"},
+    "record_table.column.progress_text": {"zh": "下载进度", "en": "Download Progress"},
+    "record_table.column.task_status_text": {"zh": "下载状态", "en": "Download Status"},
+    "record_table.column.link_action": {"zh": "链接", "en": "Link"},
+    "record_table.column.folder_action": {"zh": "文件夹", "en": "Folder"},
+    "record_table.action.double_click_open": {"zh": "双击打开", "en": "Double-click to Open"},
+    "record_table.action.open_link_tooltip": {"zh": "双击可以打开该行链接", "en": "Double-click to open this row's link."},
+    "record_table.subtotal.tooltip": {"zh": "成本代码小计行", "en": "Cost Code subtotal row"},
+    "record_table.header.filter_active": {"zh": "已启用列筛选", "en": "Column filter enabled"},
+    "record_table.header.sort_state": {"zh": "排序 {position}: {direction}", "en": "Sort {position}: {direction}"},
+}
+
 GRID_GROUP_STRINGS: dict[str, dict[str, str]] = {'analysis_band': {'en': 'Metrics', 'zh': '指标分析'},
  'budget_band': {'en': 'Budget Band', 'zh': '预算栏'},
  'cc_budget_band': {'en': 'Budget', 'zh': '预算'},
@@ -5054,6 +5081,7 @@ def all_strings() -> dict[str, dict[str, str]]:
         DYNAMIC_UI_TEMPLATES,
         REMAINING_UI_TEMPLATES,
         RECOVERY_DIALOG_STRINGS,
+        RECORD_TABLE_COLUMN_STRINGS,
         _explicit_grid_strings(),
     ):
         for key, value in section.items():

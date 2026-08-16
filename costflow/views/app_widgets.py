@@ -304,17 +304,23 @@ class RecordTableModel(QAbstractTableModel):
             if key == "link_action":
                 if is_subtotal:
                     return ""
-                return "双击打开" if record.get("link") else ""
+                return (
+                    _ui_t("record_table.action.double_click_open")
+                    if record.get("link")
+                    else ""
+                )
             if key == "folder_action":
                 if is_subtotal:
                     return ""
-                return "双击打开"
+                return _ui_t("record_table.action.double_click_open")
             return clean_text(record.get(key, ""))
         if role == Qt.ItemDataRole.ToolTipRole:
             if is_subtotal:
-                return clean_text(record.get("_tooltip", "成本代码小计行"))
+                return clean_text(
+                    record.get("_tooltip", _ui_t("record_table.subtotal.tooltip"))
+                )
             if key == "link_action":
-                return "双击可以打开该行链接"
+                return _ui_t("record_table.action.open_link_tooltip")
             return clean_text(record.get(key, ""))
         if is_subtotal and role == Qt.ItemDataRole.BackgroundRole:
             return QBrush(QColor("#e8f0fe"))
@@ -339,7 +345,8 @@ class RecordTableModel(QAbstractTableModel):
 
     def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):
         if orientation == Qt.Orientation.Horizontal:
-            key, label = self.COLUMNS[section]
+            key, _label = self.COLUMNS[section]
+            label = self.column_label(section)
             parent = self.parent()
             is_filtered = bool(getattr(parent, "column_filters", {}).get(key))
             sort_columns = getattr(parent, "sort_columns", [])
@@ -359,11 +366,20 @@ class RecordTableModel(QAbstractTableModel):
             if role == Qt.ItemDataRole.ToolTipRole and (is_filtered or is_sorted):
                 parts = []
                 if is_filtered:
-                    parts.append("已启用列筛选")
+                    parts.append(_ui_t("record_table.header.filter_active"))
                 if is_sorted:
-                    direction = "升序" if sort_columns[sort_index][1] == Qt.SortOrder.AscendingOrder else "降序"
-                    parts.append(f"排序 {sort_index + 1}: {direction}")
-                return f"{label} " + "，".join(parts)
+                    direction = _ui_t(
+                        "column_filter.sort.ascending"
+                        if sort_columns[sort_index][1] == Qt.SortOrder.AscendingOrder
+                        else "column_filter.sort.descending"
+                    )
+                    parts.append(
+                        _ui_t("record_table.header.sort_state").format(
+                            position=sort_index + 1,
+                            direction=direction,
+                        )
+                    )
+                return f"{label} " + "; ".join(parts)
             return None
         if role == Qt.ItemDataRole.DisplayRole:
             return section + 1
@@ -409,8 +425,30 @@ class RecordTableModel(QAbstractTableModel):
     def column_key(self, col):
         return self.COLUMNS[col][0]
 
-    def column_label(self, col):
-        return self.COLUMNS[col][1]
+    def column_label(self, col, *, language=None):
+        from costflow.services.i18n import current_language, t_for_language
+
+        key, fallback = self.COLUMNS[col]
+        return t_for_language(
+            f"record_table.column.{key}",
+            language or current_language(),
+            fallback,
+        )
+
+    def retranslate(self) -> None:
+        """Refresh owned system chrome without changing record business values."""
+        if self.columnCount() > 0:
+            self.headerDataChanged.emit(
+                Qt.Orientation.Horizontal,
+                0,
+                self.columnCount() - 1,
+            )
+        if self.rowCount() > 0 and self.columnCount() > 0:
+            self.dataChanged.emit(
+                self.index(0, 0),
+                self.index(self.rowCount() - 1, self.columnCount() - 1),
+                [Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ToolTipRole],
+            )
 
 
 class SearchDialog(QDialog):

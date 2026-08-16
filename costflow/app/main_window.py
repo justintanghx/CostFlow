@@ -5023,14 +5023,12 @@ class MainWindow(
 
     def show_header_menu(self, section, table=None):
         from costflow.services.i18n import current_language, t
-        from costflow.views.grid_columns import column_title_for_language
 
         table = table or self.table
         field = self.table_model.column_key(section)
-        label_text = column_title_for_language(
-            field,
-            self.table_model.column_label(section),
-            current_language(),
+        label_text = self.table_model.column_label(
+            section,
+            language=current_language(),
         )
         if field in {"attachment_display", "link_action", "folder_action"}:
             return
@@ -5103,7 +5101,6 @@ class MainWindow(
 
     def show_header_filter_dialog(self, section):
         from costflow.services.i18n import current_language, t
-        from costflow.views.grid_columns import column_title_for_language
 
         field = self.table_model.column_key(section)
         if field in {"attachment_display", "link_action", "folder_action"}:
@@ -5145,10 +5142,9 @@ class MainWindow(
             }
         dialog = ColumnFilterDialog(
             t("menu.header.filter_dialog_title").format(
-                label=column_title_for_language(
-                    field,
-                    self.table_model.column_label(section),
-                    current_language(),
+                label=self.table_model.column_label(
+                    section,
+                    language=current_language(),
                 )
             ),
             values,
