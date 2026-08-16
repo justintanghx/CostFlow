@@ -171,14 +171,21 @@ class RampDataRefreshWorker(LarkDataRefreshWorker):
                             "Ramp 链接表最新链接已失效（404），继续等待新的下载链接出现..."
                         )
 
-            self.emit_stage_progress("parsing_ramp_file", 70)
-            self.extracted_csv_path = self.normalize_ramp_export_to_csv(self.downloaded_zip_path)
+            artifact_path = self.downloaded_zip_path
+            if self.defer_import:
+                self.emit_stage_progress("preparing_cloud_preview", 70)
+            else:
+                self.emit_stage_progress("parsing_ramp_file", 70)
+                self.extracted_csv_path = self.normalize_ramp_export_to_csv(
+                    self.downloaded_zip_path
+                )
+                artifact_path = self.extracted_csv_path
             target_path = "business_api:source_transactions"
-            self.emit_stage_progress("writing_ramp_data", 80)
             if not self.defer_import:
+                self.emit_stage_progress("writing_ramp_data", 80)
                 report = ingest_source_artifact_for_root(
                     "ramp",
-                    self.extracted_csv_path,
+                    artifact_path,
                     self.script_dir,
                     import_adapter=self.import_adapter,
                 )
@@ -187,7 +194,7 @@ class RampDataRefreshWorker(LarkDataRefreshWorker):
                 self.emit_progress(f"Ramp 已上传云端导入：{report.rows_imported} 行。")
                 self.cleanup_success_files()
             self.emit_stage_progress("complete", 100)
-            self.succeeded.emit(target_path, self.extracted_csv_path)
+            self.succeeded.emit(target_path, artifact_path)
         except Exception as e:
             message = str(e)
             print(f"Ramp 数据源更新失败: {message}")

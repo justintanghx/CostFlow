@@ -4,12 +4,15 @@
 仅凭"URL 命中"就误判为就绪 → 接着去找"更多"按钮找不到 → 报误导信息。这里钉住修好的行为。
 """
 
+from types import SimpleNamespace
+
 import pytest
 
 from costflow.constants import LARK_BASE_ID
 from costflow.integrations.lark_refresh import (
     LarkLoginRequiredError,
     LarkPageUnreachableError,
+    PaymentLarkRefreshWorker,
     SpeedLarkRefreshWorker,
 )
 
@@ -164,3 +167,214 @@ def test_ramp_capture_uses_persistent_playwright_after_human_authentication(
         ("export", ready_page),
         ("confirmation", ready_page),
     ]
+
+
+@pytest.mark.parametrize(
+    ("worker_type", "prefix"),
+    [
+        (SpeedLarkRefreshWorker, "lark_export"),
+        (PaymentLarkRefreshWorker, "payment_request_2026_export"),
+    ],
+)
+def test_lark_profile_downloads_are_saved_automatically_without_os_dialog(
+    qapp, tmp_path, monkeypatch, worker_type, prefix
+) -> None:
+    worker = worker_type(str(tmp_path), defer_import=True)
+    calls = []
+
+    class _Download:
+        suggested_filename = "source export.xlsx"
+
+        def save_as(self, path):
+            calls.append(("save_as", path))
+            with open(path, "wb") as output:
+                output.write(b"captured-by-playwright")
+
+    class _DownloadContext:
+        def __enter__(self):
+            calls.append(("expect_download_enter",))
+            return self
+
+        def __exit__(self, *_args):
+            calls.append(("expect_download_exit",))
+            return False
+
+        @property
+        def value(self):
+            calls.append(("download_value",))
+            return _Download()
+
+    class _Page:
+        def expect_download(self, *, timeout):
+            calls.append(("expect_download", timeout))
+            return _DownloadContext()
+
+    monkeypatch.setattr(
+        worker,
+        "click_first_visible",
+        lambda page, selectors, *, timeout, description: calls.append(
+            ("click", page, tuple(selectors), timeout, description)
+        ),
+    )
+    monkeypatch.setattr(
+        worker,
+        "normalize_downloaded_workbook",
+        lambda path, *, prefix: calls.append(("normalize", path, prefix)) or path,
+    )
+
+    saved_path = worker.download_export_file(_Page(), prefix=prefix)
+
+    assert saved_path.startswith(str(tmp_path / "data" / "downloads"))
+    assert saved_path.endswith("source export.xlsx")
+    assert open(saved_path, "rb").read() == b"captured-by-playwright"
+    assert [call[0] for call in calls] == [
+        "expect_download",
+        "expect_download_enter",
+        "click",
+        "expect_download_exit",
+        "download_value",
+        "save_as",
+        "normalize",
+    ]
+    assert calls[0] == ("expect_download", 90000)
+    assert calls[-1][2] == prefix
+
+
+def test_ramp_cloud_capture_emits_original_download_without_desktop_normalization(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    from costflow.integrations import ramp_refresh
+    from costflow.integrations.ramp_refresh import RampDataRefreshWorker
+
+    raw_export = tmp_path / "ramp-export.zip"
+    raw_export.write_bytes(b"raw-ramp-export")
+    worker = RampDataRefreshWorker(str(tmp_path), defer_import=True)
+    stages = []
+    succeeded = []
+    failed = []
+
+    class _PlaywrightContext:
+        def __enter__(self):
+            return object()
+
+        def __exit__(self, *_args):
+            return False
+
+    monkeypatch.setattr(ramp_refresh, "sync_playwright", lambda: _PlaywrightContext())
+    monkeypatch.setattr(worker, "trigger_ramp_export", lambda _runtime: object())
+    monkeypatch.setattr(
+        worker,
+        "poll_ramp_download_link",
+        lambda _runtime, _trigger_time: "https://example.invalid/ramp.zip",
+    )
+    monkeypatch.setattr(
+        worker,
+        "download_ramp_file",
+        lambda _runtime, _download_link: str(raw_export),
+    )
+    monkeypatch.setattr(
+        worker,
+        "normalize_ramp_export_to_csv",
+        lambda _path: (_ for _ in ()).throw(
+            AssertionError("cloud capture must preserve the original downloaded artifact")
+        ),
+    )
+    monkeypatch.setattr(
+        ramp_refresh,
+        "ingest_source_artifact_for_root",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("cloud capture must defer authoritative import to Business API")
+        ),
+    )
+    monkeypatch.setattr(
+        worker,
+        "cleanup_success_files",
+        lambda: (_ for _ in ()).throw(
+            AssertionError("cloud capture must retain the artifact until import confirmation")
+        ),
+    )
+    monkeypatch.setattr(worker, "cleanup_link_exports", lambda: None)
+    monkeypatch.setattr(worker, "close_lark_link_context", lambda: None)
+    monkeypatch.setattr(worker, "close_ramp_context", lambda: None)
+    worker.progress.connect(stages.append)
+    worker.succeeded.connect(lambda target, path: succeeded.append((target, path)))
+    worker.failed.connect(failed.append)
+
+    worker.run()
+
+    assert failed == []
+    assert succeeded == [("business_api:source_transactions", str(raw_export))]
+    assert worker.extracted_csv_path == ""
+    assert raw_export.read_bytes() == b"raw-ramp-export"
+    assert "__STAGE_ID__|preparing_cloud_preview|70" in stages
+    assert "__STAGE_ID__|parsing_ramp_file|70" not in stages
+    assert "__STAGE_ID__|writing_ramp_data|80" not in stages
+
+
+def test_ramp_legacy_capture_keeps_csv_normalization_and_existing_import_seam(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    from costflow.integrations import ramp_refresh
+    from costflow.integrations.ramp_refresh import RampDataRefreshWorker
+
+    raw_export = tmp_path / "ramp-export.zip"
+    normalized = tmp_path / "ramp-export.csv"
+    raw_export.write_bytes(b"raw-ramp-export")
+    normalized.write_text("header\nvalue\n", encoding="utf-8")
+    worker = RampDataRefreshWorker(str(tmp_path), defer_import=False)
+    calls = []
+    stages = []
+    succeeded = []
+    failed = []
+
+    class _PlaywrightContext:
+        def __enter__(self):
+            return object()
+
+        def __exit__(self, *_args):
+            return False
+
+    monkeypatch.setattr(ramp_refresh, "sync_playwright", lambda: _PlaywrightContext())
+    monkeypatch.setattr(worker, "trigger_ramp_export", lambda _runtime: object())
+    monkeypatch.setattr(
+        worker,
+        "poll_ramp_download_link",
+        lambda _runtime, _trigger_time: "https://example.invalid/ramp.zip",
+    )
+    monkeypatch.setattr(
+        worker,
+        "download_ramp_file",
+        lambda _runtime, _download_link: str(raw_export),
+    )
+    monkeypatch.setattr(
+        worker,
+        "normalize_ramp_export_to_csv",
+        lambda path: calls.append(("normalize", path)) or str(normalized),
+    )
+    monkeypatch.setattr(
+        ramp_refresh,
+        "ingest_source_artifact_for_root",
+        lambda source_key, path, script_dir, *, import_adapter: (
+            calls.append(("ingest", source_key, path, script_dir, import_adapter))
+            or SimpleNamespace(ok=True, rows_imported=1, errors=[])
+        ),
+    )
+    monkeypatch.setattr(worker, "cleanup_success_files", lambda: calls.append(("cleanup",)))
+    monkeypatch.setattr(worker, "cleanup_link_exports", lambda: None)
+    monkeypatch.setattr(worker, "close_lark_link_context", lambda: None)
+    monkeypatch.setattr(worker, "close_ramp_context", lambda: None)
+    worker.progress.connect(stages.append)
+    worker.succeeded.connect(lambda target, path: succeeded.append((target, path)))
+    worker.failed.connect(failed.append)
+
+    worker.run()
+
+    assert failed == []
+    assert calls == [
+        ("normalize", str(raw_export)),
+        ("ingest", "ramp", str(normalized), str(tmp_path), None),
+        ("cleanup",),
+    ]
+    assert succeeded == [("business_api:source_transactions", str(normalized))]
+    assert "__STAGE_ID__|parsing_ramp_file|70" in stages
+    assert "__STAGE_ID__|writing_ramp_data|80" in stages
