@@ -987,7 +987,7 @@ class GridModel(QAbstractTableModel):
 # Editing delegate (provides combo-box editors for dropdown columns)
 # ---------------------------------------------------------------------------
 
-DropdownProvider = Callable[[str, GridRow], List[str | GridChoice]]
+DropdownProvider = Callable[[str, GridRow], list[str | GridChoice]]
 
 
 # WPS/Excel 式下拉编辑器: 顶部搜索输入 + 下方可横向滚动的选项列表。

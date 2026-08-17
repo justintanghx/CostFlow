@@ -11,6 +11,7 @@ import on an otherwise unchanged line.
 from __future__ import annotations
 
 import argparse
+import ast
 import difflib
 import json
 import subprocess
@@ -166,6 +167,61 @@ def _baseline_identity(
     )
 
 
+def _source_line(path: Path, row: int) -> str:
+    if row <= 0 or not path.is_file():
+        return ""
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    return lines[row - 1] if row <= len(lines) else ""
+
+
+def _import_debt_identity(
+    item: dict[str, Any],
+    *,
+    root: Path,
+) -> tuple[object, ...] | None:
+    """Identify an existing import diagnostic even when its import moved.
+
+    Explicit-key migrations legitimately move or trim import statements.  A
+    line-number-only comparison then relabels the same historical UP035/E402
+    debt as new.  The fallback is deliberately import-only and count-aware:
+    it matches the same path/code/message plus the imported symbol or module.
+    Changed executable/type-annotation lines remain new diagnostics.
+    """
+
+    relative = _relative_path(item, root=root)
+    code = str(item.get("code") or "")
+    message = str(item.get("message") or "")
+    row, _column, _end_row, _end_column = _diagnostic_span(item)
+    line = _source_line(root / relative, row).strip()
+    if not line or "import" not in line:
+        return None
+
+    if code == "UP035":
+        quoted = [part for index, part in enumerate(message.split("`")) if index % 2]
+        if not quoted:
+            return None
+        marker_part = quoted[-1] if message.startswith("Import from ") else quoted[0]
+        marker = marker_part.rsplit(".", 1)[-1]
+        if marker and marker in line:
+            return relative, code, message, "symbol", marker
+        return None
+
+    if code == "E402":
+        if line.startswith("from ") and " import" in line:
+            return relative, code, message, "module", line[5:].split(" import", 1)[0]
+        try:
+            node = ast.parse(line).body[0]
+        except (SyntaxError, IndexError):
+            return None
+        if isinstance(node, ast.ImportFrom):
+            return relative, code, message, "module", node.module or ""
+        if isinstance(node, ast.Import):
+            return relative, code, message, "module", ",".join(
+                alias.name for alias in node.names
+            )
+    return None
+
+
 def _new_diagnostics(
     current: list[dict[str, Any]],
     baseline: list[dict[str, Any]],
@@ -176,8 +232,13 @@ def _new_diagnostics(
     baseline_counts = Counter(
         _baseline_identity(item, root=baseline_root) for item in baseline
     )
+    import_debt_counts = Counter(
+        marker
+        for item in baseline
+        if (marker := _import_debt_identity(item, root=baseline_root)) is not None
+    )
     line_maps: dict[str, dict[int, int]] = {}
-    new_items: list[dict[str, object]] = []
+    unmatched: list[tuple[dict[str, Any], str]] = []
     for item in current:
         relative = _relative_path(item, root=current_root)
         line_map = line_maps.setdefault(
@@ -193,6 +254,17 @@ def _new_diagnostics(
         )
         if mapped_span is not None and baseline_counts[identity] > 0:
             baseline_counts[identity] -= 1
+            marker = _import_debt_identity(item, root=current_root)
+            if marker is not None and import_debt_counts[marker] > 0:
+                import_debt_counts[marker] -= 1
+            continue
+        unmatched.append((item, relative))
+
+    new_items: list[dict[str, object]] = []
+    for item, relative in unmatched:
+        marker = _import_debt_identity(item, root=current_root)
+        if marker is not None and import_debt_counts[marker] > 0:
+            import_debt_counts[marker] -= 1
             continue
         location = item.get("location") if isinstance(item.get("location"), dict) else {}
         new_items.append(

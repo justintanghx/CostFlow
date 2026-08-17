@@ -288,3 +288,83 @@ def test_touched_ruff_rejects_changed_diagnostic_span(tmp_path: Path) -> None:
             "column": 1,
         }
     ]
+
+
+def test_touched_ruff_keeps_moved_import_diagnostics_as_existing_debt(
+    tmp_path: Path,
+) -> None:
+    from scripts.check_touched_ruff import _new_diagnostics
+
+    current_root = tmp_path / "current"
+    baseline_root = tmp_path / "baseline"
+    current_file = current_root / "costflow" / "module.py"
+    baseline_file = baseline_root / "costflow" / "module.py"
+    current_file.parent.mkdir(parents=True)
+    baseline_file.parent.mkdir(parents=True)
+    baseline_file.write_text(
+        "from typing import Dict, Iterable, List\nfrom example import (\n",
+        encoding="utf-8",
+    )
+    current_file.write_text(
+        "# explicit-key migration\n"
+        "from typing import Iterable, List\n"
+        "from example import (\n",
+        encoding="utf-8",
+    )
+
+    def diagnostic(path: Path, code: str, message: str, row: int) -> dict[str, object]:
+        return {
+            "filename": str(path),
+            "code": code,
+            "message": message,
+            "location": {"row": row, "column": 1},
+            "end_location": {"row": row, "column": 5},
+        }
+
+    baseline = [
+        diagnostic(
+            baseline_file,
+            "UP035",
+            "`typing.List` is deprecated, use `list` instead",
+            1,
+        ),
+        diagnostic(
+            baseline_file,
+            "E402",
+            "Module level import not at top of file",
+            2,
+        ),
+        diagnostic(
+            baseline_file,
+            "UP035",
+            "Import from `collections.abc` instead: `Iterable`",
+            1,
+        ),
+    ]
+    current = [
+        diagnostic(
+            current_file,
+            "UP035",
+            "`typing.List` is deprecated, use `list` instead",
+            2,
+        ),
+        diagnostic(
+            current_file,
+            "E402",
+            "Module level import not at top of file",
+            3,
+        ),
+        diagnostic(
+            current_file,
+            "UP035",
+            "Import from `collections.abc` instead: `Iterable`",
+            2,
+        ),
+    ]
+
+    assert _new_diagnostics(
+        current,
+        baseline,
+        current_root=current_root,
+        baseline_root=baseline_root,
+    ) == []
