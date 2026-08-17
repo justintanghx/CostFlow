@@ -8,6 +8,7 @@ artifact to business_api; this module no longer replaces local source rows.
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import os
 import re
@@ -235,6 +236,25 @@ def transform_artifact_to_flow_rows(
         )
         return rows
     with tempfile.TemporaryDirectory(prefix="costflow_ingest_") as tmp:
+        if source_key == SOURCE_SPEED_LARK and os.path.splitext(artifact_path)[
+            1
+        ].lower() in {".xlsx", ".xlsm"}:
+            compatible_extra_sheets = validate_speed_lark_workbook(artifact_path)
+            raw_rows = legacy_lark_ramp_transformer.analyze_workbook(artifact_path)
+            for index, (sheet_name, canonical_sheet_name) in enumerate(
+                compatible_extra_sheets.items(), start=1
+            ):
+                staging_path = os.path.join(tmp, f"speed_extra_{index}.xlsx")
+                copy_sheet_as(
+                    artifact_path,
+                    staging_path,
+                    source_sheet_name=sheet_name,
+                    target_sheet_name=canonical_sheet_name,
+                )
+                raw_rows.extend(
+                    legacy_lark_ramp_transformer.analyze_workbook(staging_path)
+                )
+            return flow_rows_from_legacy_analysis(raw_rows, source_key, artifact_path)
         analysis_path = prepare_analysis_input_path(source_key, artifact_path, tmp)
         raw_rows = legacy_lark_ramp_transformer.analyze_workbook(analysis_path)
         return flow_rows_from_legacy_analysis(raw_rows, source_key, artifact_path)
@@ -366,28 +386,100 @@ def is_direct_excel_source(path: str, expected_sheets: Iterable[str]) -> bool:
         return False
 
 
-def validate_speed_lark_workbook(path: str) -> None:
+def validate_speed_lark_workbook(path: str) -> dict[str, str]:
     if os.path.splitext(path)[1].lower() not in {".xlsx", ".xlsm"}:
-        return
+        return {}
     expected = SOURCE_TO_EXPECTED_SHEETS[SOURCE_SPEED_LARK]
     try:
         wb = load_workbook(path, read_only=True, data_only=False)
         try:
             missing = [sheet_name for sheet_name in expected if sheet_name not in wb.sheetnames]
-            if not missing:
-                return
-            raise RuntimeError(
-                "Speed Lark 导出工作簿缺少预期工作表: "
-                f"{', '.join(missing)}。请在飞书下载设置的“下载的数据范围”下拉框中"
-                "选择“Construction Cost Request / 全部数据表”后重新下载。"
-                f" 实际工作表: {', '.join(wb.sheetnames)}"
-            )
+            if missing:
+                raise RuntimeError(
+                    "Speed Lark 导出工作簿缺少预期工作表: "
+                    f"{', '.join(missing)}。请在飞书下载设置的“下载的数据范围”下拉框中"
+                    "选择“全部数据表”后重新下载。"
+                    f" 实际工作表: {', '.join(wb.sheetnames)}"
+                )
+
+            manifests = {
+                sheet_name: speed_lark_sheet_manifest(wb[sheet_name])
+                for sheet_name in wb.sheetnames
+            }
+            nonempty_fingerprints: dict[str, str] = {}
+            for sheet_name, manifest in manifests.items():
+                fingerprint = manifest["data_fingerprint"]
+                if not fingerprint:
+                    continue
+                duplicate_of = nonempty_fingerprints.get(fingerprint)
+                if duplicate_of is not None:
+                    raise RuntimeError(
+                        "Speed Lark 导出工作簿包含内容完全重复的工作表: "
+                        f"{duplicate_of}, {sheet_name}。请确认下载范围为“全部数据表”，"
+                        "且不是把同一张表重复导出。"
+                    )
+                nonempty_fingerprints[fingerprint] = sheet_name
+
+            header_to_canonical: dict[tuple[str, ...], list[str]] = {}
+            for sheet_name in expected:
+                header_to_canonical.setdefault(manifests[sheet_name]["headers"], []).append(
+                    sheet_name
+                )
+
+            compatible_extra_sheets: dict[str, str] = {}
+            for sheet_name in wb.sheetnames:
+                if sheet_name in expected:
+                    continue
+                candidates = header_to_canonical.get(manifests[sheet_name]["headers"], [])
+                if len(candidates) != 1:
+                    raise RuntimeError(
+                        "Speed Lark 导出工作簿包含无法安全识别的新工作表: "
+                        f"{sheet_name}。原始文件已保留，但该表结构不能映射到现有三类"
+                        " Construction Cost Request，已停止导入以避免静默丢数。"
+                    )
+                compatible_extra_sheets[sheet_name] = candidates[0]
+            return compatible_extra_sheets
         finally:
             wb.close()
     except RuntimeError:
         raise
     except Exception as e:
         raise RuntimeError(f"无法校验 Speed Lark 工作簿: {e}") from e
+
+
+def speed_lark_sheet_manifest(worksheet) -> dict[str, object]:
+    try:
+        worksheet.reset_dimensions()
+    except AttributeError:
+        pass
+    rows = worksheet.iter_rows(values_only=True)
+    header_values = next(rows, ())
+    headers = tuple(clean_cell(value).casefold() for value in header_values)
+    while headers and not headers[-1]:
+        headers = headers[:-1]
+
+    row_hashes: list[str] = []
+    for values in rows:
+        cleaned = tuple(clean_cell(value) for value in values)
+        while cleaned and not cleaned[-1]:
+            cleaned = cleaned[:-1]
+        if not any(cleaned):
+            continue
+        payload = json.dumps(cleaned, ensure_ascii=False, separators=(",", ":"))
+        row_hashes.append(hashlib.sha256(payload.encode("utf-8")).hexdigest())
+
+    data_fingerprint = ""
+    if row_hashes:
+        digest = hashlib.sha256()
+        for row_hash in sorted(row_hashes):
+            digest.update(row_hash.encode("ascii"))
+            digest.update(b"\n")
+        data_fingerprint = digest.hexdigest()
+    return {
+        "headers": headers,
+        "data_fingerprint": data_fingerprint,
+        "data_row_count": len(row_hashes),
+    }
 
 
 def normalize_ramp_artifact(path: str, temp_dir: str) -> str:
@@ -441,6 +533,25 @@ def copy_selected_sheets(source_path: str, target_path: str, sheet_names: Iterab
             raise RuntimeError(
                 f"源文件缺少预期工作表: {', '.join(sheet_names)}。实际工作表: {', '.join(source_wb.sheetnames)}"
             )
+        target_wb.save(target_path)
+    finally:
+        source_wb.close()
+        target_wb.close()
+
+
+def copy_sheet_as(
+    source_path: str,
+    target_path: str,
+    *,
+    source_sheet_name: str,
+    target_sheet_name: str,
+) -> None:
+    source_wb = load_workbook(source_path, data_only=False)
+    target_wb = Workbook()
+    target_ws = target_wb.active
+    target_ws.title = target_sheet_name
+    try:
+        copy_sheet_values(source_wb[source_sheet_name], target_ws)
         target_wb.save(target_path)
     finally:
         source_wb.close()
@@ -769,7 +880,10 @@ def load_lark_attachment_map(source_key: str, artifact_path: str) -> dict[str, d
     try:
         result: dict[str, dict[str, str]] = {}
         expected = SOURCE_TO_EXPECTED_SHEETS.get(source_key, ())
-        sheet_names = [name for name in expected if name in wb_formula.sheetnames]
+        if source_key == SOURCE_SPEED_LARK:
+            sheet_names = list(wb_formula.sheetnames)
+        else:
+            sheet_names = [name for name in expected if name in wb_formula.sheetnames]
         if not sheet_names:
             sheet_names = list(wb_formula.sheetnames)
         for sheet_name in sheet_names:
@@ -865,9 +979,9 @@ def drop_prefix_phantom_projects(addr: str) -> str:
     for orig, d, rest in parsed:
         if not d or not rest:
             continue
-        for _o2, l, rest2 in parsed:
-            if l and l != d and rest2 == rest and l.endswith(d):
-                prefix = l[: len(l) - len(d)]
+        for _o2, left_part, rest2 in parsed:
+            if left_part and left_part != d and rest2 == rest and left_part.endswith(d):
+                prefix = left_part[: len(left_part) - len(d)]
                 if prefix and prefix in bare_numbers:
                     drop.add(orig)
                     break
@@ -915,7 +1029,7 @@ def ensure_unique_record_keys(rows: list[dict[str, object]]) -> None:
             continue
         raw_json = clean_cell(row.get("raw_json"))
         source_row = clean_cell(row.get("source_row"))
-        digest = hashlib.sha1(f"{record_key}|{source_row}|{raw_json}".encode("utf-8")).hexdigest()[
+        digest = hashlib.sha1(f"{record_key}|{source_row}|{raw_json}".encode()).hexdigest()[
             :12
         ]
         row["record_key"] = f"{record_key}:dup:{digest}"

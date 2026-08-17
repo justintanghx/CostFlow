@@ -139,7 +139,12 @@ class LarkDataRefreshWorker(QThread):
         "All data in all tables",
     ]
     CURRENT_TABLE_RANGE_SUBTITLES = ["当前数据表的全部数据", "All data in current table"]
+    SEMANTIC_DOWNLOAD_RANGE_DROPDOWN_SELECTORS = [
+        "div[role='dialog'] [role='combobox']",
+        "div[role='dialog'] [aria-haspopup='listbox']",
+    ]
     DOWNLOAD_RANGE_DROPDOWN_SELECTORS = [
+        *SEMANTIC_DOWNLOAD_RANGE_DROPDOWN_SELECTORS,
         "div[role='dialog'] [role='combobox']:has-text('Construction Cost Request')",
         "div[role='dialog'] [class*='select']:has-text('Construction Cost Request')",
         "div[role='dialog'] [class*='dropdown']:has-text('Construction Cost Request')",
@@ -875,9 +880,9 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
                 ['text="下载设置"', 'text="Download settings"', "div[role='dialog']"],
                 timeout=15000,
             )
-        except Exception:
+        except Exception as exc:
             self.capture_debug(page, "download_modal_missing")
-            raise RuntimeError("未检测到“下载设置”弹窗。")
+            raise RuntimeError("未检测到“下载设置”弹窗。") from exc
 
         for selector in [
             "label:has-text('Excel')",
@@ -916,17 +921,13 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
             raise RuntimeError("未能打开“下载的数据范围”下拉框。")
 
         time.sleep(0.5)
-        if self.click_option_by_title_and_subtitle(
-            page,
-            titles=[download_range_table_name, *self.ALL_TABLES_RANGE_TITLES],
-            subtitles=self.ALL_TABLES_RANGE_SUBTITLES,
-        ):
+        if self.click_option_by_subtitle(page, self.ALL_TABLES_RANGE_SUBTITLES):
             self.emit_progress("已在下载范围下拉框选择全部数据表。")
             return
 
         self.capture_debug(page, "download_all_tables_option_missing")
         raise RuntimeError(
-            "已打开“下载的数据范围”下拉框，但未找到“Construction Cost Request / 全部数据表”选项。"
+            "已打开“下载的数据范围”下拉框，但未找到“全部数据表”选项。"
         )
 
     def select_current_table_all_data_range(
@@ -973,7 +974,15 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
                     if not locator.is_visible(timeout=500):
                         continue
                     text = clean_text(locator.inner_text(timeout=1000))
-                    if download_range_table_name and download_range_table_name not in text:
+                    unique_semantic_combobox = (
+                        selector in self.SEMANTIC_DOWNLOAD_RANGE_DROPDOWN_SELECTORS
+                        and count == 1
+                    )
+                    if (
+                        download_range_table_name
+                        and download_range_table_name not in text
+                        and not unique_semantic_combobox
+                    ):
                         continue
                     locator.scroll_into_view_if_needed(timeout=3000)
                     locator.click(timeout=5000)
@@ -1023,11 +1032,20 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
             let sibling = container.nextElementSibling;
             for (let hops = 0; hops < 8 && sibling; hops += 1) {
                 const siblingText = (sibling.innerText || '').trim();
-                if (visible(sibling) && optionKeys.some((key) => siblingText.includes(key))) {
+                const siblingRole = sibling.getAttribute('role') || '';
+                if (visible(sibling) && (
+                    optionKeys.some((key) => siblingText.includes(key)) ||
+                    siblingRole === 'combobox' ||
+                    sibling.getAttribute('aria-haspopup') === 'listbox'
+                )) {
                     return clickElement(sibling);
                 }
-                const child = Array.from(sibling.querySelectorAll('div, button, [role="combobox"], [class*="select"], [class*="dropdown"]'))
-                    .find((el) => visible(el) && optionKeys.some((key) => (el.innerText || '').includes(key)));
+                const child = Array.from(sibling.querySelectorAll('div, button, [role="combobox"], [aria-haspopup="listbox"], [class*="select"], [class*="dropdown"]'))
+                    .find((el) => visible(el) && (
+                        optionKeys.some((key) => (el.innerText || '').includes(key)) ||
+                        el.getAttribute('role') === 'combobox' ||
+                        el.getAttribute('aria-haspopup') === 'listbox'
+                    ));
                 if (child) return clickElement(child);
                 sibling = sibling.nextElementSibling;
             }
@@ -1074,8 +1092,8 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null);
     let node;
     while ((node = walker.nextNode())) {
-        const text = (node.nodeValue || '').trim();
-        if (!subtitles.some((subtitle) => text.includes(subtitle))) continue;
+        const text = (node.nodeValue || '').replace(/\\s+/g, ' ').trim();
+        if (!subtitles.some((subtitle) => text === subtitle)) continue;
         let clickable = node.parentElement;
         for (let depth = 0; depth < 8 && clickable; depth += 1) {
             const itemText = (clickable.innerText || '').trim();
@@ -1164,9 +1182,11 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
                     page, self.DOWNLOAD_BUTTON_SELECTORS, timeout=10000, description="下载按钮"
                 )
             download = download_info.value
-        except Exception:
+        except Exception as exc:
             self.capture_debug(page, "download_event_missing")
-            raise RuntimeError("点击下载后未捕获到文件下载事件，请确认导出权限或重试。")
+            raise RuntimeError(
+                "点击下载后未捕获到文件下载事件，请确认导出权限或重试。"
+            ) from exc
 
         suggested_name = self.safe_filename(download.suggested_filename or f"{prefix}.xlsx")
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -1209,7 +1229,7 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
                     f"飞书导出扩展名为 Excel，但内容是 CSV，已按 CSV 处理: {new_path}"
                 )
                 return new_path
-            raise RuntimeError(f"飞书导出文件无法作为 Excel 打开: {e}")
+            raise RuntimeError(f"飞书导出文件无法作为 Excel 打开: {e}") from e
 
     def validate_downloaded_workbook(self, path):
         self.normalize_downloaded_workbook(path)
@@ -1427,7 +1447,7 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
         except Exception as e:
             raise RuntimeError(
                 f"写入或计算 Lark&Ramp.xlsm 失败，已保留备份 {backup_path}。错误: {e}"
-            )
+            ) from e
         finally:
             if source_wb:
                 try:
@@ -1478,7 +1498,7 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
         except Exception as e:
             raise RuntimeError(
                 f"Excel 原地保存失败，请确认 Lark&Ramp.xlsm 未被打开且云盘同步已完成: {e}"
-            )
+            ) from e
         try:
             target_wb.api.Saved = True
         except Exception:

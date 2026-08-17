@@ -90,6 +90,75 @@ class SourceIngestionTest(unittest.TestCase):
         self.assertEqual({row["request_no"] for row in rows}, {"REQ-A", "REQ-B", "REQ-C"})
         self.assertEqual({row["source_key"] for row in rows}, {SOURCE_SPEED_LARK})
 
+    def test_speed_workbook_imports_compatible_future_sheet(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "speed.xlsx")
+            wb = Workbook()
+            wb.remove(wb.active)
+            for sheet_name, request_no, marker in [
+                ("Construction Cost Request", "REQ-A", "H3"),
+                ("Construction Cost Request（1）", "REQ-B", "Cost Code Detail"),
+                (
+                    "Construction Cost Request（1）（2）",
+                    "REQ-C",
+                    "Payment Details-Hard Cost Cost Code",
+                ),
+                ("Construction Cost Request（1）（3）", "REQ-D", "H3"),
+            ]:
+                ws = wb.create_sheet(sheet_name)
+                ws.append(
+                    ["Request No.", "Status", marker]
+                    + [f"H{i}" for i in range(4, 130)]
+                )
+                ws.append([request_no, "Approved"] + [""] * 127)
+            wb.save(path)
+
+            rows = transform_artifact_to_flow_rows(SOURCE_SPEED_LARK, path)
+
+        self.assertEqual(
+            {row["request_no"] for row in rows},
+            {"REQ-A", "REQ-B", "REQ-C", "REQ-D"},
+        )
+
+    def test_speed_workbook_rejects_unknown_future_sheet(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "speed.xlsx")
+            wb = Workbook()
+            wb.remove(wb.active)
+            for sheet_name, request_no in [
+                ("Construction Cost Request", "REQ-A"),
+                ("Construction Cost Request（1）", "REQ-B"),
+                ("Construction Cost Request（1）（2）", "REQ-C"),
+            ]:
+                ws = wb.create_sheet(sheet_name)
+                ws.append(["Request No.", "Status"] + [f"H{i}" for i in range(3, 130)])
+                ws.append([request_no, "Approved"] + [""] * 127)
+            extra = wb.create_sheet("New future table")
+            extra.append(["Unknown", "Schema"])
+            extra.append(["value", "value"])
+            wb.save(path)
+
+            with self.assertRaisesRegex(RuntimeError, "无法安全识别的新工作表"):
+                transform_artifact_to_flow_rows(SOURCE_SPEED_LARK, path)
+
+    def test_speed_workbook_rejects_duplicate_whole_tables(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "speed.xlsx")
+            wb = Workbook()
+            wb.remove(wb.active)
+            for sheet_name in [
+                "Construction Cost Request",
+                "Construction Cost Request（1）",
+                "Construction Cost Request（1）（2）",
+            ]:
+                ws = wb.create_sheet(sheet_name)
+                ws.append(["Request No.", "Status"] + [f"H{i}" for i in range(3, 130)])
+                ws.append(["REQ-SAME", "Approved"] + [""] * 127)
+            wb.save(path)
+
+            with self.assertRaisesRegex(RuntimeError, "内容完全重复"):
+                transform_artifact_to_flow_rows(SOURCE_SPEED_LARK, path)
+
     def test_duplicate_request_numbers_get_distinct_record_keys(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "speed.xlsx")

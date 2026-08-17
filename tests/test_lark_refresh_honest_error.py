@@ -240,6 +240,77 @@ def test_lark_profile_downloads_are_saved_automatically_without_os_dialog(
     assert calls[-1][2] == prefix
 
 
+def test_speed_all_tables_selection_does_not_depend_on_base_title(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    worker = SpeedLarkRefreshWorker(str(tmp_path))
+    calls = []
+    monkeypatch.setattr(
+        worker,
+        "open_download_range_dropdown",
+        lambda page, *, download_range_table_name: calls.append(
+            ("open", page, download_range_table_name)
+        )
+        or True,
+    )
+    monkeypatch.setattr(
+        worker,
+        "click_option_by_subtitle",
+        lambda page, subtitles: calls.append(("select", page, tuple(subtitles))) or True,
+    )
+    monkeypatch.setattr(
+        worker,
+        "click_option_by_title_and_subtitle",
+        lambda *_args, **_kwargs: pytest.fail("all-tables selection must not require the Base title"),
+    )
+    monkeypatch.setattr("costflow.integrations.lark_refresh.time.sleep", lambda _seconds: None)
+
+    worker.select_all_tables_data_range(object(), download_range_table_name="Renamed Base")
+
+    assert calls[0][0] == "open"
+    assert calls[0][2] == "Renamed Base"
+    assert calls[1] == ("select", calls[0][1], tuple(worker.ALL_TABLES_RANGE_SUBTITLES))
+
+
+def test_download_range_combobox_opens_with_renamed_visible_value(qapp, tmp_path) -> None:
+    worker = SpeedLarkRefreshWorker(str(tmp_path))
+
+    class _Combobox:
+        clicked = False
+
+        def count(self):
+            return 1
+
+        def nth(self, index):
+            assert index == 0
+            return self
+
+        def is_visible(self, timeout=0):
+            return True
+
+        def inner_text(self, timeout=0):
+            return "Renamed Base"
+
+        def scroll_into_view_if_needed(self, timeout=0):
+            return None
+
+        def click(self, timeout=0):
+            self.clicked = True
+
+    combobox = _Combobox()
+
+    class _Page:
+        def locator(self, selector):
+            if selector == worker.SEMANTIC_DOWNLOAD_RANGE_DROPDOWN_SELECTORS[0]:
+                return combobox
+            raise AssertionError(f"unexpected fallback selector: {selector}")
+
+    assert worker.open_download_range_dropdown(
+        _Page(), download_range_table_name="Construction Cost Request"
+    )
+    assert combobox.clicked is True
+
+
 def test_ramp_cloud_capture_emits_original_download_without_desktop_normalization(
     qapp, tmp_path, monkeypatch
 ) -> None:
