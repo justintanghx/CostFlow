@@ -51,6 +51,16 @@ def test_cloud_diagnostics_queues_failed_upload_and_flushes(monkeypatch, tmp_pat
     monkeypatch.setattr(
         cloud_diagnostics, "_UNPROTECTOR", lambda value: value.removeprefix(b"encrypted:")
     )
+    original_append = cloud_diagnostics._append_queue
+    monkeypatch.setattr(
+        cloud_diagnostics,
+        "_append_queue",
+        lambda payload: (
+            original_append(payload)
+            if payload.get("component") == "desktop.test"
+            else None
+        ),
+    )
 
     cloud_diagnostics._upload_or_queue(
         _FailingClient(),
