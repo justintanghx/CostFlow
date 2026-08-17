@@ -1088,6 +1088,187 @@ def test_postgres_source_transactions_use_revision_bound_keyset_pages() -> None:
     assert all(" offset " not in query for query, _params in observed)
 
 
+def test_postgres_source_projection_coverage_requires_manifest_bound_job_chain() -> None:
+    from business_api.postgres_read_models import PostgresReadModelProvider
+
+    def runner(query: str, params: tuple) -> list[dict]:
+        assert "source_projection_coverage" in query
+        assert params[:-1] == ("local",) * 15
+        assert sorted(params[-1]) == [
+            "fingerprint_source_rows",
+            "rebuild_split_rows",
+        ]
+        return [
+            {
+                "source_key": "speed_lark",
+                "revision": 9,
+                "content_hash": "a" * 64,
+                "row_count": 3,
+                "source_batch_id": "batch-9",
+                "active_row_count": 3,
+                "fingerprint_row_count": 3,
+                "fingerprint_missing_count": 0,
+                "fingerprint_extra_count": 0,
+                "flow_row_count": 1,
+                "flow_missing_count": 2,
+                "flow_extra_count": 0,
+                "fingerprint_source_batch_id": "batch-9",
+                "fingerprint_output_row_count": 3,
+                "fingerprint_output_revision": 11,
+                "flow_source_batch_id": "legacy-backfill",
+                "flow_output_row_count": 1,
+                "flow_output_revision": 7,
+                "succeeded_job_types": ["fingerprint_source_rows"],
+                "active_leaf_count": 3,
+                "vendor_row_count": 3,
+                "current_vendor_count": 3,
+                "supplier_row_count": 2,
+                "project_row_count": 1,
+                "vendor_revision": 8,
+                "supplier_revision": 9,
+                "project_revision": 10,
+                "supplier_output_revision": 9,
+                "supplier_vendor_revision": 8,
+                "supplier_output_rows": 2,
+                "supplier_operation_id": "operation-1",
+                "project_output_revision": 10,
+                "project_output_rows": 1,
+                "project_operation_id": "operation-1",
+            }
+        ]
+
+    coverage = PostgresReadModelProvider(
+        "postgresql://example", query_runner=runner
+    ).source_projection_coverage()
+
+    assert coverage["complete"] is False
+    assert coverage["source_count"] == 1
+    source = coverage["sources"][0]
+    assert source["complete"] is False
+    assert source["manifest_content_hash"] == "a" * 64
+    assert source["missing_requirements"] == [
+        "flow.batch",
+        "flow.rows",
+        "flow.missing_rows",
+        "jobs.rebuild_split_rows",
+    ]
+    assert coverage["global_projection"]["complete"] is True
+
+
+def test_postgres_source_projection_coverage_accepts_exact_manifest_identity() -> None:
+    from business_api.postgres_read_models import PostgresReadModelProvider
+
+    required_jobs = [
+        "fingerprint_source_rows",
+        "rebuild_split_rows",
+        "rebuild_vendor_resolution",
+        "recalculate_supplier_rollups",
+        "recalculate_project_rollups",
+    ]
+
+    coverage = PostgresReadModelProvider(
+        "postgresql://example",
+        query_runner=lambda _query, _params: [
+            {
+                "source_key": "speed_lark",
+                "revision": 9,
+                "content_hash": "a" * 64,
+                "row_count": 3,
+                "source_batch_id": "batch-9",
+                "active_row_count": 3,
+                "fingerprint_row_count": 3,
+                "fingerprint_missing_count": 0,
+                "fingerprint_extra_count": 0,
+                "flow_row_count": 3,
+                "flow_missing_count": 0,
+                "flow_extra_count": 0,
+                "fingerprint_source_batch_id": "batch-9",
+                "fingerprint_output_row_count": 3,
+                "fingerprint_output_revision": 11,
+                "flow_source_batch_id": "batch-9",
+                "flow_output_row_count": 3,
+                "flow_output_revision": 12,
+                "succeeded_job_types": required_jobs,
+                "active_leaf_count": 3,
+                "vendor_row_count": 3,
+                "current_vendor_count": 3,
+                "supplier_row_count": 2,
+                "project_row_count": 1,
+                "vendor_revision": 13,
+                "supplier_revision": 14,
+                "project_revision": 15,
+                "supplier_output_revision": 14,
+                "supplier_vendor_revision": 13,
+                "supplier_output_rows": 2,
+                "supplier_operation_id": "operation-1",
+                "project_output_revision": 15,
+                "project_output_rows": 1,
+                "project_operation_id": "operation-1",
+            }
+        ],
+    ).source_projection_coverage()
+
+    assert coverage["complete"] is True
+    assert coverage["sources"][0]["missing_requirements"] == []
+
+
+def test_postgres_source_projection_coverage_rejects_stale_global_rollups() -> None:
+    from business_api.postgres_read_models import PostgresReadModelProvider
+
+    coverage = PostgresReadModelProvider(
+        "postgresql://example",
+        query_runner=lambda _query, _params: [
+            {
+                "source_key": "speed_lark",
+                "revision": 9,
+                "content_hash": "a" * 64,
+                "row_count": 3,
+                "source_batch_id": "batch-9",
+                "active_row_count": 3,
+                "fingerprint_row_count": 3,
+                "fingerprint_missing_count": 0,
+                "fingerprint_extra_count": 0,
+                "flow_row_count": 3,
+                "flow_missing_count": 0,
+                "flow_extra_count": 0,
+                "fingerprint_source_batch_id": "batch-9",
+                "fingerprint_output_row_count": 3,
+                "fingerprint_output_revision": 11,
+                "flow_source_batch_id": "batch-9",
+                "flow_output_row_count": 3,
+                "flow_output_revision": 12,
+                "succeeded_job_types": [
+                    "fingerprint_source_rows",
+                    "rebuild_split_rows",
+                ],
+                "active_leaf_count": 3,
+                "vendor_row_count": 2,
+                "current_vendor_count": 2,
+                "supplier_row_count": 2,
+                "project_row_count": 1,
+                "vendor_revision": 13,
+                "supplier_revision": 14,
+                "project_revision": 15,
+                "supplier_output_revision": 14,
+                "supplier_vendor_revision": 12,
+                "supplier_output_rows": 2,
+                "supplier_operation_id": "operation-1",
+                "project_output_revision": 15,
+                "project_output_rows": 1,
+                "project_operation_id": "operation-2",
+            }
+        ],
+    ).source_projection_coverage()
+
+    assert coverage["complete"] is False
+    assert coverage["global_projection"]["missing_requirements"] == [
+        "vendor.rows",
+        "vendor.current_rows",
+        "supplier.vendor_revision",
+        "global.operation_chain",
+    ]
+
+
 def test_postgres_contract_ledger_reads_editable_award_status() -> None:
     from business_api.postgres_read_models import PostgresReadModelProvider
 

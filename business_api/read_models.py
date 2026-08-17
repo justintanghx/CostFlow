@@ -20,6 +20,9 @@ class InvalidReadModelCursor(ValueError):
 
 
 class ReadModelProvider(Protocol):
+    def source_projection_coverage(self) -> dict[str, Any]:
+        """Prove source snapshots reached every required derived projection."""
+
     def project_master(self) -> list[dict[str, Any]]:
         """Return the current project master rows."""
 
@@ -180,6 +183,9 @@ class UnavailableReadModelProvider:
 
     def _raise(self):
         raise ReadModelUnavailable(self._message)
+
+    def source_projection_coverage(self) -> dict[str, Any]:
+        self._raise()
 
     def project_master(self) -> list[dict[str, Any]]:
         self._raise()

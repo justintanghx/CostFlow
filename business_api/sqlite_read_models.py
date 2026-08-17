@@ -36,6 +36,17 @@ class SQLiteReadModelProvider:
         self.project_info_presenter = ProjectInfoPresenter(self.db, org_id=org_id)
         self.cost_summary_presenter = CostSummaryPresenter(self.db, org_id=org_id)
 
+    def source_projection_coverage(self) -> dict[str, Any]:
+        """SQLite renders legacy source rows directly, without the cloud job chain."""
+
+        return {
+            "complete": True,
+            "authority": "sqlite_direct_source_rows",
+            "source_count": 0,
+            "required_job_types": [],
+            "sources": [],
+        }
+
     def project_master(self) -> list[dict[str, Any]]:
         rows: list[dict[str, Any]] = []
         for item in self.projects.list_projects():

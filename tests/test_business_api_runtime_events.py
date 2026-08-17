@@ -474,6 +474,34 @@ def test_runtime_snapshot_materialization_is_reused_for_the_same_durable_cursor(
     assert manifest.json()["content_hash"] == snapshot.json()["content_hash"]
 
 
+def test_org_analysis_snapshot_is_not_retained_in_process_cache() -> None:
+    class CountingProvider(_Provider):
+        def __init__(self) -> None:
+            self.analysis_calls = 0
+            self.release_calls = 0
+
+        def analysis_projection(self, *args, **kwargs):
+            self.analysis_calls += 1
+            return super().analysis_projection(*args, **kwargs)
+
+        def release_transient_analysis_cache(self) -> None:
+            self.release_calls += 1
+
+    provider = CountingProvider()
+    client = _client(
+        InMemoryChangeEventStore([_event(scope_key="__org__")]),
+        provider=provider,
+    )
+    params = {"scope_key": "__org__", "view_key": "metrics"}
+
+    first = client.get("/runtime/snapshots", params=params, headers=_headers())
+    second = client.get("/runtime/snapshots/manifest", params=params, headers=_headers())
+
+    assert first.status_code == second.status_code == 200
+    assert provider.analysis_calls == 2
+    assert provider.release_calls == 2
+
+
 def test_complete_runtime_flow_uses_the_internal_large_page_reader() -> None:
     class CompleteProvider(_Provider):
         complete_calls = 0
@@ -953,6 +981,46 @@ def test_runtime_preserves_provider_incomplete_evidence() -> None:
     payload = response.json()["payload"]
     assert payload["state"] == "incomplete"
     assert "source.incomplete" in payload["missing_requirements"]
+
+
+def test_runtime_flow_derived_view_fails_closed_on_incomplete_projection_coverage() -> None:
+    class IncompleteCoverageProvider(_Provider):
+        def source_projection_coverage(self) -> dict:
+            return {
+                "complete": False,
+                "authority": "source_snapshot_manifest_to_projection_chain",
+                "source_count": 1,
+                "sources": [
+                    {
+                        "source_key": "speed_lark",
+                        "complete": False,
+                        "missing_requirements": ["flow.rows"],
+                    }
+                ],
+            }
+
+    client = _client(InMemoryChangeEventStore(), provider=IncompleteCoverageProvider())
+    derived = client.get(
+        "/runtime/snapshots",
+        params={"scope_key": "p1", "view_key": "flow"},
+        headers=_headers(),
+    )
+    independent = client.get(
+        "/runtime/snapshots",
+        params={"scope_key": "p1", "view_key": "project_info"},
+        headers=_headers(),
+    )
+
+    assert derived.status_code == 200
+    payload = derived.json()["payload"]
+    assert payload["state"] == "incomplete"
+    assert payload["complete"] is False
+    assert "source.projection_coverage" in payload["missing_requirements"]
+    assert independent.status_code == 200
+    assert (
+        "source.projection_coverage"
+        not in independent.json()["payload"]["missing_requirements"]
+    )
 
 
 def test_runtime_missing_provider_completion_evidence_is_incomplete() -> None:

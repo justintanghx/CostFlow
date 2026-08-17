@@ -59,6 +59,10 @@ PRODUCTION_PREWRITE_BACKUP_SCHEMA = "costflow.production_prewrite_backup.v1"
 MIGRATION_PATHS = (
     ("042", ROOT / "business_api" / "sql" / "042_ramp_identity_v2.sql"),
     ("043", ROOT / "business_api" / "sql" / "043_phase7_read_plan_indexes.sql"),
+    (
+        "044",
+        ROOT / "business_api" / "sql" / "044_source_projection_coverage_backfill.sql",
+    ),
 )
 _PRODUCTION_BACKUP_COMPONENTS = frozenset(
     {
@@ -1310,6 +1314,7 @@ _MIGRATION_SCHEMA_TOKENS = {
         "index.idx_business_vendor_resolution_coverage_identity",
         "index.idx_business_vendor_resolution_effective_match",
     },
+    "044": set(),
 }
 _MIGRATION_043_GENERATED_EXPRESSIONS = {
     "contract_match_code": (
@@ -1401,7 +1406,7 @@ def _parse_migration_readback(
         for contract in contracts
     ]
     if observed_ledger != expected_ledger:
-        raise RuntimeError("ordered migration 042+043 ledger readback mismatch")
+        raise RuntimeError("ordered migration ledger readback mismatch")
     expected_schema_tokens = set().union(
         *(_MIGRATION_SCHEMA_TOKENS[contract["version"]] for contract in contracts)
     )
@@ -1443,7 +1448,7 @@ def _parse_migration_readback(
         if not line.startswith((generated_prefix, indexes_prefix))
     }
     if observed != expected_schema_tokens:
-        raise RuntimeError("ordered migration 042+043 schema identity readback mismatch")
+        raise RuntimeError("ordered migration schema identity readback mismatch")
     return {
         "ordered_versions": [contract["version"] for contract in contracts],
         "migrations": [
@@ -1515,10 +1520,11 @@ def _parse_vendor_match_key_upgrade(stdout: str) -> dict[str, Any]:
 
 
 def _migration_ledger_readback_sql() -> str:
+    versions = ",".join(f"'{version}'" for version, _path in MIGRATION_PATHS)
     return (
         "select migration_version || '|' || filename || '|' || sha256 "
         "from public.phase9_shadow_migrations "
-        "where migration_version in ('042','043') "
+        f"where migration_version in ({versions}) "
         "order by migration_version"
     )
 
@@ -1641,7 +1647,7 @@ def _deploy_build_restart_readback(
 
     migration_contracts = _migration_contracts()
     run_remote(
-        "migration:apply-042-043",
+        "migration:apply-042-044",
         _migration_apply_command(migration_contracts),
         timeout=600,
     )
@@ -1743,14 +1749,14 @@ def _deploy_build_restart_readback(
                 "compose contains business_api and diagnostics_retention",
             ),
             _step(
-                "migration:apply-042-043",
+                "migration:apply-042-044",
                 "pass",
-                "migrations 042 then 043 applied in one hash-bound transaction",
+                "migrations 042 through 044 applied in one hash-bound transaction",
             ),
             _step(
                 "migration:readback",
                 "pass",
-                "ordered migration ledger and schema identity match 042+043",
+                "ordered migration ledger and schema identity match 042 through 044",
             ),
             _step("deploy:build", "pass", "fresh service images built with --pull"),
             _step(

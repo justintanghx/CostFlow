@@ -1190,6 +1190,32 @@ async def _runtime_complete_snapshot_payload(
         }
     else:
         merged = dict(merged)
+    flow_derived_views = {
+        "flow",
+        "cost_summary",
+        "cost_code",
+        "supplier",
+        "metrics",
+        "fee_category",
+        "worker_roster",
+        "payment",
+    }
+    coverage_reader = getattr(provider, "source_projection_coverage", None)
+    if clean_view in flow_derived_views and callable(coverage_reader):
+        coverage = await run_in_threadpool(coverage_reader)
+        if not isinstance(coverage, dict):
+            raise ReadModelUnavailable("source projection coverage returned a malformed payload")
+        merged["source_projection_coverage"] = dict(coverage)
+        if coverage.get("complete") is not True:
+            merged["source_complete"] = False
+            merged["empty_authority_verified"] = False
+            merged["state"] = "incomplete"
+            merged["missing_requirements"] = sorted(
+                {
+                    *(str(value) for value in merged.get("missing_requirements") or ()),
+                    "source.projection_coverage",
+                }
+            )
     if scope_key == ORG_SCOPE_KEY:
         merged["project_ids"] = list(project_ids)
     else:
@@ -1241,6 +1267,35 @@ async def _runtime_complete_snapshot_payload(
 
 
 _RUNTIME_SNAPSHOT_CACHE_LIMIT = 16
+_RUNTIME_SNAPSHOT_CACHE_ROW_LIMIT = 5_000
+
+
+def _runtime_snapshot_cacheable(
+    *,
+    view_key: str,
+    scope_key: str,
+    payload: dict[str, Any],
+) -> bool:
+    """Keep the shared API cache bounded for organization-wide analysis views.
+
+    Cost Code and Metrics can legitimately expand the full organization into
+    tens of thousands of presentation rows or a wide project matrix.  Holding
+    several such snapshots in the process-wide LRU makes a sequence of valid
+    user requests consume unbounded memory.  Exact revision/hash identity still
+    governs every response; oversized snapshots are simply recomputed instead
+    of retained.
+    """
+
+    clean_view = canonical_view_key(view_key)
+    if scope_key == ORG_SCOPE_KEY and clean_view in {
+        "cost_code",
+        "fee_category",
+        "metrics",
+        "payment",
+        "supplier",
+    }:
+        return False
+    return int(payload.get("total_count") or 0) <= _RUNTIME_SNAPSHOT_CACHE_ROW_LIMIT
 
 
 def _compact_runtime_payload(view_key: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -1368,10 +1423,19 @@ async def _runtime_materialized_snapshot(
     )
     generated_at = str(payload.get("generated_at") if isinstance(payload, dict) else "")
     materialized = (payload, content_hash, revision, generated_at)
-    cache[cache_key] = materialized
-    cache.move_to_end(cache_key)
-    while len(cache) > _RUNTIME_SNAPSHOT_CACHE_LIMIT:
-        cache.popitem(last=False)
+    if _runtime_snapshot_cacheable(
+        view_key=clean_view,
+        scope_key=scope_key,
+        payload=payload,
+    ):
+        cache[cache_key] = materialized
+        cache.move_to_end(cache_key)
+        while len(cache) > _RUNTIME_SNAPSHOT_CACHE_LIMIT:
+            cache.popitem(last=False)
+    else:
+        release = getattr(provider, "release_transient_analysis_cache", None)
+        if callable(release):
+            release()
     return materialized
 
 

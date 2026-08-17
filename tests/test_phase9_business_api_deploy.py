@@ -766,7 +766,7 @@ def test_deploy_build_restart_and_readback_are_all_required(
 
     assert [step.name for step in steps] == [
         "verify:compose",
-        "migration:apply-042-043",
+        "migration:apply-042-044",
         "migration:readback",
         "deploy:build",
         "deploy:quiesce-business-api",
@@ -781,19 +781,19 @@ def test_deploy_build_restart_and_readback_are_all_required(
     assert any(" restart kong" in item for item in commands)
     assert readback["release_source"] == binding
     assert readback["migration"]["verified"] is True
-    assert readback["migration"]["ordered_versions"] == ["042", "043"]
+    assert readback["migration"]["ordered_versions"] == ["042", "043", "044"]
     assert readback["migration"]["schema_identity_count"] == 29
     assert readback["vendor_match_key_upgrade"]["before_restart"]["updated_count"] == 2
     assert set(readback["services"]) == {"business_api", "diagnostics_retention"}
     assert all(item["running"] is True for item in readback["services"].values())
 
 
-def test_migration_readback_rejects_missing_043_ledger() -> None:
+def test_migration_readback_rejects_missing_044_ledger() -> None:
     contracts = deploy._migration_contracts()
 
-    with pytest.raises(RuntimeError, match=r"042\+043 ledger"):
+    with pytest.raises(RuntimeError, match="ordered migration ledger"):
         deploy._parse_migration_readback(
-            ledger_stdout=_migration_ledger_stdout(contracts[:1]),
+            ledger_stdout=_migration_ledger_stdout(contracts[:2]),
             schema_stdout=_migration_schema_stdout(),
             contracts=contracts,
         )

@@ -156,6 +156,334 @@ class PostgresReadModelProvider:
                 query_seconds_max=self._query_seconds_max,
             )
 
+    def release_transient_analysis_cache(self) -> None:
+        """Release large derived pages after an uncached runtime response."""
+
+        self._analysis_rows_cache.clear()
+        with self._payment_widget_cache_lock:
+            self._payment_widget_cache_key = None
+            self._payment_widget_cache_payload = None
+
+    def source_projection_coverage(self) -> dict[str, Any]:
+        """Prove every authoritative source snapshot reached the shared job chain."""
+
+        source_job_types = (
+            "fingerprint_source_rows",
+            "rebuild_split_rows",
+        )
+        global_job_types = (
+            "rebuild_vendor_resolution",
+            "recalculate_supplier_rollups",
+            "recalculate_project_rollups",
+        )
+        rows = self._fetchall(
+            """/* source_projection_coverage */
+            with active_source as (
+              select manifest.source_key,
+                     count(source.record_key)::bigint as active_row_count
+              from business_source_snapshot_manifests manifest
+              left join source_transactions source
+                on source.source_key=manifest.source_key
+               and source.org_id=%s
+               and coalesce(source.is_deleted,0)=0
+              group by manifest.source_key
+            ), fingerprint_rows as (
+              select manifest.source_key,
+                     (select count(*) from business_source_fingerprint_rows fingerprint
+                       where fingerprint.org_id=%s
+                         and fingerprint.source_key=manifest.source_key)::bigint as row_count,
+                     (select count(*) from source_transactions source
+                       where source.org_id=%s and source.source_key=manifest.source_key
+                         and coalesce(source.is_deleted,0)=0
+                         and not exists (
+                           select 1 from business_source_fingerprint_rows fingerprint
+                           where fingerprint.org_id=%s
+                             and fingerprint.source_key=source.source_key
+                             and fingerprint.record_key=source.record_key
+                         ))::bigint as missing_count,
+                     (select count(*) from business_source_fingerprint_rows fingerprint
+                       where fingerprint.org_id=%s
+                         and fingerprint.source_key=manifest.source_key
+                         and not exists (
+                           select 1 from source_transactions source
+                           where source.org_id=%s
+                             and source.source_key=fingerprint.source_key
+                             and source.record_key=fingerprint.record_key
+                             and coalesce(source.is_deleted,0)=0
+                         ))::bigint as extra_count
+              from business_source_snapshot_manifests manifest
+            ), flow_rows as (
+              select manifest.source_key,
+                     (select count(*) from business_flow_projection_rows flow
+                       where flow.org_id=%s
+                         and flow.source_key=manifest.source_key)::bigint as row_count,
+                     (select count(*) from source_transactions source
+                       where source.org_id=%s and source.source_key=manifest.source_key
+                         and coalesce(source.is_deleted,0)=0
+                         and not exists (
+                           select 1 from business_flow_projection_rows flow
+                           where flow.org_id=%s and flow.source_key=source.source_key
+                             and flow.record_key=source.record_key
+                         ))::bigint as missing_count,
+                     (select count(*) from business_flow_projection_rows flow
+                       where flow.org_id=%s and flow.source_key=manifest.source_key
+                         and not exists (
+                           select 1 from source_transactions source
+                           where source.org_id=%s and source.source_key=flow.source_key
+                             and source.record_key=flow.record_key
+                             and coalesce(source.is_deleted,0)=0
+                         ))::bigint as extra_count
+              from business_source_snapshot_manifests manifest
+            ), active_leaf as (
+              select distinct on (leaf.org_id,leaf.source_key,leaf.record_key)
+                     leaf.org_id,leaf.source_key,leaf.record_key,
+                     source.source_batch_id,
+                     leaf.output_revision as flow_output_revision
+              from business_flow_projection_leaf_rows leaf
+              join source_transactions source
+                on source.source_key=leaf.source_key
+               and source.record_key=leaf.record_key
+               and coalesce(source.is_deleted,0)=0
+              where leaf.org_id=%s and leaf.is_leaf=true
+              order by leaf.org_id,leaf.source_key,leaf.record_key,
+                       leaf.output_revision desc
+            ), current_revisions as (
+              select
+                coalesce(max(revision) filter (
+                  where projection_key='vendor_resolution'
+                ),0) as vendor_revision,
+                coalesce(max(revision) filter (
+                  where projection_key='supplier_rollup'
+                ),0) as supplier_revision,
+                coalesce(max(revision) filter (
+                  where projection_key='project_rollup'
+                ),0) as project_revision
+              from business_projection_revisions
+            ), latest_supplier as (
+              select output.output_revision,output.row_count,
+                     output.vendor_resolution_revision,job.operation_id
+              from business_supplier_rollup_outputs output
+              join business_compute_jobs job using(job_id)
+              order by output.created_at desc,output.output_revision desc
+              limit 1
+            ), latest_project as (
+              select output.output_revision,output.row_count,job.operation_id
+              from business_project_rollup_outputs output
+              join business_compute_jobs job using(job_id)
+              order by output.created_at desc,output.output_revision desc
+              limit 1
+            ), global_projection as (
+              select
+                (select count(*) from active_leaf) as active_leaf_count,
+                (select count(*) from business_vendor_resolution_rows
+                  where org_id=%s) as vendor_row_count,
+                (select count(*) from active_leaf active
+                  join business_vendor_resolution_rows resolution
+                    on resolution.org_id=active.org_id
+                   and resolution.source_key=active.source_key
+                   and resolution.record_key=active.record_key
+                  where resolution.source_batch_id is not distinct from
+                          active.source_batch_id
+                    and resolution.flow_output_revision=active.flow_output_revision
+                    and resolution.effective_match_key is not null)
+                  as current_vendor_count,
+                (select count(*) from business_supplier_rollup_rows
+                  where org_id=%s) as supplier_row_count,
+                (select count(*) from business_project_rollup_rows
+                  where org_id=%s) as project_row_count,
+                revisions.vendor_revision,revisions.supplier_revision,
+                revisions.project_revision,
+                supplier.output_revision as supplier_output_revision,
+                supplier.vendor_resolution_revision as supplier_vendor_revision,
+                supplier.row_count as supplier_output_rows,
+                supplier.operation_id as supplier_operation_id,
+                project.output_revision as project_output_revision,
+                project.row_count as project_output_rows,
+                project.operation_id as project_operation_id
+              from current_revisions revisions
+              left join latest_supplier supplier on true
+              left join latest_project project on true
+            ), latest_fingerprint as (
+              select distinct on (source_key)
+                     source_key,source_batch_id,row_count,output_revision
+              from business_source_fingerprint_outputs
+              order by source_key,created_at desc,output_revision desc
+            ), latest_flow as (
+              select distinct on (source_key)
+                     source_key,source_batch_id,detail_rows,output_revision
+              from business_flow_projection_outputs
+              where source_key<>''
+              order by source_key,created_at desc,output_revision desc
+            ), succeeded_jobs as (
+              select source_key,source_batch_id,
+                     array_agg(distinct job_type order by job_type) filter (
+                       where status in ('succeeded','done')
+                     ) as job_types
+              from business_compute_jobs
+              where job_type=any(%s::text[])
+              group by source_key,source_batch_id
+            )
+            select manifest.source_key,manifest.revision,manifest.content_hash,
+                   manifest.row_count,manifest.source_batch_id,
+                   coalesce(active.active_row_count,0) as active_row_count,
+                   coalesce(fingerprint_rows.row_count,0) as fingerprint_row_count,
+                   coalesce(fingerprint_rows.missing_count,0) as fingerprint_missing_count,
+                   coalesce(fingerprint_rows.extra_count,0) as fingerprint_extra_count,
+                   coalesce(flow_rows.row_count,0) as flow_row_count,
+                   coalesce(flow_rows.missing_count,0) as flow_missing_count,
+                   coalesce(flow_rows.extra_count,0) as flow_extra_count,
+                   coalesce(fingerprint.source_batch_id,'') as fingerprint_source_batch_id,
+                   coalesce(fingerprint.row_count,0) as fingerprint_output_row_count,
+                   coalesce(fingerprint.output_revision,0) as fingerprint_output_revision,
+                   coalesce(flow.source_batch_id,'') as flow_source_batch_id,
+                   coalesce(flow.detail_rows,0) as flow_output_row_count,
+                   coalesce(flow.output_revision,0) as flow_output_revision,
+                   coalesce(jobs.job_types,'{}'::text[]) as succeeded_job_types,
+                   global.active_leaf_count,global.vendor_row_count,
+                   global.current_vendor_count,global.supplier_row_count,
+                   global.project_row_count,global.vendor_revision,
+                   global.supplier_revision,global.project_revision,
+                   global.supplier_output_revision,
+                   global.supplier_vendor_revision,global.supplier_output_rows,
+                   coalesce(global.supplier_operation_id,'')
+                     as supplier_operation_id,
+                   global.project_output_revision,global.project_output_rows,
+                   coalesce(global.project_operation_id,'')
+                     as project_operation_id
+            from business_source_snapshot_manifests manifest
+            left join active_source active using(source_key)
+            left join fingerprint_rows using(source_key)
+            left join flow_rows using(source_key)
+            left join latest_fingerprint fingerprint using(source_key)
+            left join latest_flow flow using(source_key)
+            left join succeeded_jobs jobs
+              on jobs.source_key=manifest.source_key
+             and jobs.source_batch_id=manifest.source_batch_id
+            cross join global_projection global
+            order by manifest.source_key""",
+            (
+                self._org_id,
+                self._org_id,
+                self._org_id,
+                self._org_id,
+                self._org_id,
+                self._org_id,
+                self._org_id,
+                self._org_id,
+                self._org_id,
+                self._org_id,
+                self._org_id,
+                self._org_id,
+                self._org_id,
+                self._org_id,
+                self._org_id,
+                list(source_job_types),
+            ),
+        )
+        sources: list[dict[str, Any]] = []
+        for raw in rows:
+            row = dict(raw)
+            source_batch_id = _text(row.get("source_batch_id"))
+            row_count = _int(row.get("row_count"))
+            succeeded = {
+                _text(value)
+                for value in row.get("succeeded_job_types") or ()
+                if _text(value)
+            }
+            missing: list[str] = []
+            if _int(row.get("active_row_count")) != row_count:
+                missing.append("source_rows.count")
+            if _text(row.get("fingerprint_source_batch_id")) != source_batch_id:
+                missing.append("fingerprint.batch")
+            if _int(row.get("fingerprint_row_count")) != row_count:
+                missing.append("fingerprint.rows")
+            if _int(row.get("fingerprint_missing_count")):
+                missing.append("fingerprint.missing_rows")
+            if _int(row.get("fingerprint_extra_count")):
+                missing.append("fingerprint.extra_rows")
+            if _text(row.get("flow_source_batch_id")) != source_batch_id:
+                missing.append("flow.batch")
+            if _int(row.get("flow_row_count")) != row_count:
+                missing.append("flow.rows")
+            if _int(row.get("flow_missing_count")):
+                missing.append("flow.missing_rows")
+            if _int(row.get("flow_extra_count")):
+                missing.append("flow.extra_rows")
+            missing.extend(
+                f"jobs.{job_type}"
+                for job_type in sorted(set(source_job_types) - succeeded)
+            )
+            sources.append(
+                {
+                    "source_key": _text(row.get("source_key")),
+                    "source_batch_id": source_batch_id,
+                    "manifest_revision": _int(row.get("revision")),
+                    "manifest_content_hash": _text(row.get("content_hash")),
+                    "row_count": row_count,
+                    "fingerprint_output_revision": _int(
+                        row.get("fingerprint_output_revision")
+                    ),
+                    "flow_output_revision": _int(row.get("flow_output_revision")),
+                    "succeeded_job_types": sorted(succeeded),
+                    "complete": not missing,
+                    "missing_requirements": missing,
+                }
+            )
+        global_row = dict(rows[0]) if rows else {}
+        global_missing: list[str] = []
+        if sources:
+            if _int(global_row.get("active_leaf_count")) != _int(
+                global_row.get("vendor_row_count")
+            ):
+                global_missing.append("vendor.rows")
+            if _int(global_row.get("active_leaf_count")) != _int(
+                global_row.get("current_vendor_count")
+            ):
+                global_missing.append("vendor.current_rows")
+            if _int(global_row.get("supplier_revision")) != _int(
+                global_row.get("supplier_output_revision")
+            ):
+                global_missing.append("supplier.revision")
+            if _int(global_row.get("vendor_revision")) != _int(
+                global_row.get("supplier_vendor_revision")
+            ):
+                global_missing.append("supplier.vendor_revision")
+            if _int(global_row.get("supplier_row_count")) != _int(
+                global_row.get("supplier_output_rows")
+            ):
+                global_missing.append("supplier.rows")
+            if _int(global_row.get("project_revision")) != _int(
+                global_row.get("project_output_revision")
+            ):
+                global_missing.append("project.revision")
+            if _int(global_row.get("project_row_count")) != _int(
+                global_row.get("project_output_rows")
+            ):
+                global_missing.append("project.rows")
+            if not _text(global_row.get("supplier_operation_id")) or _text(
+                global_row.get("supplier_operation_id")
+            ) != _text(global_row.get("project_operation_id")):
+                global_missing.append("global.operation_chain")
+        global_projection = {
+            "complete": not global_missing,
+            "required_job_types": list(global_job_types),
+            "active_leaf_count": _int(global_row.get("active_leaf_count")),
+            "vendor_row_count": _int(global_row.get("vendor_row_count")),
+            "supplier_row_count": _int(global_row.get("supplier_row_count")),
+            "project_row_count": _int(global_row.get("project_row_count")),
+            "missing_requirements": global_missing,
+        }
+        return {
+            "complete": all(source["complete"] for source in sources)
+            and global_projection["complete"],
+            "authority": "source_snapshot_manifest_to_projection_chain",
+            "source_count": len(sources),
+            "required_job_types": list((*source_job_types, *global_job_types)),
+            "source_required_job_types": list(source_job_types),
+            "global_projection": global_projection,
+            "sources": sources,
+        }
+
     def open(self) -> None:
         """Make the production read pool ready before the first business view."""
 
