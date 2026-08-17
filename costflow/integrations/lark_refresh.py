@@ -674,7 +674,7 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
         except Exception:
             pass
 
-        more_candidates = self.collect_visible_more_candidates(page)
+        more_candidates = self.wait_for_visible_more_candidates(page)
         if not more_candidates:
             self.capture_debug(page, "more_button_missing")
             raise RuntimeError(
@@ -846,6 +846,23 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
         # The toolbar more button is usually in the upper-right area; try those candidates first.
         candidates.sort(key=lambda item: (item["box"].get("y", 0), -item["box"].get("x", 0)))
         return candidates
+
+    def wait_for_visible_more_candidates(self, page, timeout=12000):
+        """Wait for Lark's export toolbar to finish hydrating.
+
+        The Base document body can be readable before the navigation toolbar is
+        interactive.  Treating that intermediate paint as export-ready caused
+        intermittent false ``more_button_missing`` failures even though the
+        button appeared moments later in the captured failure screenshot.
+        """
+
+        deadline = time.time() + timeout / 1000
+        while time.time() < deadline:
+            candidates = self.collect_visible_more_candidates(page)
+            if candidates:
+                return candidates
+            time.sleep(0.25)
+        return []
 
     def dispatch_mouse_events(self, locator):
         locator.evaluate(

@@ -82,6 +82,21 @@ def test_toolbar_visible_is_ready(worker):
     assert worker.wait_for_bitable_ready(page, timeout=5, interactive_login=False) is True
 
 
+def test_export_waits_for_navigation_toolbar_hydration(worker, monkeypatch) -> None:
+    candidate = {"selector": ".more-btn", "index": 0, "box": {"x": 100, "y": 10}}
+    observations = iter(([], [], [candidate]))
+    calls = []
+    monkeypatch.setattr(
+        worker,
+        "collect_visible_more_candidates",
+        lambda _page: calls.append("observe") or next(observations),
+    )
+    monkeypatch.setattr("costflow.integrations.lark_refresh.time.sleep", lambda _seconds: None)
+
+    assert worker.wait_for_visible_more_candidates(object()) == [candidate]
+    assert calls == ["observe", "observe", "observe"]
+
+
 def test_website_capture_profiles_are_task_data_paths(qapp, tmp_path) -> None:
     from costflow.integrations.ramp_refresh import RampDataRefreshWorker
     from costflow.paths import chrome_profile_dir
