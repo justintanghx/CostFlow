@@ -1860,7 +1860,7 @@ class MainWindow(
         data_layout.setContentsMargins(16, 12, 16, 14)
         data_layout.setSpacing(8)
         # 内容页眉: 当前视角标题 + 副标题(随视角变化, 见 _nav_update_header)。
-        self._v2_content_title = QLabel(_ui_t("view.cost_summary.title"), data_widget)
+        self._v2_content_title = QLabel(_ui_t("view.cost_summary"), data_widget)
         self._v2_content_title.setObjectName("ContentTitle")
         self._v2_content_subtitle = QLabel(_ui_t("view_subtitle.cost_summary"), data_widget)
         self._v2_content_subtitle.setObjectName("ContentSubtitle")
