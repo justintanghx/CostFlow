@@ -67,6 +67,13 @@ _WORKSHEET_MEMBER = re.compile(r"xl/worksheets/[^/]+\.xml\Z")
 _ROW_TAG = re.compile(rb"<row(?:\s|>)")
 _CELL_REFERENCE = re.compile(rb'<c\s[^>]*\br="([A-Z]{1,3})\d+"')
 
+# The archive is already bounded to 50 MiB expanded, 100,000 rows, 500 columns,
+# and 50 worksheets below.  Five seconds was too short for a legitimate
+# 25,000-row Speed Lark workbook on the production-equivalent container and
+# rejected it before parsing.  Keep a hard wall-clock guard, but give the
+# bounded inspection enough time to complete on the supported server image.
+DEFAULT_ARCHIVE_INSPECTION_SECONDS = 30
+
 
 def _column_number(letters: bytes) -> int:
     number = 0
@@ -930,7 +937,15 @@ class PostgresImportLifecycleStore:
 
 
 def inspect_archive(payload: bytes, *, limits: dict[str, int] | None = None) -> dict[str, Any]:
-    limits = {"expanded_bytes": 50 * 1024 * 1024, "ratio": 100, "sheets": 50, "rows": 100_000, "columns": 500, "seconds": 5, **(limits or {})}
+    limits = {
+        "expanded_bytes": 50 * 1024 * 1024,
+        "ratio": 100,
+        "sheets": 50,
+        "rows": 100_000,
+        "columns": 500,
+        "seconds": DEFAULT_ARCHIVE_INSPECTION_SECONDS,
+        **(limits or {}),
+    }
     start = time.monotonic()
     try:
         archive = zipfile.ZipFile(BytesIO(payload))

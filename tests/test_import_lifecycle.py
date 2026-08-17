@@ -6,6 +6,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 import pytest
 from openpyxl import Workbook
 
+from business_api import import_lifecycle
 from business_api.import_lifecycle import (
     ImportArchiveRejected,
     ImportLifecycleStore,
@@ -85,6 +86,27 @@ def test_archive_limits_ignore_stale_worksheet_dimension_metadata() -> None:
 
     assert report["rows"] == 3
     assert report["columns"] == 3
+
+
+def test_default_archive_inspection_budget_accepts_bounded_multisheet_workbook(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    payload = _xlsx(sheets=3)
+    ticks = iter((0.0, 6.0, 12.0, 18.0))
+    monkeypatch.setattr(import_lifecycle.time, "monotonic", lambda: next(ticks))
+
+    report = inspect_archive(payload)
+
+    assert report["sheets"] == 3
+
+    strict_ticks = iter((0.0, 6.0))
+    monkeypatch.setattr(
+        import_lifecycle.time,
+        "monotonic",
+        lambda: next(strict_ticks),
+    )
+    with pytest.raises(ImportArchiveRejected, match="timed out"):
+        inspect_archive(payload, limits={"seconds": 5})
 
 
 def _with_relationship(payload: bytes, relationship: bytes) -> bytes:
