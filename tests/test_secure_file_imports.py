@@ -32,12 +32,85 @@ from business_api.secure_file_imports import (
     ImportConflictError,
     ImportRequest,
     SecureImportService,
+    _invoke_apply_with_lease,
     _parsed_fingerprint,
     _phase3_ramp_staging_contract_from_environment,
     _validated_ramp_resolutions,
 )
 from costflow.constants import SOURCE_SPEED_LARK
 from costflow.integrations.source_ingestion import SOURCE_TO_EXPECTED_SHEETS
+
+
+def test_apply_lease_heartbeat_retries_transient_connection_error() -> None:
+    class Store:
+        lease_seconds = 1
+
+        def __init__(self) -> None:
+            self.renew_calls = 0
+
+        async def renew_claim(self, **_kwargs):
+            self.renew_calls += 1
+            if self.renew_calls == 1:
+                raise OSError("temporary name resolution failure")
+            return {"status": "applying"}
+
+    async def apply(*_args):
+        await asyncio.sleep(0.7)
+        return {"ok": True}
+
+    async def run_canary():
+        store = Store()
+        result = await _invoke_apply_with_lease(
+            store=store,
+            run_id="run-1",
+            org_id="org-1",
+            user_id="user-1",
+            claim_id="claim-1",
+            apply=apply,
+            parsed=object(),
+            run=object(),
+            idempotency_key="import-1",
+        )
+        return result, store.renew_calls
+
+    result, renew_calls = asyncio.run(run_canary())
+
+    assert result == {"ok": True}
+    assert renew_calls >= 2
+
+
+def test_apply_lease_heartbeat_does_not_retry_lost_authority() -> None:
+    class Store:
+        lease_seconds = 1
+
+        def __init__(self) -> None:
+            self.renew_calls = 0
+
+        async def renew_claim(self, **_kwargs):
+            self.renew_calls += 1
+            raise RuntimeError("import apply claim is no longer authoritative")
+
+    async def apply(*_args):
+        await asyncio.sleep(2)
+        return {"ok": True}
+
+    async def run_canary():
+        store = Store()
+        with pytest.raises(RuntimeError, match="import apply lease heartbeat failed"):
+            await _invoke_apply_with_lease(
+                store=store,
+                run_id="run-1",
+                org_id="org-1",
+                user_id="user-1",
+                claim_id="claim-1",
+                apply=apply,
+                parsed=object(),
+                run=object(),
+                idempotency_key="import-1",
+            )
+        return store.renew_calls
+
+    assert asyncio.run(run_canary()) == 1
 
 
 class _UnreadableStream:

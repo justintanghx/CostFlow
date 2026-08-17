@@ -16,6 +16,9 @@ from datetime import UTC, datetime
 from io import BytesIO
 from typing import Any, BinaryIO
 
+from psycopg import OperationalError
+from psycopg_pool import PoolTimeout
+
 from .diagnostics_events import sanitize_exception_message
 from .file_imports import (
     BUSINESS_IMPORT_ENTITY_TYPES,
@@ -1353,11 +1356,23 @@ async def _renew_apply_lease(
     claim_id: str,
 ) -> None:
     interval = max(0.25, store.lease_seconds / 3)
+    retry_interval = min(1.0, max(0.05, interval / 4))
+    loop = asyncio.get_running_loop()
+    lease_deadline = loop.time() + store.lease_seconds
     while True:
         await asyncio.sleep(interval)
-        await store.renew_claim(
-            run_id=run_id,
-            org_id=org_id,
-            user_id=user_id,
-            claim_id=claim_id,
-        )
+        while True:
+            try:
+                await store.renew_claim(
+                    run_id=run_id,
+                    org_id=org_id,
+                    user_id=user_id,
+                    claim_id=claim_id,
+                )
+            except (ConnectionError, OSError, TimeoutError, OperationalError, PoolTimeout):
+                if loop.time() + retry_interval >= lease_deadline:
+                    raise
+                await asyncio.sleep(retry_interval)
+                continue
+            lease_deadline = loop.time() + store.lease_seconds
+            break

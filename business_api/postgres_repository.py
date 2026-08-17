@@ -875,6 +875,16 @@ def _ordered_unique(values) -> list[str]:
     return ordered
 
 
+def _source_import_job_request_scope(
+    job_type: str,
+    request_scope: Mapping[str, object] | None = None,
+) -> dict[str, object]:
+    """Keep global vendor coverage repairable across concurrent source scopes."""
+    if str(job_type or "").strip() == "rebuild_vendor_resolution":
+        return {"source_records": []}
+    return dict(request_scope or {})
+
+
 class PostgresBusinessRepository:
     def __init__(self, dsn: str, *, connection_pool: AsyncPostgresPool | None = None) -> None:
         self._dsn = dsn
@@ -2033,6 +2043,7 @@ class PostgresBusinessRepository:
                         content_hash=source_content_hash,
                     )
                     for job_type in impact.compute_jobs:
+                        job_request_scope = _source_import_job_request_scope(job_type)
                         job = QueuedJob(
                             job_id=uuid.uuid4().hex,
                             job_type=job_type,
@@ -2040,6 +2051,7 @@ class PostgresBusinessRepository:
                             project_ids=[],
                             source_key=SOURCE_RAMP,
                             source_batch_id=source_batch_id,
+                            request_scope=job_request_scope,
                         )
                         queued_jobs.append(job)
                         await cur.execute(
@@ -2048,9 +2060,9 @@ class PostgresBusinessRepository:
                               job_id,audit_id,operation_id,diagnostics_id,
                               job_type,cache_scopes,project_ids,source_key,
                               source_batch_id,source_detail,rows_imported,
-                              rows_skipped,status
+                              rows_skipped,status,request_scope
                             ) values (
-                              %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s
+                              %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s
                             )
                             """,
                             (
@@ -2067,6 +2079,7 @@ class PostgresBusinessRepository:
                                 rows_imported,
                                 max(0, int(body.rows_skipped or 0)),
                                 job.status,
+                                Jsonb(job_request_scope),
                             ),
                         )
         return SourceImportResponse(
@@ -2546,6 +2559,7 @@ class PostgresBusinessRepository:
                     ]
                 }
                 for job_type in impact.compute_jobs:
+                    job_request_scope = _source_import_job_request_scope(job_type, request_scope)
                     job = QueuedJob(
                         job_id=uuid.uuid4().hex,
                         job_type=job_type,
@@ -2553,7 +2567,7 @@ class PostgresBusinessRepository:
                         project_ids=[],
                         source_key=source_key,
                         source_batch_id=source_batch_id,
-                        request_scope=request_scope,
+                        request_scope=job_request_scope,
                     )
                     queued_jobs.append(job)
                     await cur.execute(
@@ -2590,7 +2604,7 @@ class PostgresBusinessRepository:
                             rows_imported,
                             max(0, int(body.rows_skipped or 0)),
                             job.status,
-                            Jsonb(request_scope),
+                            Jsonb(job_request_scope),
                         ),
                     )
         return SourceImportResponse(

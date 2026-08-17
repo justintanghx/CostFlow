@@ -13,7 +13,10 @@ from business_api.account_security import PostgresAccountSecurityStore
 from business_api.app import create_app
 from business_api.config import Settings
 from business_api.file_imports import ParsedImportFile
-from business_api.import_lifecycle import PostgresImportLifecycleStore
+from business_api.import_lifecycle import (
+    DEFAULT_IMPORT_APPLY_LEASE_SECONDS,
+    PostgresImportLifecycleStore,
+)
 from business_api.models import UserContext
 from business_api.postgres_repository import PostgresBusinessRepository
 from business_api.secure_file_imports import SecureImportService
@@ -371,6 +374,12 @@ def _store(database: _FakeDatabase, *, lease_seconds: int = 30) -> PostgresImpor
         connect=database.connect,
         lease_seconds=lease_seconds,
     )
+
+
+def test_import_apply_lease_default_matches_long_operation_budget() -> None:
+    store = PostgresImportLifecycleStore("postgresql://example.invalid/example")
+
+    assert store.lease_seconds == DEFAULT_IMPORT_APPLY_LEASE_SECONDS == 300
 
 
 class _ProductionAuth:

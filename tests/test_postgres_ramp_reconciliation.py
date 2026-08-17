@@ -2157,6 +2157,15 @@ def test_postgres_ramp_confirm_assigns_authoritative_key_and_writes_jobs() -> No
     assert response.revision == 1
     assert response.rows_imported == 1
     assert response.queued_jobs
+    vendor_job = next(
+        job for job in response.queued_jobs if job.job_type == "rebuild_vendor_resolution"
+    )
+    assert vendor_job.request_scope == {"source_records": []}
+    assert all(
+        job.request_scope == {}
+        for job in response.queued_jobs
+        if job.job_type != "rebuild_vendor_resolution"
+    )
     assert response.ramp_reconciliation["reconciliation_plan_hash"]
     assert (
         response.ramp_reconciliation["preview_reconciliation_plan_hash"]

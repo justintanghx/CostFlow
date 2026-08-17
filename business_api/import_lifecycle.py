@@ -17,6 +17,8 @@ from xml.etree import ElementTree
 
 from .postgres_pool import AsyncPostgresPool
 
+DEFAULT_IMPORT_APPLY_LEASE_SECONDS = 300
+
 STATES = frozenset({"uploaded", "validating", "awaiting_confirmation", "applying", "succeeded", "failed", "cancelled"})
 
 
@@ -201,7 +203,7 @@ class PostgresImportLifecycleStore:
         *,
         connect: Callable[[str], Awaitable[Any]] | None = None,
         connection_pool: AsyncPostgresPool | None = None,
-        lease_seconds: int = 60,
+        lease_seconds: int = DEFAULT_IMPORT_APPLY_LEASE_SECONDS,
     ) -> None:
         if not str(dsn).strip():
             raise RuntimeError("production import lifecycle requires PostgreSQL")

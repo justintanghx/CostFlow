@@ -150,6 +150,50 @@ def test_postgres_source_import_and_readback_inherit_usd(postgres_dsn: str) -> N
     assert payload["rows"][0]["raw_json"]["currency"] == "USD"
 
 
+def test_postgres_source_import_queues_global_vendor_repair_only(postgres_dsn: str) -> None:
+    response = _run_async(_assert_postgres_global_vendor_repair_scope(postgres_dsn))
+    scoped = {
+        "source_records": [
+            {"source_key": "speed_lark", "record_key": "speed_lark:request:scope-1"}
+        ]
+    }
+
+    assert next(
+        job for job in response.queued_jobs if job.job_type == "rebuild_vendor_resolution"
+    ).request_scope == {"source_records": []}
+    assert all(
+        job.request_scope == scoped
+        for job in response.queued_jobs
+        if job.job_type != "rebuild_vendor_resolution"
+    )
+
+
+async def _assert_postgres_global_vendor_repair_scope(postgres_dsn: str):
+    repository = PostgresBusinessRepository(postgres_dsn)
+    try:
+        return await repository.import_source(
+            SourceImportRequest(
+                source_kind="source_rows",
+                source_key="speed_lark",
+                base_revision=0,
+                client_import_id="global-vendor-repair-scope",
+                idempotency_key="global-vendor-repair-scope",
+                rows=[
+                    {
+                        "record_key": "speed_lark:request:scope-1",
+                        "request_no": "scope-1",
+                    }
+                ],
+            ),
+            user=UserContext(user_id="user-1", org_id="local"),
+            impact=ImpactGraph().resolve("import", "source_rows"),
+            operation_id="global-vendor-repair-operation",
+            diagnostics_id="global-vendor-repair-diagnostic",
+        )
+    finally:
+        await repository._pool.close()
+
+
 async def _assert_postgres_usd_source_import(postgres_dsn: str):
     repository = PostgresBusinessRepository(postgres_dsn)
     try:
@@ -857,6 +901,7 @@ async def _assert_postgres_master_mutations(postgres_dsn: str) -> None:
         diagnostics_id="diag-v",
     )
     assert vendor_response.authoritative["vendor_name"] == "Acme Prime"
+    assert all(job.request_scope == {} for job in vendor_response.queued_jobs)
     stale = vendor.model_copy(
         update={
             "idempotency_key": "vendor-master-stale",

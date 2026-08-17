@@ -8,6 +8,7 @@ import pytest
 
 from business_api.compute_projection_jobs import complete_compute_job
 from business_api.impact import ImpactGraph
+from business_api.postgres_repository import _source_import_job_request_scope
 from business_api.vendor_supplier_jobs import (
     SupplierRollupResult,
     VendorResolutionResult,
@@ -16,6 +17,18 @@ from business_api.vendor_supplier_jobs import (
 )
 from costflow.project_map import VendorIndex, VendorResolver, make_vendor
 from costflow.schema import record_id_for_key
+
+
+def test_source_import_vendor_resolution_job_uses_global_stale_repair_scope() -> None:
+    scoped = {
+        "source_records": [{"source_key": "speed_lark", "record_key": "row-1"}],
+        "marker": "keep-for-other-jobs",
+    }
+
+    assert _source_import_job_request_scope("rebuild_vendor_resolution", scoped) == {
+        "source_records": []
+    }
+    assert _source_import_job_request_scope("recalculate_supplier_rollups", scoped) == scoped
 
 
 class _VendorCursor:
