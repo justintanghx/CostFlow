@@ -3304,8 +3304,8 @@ class GridMixin:
                     filters is not None and (filters.project_types or filters.cost_owners)
                 )
                 rows = []
+                cost_summary_view = None
                 if self._costflow_db is not None:
-                    cost_summary_view = None
                     try:
                         from costflow.services.business_api_read_models import (
                             load_cost_summary_view_for_desktop,

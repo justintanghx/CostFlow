@@ -1,5 +1,35 @@
 # CostFlow_X 版本演进
 
+## 2.2.4
+
+### Product recovery closeout
+
+- Close every active-project/read-model authority gap behind the fourteen-view
+  presentation contract, including independently proven empty scopes, complete
+  field coverage, authoritative footer totals, cache invalidation, and
+  projection completion.
+- Complete explicit-key Chinese/English system UI while preserving company
+  descriptions, project names, imported cells, and other business values
+  byte-for-byte. Released 2.2.3 clients retain their compatible display wire.
+- Complete server-enforced AAL2 password changes, peer-session revocation,
+  remembered-password cleanup, audited mutations, and independent-client SSE
+  convergence without changing real administrator credentials.
+- Make Speed and Payment persistent-profile acquisition automatic through
+  download, upload, parse, exactly-once confirmation, projection, and database
+  readback. Speed exports select all data tables and reject duplicate or
+  unrecognized sheets instead of silently losing data.
+- Keep Ramp website acquisition explicitly deferred while its external login is
+  unavailable; signed-client Construction/Other manual imports remain required
+  and are not described as website-capture success.
+
+### Release safety
+
+- Require the real-PostgreSQL lane in the retained candidate Gate and execute
+  all production server entrypoints in a production-equivalent shadow before
+  deployment.
+- Publish 2.2.4 as immutable new assets; do not replace the public 2.2.3 tag,
+  feed payloads, release, or historical evidence.
+
 ## 2.2.3
 
 ### Product recovery
