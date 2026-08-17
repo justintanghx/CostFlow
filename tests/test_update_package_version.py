@@ -121,6 +121,11 @@ def test_223_release_is_exact_gate_and_certificate_store_only() -> None:
     assert "$pfxPwd" not in recovery
     assert 'remote_writes = $false' in recovery
     assert 'pfx_used = $false' in recovery
+    assert '$requestedReleaseVersion.Build -le 0' in recovery
+    assert '$baselineVersion = "{0}.{1}.{2}"' in recovery
+    assert '$baselineName = "CostFlow-$baselineVersion-full.nupkg"' in recovery
+    assert 'delta baseline must be the preceding full nupkg' in recovery
+    assert '2.2.3 delta baseline must be CostFlow-2.2.2-full.nupkg' not in recovery
     assert 'source_commit = $sourceCommit' in check
     assert 'source_tree = $sourceTree' in check
     assert "[switch]$AllowMissingPostgres" in check

@@ -334,10 +334,19 @@ function Invoke-ProductRecoveryBuild {
     }
     $sourceArchiveSha256 = Get-Sha256 $sourceArchive
     $baseline = [System.IO.Path]::GetFullPath($DeltaBaselineNupkgPath)
-    if ([System.IO.Path]::GetFileName($baseline) -cne "CostFlow-2.2.2-full.nupkg") {
-        throw "2.2.3 delta baseline must be CostFlow-2.2.2-full.nupkg"
+    if ($requestedReleaseVersion.Build -le 0) {
+        throw "2.2.3+ Build requires a patch release with a preceding version"
     }
-    $baselineCopy = Join-Path $releaseDir.FullName "CostFlow-2.2.2-full.nupkg"
+    $baselineVersion = "{0}.{1}.{2}" -f @(
+        $requestedReleaseVersion.Major,
+        $requestedReleaseVersion.Minor,
+        ($requestedReleaseVersion.Build - 1)
+    )
+    $baselineName = "CostFlow-$baselineVersion-full.nupkg"
+    if ([System.IO.Path]::GetFileName($baseline) -cne $baselineName) {
+        throw "2.2.3+ delta baseline must be the preceding full nupkg: $baselineName"
+    }
+    $baselineCopy = Join-Path $releaseDir.FullName $baselineName
     Copy-Item -LiteralPath $baseline -Destination $baselineCopy
     if ((Get-Sha256 $baselineCopy) -ne (Get-Sha256 $baseline)) {
         throw "delta baseline copy hash mismatch"
