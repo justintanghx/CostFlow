@@ -242,6 +242,7 @@ def test_failure_is_stable():
         "-m",
         "pytest",
         "-q",
+        f"--rootdir={tmp_path}",
         str(probe),
         f"--junitxml={junit}",
     ]
