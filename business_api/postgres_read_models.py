@@ -460,10 +460,12 @@ class PostgresReadModelProvider:
                 global_row.get("project_output_rows")
             ):
                 global_missing.append("project.rows")
-            if not _text(global_row.get("supplier_operation_id")) or _text(
-                global_row.get("supplier_operation_id")
-            ) != _text(global_row.get("project_operation_id")):
-                global_missing.append("global.operation_chain")
+            # Supplier and project rollups share an operation during a source
+            # import, but project rollups also run independently for contract,
+            # budget, profile, and override mutations.  Current revisions and
+            # row counts prove each output; requiring the two latest operation
+            # ids to match makes a later valid project-only refresh mark every
+            # flow-derived view incomplete.
         global_projection = {
             "complete": not global_missing,
             "required_job_types": list(global_job_types),

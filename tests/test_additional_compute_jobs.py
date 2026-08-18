@@ -27,8 +27,10 @@ from business_api.change_events import canonical_content_hash
 from business_api.compute_projection_jobs import (
     PERSISTED_OUTPUT_HANDLERS,
     TERMINAL_JOB_RECEIPT_LOCK,
+    _projection_bootstrap_recheck_due,
     claim_compute_job,
     complete_compute_job,
+    ensure_required_projection_bootstrap_jobs,
     run_compute_projection_jobs,
     validate_compute_job_target_set,
 )
@@ -464,6 +466,104 @@ def test_shipping_claim_orders_projection_dependencies_before_uuid_ties() -> Non
     assert "dependency.status not in ('succeeded','done')" in sql
 
 
+def test_projection_worker_bootstrap_enqueues_missing_required_outputs_once() -> None:
+    cursor = _Cursor(
+        fetchones=[
+            {
+                "foundational_job_active": False,
+                "vendor_missing": False,
+                "supplier_missing": False,
+                "project_rollup_missing": False,
+                "contract_rollup_missing": True,
+            }
+        ],
+        fetchalls=[[], [{"project_id": "project-1"}]],
+    )
+
+    queued = asyncio.run(ensure_required_projection_bootstrap_jobs(cursor))
+
+    assert queued == ("recalculate_contract_rollups",)
+    sql = "\n".join(call[0].lower() for call in cursor.calls)
+    assert "pg_advisory_xact_lock" in sql
+    assert "business_source_snapshot_manifests" in sql
+    assert "business_flow_projection_outputs" in sql
+    assert "business_vendor_resolution_outputs" in sql
+    assert "count(distinct (resolution.source_key,resolution.record_key))" in sql
+    assert "business_supplier_rollup_outputs" in sql
+    assert "business_project_rollup_outputs" in sql
+    assert "business_contract_rollup_outputs" in sql
+    assert "where project_ids='[]'::jsonb" in sql
+    assert "insert into business_mutations" in sql
+    assert "insert into business_compute_jobs" in sql
+    assert sum("insert into business_compute_jobs" in call[0].lower() for call in cursor.calls) == 1
+    contract_job = next(
+        params
+        for statement, params in cursor.calls
+        if "insert into business_compute_jobs" in statement.lower()
+    )
+    assert contract_job[6].obj == []
+
+
+def test_projection_worker_bootstrap_repairs_source_and_full_dependent_chain() -> None:
+    cursor = _Cursor(
+        fetchones=[
+            {
+                "foundational_job_active": False,
+                "vendor_missing": False,
+                "supplier_missing": False,
+                "project_rollup_missing": False,
+                "contract_rollup_missing": False,
+            }
+        ],
+        fetchalls=[
+            [
+                {
+                    "source_key": "speed_lark",
+                    "source_batch_id": "batch-1",
+                    "row_count": 24958,
+                }
+            ],
+            [{"project_id": "project-1"}],
+        ],
+    )
+
+    queued = asyncio.run(ensure_required_projection_bootstrap_jobs(cursor))
+
+    assert queued == (
+        "fingerprint_source_rows",
+        "rebuild_split_rows",
+        "rebuild_vendor_resolution",
+        "recalculate_supplier_rollups",
+        "recalculate_project_rollups",
+    )
+    job_calls = [
+        params
+        for sql, params in cursor.calls
+        if "insert into business_compute_jobs" in sql.lower()
+    ]
+    assert [params[4] for params in job_calls] == list(queued)
+    assert job_calls[0][7:11] == ("speed_lark", "batch-1", "missing or inconsistent source projection coverage", 24958)
+    assert all(params[6] for params in job_calls)
+
+
+def test_projection_worker_periodically_rechecks_work_deferred_to_another_worker() -> None:
+    assert not _projection_bootstrap_recheck_due(
+        checked_since_work=True,
+        next_check=15.0,
+        now=14.999,
+    )
+    assert _projection_bootstrap_recheck_due(
+        checked_since_work=True,
+        next_check=15.0,
+        now=15.0,
+    )
+    assert _projection_bootstrap_recheck_due(
+        checked_since_work=False,
+        next_check=100.0,
+        now=1.0,
+    )
+
+
 def test_shipping_exact_target_set_preflight_is_read_only() -> None:
     rows = [
         {"job_id": "target-a", "job_exists": True, "claimable": True},
@@ -640,12 +740,18 @@ def test_contract_rollup_persists_allocated_and_unallocated_amounts() -> None:
     cursor = _Cursor(
         fetchones=[None, {"revision": 4}],
         fetchalls=[
-            [],
-            [],
+            [
+                {
+                    "project_id": "project-1",
+                    "project_number": "S0143",
+                    "project_name": "N Capitol Ave, San Jose, CA 95127",
+                    "raw_json": {},
+                }
+            ],
             [
                 {
                     "contract_id": "c1",
-                    "project_id": "project-1",
+                    "project_id": "N Capitol Ave, San Jose, CA 95127",
                     "contract_no": "C-1",
                     "contract_name": "Framing",
                     "vendor_id": "v1",
@@ -654,6 +760,15 @@ def test_contract_rollup_persists_allocated_and_unallocated_amounts() -> None:
                     "contract_amount": 100,
                     "allocated_amount": 75,
                     "line_count": 2,
+                }
+            ],
+            [],
+            [],
+            [],
+            [
+                {
+                    "contract_id": "removed-contract",
+                    "project_id": "N Capitol Ave, San Jose, CA 95127",
                 }
             ],
         ],
@@ -669,51 +784,24 @@ def test_contract_rollup_persists_allocated_and_unallocated_amounts() -> None:
     )
     values = json.loads(insert[1][3])
     assert values["currency"] == "USD"
+    assert values["project_id"] == "project-1"
     assert values["allocated_amount"] == 75.0
     assert values["unallocated_amount"] == 25.0
-
-
-def test_contract_project_text_is_normalized_to_unique_name_authority() -> None:
-    cursor = _Cursor(
-        fetchalls=[
-            [
-                {
-                    "project_id": "project-uuid",
-                    "project_number": "S0143",
-                    "project_name": "N Capitol Ave, San Jose, CA 95127",
-                    "raw_json": {},
-                }
-            ],
-            [
-                {
-                    "id": "contract-1",
-                    "project_id": "N Capitol Ave, San Jose, CA 95127",
-                },
-                {
-                    "id": "contract-2",
-                    "project_id": "S0143",
-                },
-            ],
-        ]
+    scoped_delete = next(
+        call
+        for call in cursor.calls
+        if "delete from business_contract_rollup_rows" in call[0].lower()
     )
-
-    count = asyncio.run(authority_jobs._normalize_contract_project_ids(cursor))
-
-    assert count == 1
-    ledger_update = next(
-        params
-        for sql, params in cursor.calls
-        if "update cloud_contract_ledger set project_id" in sql.lower()
-    )
-    assert ledger_update == (
-        "project-uuid",
-        "contract-1",
-        "N Capitol Ave, San Jose, CA 95127",
+    assert "contract_id=any" in scoped_delete[0].lower()
+    assert scoped_delete[1] == (
+        "local",
+        ["project-1"],
+        ["c1", "removed-contract"],
     )
     assert not any(
-        params[1] == "contract-2"
-        for sql, params in cursor.calls
-        if "update cloud_contract_ledger set project_id" in sql.lower()
+        "update cloud_contract_ledger" in sql.lower()
+        or "update cloud_contract_ledger_lines" in sql.lower()
+        for sql, _params in cursor.calls
     )
 
 

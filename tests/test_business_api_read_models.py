@@ -1212,7 +1212,7 @@ def test_postgres_source_projection_coverage_accepts_exact_manifest_identity() -
     assert coverage["sources"][0]["missing_requirements"] == []
 
 
-def test_postgres_source_projection_coverage_rejects_stale_global_rollups() -> None:
+def test_postgres_source_projection_coverage_accepts_independent_current_project_rollup() -> None:
     from business_api.postgres_read_models import PostgresReadModelProvider
 
     coverage = PostgresReadModelProvider(
@@ -1242,15 +1242,15 @@ def test_postgres_source_projection_coverage_rejects_stale_global_rollups() -> N
                     "rebuild_split_rows",
                 ],
                 "active_leaf_count": 3,
-                "vendor_row_count": 2,
-                "current_vendor_count": 2,
+                "vendor_row_count": 3,
+                "current_vendor_count": 3,
                 "supplier_row_count": 2,
                 "project_row_count": 1,
                 "vendor_revision": 13,
                 "supplier_revision": 14,
                 "project_revision": 15,
                 "supplier_output_revision": 14,
-                "supplier_vendor_revision": 12,
+                "supplier_vendor_revision": 13,
                 "supplier_output_rows": 2,
                 "supplier_operation_id": "operation-1",
                 "project_output_revision": 15,
@@ -1260,13 +1260,8 @@ def test_postgres_source_projection_coverage_rejects_stale_global_rollups() -> N
         ],
     ).source_projection_coverage()
 
-    assert coverage["complete"] is False
-    assert coverage["global_projection"]["missing_requirements"] == [
-        "vendor.rows",
-        "vendor.current_rows",
-        "supplier.vendor_revision",
-        "global.operation_chain",
-    ]
+    assert coverage["complete"] is True
+    assert coverage["global_projection"]["missing_requirements"] == []
 
 
 def test_postgres_contract_ledger_reads_editable_award_status() -> None:

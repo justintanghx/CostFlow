@@ -2090,6 +2090,8 @@ def test_snapshot_refresh_hides_previous_revision_until_atomic_publish(loaded_wi
     assert window._v2_cloud_snapshot is None
     assert window._v2_dyn_grid.grid_model().rows() == []
     assert window.lbl_table_hint.text() == t("status.cloud.loading_snapshot")
+    assert not window._v2_data_state_banner.isHidden()
+    assert not window._v2_data_state_progress.isHidden()
 
     runtime.release_snapshot.set()
     assert _wait_until(
@@ -2098,6 +2100,7 @@ def test_snapshot_refresh_hides_previous_revision_until_atomic_publish(loaded_wi
         timeout=8.0,
     )
     assert window._v2_dyn_grid.grid_model().rows()[0].raw_cells["marker"] == "cloud"
+    assert window._v2_data_state_progress.isHidden()
     assert [index.row() for index in window._v2_dyn_grid.selectionModel().selectedIndexes()] == [0]
 
 
@@ -2895,6 +2898,10 @@ def test_failed_cloud_view_entry_clears_prior_rows_and_disables_editing(
     assert window._v2_dyn_grid.grid_model().rows() == []
     assert window._v2_cloud_snapshot is None
     assert window._v2_cloud_publication_error
+    assert not window._v2_data_state_banner.isHidden()
+    assert t("status.cloud.data_unavailable").split("{error}", 1)[0] in (
+        window._v2_data_state_banner.text()
+    )
     window._v2_submit_authoritative_cell_edit("flow-1", "project_name", "Old", "New")
     qapp.processEvents()
     assert runtime.mutations == []
@@ -2903,6 +2910,44 @@ def test_failed_cloud_view_entry_clears_prior_rows_and_disables_editing(
         qapp,
         lambda: not any(worker.isRunning() for worker in window._v2_cloud_workers),
     )
+
+
+def test_cloud_numeric_cells_reach_grid_model_through_column_contracts(loaded_window) -> None:
+    snapshot = SimpleNamespace(
+        rows=[
+            {
+                "row_key": "payment-summary",
+                "values": {
+                    "summary_paid_amount": "1461494.05",
+                    "summary_paid_dynamic_ratio": "0.339927047392645",
+                },
+            }
+        ],
+        presentation={"contract": {"field_aliases": {}}},
+        revision="cost-summary:r1",
+    )
+
+    rows, flat_layout, _metadata = loaded_window._v2_cloud_grid_rows_with_metadata(
+        snapshot,
+        ViewMode.COST_SUMMARY,
+    )
+
+    assert flat_layout is True
+    assert rows[0].cells["summary_paid_amount"] == "1,461,494.05"
+    assert rows[0].cells["summary_paid_dynamic_ratio"] == "33.99%"
+    assert rows[0].raw_cells["summary_paid_amount"] == "1461494.05"
+    assert rows[0].raw_cells["summary_paid_dynamic_ratio"] == "0.339927047392645"
+    model = loaded_window._v2_dyn_grid.grid_model()
+    model.set_state(rows=rows, mode=ViewMode.COST_SUMMARY)
+    columns = {column.key: index for index, column in enumerate(model.columns())}
+    assert model.data(
+        model.index(0, columns["summary_paid_amount"]),
+        Qt.ItemDataRole.DisplayRole,
+    ) == "1,461,494.05"
+    assert model.data(
+        model.index(0, columns["summary_paid_dynamic_ratio"]),
+        Qt.ItemDataRole.DisplayRole,
+    ) == "33.99%"
 
 
 def test_incomplete_authoritative_view_clears_stale_rows_and_explains_reason(
@@ -2943,6 +2988,8 @@ def test_incomplete_authoritative_view_clears_stale_rows_and_explains_reason(
     assert window._v2_cloud_snapshot is None
     assert window._v2_grid_summary_bar.text() == ""
     assert window._v2_metric_strip.isHidden()
+    assert not window._v2_data_state_banner.isHidden()
+    assert "云端数据不完整" in window._v2_data_state_banner.text()
 
 
 def test_verified_empty_authoritative_view_is_distinct_from_incomplete(

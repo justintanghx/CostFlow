@@ -249,7 +249,15 @@ async def recalculate_contract_rollups(
         )
 
     output_revision = await _next_projection_revision(cur, CONTRACT_ROLLUP_KEY)
-    await _normalize_contract_project_ids(cur)
+    await cur.execute(
+        """select project_id,project_number,project_name,raw_json
+        from cloud_project_master
+        where org_id=%s and coalesce(is_deleted,0)=0
+        order by project_id""",
+        (ORG_ID,),
+    )
+    project_resolver, projects = _project_resolver_from_rows(await cur.fetchall())
+    canonical_project_ids = {project.project_id for project in projects}
     await cur.execute(
         """select c.id as contract_id,c.project_id,c.contract_no,c.contract_name,
                   c.vendor_id,c.vendor_name,c.contract_amount,c.contract_status,
@@ -260,22 +268,68 @@ async def recalculate_contract_rollups(
              on l.org_id=c.org_id and l.contract_id=c.id
             and coalesce(l.is_deleted,0)=0
            where c.org_id=%s and coalesce(c.is_deleted,0)=0
-             and (cardinality(%s::text[])=0 or c.project_id=any(%s::text[]))
            group by c.id,c.project_id,c.contract_no,c.contract_name,c.vendor_id,
                     c.vendor_name,c.contract_amount,c.contract_status
            order by c.project_id,c.id""",
-        (ORG_ID, list(project_ids), list(project_ids)),
+        (ORG_ID,),
     )
-    rows = [dict(row) for row in await cur.fetchall()]
+    rows = []
+    project_scope = set(project_ids)
+    for raw_row in await cur.fetchall():
+        row = dict(raw_row)
+        project_token = _text(row.get("project_id"))
+        if project_token not in canonical_project_ids:
+            resolution = project_resolver.resolve_token(project_token)
+            if resolution.project_id and resolution.state not in {
+                "ambiguous",
+                "unmatched",
+                "ignored",
+            }:
+                project_token = resolution.project_id
+        if project_scope and project_token not in project_scope:
+            continue
+        row["project_id"] = project_token
+        rows.append(row)
     await _rebuild_contract_attributions(
         cur,
         project_ids=project_ids,
         output_revision=output_revision,
+        project_resolver=project_resolver,
+        project_name_by_id={project.project_id: project.name for project in projects},
     )
     if project_ids:
+        scoped_contract_ids = {
+            _text(row.get("contract_id"))
+            for row in rows
+            if _text(row.get("contract_id"))
+        }
         await cur.execute(
-            "delete from business_contract_rollup_rows where org_id=%s and project_id=any(%s::text[])",
-            (ORG_ID, list(project_ids)),
+            """select contract_id,project_id
+            from business_contract_rollup_rows
+            where org_id=%s
+            order by contract_id""",
+            (ORG_ID,),
+        )
+        for old_row in await cur.fetchall():
+            old_project = _text(old_row.get("project_id"))
+            if old_project not in canonical_project_ids:
+                resolution = project_resolver.resolve_token(old_project)
+                if resolution.project_id and resolution.state not in {
+                    "ambiguous",
+                    "unmatched",
+                    "ignored",
+                }:
+                    old_project = resolution.project_id
+            if old_project in project_scope:
+                old_contract_id = _text(old_row.get("contract_id"))
+                if old_contract_id:
+                    scoped_contract_ids.add(old_contract_id)
+        await cur.execute(
+            """delete from business_contract_rollup_rows
+            where org_id=%s
+              and (project_id=any(%s::text[])
+                   or contract_id=any(%s::text[]))""",
+            (ORG_ID, list(project_ids), sorted(scoped_contract_ids)),
         )
     else:
         await cur.execute(
@@ -335,52 +389,6 @@ async def recalculate_contract_rollups(
     return ContractRollupResult(output_revision=output_revision, row_count=len(rows))
 
 
-async def _normalize_contract_project_ids(cur: Any) -> int:
-    """Resolve legacy contract project text to the name-authoritative UUID."""
-
-    await cur.execute(
-        """select project_id,project_number,project_name,raw_json
-        from cloud_project_master
-        where org_id=%s and coalesce(is_deleted,0)=0
-        order by project_id""",
-        (ORG_ID,),
-    )
-    resolver, projects = _project_resolver_from_rows(await cur.fetchall())
-    project_ids = {project.project_id for project in projects}
-    await cur.execute(
-        """select id,project_id from cloud_contract_ledger
-        where org_id=%s and coalesce(is_deleted,0)=0
-        order by id""",
-        (ORG_ID,),
-    )
-    updates: list[tuple[str, str, str]] = []
-    for row in await cur.fetchall():
-        contract_id = _text(row.get("id"))
-        legacy_value = _text(row.get("project_id"))
-        if not contract_id or not legacy_value or legacy_value in project_ids:
-            continue
-        resolution = resolver.resolve_token(legacy_value)
-        if not resolution.project_id or resolution.state in {"ambiguous", "unmatched", "ignored"}:
-            continue
-        updates.append((resolution.project_id, contract_id, legacy_value))
-    if not updates:
-        return 0
-    await cur.executemany(
-        """update cloud_contract_ledger
-        set project_id=%s,updated_at=now(),revision=revision+1
-        where org_id='local' and id=%s and project_id=%s""",
-        updates,
-    )
-    await cur.executemany(
-        """update cloud_contract_ledger_lines
-        set project_id=%s,updated_at=now(),revision=revision+1
-        where org_id='local' and contract_id=%s
-          and coalesce(project_id,'') in ('',%s)""",
-        updates,
-    )
-    return len(updates)
-
-
 def _project_resolver_from_rows(rows: Any) -> tuple[ProjectResolver, list[Any]]:
     projects = []
     for row in rows:
@@ -408,6 +416,8 @@ async def _rebuild_contract_attributions(
     *,
     project_ids: tuple[str, ...],
     output_revision: int,
+    project_resolver: ProjectResolver | None = None,
+    project_name_by_id: dict[str, str] | None = None,
 ) -> None:
     """Persist the shared pure contract matcher result for authoritative reads."""
     await cur.execute(
@@ -444,15 +454,16 @@ async def _rebuild_contract_attributions(
         )
         for row in leaf_rows
     ]
-    await cur.execute(
-        """select project_id,project_number,project_name,raw_json
-        from cloud_project_master
-        where org_id=%s and coalesce(is_deleted,0)=0
-        order by project_id""",
-        (ORG_ID,),
-    )
-    project_resolver, projects = _project_resolver_from_rows(await cur.fetchall())
-    project_name_by_id = {project.project_id: project.name for project in projects}
+    if project_resolver is None or project_name_by_id is None:
+        await cur.execute(
+            """select project_id,project_number,project_name,raw_json
+            from cloud_project_master
+            where org_id=%s and coalesce(is_deleted,0)=0
+            order by project_id""",
+            (ORG_ID,),
+        )
+        project_resolver, projects = _project_resolver_from_rows(await cur.fetchall())
+        project_name_by_id = {project.project_id: project.name for project in projects}
 
     def canonical_project_name(value: Any) -> str:
         token = _text(value)

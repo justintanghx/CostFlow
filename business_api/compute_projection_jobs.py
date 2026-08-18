@@ -7,6 +7,7 @@ import asyncio
 import json
 import os
 import signal
+import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any
@@ -85,6 +86,7 @@ ProjectionHandler = Callable[[Any, dict[str, Any]], Awaitable[ProjectionResult]]
 # receipt jobs. Shipping workers take the transaction-scoped shared form while
 # claiming, so the terminal can own exact targets without stopping a process.
 TERMINAL_JOB_RECEIPT_LOCK = 0x4346_4A52
+REQUIRED_PROJECTION_BOOTSTRAP_LOCK = 0x4346_4250
 
 _COMPUTE_JOB_DEPENDENCY_ORDER = (
     SOURCE_FINGERPRINT_JOB_TYPE,
@@ -360,6 +362,320 @@ PERSISTED_OUTPUT_HANDLERS: dict[str, ProjectionHandler] = {
     APPLY_AI_COST_ANALYSIS_JOB_TYPE: apply_ai_cost_analysis,
     COST_CODE_SCAN_JOB_TYPE: scan_cost_code_projection_changes,
 }
+
+
+def _projection_bootstrap_recheck_due(
+    *,
+    checked_since_work: bool,
+    next_check: float,
+    now: float | None = None,
+) -> bool:
+    """Keep deferred repairs reachable when another worker owns active work."""
+
+    current = time.monotonic() if now is None else float(now)
+    return not checked_since_work or current >= float(next_check)
+
+
+async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]:
+    """Queue a complete repair chain for missing or inconsistent projections.
+
+    Existing databases can predate one or more derived outputs, or contain a
+    manifest whose row/batch identity no longer matches its persisted rows.
+    The worker repairs the same source and organization-wide coverage contract
+    used by authoritative reads; it must not merely notice that *some* output
+    row exists.  A transaction advisory lock plus active-job deferral keeps
+    concurrent worker starts from producing competing repair chains.
+    """
+
+    await cur.execute(
+        "select pg_advisory_xact_lock(%s)",
+        (REQUIRED_PROJECTION_BOOTSTRAP_LOCK,),
+    )
+    await cur.execute(
+        """
+        with source_state as (
+          select manifest.source_key,manifest.source_batch_id,manifest.row_count,
+            (select count(*) from source_transactions source
+             where source.org_id='local'
+               and source.source_key=manifest.source_key
+               and coalesce(source.is_deleted,0)=0) as active_row_count,
+            (select count(*) from business_source_fingerprint_rows fingerprint
+             where fingerprint.org_id='local'
+               and fingerprint.source_key=manifest.source_key) as fingerprint_row_count,
+            (select count(*) from business_flow_projection_rows flow
+             where flow.org_id='local'
+               and flow.source_key=manifest.source_key) as flow_row_count,
+            (select output.source_batch_id
+             from business_source_fingerprint_outputs output
+             where output.source_key=manifest.source_key
+             order by output.created_at desc,output.output_revision desc limit 1)
+               as fingerprint_batch_id,
+            (select output.source_batch_id
+             from business_flow_projection_outputs output
+             where output.source_key=manifest.source_key
+             order by output.created_at desc,output.output_revision desc limit 1)
+               as flow_batch_id,
+            (select count(*) from source_transactions source
+             where source.org_id='local'
+               and source.source_key=manifest.source_key
+               and coalesce(source.is_deleted,0)=0
+               and not exists (
+                 select 1 from business_source_fingerprint_rows fingerprint
+                 where fingerprint.org_id='local'
+                   and fingerprint.source_key=source.source_key
+                   and fingerprint.record_key=source.record_key
+               )) as fingerprint_missing_count,
+            (select count(*) from source_transactions source
+             where source.org_id='local'
+               and source.source_key=manifest.source_key
+               and coalesce(source.is_deleted,0)=0
+               and not exists (
+                 select 1 from business_flow_projection_rows flow
+                 where flow.org_id='local'
+                   and flow.source_key=source.source_key
+                   and flow.record_key=source.record_key
+               )) as flow_missing_count
+          from business_source_snapshot_manifests manifest
+        )
+        select source_key,source_batch_id,row_count
+        from source_state state
+        where (
+             active_row_count<>row_count
+          or fingerprint_row_count<>row_count
+          or flow_row_count<>row_count
+          or fingerprint_batch_id is distinct from source_batch_id
+          or flow_batch_id is distinct from source_batch_id
+          or fingerprint_missing_count<>0
+          or flow_missing_count<>0
+        )
+        order by source_key
+        """
+    )
+    repair_sources = [dict(row) for row in await cur.fetchall()]
+    foundational_types = (
+        SOURCE_FINGERPRINT_JOB_TYPE,
+        FLOW_JOB_TYPE,
+        VENDOR_RESOLUTION_JOB_TYPE,
+        SUPPLIER_ROLLUP_JOB_TYPE,
+        CONTRACT_ROLLUP_JOB_TYPE,
+        PROJECT_ROLLUP_JOB_TYPE,
+    )
+    await cur.execute(
+        """
+        with revisions as (
+          select
+            coalesce(max(revision) filter (where projection_key='vendor_resolution'),0)
+              as vendor_revision,
+            coalesce(max(revision) filter (where projection_key='supplier_rollup'),0)
+              as supplier_revision,
+            coalesce(max(revision) filter (where projection_key='project_rollup'),0)
+              as project_revision
+          from business_projection_revisions
+        ), coverage as (
+          select
+            (select count(distinct (leaf.source_key,leaf.record_key))
+             from business_flow_projection_leaf_rows leaf
+             join source_transactions source
+               on source.source_key=leaf.source_key
+              and source.record_key=leaf.record_key
+              and coalesce(source.is_deleted,0)=0
+             where leaf.org_id='local' and leaf.is_leaf=true) as active_leaf_count,
+            (select count(*) from business_vendor_resolution_rows
+             where org_id='local') as vendor_row_count,
+            (select count(distinct (resolution.source_key,resolution.record_key))
+             from business_vendor_resolution_rows resolution
+             join business_flow_projection_leaf_rows leaf
+               on leaf.org_id=resolution.org_id
+              and leaf.source_key=resolution.source_key
+              and leaf.record_key=resolution.record_key
+              and leaf.is_leaf=true
+             join source_transactions source
+               on source.source_key=leaf.source_key
+              and source.record_key=leaf.record_key
+              and coalesce(source.is_deleted,0)=0
+             where resolution.org_id='local'
+               and resolution.source_batch_id is not distinct from source.source_batch_id
+               and resolution.flow_output_revision=leaf.output_revision
+               and resolution.effective_match_key is not null) as current_vendor_count,
+            (select count(*) from business_supplier_rollup_rows
+             where org_id='local') as supplier_row_count,
+            (select count(*) from business_project_rollup_rows
+             where org_id='local') as project_row_count,
+            (select count(*) from business_contract_rollup_rows
+             where org_id='local') as contract_row_count,
+            revisions.*,
+            (select output_revision from business_vendor_resolution_outputs
+             order by created_at desc,output_revision desc limit 1) as vendor_output_revision,
+            (select row_count from business_vendor_resolution_outputs
+             order by created_at desc,output_revision desc limit 1) as vendor_output_rows,
+            (select output_revision from business_supplier_rollup_outputs
+             order by created_at desc,output_revision desc limit 1) as supplier_output_revision,
+            (select vendor_resolution_revision from business_supplier_rollup_outputs
+             order by created_at desc,output_revision desc limit 1) as supplier_vendor_revision,
+            (select row_count from business_supplier_rollup_outputs
+             order by created_at desc,output_revision desc limit 1) as supplier_output_rows,
+            (select output_revision from business_project_rollup_outputs
+             order by created_at desc,output_revision desc limit 1) as project_output_revision,
+            (select row_count from business_project_rollup_outputs
+             order by created_at desc,output_revision desc limit 1) as project_output_rows,
+            (select row_count from business_contract_rollup_outputs
+             where project_ids='[]'::jsonb
+             order by created_at desc,output_revision desc limit 1) as contract_output_rows
+          from revisions
+        )
+        select
+          exists(
+            select 1 from business_compute_jobs job
+            where job.job_type=any(%s::text[])
+              and (job.status in ('queued','leased','running')
+                or (job.status='failed' and job.attempts < job.max_attempts))
+          ) as foundational_job_active,
+          active_leaf_count<>vendor_row_count
+            or active_leaf_count<>current_vendor_count
+            or vendor_revision is distinct from vendor_output_revision
+            or vendor_row_count is distinct from vendor_output_rows as vendor_missing,
+          supplier_revision is distinct from supplier_output_revision
+            or vendor_revision is distinct from supplier_vendor_revision
+            or supplier_row_count is distinct from supplier_output_rows as supplier_missing,
+          project_revision is distinct from project_output_revision
+            or project_row_count is distinct from project_output_rows as project_rollup_missing,
+          contract_output_rows is null
+            or contract_row_count is distinct from contract_output_rows as contract_rollup_missing
+        from coverage
+        """,
+        (list(foundational_types),),
+    )
+    state = dict(await cur.fetchone() or {})
+    if bool(state.get("foundational_job_active")):
+        return ()
+
+    global_job_types: list[str] = []
+    if repair_sources or bool(state.get("vendor_missing")):
+        global_job_types.extend(
+            [VENDOR_RESOLUTION_JOB_TYPE, SUPPLIER_ROLLUP_JOB_TYPE, PROJECT_ROLLUP_JOB_TYPE]
+        )
+    elif bool(state.get("supplier_missing")):
+        global_job_types.extend([SUPPLIER_ROLLUP_JOB_TYPE, PROJECT_ROLLUP_JOB_TYPE])
+    elif bool(state.get("project_rollup_missing")):
+        global_job_types.append(PROJECT_ROLLUP_JOB_TYPE)
+    if bool(state.get("contract_rollup_missing")):
+        global_job_types.append(CONTRACT_ROLLUP_JOB_TYPE)
+    if not repair_sources and not global_job_types:
+        return ()
+
+    await cur.execute(
+        """select project_id from cloud_project_master
+        where org_id='local' and coalesce(is_deleted,0)=0
+        order by project_id"""
+    )
+    project_ids = [str(row.get("project_id") or "").strip() for row in await cur.fetchall()]
+
+    from psycopg.types.json import Jsonb
+
+    operation_id = f"projection-bootstrap-{uuid.uuid4().hex}"
+    audit_id = uuid.uuid4().hex
+    diagnostics_id = uuid.uuid4().hex
+    await cur.execute(
+        """
+        insert into business_mutations(
+          audit_id,operation_id,diagnostics_id,user_id,entity_key,
+          client_mutation_id,actor_session_id,idempotency_key,operation,
+          entity_type,entity_id,base_revision,revision,guard_revisions,
+          payload,impact,authoritative_result,expected_revision,
+          revision_scope,field_key
+        ) values (%s,%s,%s,'system:projection-bootstrap',%s,%s,'',%s,
+                  'bootstrap','compute_projection',%s,0,0,'{}'::jsonb,
+                  %s,%s,%s,0,'collection','')
+        """,
+        (
+            audit_id,
+            operation_id,
+            diagnostics_id,
+            f"projection-bootstrap:{operation_id}",
+            operation_id,
+            operation_id,
+            operation_id,
+            Jsonb(
+                {
+                    "repair_sources": [row["source_key"] for row in repair_sources],
+                    "required_outputs": list(dict.fromkeys(global_job_types)),
+                }
+            ),
+            Jsonb(
+                {
+                    "compute_jobs": [
+                        *(
+                            [SOURCE_FINGERPRINT_JOB_TYPE, FLOW_JOB_TYPE]
+                            if repair_sources
+                            else []
+                        ),
+                        *global_job_types,
+                    ]
+                }
+            ),
+            Jsonb({"status": "queued", "source_count": len(repair_sources)}),
+        ),
+    )
+    queued_types: list[str] = []
+    for source in repair_sources:
+        for job_type in (SOURCE_FINGERPRINT_JOB_TYPE, FLOW_JOB_TYPE):
+            job_id = uuid.uuid4().hex
+            source_key = str(source.get("source_key") or "").strip()
+            source_batch_id = str(source.get("source_batch_id") or "").strip()
+            row_count = int(source.get("row_count") or 0)
+            await cur.execute(
+                """
+                insert into business_compute_jobs(
+                  job_id,audit_id,operation_id,diagnostics_id,job_type,
+                  cache_scopes,project_ids,source_key,source_batch_id,
+                  source_detail,rows_imported,rows_skipped,status,idempotency_key,
+                  request_scope,request_payload,client_job_id
+                ) values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,0,'queued',%s,%s,%s,'')
+                """,
+                (
+                    job_id,
+                    audit_id,
+                    operation_id,
+                    diagnostics_id,
+                    job_type,
+                    Jsonb(["source", "project", "global"]),
+                    Jsonb(project_ids),
+                    source_key,
+                    source_batch_id,
+                    "missing or inconsistent source projection coverage",
+                    row_count,
+                    f"{operation_id}:{source_key}:{source_batch_id}:{job_type}",
+                    Jsonb({"source_key": source_key}),
+                    Jsonb({"reason": "missing_required_source_projection"}),
+                ),
+            )
+            queued_types.append(job_type)
+    for job_type in global_job_types:
+        job_id = uuid.uuid4().hex
+        await cur.execute(
+            """
+            insert into business_compute_jobs(
+              job_id,audit_id,operation_id,diagnostics_id,job_type,
+              cache_scopes,project_ids,source_key,source_batch_id,
+              source_detail,rows_imported,rows_skipped,status,idempotency_key,
+              request_scope,request_payload,client_job_id
+            ) values (%s,%s,%s,%s,%s,%s,%s,'','','',0,0,'queued',%s,%s,%s,'')
+            """,
+            (
+                job_id,
+                audit_id,
+                operation_id,
+                diagnostics_id,
+                job_type,
+                Jsonb(["global"]),
+                Jsonb([] if job_type == CONTRACT_ROLLUP_JOB_TYPE else project_ids),
+                f"{operation_id}:{job_type}",
+                Jsonb({"bootstrap": True, "required_output": job_type}),
+                Jsonb({"reason": "missing_required_projection_output"}),
+            ),
+        )
+        queued_types.append(job_type)
+    return tuple(dict.fromkeys(queued_types))
 
 
 async def claim_compute_job(
@@ -1081,7 +1397,35 @@ async def run_compute_projection_worker(
     stopping = stop_event or asyncio.Event()
     clean_worker_id = str(worker_id or "").strip() or f"projection-worker-{uuid.uuid4().hex}"
     control = PostgresJobRuntimeControl(pool, lease_seconds=lease_seconds)
+
+    async def queue_required_bootstrap() -> tuple[str, ...]:
+        connection = await pool.acquire()
+        async with connection as conn:
+            async with conn.cursor() as cur:
+                queued = await ensure_required_projection_bootstrap_jobs(cur)
+            await conn.commit()
+        return queued
+
+    def publish_bootstrap(queued: tuple[str, ...]) -> None:
+        if not queued:
+            return
+        print(
+            json.dumps(
+                {
+                    "event": "required_projection_bootstrap_queued",
+                    "worker_id": clean_worker_id,
+                    "job_types": list(queued),
+                },
+                separators=(",", ":"),
+            ),
+            flush=True,
+        )
+
     try:
+        bootstrap_jobs = await queue_required_bootstrap()
+        publish_bootstrap(bootstrap_jobs)
+        bootstrap_checked_since_work = True
+        next_bootstrap_check = time.monotonic() + 5.0
         while not stopping.is_set():
             connection = await pool.acquire()
             async with connection as conn:
@@ -1094,6 +1438,7 @@ async def run_compute_projection_worker(
                     control=control,
                 )
             if result.attempted:
+                bootstrap_checked_since_work = False
                 print(
                     json.dumps(
                         {
@@ -1108,6 +1453,16 @@ async def run_compute_projection_worker(
                     flush=True,
                 )
                 continue
+            if _projection_bootstrap_recheck_due(
+                checked_since_work=bootstrap_checked_since_work,
+                next_check=next_bootstrap_check,
+            ):
+                bootstrap_jobs = await queue_required_bootstrap()
+                bootstrap_checked_since_work = True
+                next_bootstrap_check = time.monotonic() + 5.0
+                if bootstrap_jobs:
+                    publish_bootstrap(bootstrap_jobs)
+                    continue
             try:
                 await asyncio.wait_for(
                     stopping.wait(),

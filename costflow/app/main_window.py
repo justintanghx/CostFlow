@@ -2163,6 +2163,22 @@ class MainWindow(
         ctx_widget.setObjectName("CtxToolbar")  # Phase3c premium: 药丸式按钮
         ctx_widget.setLayout(ctx_toolbar)
         data_layout.addWidget(ctx_widget)
+
+        self._v2_data_state_banner = QLabel("", data_widget)
+        self._v2_data_state_banner.setObjectName("DataStateBanner")
+        self._v2_data_state_banner.setWordWrap(True)
+        self._v2_data_state_banner.setAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        )
+        self._v2_data_state_banner.setVisible(False)
+        data_layout.addWidget(self._v2_data_state_banner)
+        self._v2_data_state_progress = QProgressBar(data_widget)
+        self._v2_data_state_progress.setObjectName("DataStateProgress")
+        self._v2_data_state_progress.setRange(0, 0)
+        self._v2_data_state_progress.setTextVisible(False)
+        self._v2_data_state_progress.setFixedHeight(4)
+        self._v2_data_state_progress.setVisible(False)
+        data_layout.addWidget(self._v2_data_state_progress)
         # Phase6 指标卡条(FreshCart 式): 仅成本汇总顶部显示一排 KPI 卡, 默认隐藏。
         try:
             from costflow.views.shell.metric_cards import MetricCardStrip

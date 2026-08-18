@@ -6,6 +6,7 @@ import base64
 import json
 import uuid
 from dataclasses import replace
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from costflow.field_catalog import maybe_field, standard_field_key_for_grid_key
@@ -1100,6 +1101,10 @@ class CloudAuthorityMixin:
             mode,
             t("status.cloud.loading_snapshot"),
         )
+        self._v2_set_data_state_banner(
+            t("status.cloud.loading_snapshot"),
+            tone="loading",
+        )
         if mode == ViewMode.FLOW:
             self._v2_cloud_flow_scope = scope
             self._v2_cloud_flow_generation = generation
@@ -1247,6 +1252,10 @@ class CloudAuthorityMixin:
                     requirements=reasons,
                 )
             self._v2_publish_cloud_empty_state(mode, message)
+            self._v2_set_data_state_banner(
+                message,
+                tone="loading" if snapshot_state == "building" else "error",
+            )
             hint = getattr(self, "lbl_table_hint", None)
             if hint is not None:
                 hint.setStyleSheet(f"color: {color}; font-weight: bold;")
@@ -1320,6 +1329,7 @@ class CloudAuthorityMixin:
                 if not local_repaint:
                     self._v2_ensure_cloud_change_listener(scope, snapshot)
                 self._v2_restore_cloud_mutation_failure_hint()
+                self._v2_set_data_state_banner("")
             else:
                 state.discard(scope, generation)
             return
@@ -1464,6 +1474,13 @@ class CloudAuthorityMixin:
                     )
                 )
             hint.setStyleSheet("color: #107c41; font-weight: bold;")
+        if snapshot_state == "verified_empty":
+            self._v2_set_data_state_banner(
+                t("status.cloud.current_scope_empty"),
+                tone="empty",
+            )
+        else:
+            self._v2_set_data_state_banner("")
         self._v2_update_transient_read_only_state()
         if not local_repaint:
             self._v2_ensure_cloud_change_listener(scope, snapshot)
@@ -2666,6 +2683,36 @@ class CloudAuthorityMixin:
         if hint is not None:
             hint.setText(str(message))
             hint.setStyleSheet("color: #b3261e; font-weight: bold;")
+        self._v2_set_data_state_banner(str(message), tone="error")
+
+    def _v2_set_data_state_banner(self, message: str, *, tone: str = "error") -> None:
+        """Publish loading, empty, or failure state inside the data card."""
+
+        banner = getattr(self, "_v2_data_state_banner", None)
+        if banner is None:
+            return
+        progress = getattr(self, "_v2_data_state_progress", None)
+        clean_message = str(message or "").strip()
+        banner.setText(clean_message)
+        if not clean_message:
+            banner.setVisible(False)
+            if progress is not None:
+                progress.setVisible(False)
+            return
+        palette = {
+            "loading": ("#7a4b00", "#fff7e6", "#f0c36d"),
+            "empty": ("#315d44", "#eef8f1", "#a9d7b7"),
+            "error": ("#8a1c1c", "#fff1f0", "#efaaa6"),
+        }
+        foreground, background, border = palette.get(tone, palette["error"])
+        banner.setStyleSheet(
+            "font-size: 13px; font-weight: 600; padding: 10px 12px; "
+            f"color: {foreground}; background: {background}; "
+            f"border: 1px solid {border}; border-radius: 7px;"
+        )
+        banner.setVisible(True)
+        if progress is not None:
+            progress.setVisible(tone == "loading")
 
     def _v2_clear_cloud_publication_state(self, mode: ViewMode) -> None:
         """Remove every UI-side reference to the rejected or stale revision."""
@@ -2725,6 +2772,7 @@ class CloudAuthorityMixin:
         )
         columns = visible_columns(mode, effective_hidden)
         all_keys = {column.key for column in columns}
+        column_by_key = {column.key: column for column in columns}
         presentation = getattr(snapshot, "presentation", {}) or {}
         contract = presentation.get("contract") if isinstance(presentation, dict) else {}
         raw_aliases = contract.get("field_aliases") if isinstance(contract, dict) else {}
@@ -2763,6 +2811,12 @@ class CloudAuthorityMixin:
                     value,
                     field_key=str(key),
                     source_values=source_values,
+                    is_amount=bool(
+                        getattr(column_by_key.get(str(key)), "is_amount", False)
+                    ),
+                    is_percent=bool(
+                        getattr(column_by_key.get(str(key)), "is_percent", False)
+                    ),
                 )
                 for key, value in display_values.items()
             }
@@ -2834,13 +2888,12 @@ class CloudAuthorityMixin:
         contract = presentation.get("contract") if isinstance(presentation, dict) else {}
         raw_aliases = contract.get("field_aliases") if isinstance(contract, dict) else {}
         contract_aliases = raw_aliases if isinstance(raw_aliases, dict) else {}
-        visible_keys = {
-            column.key
-            for column in visible_columns(
-                mode,
-                getattr(self, "_v2_hidden_keys", set()),
-            )
-        }
+        visible_columns_for_mode = visible_columns(
+            mode,
+            getattr(self, "_v2_hidden_keys", set()),
+        )
+        visible_keys = {column.key for column in visible_columns_for_mode}
+        column_by_key = {column.key: column for column in visible_columns_for_mode}
         seen: set[int] = set()
 
         def rehydrate(rows) -> None:
@@ -2875,6 +2928,12 @@ class CloudAuthorityMixin:
                             value,
                             field_key=str(key),
                             source_values=source_values,
+                            is_amount=bool(
+                                getattr(column_by_key.get(str(key)), "is_amount", False)
+                            ),
+                            is_percent=bool(
+                                getattr(column_by_key.get(str(key)), "is_percent", False)
+                            ),
                         )
                         for key, value in display_values.items()
                     }
@@ -3688,6 +3747,8 @@ def _display_value(
     *,
     field_key: str = "",
     source_values: dict[str, Any] | None = None,
+    is_amount: bool = False,
+    is_percent: bool = False,
 ) -> str:
     from costflow.constants import (
         BUCKET_TRANSLATION_KEYS,
@@ -3847,6 +3908,18 @@ def _display_value(
         if str(value or "").strip() in {"子行", "sub", "sub_row", "yes", "true", "1"}:
             return t("project.row_type.sub")
         return ""
+    if (is_amount or is_percent) and not isinstance(value, bool):
+        raw_number = "" if value is None else str(value).strip()
+        already_percent = raw_number.endswith("%")
+        try:
+            numeric = Decimal(raw_number.removesuffix("%").replace(",", ""))
+        except (InvalidOperation, ValueError):
+            numeric = None
+        if numeric is not None and numeric.is_finite():
+            if is_percent:
+                display_percent = numeric if already_percent else numeric * Decimal(100)
+                return f"{display_percent:.2f}%"
+            return f"{numeric:,.2f}"
     text_value = str(value)
     # Synthetic supplier buckets are system semantics, but an arbitrary field
     # whose business value happens to equal the reserved token is still business
