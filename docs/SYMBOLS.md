@@ -6032,51 +6032,51 @@ _Online cloud login gates that publish only active server sessions.._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `_login_failure_message `(private)`` | 46 |  |
-| function | `_disconnect_login_worker `(private)`` | 61 |  |
-| function | `_release_detached_login_worker `(private)`` | 69 |  |
-| function | `_cancel_login_worker `(private)`` | 77 | Detach a closing login surface from its exact originating worker. |
-| class | `CloudLoginDialog` | 100 |  |
-| method | `CloudLoginDialog.__init__ `(private)`` | 101 |  |
-| method | `CloudLoginDialog._build_ui `(private)`` | 112 |  |
-| method | `CloudLoginDialog._restore_config `(private)`` | 162 |  |
-| method | `CloudLoginDialog._account_creation_disabled_notice `(private)`` | 175 |  |
-| method | `CloudLoginDialog._on_login `(private)`` | 182 |  |
-| method | `CloudLoginDialog._legacy_login_ready `(private)`` | 224 |  |
-| method | `CloudLoginDialog._legacy_login_failed `(private)`` | 235 |  |
-| method | `CloudLoginDialog._login_worker_finished `(private)`` | 245 |  |
-| method | `CloudLoginDialog.reject` | 251 |  |
-| method | `CloudLoginDialog.closeEvent` | 255 |  |
-| class | `LoginForm` | 286 | 可复用的 Phase 9A 登录表单 —— 现代 pill 卡片。 |
-| method | `LoginForm.__init__ `(private)`` | 302 |  |
-| method | `LoginForm._pill `(private)`` | 314 |  |
-| method | `LoginForm._build_ui `(private)`` | 332 |  |
-| method | `LoginForm._prefill_remembered `(private)`` | 377 | Pre-fill the username when a prior online login was remembered. |
-| method | `LoginForm._on_offline `(private)`` | 408 | 2.2.2 is cloud-authoritative and never admits an offline identity. |
-| method | `LoginForm._build_signin_page `(private)`` | 413 |  |
-| method | `LoginForm._forgot_stub `(private)`` | 464 |  |
-| method | `LoginForm._error `(private)`` | 467 |  |
-| method | `LoginForm._on_login `(private)`` | 472 |  |
-| method | `LoginForm._login_ready `(private)`` | 513 |  |
-| method | `LoginForm._login_failed `(private)`` | 546 |  |
-| method | `LoginForm._login_worker_finished `(private)`` | 552 |  |
-| method | `LoginForm.cancel_login` | 558 |  |
-| method | `LoginForm.closeEvent` | 561 |  |
-| class | `LoginGateDialog` | 566 | 登录小弹窗 —— 现在只包一层 :class:`LoginForm`（逻辑全在 form 里）。 |
-| method | `LoginGateDialog.__init__ `(private)`` | 576 |  |
-| method | `LoginGateDialog.offline_login` | 590 |  |
-| method | `LoginGateDialog.session_result` | 594 |  |
-| method | `LoginGateDialog.edt_username` | 598 |  |
-| method | `LoginGateDialog.edt_password` | 602 |  |
-| method | `LoginGateDialog.chk_remember_pw` | 606 |  |
-| method | `LoginGateDialog.btn_offline` | 610 |  |
-| method | `LoginGateDialog._on_offline `(private)`` | 613 |  |
-| method | `LoginGateDialog.reject` | 616 |  |
-| method | `LoginGateDialog.closeEvent` | 620 |  |
-| function | `_apply_session `(private)`` | 625 | Apply the online cloud identity without creating local authority rows. |
-| function | `_apply_session_readonly_reason `(private)`` | 655 | Attach or clear a stable offline/read-only reason code on the window. |
-| function | `_configure_cloud_authority `(private)`` | 663 | Bind the deep runtime to the server-issued account and tenant scope. |
-| function | `run_login_gate` | 699 | Startup login gate (Phase 1 登录). Return ``True`` to proceed, ``False`` to exit. |
+| function | `_login_failure_message `(private)`` | 47 |  |
+| function | `_disconnect_login_worker `(private)`` | 62 |  |
+| function | `_release_detached_login_worker `(private)`` | 70 |  |
+| function | `_cancel_login_worker `(private)`` | 78 | Detach a closing login surface from its exact originating worker. |
+| class | `CloudLoginDialog` | 101 |  |
+| method | `CloudLoginDialog.__init__ `(private)`` | 102 |  |
+| method | `CloudLoginDialog._build_ui `(private)`` | 113 |  |
+| method | `CloudLoginDialog._restore_config `(private)`` | 163 |  |
+| method | `CloudLoginDialog._account_creation_disabled_notice `(private)`` | 176 |  |
+| method | `CloudLoginDialog._on_login `(private)`` | 183 |  |
+| method | `CloudLoginDialog._legacy_login_ready `(private)`` | 225 |  |
+| method | `CloudLoginDialog._legacy_login_failed `(private)`` | 236 |  |
+| method | `CloudLoginDialog._login_worker_finished `(private)`` | 246 |  |
+| method | `CloudLoginDialog.reject` | 252 |  |
+| method | `CloudLoginDialog.closeEvent` | 256 |  |
+| class | `LoginForm` | 287 | 可复用的 Phase 9A 登录表单 —— 现代 pill 卡片。 |
+| method | `LoginForm.__init__ `(private)`` | 303 |  |
+| method | `LoginForm._pill `(private)`` | 315 |  |
+| method | `LoginForm._build_ui `(private)`` | 333 |  |
+| method | `LoginForm._prefill_remembered `(private)`` | 378 | Pre-fill the username when a prior online login was remembered. |
+| method | `LoginForm._on_offline `(private)`` | 409 | 2.2.2 is cloud-authoritative and never admits an offline identity. |
+| method | `LoginForm._build_signin_page `(private)`` | 414 |  |
+| method | `LoginForm._forgot_stub `(private)`` | 465 |  |
+| method | `LoginForm._error `(private)`` | 468 |  |
+| method | `LoginForm._on_login `(private)`` | 473 |  |
+| method | `LoginForm._login_ready `(private)`` | 514 |  |
+| method | `LoginForm._login_failed `(private)`` | 547 |  |
+| method | `LoginForm._login_worker_finished `(private)`` | 553 |  |
+| method | `LoginForm.cancel_login` | 559 |  |
+| method | `LoginForm.closeEvent` | 562 |  |
+| class | `LoginGateDialog` | 567 | 登录小弹窗 —— 现在只包一层 :class:`LoginForm`（逻辑全在 form 里）。 |
+| method | `LoginGateDialog.__init__ `(private)`` | 577 |  |
+| method | `LoginGateDialog.offline_login` | 591 |  |
+| method | `LoginGateDialog.session_result` | 595 |  |
+| method | `LoginGateDialog.edt_username` | 599 |  |
+| method | `LoginGateDialog.edt_password` | 603 |  |
+| method | `LoginGateDialog.chk_remember_pw` | 607 |  |
+| method | `LoginGateDialog.btn_offline` | 611 |  |
+| method | `LoginGateDialog._on_offline `(private)`` | 614 |  |
+| method | `LoginGateDialog.reject` | 617 |  |
+| method | `LoginGateDialog.closeEvent` | 621 |  |
+| function | `_apply_session `(private)`` | 626 | Apply the online cloud identity without creating local authority rows. |
+| function | `_apply_session_readonly_reason `(private)`` | 656 | Attach or clear a stable offline/read-only reason code on the window. |
+| function | `_configure_cloud_authority `(private)`` | 664 | Bind the deep runtime to the server-issued account and tenant scope. |
+| function | `run_login_gate` | 700 | Startup login gate (Phase 1 登录). Return ``True`` to proceed, ``False`` to exit. |
 
 ### `costflow/views/cloud_revision_conflict_dialog.py`
 
