@@ -8,7 +8,6 @@ JSON-only widget contracts.  The desktop only renders these structures.
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Callable, Mapping, Sequence
 from datetime import date, datetime, timedelta
@@ -56,9 +55,7 @@ def payment_widget_payload(
             )
         }
     events = _dynamic_events(fetchall, org_id=org_id, project_ids=projects)
-    semantic_timelines = {
-        granularity: _timelines(events, granularity=granularity) for granularity in GRANULARITIES
-    }
+    semantic_timelines = _timelines_by_granularity(events)
     legacy_timelines = {
         granularity: {
             project_id: _legacy_payment_timeline(timeline, granularity=granularity)
@@ -375,11 +372,6 @@ def _p1_financial_amounts(
     budget_totals: dict[str, float] = {}
     incurred_totals: dict[str, float] = {}
     dictionary_codes = list(dictionaries)
-    contract_codes_by_project = _p1_contract_codes(
-        fetchall,
-        org_id=org_id,
-        project_ids=project_ids,
-    )
     parent_codes = {
         ancestor
         for code in dictionary_codes
@@ -402,7 +394,12 @@ def _p1_financial_amounts(
             if isinstance(fact, Mapping) and _text(fact.get("cost_code"))
         }
         project_amounts: dict[str, dict[str, Any]] = {}
-        for code in [*dictionary_codes, *[value for value in facts if value not in dictionaries]]:
+        # ``all_codes`` carries the complete dictionary for empty-row rendering.
+        # Amount maps stay sparse: serializing every zero-valued dictionary code
+        # for every project makes an organization Payment page quadratic without
+        # adding product information.
+        fact_codes = [code for code in dictionary_codes if code in facts]
+        for code in [*fact_codes, *[value for value in facts if value not in dictionaries]]:
             fact = facts.get(code, {})
             has_level_value = any(
                 _float(fact.get(field))
@@ -443,7 +440,7 @@ def _p1_financial_amounts(
                 "fee_category": classify_fee_category(
                     code,
                     description,
-                    1.0 if code in contract_codes_by_project.get(project_id, set()) else 0.0,
+                    _float(fact.get("own_contract_amount")),
                 ),
             }
         amounts[project_id] = project_amounts
@@ -452,81 +449,6 @@ def _p1_financial_amounts(
     if set(amounts) != set(project_ids):
         return None, {}, {}
     return amounts, budget_totals, incurred_totals
-
-
-def _p1_contract_codes(
-    fetchall: QueryRunner,
-    *,
-    org_id: str,
-    project_ids: tuple[str, ...],
-) -> dict[str, set[str]]:
-    from .financial_authority import p1_effective_in_dynamic
-
-    rows = fetchall(
-        """with scoped_records as materialized (
-          select scoped.org_id,scoped.source_key,scoped.record_key,
-                 min(scoped.recognized_project_id) as project_id
-          from business_flow_projection_leaf_rows scoped
-          where scoped.org_id=%s
-            and scoped.is_leaf=true
-            and scoped.recognized_project_id=any(%s::text[])
-          group by scoped.org_id,scoped.source_key,scoped.record_key
-        )
-        select scope.project_id,
-                 coalesce(nullif(leaf.recognized_cost_code,''),leaf.cost_code)
-                   as cost_code,
-                 source.flow_type,source.status,
-                 coalesce(dynamic.value,'') as dynamic_override,
-                 coalesce(override.contract_ids_json,
-                          attribution.contract_ids_json,'[]') as contract_ids_json
-        from scoped_records scope
-        join business_flow_projection_leaf_rows leaf
-          on leaf.org_id=scope.org_id
-         and leaf.source_key=scope.source_key
-         and leaf.record_key=scope.record_key
-        join source_transactions source
-          on source.source_key=leaf.source_key
-         and source.record_key=leaf.record_key
-         and coalesce(source.is_deleted,0)=0
-        left join cell_state dynamic
-          on dynamic.org_id=leaf.org_id
-         and dynamic.record_id=leaf.record_id
-         and dynamic."column"='include_in_dynamic'
-         and coalesce(dynamic.is_deleted,0)=0
-        left join cloud_contract_row_overrides override
-          on override.org_id=leaf.org_id and override.row_id=leaf.row_id
-         and coalesce(override.is_deleted,0)=0
-        left join business_contract_attribution_rows attribution
-          on attribution.org_id=leaf.org_id
-         and attribution.row_id=leaf.row_id
-        where leaf.org_id=%s and leaf.is_leaf=true
-        order by scope.project_id,leaf.source_key,leaf.record_key,
-                 leaf.sort_order,leaf.row_id""",
-        (org_id, list(project_ids), org_id),
-    )
-    out: dict[str, set[str]] = {}
-    for row in rows:
-        raw_ids = row.get("contract_ids_json")
-        if isinstance(raw_ids, str):
-            try:
-                raw_ids = json.loads(raw_ids)
-            except json.JSONDecodeError:
-                raw_ids = []
-        if (
-            not isinstance(raw_ids, list)
-            or not raw_ids
-            or not p1_effective_in_dynamic(
-                row.get("flow_type"),
-                row.get("status"),
-                row.get("dynamic_override"),
-            )
-        ):
-            continue
-        project_id = _text(row.get("project_id"))
-        code = _text(row.get("cost_code"))
-        if project_id and code:
-            out.setdefault(project_id, set()).add(code)
-    return out
 
 
 def _dynamic_events(
@@ -547,8 +469,8 @@ def _dynamic_events(
            select leaf.project_id,
                   coalesce(nullif(leaf.recognized_cost_code,''),leaf.cost_code)
                     as cost_code,
-                  leaf.split_amount,
-                  source.request_no,source.flow_type,source.status,
+                   sum(leaf.split_amount) as split_amount,
+                   source.request_no,source.flow_type,source.status,
                   cell.value as dynamic_override
            from scoped_leaves leaf
            left join cell_state cell on cell.org_id=leaf.org_id
@@ -578,8 +500,11 @@ def _dynamic_events(
                    )
                  )
                )
-             offset 0
-           ) source""",
+              offset 0
+            ) source
+           group by leaf.project_id,
+                    coalesce(nullif(leaf.recognized_cost_code,''),leaf.cost_code),
+                    source.request_no,source.flow_type,source.status,cell.value""",
         (org_id, list(project_ids)),
     )
     events: list[tuple[str, str, date, float]] = []
@@ -599,14 +524,15 @@ def _dynamic_events(
                 )
             )
     off_process = fetchall(
-        """select parent.project_id,parent.cost_code,payment.amount,
+        """select parent.project_id,parent.cost_code,sum(payment.amount) as amount,
                   payment.paid_at as pay_date
            from cloud_off_process_payments payment
            join cloud_off_process_cost parent
              on parent.off_process_cost_id=payment.off_process_cost_id
            where payment.org_id=%s and parent.project_id=any(%s::text[])
-             and coalesce(payment.is_deleted,0)=0 and coalesce(parent.is_deleted,0)=0
-             and lower(coalesce(parent.include_in_dynamic,'')) not in ('no','false','0','否')""",
+              and coalesce(payment.is_deleted,0)=0 and coalesce(parent.is_deleted,0)=0
+              and lower(coalesce(parent.include_in_dynamic,'')) not in ('no','false','0','否')
+           group by parent.project_id,parent.cost_code,payment.paid_at""",
         (org_id, list(project_ids)),
     )
     for row in off_process:
@@ -728,30 +654,50 @@ def _is_dynamic(row: Mapping[str, Any]) -> bool:
 def _timelines(
     events: Sequence[tuple[str, str, date, float]], *, granularity: str
 ) -> dict[str, dict[str, Any]]:
-    grouped: dict[str, dict[str, dict[str, float]]] = {}
-    project_dates: dict[str, list[date]] = {}
+    return _timelines_by_granularity(events, granularities=(granularity,))[granularity]
+
+
+def _timelines_by_granularity(
+    events: Sequence[tuple[str, str, date, float]],
+    *,
+    granularities: Sequence[str] = GRANULARITIES,
+) -> dict[str, dict[str, dict[str, Any]]]:
+    clean_granularities = tuple(dict.fromkeys(granularities))
+    grouped: dict[str, dict[str, dict[str, dict[str, float]]]] = {
+        granularity: {} for granularity in clean_granularities
+    }
+    project_ranges: dict[str, tuple[date, date]] = {}
     for project_id, code, paid_at, amount in events:
-        period = _period_key(paid_at, granularity)
-        by_period = grouped.setdefault(project_id, {}).setdefault(code, {})
-        by_period[period] = round(by_period.get(period, 0.0) + amount, 2)
-        project_dates.setdefault(project_id, []).append(paid_at)
-    out: dict[str, dict[str, Any]] = {}
-    for project_id, codes in grouped.items():
-        dates = project_dates[project_id]
-        periods = _period_range(min(dates), max(dates), granularity)
-        by_code = {
-            code: {period: round(values.get(period, 0.0), 2) for period in periods}
-            for code, values in codes.items()
-        }
-        out[project_id] = {
-            "project_id": project_id,
-            "months": periods,
-            "by_code": by_code,
-            "code_total": {
-                code: round(sum(values.values()), 2) for code, values in by_code.items()
-            },
-        }
-    return out
+        old_range = project_ranges.get(project_id)
+        project_ranges[project_id] = (
+            (paid_at, paid_at)
+            if old_range is None
+            else (min(old_range[0], paid_at), max(old_range[1], paid_at))
+        )
+        for granularity in clean_granularities:
+            period = _period_key(paid_at, granularity)
+            by_period = grouped[granularity].setdefault(project_id, {}).setdefault(code, {})
+            by_period[period] = round(by_period.get(period, 0.0) + amount, 2)
+    output: dict[str, dict[str, dict[str, Any]]] = {}
+    for granularity, by_project in grouped.items():
+        timelines: dict[str, dict[str, Any]] = {}
+        for project_id, codes in by_project.items():
+            first, last = project_ranges[project_id]
+            periods = _period_range(first, last, granularity)
+            by_code = {
+                code: {period: round(values.get(period, 0.0), 2) for period in periods}
+                for code, values in codes.items()
+            }
+            timelines[project_id] = {
+                "project_id": project_id,
+                "months": periods,
+                "by_code": by_code,
+                "code_total": {
+                    code: round(sum(values.values()), 2) for code, values in by_code.items()
+                },
+            }
+        output[granularity] = timelines
+    return output
 
 
 def _metrics_matrix(

@@ -494,6 +494,8 @@ def test_dynamic_events_keep_each_leaf_amount_in_its_own_requested_project() -> 
     assert "btrim(coalesce(selected.flow_type,'')) in" in query
     assert "btrim(coalesce(selected.status,'')) in" in query
     assert "offset 0" in query
+    assert "sum(leaf.split_amount) as split_amount" in query
+    assert "group by leaf.project_id" in query
     assert "min(scoped.recognized_project_id)" not in query
     assert params == ("local", ["p1"])
 
@@ -976,6 +978,55 @@ def test_released_client_wire_keeps_legacy_display_aliases_for_semantic_values()
     )["rows"][0]["values"]
     assert legacy_off_process["op_include_dynamic"] == "否"
     assert current_off_process["op_include_dynamic"] == "no"
+
+
+def test_payment_p1_amounts_are_sparse_without_losing_dictionary_or_contract_semantics() -> None:
+    calls: list[str] = []
+
+    def fetchall(query: str, _params: tuple[Any, ...]) -> list[dict[str, Any]]:
+        normalized = " ".join(query.casefold().split())
+        calls.append(normalized)
+        if "from cloud_cost_code_dict" in normalized:
+            return [
+                {"code": "01-100", "description": "Concrete", "desc_zh": "混凝土"},
+                {"code": "02-100", "description": "Steel", "desc_zh": "钢材"},
+            ]
+        if "from cloud_project_master" in normalized:
+            return [{"project_id": "p1", "project_name": "Alpha"}]
+        if "from business_project_rollup_rows" in normalized:
+            return [
+                {
+                    "project_id": "p1",
+                    "output_revision": 7,
+                    "values": {
+                        "financial_authority_profile": "calculation_2_2_0_p1",
+                        "summary_budget_amount": 100,
+                        "summary_incurred_cost": 20,
+                        "financial_by_cost_code": [
+                            {
+                                "cost_code": "01-100",
+                                "own_budget_amount": 100,
+                                "own_incurred_amount": 20,
+                                "own_contract_amount": 50,
+                                "pending_amount": 80,
+                                "budget_overrun": 0,
+                                "budget_surplus": 0,
+                                "dynamic_amount": 100,
+                            }
+                        ],
+                    },
+                }
+            ]
+        if "from scoped_leaves leaf" in normalized or "cloud_off_process_payments" in normalized:
+            return []
+        raise AssertionError(normalized)
+
+    payment = payment_widget_payload(fetchall, org_id="local", project_ids=("p1",))
+
+    assert payment["all_codes"] == ["01-100", "02-100"]
+    assert set(payment["amounts_by_project"]["p1"]) == {"01-100"}
+    assert payment["amounts_by_project"]["p1"]["01-100"]["fee_category"] == "分包商费用"
+    assert not any("contract_ids_json" in query for query in calls)
 
 
 @pytest.mark.parametrize(

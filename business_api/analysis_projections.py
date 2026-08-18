@@ -2597,6 +2597,35 @@ def _payment_rows(
     derived_rows_cache: RevisionBoundAnalysisRowsCache | None,
     cache_key: AnalysisRowsCacheKey,
 ) -> list[dict[str, Any]]:
+    if derived_rows_cache is None:
+        ordered_projects = tuple(sorted(project_ids))
+        cursor_project = cursor_key.partition("\x1f")[0] if cursor_key else ""
+        start = next(
+            (
+                index
+                for index, project_id in enumerate(ordered_projects)
+                if not cursor_project or project_id >= cursor_project
+            ),
+            len(ordered_projects),
+        )
+        page: list[dict[str, Any]] = []
+        for offset in range(start, len(ordered_projects), 16):
+            project_batch = ordered_projects[offset : offset + 16]
+            page.extend(
+                _load_payment_rows(
+                    fetchall,
+                    org_id=org_id,
+                    project_ids=project_batch,
+                    record_keys=record_keys,
+                    granularity=granularity,
+                    cursor_key=cursor_key,
+                    limit=limit - len(page),
+                )
+            )
+            if len(page) >= limit:
+                break
+        return page
+
     def load_rows() -> list[dict[str, Any]]:
         return _load_payment_rows(
             fetchall,
@@ -2621,11 +2650,14 @@ def _load_payment_rows(
     project_ids: tuple[str, ...],
     record_keys: tuple[str, ...],
     granularity: str,
+    cursor_key: str = "",
+    limit: int | None = None,
 ) -> list[dict[str, Any]]:
     flow_rows = fetchall(
         """select leaf.recognized_project_id as project_id,
           coalesce(nullif(leaf.recognized_cost_code,''),leaf.cost_code) as cost_code,
-          leaf.split_amount,source.record_key,source.flow_type,source.status,source.request_no,
+          sum(leaf.split_amount) as split_amount,
+          source.flow_type,source.status,source.request_no,
           cell.value as dynamic_override,project.project_name,dict.description as cost_code_description,
           dict.desc_zh as cost_code_description_zh,rollup.values->>'summary_budget_amount' as budget_amount,
           rollup.values->>'summary_dynamic_cost' as dynamic_cost,
@@ -2642,11 +2674,18 @@ def _load_payment_rows(
         left join business_project_rollup_rows rollup on rollup.org_id=leaf.org_id and rollup.project_id=leaf.recognized_project_id
         where leaf.org_id=%s and leaf.is_leaf=true
           and coalesce(source.is_deleted,0)=0 and leaf.recognized_project_id=any(%s)
-          and (%s::text[] = '{}'::text[] or source.record_key=any(%s))""",
+          and (%s::text[] = '{}'::text[] or source.record_key=any(%s))
+        group by leaf.recognized_project_id,
+          coalesce(nullif(leaf.recognized_cost_code,''),leaf.cost_code),
+          source.flow_type,source.status,source.request_no,cell.value,
+          project.project_name,dict.description,dict.desc_zh,
+          rollup.values->>'summary_budget_amount',
+          rollup.values->>'summary_dynamic_cost',
+          rollup.values->>'summary_incurred_cost'""",
         (org_id, list(project_ids), list(record_keys), list(record_keys)),
     )
     off_process = fetchall(
-        """select parent.project_id,parent.cost_code,payment.amount,
+        """select parent.project_id,parent.cost_code,sum(payment.amount) as amount,
           payment.paid_at as pay_date,parent.project_name
         from cloud_off_process_payments payment
         join cloud_off_process_cost parent
@@ -2657,7 +2696,8 @@ def _load_payment_rows(
           and coalesce(parent.is_deleted,0)=0
           and parent.project_id=any(%s)
           and lower(coalesce(parent.include_in_dynamic,'')) not in
-              ('no','false','0','否')""",
+              ('no','false','0','否')
+        group by parent.project_id,parent.cost_code,payment.paid_at,parent.project_name""",
         (org_id, list(project_ids)),
     )
     grouped: dict[tuple[str, str, date], dict[str, Any]] = {}
@@ -2671,12 +2711,15 @@ def _load_payment_rows(
         row = dict(raw)
         _payment_add(grouped, ranges, row, _payment_date(row.get("pay_date")), granularity)
     rows: list[dict[str, Any]] = []
-    for project_id, (first, last) in ranges.items():
+    for project_id in sorted(ranges):
+        first, last = ranges[project_id]
         codes = sorted({code for pid, code, _period in grouped if pid == project_id})
         for code in codes:
             for period in _payment_periods(first, last, granularity):
                 item = grouped.get((project_id, code, period), {})
                 sort_key = f"{project_id}\x1f{code}\x1f{period.isoformat()}"
+                if cursor_key and sort_key <= cursor_key:
+                    continue
                 rows.append(
                     {
                         "_sort_key": sort_key,
@@ -2705,7 +2748,9 @@ def _load_payment_rows(
                         },
                     }
                 )
-    return sorted(rows, key=lambda row: row["_sort_key"])
+                if limit is not None and len(rows) >= limit:
+                    return rows
+    return rows
 
 
 def _payment_add(

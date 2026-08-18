@@ -1613,7 +1613,10 @@ def test_analysis_projection_empty_authorization_never_queries_domain_rows() -> 
 
 
 def test_payment_projection_is_flat_zero_filled_and_revision_scoped() -> None:
+    flow_sql = ""
+
     def payment_runner(query: str, _params: tuple[Any, ...]):
+        nonlocal flow_sql
         normalized = " ".join(query.lower().split())
         if "from business_flow_projection_outputs" in normalized:
             return [
@@ -1624,6 +1627,7 @@ def test_payment_projection_is_flat_zero_filled_and_revision_scoped() -> None:
                 }
             ]
         if "from business_flow_projection_leaf_rows" in normalized:
+            flow_sql = normalized
             assert (
                 "coalesce(nullif(leaf.recognized_cost_code,''),leaf.cost_code) as cost_code"
                 in normalized
@@ -1684,6 +1688,59 @@ def test_payment_projection_is_flat_zero_filled_and_revision_scoped() -> None:
         }
     ]
     assert payload["component_revisions"] == {"flow": 7, "project_rollup": 3}
+    assert "sum(leaf.split_amount) as split_amount" in flow_sql
+    assert "group by leaf.recognized_project_id" in flow_sql
+
+
+def test_payment_uncached_page_reads_bounded_project_batches() -> None:
+    flow_batches: list[tuple[str, ...]] = []
+
+    def payment_runner(query: str, params: tuple[Any, ...]):
+        normalized = " ".join(query.lower().split())
+        if "from business_flow_projection_outputs" in normalized:
+            return [
+                {
+                    "output_revision": 7,
+                    "generated_at": "2026-07-11T10:00:00+00:00",
+                    "project_rollup_revision": 3,
+                }
+            ]
+        if "from business_flow_projection_leaf_rows" in normalized:
+            projects = tuple(params[1])
+            flow_batches.append(projects)
+            if "project-17" not in projects:
+                return []
+            return [
+                {
+                    "project_id": "project-17",
+                    "cost_code": "01",
+                    "split_amount": 10,
+                    "flow_type": "Speed Lark",
+                    "status": "Approved",
+                    "request_no": "20260105",
+                    "dynamic_override": "",
+                    "project_name": "Project 17",
+                }
+            ]
+        if "from cloud_off_process_payments" in normalized:
+            return []
+        raise AssertionError(normalized)
+
+    payload = read_analysis_projection(
+        payment_runner,
+        org_id="local",
+        view_key="payment",
+        project_ids=tuple(f"project-{index:02d}" for index in range(1, 21)),
+        limit=1,
+        cursor="",
+        derived_rows_cache=None,
+    )
+
+    assert payload["rows"][0]["values"]["project_id"] == "project-17"
+    assert flow_batches == [
+        tuple(f"project-{index:02d}" for index in range(1, 17)),
+        tuple(f"project-{index:02d}" for index in range(17, 21)),
+    ]
 
 
 def test_payment_provider_reuses_revision_bound_widget_across_pages(

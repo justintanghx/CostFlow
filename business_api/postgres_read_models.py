@@ -2476,7 +2476,11 @@ class PostgresReadModelProvider:
                 cursor=cursor,
                 granularity=granularity,
                 record_keys=record_keys,
-                derived_rows_cache=self._analysis_rows_cache,
+                derived_rows_cache=(
+                    None
+                    if view_key == "payment" and len(project_ids) > 1
+                    else self._analysis_rows_cache
+                ),
                 max_limit=max_limit,
             )
             if view_key == "cost_code":
