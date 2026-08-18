@@ -33,6 +33,7 @@ _DETACHED_LOGIN_WORKERS: set[object] = set()
 _LOGIN_FAILURE_KEYS = {
     "credentials_required": "login.credentials_required.message",
     "authentication_failed": "login.authentication_failed.message",
+    "login_rejected": "login.authentication_failed.message",
     "invalid_token": "login.authentication_failed.message",
     "session_backend_unavailable": "login.service_unavailable.message",
     "session_registration_failed": "login.service_unavailable.message",

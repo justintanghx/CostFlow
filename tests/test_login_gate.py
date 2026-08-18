@@ -665,6 +665,25 @@ def test_login_gate_dialog_prefills_password_when_remembered(qapp):
         dlg.close()
 
 
+def test_login_rejected_uses_specific_bilingual_credentials_message():
+    from costflow.services.i18n import current_language, set_language
+    from costflow.views.cloud_login_dialog import _login_failure_message
+
+    original = current_language()
+    try:
+        set_language("zh")
+        zh = _login_failure_message("login_rejected", "diag-login-rejected")
+        assert "用户名、密码或动态验证码无效" in zh
+        assert "diag-login-rejected" in zh
+
+        set_language("en")
+        en = _login_failure_message("login_rejected", "diag-login-rejected")
+        assert "username, password, or verification code is invalid" in en
+        assert "diag-login-rejected" in en
+    finally:
+        set_language(original)
+
+
 def test_login_form_has_no_phase9a_registration_entry(qapp):
     from costflow.views.cloud_login_dialog import LoginForm
 
