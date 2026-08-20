@@ -15,6 +15,7 @@ from business_api.financial_consistency import build_financial_contract
 from costflow.services.cloud_financial_display import (
     CloudFinancialDisplayError,
     build_cloud_financial_display,
+    cloud_financial_summary_text,
 )
 from costflow.services.cloud_view_authority import (
     CLOUD_UI_SNAPSHOT_SCHEMA,
@@ -845,6 +846,63 @@ def test_cloud_financial_display_uses_one_authoritative_result_for_footer_and_su
     )
     assert zh_display.summary_text == "全部筛选结果：2 条明细 | 明细金额 300.00"
     assert "revision" not in zh_display.summary_text.casefold()
+
+
+def test_contract_ledger_summary_reports_parent_contracts_and_split_lines() -> None:
+    contract = build_financial_contract([], scope_key="project")
+    rows = [
+        GridRow(
+            row_id="contract-1",
+            record_id=-1,
+            level=0,
+            cells={"led_contract_amount": "100.00"},
+            raw_cells={"row_kind": "contract", "led_contract_amount": 100.0},
+        ),
+        GridRow(
+            row_id="contract-1::line-1",
+            record_id=-1,
+            level=1,
+            cells={"led_contract_amount": ""},
+            raw_cells={"row_kind": "line", "led_contract_amount": ""},
+        ),
+        GridRow(
+            row_id="contract-2",
+            record_id=-1,
+            level=0,
+            cells={"led_contract_amount": "200.00"},
+            raw_cells={"row_kind": "contract", "led_contract_amount": 200.0},
+        ),
+    ]
+
+    display = build_cloud_financial_display(
+        rows=rows,
+        columns=[
+            SimpleNamespace(
+                key="led_contract_amount",
+                is_amount=True,
+                is_percent=False,
+                no_footer_sum=False,
+            )
+        ],
+        view_key="contract_ledger",
+        scope_key="project",
+        snapshot_revision="contract-r1",
+        financial_contract=contract,
+        language="zh",
+    )
+
+    assert display.contract_count == 2
+    assert display.contract_line_count == 1
+    assert display.detail_amount_total == 300.0
+    assert display.summary_text == "全部筛选结果：2 份合同 + 1 条拆分明细 | 合同金额 300.00"
+    assert cloud_financial_summary_text(
+        view_key=display.view_key,
+        detail_count=display.visible_detail_count,
+        amount=display.detail_amount_total,
+        contract_count=display.contract_count,
+        contract_line_count=display.contract_line_count,
+        language="en",
+    ) == "All filtered results: 2 contracts + 1 split rows | contract amount 300.00"
 
 
 def test_cost_code_footer_prefers_numeric_own_fact_over_x_slash_y_display() -> None:

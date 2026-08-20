@@ -45,6 +45,8 @@ class CloudFinancialDisplay:
     detail_amount_key: str
     detail_amount_total: float
     summary_text: str
+    contract_count: int = 0
+    contract_line_count: int = 0
 
 
 def build_cloud_financial_display(
@@ -113,11 +115,15 @@ def build_cloud_financial_display(
         for key, value in _mapping(contract.get("metrics")).items()
     }
     revision = str(snapshot_revision or "").strip()
-    from costflow.services.i18n import t_for_language
-
-    summary = t_for_language("status.authoritative_financial_summary", language).format(
-        count=detail_count,
+    contract_count = sum(1 for row in rows if _row_kind(row) == "contract")
+    contract_line_count = sum(1 for row in rows if _row_kind(row) == "line")
+    summary = cloud_financial_summary_text(
+        view_key=view_key,
+        detail_count=detail_count,
         amount=detail_total,
+        contract_count=contract_count,
+        contract_line_count=contract_line_count,
+        language=language,
     )
     return CloudFinancialDisplay(
         view_key=str(view_key or ""),
@@ -133,6 +139,32 @@ def build_cloud_financial_display(
         detail_amount_key=primary_key,
         detail_amount_total=detail_total,
         summary_text=summary,
+        contract_count=contract_count,
+        contract_line_count=contract_line_count,
+    )
+
+
+def cloud_financial_summary_text(
+    *,
+    view_key: str,
+    detail_count: int,
+    amount: float,
+    contract_count: int = 0,
+    contract_line_count: int = 0,
+    language: str = "en",
+) -> str:
+    """Describe the authoritative row hierarchy without flattening its meaning."""
+    from costflow.services.i18n import t_for_language
+
+    if view_key == "contract_ledger" and (contract_count or contract_line_count):
+        return t_for_language("status.authoritative_contract_summary", language).format(
+            contracts=contract_count,
+            lines=contract_line_count,
+            amount=amount,
+        )
+    return t_for_language("status.authoritative_financial_summary", language).format(
+        count=detail_count,
+        amount=amount,
     )
 
 
@@ -375,6 +407,11 @@ def _flow_identity(row: Any) -> tuple[str, str]:
 
 def _row_identity(row: Any) -> str:
     return str(getattr(row, "row_id", "") or "").strip()
+
+
+def _row_kind(row: Any) -> str:
+    raw = getattr(row, "raw_cells", {}) or {}
+    return str(raw.get("row_kind") or "").strip().casefold()
 
 
 def _cost_code_source_row_identity(row: Any) -> str:

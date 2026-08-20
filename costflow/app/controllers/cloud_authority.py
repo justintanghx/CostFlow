@@ -13,6 +13,7 @@ from costflow.field_catalog import maybe_field, standard_field_key_for_grid_key
 from costflow.services.cloud_financial_display import (
     CloudFinancialDisplayError,
     build_cloud_financial_display,
+    cloud_financial_summary_text,
     validate_cloud_composite_financial_metrics,
 )
 from costflow.services.cloud_runtime import (
@@ -3087,9 +3088,13 @@ class CloudAuthorityMixin:
         if display is not None:
             localized = replace(
                 display,
-                summary_text=t("status.authoritative_financial_summary").format(
-                    count=display.visible_detail_count,
+                summary_text=cloud_financial_summary_text(
+                    view_key=display.view_key,
+                    detail_count=display.visible_detail_count,
                     amount=display.detail_amount_total,
+                    contract_count=display.contract_count,
+                    contract_line_count=display.contract_line_count,
+                    language=current_language(),
                 ),
             )
             self._v2_cloud_financial_display = localized

@@ -1268,6 +1268,10 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "zh": "全部筛选结果：{count:,} 条明细 | 明细金额 {amount:,.2f}",
         "en": "All filtered results: {count:,} detail rows | detail amount {amount:,.2f}",
     },
+    "status.authoritative_contract_summary": {
+        "zh": "全部筛选结果：{contracts:,} 份合同 + {lines:,} 条拆分明细 | 合同金额 {amount:,.2f}",
+        "en": "All filtered results: {contracts:,} contracts + {lines:,} split rows | contract amount {amount:,.2f}",
+    },
     "status.authoritative_total": {
         "zh": "合计（全部筛选结果）",
         "en": "Total (all filtered results)",
