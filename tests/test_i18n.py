@@ -126,6 +126,8 @@ class StringRegistryTest(unittest.TestCase):
             strings["view.off_process_cost"],
             {"zh": "无流程成本", "en": "Off-Process Cost"},
         )
+        self.assertEqual(strings["view_subtitle.cost_code"]["zh"], "按科目代码的动态成本")
+        self.assertEqual(strings["view_subtitle.cost_code_dict"]["zh"], "科目代码释义字典")
 
     def test_install_registers_view_names_into_singleton(self):
         import costflow.i18n_strings  # noqa: F401 — 导入即 install()

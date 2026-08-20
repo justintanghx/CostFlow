@@ -104,6 +104,13 @@ class GridExportSnapshotTest(unittest.TestCase):
         snap_zh = g.export_snapshot("科目视角", language="zh")
         snap_en = g.export_snapshot("科目视角", language="en")
 
+        zh_labels = {column.key: column.label for column in snap_zh.columns}
+        en_labels = {column.key: column.label for column in snap_en.columns}
+        self.assertEqual(zh_labels["sw_cost_code"], "流程科目代码")
+        self.assertEqual(zh_labels["recognized_cost_code"], "识别科目代码")
+        self.assertEqual(en_labels["sw_cost_code"], "Flow Cost Code")
+        self.assertEqual(en_labels["recognized_cost_code"], "Recognized Cost Code")
+        self.assertNotIn("Cost Code", " ".join(zh_labels.values()))
         self.assertEqual(snap_zh.columns[-1].label, "链接")
         self.assertEqual(snap_en.columns[-1].label, "Link")
         self.assertEqual(snap_zh.rows[1][-1].value, rows[1].raw_cells["url"])
