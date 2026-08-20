@@ -1142,17 +1142,18 @@ class CloudAuthorityMixin:
                 mode,
                 t("status.cloud.loading_snapshot"),
             )
-        self._v2_set_data_state_banner(
-            t("status.cloud.loading_snapshot"),
-            tone="loading",
-        )
+        if not preserve_verified_surface:
+            self._v2_set_data_state_banner(
+                t("status.cloud.loading_snapshot"),
+                tone="loading",
+            )
         if mode == ViewMode.FLOW:
             self._v2_cloud_flow_scope = scope
             self._v2_cloud_flow_generation = generation
             self._v2_cloud_flow_resume_load_all = resume_load_all
             self._v2_cloud_flow_resume_action = resume_action
         hint = getattr(self, "lbl_table_hint", None)
-        if hint is not None:
+        if hint is not None and not preserve_verified_surface:
             hint.setText(t("status.cloud.loading_snapshot"))
             hint.setStyleSheet("color: #b06000; font-weight: bold;")
         worker = CloudSnapshotWorker(
@@ -1273,6 +1274,7 @@ class CloudAuthorityMixin:
             self.__dict__.get("_v2_cloud_flow_pending_query_cursor") or ""
         )
         snapshot_state = str(getattr(snapshot, "state", "") or "")
+        incomplete_message = ""
         if snapshot_state not in {"ready", "verified_empty"}:
             self._v2_cloud_loading_scope = None
             reasons = _localized_missing_requirements(
@@ -1292,18 +1294,27 @@ class CloudAuthorityMixin:
                     message=message,
                     requirements=reasons,
                 )
-            self._v2_publish_cloud_empty_state(mode, message)
-            self._v2_set_data_state_banner(
-                message,
-                tone="loading" if snapshot_state == "building" else "error",
-            )
-            hint = getattr(self, "lbl_table_hint", None)
-            if hint is not None:
-                hint.setStyleSheet(f"color: {color}; font-weight: bold;")
-            self._v2_cloud_publication_error = message
-            if not local_repaint:
-                self._v2_ensure_cloud_change_listener(scope, snapshot)
-            return
+            # An incomplete projection with verified rows is not an empty
+            # project.  Preserve and show the bounded partial authority in a
+            # read-only state with an explicit error banner; only a true zero
+            # row incomplete/building/failed candidate is rendered empty.
+            if snapshot_state == "incomplete" and int(
+                getattr(snapshot, "total_count", 0) or 0
+            ) > 0:
+                incomplete_message = message
+            else:
+                self._v2_publish_cloud_empty_state(mode, message)
+                self._v2_set_data_state_banner(
+                    message,
+                    tone="loading" if snapshot_state == "building" else "error",
+                )
+                hint = getattr(self, "lbl_table_hint", None)
+                if hint is not None:
+                    hint.setStyleSheet(f"color: {color}; font-weight: bold;")
+                self._v2_cloud_publication_error = message
+                if not local_repaint:
+                    self._v2_ensure_cloud_change_listener(scope, snapshot)
+                return
         if (
             mode == ViewMode.FLOW
             and pending_query_cursor
@@ -1366,11 +1377,18 @@ class CloudAuthorityMixin:
                 self._v2_cloud_financial_display = display
                 self._v2_cloud_page_unavailable_reason = ""
                 self._v2_cloud_sse_unavailable_reason = ""
-                self._v2_update_transient_read_only_state()
+                if incomplete_message:
+                    self._v2_cloud_publication_error = incomplete_message
+                else:
+                    self._v2_update_transient_read_only_state()
                 if not local_repaint:
                     self._v2_ensure_cloud_change_listener(scope, snapshot)
+                self._v2_cloud_publication_error = incomplete_message
                 self._v2_restore_cloud_mutation_failure_hint()
-                self._v2_set_data_state_banner("")
+                self._v2_set_data_state_banner(
+                    incomplete_message,
+                    tone="error" if incomplete_message else "neutral",
+                )
                 self._v2_finish_cloud_preference_refresh(mode)
             else:
                 state.discard(scope, generation)
@@ -1505,7 +1523,9 @@ class CloudAuthorityMixin:
         self._v2_publish_cloud_financial_surfaces(display)
         hint = getattr(self, "lbl_table_hint", None)
         if hint is not None:
-            if snapshot_state == "verified_empty":
+            if incomplete_message:
+                hint.setText(incomplete_message)
+            elif snapshot_state == "verified_empty":
                 hint.setText(t("status.cloud.current_scope_empty"))
             else:
                 hint.setText(
@@ -1515,15 +1535,24 @@ class CloudAuthorityMixin:
                         total=int(getattr(snapshot, "total_count", len(rows)) or len(rows)),
                     )
                 )
-            hint.setStyleSheet("color: #107c41; font-weight: bold;")
-        if snapshot_state == "verified_empty":
+            hint.setStyleSheet(
+                ("color: #b3261e;" if incomplete_message else "color: #107c41;")
+                + " font-weight: bold;"
+            )
+        self._v2_cloud_publication_error = incomplete_message
+        if incomplete_message:
+            self._v2_set_data_state_banner(incomplete_message, tone="error")
+        elif snapshot_state == "verified_empty":
             self._v2_set_data_state_banner(
                 t("status.cloud.current_scope_empty"),
                 tone="empty",
             )
         else:
             self._v2_set_data_state_banner("")
-        self._v2_update_transient_read_only_state()
+        if incomplete_message:
+            self._v2_cloud_publication_error = incomplete_message
+        else:
+            self._v2_update_transient_read_only_state()
         if not local_repaint:
             self._v2_ensure_cloud_change_listener(scope, snapshot)
         self._v2_restore_cloud_mutation_failure_hint()
@@ -1833,6 +1862,25 @@ class CloudAuthorityMixin:
                 cell_bold={columns[0].key, *display.footer_cells},
             )
         return display, footer
+
+    def _v2_cloud_cost_totals_note(self) -> str:
+        """Return totals only from the verified contract for this cloud view."""
+        if self.__dict__.get("_v2_cloud_runtime") is None:
+            return ""
+        display = self.__dict__.get("_v2_cloud_financial_display")
+        mode = getattr(getattr(self, "_v2_view_mode", None), "value", "")
+        if display is None or str(getattr(display, "view_key", "") or "") != mode:
+            return ""
+        metrics = dict(getattr(display, "project_metrics", {}) or {})
+        required = ("budget_amount", "incurred_cost", "pending_cost", "dynamic_cost")
+        if any(key not in metrics for key in required):
+            return ""
+        return t("status.cost_totals").format(
+            budget=float(metrics["budget_amount"] or 0.0),
+            incurred=float(metrics["incurred_cost"] or 0.0),
+            pending=float(metrics["pending_cost"] or 0.0),
+            dynamic=float(metrics["dynamic_cost"] or 0.0),
+        )
 
     def _v2_publish_cloud_financial_surfaces(self, display) -> None:
         """Publish only values already present in ``display``; never recalculate."""
@@ -2649,6 +2697,27 @@ class CloudAuthorityMixin:
         pending_cursor = str(self.__dict__.get("_v2_cloud_flow_pending_cursor") or "")
         current = self.__dict__.get("_v2_cloud_snapshot")
         if (
+            current is not None
+            and _cloud_scope_identity(getattr(current, "scope", None))
+            == _cloud_scope_identity(scope)
+            and _is_transient_cloud_read_failure(error)
+        ):
+            self._v2_cloud_snapshot_worker = None
+            self._v2_cloud_loading_scope = None
+            message = _ui_error_message(
+                "status.cloud.data_unavailable",
+                error,
+                context="cloud_authority._v2_on_authoritative_view_failed.cached",
+            )
+            self._v2_cloud_page_unavailable_reason = {
+                "message_key": "status.cloud.data_unavailable",
+                "params": {"error": message},
+                "diagnostics_id": "",
+            }
+            self._v2_set_data_state_banner(message, tone="error")
+            self._v2_update_transient_read_only_state()
+            return
+        if (
             mode == ViewMode.FLOW
             and pending_cursor
             and current is not None
@@ -2915,7 +2984,7 @@ class CloudAuthorityMixin:
                 parent_row_key=str(item.get("parent_row_key") or ""),
                 footer_own=footer_own,
             )
-            if cost_code_level:
+            if cost_code_level or row.parent_row_key or row.level:
                 flat_layout = False
             rows.append(row)
             metadata[row_key] = {
@@ -4504,6 +4573,24 @@ def _is_terminal_cloud_session_error(error: object) -> bool:
         "token_expired",
         "session_revoked",
         "session_expired",
+    }
+
+
+def _is_transient_cloud_read_failure(error: object) -> bool:
+    """Return true only when a verified cached scope remains safe to display."""
+
+    if isinstance(error, SnapshotVerificationError):
+        return False
+    if isinstance(error, (TimeoutError, ConnectionError, OSError)):
+        return True
+    if not isinstance(error, CloudRuntimeError):
+        return False
+    return int(getattr(error, "status_code", 0) or 0) >= 500 or str(
+        getattr(error, "code", "") or ""
+    ) in {
+        "auth_backend_unavailable",
+        "session_backend_unavailable",
+        "transport_unavailable",
     }
 
 

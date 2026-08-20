@@ -985,13 +985,15 @@ async def _resolve_vendor_id(cur: Any, value: Any) -> str:
 
 
 async def _apply_project_master(cur: Any, rows: list[dict[str, Any]]) -> int:
+    if any(not _text(row.get("project_name")) for row in rows):
+        raise ValueError("project_name_required")
     count = 0
     now = _now()
     for row in rows:
         name = _text(row.get("project_name"))
         project_id = _text(row.get("project_id")) or _normalized_id(name)
-        if not project_id or not name:
-            continue
+        if not project_id:
+            raise ValueError("project_identity_invalid")
         number = _text(row.get("project_number") or row.get("project_id") or project_id)
         await cur.execute(
             """

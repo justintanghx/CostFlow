@@ -1734,6 +1734,11 @@ class PostgresReadModelProvider:
                 )
                 """
                 recognized_project_sql = "scope.project_id"
+                recognized_project_state_sql = (
+                    "case when leaf.is_leaf then leaf.recognized_project_state "
+                    "else 'derived' end"
+                )
+                recognized_project_name_sql = "scoped_project.project_name"
                 split_amount_sql = "coalesce(scope.scoped_split_amount, leaf.split_amount, 0)"
                 cursor_project_sql = recognized_project_sql
                 detail_from_sql = """
@@ -1743,6 +1748,11 @@ class PostgresReadModelProvider:
                  and leaf.source_key=scope.source_key
                  and leaf.record_key=scope.record_key
                  and leaf.row_id=scope.row_id
+                join cloud_project_master scoped_project
+                  on scoped_project.org_id=scope.org_id
+                 and scoped_project.project_id=scope.project_id
+                 and coalesce(scoped_project.is_deleted,0)=0
+                 and nullif(btrim(scoped_project.project_name),'') is not null
                 """
                 detail_params = (
                     self._org_id,
@@ -1763,6 +1773,8 @@ class PostgresReadModelProvider:
                 )
                 """
                 recognized_project_sql = "scope.project_id"
+                recognized_project_state_sql = "leaf.recognized_project_state"
+                recognized_project_name_sql = "leaf.recognized_project_name"
                 split_amount_sql = "coalesce(leaf.split_amount, 0)"
                 cursor_project_sql = "leaf.org_id"
                 detail_from_sql = """
@@ -1782,6 +1794,7 @@ class PostgresReadModelProvider:
             canonical_content_row_sql = _flow_canonical_row_sql(
                 recognized_project_sql,
                 split_amount_sql=split_amount_sql,
+                recognized_project_name_sql=recognized_project_name_sql,
             )
             detail_query = f"""
                 {scope_cte_sql}
@@ -1790,7 +1803,8 @@ class PostgresReadModelProvider:
                        leaf.source_key, leaf.record_key,
                        leaf.record_id, leaf.row_id, leaf.parent_row_id, leaf.level,
                        leaf.sort_order, leaf.is_leaf, leaf.project_name, leaf.cost_code,
-                       leaf.recognized_project_state, leaf.recognized_project_name,
+                       {recognized_project_state_sql} as recognized_project_state,
+                       {recognized_project_name_sql} as recognized_project_name,
                        leaf.recognized_cost_code, leaf.recognized_cost_code_state,
                        leaf.recognized_cost_code_desc,
                        {split_amount_sql} as split_amount,
@@ -1906,8 +1920,12 @@ class PostgresReadModelProvider:
                 )
             elif flow_query is not None:
                 query_cells_sql = ",\n                       ".join(
-                    f"{_flow_query_cell_sql(key, split_amount_sql=split_amount_sql)} "
-                    f"as _query_{key}"
+                    _flow_query_cell_sql(
+                        key,
+                        split_amount_sql=split_amount_sql,
+                        recognized_project_name_sql=recognized_project_name_sql,
+                    )
+                    + f" as _query_{key}"
                     for key in _FLOW_QUERY_COLUMNS
                 )
                 query_base_sql = detail_query.replace(
@@ -4054,6 +4072,7 @@ def _flow_query_cell_sql(
     key: str,
     *,
     split_amount_sql: str = "coalesce(leaf.split_amount, 0)",
+    recognized_project_name_sql: str = "leaf.recognized_project_name",
 ) -> str:
     if key == "attributed_contract":
         raw = (
@@ -4098,7 +4117,10 @@ def _flow_query_cell_sql(
     if key == "project_name":
         return "coalesce(leaf.project_name, '')"
     if key == "recognized_project_name":
-        return "coalesce(nullif(leaf.recognized_project_name, ''), leaf.project_name, '')"
+        return (
+            f"coalesce(nullif(({recognized_project_name_sql}), ''), "
+            "leaf.project_name, '')"
+        )
     if key == "split_basis":
         return "coalesce(nullif(manual.split_basis, ''), leaf.split_basis, source.split_basis, '')"
     if key == "payer":
@@ -4142,6 +4164,7 @@ def _flow_canonical_row_sql(
     recognized_project_sql: str = "scope.project_id",
     *,
     split_amount_sql: str = "coalesce(leaf.split_amount, 0)",
+    recognized_project_name_sql: str = "leaf.recognized_project_name",
 ) -> str:
     identity = {
         "row_key": "leaf.row_id",
@@ -4164,6 +4187,7 @@ def _flow_canonical_row_sql(
             expression = _flow_query_cell_sql(
                 field,
                 split_amount_sql=split_amount_sql,
+                recognized_project_name_sql=recognized_project_name_sql,
             )
         value = f"coalesce(({expression})::text, '')"
         expressions.append(f"octet_length(convert_to({value}, 'UTF8'))::text || ':' || {value}")

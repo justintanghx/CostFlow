@@ -676,6 +676,20 @@ class _AnalysisRunner:
             },
         ]
         self.contract_rows: list[dict[str, Any]] = []
+        self.project_master_rows = [
+            {
+                "project_id": "project-1",
+                "project_number": "P-001",
+                "project_name": "Project One",
+                "raw_json": {},
+            },
+            {
+                "project_id": "project-2",
+                "project_number": "P-002",
+                "project_name": "Project Two",
+                "raw_json": {},
+            },
+        ]
         self.global_contract_context_rows = list(self.flow_rows)
         self.metric_rows = [
             {
@@ -815,6 +829,8 @@ class _AnalysisRunner:
                 set(),
             )
             return [dict(row) for row in self.flow_rows if row["project_id"] in project_ids]
+        if "from cloud_project_master" in normalized:
+            return list(self.project_master_rows)
         if any(
             table in normalized
             for table in (
@@ -823,7 +839,6 @@ class _AnalysisRunner:
                 "from cloud_custom_columns",
                 "from cloud_off_process_payments",
                 "from cloud_project_budget_versions",
-                "from cloud_project_master",
                 "from cloud_user_column_preferences",
             )
         ):
@@ -1291,11 +1306,24 @@ def test_cost_code_analysis_projection_is_bounded_revisioned_and_keyset_paginate
     assert all("leaf.source_key=scope.source_key" in sql for sql in data_sql)
     assert all("leaf.record_key=scope.record_key" in sql for sql in data_sql)
     assert all("leaf.row_id=scope.row_id" in sql for sql in data_sql)
+    assert all("scope.project_id as recognized_project_id" in sql for sql in data_sql)
+    assert all(
+        "scoped_project.project_name as recognized_project_name" in sql
+        for sql in data_sql
+    )
+    assert all(
+        "case when leaf.is_leaf then leaf.recognized_project_state" in sql
+        for sql in data_sql
+    )
+    assert all(
+        "scoped_project.project_id=scope.project_id" in sql for sql in data_sql
+    )
     assert all("where scoped.org_id=%s" in sql for sql in data_sql)
     assert all("scoped.is_leaf=true" in sql for sql in data_sql)
     assert all("not in ('rejected','recalled')" not in sql for sql in data_sql)
     assert all(
-        "not in ('yes','true','1','是','no','false','0','否')" not in sql for sql in data_sql
+        "not in ('yes','true','1','是','no','false','0','否')" not in sql
+        for sql in data_sql
     )
     assert all("leaf.output_revision=%s" not in sql for sql in data_sql)
     assert all("other-org" not in str(params) for _sql, params in runner.calls)
@@ -1319,6 +1347,27 @@ def test_cost_code_analysis_projection_is_bounded_revisioned_and_keyset_paginate
         != payload["base_projection_revision"]
     )
     assert sum("select scope.project_id" in sql for sql, _params in runner.calls) == 2
+
+
+def test_cost_code_selected_project_name_overrides_stale_projection_display_name() -> None:
+    runner = _AnalysisRunner()
+    for flow in runner.flow_rows:
+        flow["recognized_project_name"] = "Project Two"
+    client = _client(runner)
+
+    response = client.get(
+        "/read-models/analysis/cost_code",
+        params={"project_ids": "project-1", "limit": 100},
+        headers=_headers("user-1"),
+    )
+
+    assert response.status_code == 200
+    names = {
+        str(row["values"].get("recognized_project_name") or "")
+        for row in response.json()["payload"]["rows"]
+        if row["values"]["row_kind"] == "detail"
+    }
+    assert names == {"Project One"}
 
 
 def test_contract_ledger_runtime_rows_keep_each_split_under_its_contract() -> None:
@@ -1350,14 +1399,22 @@ def test_contract_ledger_runtime_rows_keep_each_split_under_its_contract() -> No
     )
 
     assert [
-        (row["values"]["row_kind"], row["values"].get("contract_id", row["entity_id"]))
+        (
+            row["values"]["row_kind"],
+            row["values"].get("contract_id", row["entity_id"]),
+            row["level"],
+            row["cost_code_level"],
+            row["parent_row_key"],
+        )
         for row in normalized["rows"]
     ] == [
-        ("contract", "contract-a"),
-        ("line", "contract-a"),
-        ("contract", "contract-b"),
-        ("line", "contract-b"),
+        ("contract", "contract-a", 0, 1, ""),
+        ("line", "contract-a", 1, 2, "contract-a"),
+        ("contract", "contract-b", 0, 1, ""),
+        ("line", "contract-b", 1, 2, "contract-b"),
     ]
+    assert normalized["rows"][0]["is_group"] is False
+    assert normalized["rows"][0]["background"] != normalized["rows"][1]["background"]
 
 
 def test_empty_flow_scope_uses_project_rollup_facts_instead_of_publishing_blank_views() -> None:

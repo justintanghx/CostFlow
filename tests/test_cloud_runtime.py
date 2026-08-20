@@ -485,6 +485,35 @@ def test_nonterminal_snapshot_is_revalidated_online_on_retry(tmp_path):
     assert adapter.manifest_calls == adapter.snapshot_calls == 2
 
 
+def test_unchanged_nonterminal_snapshot_reuses_verified_memory_after_manifest_check(tmp_path):
+    from costflow.services.cloud_runtime import HttpCloudRuntime, VerifiedSnapshotStore
+
+    incomplete = _ui_payload([{"id": "row-1", "flow_detail": "Verified partial"}])
+    incomplete["complete"] = False
+    incomplete["state"] = "incomplete"
+    incomplete["missing_requirements"] = ["source.projection_coverage"]
+    incomplete["presentation"]["authority_evidence"] = {
+        "source_complete": False,
+        "empty_query_complete": False,
+    }
+    manifest = _manifest("r-incomplete", incomplete, 1)
+    adapter = _Adapter(
+        [manifest, manifest],
+        [_envelope(manifest, incomplete)],
+    )
+    runtime = HttpCloudRuntime(
+        adapter,
+        cache=VerifiedSnapshotStore(tmp_path / "partial.sqlite", protector=_Protector()),
+    )
+
+    first = runtime.load_authoritative_snapshot(_scope())
+    second = runtime.load_authoritative_snapshot(_scope())
+
+    assert first.payload == second.payload == incomplete
+    assert adapter.manifest_calls == 2
+    assert adapter.snapshot_calls == 1
+
+
 def test_flow_snapshot_rejects_an_empty_first_page_for_a_nonempty_result(tmp_path):
     from costflow.services.cloud_runtime import (
         HttpCloudRuntime,

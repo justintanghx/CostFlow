@@ -1396,6 +1396,32 @@ class HttpCloudRuntime:
         _validate_manifest(manifest)
         if manifest.scope != scope:
             raise SnapshotVerificationError("snapshot manifest scope mismatch")
+        scope_key = _scope_key(scope)
+        memory_candidate = self._memory_snapshots.get(scope_key)
+        if (
+            memory_candidate is not None
+            and memory_candidate.manifest.state not in {"ready", "verified_empty"}
+            and memory_candidate.manifest.revision == manifest.revision
+            and memory_candidate.manifest.content_hash == manifest.content_hash
+            and memory_candidate.manifest.event_sequence == manifest.event_sequence
+            and memory_candidate.manifest.state == manifest.state
+            and memory_candidate.manifest.missing_requirements
+            == manifest.missing_requirements
+        ):
+            candidate = SnapshotEnvelope(
+                manifest=manifest,
+                payload=memory_candidate.payload,
+            )
+            _verify_snapshot(candidate, expected=manifest)
+            candidate = _bind_authoritative_footer(candidate, manifest)
+            _validate_authoritative_snapshot_payload(
+                candidate,
+                expected_scope=scope,
+                authorized_project_ids=self._authorized_project_ids,
+            )
+            self._require_authority_epoch(invalidation_version)
+            self._known_hashes[scope_key] = manifest.content_hash
+            return candidate
         cached = self._cache.load(manifest)
         if scope.view_key == "flow":
             cached_page = self._cache.load_page(
@@ -1464,7 +1490,8 @@ class HttpCloudRuntime:
         self._require_authority_epoch(invalidation_version)
         if downloaded.manifest.state not in {"ready", "verified_empty"}:
             self._cache.clear_scope(scope)
-            self._memory_snapshots.pop(_scope_key(scope), None)
+            self._memory_snapshots[_scope_key(scope)] = downloaded
+            self._known_hashes[_scope_key(scope)] = manifest.content_hash
             return downloaded
         if scope.view_key == "flow" and isinstance(downloaded.payload, dict) and isinstance(
             downloaded.payload.get("paging"), dict

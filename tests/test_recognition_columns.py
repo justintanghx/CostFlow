@@ -116,6 +116,19 @@ class L1RecognizedCellTest(unittest.TestCase):
         # 两个子行唯一命中 → 一级行识别格显示二者的 | 合成(不再是空)
         self.assertEqual(l1.cells["recognized_project_name"], "924 Magnolia Dr | 9 Oak Avenue")
 
+        cost_rows = build_rows(
+            [rec],
+            eng,
+            CostCodeIndex([]),
+            view_mode=ViewMode.COST_CODE,
+            project_resolver=ProjectResolver(_index()),
+        )
+        cost_l1 = next(r for r in cost_rows if r.level == 1)
+        self.assertEqual(
+            cost_l1.cells["recognized_project_name"],
+            "924 Magnolia Dr | 9 Oak Avenue",
+        )
+
     def test_level1_cell_purple_when_all_children_user_confirmed(self):
         eng = SplitEngine(_index(), CostCodeIndex([]))
         rec = _rec(21, "924 Magnolia Dr | 9 Oak Avenue", amount="200")

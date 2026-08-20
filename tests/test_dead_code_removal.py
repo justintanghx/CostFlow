@@ -91,7 +91,7 @@ def test_dead_code_output_equals_old_path_all_views(monkeypatch):
 
 
 def test_8_6_l1_map_only_built_in_flow_contract(monkeypatch):
-    """8.6: _set_l1_recognized_map 只在 FLOW 视角才调用(旧 CONTRACT 已退役), 其他视角跳过。"""
+    """L1 项目显示只在会展示流程父行的 FLOW/COST_CODE 中构建。"""
     import importlib
 
     import costflow.views.presenter as pmod
@@ -100,7 +100,6 @@ def test_8_6_l1_map_only_built_in_flow_contract(monkeypatch):
     importlib.reload(pmod)
 
     non_l1_views = [
-        ViewMode.COST_CODE,
         ViewMode.SUPPLIER,
         ViewMode.FEE_CATEGORY,
         ViewMode.METRICS,
@@ -113,7 +112,7 @@ def test_8_6_l1_map_only_built_in_flow_contract(monkeypatch):
             pmod.build_rows(records, engine, cost_codes, view_mode=vm)
             assert spy.call_count == 0, f"{vm}: _set_l1_recognized_map 不该被调用 (死代码)"
 
-    for vm in [ViewMode.FLOW]:
+    for vm in [ViewMode.FLOW, ViewMode.COST_CODE]:
         records, engine, cost_codes = _make_records_and_engine()
         with patch.object(pmod, "_set_l1_recognized_map") as spy:
             pmod.build_rows(records, engine, cost_codes, view_mode=vm)

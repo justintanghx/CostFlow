@@ -1422,3 +1422,31 @@ def test_business_file_import_project_name_resolution_fails_closed(
 
     with pytest.raises(ValueError, match=error):
         asyncio.run(_resolve_project_id(Cursor(), value))
+
+
+def test_project_master_apply_rejects_missing_name_before_any_write() -> None:
+    from business_api.file_imports import _apply_project_master
+
+    class Cursor:
+        def __init__(self) -> None:
+            self.calls = []
+
+        async def execute(self, sql, params=None) -> None:
+            self.calls.append((sql, params))
+
+        async def fetchone(self):
+            return {"revision": 1}
+
+    cursor = Cursor()
+    with pytest.raises(ValueError, match="project_name_required"):
+        asyncio.run(
+            _apply_project_master(
+                cursor,
+                [
+                    {"project_id": "project-1", "project_name": "Project One"},
+                    {"project_id": "project-2", "project_name": ""},
+                ],
+            )
+        )
+
+    assert cursor.calls == []

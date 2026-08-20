@@ -2141,7 +2141,7 @@ def test_returning_to_verified_scope_keeps_its_rows_during_manifest_revalidation
 
     assert window._v2_cloud_snapshot is cached_flow
     assert window._v2_dyn_grid.grid_model().rows()[0].raw_cells["marker"] == "FLOW-CACHED"
-    assert not window._v2_data_state_progress.isHidden()
+    assert window._v2_data_state_progress.isHidden()
 
     blocking_runtime.release_snapshot.set()
     assert _wait_until(
@@ -3128,6 +3128,40 @@ def test_cloud_flow_summary_never_falls_back_to_unscoped_legacy_financial_totals
     assert "299,579,122.26" not in summary.value
 
 
+def test_cloud_flow_summary_omits_totals_when_verified_contract_is_missing() -> None:
+    from costflow.app.main_window import MainWindow
+
+    class _Summary:
+        def __init__(self):
+            self.value = ""
+
+        def setText(self, value):
+            self.value = str(value)
+
+    summary = _Summary()
+    fake = SimpleNamespace(
+        _v2_grid_summary_bar=summary,
+        _v2_view_mode=ViewMode.FLOW,
+        _v2_dyn_grid=None,
+        _v2_cloud_runtime=object(),
+        _v2_cloud_financial_display=None,
+        download_active=False,
+        _v2_widget_view_summary_bar=lambda: False,
+        _record_by_id=lambda _record_id: None,
+        _v2_cost_totals_note_from_footer=lambda _rows, _footer: (
+            " | Budget 11.00 | Incurred 22.00"
+        ),
+        _v2_cost_totals_note=lambda: " | Budget 33.00 | Incurred 44.00",
+    )
+    fake._v2_cloud_cost_totals_note = lambda: MainWindow._v2_cloud_cost_totals_note(fake)
+
+    MainWindow._v2_update_grid_summary_bar(fake, rows=[])
+
+    assert "Budget" not in summary.value
+    assert "11.00" not in summary.value
+    assert "33.00" not in summary.value
+
+
 def test_incomplete_authoritative_view_clears_stale_rows_and_explains_reason(
     loaded_window, qapp
 ) -> None:
@@ -3315,6 +3349,84 @@ def test_invalid_composite_revision_clears_snapshot_and_prior_action_descriptors
     assert "client_guessed_job" not in repr(window._v2_cloud_cost_report_actions)
     assert window._v2_cloud_publication_error
     assert window._v2_cloud_authority_state.current(runtime.scopes[-1]) is None
+
+
+def test_incomplete_authoritative_view_preserves_verified_partial_rows_read_only(
+    loaded_window, qapp
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    payload = copy.deepcopy(_envelope(scope, marker="verified-partial").payload)
+    payload["complete"] = False
+    payload["state"] = "incomplete"
+    payload["missing_requirements"] = ["source.projection_coverage"]
+    payload["presentation"]["authority_evidence"]["source_complete"] = False
+    envelope = _Envelope(
+        _Manifest(scope, "flow:r1", _hash(payload), 7),
+        payload,
+    )
+    runtime = _Runtime({"flow": envelope})
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(
+        qapp,
+        lambda: bool(window._v2_dyn_grid.grid_model().rows()),
+    ), (
+        window.lbl_table_hint.text(),
+        window.__dict__.get("_v2_cloud_publication_error"),
+        runtime.discarded,
+    )
+
+    rows = window._v2_dyn_grid.grid_model().rows()
+    assert rows[0].raw_cells["marker"] == "verified-partial"
+    assert window._v2_cloud_publication_error
+    assert not window._v2_data_state_banner.isHidden()
+    assert "incomplete" in window._v2_cloud_snapshot.state
+
+
+def test_transient_manifest_failure_keeps_verified_cached_scope_visible(
+    loaded_window, qapp
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _envelope(scope, marker="verified-cache")})
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    cached = window._v2_cloud_snapshot
+    state = window._v2_cloud_authority_state
+    generation = state.begin(scope)
+
+    window._v2_on_authoritative_view_failed(
+        generation,
+        scope,
+        OSError("temporary transport failure"),
+    )
+
+    assert state.current(scope) is cached
+    assert window._v2_cloud_snapshot is cached
+    assert window._v2_dyn_grid.grid_model().rows()[0].raw_cells["marker"] == (
+        "verified-cache"
+    )
+    assert window._v2_cloud_publication_error
+    assert not window._v2_data_state_banner.isHidden()
 
 
 def test_recalculate_and_resplit_user_entries_start_exact_server_jobs_without_local_compute(

@@ -987,6 +987,33 @@ def test_runtime_preserves_provider_incomplete_evidence() -> None:
 
 def test_runtime_flow_derived_view_fails_closed_on_incomplete_projection_coverage() -> None:
     class IncompleteCoverageProvider(_Provider):
+        def flow_projection(
+            self, *, project_ids: tuple[str, ...], limit: int, cursor: str = ""
+        ) -> dict:
+            del limit, cursor
+            return {
+                "details": [
+                    {
+                        "recognized_project_id": project_ids[0],
+                        "recognized_project_name": "Alpha",
+                        "source_key": "speed_lark",
+                        "record_key": "r-1",
+                        "row_id": "r-1:0",
+                        "recognized_cost_code": "01-00-0010",
+                        "split_amount": 10,
+                        "source_batch_id": "batch-7",
+                        "output_revision": 7,
+                    }
+                ],
+                "project_ids": list(project_ids),
+                "has_more": False,
+                "next_cursor": "",
+                "total_count": 1,
+                "projection_revision": 7,
+                "source_complete": True,
+                "empty_authority_verified": False,
+            }
+
         def source_projection_coverage(self) -> dict:
             return {
                 "complete": False,
@@ -1017,6 +1044,8 @@ def test_runtime_flow_derived_view_fails_closed_on_incomplete_projection_coverag
     payload = derived.json()["payload"]
     assert payload["state"] == "incomplete"
     assert payload["complete"] is False
+    assert payload["total_count"] == 1
+    assert payload["rows"][0]["values"]["recognized_project_id"] == "p1"
     assert "source.projection_coverage" in payload["missing_requirements"]
     assert independent.status_code == 200
     assert (

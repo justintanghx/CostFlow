@@ -1023,7 +1023,11 @@ def test_postgres_project_master_exposes_derived_parent_for_sub_rows() -> None:
 
 
 def test_flow_detail_exposes_projection_parents_as_groups() -> None:
-    from business_api.postgres_read_models import _flow_detail
+    from business_api.postgres_read_models import (
+        _flow_canonical_row_sql,
+        _flow_detail,
+        _flow_query_cell_sql,
+    )
 
     parent = _flow_detail(
         {
@@ -1045,6 +1049,14 @@ def test_flow_detail_exposes_projection_parents_as_groups() -> None:
 
     assert (parent["row_kind"], parent["is_group"]) == ("group", True)
     assert (leaf["row_kind"], leaf["is_group"]) == ("detail", False)
+    scoped_name = "scoped_project.project_name"
+    assert scoped_name in _flow_query_cell_sql(
+        "recognized_project_name",
+        recognized_project_name_sql=scoped_name,
+    )
+    assert scoped_name in _flow_canonical_row_sql(
+        recognized_project_name_sql=scoped_name,
+    )
 
 
 def test_flow_authoritative_footer_excludes_projection_parent_subtotals() -> None:

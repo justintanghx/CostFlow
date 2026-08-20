@@ -853,8 +853,10 @@ def _load_cost_scope(
             select scope.project_id,
                    leaf.source_key,leaf.record_key,leaf.record_id,leaf.row_id,
                    leaf.parent_row_id,leaf.level,leaf.sort_order,
-                   leaf.recognized_project_id,leaf.recognized_project_state,
-                   leaf.recognized_project_name,
+                   scope.project_id as recognized_project_id,
+                   case when leaf.is_leaf then leaf.recognized_project_state
+                        else 'derived' end as recognized_project_state,
+                   scoped_project.project_name as recognized_project_name,
                    leaf.recognized_cost_code,leaf.recognized_cost_code_desc,
                    leaf.recognized_cost_code_state,
                    leaf.cost_code,
@@ -896,6 +898,11 @@ def _load_cost_scope(
              and leaf.source_key=scope.source_key
              and leaf.record_key=scope.record_key
              and leaf.row_id=scope.row_id
+            join cloud_project_master scoped_project
+              on scoped_project.org_id=scope.org_id
+             and scoped_project.project_id=scope.project_id
+             and coalesce(scoped_project.is_deleted,0)=0
+             and nullif(btrim(scoped_project.project_name),'') is not null
             join source_transactions source
               on source.source_key=leaf.source_key
              and source.record_key=leaf.record_key
@@ -1314,6 +1321,7 @@ def _p1_presenter_rows(
     from types import SimpleNamespace
 
     from costflow.cost_code import CostCodeEntry, CostCodeIndex
+    from costflow.project_map import ProjectIndex, ProjectResolver, make_project
     from costflow.schema import Record
     from costflow.services.contract_matching import (
         LeafKey,
@@ -1429,6 +1437,20 @@ def _p1_presenter_rows(
         scope.get("contract_rows") or (),
         project_rows=scope.get("project_master_rows") or (),
     )
+    project_resolver = ProjectResolver(
+        ProjectIndex(
+            [
+                make_project(
+                    _text(row.get("project_id")),
+                    _text(row.get("project_name")),
+                    project_number=_text(row.get("project_number"))
+                    or _text(row.get("project_id")),
+                )
+                for row in scope.get("project_master_rows") or ()
+                if _text(row.get("project_id")) and _text(row.get("project_name"))
+            ]
+        )
+    )
     global_rows = [dict(row) for row in scope.get("global_contract_context_rows") or ()]
     global_leaves = [
         LeafKey(
@@ -1473,6 +1495,7 @@ def _p1_presenter_rows(
             cost_codes,
             view_mode=mode,
             contracts_by_row=contracts_by_row,
+            project_resolver=project_resolver,
         ),
         flow_by_row_id,
     )

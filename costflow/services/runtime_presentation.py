@@ -1172,6 +1172,22 @@ def _runtime_style_defaults(
             if field not in bold:
                 bold.append(field)
 
+    elif view_key == "contract_ledger":
+        row_kind = _text(value("row_kind"))
+        clean_background = clean_background or (
+            ui_colors.LEVEL_L1 if row_kind == "contract" else ui_colors.LEVEL_L0
+        )
+        if row_kind == "contract":
+            for field in (
+                "led_seq",
+                "led_projects",
+                "led_scope",
+                "led_vendor_name",
+                "led_contract_amount",
+            ):
+                if field not in bold:
+                    bold.append(field)
+
     return clean_background, backgrounds, foregrounds, bold, tips
 
 

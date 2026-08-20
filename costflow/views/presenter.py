@@ -810,9 +810,9 @@ _DEAD_CODE_CLEANUP = os.environ.get("COSTFLOW_DEAD_CODE_CLEANUP", "1") != "0"
 # 只在用户没手改时生效。=0 退回老行为(工人码恒覆盖, 即裁决 B)。详见 plan 增补11/增补13。
 _HONOR_USER_RECOGNIZED_CODE = os.environ.get("COSTFLOW_HONOR_USER_RECOG_CODE", "1") != "0"
 
-# 8.6: _set_l1_recognized_map 的结果 _g_l1_recognized() 只在 FLOW 视角的 L1 父行被读(旧 CONTRACT
-# 合约视角 owner 2026-06-24 已退役删除), 其他视角隐藏 L1 → 纯死代码。只在 FLOW 视角下建。
-_L1_MAP_VIEWS = frozenset({ViewMode.FLOW})
+# L1 流程父行在 FLOW 与 COST_CODE 明细块都会显示。两处都必须由当前子行的
+# 权威项目名称合成，不能把 scoped 父行显示成“空项目名称”或旧项目快照。
+_L1_MAP_VIEWS = frozenset({ViewMode.FLOW, ViewMode.COST_CODE})
 # 8.7: dyn_flat 只被 COST_CODE / METRICS / FEE_CATEGORY 消费, 其余视角不用。
 _DYN_FLAT_VIEWS = frozenset({ViewMode.COST_CODE, ViewMode.METRICS, ViewMode.FEE_CATEGORY})
 
@@ -1015,8 +1015,7 @@ def build_rows(
                 continue
             flat.append((rec, sr))
     # C1: 一级行识别格 = 子行识别名合成(用全部子行，不受筛选隐藏影响)。
-    # 修#8.6: 结果只在 FLOW + CONTRACT 视角的 L1 父行被 _populate 读, 其他 6 视角隐藏 L1 →
-    # 95% 调用是纯死代码。只在这两个视角下建 (省 ~150ms 每非 FLOW 刷新)。
+    # 结果在 FLOW 与 COST_CODE 的 L1 父行被 _populate 读取；其他视角跳过。
     if not _DEAD_CODE_CLEANUP or view_mode in _L1_MAP_VIEWS:
         _set_l1_recognized_map(records, split_engine)
     else:

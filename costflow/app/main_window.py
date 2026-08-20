@@ -4841,27 +4841,6 @@ class MainWindow(
         b, i, u, d = totals
         return t("status.cost_totals").format(budget=b, dynamic=d, incurred=i, pending=u)
 
-    def _v2_cloud_cost_totals_note(self) -> str:
-        """Return scope-bound totals from the currently verified cloud contract."""
-        if self.__dict__.get("_v2_cloud_runtime") is None:
-            return ""
-        display = self.__dict__.get("_v2_cloud_financial_display")
-        mode = getattr(getattr(self, "_v2_view_mode", None), "value", "")
-        if display is None or str(getattr(display, "view_key", "") or "") != mode:
-            return ""
-        metrics = dict(getattr(display, "project_metrics", {}) or {})
-        required = ("budget_amount", "incurred_cost", "pending_cost", "dynamic_cost")
-        if any(key not in metrics for key in required):
-            return ""
-        from costflow.services.i18n import t
-
-        return t("status.cost_totals").format(
-            budget=float(metrics["budget_amount"] or 0.0),
-            incurred=float(metrics["incurred_cost"] or 0.0),
-            pending=float(metrics["pending_cost"] or 0.0),
-            dynamic=float(metrics["dynamic_cost"] or 0.0),
-        )
-
     def _v2_update_grid_summary_bar(self, records=None, rows=None, footer=None):
         from costflow.services.i18n import t
 
@@ -4956,11 +4935,16 @@ class MainWindow(
                 )
             # owner 2026-06-26 (560 报障): 科目/费用类别视角优先取合计行(Σ二级, 待发生不再被夹成 0);
             # 其它视角回退 scope 口径(CostSummaryPresenter 缓存)。
-            cost_note = (
-                self._v2_cost_totals_note_from_footer(rows, footer)
-                or self._v2_cloud_cost_totals_note()
-                or self._v2_cost_totals_note()
-            )
+            if self.__dict__.get("_v2_cloud_runtime") is not None:
+                # Cloud mode is fail-closed: only the scope/view-bound financial
+                # contract may populate totals.  A missing or stale cloud
+                # contract must never expose the legacy local presenter as if it
+                # were authoritative for the selected project.
+                cost_note = self._v2_cloud_cost_totals_note()
+            else:
+                cost_note = self._v2_cost_totals_note_from_footer(
+                    rows, footer
+                ) or self._v2_cost_totals_note()
             text = t("status.grid_summary.default").format(
                 flows=len(record_ids),
                 lark=lark_count,

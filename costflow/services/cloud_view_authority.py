@@ -427,9 +427,9 @@ def validate_view_snapshot(
     missing_requirements = tuple(raw_missing)
     if missing_requirements != tuple(sorted(set(missing_requirements))):
         raise SnapshotValidationError("cloud snapshot missing requirements are unstable")
-    if payload.get("complete") is not True:
-        raise SnapshotValidationError("cloud snapshot transport is incomplete")
     publishable = snapshot_state in {"ready", "verified_empty"}
+    if publishable and payload.get("complete") is not True:
+        raise SnapshotValidationError("cloud snapshot transport is incomplete")
     if publishable and missing_requirements:
         raise SnapshotValidationError("complete cloud snapshot has missing requirements")
     if not publishable and not missing_requirements:
@@ -504,9 +504,9 @@ def validate_view_snapshot(
     ):
         raise SnapshotValidationError("cloud snapshot presentation fields do not match contract")
     authority_evidence = presentation.get("authority_evidence")
-    if not isinstance(authority_evidence, dict) or authority_evidence.get(
-        "source_complete"
-    ) is not True:
+    if not isinstance(authority_evidence, dict):
+        raise SnapshotValidationError("cloud snapshot source completion evidence is missing")
+    if publishable and authority_evidence.get("source_complete") is not True:
         raise SnapshotValidationError("cloud snapshot source completion evidence is missing")
     if snapshot_state == "verified_empty" and authority_evidence.get(
         "empty_query_complete"

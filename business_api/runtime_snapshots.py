@@ -521,7 +521,14 @@ def _source_rows(view_key: str, native: Mapping[str, Any]) -> list[dict[str, Any
         for sequence, raw in enumerate(native.get("contracts") or [], start=1):
             if not isinstance(raw, Mapping):
                 continue
-            row = dict(raw, row_kind="contract")
+            row = dict(
+                raw,
+                row_kind="contract",
+                level=0,
+                is_group=False,
+                cost_code_level=1,
+                parent_row_key="",
+            )
             row.setdefault("sequence", str(sequence))
             row.setdefault("recognized_vendor_name", row.get("vendor_name") or "")
             contract_id = str(row.get("id") or row.get("row_key") or "").strip()
@@ -539,6 +546,12 @@ def _source_rows(view_key: str, native: Mapping[str, Any]) -> list[dict[str, Any
             contract_id = str(line.get("contract_id") or "").strip()
             if contract_id not in lines_by_contract:
                 raise ValueError("contract ledger contains an orphan split line")
+            line.update(
+                level=1,
+                is_group=False,
+                cost_code_level=2,
+                parent_row_key=contract_id,
+            )
             lines_by_contract[contract_id].append(line)
         rows: list[dict[str, Any]] = []
         for contract in contracts:
