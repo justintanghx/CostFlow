@@ -545,7 +545,14 @@ class BusinessApiClient:
         return self._request("GET", f"/reports/{encoded}")
 
     def record_client_diagnostic(self, payload: dict[str, Any]) -> dict[str, Any]:
-        return self._request("POST", "/diagnostics/client-errors", payload=payload)
+        clean_payload = dict(payload)
+        diagnostics_id = str(clean_payload.pop("diagnostics_id", "") or "").strip()
+        return self._request(
+            "POST",
+            "/diagnostics/client-errors",
+            payload=clean_payload,
+            diagnostics_id=diagnostics_id,
+        )
 
     def list_client_diagnostics(
         self,
@@ -585,6 +592,7 @@ class BusinessApiClient:
         payload: dict[str, Any] | None = None,
         auth_required: bool = True,
         timeout_seconds: float | None = None,
+        diagnostics_id: str = "",
     ) -> dict[str, Any]:
         if not self._base_url:
             raise BusinessApiUnavailable("business api url is not configured")
@@ -602,7 +610,7 @@ class BusinessApiClient:
         headers = {
             "X-CostFlow-Client-Version": self._version_provider(),
             "X-CostFlow-Operation-Id": uuid.uuid4().hex,
-            "X-CostFlow-Diagnostics-Id": uuid.uuid4().hex,
+            "X-CostFlow-Diagnostics-Id": str(diagnostics_id or uuid.uuid4().hex),
             "Content-Type": "application/json",
         }
         actor_session_id = self._actor_session()

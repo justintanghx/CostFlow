@@ -160,19 +160,63 @@ class AnalysisMixin:
     def _v2_retranslate_ui(self) -> None:
         """语言切换后重译界面文字(req#4)。E-M0b 先重译常用视角栏 + 语言按钮; 后续里程碑
         在此追加 顶部工具栏 / 列名 / 右键菜单 / 对话框 等模块的 retranslate。"""
-        from costflow.services.i18n import t
+        from costflow.services.i18n import t, t_for_language
 
         render_readonly = getattr(self, "_v2_render_readonly_chrome", None)
         if callable(render_readonly):
             render_readonly()
 
-        for attr in ("_v2_primary_sidebar", "_v2_second_sidebar", "_v2_narrow_menu"):
+        # The content-card header is owned by the navigation state machine,
+        # not by the toolbar/sidebar widgets below.  Re-render it from the
+        # current semantic view identity so a language toggle cannot leave the
+        # page title/subtitle in the previous language.  Project names remain
+        # authoritative business values and are intentionally not translated.
+        update_header = getattr(self, "_nav_update_header", None)
+        current_mode = getattr(getattr(self, "_v2_view_mode", None), "value", "")
+        if callable(update_header) and current_mode:
+            update_header(str(current_mode))
+
+        for attr in (
+            "_v2_sidebar",
+            "_v2_primary_sidebar",
+            "_v2_second_sidebar",
+            "_v2_narrow_menu",
+        ):
             sidebar = getattr(self, attr, None)
             if sidebar is not None and hasattr(sidebar, "retranslate"):
                 try:
                     sidebar.retranslate()
                 except Exception as error:  # noqa: BLE001
                     print(f"{attr} retranslate warning: {error}")
+
+        refresh_user = getattr(self, "_nav_refresh_user", None)
+        if callable(refresh_user):
+            refresh_user()
+
+        freeze_label = getattr(self, "_v2_freeze_label", None)
+        if freeze_label is not None:
+            freeze_label.setText(t("grid.freeze.label"))
+        update_freeze = getattr(self, "_v2_update_freeze_status", None)
+        grid = getattr(self, "_v2_dyn_grid", None)
+        if callable(update_freeze) and grid is not None:
+            frozen_count = getattr(grid, "frozen_count", None)
+            update_freeze(frozen_count() if callable(frozen_count) else 0)
+
+        # Preserve dynamic import/projection messages.  Only the initial idle
+        # message is replaced when its text is still one of that key's two
+        # registered translations.
+        source_status = getattr(self, "lbl_excel_status", None)
+        if source_status is not None and source_status.text() in {
+            t_for_language("status.cloud.not_refreshed", "zh"),
+            t_for_language("status.cloud.not_refreshed", "en"),
+        }:
+            source_status.setText(t("status.cloud.not_refreshed"))
+
+        zoom_label = getattr(self, "lbl_zoom", None)
+        if zoom_label is not None:
+            zoom_level = getattr(grid, "zoom_level", None)
+            self._v2_on_zoom_changed(zoom_level() if callable(zoom_level) else 1.0)
+            zoom_label.setToolTip(t("tooltip.view_zoom_controls"))
 
         if getattr(self, "_v2_views_label", None) is not None:
             self._v2_views_label.setText(t("common.views_label", "常用视角："))

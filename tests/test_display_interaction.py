@@ -53,6 +53,39 @@ def test_view_header_and_scope_are_bidirectional_but_business_name_is_not_transl
     set_language("zh")
 
 
+def test_language_toggle_retranslates_current_header_without_translating_project_name(main_window):
+    from costflow.services.i18n import set_language
+    from costflow.services.scoped_views import Scope
+    from costflow.views.grid_columns import ViewMode
+
+    win = main_window
+    win._v2_view_mode = ViewMode.FLOW
+    win._nav_scope = Scope("project_id", "p-1")
+    win._nav_pid_names_cache = {"p-1": "1049 Woodland AVE Menlo Park CA 95025"}
+
+    set_language("en")
+    win._v2_retranslate_ui()
+    assert win._v2_content_title.text() == "Workflow"
+    assert win._v2_content_subtitle.text() == (
+        "Lark / Ramp workflow details · Scope: 1049 Woodland AVE Menlo Park CA 95025"
+    )
+    assert win._v2_freeze_label.text() == "Frozen columns:"
+    assert win._v2_freeze_btn.text() == "Freeze to current column"
+    assert win.lbl_excel_status.text() == "Cloud data has not been refreshed"
+    assert win.lbl_zoom.text() == "Zoom 100%"
+
+    set_language("zh")
+    win._v2_retranslate_ui()
+    assert win._v2_content_title.text() == "流程视角"
+    assert win._v2_content_subtitle.text() == (
+        "Lark / Ramp 流程明细 · 范围：1049 Woodland AVE Menlo Park CA 95025"
+    )
+    assert win._v2_freeze_label.text() == "冻结列："
+    assert win._v2_freeze_btn.text() == "冻结到当前列"
+    assert win.lbl_excel_status.text() == "尚未刷新云端数据"
+    assert win.lbl_zoom.text() == "缩放 100%"
+
+
 def test_d3_sync_applied_invalidates_name_cache(main_window, monkeypatch):
     # #8 收尾: 云端同步拉到新主数据(applied>0)→ 项目名缓存失效, 下次取即显最新名。
     win = main_window

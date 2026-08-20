@@ -110,6 +110,7 @@ def upload_event_async(
     component: str,
     message: str,
     context: Mapping[str, Any] | None = None,
+    diagnostics_id: str = "",
 ) -> None:
     payload = {
         "severity": severity,
@@ -118,6 +119,8 @@ def upload_event_async(
         "context": base_context(context),
         "redacted": True,
     }
+    if diagnostics_id:
+        payload["diagnostics_id"] = str(diagnostics_id)
     thread = threading.Thread(
         target=_upload_or_queue,
         args=(client, payload),
@@ -133,17 +136,19 @@ def queue_local_event(
     component: str,
     message: str,
     context: Mapping[str, Any] | None = None,
+    diagnostics_id: str = "",
 ) -> None:
     """Persist one sanitized event in the encrypted offline spool."""
-    _append_queue(
-        {
+    payload = {
             "severity": severity,
             "component": str(component or "desktop"),
             "message": _sanitize_string(str(message or "client event")),
             "context": base_context(context),
             "redacted": True,
         }
-    )
+    if diagnostics_id:
+        payload["diagnostics_id"] = str(diagnostics_id)
+    _append_queue(payload)
 
 
 def flush_pending(client: Any, *, limit: int = 20) -> int:

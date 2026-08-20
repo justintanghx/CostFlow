@@ -161,6 +161,27 @@ def record_error_diagnostic(
         correlation_id or getattr(error, "diagnostics_id", "") or uuid.uuid4().hex
     )
     log_exception(exc, context=f"{context} [diagnostics_id={diagnostics_id}]")
+    try:
+        from . import cloud_diagnostics
+
+        event = {
+            "severity": "error",
+            "component": "desktop.error_guard",
+            "message": type(exc).__name__,
+            "context": {
+                "event_type": "user_visible_error",
+                "diagnostics_id": diagnostics_id,
+                "operation_context": context,
+            },
+            "diagnostics_id": diagnostics_id,
+        }
+        client = cloud_diagnostics.active_client()
+        if client is None:
+            cloud_diagnostics.queue_local_event(**event)
+        else:
+            cloud_diagnostics.upload_event_async(client, **event)
+    except Exception:
+        pass
     return diagnostics_id
 
 

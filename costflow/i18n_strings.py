@@ -1010,6 +1010,7 @@ SHELL: dict[str, dict[str, str]] = {
     "nav.contract_ledger": {"zh": "合同台账", "en": "Contract Ledger"},
     "nav.flow_query": {"zh": "流程查询", "en": "Flow Query"},
     "nav.search_project": {"zh": "搜索项目…", "en": "Search projects…"},
+    "nav.user.local": {"zh": "本机用户", "en": "Local User"},
     "cost_report.dynamic": {"zh": "成本报告·动态报告", "en": "Cost Report · Dynamic"},
     "cost_report.post_eval": {"zh": "成本报告·后评估", "en": "Cost Report · Post-eval"},
 }
@@ -1272,6 +1273,10 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "en": "Total (all filtered results)",
     },
     "status.scope_suffix": {"zh": "范围：{scope}", "en": "Scope: {scope}"},
+    "status.scope_project_name_unavailable": {
+        "zh": "项目名称未加载",
+        "en": "Project name unavailable",
+    },
     "status.cloud.loading_scope_catalog": {
         "zh": "正在加载已验证的云端项目范围…",
         "en": "Loading verified cloud project scope catalog…",
@@ -1361,8 +1366,8 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "en": "\nManual state cannot be migrated safely for these omitted identities:\n{items}\n",
     },
     "import.preview.retired": {
-        "zh": "\n本次完整表单将停用以下源数据行：\n{items}\n",
-        "en": "\nSource rows to retire from this complete form:\n{items}\n",
+        "zh": "\n本次完整表单将停用 {count} 条未匹配的既有源数据；具体内部身份已写入诊断记录。\n",
+        "en": "\nThis complete form will retire {count} unmatched existing source rows; exact internal identities are retained in diagnostics.\n",
     },
     "import.preview.manual_impacts": {
         "zh": "\n人工覆盖影响：\n{items}\n",
@@ -1498,6 +1503,14 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
     },
     "dlg.cloud_conflict.cloud_value": {"zh": "当前云端值：", "en": "Current cloud value:"},
     "dlg.cloud_conflict.proposed_value": {"zh": "你的修改：", "en": "Your change:"},
+    "dlg.cloud_conflict.display_settings": {
+        "zh": "显示设置（列显示、冻结等）",
+        "en": "Display settings (columns, freezing, etc.)",
+    },
+    "dlg.cloud_conflict.structured_value": {
+        "zh": "结构化业务值（内部标识已隐藏）",
+        "en": "Structured business value (internal identifiers hidden)",
+    },
     "dlg.cloud_conflict.modified_by": {"zh": "修改人：", "en": "Modified by:"},
     "dlg.cloud_conflict.modified_at": {"zh": "修改时间：", "en": "Modified at:"},
     "dlg.cloud_conflict.diagnostics_id": {"zh": "诊断编号：", "en": "Diagnostics ID:"},
@@ -4217,6 +4230,10 @@ DYNAMIC_UI_TEMPLATES: dict[str, dict[str, str]] = {
     "login.password.placeholder": {"zh": "密码", "en": "Password"},
     "login.remember_password": {"zh": "记住密码", "en": "Remember password"},
     "login.remember_username": {"zh": "记住用户名", "en": "Remember username"},
+    "login.progress.authenticating": {
+        "zh": "正在验证账号并建立安全会话，请稍候…",
+        "en": "Verifying the account and establishing a secure session…",
+    },
     "login.server_not_connected.message": {"zh": "尚未连接服务器，暂时无法登录，请联系管理员。", "en": "The server is not connected, so sign-in is temporarily unavailable. Contact your administrator."},
     "login.service_unavailable.message": {"zh": "云端登录服务不可用；未建立活动会话，应用不会进入业务界面。", "en": "The cloud login service is unavailable. No active session was established, so CostFlow will not open the business interface."},
     "login.submit": {"zh": "登 录", "en": "Log In"},

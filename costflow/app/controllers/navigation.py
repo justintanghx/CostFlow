@@ -52,10 +52,12 @@ class NavigationMixin:
 
     def _nav_refresh_user(self) -> None:
         """把当前登录身份(姓名 + 角色)填进侧边栏底部账号块。"""
+        from costflow.services.i18n import t
+
         sb = getattr(self, "_v2_sidebar", None)
         if sb is None:
             return
-        name, sub = "本机用户", "CostFlow_X"
+        name, sub = t("nav.user.local"), "CostFlow_X"
         sess = getattr(self, "session", None)
         if sess is not None:
             label = getattr(sess, "label", "") or getattr(sess, "username", "") or ""
@@ -63,9 +65,9 @@ class NavigationMixin:
                 name = str(label)
             roles = getattr(sess, "roles", ()) or ()
             if roles:
-                from costflow.services.permission_contract import ROLE_LABELS_ZH
-
-                sub = " · ".join(ROLE_LABELS_ZH.get(str(r), str(r)) for r in roles)
+                sub = " · ".join(
+                    t(f"dlg.user_mgmt.role.{str(role)}", str(role)) for role in roles
+                )
         try:
             sb.set_user(name, sub)
         except Exception:
@@ -126,9 +128,11 @@ class NavigationMixin:
                 continue
             catalog[project_id] = {
                 "project_id": project_id,
-                "project_name": str(
-                    values.get("summary_project_name") or project_id
-                ).strip(),
+                # Project numbers/IDs are storage handles only.  A missing
+                # authoritative name must stay missing so the UI can fail
+                # visibly instead of silently presenting the number as the
+                # business identity.
+                "project_name": str(values.get("summary_project_name") or "").strip(),
                 "project_type": str(values.get("summary_project_type") or "").strip(),
                 "cost_owner": str(values.get("summary_cost_owner") or "").strip(),
             }
@@ -179,10 +183,11 @@ class NavigationMixin:
         """{project_id: project_name}(项目名称是唯一索引)。"""
         if self._nav_cloud_authority_active():
             return {
-                project_id: str(item.get("project_name") or project_id)
+                project_id: str(item.get("project_name") or "").strip()
                 for project_id, item in dict(
                     getattr(self, "_nav_cloud_project_catalog", {}) or {}
                 ).items()
+                if str(item.get("project_name") or "").strip()
             }
         cache = getattr(self, "_nav_pid_names_cache", None)
         if cache is not None:
@@ -204,11 +209,13 @@ class NavigationMixin:
             if scope is None:
                 return set()
             if str(getattr(scope, "scope_type", "") or "") == "project_id":
-                return {
+                requested = {
                     str(value or "").strip()
                     for value in scope.keys()
                     if str(value or "").strip()
                 }
+                catalog = dict(getattr(self, "_nav_cloud_project_catalog", {}) or {})
+                return requested & set(catalog)
             catalog = dict(getattr(self, "_nav_cloud_project_catalog", {}) or {})
             field = (
                 "project_type"
@@ -242,7 +249,10 @@ class NavigationMixin:
         scope = Scope(scope_type, scope_key)
         ids = self._nav_resolve_project_ids(scope)
         names = self._nav_project_names()
-        projects = sorted(((p, names.get(p, p)) for p in ids), key=lambda x: x[0])
+        projects = sorted(
+            ((project_id, names[project_id]) for project_id in ids if names.get(project_id)),
+            key=lambda item: item[1].casefold(),
+        )
         sec = self._nav_ensure_secondary()
         sec.show_scope(scope_type, scope_key, projects)
         self._nav_branch = (scope_type, scope_key)
@@ -285,7 +295,15 @@ class NavigationMixin:
     def _nav_secondary_project(self, pid: str) -> None:
         from costflow.services.scoped_views import Scope
 
-        name = self._nav_project_names().get(pid, pid)
+        name = str(self._nav_project_names().get(pid) or "").strip()
+        if not name:
+            from costflow.services.i18n import t
+
+            hint = getattr(self, "lbl_table_hint", None)
+            if hint is not None:
+                hint.setText(t("status.scope_project_name_unavailable"))
+                hint.setStyleSheet("color: #b3261e; font-weight: bold;")
+            return
         self._nav_open_narrow_menu(Scope("project_id", pid), name)
 
     def _nav_open_narrow_menu(self, scope, label: str) -> None:
@@ -414,6 +432,22 @@ class NavigationMixin:
         self._nav_sub_mode = sub_mode
         if self._nav_cloud_authority_active():
             project_ids = self._nav_resolve_project_ids(scope)
+            if scope is not None and view_mode != "metrics" and not project_ids:
+                from costflow.services.i18n import t
+                from costflow.views.grid_columns import ViewMode
+
+                self._v2_cloud_project_id = ""
+                self._v2_cloud_selected_project_ids = ()
+                message = t("status.cloud.empty_scope_catalog")
+                publish = getattr(self, "_v2_publish_cloud_empty_state", None)
+                if callable(publish):
+                    publish(ViewMode(view_mode), message)
+                else:
+                    hint = getattr(self, "lbl_table_hint", None)
+                    if hint is not None:
+                        hint.setText(message)
+                        hint.setStyleSheet("color: #b3261e; font-weight: bold;")
+                return
             if view_mode == "metrics":
                 self._v2_cloud_project_id = "__org__"
                 self._v2_cloud_selected_project_ids = ()
@@ -451,7 +485,21 @@ class NavigationMixin:
             elif scope is not None and pf is not None and hasattr(pf, "set_confirmed_names"):
                 ids = self._nav_resolve_project_ids(scope)
                 names = self._nav_project_names()
-                sel = [names.get(p, p) for p in ids]
+                if self._nav_cloud_authority_active():
+                    sel = [names[p] for p in ids if names.get(p)]
+                else:
+                    # The legacy local scope stores the project *name* itself
+                    # in Scope.project_id.  Preserve that name-only contract;
+                    # this is not a project-number fallback.
+                    sel = [names.get(project_name) or project_name for project_name in ids]
+                if self._nav_cloud_authority_active() and len(sel) != len(ids):
+                    from costflow.services.i18n import t
+
+                    hint = getattr(self, "lbl_table_hint", None)
+                    if hint is not None:
+                        hint.setText(t("status.scope_project_name_unavailable"))
+                        hint.setStyleSheet("color: #b3261e; font-weight: bold;")
+                    return
                 try:
                     pf.set_confirmed_names(sel, emit=False)
                     # ★关键: set_confirmed_names 只改筛选状态, 必须重算 _v2_filtered_ids,
@@ -510,7 +558,11 @@ class NavigationMixin:
         if not ids:
             return [] if self._nav_cloud_authority_active() else rows
         names = self._nav_project_names()
-        scope_names = {names.get(i, i) for i in ids}
+        scope_names = (
+            {names[i] for i in ids if names.get(i)}
+            if self._nav_cloud_authority_active()
+            else {names.get(project_name) or project_name for project_name in ids}
+        )
         if view_mode == "project_info":
             return [r for r in rows if str(r.raw_cells.get("project_id", "")) in ids]
         if view_mode == "off_process_cost":
@@ -606,14 +658,7 @@ class NavigationMixin:
         scope = getattr(self, "_nav_scope", None)
         if scope is not None:
             try:
-                raw_keys = list(scope.keys())
-                # #13(owner 2026-06-18): 单项目范围显**项目名称**而非编号(范围：899 N 19th St…,
-                # 不是 范围：S0248)。仅 project_id 维度映射成名; 经办人/项目类型维度本就是可读名, 不动。
-                if getattr(scope, "scope_type", "") == "project_id":
-                    names = self._nav_project_names()
-                    disp = [names.get(k, k) or k for k in raw_keys]
-                else:
-                    disp = raw_keys
+                disp = self._nav_scope_display_values(scope)
                 keys = "、".join(disp)
                 from costflow.services.i18n import t
 
@@ -624,6 +669,48 @@ class NavigationMixin:
         title_lbl.setText(title)
         if sub_lbl is not None:
             sub_lbl.setText(sub)
+
+    def _nav_scope_display_values(self, scope) -> list[str]:
+        """Resolve project scope identities to user-facing authoritative names.
+
+        Project numbers remain transport/storage identities.  They are never a
+        readable project label and must not leak into headers when the verified
+        catalog is temporarily being refreshed.
+        """
+        raw_keys = [
+            str(value or "").strip()
+            for value in scope.keys()
+            if str(value or "").strip()
+        ]
+        if getattr(scope, "scope_type", "") != "project_id":
+            return raw_keys
+        names = self._nav_project_names()
+        pending_scope = getattr(self, "_nav_pending_scope", None)
+        pending_keys = (
+            [
+                str(value or "").strip()
+                for value in pending_scope.keys()
+                if str(value or "").strip()
+            ]
+            if pending_scope is not None
+            and getattr(pending_scope, "scope_type", "") == "project_id"
+            else []
+        )
+        selected_label = str(getattr(self, "_nav_narrow_label", "") or "").strip()
+        if (
+            len(raw_keys) == 1
+            and pending_keys == raw_keys
+            and selected_label
+            and selected_label != raw_keys[0]
+        ):
+            names = {**names, raw_keys[0]: selected_label}
+        from costflow.services.i18n import t
+
+        return [
+            str(names.get(project_id) or "").strip()
+            or t("status.scope_project_name_unavailable")
+            for project_id in raw_keys
+        ]
 
     def _nav_animate_content(self) -> None:
         """视角切换时给中央内容区一个快速淡入 —— 高级感的「切换动画」。

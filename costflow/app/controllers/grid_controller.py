@@ -847,14 +847,14 @@ class GridMixin:
     def _v2_metrics_name_to_pid(self, names_by_pid):
         """{规范化项目名 → 项目身份(pid)}。合同台账项目文本是项目名/地址 → 按名解析到唯一身份
         (铁律: 项目名称是唯一索引)。pid 仅内部技术键, 与名称 1:1。"""
-        from costflow.services.indicator_views import _norm_name
+        from costflow.services.indicator_views import build_name_to_code
 
-        out: dict = {}
-        for pid, nm in (names_by_pid or {}).items():
-            nk = _norm_name(nm)
-            if nk:
-                out.setdefault(nk, pid)
-        return out
+        return build_name_to_code(
+            [
+                {"project_id": pid, "project_name": name}
+                for pid, name in (names_by_pid or {}).items()
+            ]
+        )
 
     def _v2_metrics_contract_inputs(self):
         """合同台账 → contract_unit_rates 入参(每合同 + 明细行带项目/码/拆分额)。大改造III C2g。
@@ -4738,11 +4738,9 @@ class GridMixin:
         ):
             mode = getattr(self, "_v2_view_mode", None)
             view_key = str(getattr(mode, "value", mode) or "")
-            preferences = self._v2_cloud_preferences(mode)
-            preferences[str(key)] = value
-            self._v2_submit_cloud_preferences(
+            self._v2_submit_cloud_preference_patch(
                 view_key=view_key,
-                preferences=preferences,
+                patch={str(key): value},
             )
             return
         cache = getattr(self, "_costflow_cache", None)
@@ -4962,11 +4960,9 @@ class GridMixin:
         ):
             mode = getattr(self, "_v2_view_mode", None)
             view_key = str(getattr(mode, "value", mode) or "")
-            preferences = self._v2_cloud_preferences(mode)
-            preferences["hidden_columns"] = sorted(self._v2_hidden_keys or set())
-            self._v2_submit_cloud_preferences(
+            self._v2_submit_cloud_preference_patch(
                 view_key=view_key,
-                preferences=preferences,
+                patch={"hidden_columns": sorted(self._v2_hidden_keys or set())},
             )
             return
         try:

@@ -2104,6 +2104,53 @@ def test_snapshot_refresh_hides_previous_revision_until_atomic_publish(loaded_wi
     assert [index.row() for index in window._v2_dyn_grid.selectionModel().selectedIndexes()] == [0]
 
 
+def test_returning_to_verified_scope_keeps_its_rows_during_manifest_revalidation(
+    loaded_window, qapp
+) -> None:
+    window = loaded_window
+    flow = _Scope("acct", "org", "project", "flow")
+    supplier = _Scope("acct", "org", "project", "supplier")
+    flow_envelope = _envelope(flow, marker="FLOW-CACHED")
+    supplier_envelope = _envelope(supplier, marker="SUPPLIER-CURRENT")
+    initial_runtime = _Runtime(
+        {"flow": flow_envelope, "supplier": supplier_envelope}
+    )
+    window._v2_configure_cloud_runtime(
+        initial_runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    state = window._v2_cloud_authority_state
+    cached_flow = state.load(initial_runtime, flow, generation=state.begin(flow))
+    current_supplier = state.load(
+        initial_runtime,
+        supplier,
+        generation=state.begin(supplier),
+    )
+    window._v2_cloud_snapshot = current_supplier
+    window._v2_view_mode = ViewMode.FLOW
+    blocking_runtime = _BlockingSnapshotRuntime({"flow": flow_envelope})
+    window._v2_cloud_runtime = blocking_runtime
+
+    assert window._v2_request_authoritative_view()
+    assert blocking_runtime.snapshot_started.wait(1.0)
+    qapp.processEvents()
+
+    assert window._v2_cloud_snapshot is cached_flow
+    assert window._v2_dyn_grid.grid_model().rows()[0].raw_cells["marker"] == "FLOW-CACHED"
+    assert not window._v2_data_state_progress.isHidden()
+
+    blocking_runtime.release_snapshot.set()
+    assert _wait_until(
+        qapp,
+        lambda: window.__dict__.get("_v2_cloud_loading_scope") is None,
+        timeout=8.0,
+    )
+
+
 def test_real_view_switch_entry_routes_all_14_modes_without_local_presenter(
     loaded_window, qapp, monkeypatch
 ) -> None:
@@ -2443,6 +2490,75 @@ def test_cloud_column_preferences_never_touch_local_cache_or_sqlite(
             "frozen_columns_by_mode": {"flow": 1},
         },
     }
+
+
+def test_cloud_preferences_coalesce_while_refreshing_without_clearing_verified_rows(
+    loaded_window, qapp, monkeypatch
+) -> None:
+    from costflow.services.cloud_runtime import canonical_preferences_hash
+
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    envelope = _envelope(scope)
+    envelope.payload["preferences"]["preferences"] = {
+        "frozen_columns_by_mode": {"flow": 1},
+    }
+    envelope.payload["preferences"]["content_hash"] = canonical_preferences_hash(
+        envelope.payload["preferences"]
+    )
+    envelope = _Envelope(
+        _Manifest(scope, "flow:r1", _hash(envelope.payload), 7),
+        envelope.payload,
+    )
+    runtime = _BlockingMutationRuntime({"flow": envelope})
+    load_calls = 0
+    refresh_started = threading.Event()
+    release_refresh = threading.Event()
+
+    def load_snapshot(request_scope):
+        nonlocal load_calls
+        load_calls += 1
+        runtime.scopes.append(request_scope)
+        if load_calls == 2:
+            refresh_started.set()
+            assert release_refresh.wait(5.0)
+        return runtime.envelopes[request_scope.view_key]
+
+    monkeypatch.setattr(runtime, "load_authoritative_snapshot", load_snapshot)
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+        mutation_factory=SimpleNamespace,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    verified_rows = list(window._v2_dyn_grid.grid_model().rows())
+    assert verified_rows
+
+    window._v2_display_pref_set("frozen_columns_by_mode", {"flow": 2})
+    assert runtime.first_mutation_started.wait(5.0)
+    window._v2_display_pref_set("frozen_columns_by_mode", {"flow": 0})
+    assert window._v2_dyn_grid.grid_model().rows() == verified_rows
+
+    runtime.release_first_mutation.set()
+    assert _wait_until(qapp, refresh_started.is_set)
+    assert window._v2_dyn_grid.grid_model().rows() == verified_rows
+    release_refresh.set()
+    assert _wait_until(qapp, lambda: len(runtime.mutations) == 2)
+    assert _wait_until(
+        qapp,
+        lambda: window._v2_cloud_snapshot is not None
+        and window.__dict__.get("_v2_cloud_active_mutation") is None,
+    )
+    assert runtime.mutations[-1].payload["preferences"][
+        "frozen_columns_by_mode"
+    ] == {"flow": 0}
+    assert window._v2_dyn_grid.grid_model().rows() == verified_rows
 
 
 def test_payment_composite_uses_only_server_widget_payload(
@@ -2921,6 +3037,11 @@ def test_cloud_numeric_cells_reach_grid_model_through_column_contracts(loaded_wi
                     "summary_paid_amount": "1461494.05",
                     "summary_paid_dynamic_ratio": "0.339927047392645",
                 },
+                "background": "#eef8f1",
+                "cell_backgrounds": {"summary_paid_amount": "#fff59d"},
+                "cell_fg": {"summary_paid_amount": "#8a1c1c"},
+                "cell_bold": ["summary_paid_amount"],
+                "tooltips": {"summary_paid_amount": "Authoritative paid total"},
             }
         ],
         presentation={"contract": {"field_aliases": {}}},
@@ -2937,6 +3058,11 @@ def test_cloud_numeric_cells_reach_grid_model_through_column_contracts(loaded_wi
     assert rows[0].cells["summary_paid_dynamic_ratio"] == "33.99%"
     assert rows[0].raw_cells["summary_paid_amount"] == "1461494.05"
     assert rows[0].raw_cells["summary_paid_dynamic_ratio"] == "0.339927047392645"
+    assert rows[0].background == "#eef8f1"
+    assert rows[0].cell_backgrounds == {"summary_paid_amount": "#fff59d"}
+    assert rows[0].cell_fg == {"summary_paid_amount": "#8a1c1c"}
+    assert rows[0].cell_bold == {"summary_paid_amount"}
+    assert rows[0].tooltips == {"summary_paid_amount": "Authoritative paid total"}
     model = loaded_window._v2_dyn_grid.grid_model()
     model.set_state(rows=rows, mode=ViewMode.COST_SUMMARY)
     columns = {column.key: index for index, column in enumerate(model.columns())}
@@ -2948,6 +3074,58 @@ def test_cloud_numeric_cells_reach_grid_model_through_column_contracts(loaded_wi
         model.index(0, columns["summary_paid_dynamic_ratio"]),
         Qt.ItemDataRole.DisplayRole,
     ) == "33.99%"
+    paid_index = model.index(0, columns["summary_paid_amount"])
+    ratio_index = model.index(0, columns["summary_paid_dynamic_ratio"])
+    assert model.data(paid_index, Qt.ItemDataRole.BackgroundRole).color().name() == "#fff59d"
+    assert model.data(ratio_index, Qt.ItemDataRole.BackgroundRole).color().name() == "#eef8f1"
+    assert model.data(paid_index, Qt.ItemDataRole.ForegroundRole).color().name() == "#8a1c1c"
+    assert model.data(paid_index, Qt.ItemDataRole.FontRole).bold() is True
+
+
+def test_cloud_flow_summary_never_falls_back_to_unscoped_legacy_financial_totals() -> None:
+    from costflow.app.main_window import MainWindow
+
+    class _Summary:
+        def __init__(self):
+            self.value = ""
+
+        def setText(self, value):
+            self.value = str(value)
+
+    summary = _Summary()
+    fake = SimpleNamespace(
+        _v2_grid_summary_bar=summary,
+        _v2_view_mode=ViewMode.FLOW,
+        _v2_dyn_grid=None,
+        _v2_cloud_runtime=object(),
+        _v2_cloud_financial_display=SimpleNamespace(
+            view_key="flow",
+            project_metrics={
+                "budget_amount": 1_630_774.02,
+                "incurred_cost": 1_947_518.65,
+                "pending_cost": 631_583.65,
+                "dynamic_cost": 2_579_102.30,
+            },
+        ),
+        download_active=False,
+        _v2_widget_view_summary_bar=lambda: False,
+        _record_by_id=lambda _record_id: None,
+        _v2_cost_totals_note_from_footer=lambda _rows, _footer: "",
+        _v2_cost_totals_note=lambda: (
+            " | Budget 37,157,682.13 | Incurred 299,579,122.26"
+            " | Pending 32,517,998.50 | Dynamic 332,097,120.76"
+        ),
+    )
+    fake._v2_cloud_cost_totals_note = lambda: MainWindow._v2_cloud_cost_totals_note(fake)
+
+    MainWindow._v2_update_grid_summary_bar(fake, rows=[])
+
+    assert "1,630,774.02" in summary.value
+    assert "1,947,518.65" in summary.value
+    assert "631,583.65" in summary.value
+    assert "2,579,102.30" in summary.value
+    assert "37,157,682.13" not in summary.value
+    assert "299,579,122.26" not in summary.value
 
 
 def test_incomplete_authoritative_view_clears_stale_rows_and_explains_reason(

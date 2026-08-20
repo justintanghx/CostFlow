@@ -382,12 +382,15 @@ def test_business_api_client_records_client_diagnostic_without_recursive_event(m
             "message": "hello",
             "context": {"machine_id": "m1"},
             "redacted": True,
+            "diagnostics_id": "visible-diagnostic-1",
         }
     )
 
     assert response["diagnostics_id"] == "diag-1"
     assert calls[0][0] == "POST"
     assert calls[0][1].endswith("/diagnostics/client-errors")
+    assert calls[0][2]["X-CostFlow-Diagnostics-Id"] == "visible-diagnostic-1"
+    assert b"visible-diagnostic-1" not in (calls[0][3] or b"")
 
 
 def test_build_business_api_client_has_no_implicit_embedded_ca(tmp_path) -> None:

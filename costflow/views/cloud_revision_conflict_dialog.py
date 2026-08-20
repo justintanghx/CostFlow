@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import json
+from collections.abc import Mapping, Sequence
 from enum import StrEnum
 from typing import Any
 
@@ -107,8 +107,24 @@ def resolve_cloud_revision_conflict(
 
 
 def _display_value(value: Any) -> str:
-    if isinstance(value, (dict, list)):
-        return json.dumps(value, ensure_ascii=False, sort_keys=True)
+    if isinstance(value, Mapping):
+        if isinstance(value.get("preferences"), Mapping):
+            return t("dlg.cloud_conflict.display_settings")
+        for key in ("value", "new_value", "project_name", "name", "label"):
+            candidate = value.get(key)
+            if candidate is not None and (
+                isinstance(candidate, (str, bytes, bytearray))
+                or not isinstance(candidate, (Mapping, Sequence))
+            ):
+                return _display_value(candidate)
+        return t("dlg.cloud_conflict.structured_value")
+    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
+        visible = [
+            _display_value(item)
+            for item in value[:8]
+            if not isinstance(item, (Mapping, Sequence))
+        ]
+        return "、".join(visible) if visible else t("dlg.cloud_conflict.structured_value")
     if value is None:
         return "空"
     return str(value)

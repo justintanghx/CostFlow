@@ -1952,7 +1952,8 @@ class MainWindow(
         # to grid-display actions.
         grid_bar = QHBoxLayout()
         grid_bar.setSpacing(8)
-        grid_bar.addWidget(QLabel(_ui_t("grid.freeze.label")))
+        self._v2_freeze_label = QLabel(_ui_t("grid.freeze.label"))
+        grid_bar.addWidget(self._v2_freeze_label)
         # 条 3: 冻结/取消冻结合并为一个切换按钮——未冻结时显「冻结到当前列」, 已冻结时显
         # 「取消冻结（前 N 列）」; 去掉单独的「当前未冻结」状态标签。文案由 _v2_update_freeze_status 维护。
         self._v2_freeze_btn = QPushButton(_ui_t("ui.chrome.freeze_to_current_column"))
@@ -4840,6 +4841,27 @@ class MainWindow(
         b, i, u, d = totals
         return t("status.cost_totals").format(budget=b, dynamic=d, incurred=i, pending=u)
 
+    def _v2_cloud_cost_totals_note(self) -> str:
+        """Return scope-bound totals from the currently verified cloud contract."""
+        if self.__dict__.get("_v2_cloud_runtime") is None:
+            return ""
+        display = self.__dict__.get("_v2_cloud_financial_display")
+        mode = getattr(getattr(self, "_v2_view_mode", None), "value", "")
+        if display is None or str(getattr(display, "view_key", "") or "") != mode:
+            return ""
+        metrics = dict(getattr(display, "project_metrics", {}) or {})
+        required = ("budget_amount", "incurred_cost", "pending_cost", "dynamic_cost")
+        if any(key not in metrics for key in required):
+            return ""
+        from costflow.services.i18n import t
+
+        return t("status.cost_totals").format(
+            budget=float(metrics["budget_amount"] or 0.0),
+            incurred=float(metrics["incurred_cost"] or 0.0),
+            pending=float(metrics["pending_cost"] or 0.0),
+            dynamic=float(metrics["dynamic_cost"] or 0.0),
+        )
+
     def _v2_update_grid_summary_bar(self, records=None, rows=None, footer=None):
         from costflow.services.i18n import t
 
@@ -4934,7 +4956,11 @@ class MainWindow(
                 )
             # owner 2026-06-26 (560 报障): 科目/费用类别视角优先取合计行(Σ二级, 待发生不再被夹成 0);
             # 其它视角回退 scope 口径(CostSummaryPresenter 缓存)。
-            cost_note = self._v2_cost_totals_note_from_footer(rows, footer) or self._v2_cost_totals_note()
+            cost_note = (
+                self._v2_cost_totals_note_from_footer(rows, footer)
+                or self._v2_cloud_cost_totals_note()
+                or self._v2_cost_totals_note()
+            )
             text = t("status.grid_summary.default").format(
                 flows=len(record_ids),
                 lark=lark_count,
@@ -5402,7 +5428,16 @@ class MainWindow(
         if pf is not None:
             try:
                 sel_names = set(getattr(pf.state(), "selected_names", None) or [])
-                name_to_pid = {v: k for k, v in names.items()}  # 项目名是唯一索引
+                from costflow.services.indicator_views import build_name_to_code
+
+                # Duplicate Project Names are ambiguous, not an invitation to
+                # preselect whichever internal id was iterated last.
+                name_to_pid = build_name_to_code(
+                    [
+                        {"project_id": pid, "project_name": name}
+                        for pid, name in names.items()
+                    ]
+                )
                 preselect = {name_to_pid.get(n, n) for n in sel_names} & set(names)
             except Exception:
                 preselect = set()

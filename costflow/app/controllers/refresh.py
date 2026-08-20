@@ -178,7 +178,11 @@ def format_source_import_preview(label: str, preview: dict) -> str:
     if unsafe:
         lines.append(t("import.preview.unsafe").format(items="\n".join(map(str, unsafe))))
     if retired_keys:
-        lines.append(t("import.preview.retired").format(items="\n".join(retired_keys)))
+        # Source record keys are internal lifecycle identities. Hundreds of
+        # them make the confirmation unreadable without adding a business
+        # decision. Keep exact identities in durable diagnostics and expose
+        # the authoritative aggregate here.
+        lines.append(t("import.preview.retired").format(count=len(retired_keys)))
     impact_lines = []
     yes_word = t("common.yes_word")
     no_word = t("common.no_word")

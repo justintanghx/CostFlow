@@ -218,6 +218,8 @@ class CloudAuthorityMixin:
         self._v2_cloud_mutation_generation = 0
         self._v2_cloud_mutation_queue = []
         self._v2_cloud_active_mutation = None
+        self._v2_pending_cloud_preference_patches = {}
+        self._v2_preserve_verified_surface_for_preference_view = ""
         self._v2_cloud_last_mutation_error = ""
         self._v2_cloud_last_mutation_diagnostics_raw = ""
         self._v2_cloud_publication_error = ""
@@ -602,8 +604,12 @@ class CloudAuthorityMixin:
                 except Exception as exc:
                     print(f"cloud session loss handler warning: {exc}")
             try:
-                self.setEnabled(False)
-                self.hide()
+                # Keep the owner visible while the blocking message is shown.
+                # Hiding/disabling it first can leave the application alive with
+                # no reachable top-level window when a heartbeat expires.
+                self.show()
+                self.raise_()
+                self.activateWindow()
             except Exception:
                 pass
             try:
@@ -1075,6 +1081,15 @@ class CloudAuthorityMixin:
         ) != _cloud_scope_identity(scope):
             self._v2_cancel_cloud_change_listener()
         generation = state.begin(scope)
+        cached_snapshot = state.current(scope)
+        displayed_snapshot = self.__dict__.get("_v2_cloud_snapshot")
+        restore_cached_scope = (
+            cached_snapshot is not None
+            and _cloud_scope_identity(getattr(cached_snapshot, "scope", None))
+            == _cloud_scope_identity(scope)
+            and _cloud_scope_identity(getattr(displayed_snapshot, "scope", None))
+            != _cloud_scope_identity(scope)
+        )
         repaint_state = None
         if mode == ViewMode.FLOW:
             captured = _capture_cloud_grid_repaint_state(grid)
@@ -1087,20 +1102,46 @@ class CloudAuthorityMixin:
                 **captured,
             }
         self._v2_cloud_repaint_state = repaint_state
+        if restore_cached_scope:
+            # A normal view switch may revisit a scope whose exact revision and
+            # content hash were already verified in this session. Repaint that
+            # target scope immediately while the worker performs the cheap
+            # online manifest check; never leave another view's rows visible.
+            self._v2_on_authoritative_view_loaded(
+                generation,
+                scope,
+                cached_snapshot,
+                local_repaint=True,
+            )
         # A reconnect, SSE/revision invalidation, explicit refresh, or view
         # request starts a new online validation boundary.  The previous
         # revision is no longer current evidence, so hide every business
         # surface until the replacement manifest/content hash is verified.
         self._v2_cloud_loading_scope = scope
+        current_snapshot = self.__dict__.get("_v2_cloud_snapshot")
+        preserve_verified_surface = (
+            restore_cached_scope
+            or str(
+                self.__dict__.get(
+                    "_v2_preserve_verified_surface_for_preference_view"
+                )
+                or ""
+            )
+            == mode.value
+            and current_snapshot is not None
+            and _cloud_scope_identity(getattr(current_snapshot, "scope", None))
+            == _cloud_scope_identity(scope)
+        )
         resume_load_all = bool(
             mode == ViewMode.FLOW
             and self.__dict__.get("_v2_cloud_flow_resume_load_all")
         )
         resume_action = self.__dict__.get("_v2_cloud_flow_resume_action")
-        self._v2_publish_cloud_empty_state(
-            mode,
-            t("status.cloud.loading_snapshot"),
-        )
+        if not preserve_verified_surface:
+            self._v2_publish_cloud_empty_state(
+                mode,
+                t("status.cloud.loading_snapshot"),
+            )
         self._v2_set_data_state_banner(
             t("status.cloud.loading_snapshot"),
             tone="loading",
@@ -1330,6 +1371,7 @@ class CloudAuthorityMixin:
                     self._v2_ensure_cloud_change_listener(scope, snapshot)
                 self._v2_restore_cloud_mutation_failure_hint()
                 self._v2_set_data_state_banner("")
+                self._v2_finish_cloud_preference_refresh(mode)
             else:
                 state.discard(scope, generation)
             return
@@ -1485,6 +1527,7 @@ class CloudAuthorityMixin:
         if not local_repaint:
             self._v2_ensure_cloud_change_listener(scope, snapshot)
         self._v2_restore_cloud_mutation_failure_hint()
+        self._v2_finish_cloud_preference_refresh(mode)
         if not local_repaint and mode == ViewMode.FLOW and self._v2_cloud_flow_next_cursor and (
             bool(getattr(self, "_v2_grid_header_filters", {}) or {})
             or bool(getattr(self, "_v2_grid_header_sorts", {}) or {})
@@ -2838,6 +2881,26 @@ class CloudAuthorityMixin:
                 semantic_edit_values={},
                 editable_override=editable,
                 readonly_override=all_keys - editable,
+                cell_backgrounds={
+                    str(key): str(value)
+                    for key, value in dict(item.get("cell_backgrounds") or {}).items()
+                    if str(key) in all_keys and str(value)
+                },
+                cell_fg={
+                    str(key): str(value)
+                    for key, value in dict(item.get("cell_fg") or {}).items()
+                    if str(key) in all_keys and str(value)
+                },
+                cell_bold={
+                    str(key)
+                    for key in item.get("cell_bold", ())
+                    if str(key) in all_keys
+                },
+                tooltips={
+                    str(key): value
+                    for key, value in dict(item.get("tooltips") or {}).items()
+                    if str(key) in all_keys
+                },
                 merge_group=str(item.get("merge_group") or "") or None,
                 shared_columns={str(key) for key in item.get("shared_columns", ()) if str(key)},
                 span_overrides={
@@ -3133,6 +3196,77 @@ class CloudAuthorityMixin:
             return {}
         return dict(getattr(snapshot, "preferences", {}) or {})
 
+    def _v2_submit_cloud_preference_patch(
+        self,
+        *,
+        view_key: str,
+        patch: dict[str, Any],
+    ) -> bool:
+        """Serialize display-preference edits without invalidating verified rows."""
+        clean_view_key = str(view_key or "")
+        if not clean_view_key or self._v2_cloud_runtime_instance() is None:
+            return False
+        active = self.__dict__.get("_v2_cloud_active_mutation") or {}
+        active_context = dict(active.get("context") or {})
+        loading_scope = self.__dict__.get("_v2_cloud_loading_scope")
+        preference_busy = (
+            str(active_context.get("preference_view_key") or "") == clean_view_key
+            or str(getattr(loading_scope, "view_key", "") or "") == clean_view_key
+        )
+        if preference_busy:
+            pending = self.__dict__.setdefault(
+                "_v2_pending_cloud_preference_patches", {}
+            ).setdefault(clean_view_key, {})
+            pending.update(dict(patch))
+            self._v2_update_cloud_mutation_pending_hint()
+            return True
+        snapshot = self.__dict__.get("_v2_cloud_snapshot")
+        snapshot_view = str(
+            getattr(getattr(snapshot, "scope", None), "view_key", "") or ""
+        )
+        if snapshot is None or snapshot_view != clean_view_key:
+            hint = getattr(self, "lbl_table_hint", None)
+            if hint is not None:
+                hint.setText(t("status.cloud.preferences_rejected"))
+                hint.setStyleSheet("color: #b3261e; font-weight: bold;")
+            return False
+        preferences = dict(getattr(snapshot, "preferences", {}) or {})
+        preferences.update(dict(patch))
+        return self._v2_submit_cloud_preferences(
+            view_key=clean_view_key,
+            preferences=preferences,
+        )
+
+    def _v2_finish_cloud_preference_refresh(self, mode: ViewMode) -> None:
+        """Flush the last coalesced preference after its fresh revision is verified."""
+        view_key = mode.value
+        if (
+            str(
+                self.__dict__.get(
+                    "_v2_preserve_verified_surface_for_preference_view"
+                )
+                or ""
+            )
+            == view_key
+        ):
+            self._v2_preserve_verified_surface_for_preference_view = ""
+        pending = self.__dict__.setdefault(
+            "_v2_pending_cloud_preference_patches", {}
+        ).pop(view_key, None)
+        if not pending:
+            return
+        from PyQt6.QtCore import QTimer
+
+        QTimer.singleShot(
+            0,
+            lambda view_key=view_key, pending=dict(pending): (
+                self._v2_submit_cloud_preference_patch(
+                    view_key=view_key,
+                    patch=pending,
+                )
+            ),
+        )
+
     def _v2_cloud_hidden_keys(self, snapshot, mode: ViewMode) -> set[str]:
         defaults = set()
         default_provider = getattr(self, "_v2_default_hidden_keys_for_mode", None)
@@ -3157,11 +3291,11 @@ class CloudAuthorityMixin:
             return False
         snapshot_view = str(getattr(getattr(snapshot, "scope", None), "view_key", "") or "")
         if snapshot is None or snapshot_view != str(view_key):
-            self._v2_publish_cloud_empty_state(
-                getattr(self, "_v2_view_mode", ViewMode.FLOW),
-                t("status.cloud.preferences_rejected"),
-            )
-            return True
+            hint = getattr(self, "lbl_table_hint", None)
+            if hint is not None:
+                hint.setText(t("status.cloud.preferences_rejected"))
+                hint.setStyleSheet("color: #b3261e; font-weight: bold;")
+            return False
         factory = self.__dict__.get("_v2_cloud_mutation_factory")
         if factory is None:
             from costflow.services.cloud_runtime import MutationCommand
@@ -3185,6 +3319,7 @@ class CloudAuthorityMixin:
             "factory": factory,
             "kwargs": kwargs,
             "proposed_value": dict(preferences),
+            "preference_view_key": str(view_key),
         }
         return self._v2_dispatch_authoritative_mutation(factory(**kwargs))
 
@@ -3372,6 +3507,8 @@ class CloudAuthorityMixin:
         entry["generation"] = generation
         self._v2_cloud_active_mutation = entry
         command = entry["command"]
+        if not str(dict(entry.get("context") or {}).get("preference_view_key") or ""):
+            self._v2_preserve_verified_surface_for_preference_view = ""
         self._v2_update_cloud_mutation_pending_hint()
         worker = CloudMutationWorker(
             runtime=runtime,
@@ -3462,6 +3599,13 @@ class CloudAuthorityMixin:
         entry = self._v2_take_active_mutation(generation)
         if entry is None:
             return
+        preference_view_key = str(
+            dict(entry.get("context") or {}).get("preference_view_key") or ""
+        )
+        if preference_view_key:
+            self._v2_preserve_verified_surface_for_preference_view = (
+                preference_view_key
+            )
         self._v2_rebase_queued_entity_mutations(entry, result)
         self._v2_refresh_scoped_dialog_after_mutation(entry)
         self._v2_continue_authoritative_mutations()

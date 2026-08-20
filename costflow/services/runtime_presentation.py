@@ -14,6 +14,7 @@ from decimal import Decimal, InvalidOperation
 from types import MappingProxyType
 from typing import Any
 
+from costflow import ui_colors
 from costflow.constants import (
     EMPTY_VENDOR_BUCKET_ID,
     LEGACY_EMPTY_VENDOR_LABEL,
@@ -307,10 +308,11 @@ _FIELD_ALIASES = {
     ),
     "contract_ledger": (
         ("led_seq", ("sequence",)),
-        ("led_projects", ("project_id",)),
+        ("led_projects", ("project_name",)),
         ("led_scope", ("contract_name",)),
         ("led_vendor_name", ("vendor_name",)),
         ("led_recognized_vendor", ("recognized_vendor_name",)),
+        ("led_split_project", ("project_name",)),
         ("led_scope_code", ("scope_cost_code",)),
         ("led_scope_split_amount", ("split_amount",)),
     ),
@@ -321,7 +323,7 @@ _FIELD_ALIASES = {
         ("wk_cost_code", ("scope_cost_code",)),
     ),
     "off_process_cost": (
-        ("op_project", ("project_id",)),
+        ("op_project", ("project_name",)),
         ("op_cost_code", ("cost_code",)),
         ("op_paid_amount", ("paid_amount",)),
         ("op_include_dynamic", ("include_in_dynamic",)),
@@ -337,7 +339,7 @@ VIEW_PRESENTATION_CONTRACTS = MappingProxyType(
                 "project_or_org",
                 _COST_SUMMARY_FIELDS,
                 empty_policy="verified_query",
-                nonempty_fields=("summary_project_id",),
+                nonempty_fields=("summary_project_id", "summary_project_name"),
                 computed_fields=tuple(
                     field for field in _COST_SUMMARY_FIELDS if "amount" in field or "cost" in field
                 ),
@@ -348,7 +350,10 @@ VIEW_PRESENTATION_CONTRACTS = MappingProxyType(
                 _PROJECT_INFO_FIELDS,
                 field_aliases=_FIELD_ALIASES["project_info"],
                 empty_policy="catalog_empty_only",
-                nonempty_fields=("project_info_project_id",),
+                nonempty_fields=(
+                    "project_info_project_id",
+                    "project_info_project_name",
+                ),
             ),
             ViewPresentationContract(
                 "cost_code",
@@ -366,7 +371,7 @@ VIEW_PRESENTATION_CONTRACTS = MappingProxyType(
             ),
             ViewPresentationContract(
                 "supplier",
-                "global",
+                "project_or_org",
                 _SUPPLIER_FIELDS,
                 field_aliases=_FIELD_ALIASES["supplier"],
                 # Confirmed rows have a vendor_id; legitimate unmatched rows
@@ -416,7 +421,7 @@ VIEW_PRESENTATION_CONTRACTS = MappingProxyType(
             ),
             ViewPresentationContract(
                 "worker_roster",
-                "global",
+                "project_or_org",
                 _WORKER_ROSTER_FIELDS,
                 field_aliases=_FIELD_ALIASES["worker_roster"],
                 nonempty_fields=("wk_name",),
@@ -994,6 +999,34 @@ def normalize_runtime_presentation_row(
         _lookup(raw, normalized_values, "footer_own", {}),
         field="footer_own",
     )
+    cell_backgrounds = _string_mapping(
+        _lookup(raw, normalized_values, "cell_backgrounds", {}),
+        field="cell_backgrounds",
+    )
+    cell_fg = _string_mapping(
+        _lookup(raw, normalized_values, "cell_fg", {}),
+        field="cell_fg",
+    )
+    cell_bold = _string_list(
+        _lookup(raw, normalized_values, "cell_bold", ()),
+        field="cell_bold",
+    )
+    tooltips = _object_mapping(
+        _lookup(raw, normalized_values, "tooltips", {}),
+        field="tooltips",
+    )
+    background, cell_backgrounds, cell_fg, cell_bold, tooltips = (
+        _runtime_style_defaults(
+            clean_view,
+            raw=raw,
+            values=normalized_values,
+            background=_text(_lookup(raw, normalized_values, "background")),
+            cell_backgrounds=cell_backgrounds,
+            cell_fg=cell_fg,
+            cell_bold=cell_bold,
+            tooltips=tooltips,
+        )
+    )
     structure = {
         "presentation_schema_version": RUNTIME_PRESENTATION_SCHEMA,
         "row_kind": _text(_lookup(raw, normalized_values, "row_kind")),
@@ -1010,9 +1043,136 @@ def normalize_runtime_presentation_row(
         "span_overrides": span_overrides,
         "default_collapsed": bool(_lookup(raw, normalized_values, "default_collapsed", False)),
         "footer_own": footer_own,
+        "background": background,
+        "cell_backgrounds": cell_backgrounds,
+        "cell_fg": cell_fg,
+        "cell_bold": cell_bold,
+        "tooltips": tooltips,
     }
     normalized_values.update({field: structure[field] for field in PRESENTATION_STRUCTURE_FIELDS})
     return structure, normalized_values
+
+
+def _runtime_style_defaults(
+    view_key: str,
+    *,
+    raw: Mapping[str, Any],
+    values: Mapping[str, Any],
+    background: str,
+    cell_backgrounds: dict[str, str],
+    cell_fg: dict[str, str],
+    cell_bold: list[str],
+    tooltips: dict[str, Any],
+) -> tuple[str, dict[str, str], dict[str, str], list[str], dict[str, Any]]:
+    """Fill transport-neutral visual semantics without changing business values.
+
+    The source/API contract owns hierarchy and recognition state.  The desktop
+    merely renders these stable style values, so cloud and local presentations
+    cannot silently diverge.  Explicit upstream styles always win.
+    """
+
+    clean_background = str(background or "").strip()
+    backgrounds = dict(cell_backgrounds)
+    foregrounds = dict(cell_fg)
+    bold = list(cell_bold)
+    tips = dict(tooltips)
+
+    def value(*keys: str) -> Any:
+        for key in keys:
+            if key in values:
+                return values.get(key)
+            if key in raw:
+                return raw.get(key)
+        return None
+
+    def tip(field: str, message_key: str) -> None:
+        tips.setdefault(field, {"message_key": message_key, "params": {}})
+
+    if view_key == "flow":
+        level = _integer(value("level"), default=0, field="level")
+        if not clean_background:
+            clean_background = {
+                0: ui_colors.LEVEL_L0,
+                1: ui_colors.LEVEL_L1,
+                2: ui_colors.LEVEL_L2,
+                3: ui_colors.LEVEL_L3,
+            }.get(level, ui_colors.LEVEL_L0)
+
+        if level in (0, 2, 3):
+            project_state = _text(value("recognized_project_state"))
+            project_id = _text(value("recognized_project_id"))
+            project_name = _text(value("recognized_project_name"))
+            if project_state == "user":
+                backgrounds.setdefault("recognized_project_name", ui_colors.USER_MODIFIED)
+                tip("recognized_project_name", "grid.tooltip.project.user_confirmed")
+            elif not project_id and not project_name:
+                backgrounds.setdefault("recognized_project_name", ui_colors.RECOGNITION_EMPTY)
+                tip("recognized_project_name", "grid.tooltip.project.empty")
+            elif project_state in {"ambiguous", "unmatched"} or not project_id:
+                backgrounds.setdefault("recognized_project_name", ui_colors.RECOGNITION_UNMATCHED)
+                tip("recognized_project_name", "grid.tooltip.project.unmatched")
+
+            cost_state = _text(value("recognized_cost_code_state"))
+            recognized_cost_code = _text(value("recognized_cost_code"))
+            source_cost_code = _text(value("sw_cost_code", "cost_code"))
+            if cost_state == "user":
+                backgrounds.setdefault("recognized_cost_code", ui_colors.USER_MODIFIED)
+                tip("recognized_cost_code", "grid.tooltip.cost_code.user_confirmed")
+            elif source_cost_code and not recognized_cost_code:
+                backgrounds.setdefault("recognized_cost_code", ui_colors.RECOGNITION_UNMATCHED)
+                tip("recognized_cost_code", "grid.tooltip.cost_code.unmatched")
+
+            vendor_state = _text(value("recognized_vendor_state", "vendor_state"))
+            vendor_id = _text(value("recognized_vendor_id", "vendor_id"))
+            vendor_name = _text(value("recognized_vendor_name", "vendor_name"))
+            payee = _text(value("payee", "raw_payee"))
+            if vendor_state == "user":
+                backgrounds.setdefault("recognized_vendor_name", ui_colors.USER_MODIFIED)
+                tip("recognized_vendor_name", "grid.tooltip.vendor.user_confirmed")
+            elif not vendor_name and not payee:
+                backgrounds.setdefault("recognized_vendor_name", ui_colors.RECOGNITION_EMPTY)
+                tip("recognized_vendor_name", "grid.tooltip.vendor.empty")
+            elif not vendor_id:
+                backgrounds.setdefault("recognized_vendor_name", ui_colors.RECOGNITION_UNMATCHED)
+                tip("recognized_vendor_name", "grid.tooltip.vendor.unmatched")
+
+        warning_flags = _text(value("warning_flags")).casefold()
+        if any(
+            flag in warning_flags
+            for flag in ("cost_code_count_mismatch", "unknown_cost_code")
+        ):
+            backgrounds["sw_cost_code"] = ui_colors.WARN
+        if any(
+            flag in warning_flags
+            for flag in (
+                "split_amount_total_mismatch",
+                "amount_assumed_average",
+                "amount_needs_user",
+            )
+        ):
+            backgrounds["split_amount"] = ui_colors.WARN
+
+    elif view_key == "cost_summary":
+        if not clean_background:
+            clean_background = (
+                ui_colors.UNCONFIRMED_BG
+                if _text(value("section")) == "unconfirmed"
+                else ui_colors.LEVEL_L0
+            )
+        for field in ("summary_project_id", "summary_project_name"):
+            if field not in bold:
+                bold.append(field)
+        if _text(value("section")) == "unconfirmed":
+            foregrounds.setdefault("summary_project_name", ui_colors.UNCONFIRMED_FG)
+            tip("summary_project_name", "grid.tooltip.project.unconfirmed")
+
+    elif view_key == "project_info":
+        clean_background = clean_background or ui_colors.LEVEL_L0
+        for field in ("project_info_project_id", "project_info_project_name"):
+            if field not in bold:
+                bold.append(field)
+
+    return clean_background, backgrounds, foregrounds, bold, tips
 
 
 def flow_display_aliases(
@@ -1601,6 +1761,15 @@ def _string_mapping(value: Any, *, field: str) -> dict[str, str]:
         raise RuntimePresentationError(f"runtime presentation {field} is malformed")
     result = {str(key).strip(): str(item).strip() for key, item in value.items()}
     if any(not key or not item for key, item in result.items()):
+        raise RuntimePresentationError(f"runtime presentation {field} is malformed")
+    return dict(sorted(result.items()))
+
+
+def _object_mapping(value: Any, *, field: str) -> dict[str, Any]:
+    if not isinstance(value, Mapping):
+        raise RuntimePresentationError(f"runtime presentation {field} is malformed")
+    result = {str(key).strip(): item for key, item in value.items()}
+    if any(not key for key in result):
         raise RuntimePresentationError(f"runtime presentation {field} is malformed")
     return dict(sorted(result.items()))
 

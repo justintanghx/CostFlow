@@ -176,6 +176,40 @@ def test_perf_log_uses_encrypted_diagnostics_spool_without_active_client(monkeyp
     assert queued[0]["context"]["event_type"] == "performance"
 
 
+def test_user_visible_error_queues_its_exact_diagnostics_identity(monkeypatch) -> None:
+    from costflow.services.error_guard import record_error_diagnostic
+
+    queued = []
+    monkeypatch.setattr(cloud_diagnostics, "_ACTIVE_CLIENT", None)
+    monkeypatch.setattr(
+        cloud_diagnostics, "queue_local_event", lambda **event: queued.append(event)
+    )
+    monkeypatch.setattr(
+        "costflow.services.error_guard.log_exception", lambda *_args, **_kwargs: ""
+    )
+
+    diagnostics_id = record_error_diagnostic(
+        RuntimeError("backend detail"),
+        context="cloud_authority.snapshot",
+        correlation_id="visible-diagnostic-1",
+    )
+
+    assert diagnostics_id == "visible-diagnostic-1"
+    assert queued == [
+        {
+            "severity": "error",
+            "component": "desktop.error_guard",
+            "message": "RuntimeError",
+            "context": {
+                "event_type": "user_visible_error",
+                "diagnostics_id": "visible-diagnostic-1",
+                "operation_context": "cloud_authority.snapshot",
+            },
+            "diagnostics_id": "visible-diagnostic-1",
+        }
+    ]
+
+
 def test_snapshot_publication_precedes_slow_diagnostics(monkeypatch, qapp) -> None:
     loaded = threading.Event()
     diagnostics_started = threading.Event()

@@ -67,3 +67,37 @@ def test_conflict_dialog_cancel_never_implies_override(qapp):
         assert dialog.decision is ConflictDecision.CANCEL
     finally:
         dialog.close()
+
+
+def test_conflict_dialog_does_not_render_internal_preference_identity(qapp):
+    from costflow.services.cloud_runtime import CloudRuntimeConflictError
+    from costflow.views.cloud_revision_conflict_dialog import CloudRevisionConflictDialog
+
+    internal_identity = "internal-user-identity-must-not-render"
+    conflict = CloudRuntimeConflictError(
+        "display preferences changed",
+        current_value={
+            "user_id": internal_identity,
+            "view_key": "cost_code",
+            "preferences": {"frozen_columns": 2},
+        },
+        current_revision="preference-r2",
+        modified_by="Other User",
+    )
+    dialog = CloudRevisionConflictDialog(
+        conflict,
+        {
+            "user_id": internal_identity,
+            "view_key": "cost_code",
+            "preferences": {"frozen_columns": 3},
+        },
+    )
+    try:
+        rendered = " ".join(
+            (dialog.cloud_value_label.text(), dialog.proposed_value_label.text())
+        )
+        assert internal_identity not in rendered
+        assert "user_id" not in rendered
+        assert "frozen_columns" not in rendered
+    finally:
+        dialog.close()

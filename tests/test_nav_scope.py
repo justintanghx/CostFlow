@@ -107,6 +107,17 @@ class _CloudNavStub(_NavStub):
     def _nav_project_names(self):
         return NavigationMixin._nav_project_names(self)
 
+    def _v2_publish_cloud_empty_state(self, mode, message):
+        self.calls.append(("scope_error", mode.value, message))
+
+
+class _HeaderLabel:
+    def __init__(self):
+        self.value = ""
+
+    def setText(self, value):
+        self.value = str(value)
+
 
 def _pinfo_row(pid):
     r = GridRow(row_id=f"pinfo-{pid}", record_id=-1, level=0)
@@ -280,8 +291,50 @@ class CloudNavAuthorityTest(unittest.TestCase):
         )
         self.assertEqual(stub._nav_project_names()["P1"], "Project One")
 
+    def test_cloud_project_names_never_fall_back_to_project_number(self):
+        stub = _CloudNavStub()
+        stub._nav_cloud_project_catalog = {
+            "S0062": {"project_name": ""},
+            "P1": {"project_name": "Project One"},
+        }
+
+        self.assertEqual(stub._nav_project_names(), {"P1": "Project One"})
+
+    def test_cloud_catalog_preserves_missing_project_name_instead_of_using_number(self):
+        stub = _CloudNavStub()
+        snapshot = SimpleNamespace(
+            revision="rev-missing-name",
+            scope=SimpleNamespace(view_key="cost_summary"),
+        )
+        rows = self._catalog_rows()
+        rows[0].raw_cells["summary_project_name"] = ""
+
+        stub._nav_accept_cloud_catalog(rows, snapshot)
+
+        self.assertEqual(stub._nav_cloud_project_catalog["P1"]["project_name"], "")
+        self.assertNotIn("P1", stub._nav_project_names())
+
+    def test_project_scope_header_uses_selected_authoritative_name_not_project_number(self):
+        stub = _CloudNavStub()
+        scope = Scope("project_id", "S0062")
+        stub._nav_scope = scope
+        stub._nav_pending_scope = scope
+        stub._nav_narrow_label = "1049 Woodland AVE Menlo Park CA 95025"
+        stub._v2_content_title = _HeaderLabel()
+        stub._v2_content_subtitle = _HeaderLabel()
+
+        stub._nav_update_header("cost_code")
+
+        self.assertIn("1049 Woodland AVE Menlo Park CA 95025", stub._v2_content_subtitle.value)
+        self.assertNotIn("S0062", stub._v2_content_subtitle.value)
+
     def test_cloud_scoped_view_uses_cloud_scope_without_local_filters(self):
         stub = _CloudNavStub()
+        snapshot = SimpleNamespace(
+            revision="rev-4",
+            scope=SimpleNamespace(view_key="cost_summary"),
+        )
+        stub._nav_accept_cloud_catalog(self._catalog_rows(), snapshot)
 
         stub._nav_apply_scoped(Scope("project_id", "P2"), "flow")
 
@@ -289,6 +342,15 @@ class CloudNavAuthorityTest(unittest.TestCase):
         self.assertIn(("toolbar", "view.flow"), stub.calls)
         self.assertNotIn("set_confirmed_names", [call[0] for call in stub.calls])
         self.assertNotIn("apply_filters", [call[0] for call in stub.calls])
+
+    def test_unknown_cloud_project_scope_fails_closed_without_loading_org_data(self):
+        stub = _CloudNavStub()
+
+        stub._nav_apply_scoped(Scope("project_id", "UNKNOWN"), "supplier")
+
+        self.assertEqual(stub._v2_cloud_project_id, "")
+        self.assertNotIn(("toolbar", "view.supplier"), stub.calls)
+        self.assertTrue(any(call[0] == "scope_error" for call in stub.calls))
 
     def test_verified_cloud_rows_are_not_filtered_again_by_legacy_scope(self):
         stub = _CloudNavStub()
