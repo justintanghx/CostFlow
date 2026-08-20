@@ -407,7 +407,8 @@ def _recognize_split_impl(
     if raw:
         entry = None
         norm = normalise_cost_code(raw)
-        if looks_like_cost_code(norm):
+        compact_code_only = bool(re.fullmatch(r"\d{3}\s*-\s*\d{4}", raw))
+        if looks_like_cost_code(norm) and (raw == norm or compact_code_only):
             entry = index.get(norm)
         if entry is None:
             entry = index.get(raw)  # also peels "<code> <desc>" combined form

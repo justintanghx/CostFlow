@@ -2775,17 +2775,17 @@ _Dictionary-based Cost Code recognition for project-budget rows (Feature 2).._
 | function | `_contained_candidate_indices `(private)`` | 357 |  |
 | function | `recognize_split_cost_code` | 369 | Recognize a flow split row's Cost Code (动态成本大改造 M1). |
 | function | `_recognize_split_impl `(private)`` | 403 |  |
-| function | `_costtype_leaf_mismatch `(private)`` | 478 | 合同范围段配到「成本类型叶子」(…人工/材料/分包, 尾段 0010/0020/0030)但**段本身没提**该成本 |
-| function | `_refine_contract_code `(private)`` | 489 | 成本类型叶子错配 → **升级到其 section 父码**(字典有且与段仍词汇重叠), 否则原样保留(总比留空 |
-| function | `_costtype_to_section `(private)`` | 502 | 预算识别用: 模糊命中了成本类型叶子(…0010人工/0020材料/0030分包)但预算名称里**没提**该成本 |
-| function | `recognize_contract_scope` | 515 | 识别合同范围(R1)里涉及的**多个** Cost Code, 返回有序去重的 ``[(code, desc_zh), …]``。 |
-| function | `classify_contracting_method` | 606 | 承包方式(自由文本) → 三级叶子尾段 ``"0010"``(人工)/``"0020"``(材料)/``"0030"``(分包商)。 |
-| function | `recognize_contract_leaf_code` | 632 | 合同 → 识别**归属 Cost Code**(owner 2026-06-21「显性所算」)。返回 ``(code, desc_zh)`` 或 ``("","")``。 |
-| function | `_explain_feats `(private)`` | 709 | 文本 → 特征集 = 单词(≥3字母、非停用词)∪ 相邻单词词组(bigram)。 |
-| class | `_ExplanationMatcher `(private)`` | 722 | 从科目释义字典构建一次(按 IDF 加权关键词/词组), 把流程描述保守匹配到一个 Cost Code。 |
-| method | `_ExplanationMatcher.__init__ `(private)`` | 725 |  |
-| method | `_ExplanationMatcher.match` | 750 | 返回最佳匹配的 CostCodeEntry 或 None(保守: 达不到阈值/甩不开第二名→None)。 |
-| function | `_explanation_matcher `(private)`` | 822 | 惰性构建并缓存在 index 上(字典变更→index 重建→缓存自动刷新)。 |
+| function | `_costtype_leaf_mismatch `(private)`` | 479 | 合同范围段配到「成本类型叶子」(…人工/材料/分包, 尾段 0010/0020/0030)但**段本身没提**该成本 |
+| function | `_refine_contract_code `(private)`` | 490 | 成本类型叶子错配 → **升级到其 section 父码**(字典有且与段仍词汇重叠), 否则原样保留(总比留空 |
+| function | `_costtype_to_section `(private)`` | 503 | 预算识别用: 模糊命中了成本类型叶子(…0010人工/0020材料/0030分包)但预算名称里**没提**该成本 |
+| function | `recognize_contract_scope` | 516 | 识别合同范围(R1)里涉及的**多个** Cost Code, 返回有序去重的 ``[(code, desc_zh), …]``。 |
+| function | `classify_contracting_method` | 607 | 承包方式(自由文本) → 三级叶子尾段 ``"0010"``(人工)/``"0020"``(材料)/``"0030"``(分包商)。 |
+| function | `recognize_contract_leaf_code` | 633 | 合同 → 识别**归属 Cost Code**(owner 2026-06-21「显性所算」)。返回 ``(code, desc_zh)`` 或 ``("","")``。 |
+| function | `_explain_feats `(private)`` | 710 | 文本 → 特征集 = 单词(≥3字母、非停用词)∪ 相邻单词词组(bigram)。 |
+| class | `_ExplanationMatcher `(private)`` | 723 | 从科目释义字典构建一次(按 IDF 加权关键词/词组), 把流程描述保守匹配到一个 Cost Code。 |
+| method | `_ExplanationMatcher.__init__ `(private)`` | 726 |  |
+| method | `_ExplanationMatcher.match` | 751 | 返回最佳匹配的 CostCodeEntry 或 None(保守: 达不到阈值/甩不开第二名→None)。 |
+| function | `_explanation_matcher `(private)`` | 823 | 惰性构建并缓存在 index 上(字典变更→index 重建→缓存自动刷新)。 |
 
 ### `costflow/services/business_api_client.py`
 

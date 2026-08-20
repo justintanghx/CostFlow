@@ -2397,7 +2397,13 @@ def test_contract_create_performance_executes_real_ui_readback_and_cleanup(
         "_await_current_permission_snapshot",
         lambda: lifecycle.append("permission_ready"),
     )
-    monkeypatch.setattr(probe, "_await_authoritative_view", lambda *_args, **_kwargs: None)
+    def publish_authoritative_snapshot(*_args, **_kwargs) -> None:
+        real_main_window._v2_cloud_snapshot = SimpleNamespace(
+            revision="contract_ledger:1",
+            content_hash="a" * 64,
+        )
+
+    monkeypatch.setattr(probe, "_await_authoritative_view", publish_authoritative_snapshot)
     monkeypatch.setattr(
         real_main_window,
         "_v2_request_authoritative_view",
@@ -2739,7 +2745,13 @@ def test_contract_create_performance_preserves_ui_mutation_failure(
     real_main_window._v2_top_toolbar.btn_master_add_row.setEnabled(True)
     monkeypatch.setattr(authority, "Phase3ProjectionObserver", Observer)
     monkeypatch.setattr(probe, "_await_current_permission_snapshot", lambda: None)
-    monkeypatch.setattr(probe, "_await_authoritative_view", lambda *_args, **_kwargs: None)
+    def publish_authoritative_snapshot(*_args, **_kwargs) -> None:
+        real_main_window._v2_cloud_snapshot = SimpleNamespace(
+            revision="contract_ledger:1",
+            content_hash="a" * 64,
+        )
+
+    monkeypatch.setattr(probe, "_await_authoritative_view", publish_authoritative_snapshot)
     monkeypatch.setattr(
         real_main_window,
         "_v2_request_authoritative_view",

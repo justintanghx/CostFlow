@@ -683,7 +683,13 @@ def test_contract_ledger_snapshot_publishes_authoritative_editable_ui_values() -
     assert contract["background"] == "#eef8f1"
     assert contract["cell_backgrounds"] == {"led_contract_amount": "#fff59d"}
     assert contract["cell_fg"] == {"led_contract_amount": "#8a1c1c"}
-    assert contract["cell_bold"] == ["led_contract_amount"]
+    assert set(contract["cell_bold"]) == {
+        "led_seq",
+        "led_projects",
+        "led_scope",
+        "led_vendor_name",
+        "led_contract_amount",
+    }
     assert contract["tooltips"] == {
         "led_contract_amount": "Authoritative contract amount"
     }

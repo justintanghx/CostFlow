@@ -4,6 +4,7 @@
 「命中正确科目 / 拒绝歧义垃圾 / 不破坏码优先与短描述匹配 / 墙砖不被框架抢」。
 """
 
+import re
 import unittest
 
 from costflow.cost_code import CostCodeEntry, CostCodeIndex
@@ -97,7 +98,12 @@ class FuzzyPrefilterEquivalenceTest(unittest.TestCase):
         raw = str(cell or "").strip()
         if raw:
             n = normalise_cost_code(raw)
-            e = index.get(n) if looks_like_cost_code(n) else None
+            compact_code_only = bool(re.fullmatch(r"\d{3}\s*-\s*\d{4}", raw))
+            e = (
+                index.get(n)
+                if looks_like_cost_code(n) and (raw == n or compact_code_only)
+                else None
+            )
             if e is None:
                 e = index.get(raw)
             if e is not None:

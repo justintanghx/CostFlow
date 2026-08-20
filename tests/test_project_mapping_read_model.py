@@ -189,7 +189,10 @@ class _Runner:
                     "updated_at": "2026-07-11T12:00:00+00:00",
                 }
             ]
-        if "from cloud_contract_ledger_lines" in normalized:
+        if (
+            "select id, contract_id, project_id" in normalized
+            and "from cloud_contract_ledger_lines" in normalized
+        ):
             if "max(revision)" in normalized:
                 return [{"revision": 3}]
             assert params == ("local", ["contract-1"])

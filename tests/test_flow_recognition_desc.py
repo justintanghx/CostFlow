@@ -52,3 +52,9 @@ def test_code_first_still_wins_when_format_matches():
     code, _d, state = recognize_split_cost_code("33-70-0000", "anything", idx)
     assert code == "33-70-0000"
     assert state == "confirmed"
+
+    compact_code, _compact_desc, compact_state = recognize_split_cost_code(
+        "033-7000", "anything", idx
+    )
+    assert compact_code == "33-70-0000"
+    assert compact_state == "confirmed"

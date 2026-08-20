@@ -44,7 +44,7 @@ def test_view_header_and_scope_are_bidirectional_but_business_name_is_not_transl
     set_language("zh")
     win._nav_update_header("cost_code_dict")
     assert win._v2_content_title.text() == "科目释义"
-    assert win._v2_content_subtitle.text() == "Cost Code 释义字典 · 范围：Description"
+    assert win._v2_content_subtitle.text() == "科目代码释义字典 · 范围：Description"
 
     set_language("en")
     win._nav_update_header("cost_code_dict")

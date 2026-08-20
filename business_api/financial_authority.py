@@ -324,16 +324,12 @@ def calculate_p1_project_financial_facts(
     )
     dynamic = _money(incurred + pending)
     remaining = _money(max(dynamic - paid, ZERO))
-    overrun = (
-        _money(max(dynamic - project_budget, ZERO))
-        if project_budget and not has_canonical_budget
-        else _money(overrun_raw)
-    )
-    surplus = (
-        _money(max(project_budget - dynamic, ZERO))
-        if project_budget and not has_canonical_budget
-        else _money(surplus_raw)
-    )
+    # Pending remains the mature per-L2-bucket sum, but project balance is
+    # always measured against the workbook's authoritative project total.
+    # Summing per-code overruns/surpluses double-counts a workbook whose code
+    # allocation does not equal that total and can report both at once.
+    overrun = _money(max(dynamic - project_budget, ZERO))
+    surplus = _money(max(project_budget - dynamic, ZERO))
     cost_codes = tuple(
         {
             "cost_code": code,
