@@ -1291,6 +1291,8 @@ def test_project_budget_import_retires_current_version_with_new_revision(
             self.calls.append((str(sql), params))
 
         async def fetchall(self):
+            if self.calls and "from cloud_project_master" in self.calls[-1][0].casefold():
+                return [{"project_id": "project-1"}]
             return []
 
         async def fetchone(self):
@@ -1321,3 +1323,102 @@ def test_project_budget_import_retires_current_version_with_new_revision(
         if "update cloud_project_budget_versions" in sql.casefold()
     )
     assert "set is_current = 0, updated_at = %s, revision = revision + 1" in retire_sql
+
+
+def test_business_file_import_resolves_projects_by_unique_name_only() -> None:
+    from business_api.file_imports import _resolve_project_id
+
+    class Cursor:
+        def __init__(self, rows) -> None:
+            self.rows = rows
+            self.calls: list[tuple[str, object]] = []
+
+        async def execute(self, sql, params=None) -> None:
+            self.calls.append((str(sql), params))
+
+        async def fetchall(self):
+            return list(self.rows)
+
+    cursor = Cursor([{"project_id": "project-1"}])
+    assert asyncio.run(_resolve_project_id(cursor, "Project One")) == "project-1"
+    sql, params = cursor.calls[0]
+    normalized = " ".join(sql.casefold().split())
+    assert "lower(trim(project_name)) = lower(trim(%s))" in normalized
+    assert "project_number" not in normalized
+    assert "project_id = %s" not in normalized
+    assert params == ("local", "Project One")
+
+
+def test_project_master_recompute_scope_matches_source_records_by_name_only() -> None:
+    from business_api.file_imports import _project_master_import_job_scope
+
+    class Cursor:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, object]] = []
+
+        async def execute(self, sql, params=None) -> None:
+            self.calls.append((str(sql), params))
+
+        async def fetchall(self):
+            sql = " ".join(self.calls[-1][0].casefold().split())
+            if "from cloud_project_master" in sql:
+                return [
+                    {
+                        "project_id": "hidden-uid",
+                        "project_number": "S0062",
+                        "project_name": "560 Madrone Ave, Sunnyvale, CA 94085",
+                    }
+                ]
+            return []
+
+    cursor = Cursor()
+    project_ids, scope = asyncio.run(
+        _project_master_import_job_scope(
+            cursor,
+            [
+                {
+                    "project_id": "hidden-uid",
+                    "project_number": "S0062-renumbered",
+                    "project_name": "560 Madrone Ave, Sunnyvale, CA 94085",
+                }
+            ],
+        )
+    )
+
+    assert project_ids == ["hidden-uid"]
+    assert scope == {"source_records": []}
+    source_sql, source_params = next(
+        (sql, params)
+        for sql, params in cursor.calls
+        if "from source_transactions source" in sql.casefold()
+    )
+    assert "project_number" not in source_sql.casefold()
+    assert source_params[-1] == ["560 madrone ave, sunnyvale, ca 94085"]
+
+
+@pytest.mark.parametrize(
+    ("value", "rows", "error"),
+    [
+        ("", [], "project_name_required"),
+        ("Missing", [], "project_name_not_found"),
+        (
+            "Duplicate",
+            [{"project_id": "project-1"}, {"project_id": "project-2"}],
+            "project_name_ambiguous",
+        ),
+    ],
+)
+def test_business_file_import_project_name_resolution_fails_closed(
+    value, rows, error
+) -> None:
+    from business_api.file_imports import _resolve_project_id
+
+    class Cursor:
+        async def execute(self, _sql, _params=None) -> None:
+            return None
+
+        async def fetchall(self):
+            return list(rows)
+
+    with pytest.raises(ValueError, match=error):
+        asyncio.run(_resolve_project_id(Cursor(), value))

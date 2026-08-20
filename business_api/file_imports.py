@@ -837,26 +837,25 @@ async def _project_master_import_job_scope(
         return [], {"source_records": []}
 
     await cur.execute(
-        """select project_id,project_number,project_name
+        """select project_id,project_name
         from cloud_project_master
         where org_id=%s and project_id=any(%s::text[])
         order by project_id""",
         (ORG_ID, project_ids),
     )
+    # Project names are the sole business identity used to decide which source
+    # records must be re-recognised.  ``project_number`` is display/master-data
+    # structure only; treating it as a source token would reintroduce the same
+    # cross-project matching path that the authoritative resolver rejects.
     tokens = {
-        _text(value).casefold()
+        _text(row.get("project_name")).casefold()
         for row in await cur.fetchall()
-        for value in (row.get("project_number"), row.get("project_name"))
-        if _text(value)
+        if _text(row.get("project_name"))
     }
     tokens.update(
-        _text(value).casefold()
+        _text(row.get("project_name")).casefold()
         for row in rows
-        for value in (
-            row.get("project_number") or row.get("project_id"),
-            row.get("project_name") or row.get("project_id"),
-        )
-        if _text(value)
+        if _text(row.get("project_name"))
     )
     await cur.execute(
         """select distinct affected.source_key,affected.record_key
@@ -949,18 +948,23 @@ def _json(value: Any) -> str:
 async def _resolve_project_id(cur: Any, value: Any) -> str:
     raw = _text(value)
     if not raw:
-        return ""
+        raise ValueError("project_name_required")
     await cur.execute(
         """
         select project_id from cloud_project_master
         where org_id = %s and coalesce(is_deleted, 0) = 0
-          and (project_id = %s or project_number = %s or project_name = %s)
-        limit 1
+          and lower(trim(project_name)) = lower(trim(%s))
+        order by project_id
+        limit 2
         """,
-        (ORG_ID, raw, raw, raw),
+        (ORG_ID, raw),
     )
-    row = await cur.fetchone()
-    return str(row["project_id"] or "") if row else _normalized_id(raw)
+    rows = list(await cur.fetchall())
+    if not rows:
+        raise ValueError("project_name_not_found")
+    if len(rows) != 1:
+        raise ValueError("project_name_ambiguous")
+    return str(rows[0]["project_id"] or "").strip()
 
 
 async def _resolve_vendor_id(cur: Any, value: Any) -> str:
@@ -984,7 +988,7 @@ async def _apply_project_master(cur: Any, rows: list[dict[str, Any]]) -> int:
     count = 0
     now = _now()
     for row in rows:
-        name = _text(row.get("project_name") or row.get("project_id"))
+        name = _text(row.get("project_name"))
         project_id = _text(row.get("project_id")) or _normalized_id(name)
         if not project_id or not name:
             continue
@@ -1140,9 +1144,7 @@ async def _apply_project_area(cur: Any, rows: list[dict[str, Any]]) -> int:
         "adu_living_area",
     }
     for row in rows:
-        project_id = await _resolve_project_id(
-            cur, row.get("project_name") or row.get("project_id")
-        )
+        project_id = await _resolve_project_id(cur, row.get("project_name"))
         if not project_id:
             continue
         fields = {
@@ -1226,9 +1228,7 @@ async def _apply_off_process_cost(cur: Any, rows: list[dict[str, Any]]) -> int:
     count = 0
     now = _now()
     for row in rows:
-        project_id = await _resolve_project_id(
-            cur, row.get("project_id") or row.get("project_name")
-        )
+        project_id = await _resolve_project_id(cur, row.get("project_name"))
         if not project_id:
             continue
         payload = _json(row)

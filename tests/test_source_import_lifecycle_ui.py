@@ -947,7 +947,7 @@ def test_ramp_preview_displays_manual_rebase_plan() -> None:
     assert "Residual 0.01 assigned to leaf-b" in text
 
 
-def test_ramp_preview_itemizes_retirements_and_all_manual_impacts() -> None:
+def test_ramp_preview_summarizes_retirements_and_itemizes_manual_impacts() -> None:
     from costflow.app.controllers.refresh import format_source_import_preview
     from costflow.services import i18n
 
@@ -990,10 +990,13 @@ def test_ramp_preview_itemizes_retirements_and_all_manual_impacts() -> None:
         i18n.set_language(original_language)
 
     assert "Rows retired in this form: 2" in text
-    assert "ramp:retired-manual" in text
-    assert "ramp:retired-plain" in text
+    assert "retire 2 unmatched existing source rows" in text
+    assert "ramp:retired-plain" not in text
     assert "kind=Retire" in text
     assert "manual overlay becomes inactive=yes" in text
+    # A manually affected identity is still shown because it requires a user
+    # decision; ordinary internal lifecycle keys remain diagnostics-only.
+    assert "ramp:retired-manual" in text
     assert "ramp:rebased" in text
     assert "manual rebase required=yes" in text
 

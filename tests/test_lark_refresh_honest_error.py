@@ -97,6 +97,40 @@ def test_export_waits_for_navigation_toolbar_hydration(worker, monkeypatch) -> N
     assert calls == ["observe", "observe", "observe"]
 
 
+def test_more_button_discovery_uses_stable_lark_icon_semantics(worker) -> None:
+    semantic_selector = "button:has(svg[data-icon='MoreOutlined'])"
+
+    class _Candidate:
+        def count(self):
+            return 1
+
+        def nth(self, index):
+            assert index == 0
+            return self
+
+        def is_visible(self, timeout=0):
+            return True
+
+        def bounding_box(self, timeout=0):
+            return {"x": 1166, "y": 19, "width": 26, "height": 27}
+
+    class _Empty:
+        def count(self):
+            return 0
+
+    class _Page:
+        def locator(self, selector):
+            return _Candidate() if selector == semantic_selector else _Empty()
+
+    assert worker.collect_visible_more_candidates(_Page()) == [
+        {
+            "selector": semantic_selector,
+            "index": 0,
+            "box": {"x": 1166, "y": 19, "width": 26, "height": 27},
+        }
+    ]
+
+
 def test_website_capture_profiles_are_task_data_paths(qapp, tmp_path) -> None:
     from costflow.integrations.ramp_refresh import RampDataRefreshWorker
     from costflow.paths import chrome_profile_dir

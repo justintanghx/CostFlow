@@ -70,6 +70,8 @@ class LarkDataRefreshWorker(QThread):
     failed = pyqtSignal(str)
 
     MORE_BUTTON_SELECTORS = [
+        "button:has(svg[data-icon='MoreOutlined'])",
+        "button:has([data-icon='MoreOutlined'])",
         ".more-btn",
         "button.more-btn",
         "button[aria-label*='更多']",
@@ -847,13 +849,16 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
         candidates.sort(key=lambda item: (item["box"].get("y", 0), -item["box"].get("x", 0)))
         return candidates
 
-    def wait_for_visible_more_candidates(self, page, timeout=12000):
+    def wait_for_visible_more_candidates(self, page, timeout=30000):
         """Wait for Lark's export toolbar to finish hydrating.
 
         The Base document body can be readable before the navigation toolbar is
         interactive.  Treating that intermediate paint as export-ready caused
         intermittent false ``more_button_missing`` failures even though the
-        button appeared moments later in the captured failure screenshot.
+        button appeared moments later in the captured failure screenshot.  The
+        Lark icon identity is stable before its optional ``more-btn`` class is
+        attached, so candidate discovery prefers that semantic identity and
+        gives this one navigation control a bounded hydration budget.
         """
 
         deadline = time.time() + timeout / 1000
