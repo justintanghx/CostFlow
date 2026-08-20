@@ -54,6 +54,20 @@ def test_online_login_applies_cloud_role_to_live_session_without_local_rows(qapp
     db.close()
 
 
+def test_online_login_refreshes_visible_account_identity(qapp, tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    window = _win(db, "editor")
+    refreshed = []
+    window._nav_refresh_user = lambda: refreshed.append(
+        (window.session.username, window.session.roles)
+    )
+
+    _apply_session(window, "u-1", "qa-user", role="editor", offline=False)
+
+    assert refreshed == [("qa-user", ("editor",))]
+    db.close()
+
+
 def test_online_guest_role_is_live_only_without_local_authority(qapp, tmp_path):
     db = open_db(str(tmp_path / "t.db"))
     window = _win(db, "guest")

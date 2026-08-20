@@ -406,6 +406,10 @@ def test_session_revocation_sql_is_deployable() -> None:
     assert "add column if not exists revoked_reason text not null default ''" in sql
     assert "idx_cloud_sessions_revoked" in sql
     for contract_sql in (schema_sql, sql):
+        assert "grant usage on schema public to service_role" in contract_sql
+        assert (
+            "grant all privileges on table public.cloud_sessions to service_role"
+        ) in contract_sql
         assert (
             "revoke all privileges on table public.cloud_sessions from costflow_business"
         ) in contract_sql

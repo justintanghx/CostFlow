@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
+    QProgressBar,
     QPushButton,
     QStackedWidget,
     QVBoxLayout,
@@ -367,6 +368,17 @@ class LoginForm(QWidget):
         self.stack.addWidget(self._build_signin_page())
         outer.addWidget(self.stack)
 
+        self.lbl_login_progress = QLabel(_ui_t("login.progress.authenticating"), self)
+        self.lbl_login_progress.setObjectName("Hint")
+        self.lbl_login_progress.setVisible(False)
+        outer.addWidget(self.lbl_login_progress)
+        self.login_progress = QProgressBar(self)
+        self.login_progress.setRange(0, 0)
+        self.login_progress.setTextVisible(False)
+        self.login_progress.setFixedHeight(4)
+        self.login_progress.setVisible(False)
+        outer.addWidget(self.login_progress)
+
         self.lbl_error = QLabel("", self)
         self.lbl_error.setObjectName("Error")
         self.lbl_error.setWordWrap(True)
@@ -470,6 +482,16 @@ class LoginForm(QWidget):
         self.lbl_error.setVisible(True)
         self.adjustSize()
 
+    def _set_login_busy(self, busy: bool) -> None:
+        """Expose the in-flight authentication state without inventing progress."""
+        active = bool(busy)
+        self.btn_login.setEnabled(not active)
+        self.lbl_login_progress.setVisible(active)
+        self.login_progress.setVisible(active)
+        if active:
+            self.lbl_error.setVisible(False)
+        self.adjustSize()
+
     def _on_login(self) -> None:
         if self._login_worker is not None:
             return
@@ -481,7 +503,7 @@ class LoginForm(QWidget):
         if not username or not pwd:
             self._error(_ui_t("login.credentials_required.message"))
             return
-        self.btn_login.setEnabled(False)
+        self._set_login_busy(True)
         remember_pw = self.chk_remember_pw.isChecked()
         from costflow.workers.cloud_session import CloudSessionLoginWorker
 
@@ -514,7 +536,7 @@ class LoginForm(QWidget):
     def _login_ready(self, worker, result: object, username: str) -> None:
         if worker is not self._login_worker:
             return
-        self.btn_login.setEnabled(True)
+        self._set_login_busy(False)
         if not isinstance(result, dict) or result.get("active") is not True:
             self._login_failed(worker, "session_not_active", "")
             return
@@ -547,7 +569,7 @@ class LoginForm(QWidget):
     def _login_failed(self, worker, reason_code: str, diagnostics_id: str) -> None:
         if worker is not self._login_worker:
             return
-        self.btn_login.setEnabled(True)
+        self._set_login_busy(False)
         self._error(_login_failure_message(reason_code, diagnostics_id))
 
     def _login_worker_finished(self, worker) -> None:
@@ -558,6 +580,7 @@ class LoginForm(QWidget):
 
     def cancel_login(self) -> None:
         _cancel_login_worker(self)
+        self._set_login_busy(False)
 
     def closeEvent(self, event) -> None:
         self.cancel_login()
@@ -651,6 +674,9 @@ def _apply_session(
         or bool(getattr(sess, "is_offline", False))
     ):
         raise RuntimeError("session context did not retain authoritative identity")
+    refresh_user = getattr(window, "_nav_refresh_user", None)
+    if callable(refresh_user):
+        refresh_user()
 
 
 def _apply_session_readonly_reason(window, reason: str) -> None:

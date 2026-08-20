@@ -1996,11 +1996,14 @@ def test_pending_session_loss_closes_business_window_and_invokes_hook(monkeypatc
         def _v2_on_cloud_session_lost(self, reason):
             events.append(("hook", reason))
 
-        def setEnabled(self, enabled):
-            events.append(("enabled", enabled))
+        def show(self):
+            events.append("show")
 
-        def hide(self):
-            events.append("hide")
+        def raise_(self):
+            events.append("raise")
+
+        def activateWindow(self):
+            events.append("activate")
 
         def close(self):
             events.append("close")
@@ -2016,8 +2019,7 @@ def test_pending_session_loss_closes_business_window_and_invokes_hook(monkeypatc
 
     assert window._costflow_session_readonly_reason == "session_not_active"
     assert events[0] == "stop"
-    assert ("enabled", False) in events
-    assert "hide" in events
+    assert events.index("show") < events.index("raise") < events.index("activate")
     assert any(event[0] == "hook" for event in events if isinstance(event, tuple))
     critical = next(event for event in events if isinstance(event, tuple) and event[0] == "critical")
     assert "session_not_active" not in critical[2]

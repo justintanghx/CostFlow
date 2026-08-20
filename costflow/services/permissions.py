@@ -5,8 +5,9 @@ from __future__ import annotations
 import json
 import time
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any
 
 from ..db import AuditLogDAO, Database, SyncQueueDAO
 from ..master_data_sync import LOCAL_ORG_ID
@@ -845,15 +846,16 @@ def distinct_cost_owners(db: Database, *, org_id: str = LOCAL_ORG_ID) -> list[st
 def distinct_projects(db: Database, *, org_id: str = LOCAL_ORG_ID) -> list[tuple[str, str]]:
     """当前所有项目的 ``(project_id, project_name)`` 列表(权限重做: 给配权界面「可编辑项目」多选)。
 
-    以 ``cloud_project_master`` 为准(项目名称是唯一索引, 见 project-name-sole-index), 排除软删,
-    按名称排序; 无名称的回退用 project_id 显示。"""
+    以 ``cloud_project_master`` 为准(项目名称是唯一索引, 见 project-name-sole-index), 排除软删
+    与缺少权威名称的异常行并按名称排序。项目编号只保留为内部句柄，绝不回退成用户可见名称。"""
     rows = db.fetchall(
         "SELECT project_id, project_name FROM cloud_project_master "
         "WHERE org_id=? AND COALESCE(is_deleted,0)=0 "
-        "ORDER BY COALESCE(project_name, project_id)",
+        "AND TRIM(COALESCE(project_name,''))<>'' "
+        "ORDER BY project_name",
         (org_id,),
     )
-    return [(str(r["project_id"]), str(r["project_name"] or r["project_id"])) for r in rows]
+    return [(str(r["project_id"]), str(r["project_name"])) for r in rows]
 
 
 def _loads(payload: Any) -> dict[str, Any]:

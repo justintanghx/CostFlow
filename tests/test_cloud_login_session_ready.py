@@ -71,6 +71,8 @@ def test_login_form_authenticates_and_establishes_active_session_off_ui_thread(q
         form._on_login()
 
         assert form.btn_login.isEnabled() is False
+        assert form.lbl_login_progress.isHidden() is False
+        assert form.login_progress.isHidden() is False
         assert submitted == []
         assert _wait(qapp, lambda: bool(submitted))
         assert calls[0][0] != ui_thread
@@ -85,6 +87,8 @@ def test_login_form_authenticates_and_establishes_active_session_off_ui_thread(q
             "needs_admin_mfa_enrollment": False,
         }
         assert form.btn_login.isEnabled() is True
+        assert form.lbl_login_progress.isHidden() is True
+        assert form.login_progress.isHidden() is True
     finally:
         form.close()
 
