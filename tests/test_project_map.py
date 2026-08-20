@@ -29,6 +29,37 @@ def make_index():
 
 
 class ProjectFamilyCollapseTest(unittest.TestCase):
+    def test_exact_duplicate_name_across_project_families_is_ambiguous(self):
+        first = Project("uuid-a", "LOT 1", is_parent=True, project_number="S0143-01")
+        second = Project("uuid-b", "LOT 1", is_parent=True, project_number="S0247-01")
+
+        match = ProjectIndex([first, second]).resolve_one("LOT 1")
+        resolution = ProjectResolver(ProjectIndex([first, second])).resolve_token("LOT 1")
+
+        self.assertIsNone(match.matched)
+        self.assertEqual(match.method, "exact_name")
+        self.assertEqual({project.project_id for project in match.ambiguous}, {"uuid-a", "uuid-b"})
+        self.assertEqual(resolution.state, "ambiguous")
+        self.assertEqual(
+            {project.project_id for project in resolution.candidates},
+            {"uuid-a", "uuid-b"},
+        )
+
+    def test_exact_duplicate_name_within_one_project_family_collapses_to_parent(self):
+        parent = Project("uuid-parent", "Shared Site", is_parent=True, project_number="S0143")
+        child = Project(
+            "uuid-child",
+            "Shared Site",
+            is_parent=False,
+            parent_id="uuid-parent",
+            project_number="S0143-01",
+        )
+
+        match = ProjectIndex([parent, child]).resolve_one("Shared Site")
+
+        self.assertIs(match.matched, parent)
+        self.assertFalse(match.ambiguous)
+
     def test_normalized_hits_keep_2_1_27_master_order_without_exact_preemption(self):
         projects = [
             Project(
@@ -47,20 +78,43 @@ class ProjectFamilyCollapseTest(unittest.TestCase):
 
         self.assertEqual([project.project_id for project in hits], ["S0205", "S0143"])
 
-    def test_equal_name_fuzzy_scores_keep_2_1_27_first_candidate_and_state(self):
-        first = Project("uuid-a", "Alpha Court East", is_parent=True, project_number="S1000")
-        second = Project("uuid-b", "Alpha Court West", is_parent=True, project_number="S2000")
+    def test_equal_fuzzy_scores_across_project_families_stay_ambiguous(self):
+        first = Project(
+            "uuid-a", "Alpha Development East", is_parent=True, project_number="S1000"
+        )
+        second = Project(
+            "uuid-b", "Alpha Development West", is_parent=True, project_number="S2000"
+        )
         index = ProjectIndex([first, second])
 
-        match = index.resolve_one("Alpha Court")
-        resolution = ProjectResolver(index).resolve_token("Alpha Court")
+        match = index.resolve_one("Alfa Develop")
+        resolution = ProjectResolver(index).resolve_token("Alfa Develop")
 
-        self.assertIs(match.matched, first)
+        self.assertIsNone(match.matched)
         self.assertEqual(match.method, "fuzzy")
-        self.assertEqual(match.score, 0.95)
-        self.assertEqual(resolution.project_id, "uuid-a")
+        self.assertAlmostEqual(match.score, 0.75)
+        self.assertEqual({project.project_id for project in match.ambiguous}, {"uuid-a", "uuid-b"})
+        self.assertEqual(resolution.project_id, "")
         self.assertEqual(resolution.method, "fuzzy")
-        self.assertEqual(resolution.state, "confirmed")
+        self.assertEqual(resolution.state, "ambiguous")
+
+    def test_cross_family_substring_hits_do_not_prefer_the_only_parent(self):
+        parent = Project("uuid-a", "Alpha Project Main", is_parent=True, project_number="S1000")
+        other_family_child = Project(
+            "uuid-b-child",
+            "Alpha Project Annex",
+            is_parent=False,
+            project_number="S2000-01",
+        )
+
+        match = ProjectIndex([parent, other_family_child]).resolve_one("Alpha Project")
+
+        self.assertIsNone(match.matched)
+        self.assertEqual(match.method, "exact_name")
+        self.assertEqual(
+            {project.project_id for project in match.ambiguous},
+            {"uuid-a", "uuid-b-child"},
+        )
 
     def test_parent_with_children_collapses_to_parent_not_ambiguous(self):
         # 同门牌号的 父 + -00 + 子项目 → 视为一个项目家族，识别到父项目(不标多义)。

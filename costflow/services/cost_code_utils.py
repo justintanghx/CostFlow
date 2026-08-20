@@ -7,6 +7,17 @@ import re
 
 def normalise_cost_code(value: str) -> str:
     text = str(value or "").strip()
+    # Legacy Speed/Lark exports compact the canonical three segments as
+    # ``0AA-BBCC`` (for example ``006-1110`` means ``06-11-0010``).
+    # Normalize this shared source shape before the ordinary three-segment
+    # parser so descriptions appended in the same cell cannot create a second
+    # cost bucket.
+    compact = re.match(r"^(\d{3})\s*-\s*(\d{2})(\d{2})(?!\d)", text)
+    if compact:
+        return (
+            f"{int(compact.group(1)):02d}-{int(compact.group(2)):02d}-"
+            f"{int(compact.group(3)):04d}"
+        )
     m = re.match(r"^(\d{1,2})\s*-\s*(\d{1,2})\s*-\s*(\d{1,4})", text)
     if not m:
         return text

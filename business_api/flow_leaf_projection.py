@@ -1314,11 +1314,17 @@ def _manual_tree_needs_automatic_overlay(
     record_id: int,
     manual_rows: list[FlowLeafProjectionRow],
 ) -> bool:
-    """Return false only when the existing merge must discard automatic rows."""
+    """Return whether current automatic recognition can refresh a persisted tree.
+
+    Historical user restructures can contain level-2 grouping rows.  Those rows
+    are preserved by the merge; they must not prevent refresh of matching
+    level-3 automatic siblings.
+    """
 
     current_row_prefix = f"{record_id}-"
     return bool(manual_rows) and all(
-        row.level in {0, 1, 3} and row.row_id.startswith(current_row_prefix) for row in manual_rows
+        row.level in {0, 1, 2, 3} and row.row_id.startswith(current_row_prefix)
+        for row in manual_rows
     )
 
 
@@ -1669,7 +1675,7 @@ def _project_authority_from_rows(
     rows: list[dict[str, Any]],
 ) -> tuple[ProjectIndex, dict[str, dict[str, Any]]]:
     projects = [_project_from_row(row) for row in rows]
-    exact_projects: dict[str, dict[str, Any]] = {}
+    exact_candidates: dict[str, list[dict[str, Any]]] = {}
     for row in sorted(rows, key=lambda item: _text(item.get("project_id"))):
         project_id = _text(row.get("project_id"))
         project_name = _text(row.get("project_name"))
@@ -1680,7 +1686,12 @@ def _project_authority_from_rows(
         }
         token = project_name.casefold()
         if token:
-            exact_projects.setdefault(token, mapping)
+            exact_candidates.setdefault(token, []).append(mapping)
+    exact_projects = {
+        token: candidates[0]
+        for token, candidates in exact_candidates.items()
+        if len(candidates) == 1
+    }
     return ProjectIndex(projects), exact_projects
 
 
@@ -1708,6 +1719,7 @@ def _project_recognition_authority_from_rows(
                 street_tokens=list(project.street_tokens),
                 is_parent=project.is_parent,
                 parent_id=compatibility_ids.get(project.parent_id),
+                project_number=project.project_number,
             )
         )
         identities[compatibility_id] = {
@@ -2086,17 +2098,25 @@ def _merge_manual_projection_rows(
     automatic_rows: list[FlowLeafProjectionRow],
     manual_rows: list[FlowLeafProjectionRow],
 ) -> list[FlowLeafProjectionRow]:
-    """Overlay leaf-only manual edits without deleting automatic sibling leaves."""
+    """Overlay manual edits while refreshing matching automatic recognition fields.
+
+    A user restructure can add row ids that do not exist in today's automatic
+    tree.  That topology must be preserved, but it must not freeze stale
+    recognition on the unchanged automatic siblings in the same record.
+    """
     manual_ids = {row.row_id for row in manual_rows}
     automatic_ids = {row.row_id for row in automatic_rows}
-    if any(row.level not in {0, 1, 3} for row in manual_rows) or not manual_ids.issubset(
-        automatic_ids
-    ):
+    if any(row.level not in {0, 1, 2, 3} for row in manual_rows):
         return manual_rows
     automatic_by_id = {row.row_id: row for row in automatic_rows}
-    merged = dict(automatic_by_id)
+    if manual_ids.issubset(automatic_ids):
+        merged = dict(automatic_by_id)
+    else:
+        merged = {row.row_id: row for row in manual_rows}
     for manual in manual_rows:
-        automatic = automatic_by_id[manual.row_id]
+        automatic = automatic_by_id.get(manual.row_id)
+        if automatic is None:
+            continue
         project_is_manual = manual.is_user_modified or manual.recognized_project_state in {
             "user",
             "manual_override",

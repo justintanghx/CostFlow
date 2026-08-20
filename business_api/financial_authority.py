@@ -305,7 +305,7 @@ def calculate_p1_project_financial_facts(
         budget_values,
         target_codes=all_codes,
     )
-    pending_raw, overrun_raw, surplus_raw = sum_three_cols(
+    pending_raw, _overrun_raw, _surplus_raw = sum_three_cols(
         level_values[code][:3]
         for code in level_values
         if code_level(code) == 2
@@ -324,16 +324,12 @@ def calculate_p1_project_financial_facts(
     )
     dynamic = _money(incurred + pending)
     remaining = _money(max(dynamic - paid, ZERO))
-    overrun = (
-        _money(max(dynamic - project_budget, ZERO))
-        if project_budget and not has_canonical_budget
-        else _money(overrun_raw)
-    )
-    surplus = (
-        _money(max(project_budget - dynamic, ZERO))
-        if project_budget and not has_canonical_budget
-        else _money(surplus_raw)
-    )
+    # The workbook's project summary is the single project-level budget
+    # authority.  Per-code budgets drive per-code pending/overrun cells, but
+    # their allocation may not sum to an explicit workbook summary row and
+    # therefore cannot define the project balance.
+    overrun = _money(max(dynamic - project_budget, ZERO))
+    surplus = _money(max(project_budget - dynamic, ZERO))
     cost_codes = tuple(
         {
             "cost_code": code,

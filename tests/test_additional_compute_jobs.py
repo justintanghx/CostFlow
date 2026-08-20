@@ -1405,7 +1405,10 @@ def test_project_rollup_applies_cost_code_overrides_with_exact_l1_precedence() -
     assert values["summary_pending_cost"] == 300.0
     assert values["summary_dynamic_cost"] == 380.0
     assert values["summary_remaining_payment"] == 330.0
-    assert values["summary_budget_overrun"] == 150.0
+    # Project overrun uses the one authoritative project budget (200), not a
+    # sum of per-code overrun cells whose budget allocation can differ.
+    assert values["summary_budget_overrun"] == 180.0
+    assert values["summary_budget_surplus"] == 0.0
     by_code = {row["cost_code"]: row for row in values["financial_by_cost_code"]}
     leaf = by_code["01-10-0010"]
     assert leaf["incurred_amount"] == 70.0

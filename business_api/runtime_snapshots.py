@@ -47,10 +47,20 @@ CONTRACT_LEDGER_FIELDS = {
     "led_download_link": "download_url",
 }
 
+CONTRACT_LEDGER_DISPLAY_FIELDS = {
+    **CONTRACT_LEDGER_FIELDS,
+    "led_projects": "project_name",
+}
+
 CONTRACT_LEDGER_LINE_FIELDS = {
     "led_split_project": "project_id",
     "led_scope_code": "scope_cost_code",
     "led_scope_split_amount": "split_amount",
+}
+
+CONTRACT_LEDGER_LINE_DISPLAY_FIELDS = {
+    **CONTRACT_LEDGER_LINE_FIELDS,
+    "led_split_project": "project_name",
 }
 
 COST_CODE_DICT_FIELDS = {
@@ -71,6 +81,11 @@ OFF_PROCESS_COST_FIELDS = {
     "op_pay_date": "pay_date",
     "op_include_dynamic": "include_in_dynamic",
     "op_paid_amount": "op_paid_amount",
+}
+
+OFF_PROCESS_COST_DISPLAY_FIELDS = {
+    **OFF_PROCESS_COST_FIELDS,
+    "op_project": "project_name",
 }
 
 SUPPLIER_VALUE_FIELDS = {"supplier_name": "vendor_name"}
@@ -209,7 +224,7 @@ DISPLAY_VALUE_FIELDS_BY_VIEW = {
     "cost_code_dict": COST_CODE_DICT_FIELDS,
     "flow": FLOW_VALUE_FIELDS,
     "flow_projection": FLOW_VALUE_FIELDS,
-    "off_process_cost": OFF_PROCESS_COST_FIELDS,
+    "off_process_cost": OFF_PROCESS_COST_DISPLAY_FIELDS,
     "project_info": PROJECT_INFO_VALUE_FIELDS,
     "supplier": SUPPLIER_VALUE_FIELDS,
     "worker_roster": WORKER_ROSTER_FIELDS,
@@ -501,15 +516,35 @@ def _semantic_total_count(
 
 def _source_rows(view_key: str, native: Mapping[str, Any]) -> list[dict[str, Any]]:
     if view_key == "contract_ledger":
-        rows = []
+        contracts: list[dict[str, Any]] = []
+        contract_ids: set[str] = set()
         for sequence, raw in enumerate(native.get("contracts") or [], start=1):
             if not isinstance(raw, Mapping):
                 continue
             row = dict(raw, row_kind="contract")
             row.setdefault("sequence", str(sequence))
             row.setdefault("recognized_vendor_name", row.get("vendor_name") or "")
-            rows.append(row)
-        rows.extend(dict(row, row_kind="line") for row in native.get("lines") or [])
+            contract_id = str(row.get("id") or row.get("row_key") or "").strip()
+            if not contract_id or contract_id in contract_ids:
+                raise ValueError("contract ledger contains an ambiguous contract identity")
+            contract_ids.add(contract_id)
+            contracts.append(row)
+        lines_by_contract: dict[str, list[dict[str, Any]]] = {
+            contract_id: [] for contract_id in contract_ids
+        }
+        for raw in native.get("lines") or []:
+            if not isinstance(raw, Mapping):
+                continue
+            line = dict(raw, row_kind="line")
+            contract_id = str(line.get("contract_id") or "").strip()
+            if contract_id not in lines_by_contract:
+                raise ValueError("contract ledger contains an orphan split line")
+            lines_by_contract[contract_id].append(line)
+        rows: list[dict[str, Any]] = []
+        for contract in contracts:
+            contract_id = str(contract.get("id") or contract.get("row_key") or "").strip()
+            rows.append(contract)
+            rows.extend(lines_by_contract[contract_id])
         return rows
     key = {
         "cost_report": "snapshots",
@@ -531,9 +566,9 @@ def _normalize_row(
     values = dict(row.get("values") or row)
     if view_key == "contract_ledger":
         fields = (
-            CONTRACT_LEDGER_LINE_FIELDS
+            CONTRACT_LEDGER_LINE_DISPLAY_FIELDS
             if row.get("row_kind") == "line"
-            else CONTRACT_LEDGER_FIELDS
+            else CONTRACT_LEDGER_DISPLAY_FIELDS
         )
     else:
         fields = DISPLAY_VALUE_FIELDS_BY_VIEW.get(view_key, {})
@@ -1043,7 +1078,13 @@ def _descriptor(
         "entity_type": entity_type,
         "entity_id": entity_id,
         "field_key": field_key,
-        "revision_scope": "field",
+        # The maintained read models publish one authoritative revision per
+        # persisted entity row.  Using a field-scoped key here made the client
+        # compare that row revision with a different, usually nonexistent,
+        # ``field:<entity>:<id>:<field>`` authority and every real edit could
+        # fail with a false 409.  Row scope also makes consecutive edits share
+        # the same OCC authority, which the desktop queue already rebases.
+        "revision_scope": "row",
         "expected_revision": expected_revision,
         "payload": dict(payload),
     }

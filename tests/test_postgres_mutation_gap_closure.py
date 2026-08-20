@@ -154,6 +154,40 @@ def test_split_row_restore_is_identity_only_and_clears_tombstone() -> None:
     assert params == ("local", "split-1")
 
 
+def test_contract_project_edit_resolves_the_visible_project_name_to_internal_id() -> None:
+    cursor = _Cursor(
+        fetchones=[
+            {"id": "contract-1", "project_id": "p1", "is_deleted": 0},
+            {"exists": 1},
+            {"exists": 1},
+        ],
+        fetchalls=[[{"project_id": "p2"}]],
+    )
+    body = _body(
+        "upsert",
+        "contract_ledger",
+        "contract-1",
+        {
+            "id": "contract-1",
+            "project_id": "p1",
+            "field_key": "project_id",
+            "new_value": "1049 Woodland AVE Menlo Park CA 95025",
+        },
+    )
+
+    asyncio.run(apply_typed_mutation(cursor, body, USER))
+
+    name_lookup = next(
+        (sql, params)
+        for sql, params in cursor.calls
+        if "lower(btrim(project_name))" in sql.lower()
+    )
+    assert name_lookup[1] == ("local", "1049 Woodland AVE Menlo Park CA 95025")
+    update_sql, update_params = cursor.calls[-1]
+    assert "update cloud_contract_ledger set project_id=%s" in update_sql.lower()
+    assert update_params[0] == "p2"
+
+
 def test_project_mapping_job_scope_uses_authoritative_records_and_old_project_ids() -> None:
     cursor = _Cursor(
         fetchalls=[
@@ -242,6 +276,7 @@ def test_project_master_job_scope_unions_existing_rows_and_current_tokens() -> N
     calls = [sql.lower() for sql, _params in cursor.calls]
     assert "recognized_project_id=%s" in calls[0]
     assert "regexp_split_to_table" in calls[1]
+    assert cursor.calls[1][1] == (["alpha project"],)
 
 
 @pytest.mark.parametrize("operation", ["import", "upsert", "delete", "restore"])
@@ -374,7 +409,13 @@ def test_cost_code_job_scope_freezes_dictionary_revision_hash_and_rules_version(
         (
             "contract_ledger",
             {
-                "contracts": [],
+                "contracts": [
+                    {
+                        "id": "contract-1",
+                        "project_id": "p1",
+                        "contract_amount": "40",
+                    }
+                ],
                 "lines": [
                     {
                         "id": "line-1",
@@ -432,10 +473,17 @@ def test_snapshot_descriptor_new_value_updates_only_the_declared_field(
     expected_sql: str,
 ) -> None:
     snapshot = normalize_runtime_snapshot(view_key, native)
-    row = snapshot["rows"][0]
+    row = next(
+        item
+        for item in snapshot["rows"]
+        if editable_field in item.get("field_mutations", {})
+    )
     descriptor = row["field_mutations"][editable_field]
     assert descriptor["field_key"] == editable_field
-    assert descriptor["revision_scope"] == "field"
+    # Snapshot revisions are row authorities.  The descriptor must address
+    # that same key or the repository will compare the published row revision
+    # with an unrelated field revision and reject a valid UI edit with 409.
+    assert descriptor["revision_scope"] == "row"
     body = MutationDryRunRequest(
         operation=descriptor["operation"],
         entity_type=descriptor["entity_type"],

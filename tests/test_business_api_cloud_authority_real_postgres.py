@@ -178,6 +178,145 @@ def test_financial_contract_reads_one_revision_bound_definition_from_real_postgr
         conn.close()
 
 
+def test_project_scoped_supplier_and_contract_ledger_use_authoritative_project_identity() -> None:
+    token = uuid.uuid4().hex
+    project_ids = (f"pg-scope-a-{token}", f"pg-scope-b-{token}")
+    project_names = (f"PG Scope A {token}", f"PG Scope B {token}")
+    vendor_ids = (f"pg-vendor-a-{token}", f"pg-vendor-b-{token}")
+    source_keys = (f"pg-speed-a-{token}", f"pg-speed-b-{token}")
+    record_keys = (f"request_no:a-{token}", f"request_no:b-{token}")
+    record_ids = (int(token[:12], 16), int(token[12:24], 16))
+    contract_ids = (f"pg-contract-a-{token}", f"pg-contract-b-{token}")
+    conn = connect(POSTGRES_ADMIN_DSN, row_factory=dict_row)
+    try:
+        with conn.cursor() as cur:
+            for project_id, project_name in zip(project_ids, project_names, strict=True):
+                cur.execute(
+                    """insert into cloud_project_master(
+                      org_id,project_id,project_name,project_number,raw_json,revision,is_deleted
+                    ) values('local',%s,%s,%s,'{}',1,0)""",
+                    (project_id, project_name, project_id),
+                )
+            for vendor_id, suffix in zip(vendor_ids, ("A", "B"), strict=True):
+                cur.execute(
+                    """insert into cloud_vendor_master(
+                      org_id,vendor_id,vendor_name,vendor_number,raw_json,revision,is_deleted
+                    ) values('local',%s,%s,%s,'{}',1,0)""",
+                    (vendor_id, f"PG Vendor {suffix} {token}", f"VEN-{suffix}-{token[:6]}"),
+                )
+            for index, (
+                project_id,
+                vendor_id,
+                source_key,
+                record_key,
+                record_id,
+            ) in enumerate(
+                zip(
+                    project_ids,
+                    vendor_ids,
+                    source_keys,
+                    record_keys,
+                    record_ids,
+                    strict=True,
+                ),
+                start=1,
+            ):
+                cur.execute(
+                    """insert into source_transactions(
+                      source_key,record_key,flow_type,status,payee,amount,
+                      source_record_id,source_batch_id,org_id,revision,is_deleted
+                    ) values(%s,%s,'Speed Lark','Approved',%s,%s,%s,%s,'local',1,0)""",
+                    (
+                        source_key,
+                        record_key,
+                        f"PG Vendor {index} {token}",
+                        str(index * 100),
+                        str(record_id),
+                        f"pg-batch-{index}-{token}",
+                    ),
+                )
+                cur.execute(
+                    """insert into business_flow_projection_leaf_rows(
+                      org_id,source_key,record_key,record_id,row_id,level,sort_order,is_leaf,
+                      recognized_project_id,recognized_project_state,recognized_project_name,
+                      split_amount,source_batch_id,output_revision
+                    ) values('local',%s,%s,%s,%s,3,%s,true,%s,'confirmed',%s,%s,%s,1)""",
+                    (
+                        source_key,
+                        record_key,
+                        record_id,
+                        f"pg-row-{index}-{token}",
+                        index,
+                        project_id,
+                        project_names[index - 1],
+                        index * 100,
+                        f"pg-batch-{index}-{token}",
+                    ),
+                )
+                cur.execute(
+                    """insert into business_vendor_resolution_rows(
+                      org_id,source_key,record_key,record_id,raw_payee,
+                      recognized_vendor_id,recognized_vendor_name,recognized_vendor_state,
+                      source_batch_id,flow_output_revision,output_revision
+                    ) values('local',%s,%s,%s,%s,%s,%s,'confirmed',%s,1,1)""",
+                    (
+                        source_key,
+                        record_key,
+                        record_id,
+                        f"PG Vendor {index} {token}",
+                        vendor_id,
+                        f"PG Vendor {index} {token}",
+                        f"pg-batch-{index}-{token}",
+                    ),
+                )
+            cur.execute(
+                "select coalesce(max(output_revision),0)+1 as revision "
+                "from business_supplier_rollup_outputs"
+            )
+            supplier_revision = int(cur.fetchone()["revision"])
+            cur.execute(
+                """insert into business_supplier_rollup_outputs(
+                  output_revision,job_id,job_type,project_ids,row_count,
+                  vendor_resolution_revision,leaf_output_revision
+                ) values(%s,%s,'recalculate_supplier_rollups','[]',2,1,1)""",
+                (supplier_revision, f"pg-supplier-{token}"),
+            )
+            for contract_id, project_id, suffix in zip(
+                contract_ids, project_ids, ("A", "B"), strict=True
+            ):
+                cur.execute(
+                    """insert into cloud_contract_ledger(
+                      id,org_id,contract_no,contract_name,project_id,raw_json,revision,is_deleted
+                    ) values(%s,'local',%s,%s,%s,'{}',1,0)""",
+                    (contract_id, f"PG-{suffix}-{token[:6]}", f"Contract {suffix}", project_id),
+                )
+
+        def query_runner(sql: str, params: tuple[object, ...]):
+            with conn.cursor() as cur:
+                cur.execute(sql, params)
+                return [dict(row) for row in cur.fetchall()]
+
+        provider = PostgresReadModelProvider(
+            POSTGRES_ADMIN_DSN,
+            query_runner=query_runner,
+        )
+        supplier = provider.analysis_projection(
+            view_key="supplier",
+            project_ids=(project_ids[0],),
+            limit=250,
+        )
+        ledger = provider.contract_ledger(project_ids=(project_ids[0],), limit=250)
+
+        assert supplier["authority"]["scope"] == "PROJECTS"
+        assert supplier["project_ids"] == [project_ids[0]]
+        assert [row["values"]["vendor_id"] for row in supplier["rows"]] == [vendor_ids[0]]
+        assert [row["project_name"] for row in ledger["contracts"]] == [project_names[0]]
+        assert [row["project_id"] for row in ledger["contracts"]] == [project_ids[0]]
+    finally:
+        conn.rollback()
+        conn.close()
+
+
 def test_cutover_before_image_schema_has_post_apply_hash_guard() -> None:
     if os.name == "nt":
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
@@ -584,6 +723,141 @@ def test_cloud_authority_targets_upsert_tombstone_restore_in_real_postgres() -> 
                     assert row is not None
                     assert int(row["revision"]) == 3
                     assert int(row["is_deleted"]) == 0
+        finally:
+            await conn.rollback()
+            await conn.close()
+
+    asyncio.run(scenario())
+
+
+def test_existing_row_revision_bootstraps_real_postgres_occ_guard() -> None:
+    """A pre-cloud row must be editable before it has a business revision row."""
+
+    if os.name == "nt":
+        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+
+    async def scenario() -> None:
+        token = uuid.uuid4().hex
+        project_id = f"pg-existing-profile-{token}"
+        entity_key = f"project_profile:{project_id}"
+        mutation_id = f"pg-existing-profile-mutation-{token}"
+        admin = await AsyncConnection.connect(POSTGRES_ADMIN_DSN, row_factory=dict_row)
+        repository = PostgresBusinessRepository(POSTGRES_DSN)
+        try:
+            async with admin.cursor() as cur:
+                await cur.execute(
+                    """insert into cloud_project_master(
+                      org_id,project_id,project_name,project_number,raw_json,revision,is_deleted
+                    ) values('local',%s,%s,%s,'{}',4,0)""",
+                    (project_id, f"Existing profile {token}", project_id),
+                )
+                await cur.execute(
+                    """insert into cloud_project_profile(
+                      org_id,project_id,latest_progress,revision,is_deleted
+                    ) values('local',%s,'Before',3,0)""",
+                    (project_id,),
+                )
+                await cur.execute(
+                    "delete from business_revisions where entity_key=%s",
+                    (entity_key,),
+                )
+            await admin.commit()
+
+            response = await repository.commit_mutation(
+                MutationDryRunRequest(
+                    operation="upsert",
+                    entity_type="project_profile",
+                    entity_id=project_id,
+                    field_key="latest_progress",
+                    revision_scope="row",
+                    expected_revision=3,
+                    base_revision=3,
+                    payload={"field_key": "latest_progress", "new_value": "After"},
+                    client_mutation_id=mutation_id,
+                    idempotency_key=mutation_id,
+                ),
+                user=UserContext(
+                    user_id=f"pg-existing-profile-user-{token}",
+                    role="admin",
+                    project_ids=[project_id],
+                ),
+                impact=ImpactGraph().resolve("upsert", "project_profile"),
+                operation_id=f"pg-existing-profile-operation-{token}",
+                diagnostics_id=f"pg-existing-profile-diagnostics-{token}",
+            )
+
+            assert response.revision == 4
+            assert response.authoritative["latest_progress"] == "After"
+            async with admin.cursor() as cur:
+                await cur.execute(
+                    """select pp.latest_progress,pp.revision,r.revision as business_revision
+                    from cloud_project_profile pp
+                    join business_revisions r on r.entity_key=%s
+                    where pp.org_id='local' and pp.project_id=%s""",
+                    (entity_key, project_id),
+                )
+                assert dict(await cur.fetchone()) == {
+                    "latest_progress": "After",
+                    "revision": 4,
+                    "business_revision": 4,
+                }
+        finally:
+            await admin.rollback()
+            await admin.close()
+
+    asyncio.run(scenario())
+
+
+def test_contract_project_edit_resolves_authoritative_name_in_real_postgres() -> None:
+    if os.name == "nt":
+        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+
+    async def scenario() -> None:
+        token = uuid.uuid4().hex
+        project_ids = (f"pg-edit-a-{token}", f"pg-edit-b-{token}")
+        project_names = (f"PG Edit A {token}", f"PG Edit B {token}")
+        contract_id = f"pg-edit-contract-{token}"
+        user = UserContext(
+            user_id=f"pg-edit-user-{token}",
+            role="editor",
+            project_ids=list(project_ids),
+        )
+        conn = await AsyncConnection.connect(POSTGRES_ADMIN_DSN, row_factory=dict_row)
+        try:
+            async with conn.cursor() as cur:
+                for project_id, project_name in zip(project_ids, project_names, strict=True):
+                    await cur.execute(
+                        """insert into cloud_project_master(
+                          org_id,project_id,project_name,project_number,raw_json,revision,is_deleted
+                        ) values('local',%s,%s,%s,'{}',1,0)""",
+                        (project_id, project_name, project_id),
+                    )
+                await cur.execute(
+                    """insert into cloud_contract_ledger(
+                      id,org_id,contract_no,contract_name,project_id,raw_json,revision,is_deleted
+                    ) values(%s,'local',%s,'PG edit contract',%s,'{}',1,0)""",
+                    (contract_id, f"PG-EDIT-{token[:6]}", project_ids[0]),
+                )
+                await apply_typed_mutation(
+                    cur,
+                    _body(
+                        "upsert",
+                        "contract_ledger",
+                        contract_id,
+                        {
+                            "id": contract_id,
+                            "project_id": project_ids[0],
+                            "field_key": "project_id",
+                            "new_value": project_names[1],
+                        },
+                    ),
+                    user,
+                )
+                await cur.execute(
+                    "select project_id from cloud_contract_ledger where org_id='local' and id=%s",
+                    (contract_id,),
+                )
+                assert (await cur.fetchone())["project_id"] == project_ids[1]
         finally:
             await conn.rollback()
             await conn.close()

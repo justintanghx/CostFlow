@@ -88,6 +88,8 @@ def test_real_projection_persists_detail_rollup_and_output_revision() -> None:
     sql = "\n".join(call[0].lower() for call in cursor.calls)
     assert "insert into business_flow_projection_rows" in sql
     assert "cloud_project_master" in sql
+    assert "lower(trim(project_name))" in sql
+    assert "project_number" not in sql
     assert "insert into business_flow_projection_rollups" in sql
     assert "insert into business_flow_projection_outputs" in sql
     assert "business_projection_revisions" in sql

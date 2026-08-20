@@ -648,8 +648,13 @@ def _ramp_plan_receipt(plan: dict[str, object]) -> dict[str, object]:
     }
 
 
-def _entity_key(body: MutationDryRunRequest) -> str:
+def _entity_key(body: MutationDryRunRequest, *, user_id: str = "") -> str:
     entity_id = (body.entity_id or "__global__").strip() or "__global__"
+    if body.entity_type == "user_column_pref":
+        clean_user_id = str(user_id or "").strip()
+        if not clean_user_id:
+            raise ValueError("user_id is required for user column preference revisions")
+        entity_id = f"{clean_user_id}:{entity_id}"
     scope = str(body.revision_scope or "row").strip()
     if scope == "projection":
         raise ValueError("projection revision is read-only and cannot guard a mutation")
@@ -976,7 +981,7 @@ class InMemoryBusinessRepository:
     ) -> MutationCommitResponse:
         if impact.operation == "*":
             raise UnknownImpact
-        entity_key = _entity_key(body)
+        entity_key = _entity_key(body, user_id=user.user_id)
         expected_revisions = _expected_revisions(body, primary_entity_key=entity_key)
         idempotency_key = str(body.idempotency_key or body.client_mutation_id or "").strip()
         async with self._lock:

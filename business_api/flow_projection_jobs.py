@@ -184,18 +184,12 @@ async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjecti
             f"""
         with {record_scope_cte}
         project_tokens as not materialized (
-            select token, min(project_id) as project_id
-            from (
-                select lower(trim(project_name)) as token, project_id
-                from cloud_project_master
-                where org_id='local' and coalesce(is_deleted,0)=0
-                union all
-                select lower(trim(coalesce(nullif(project_number,''),project_id))) as token,
-                       project_id
-                from cloud_project_master
-                where org_id='local' and coalesce(is_deleted,0)=0
-            ) candidates
-            group by token
+            select lower(trim(project_name)) as token, min(project_id) as project_id
+            from cloud_project_master
+            where org_id='local' and coalesce(is_deleted,0)=0
+              and trim(project_name)<>''
+            group by lower(trim(project_name))
+            having count(*)=1
         )
         insert into business_flow_projection_rows(
             org_id, source_key, record_key, recognized_project_id,

@@ -25,6 +25,7 @@ from business_api.flow_leaf_projection import (
     _copy_text_value,
     _cost_code_index_from_rows,
     _manual_rows,
+    _manual_tree_needs_automatic_overlay,
     _merge_manual_projection_rows,
     _persist_leaf_rows,
     _project_authority_from_rows,
@@ -1370,6 +1371,49 @@ def test_one_modified_leaf_preserves_unmodified_siblings_in_the_manual_tree() ->
     assert sum(not row["is_user_modified"] for row in persisted) == len(automatic) - 1
 
 
+def test_restructured_manual_tree_refreshes_automatic_sibling_recognition() -> None:
+    source = _source_row()
+    automatic = _oracle_rows(source)
+    assert len(automatic) >= 2
+    stale_automatic = replace(
+        automatic[0],
+        recognized_project_id="stale-project",
+        recognized_project_state="confirmed",
+        recognized_project_name="Stale Project",
+        recognized_cost_code="99-99-9999",
+        recognized_cost_code_state="confirmed",
+        recognized_cost_code_desc="Stale Cost Code",
+    )
+    edited = replace(
+        automatic[1],
+        recognized_project_id="manual-project",
+        recognized_project_state="user",
+        recognized_project_name="Manual Project",
+        is_user_modified=True,
+    )
+    extra = replace(
+        edited,
+        row_id=f"{edited.row_id}-manual",
+        level=2,
+        sort_order=max(row.sort_order for row in automatic) + 1,
+    )
+    manual_rows = [stale_automatic, edited, *automatic[2:], extra]
+
+    assert _manual_tree_needs_automatic_overlay(stale_automatic.record_id, manual_rows)
+    merged = _merge_manual_projection_rows(automatic, manual_rows)
+
+    merged_by_id = {row.row_id: row for row in merged}
+    assert set(merged_by_id) == {row.row_id for row in manual_rows}
+    assert merged_by_id[stale_automatic.row_id].recognized_project_id == automatic[
+        0
+    ].recognized_project_id
+    assert merged_by_id[stale_automatic.row_id].recognized_cost_code == automatic[
+        0
+    ].recognized_cost_code
+    assert merged_by_id[edited.row_id].recognized_project_id == "manual-project"
+    assert merged_by_id[extra.row_id] == extra
+
+
 @pytest.mark.parametrize("source_key", ["payment_lark", "ramp"])
 def test_level_zero_manual_leaf_survives_fresh_projection_baseline(
     source_key: str,
@@ -1653,6 +1697,54 @@ def test_cloud_project_and_cost_code_adapters_match_shared_legacy_authority() ->
         ]
     )
     assert [entry.code for entry in index.ordered] == ["10-00-0010", "2-00-0010"]
+
+
+def test_cloud_project_exact_name_adapter_rejects_cross_family_duplicates() -> None:
+    project_rows = [
+        {
+            "project_id": "project-a",
+            "project_number": "S0143-01",
+            "project_name": "LOT 1",
+            "raw_json": {},
+        },
+        {
+            "project_id": "project-b",
+            "project_number": "S0247-01",
+            "project_name": "LOT 1",
+            "raw_json": {},
+        },
+    ]
+
+    project_index, exact = _project_authority_from_rows(project_rows)
+    recognition_index, _identities = _project_recognition_authority_from_rows(project_rows)
+
+    assert "lot 1" not in exact
+    assert project_index.resolve_one("LOT 1").ambiguous
+    assert recognition_index.resolve_one("LOT 1").ambiguous
+
+
+def test_cloud_project_recognition_adapter_collapses_same_family_duplicate_name() -> None:
+    project_rows = [
+        {
+            "project_id": "project-parent",
+            "project_number": "S0143",
+            "project_name": "Shared Site",
+            "raw_json": {},
+        },
+        {
+            "project_id": "project-child",
+            "project_number": "S0143-01",
+            "project_name": "Shared Site",
+            "raw_json": {"parent_id": "project-parent"},
+        },
+    ]
+
+    project_index, identities = _project_recognition_authority_from_rows(project_rows)
+    match = project_index.resolve_one("Shared Site")
+
+    assert match.matched is not None
+    assert identities[match.matched.project_id]["project_id"] == "project-parent"
+    assert not match.ambiguous
 
 
 def test_cloud_project_recognition_uses_2_1_27_name_labels_and_returns_stable_ids() -> None:

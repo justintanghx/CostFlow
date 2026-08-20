@@ -622,6 +622,7 @@ def test_contract_ledger_snapshot_publishes_authoritative_editable_ui_values() -
                 {
                     "id": "contract-1",
                     "project_id": "project-1",
+                    "project_name": "1049 Woodland AVE Menlo Park CA 95025",
                     "contract_name": "Main scope",
                     "vendor_name": "Vendor A",
                     "contracting_method": "Tender",
@@ -631,6 +632,11 @@ def test_contract_ledger_snapshot_publishes_authoritative_editable_ui_values() -
                     "remark": "Cloud authority",
                     "preview_url": "https://example.test/contracts/1/preview",
                     "download_url": "https://example.test/contracts/1/download",
+                    "background": "#eef8f1",
+                    "cell_backgrounds": {"led_contract_amount": "#fff59d"},
+                    "cell_fg": {"led_contract_amount": "#8a1c1c"},
+                    "cell_bold": ["led_contract_amount"],
+                    "tooltips": {"led_contract_amount": "Authoritative contract amount"},
                     "revision": 7,
                 }
             ],
@@ -639,6 +645,7 @@ def test_contract_ledger_snapshot_publishes_authoritative_editable_ui_values() -
                     "id": "line-1",
                     "contract_id": "contract-1",
                     "project_id": "project-1",
+                    "project_name": "1049 Woodland AVE Menlo Park CA 95025",
                     "scope_cost_code": "01-100",
                     "split_amount": "25.50",
                     "revision": 8,
@@ -650,7 +657,7 @@ def test_contract_ledger_snapshot_publishes_authoritative_editable_ui_values() -
     contract, line = snapshot["rows"]
     expected_contract_values = {
         "led_seq": "1",
-        "led_projects": "project-1",
+        "led_projects": "1049 Woodland AVE Menlo Park CA 95025",
         "led_scope": "Main scope",
         "led_vendor_name": "Vendor A",
         "led_recognized_vendor": "Vendor A",
@@ -663,7 +670,7 @@ def test_contract_ledger_snapshot_publishes_authoritative_editable_ui_values() -
         "led_download_link": "https://example.test/contracts/1/download",
     }
     expected_line_values = {
-        "led_split_project": "project-1",
+        "led_split_project": "1049 Woodland AVE Menlo Park CA 95025",
         "led_scope_code": "01-100",
         "led_scope_split_amount": "25.50",
     }
@@ -673,13 +680,18 @@ def test_contract_ledger_snapshot_publishes_authoritative_editable_ui_values() -
     assert {field: line["values"][field] for field in expected_line_values} == (
         expected_line_values
     )
+    assert contract["background"] == "#eef8f1"
+    assert contract["cell_backgrounds"] == {"led_contract_amount": "#fff59d"}
+    assert contract["cell_fg"] == {"led_contract_amount": "#8a1c1c"}
+    assert contract["cell_bold"] == ["led_contract_amount"]
+    assert contract["tooltips"] == {
+        "led_contract_amount": "Authoritative contract amount"
+    }
     for row in (contract, line):
         for field in row["editable_fields"]:
             assert field in row["values"]
             assert field in row["field_revisions"]
             assert row["field_mutations"][field]["field_key"] == field
-
-
 def test_cost_code_snapshot_publishes_authoritative_editable_ui_values() -> None:
     snapshot = normalize_runtime_snapshot(
         "cost_code_dict",
@@ -779,6 +791,7 @@ def test_remaining_editable_snapshots_publish_authoritative_ui_values() -> None:
                     {
                         "id": "off-1",
                         "project_id": "project-1",
+                        "project_name": "Alpha",
                         "cost_code": "01-100",
                         "payee": "Vendor A",
                         "amount": "125.50",
@@ -791,7 +804,7 @@ def test_remaining_editable_snapshots_publish_authoritative_ui_values() -> None:
                 ]
             },
             "expected": {
-                "op_project": "project-1",
+                "op_project": "Alpha",
                 "op_cost_code": "01-100",
                 "op_payee": "Vendor A",
                 "op_amount": "125.50",
@@ -902,6 +915,10 @@ def test_remaining_editable_snapshots_publish_authoritative_ui_values() -> None:
             assert field in row["values"]
             assert field in row["field_revisions"]
             assert row["field_mutations"][field]["field_key"] == field
+        if view_key == "off_process_cost":
+            assert row["field_mutations"]["op_project"]["field_key"] == "op_project"
+            assert row["field_mutations"]["op_project"]["payload"]["field_key"] == "project_id"
+            assert row["field_mutations"]["op_project"]["payload"]["project_id"] == "project-1"
 
 
 def test_released_client_wire_keeps_legacy_display_aliases_for_semantic_values() -> None:
@@ -964,6 +981,7 @@ def test_released_client_wire_keeps_legacy_display_aliases_for_semantic_values()
             {
                 "id": "off-1",
                 "project_id": "project-1",
+                "project_name": "Alpha",
                 "include_in_dynamic": "no",
             }
         ]
@@ -1051,6 +1069,7 @@ def test_payment_p1_amounts_are_sparse_without_losing_dictionary_or_contract_sem
             {
                 "id": "off-1",
                 "project_id": "project-1",
+                "project_name": "Alpha",
                 "cost_code": "01-100",
                 "payee": "Vendor A",
                 "amount": "125.50",

@@ -340,6 +340,20 @@ class ProjectKeyResolveTest(unittest.TestCase):
             resolve_project_key("1374 Hampton Dr. Sunnyvale, CA 94087", n2c, known), "S0239"
         )
 
+    def test_duplicate_project_name_is_not_arbitrarily_mapped(self):
+        mapping = build_name_to_code(
+            [
+                {"project_id": "S0002", "project_name": "Shared Site"},
+                {"project_id": "S0347", "project_name": "Shared Site"},
+            ]
+        )
+
+        self.assertNotIn("shared site", mapping)
+        self.assertEqual(
+            resolve_project_key("Shared Site", mapping, {"S0002", "S0347"}),
+            "Shared Site",
+        )
+
     def test_address_with_extra_whitespace(self):
         n2c, known = self._maps()
         self.assertEqual(

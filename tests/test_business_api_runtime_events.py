@@ -78,8 +78,10 @@ class _Provider:
             "empty_authority_verified": True,
         }
 
-    def worker_roster(self, *, limit: int, cursor: str = "") -> dict:
-        del limit, cursor
+    def worker_roster(
+        self, *, project_ids: tuple[str, ...] = (), limit: int, cursor: str = ""
+    ) -> dict:
+        del project_ids, limit, cursor
         return {
             "rows": [],
             "has_more": False,

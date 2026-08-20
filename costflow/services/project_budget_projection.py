@@ -57,6 +57,72 @@ def _cell(values: Sequence[Sequence[Any]], indexes: Mapping[str, int], row: int,
     return cells[column] if 0 <= column < len(cells) else ""
 
 
+def _outline_shadowed_budget_rows(
+    values: Sequence[Sequence[Any]],
+    outline: Sequence[Any],
+    indexes: Mapping[str, int],
+    recognized: Mapping[Any, Any],
+    *,
+    summary_index: int,
+    summary_manual: bool,
+) -> set[int]:
+    """Return detail rows already represented by an exact Excel outline total."""
+
+    shadowed: set[int] = set()
+    for parent_index, row in enumerate(values):
+        if parent_index == summary_index or (
+            summary_manual and 0 <= summary_index < parent_index
+        ):
+            continue
+        recognition = recognized.get(str(parent_index)) or {}
+        if not str(recognition.get("cost_code") or "").strip():
+            continue
+        try:
+            parent_level = max(0, int(outline[parent_index]))
+        except (IndexError, TypeError, ValueError):
+            parent_level = 0
+        if parent_level < 1:
+            continue
+        budget_index = indexes.get("budget")
+        parent_amount = amount_value(
+            row[budget_index]
+            if budget_index is not None and budget_index < len(row)
+            else 0
+        )
+        if abs(parent_amount) <= 1e-9:
+            continue
+        descendant_rows: list[int] = []
+        immediate_amount = 0.0
+        immediate_count = 0
+        for child_index in range(parent_index + 1, len(values)):
+            if child_index == summary_index or (
+                summary_manual and 0 <= summary_index < child_index
+            ):
+                break
+            try:
+                child_level = max(0, int(outline[child_index]))
+            except (IndexError, TypeError, ValueError):
+                child_level = 0
+            if child_level <= parent_level:
+                break
+            descendant_rows.append(child_index)
+            if child_level == parent_level + 1:
+                child_row = values[child_index]
+                child_amount = amount_value(
+                    child_row[indexes["budget"]]
+                    if indexes.get("budget") is not None
+                    and indexes["budget"] < len(child_row)
+                    else 0
+                )
+                immediate_amount += child_amount
+                if abs(child_amount) > 1e-9:
+                    immediate_count += 1
+        tolerance = max(0.01, abs(parent_amount) * 1e-6)
+        if immediate_count and abs(parent_amount - immediate_amount) <= tolerance:
+            shadowed.update(descendant_rows)
+    return shadowed
+
+
 def budget_rows_by_project_and_code(
     versions: Iterable[Any],
     *,
@@ -93,16 +159,27 @@ def budget_rows_by_project_and_code(
             {},
         )
         values = (grid or {}).get("values") or []
+        outline = (grid or {}).get("outline") or []
         indexes = field_index_map(label_map)
         summary_manual = bool(_value(version, "summary_row_manual", 0))
         try:
             summary_index = int(_value(version, "summary_row_index", -1))
         except (TypeError, ValueError):
             summary_index = -1
+        outline_shadowed = _outline_shadowed_budget_rows(
+            values,
+            outline,
+            indexes,
+            recognized,
+            summary_index=summary_index,
+            summary_manual=summary_manual,
+        )
 
         current_code: str | None = None
         current_rolled = False
         current_explicit = ""
+        outline_anchors: dict[int, tuple[str, float]] = {}
+        authoritative_total = amount_value(_value(version, "budget_amount", 0))
         for row_key, recognition in sorted(
             (recognized or {}).items(),
             key=lambda item: (
@@ -113,13 +190,42 @@ def budget_rows_by_project_and_code(
                 row_index = int(row_key)
             except (TypeError, ValueError):
                 continue
-            if summary_manual and 0 <= summary_index < row_index:
+            if row_index == summary_index or (
+                summary_manual and 0 <= summary_index < row_index
+            ):
                 continue
             combined = str((recognition or {}).get("cost_code") or "")
             if not combined:
                 continue
             code = str(resolver(combined) or combined)
             raw_code = str(_cell(values, indexes, row_index, "cost_code") or "").strip()
+            try:
+                outline_level = max(0, int(outline[row_index]))
+            except (IndexError, TypeError, ValueError):
+                outline_level = 0
+            for level in tuple(outline_anchors):
+                if level >= outline_level:
+                    outline_anchors.pop(level, None)
+            budget_value = _cell(values, indexes, row_index, "budget")
+            row_budget_amount = amount_value(budget_value)
+            total_tolerance = max(0.01, abs(authoritative_total) * 1e-6)
+            if (
+                not raw_code
+                and outline_level == 0
+                and abs(authoritative_total) > 1e-9
+                and abs(row_budget_amount - authoritative_total) <= total_tolerance
+            ):
+                # Manual summary selection is a cutoff, not necessarily the
+                # physical Excel grand-total row. Older persisted recognition
+                # can inherit the last cost code onto that uncoded total. The
+                # version's authoritative total plus top-level/uncoded identity
+                # distinguishes it from allocatable cost-code budget rows.
+                continue
+            shadowed_by_same_code_total = any(
+                anchor_code == code and abs(anchor_amount) > 1e-9
+                for level, (anchor_code, anchor_amount) in outline_anchors.items()
+                if level < outline_level
+            )
             if raw_code:
                 token = raw_code.split()[0] if raw_code.split() else ""
                 explicit = normalise_cost_code(token)
@@ -146,8 +252,17 @@ def budget_rows_by_project_and_code(
                     "is_breakdown": not bool(raw_code),
                     "is_rolled": is_rolled,
                     "explicit": row_explicit,
+                    "row_index": row_index,
+                    "outline_level": outline_level,
+                    "is_shadowed_by_same_code_total": shadowed_by_same_code_total,
+                    "is_shadowed_by_outline_total": row_index in outline_shadowed,
                 }
             )
+            if raw_code:
+                outline_anchors[outline_level] = (
+                    code,
+                    row_budget_amount,
+                )
     return {
         project_id: dict(rows_by_code)
         for project_id, rows_by_code in out.items()
@@ -188,13 +303,27 @@ def budget_contribution_rows(rows: Iterable[Mapping[str, Any]]) -> list[Mapping[
         if anchor is None:
             contributions.extend(breakdowns)
             continue
+        anchor_amount = amount_value(anchor.get("budget"))
+        breakdown_amount = sum(
+            amount_value(row.get("budget")) for row in breakdowns
+        )
+        tolerance = max(0.01, abs(anchor_amount) * 1e-6)
+        if breakdowns and abs(anchor_amount - breakdown_amount) <= tolerance:
+            # A number of production workbooks keep an amount-bearing coded
+            # subtotal directly above its uncoded detail lines. Quantity or
+            # unit-price cells may also be populated on that subtotal, so
+            # their presence is not a reliable signal that both shapes are
+            # additive. Equality proves that the detail already explains the
+            # parent total; count it once.
+            contributions.append(anchor)
+            continue
         has_quantity_or_price = bool(str(anchor.get("quantity") or "").strip()) or bool(
             str(anchor.get("unit_price") or "").strip()
         )
         if has_quantity_or_price:
             contributions.append(anchor)
             contributions.extend(breakdowns)
-        elif amount_value(anchor.get("budget")):
+        elif anchor_amount:
             contributions.append(anchor)
         else:
             contributions.extend(breakdowns)
@@ -205,14 +334,22 @@ def code_budget_contribution_rows(
     rows: Sequence[Mapping[str, Any]],
 ) -> list[Mapping[str, Any]]:
     """Apply rolled-row identity without double-counting an existing own total."""
-    own = [row for row in rows if not row.get("is_rolled")]
+    visible_rows = [
+        row
+        for row in rows
+        if not row.get("is_shadowed_by_same_code_total")
+        and not row.get("is_shadowed_by_outline_total")
+    ]
+    own = [row for row in visible_rows if not row.get("is_rolled")]
     own_contributions = budget_contribution_rows(own)
     own_amount = round(
         sum(amount_value(row.get("budget")) for row in own_contributions), 2
     )
-    if abs(own_amount) > 1e-9 or len(own) == len(rows):
+    if abs(own_amount) > 1e-9 or len(own) == len(visible_rows):
         return own_contributions
-    return budget_contribution_rows([row for row in rows if row.get("is_rolled")])
+    return budget_contribution_rows(
+        [row for row in visible_rows if row.get("is_rolled")]
+    )
 
 
 def code_budget_amount(rows: Sequence[Mapping[str, Any]]) -> float:

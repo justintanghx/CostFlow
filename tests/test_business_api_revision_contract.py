@@ -113,3 +113,46 @@ def test_projection_revision_is_read_only_and_cannot_guard_mutation() -> None:
                 diagnostics_id="diagnostics-1",
             )
         )
+
+
+def test_column_preference_revisions_are_isolated_per_user() -> None:
+    repository = InMemoryBusinessRepository()
+    body = MutationDryRunRequest(
+        operation="upsert",
+        entity_type="user_column_pref",
+        entity_id="cost_code",
+        expected_revision=0,
+        payload={"view_key": "cost_code", "preferences": {"frozen_columns": 2}},
+        client_mutation_id="pref-template",
+    )
+    impact = ImpactRule(
+        operation="upsert",
+        entity_type="user_column_pref",
+        direct_tables=["cloud_user_column_preferences"],
+        read_models=[],
+        compute_jobs=[],
+        cache_scopes=[],
+    )
+
+    first = _run(
+        repository.commit_mutation(
+            body.model_copy(update={"client_mutation_id": "pref-a", "idempotency_key": "pref-a"}),
+            user=UserContext(user_id="user-a"),
+            impact=impact,
+            operation_id="operation-a",
+            diagnostics_id="diagnostics-a",
+        )
+    )
+    second = _run(
+        repository.commit_mutation(
+            body.model_copy(update={"client_mutation_id": "pref-b", "idempotency_key": "pref-b"}),
+            user=UserContext(user_id="user-b"),
+            impact=impact,
+            operation_id="operation-b",
+            diagnostics_id="diagnostics-b",
+        )
+    )
+
+    assert first.revision == second.revision == 1
+    assert first.entity_key == "user_column_pref:user-a:cost_code"
+    assert second.entity_key == "user_column_pref:user-b:cost_code"

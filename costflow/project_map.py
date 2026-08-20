@@ -7,7 +7,7 @@ Other columns are read but ignored.
 Resolution pipeline for an arbitrary text token (item 5):
     1. Split input on ``|`` (multi-project separator).
     2. For each token, try:
-        a) Exact ``Project ID`` match (case-insensitive).
+        a) Exact ``Name`` match (case-insensitive; uniqueness required).
         b) Exact ``Name`` substring match (case-insensitive).
         c) Door-number-only fuzzy: if token is digits ⇒ match against leading
            number in each Name; uniqueness required, else ambiguous.
@@ -438,7 +438,7 @@ class ProjectIndex:
         low = token.lower()
         if low in self.by_name_lower:
             exact_name_hits = self.by_name_lower_all.get(low, [])
-            if self.legacy_fuzzy_identity_labels and len(exact_name_hits) > 1:
+            if len(exact_name_hits) > 1:
                 family = _collapse_family(exact_name_hits)
                 if family is None:
                     match = ProjectMatch(token=token, matched=None, method="exact_name", score=1.0)
@@ -446,7 +446,8 @@ class ProjectIndex:
                     return match
                 return self._wrap(token, family, "exact_name", 1.0)
             return self._wrap(token, self.by_name_lower[low], "exact_name", 1.0)
-        substring_hits = [p for p in self.all if low in p.name.lower()]
+        door_token = re.fullmatch(r"\d+[A-Za-z]?", token) is not None
+        substring_hits = [] if door_token else [p for p in self.all if low in p.name.lower()]
         # ★Owner 2026-06-24 铁律(项目名称识别·门牌号严格匹配): substring 路径也扛门牌号闸。
         # input "1234 X St" 不能因为它是 "12345 X St"/"X1234 St" 的子串就匹配上(门牌号 1234≠12345)。
         # a67de51 D5 只修了 fuzzy 路径, 漏了 substring。多门牌号项目 "1334 & 1348 Miller Ave" 用
@@ -458,35 +459,14 @@ class ProjectIndex:
             fam = _collapse_family(substring_hits)
             if fam is not None:
                 return self._wrap(token, fam, "exact_name", 0.9)
-            # Prefer parents
-            parents = [p for p in substring_hits if p.is_parent]
-            if len(parents) == 1:
-                return self._wrap(token, parents[0], "exact_name", 0.9)
+            match = ProjectMatch(token=token, matched=None, method="exact_name", score=0.9)
+            match.ambiguous = substring_hits
+            return match
 
-        # 2.5) normalized street-core match (Drive↔Dr, strip city/state/zip)
-        norm_hits = self._normalized_core_hits(token)
-        if len(norm_hits) == 1:
-            return self._wrap(token, norm_hits[0], "norm_core", 0.92)
-        if len(norm_hits) > 1:
-            fam = _collapse_family(norm_hits)
-            if fam is not None:
-                return self._wrap(token, fam, "norm_core", 0.9)
-            parents = [p for p in norm_hits if p.is_parent]
-            if len(parents) == 1:
-                return self._wrap(token, parents[0], "norm_core", 0.88)
-        prefix_hits = self._prefix_core_hits(token)
-        if len(prefix_hits) == 1:
-            return self._wrap(token, prefix_hits[0], "prefix_core", 0.86)
-        if len(prefix_hits) > 1:
-            fam = _collapse_family(prefix_hits)
-            if fam is not None:
-                return self._wrap(token, fam, "prefix_core", 0.86)
-            m = ProjectMatch(token=token, matched=None, method="prefix_core", score=0.86)
-            m.ambiguous = prefix_hits
-            return m
-
-        # 3) door-number only (token is purely digits or digits+letter)
-        if re.fullmatch(r"\d+[A-Za-z]?", token):
+        # Pure door tokens are an explicit project-name recognition form.  Do
+        # not let the generic normalized-core path reinterpret them first: a
+        # shared door number must remain visibly ambiguous across families.
+        if door_token:
             candidates = self.by_door.get(token.lower(), [])
             if len(candidates) == 1:
                 return self._wrap(token, candidates[0], "door", 0.95)
@@ -498,16 +478,51 @@ class ProjectIndex:
                 m.ambiguous = candidates
                 return m
 
+        # 2.5) normalized street-core match (Drive↔Dr, strip city/state/zip)
+        norm_hits = self._normalized_core_hits(token)
+        if len(norm_hits) == 1:
+            return self._wrap(token, norm_hits[0], "norm_core", 0.92)
+        if len(norm_hits) > 1:
+            fam = _collapse_family(norm_hits)
+            if fam is not None:
+                return self._wrap(token, fam, "norm_core", 0.9)
+            match = ProjectMatch(token=token, matched=None, method="norm_core", score=0.88)
+            match.ambiguous = norm_hits
+            return match
+        prefix_hits = self._prefix_core_hits(token)
+        if len(prefix_hits) == 1:
+            return self._wrap(token, prefix_hits[0], "prefix_core", 0.86)
+        if len(prefix_hits) > 1:
+            fam = _collapse_family(prefix_hits)
+            if fam is not None:
+                return self._wrap(token, fam, "prefix_core", 0.86)
+            m = ProjectMatch(token=token, matched=None, method="prefix_core", score=0.86)
+            m.ambiguous = prefix_hits
+            return m
+
         # 4) street-token fuzzy
         match = self._fuzzy_lookup(token)
         if match:
-            project, score = match
+            projects, score = match
             # bug D5(owner 2026-06-23): 门牌号是首要条件。模糊匹配只比街道名相近度, 会把门牌号不同的
             # 项目误判为同一个(如 "1381 Hampton" → "1374 Hampton Dr. Sunnyvale")。双方门牌号都解析得出
             # 且不同 → 绝非同一项目 → 拒绝该模糊匹配, 留作未识别(黄)交用户确认, 不擅自归错(财务: 错配
             # = 金额落到错误项目)。门牌号缺失(命名项目等)→ _doors_compatible 放行, 模糊匹配照常。
-            if _doors_compatible(token, project.name):
-                return self._wrap(token, project, "fuzzy", score / 100.0)
+            candidates = [project for project in projects if _doors_compatible(token, project.name)]
+            if len(candidates) == 1:
+                return self._wrap(token, candidates[0], "fuzzy", score / 100.0)
+            if len(candidates) > 1:
+                family = _collapse_family(candidates)
+                if family is not None:
+                    return self._wrap(token, family, "fuzzy", score / 100.0)
+                ambiguous = ProjectMatch(
+                    token=token,
+                    matched=None,
+                    method="fuzzy",
+                    score=score / 100.0,
+                )
+                ambiguous.ambiguous = candidates
+                return ambiguous
 
         return ProjectMatch(token=token, matched=None, method="none")
 
@@ -544,15 +559,17 @@ class ProjectIndex:
         # Fuzzy on normalized cores only (higher cutoff for accuracy).
         match = self._fuzzy_lookup(core, threshold=82.0, choices=self._norm_core_choices)
         if match:
-            project = match[0]
+            projects = match[0]
             # ★Owner 2026-06-24 铁律(项目名称识别·门牌号严格匹配): 模糊回退也要扛门牌号闸。
             # a67de51 D5 修了 Step 4 fuzzy(全名 fuzzy) 与 Step 2.5 主循环, 漏了这一处 fallback →
             # 11893 走这里被 rapidfuzz WRatio("11893 berlyn dove ct", "11891 berlyn dove ct") 极高
             # 串到 11891 项目(差一位数字, 门牌号实际是不同项目)。用多门牌号版闸: input 门牌号必须
             # 在项目所有 expanded cores 的门牌号集里(允许多门牌号项目"1334 & 1348 Miller"); 否则拒。
-            if not _doors_compatible_multi(core, project):
-                return []
-            return [project]
+            return [
+                project
+                for project in projects
+                if _doors_compatible_multi(core, project)
+            ]
         return []
 
     def _prefix_core_hits(self, token: str) -> List[Project]:
@@ -575,7 +592,7 @@ class ProjectIndex:
         token: str,
         threshold: float = 75.0,
         choices: Optional[Sequence[Tuple[str, Project]]] = None,
-    ) -> Optional[Tuple[Project, float]]:
+    ) -> tuple[list[Project], float] | None:
         pool = choices or self._fuzzy_choices
         if not pool:
             return None
@@ -588,26 +605,40 @@ class ProjectIndex:
                 if pool is self._fuzzy_choices
                 else [choice for choice, _project in pool]
             )
-            best = _rf_process.extractOne(
+            matches = _rf_process.extract(
                 query,
                 labels,
                 scorer=fuzz.WRatio,
                 score_cutoff=threshold,
+                limit=None,
             )
-            if best is None:
+            if not matches:
                 return None
-            _, score, idx = best
-            return (pool[idx][1], float(score))
+            best_score = float(matches[0][1])
+            projects: list[Project] = []
+            seen: set[str] = set()
+            for _label, score, idx in matches:
+                if abs(float(score) - best_score) > 1e-9:
+                    break
+                project = pool[idx][1]
+                identity = project.project_id.upper()
+                if identity not in seen:
+                    seen.add(identity)
+                    projects.append(project)
+            return projects, best_score
         # Fallback: difflib
         best_score = 0.0
-        best_proj: Optional[Project] = None
+        best_projects: list[Project] = []
         for label, proj in pool:
             s = SequenceMatcher(None, query, label).ratio() * 100.0
-            if s > best_score:
+            if s > best_score + 1e-9:
                 best_score = s
-                best_proj = proj
-        if best_proj and best_score >= threshold:
-            return (best_proj, best_score)
+                best_projects = [proj]
+            elif abs(s - best_score) <= 1e-9:
+                best_projects.append(proj)
+        if best_projects and best_score >= threshold:
+            deduplicated = list({project.project_id: project for project in best_projects}.values())
+            return deduplicated, best_score
         return None
 
     def _wrap(self, token: str, project: Project, method: str, score: float) -> ProjectMatch:

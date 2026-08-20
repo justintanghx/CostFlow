@@ -794,13 +794,12 @@ async def _derive_mutation_job_scope(
             (project_id,),
         )
         records.update(_source_record_pairs(await cur.fetchall()))
-        tokens = sorted(
-            {
-                str(authoritative.get(key) or "").strip().casefold()
-                for key in ("project_number", "project_name")
-                if str(authoritative.get(key) or "").strip()
-            }
-        )
+        # Project number is a display/master-data structure field only.  The
+        # impact scope must follow the same name-only business identity as the
+        # recognition and mutation paths; otherwise a number-looking source
+        # value can make an unrelated project's rows participate in rebuilds.
+        project_name = str(authoritative.get("project_name") or "").strip().casefold()
+        tokens = [project_name] if project_name else []
         if tokens:
             await cur.execute(
                 """select distinct source.source_key,source.record_key
@@ -875,6 +874,20 @@ def _ordered_unique(values) -> list[str]:
     return ordered
 
 
+def _authoritative_row_revision(authoritative: Mapping[str, object]) -> int:
+    """Return the persisted row revision used to seed a legacy OCC guard."""
+
+    candidate = authoritative.get("authoritative_revision")
+    if candidate in (None, ""):
+        candidate = authoritative.get("revision")
+    mapping = authoritative.get("mapping")
+    if candidate in (None, "") and isinstance(mapping, Mapping):
+        candidate = mapping.get("revision")
+    if candidate in (None, ""):
+        return 0
+    return max(0, int(candidate))
+
+
 def _source_import_job_request_scope(
     job_type: str,
     request_scope: Mapping[str, object] | None = None,
@@ -901,7 +914,7 @@ class PostgresBusinessRepository:
     ) -> MutationCommitResponse:
         if impact.operation == "*":
             raise UnknownImpact
-        entity_key = _entity_key(body)
+        entity_key = _entity_key(body, user_id=user.user_id)
         # Reject every unimplemented operation/entity pair before revisions, audit, or jobs.
         # The registry performs the same check again inside the transaction.
         from .postgres_mutations import MUTATION_HANDLERS
@@ -925,14 +938,22 @@ class PostgresBusinessRepository:
                 )
                 if existing is not None:
                     return await self._mutation_response_from_row(cur, existing)
+                initial_primary_revision = 0
+                if str(body.revision_scope or "row").strip() == "row":
+                    initial_primary_revision = _authoritative_row_revision(
+                        await read_authoritative_mutation(cur, body, user=user)
+                    )
                 for revision_key in sorted(expected_revisions):
+                    initial_revision = (
+                        initial_primary_revision if revision_key == entity_key else 0
+                    )
                     await cur.execute(
                         """
                         insert into business_revisions(entity_key, revision)
-                        values (%s, 0)
+                        values (%s, %s)
                         on conflict(entity_key) do nothing
                         """,
-                        (revision_key,),
+                        (revision_key, initial_revision),
                     )
                 current_revisions: dict[str, int] = {}
                 for revision_key in sorted(expected_revisions):

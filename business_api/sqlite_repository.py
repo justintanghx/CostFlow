@@ -142,7 +142,7 @@ class SQLiteBusinessRepository:
     ) -> MutationCommitResponse:
         if impact.operation == "*":
             raise UnknownImpact
-        entity_key = _entity_key(body)
+        entity_key = _entity_key(body, user_id=user.user_id)
         expected_revisions = _expected_revisions(body, primary_entity_key=entity_key)
         idempotency_key = str(body.idempotency_key or body.client_mutation_id or "").strip()
         async with self._lock:

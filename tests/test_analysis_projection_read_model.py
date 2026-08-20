@@ -7,10 +7,15 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+import business_api.analysis_projections as analysis_projections
 from business_api import create_app
 from business_api.analysis_projections import (
     _build_empty_flow_cost_code_rows,
+    _cost_code_parent_key,
+    _financial_facts_by_code,
+    _load_supplier_rows,
     _p1_ledger_contracts,
+    _scope_cost_code,
     _supplier_row,
     read_analysis_projection,
 )
@@ -47,6 +52,8 @@ from costflow.services.runtime_presentation import (
     COST_CODE_SOURCE_SHARED_COLUMNS,
     LEGACY_PRESENTATION_CONTRACT_VERSION,
     cost_code_display_aliases,
+    missing_presentation_requirements,
+    presentation_contract_payload,
 )
 from costflow.views.grid_columns import ViewMode, visible_columns
 
@@ -65,6 +72,26 @@ def test_supplier_projection_uses_exact_p1_display_rounding() -> None:
     )
 
     assert row["values"]["split_amount"] == 117211.78
+
+
+def test_supplier_projection_query_is_limited_to_the_selected_projects() -> None:
+    observed: list[tuple[str, tuple[Any, ...]]] = []
+
+    def runner(query: str, params: tuple[Any, ...]) -> list[dict[str, Any]]:
+        normalized = " ".join(query.casefold().split())
+        observed.append((normalized, params))
+        return []
+
+    assert _load_supplier_rows(
+        runner,
+        org_id="local",
+        project_ids=("project-1",),
+    ) == []
+
+    sql, params = observed[-1]
+    assert "leaf.recognized_project_id=any(%s)" in sql
+    assert ["project-1"] in params
+    assert "from cloud_vendor_master vendor" not in sql
 
 
 def test_cost_code_display_keeps_description_that_is_a_code_substring() -> None:
@@ -94,6 +121,134 @@ def test_cost_code_display_preserves_explicit_unrecognized_detail() -> None:
 
     assert aliases["recognized_cost_code"] == ""
     assert aliases["sw_cost_code"] == ""
+
+
+def test_cost_code_scope_alias_uses_unique_dictionary_description() -> None:
+    entries = {
+        "01-21-0000": {"description": "Allowances", "desc_zh": "预留金"},
+        "02-00-0000": {"description": "Existing Conditions", "desc_zh": "现状"},
+        "32-17-0000": {"description": "Driveway Approach", "desc_zh": "车道入口"},
+    }
+
+    assert _scope_cost_code("001-2100 Allowances", entries) == "01-21-0000"
+    assert _scope_cost_code("legacy 预留金", entries) == "01-21-0000"
+    assert _cost_code_parent_key("cc-001-2100 Allowances", entries) == (
+        "scope:01-21-0000"
+    )
+    assert _scope_cost_code(
+        "32-17-0030 Exterior Improvements - Driveway Approach - Driveway Approach Subcontractor",
+        entries,
+    ) == "32-17-0000"
+    assert _scope_cost_code(
+        "010-1400 Signage",
+        {"10-14-0000": {"description": "Signage"}, "10-14-0030": {"description": "Signage"}},
+    ) == "10-14-0000"
+
+
+def test_cost_code_scope_alias_does_not_publish_a_duplicate_header(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def group(
+        row_id: str,
+        code: str,
+        *,
+        level: int,
+        span_overrides: dict[str, str] | None = None,
+    ) -> SimpleNamespace:
+        return SimpleNamespace(
+            row_id=row_id,
+            is_group=True,
+            raw_cells={"cc_code": code},
+            cost_code_level=level,
+            level=level,
+            merge_group=f"cc-{code}",
+            cells={},
+            span_overrides=dict(span_overrides or {}),
+            default_collapsed=False,
+            background="",
+            cell_backgrounds={},
+            cell_fg={},
+            cell_bold=set(),
+            tooltips={},
+        )
+
+    detail = SimpleNamespace(
+        row_id="leaf-allowance",
+        is_group=False,
+        raw_cells={},
+        cost_code_level=4,
+        level=3,
+        merge_group="cc-001-2100 Allowances",
+        cells={},
+        span_overrides={"legacy_alias": "legacy_alias"},
+        default_collapsed=False,
+        background="",
+        cell_backgrounds={},
+        cell_fg={},
+        cell_bold=set(),
+        tooltips={},
+    )
+    flow = {
+        "source_key": "speed",
+        "record_key": "allowance-record",
+        "record_id": 1,
+        "row_id": "leaf-allowance",
+        "project_id": "project-1",
+        "recognized_cost_code": "01-21-0000",
+        "cost_code": "001-2100 Allowances",
+        "split_amount": 10,
+    }
+
+    monkeypatch.setattr(
+        analysis_projections,
+        "_p1_presenter_rows",
+        lambda _scope, *, view_key: (
+            [
+                group(
+                    "cc-01-21-0000",
+                    "01-21-0000",
+                    level=2,
+                    span_overrides={"bg_amount": "scope:01-21-0000"},
+                ),
+                group("cc-001-2100 Allowances", "001-2100 Allowances", level=3),
+                detail,
+            ],
+            {"leaf-allowance": flow},
+        ),
+    )
+    rows = analysis_projections._build_cost_code_rows(
+        {
+            "flows": [flow],
+            "entries": {
+                "01-21-0000": {
+                    "description": "Allowances",
+                    "desc_zh": "预留金",
+                }
+            },
+            "facts": {
+                "01-21-0000": {
+                    "level": 2,
+                    "budget_amount": 0,
+                    "dynamic_amount": 0,
+                    "incurred_amount": 0,
+                    "pending_amount": 0,
+                    "budget_overrun": 0,
+                    "budget_surplus": 0,
+                }
+            },
+            "contract_displays": {},
+        }
+    )
+
+    assert [row["row_key"] for row in rows] == [
+        "scope:01-21-0000",
+        "detail:01-21-0000:speed:allowance-record:leaf-allowance",
+    ]
+    assert rows[1]["values"]["parent_row_key"] == "scope:01-21-0000"
+    assert rows[1]["values"]["merge_group"] == "cc-01-21-0000"
+    assert rows[1]["values"]["span_overrides"] == {
+        "bg_amount": "scope:01-21-0000"
+    }
 
 
 def test_cost_code_v1_wire_keeps_released_display_while_v2_uses_semantics() -> None:
@@ -140,6 +295,49 @@ def test_cost_code_v1_wire_keeps_released_display_while_v2_uses_semantics() -> N
     )
     assert legacy_snapshot["rows"][0]["values"]["flow_detail"] == (
         "【原因】Approved work\n【明细】Framing\n【归属】Alpha"
+    )
+
+
+def test_flow_runtime_presentation_derives_hierarchy_and_recognition_styles() -> None:
+    snapshot = normalize_runtime_snapshot(
+        "flow",
+        {
+            "details": [
+                {
+                    "row_id": "flow-1-L1",
+                    "record_id": 1,
+                    "level": 1,
+                },
+                {
+                    "row_id": "flow-1-L3-1",
+                    "record_id": 1,
+                    "level": 3,
+                    "recognized_project_id": "",
+                    "recognized_project_name": "",
+                    "recognized_project_state": "unmatched",
+                    "sw_cost_code": "04-10-0010",
+                    "recognized_cost_code": "",
+                    "recognized_vendor_id": "vendor-1",
+                    "recognized_vendor_name": "Vendor",
+                    "recognized_vendor_state": "user",
+                    "warning_flags": "split_amount_total_mismatch",
+                },
+            ]
+        },
+    )
+
+    parent, detail = snapshot["rows"]
+    assert parent["background"] == "#E3F2FD"
+    assert "recognized_project_name" not in parent["cell_backgrounds"]
+    assert detail["background"] == "#C8E6C9"
+    assert detail["cell_backgrounds"] == {
+        "recognized_project_name": "#E0E0E0",
+        "recognized_cost_code": "#FFF59D",
+        "recognized_vendor_name": "#E1BEE7",
+        "split_amount": "#FFCDD2",
+    }
+    assert detail["tooltips"]["recognized_project_name"]["message_key"] == (
+        "grid.tooltip.project.empty"
     )
 
 
@@ -215,6 +413,9 @@ def _financial_fact(
     surplus: float | None,
     row_count: int,
 ) -> dict[str, Any]:
+    footer_pending = pending if level == 2 and pending is not None else 0.0
+    footer_overrun = overrun if level == 2 and overrun is not None else 0.0
+    footer_surplus = surplus if level == 2 and surplus is not None else 0.0
     return {
         "cost_code": cost_code,
         "level": level,
@@ -231,6 +432,11 @@ def _financial_fact(
         "budget_surplus": surplus,
         "dynamic_amount": incurred + (pending or 0.0),
         "row_count": row_count,
+        "footer_incurred_amount": own_incurred,
+        "footer_pending_amount": footer_pending,
+        "footer_budget_overrun": footer_overrun,
+        "footer_budget_surplus": footer_surplus,
+        "footer_dynamic_amount": own_incurred + footer_pending,
     }
 
 
@@ -368,7 +574,7 @@ class _AnalysisRunner:
                             row_count=1,
                         ),
                         _financial_fact(
-                            "(unrecognized)",
+                            "99-99-9999",
                             level=1,
                             own_budget=0,
                             own_incurred=5,
@@ -496,7 +702,7 @@ class _AnalysisRunner:
         self.supplier_rows = [
             {
                 "sort_key": "0:Home Depot:V-1",
-                "project_id": "project-2",
+                "project_id": "project-1",
                 "group_key": "master:V-1",
                 "section": "confirmed",
                 "vendor_id": "V-1",
@@ -508,6 +714,7 @@ class _AnalysisRunner:
             },
             {
                 "sort_key": "0:Zero Flow Vendor:V-2",
+                "project_id": "project-2",
                 "group_key": "master:V-2",
                 "section": "confirmed",
                 "vendor_id": "V-2",
@@ -518,7 +725,20 @@ class _AnalysisRunner:
                 "split_amount": 0,
             },
             {
+                "sort_key": "0:Window Vendor:V-3",
+                "project_id": "project-1",
+                "group_key": "master:V-3",
+                "section": "confirmed",
+                "vendor_id": "V-3",
+                "vendor_number": "V-003",
+                "vendor_name": "Window Vendor",
+                "vendor_scope_of_work": "Windows",
+                "flow_count": 1,
+                "split_amount": 3,
+            },
+            {
                 "sort_key": "1:Mystery Payee",
+                "project_id": "project-1",
                 "group_key": "unmatched:Mystery Payee",
                 "section": "unconfirmed",
                 "vendor_id": "",
@@ -566,7 +786,7 @@ class _AnalysisRunner:
             ]
         if "from business_project_rollup_rows" in normalized:
             return self._page(self.metric_rows, params)
-        if "with masters as" in normalized and "leaf_groups as" in normalized:
+        if "leaf_groups as" in normalized and "grouped as" in normalized:
             return self._page(self.supplier_rows, params)
         if "from cloud_cost_code_dict" in normalized:
             return list(self.cost_code_rows)
@@ -691,7 +911,7 @@ def test_supplier_projection_is_scoped_keyset_revisioned_and_cacheable() -> None
     assert payload["view_key"] == "supplier"
     assert payload["project_ids"] == ["project-1"]
     assert payload["authority"] == {
-        "scope": "GLOBAL",
+        "scope": "PROJECTS",
         "membership": "costflow.dynamic_cost.record_in_dynamic",
         "unmatched": "INCLUDE",
         "money": "numeric_decimal_round_half_up_after_aggregation",
@@ -722,16 +942,16 @@ def test_supplier_projection_is_scoped_keyset_revisioned_and_cacheable() -> None
             },
         },
         {
-            "row_key": "supplier:master:V-2",
+            "row_key": "supplier:master:V-3",
             "section": "confirmed",
-            "group_key": "master:V-2",
+            "group_key": "master:V-3",
             "values": {
-                "vendor_id": "V-2",
-                "vendor_number": "V-002",
-                "vendor_name": "Zero Flow Vendor",
-                "vendor_scope_of_work": "Other",
-                "flow_count": 0,
-                "split_amount": 0.0,
+                "vendor_id": "V-3",
+                "vendor_number": "V-003",
+                "vendor_name": "Window Vendor",
+                "vendor_scope_of_work": "Windows",
+                "flow_count": 1,
+                "split_amount": 3.0,
             },
         },
     ]
@@ -782,7 +1002,7 @@ def test_supplier_projection_is_scoped_keyset_revisioned_and_cacheable() -> None
     assert cross_scope.status_code == 400
     assert cross_scope.json()["code"] == "invalid_cursor"
     supplier_sql = next(
-        sql for sql, _params in runner.calls if "with masters as" in sql and "leaf_groups as" in sql
+        sql for sql, _params in runner.calls if "leaf_groups as" in sql and "grouped as" in sql
     )
     assert "from business_supplier_rollup_rows" not in supplier_sql
     assert "from business_flow_projection_leaf_rows leaf" in supplier_sql
@@ -790,7 +1010,7 @@ def test_supplier_projection_is_scoped_keyset_revisioned_and_cacheable() -> None
     assert "dynamic.column='include_in_dynamic'" in supplier_sql
     assert "not in ('rejected','recalled')" in supplier_sql
     assert "sum(split_amount)" in supplier_sql
-    assert "project_id=any" not in supplier_sql.replace(" ", "")
+    assert "leaf.recognized_project_id=any(%s)" in supplier_sql
     assert " offset " not in f" {supplier_sql} "
     assert " limit %s" in supplier_sql
 
@@ -841,7 +1061,7 @@ def test_supplier_projection_is_scoped_keyset_revisioned_and_cacheable() -> None
             break
     assert row_keys == [
         "supplier:master:V-1",
-        "supplier:master:V-2",
+        "supplier:master:V-3",
         "supplier:unmatched:Mystery Payee",
         "supplier:unmatched:Mystery Payee 2",
     ]
@@ -942,9 +1162,40 @@ def test_supplier_runtime_presentation_accepts_named_unmatched_rows_without_vend
     assert invalid_legacy["missing_requirements"] == ["rows.supplier_name.empty"]
 
 
+@pytest.mark.parametrize(
+    ("view_key", "id_field", "name_field"),
+    [
+        ("cost_summary", "summary_project_id", "summary_project_name"),
+        ("project_info", "project_info_project_id", "project_info_project_name"),
+    ],
+)
+def test_project_views_require_authoritative_names_instead_of_displaying_numbers(
+    view_key: str,
+    id_field: str,
+    name_field: str,
+) -> None:
+    contract = presentation_contract_payload(view_key)
+    values = {field: 0 for field in contract["required_fields"]}
+    values[id_field] = "S0062"
+    values[name_field] = ""
+
+    missing = missing_presentation_requirements(
+        view_key,
+        [{"row_key": "S0062", "values": values}],
+        {},
+        {
+            "source_complete": True,
+            "project_ids": ["S0062"],
+            "eligible_project_ids": ["S0062"],
+        },
+    )
+
+    assert f"rows.{name_field}.empty" in missing
+
+
 def test_cost_code_analysis_projection_is_bounded_revisioned_and_keyset_paginated() -> None:
     runner = _AnalysisRunner()
-    runner.project_financial_rows.clear()
+    runner.flow_rows[0]["recognized_cost_code"] = "01-00-0010 Framing Labor"
     client = _client(runner)
 
     first = client.get(
@@ -977,10 +1228,11 @@ def test_cost_code_analysis_projection_is_bounded_revisioned_and_keyset_paginate
     ]
     assert payload["rows"][0]["values"]["row_kind"] == "header"
     assert payload["rows"][0]["values"]["cost_code_level"] == 1
-    # The exact 2.2.0 P1 view receives no project financial/budget facts.
-    # This shortened fixture code has no hierarchical descendants in the
-    # presenter's canonical aa-bb-cccc hierarchy, so the parent is blank.
-    assert payload["rows"][0]["values"]["subject_incurred_dynamic_cost"] == ""
+    assert payload["rows"][0]["values"]["background"]
+    assert payload["rows"][0]["values"]["cell_bold"]
+    # Flow presence must not bypass the authoritative project-rollup facts.
+    assert payload["rows"][0]["values"]["bg_amount"] == "50.00"
+    assert payload["rows"][0]["values"]["subject_incurred_dynamic_cost"] == "50.00"
     assert payload["rows"][0]["values"]["footer_own"]["subject_incurred_dynamic_cost"] == 0.0
 
     second = client.get(
@@ -1005,11 +1257,15 @@ def test_cost_code_analysis_projection_is_bounded_revisioned_and_keyset_paginate
     assert detail["record_key"] == "record-labor"
     assert detail["row_id"] == "leaf-labor-1"
     assert detail["flow_amount"] == "30"
-    assert detail["bg_amount"] == ""
+    assert detail["bg_amount"] == "30.00"
     assert detail["footer_own"] == {}
+    normalized = normalize_runtime_snapshot("cost_code", payload)
+    normalized_header = normalized["rows"][0]
+    assert normalized_header["background"] == payload["rows"][0]["values"]["background"]
+    assert normalized_header["cell_bold"] == payload["rows"][0]["values"]["cell_bold"]
     data_sql = [sql for sql, _params in runner.calls if "select scope.project_id" in sql]
     assert len(data_sql) == 1
-    assert not any(
+    assert any(
         "select project_id,values,output_revision" in sql for sql, _params in runner.calls
     )
     assert (
@@ -1024,9 +1280,17 @@ def test_cost_code_analysis_projection_is_bounded_revisioned_and_keyset_paginate
     assert all(" limit %s" in sql for sql in data_sql)
     assert all("org_id=%s" in sql.replace(" ", "") for sql in data_sql)
     assert all("cell.column='include_in_dynamic'" in sql for sql in data_sql)
-    assert all("with scoped_records as materialized" in sql for sql in data_sql)
+    assert all("scoped_records as materialized" in sql for sql in data_sql)
+    assert all("with recursive selected_scope_rows as" in sql for sql in data_sql)
+    assert all("scoped.row_id as origin_row_id" in sql for sql in data_sql)
+    assert all("sum(selected_split_amount) as scoped_split_amount" in sql for sql in data_sql)
+    assert all(
+        "coalesce(scope.scoped_split_amount, leaf.split_amount, 0)" in sql
+        for sql in data_sql
+    )
     assert all("leaf.source_key=scope.source_key" in sql for sql in data_sql)
     assert all("leaf.record_key=scope.record_key" in sql for sql in data_sql)
+    assert all("leaf.row_id=scope.row_id" in sql for sql in data_sql)
     assert all("where scoped.org_id=%s" in sql for sql in data_sql)
     assert all("scoped.is_leaf=true" in sql for sql in data_sql)
     assert all("not in ('rejected','recalled')" not in sql for sql in data_sql)
@@ -1055,6 +1319,45 @@ def test_cost_code_analysis_projection_is_bounded_revisioned_and_keyset_paginate
         != payload["base_projection_revision"]
     )
     assert sum("select scope.project_id" in sql for sql, _params in runner.calls) == 2
+
+
+def test_contract_ledger_runtime_rows_keep_each_split_under_its_contract() -> None:
+    normalized = normalize_runtime_snapshot(
+        "contract_ledger",
+        {
+            "contracts": [
+                {"id": "contract-a", "project_name": "Alpha", "revision": 1},
+                {"id": "contract-b", "project_name": "Beta", "revision": 1},
+            ],
+            "lines": [
+                {
+                    "id": "line-b",
+                    "contract_id": "contract-b",
+                    "project_name": "Beta",
+                    "revision": 1,
+                },
+                {
+                    "id": "line-a",
+                    "contract_id": "contract-a",
+                    "project_name": "Alpha",
+                    "revision": 1,
+                },
+            ],
+            "source_complete": True,
+            "empty_authority_verified": False,
+            "projection_revision": "contract-ledger:1",
+        },
+    )
+
+    assert [
+        (row["values"]["row_kind"], row["values"].get("contract_id", row["entity_id"]))
+        for row in normalized["rows"]
+    ] == [
+        ("contract", "contract-a"),
+        ("line", "contract-a"),
+        ("contract", "contract-b"),
+        ("line", "contract-b"),
+    ]
 
 
 def test_empty_flow_scope_uses_project_rollup_facts_instead_of_publishing_blank_views() -> None:
@@ -1130,6 +1433,11 @@ def test_empty_flow_scope_uses_project_rollup_facts_instead_of_publishing_blank_
 
 
 def test_uncategorized_cost_code_keeps_legacy_display_and_adds_semantic_identity() -> None:
+    assert _scope_cost_code(UNCATEGORIZED_COST_CODE_BUCKET_ID, {}) == "(unrecognized)"
+    assert _cost_code_parent_key(
+        f"cc-{UNCATEGORIZED_COST_CODE_BUCKET_ID}", {}
+    ) == f"scope:{UNCATEGORIZED_COST_CODE_BUCKET_ID}"
+
     rows = _build_empty_flow_cost_code_rows(
         {
             "entries": {"(unrecognized)": {}},
@@ -1143,6 +1451,28 @@ def test_uncategorized_cost_code_keeps_legacy_display_and_adds_semantic_identity
     assert values["cc_code"] == "(未分类)"
     assert values["cost_code_key"] == UNCATEGORIZED_COST_CODE_BUCKET_ID
     assert values["scope_cost_code_key"] == UNCATEGORIZED_COST_CODE_BUCKET_ID
+
+
+def test_presented_uncategorized_flow_gets_zero_fact_when_excluded_from_dynamic() -> None:
+    facts = _financial_facts_by_code(
+        [
+            {
+                "project_id": "B014",
+                "output_revision": 7,
+                "values": {
+                    "financial_authority_profile": "calculation_2_2_0_p1",
+                    "financial_by_cost_code": [],
+                },
+            }
+        ],
+        project_ids=("B014",),
+        entries={},
+        expected_revision=7,
+        presented_codes=("(unrecognized)",),
+    )
+
+    assert facts["(unrecognized)"]["row_count"] == 0.0
+    assert facts["(unrecognized)"]["footer_dynamic_amount"] == 0.0
 
 
 def test_cost_code_projection_leaves_missing_immediate_parent_unbound() -> None:
@@ -1231,7 +1561,7 @@ def test_fee_category_analysis_projection_matches_local_no_contract_oracle() -> 
         sql for sql, _params in runner.calls if "business_flow_projection_leaf_rows" in sql
     )
     assert "cell.column='include_in_dynamic'" in fee_sql
-    assert "with scoped_records as materialized" in fee_sql
+    assert "scoped_records as materialized" in fee_sql
     assert "leaf.source_key=scope.source_key" in fee_sql
     assert "leaf.record_key=scope.record_key" in fee_sql
     assert "not in ('rejected','recalled')" not in fee_sql
@@ -2131,7 +2461,7 @@ def test_cost_code_provider_runtime_qt_footer_contract_is_end_to_end() -> None:
         "nullif(substring(source.attachment_countfrom'[0-9]+')::integer,0)"
     )
     assert expected_attachment_count_sql in compact_cost_scope_sql
-    assert display.footer_raw_cells["bg_amount"] == 0.0
+    assert display.footer_raw_cells["bg_amount"] == 50.0
     assert display.footer_raw_cells["subject_incurred_dynamic_cost"] == 55.0
     assert display.footer_raw_cells["flow_amount"] == 55.0
     assert display.footer_raw_cells["split_amount"] == 55.0

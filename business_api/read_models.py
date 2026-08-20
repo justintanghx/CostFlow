@@ -61,8 +61,14 @@ class ReadModelProvider(Protocol):
     def cost_code_dict(self, *, limit: int = 200, cursor: str = "") -> dict[str, Any]:
         """Return one keyset page of the shared cost-code dictionary."""
 
-    def worker_roster(self, *, limit: int = 200, cursor: str = "") -> dict[str, Any]:
-        """Return one keyset page of the shared worker roster."""
+    def worker_roster(
+        self,
+        *,
+        project_ids: tuple[str, ...] = (),
+        limit: int = 200,
+        cursor: str = "",
+    ) -> dict[str, Any]:
+        """Return one keyset page of the worker roster for the requested scope."""
 
     def source_transactions(
         self,
@@ -227,8 +233,14 @@ class UnavailableReadModelProvider:
         del limit, cursor
         self._raise()
 
-    def worker_roster(self, *, limit: int = 200, cursor: str = "") -> dict[str, Any]:
-        del limit, cursor
+    def worker_roster(
+        self,
+        *,
+        project_ids: tuple[str, ...] = (),
+        limit: int = 200,
+        cursor: str = "",
+    ) -> dict[str, Any]:
+        del project_ids, limit, cursor
         self._raise()
 
     def source_transactions(

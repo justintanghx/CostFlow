@@ -25,7 +25,7 @@ def build_name_to_code(rows: list) -> dict:
     合同台账的 project_id 历史存的是地址名(如 "1374 Hampton Dr..."), 而面积/中文名按主数据编码
     (如 "S0042")索引; 用此映射把地址解析回编码, 否则合同单方项目名/面积全空(owner 反馈3)。
     """
-    out: dict = {}
+    candidates: dict[str, set[str]] = {}
     for r in rows or []:
         try:
             code = str(r["project_id"]).strip()
@@ -34,8 +34,10 @@ def build_name_to_code(rows: list) -> dict:
             code = str((r or {}).get("project_id") or "").strip()
             name = str((r or {}).get("project_name") or "").strip()
         if name and code:
-            out.setdefault(_norm_name(name), code)
-    return out
+            candidates.setdefault(_norm_name(name), set()).add(code)
+    # Project Name is the matching authority.  A duplicated name cannot be
+    # resolved by whichever master row happened to be read first.
+    return {name: next(iter(codes)) for name, codes in candidates.items() if len(codes) == 1}
 
 
 def _lookup_project_name(norm_name: str, name_to_code: dict) -> str:

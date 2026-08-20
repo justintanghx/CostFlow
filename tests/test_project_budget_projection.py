@@ -48,7 +48,7 @@ def test_normalizes_actual_version_snapshot_and_preserves_manual_cutoff() -> Non
     )
 
     rows = by_project["P1"]["12-30-0020"]
-    assert [row["is_breakdown"] for row in rows] == [False, True, True]
+    assert [row["is_breakdown"] for row in rows] == [False, True]
     assert "99-99-9999" not in by_project["P1"]
     assert code_budget_amount(rows) == 7378.82
     assert len(budget_contribution_rows(rows)) == 1
@@ -61,3 +61,129 @@ def test_rolled_rows_do_not_double_count_an_existing_own_total() -> None:
     ]
 
     assert code_budget_amount(rows) == 1000.0
+
+
+def test_outline_child_rows_do_not_double_count_the_same_code_parent_total() -> None:
+    version = _version(budget_amount=1000)
+    version["summary_row_index"] = -1
+    version["summary_row_manual"] = 0
+    version["snapshot_json"] = {
+        "values": [
+            ["Cost Code", "Item", "Qty", "Unit", "Price", "Budget", "Remark"],
+            ["26-05-0000", "Electrical", "", "", "", "1000", ""],
+            ["26-05-0000", "Material", "1", "EA", "600", "600", ""],
+            ["", "Labor", "1", "EA", "400", "400", ""],
+        ],
+        "outline": [0, 1, 2, 2],
+    }
+    version["recognized_json"] = {
+        "1": {"cost_code": "26-05-0000 Electrical"},
+        "2": {"cost_code": "26-05-0000 Electrical"},
+        "3": {"cost_code": "26-05-0000 Electrical"},
+    }
+
+    by_project = budget_rows_by_project_and_code(
+        [version],
+        resolve_cost_code=lambda value: value.split()[0],
+    )
+
+    rows = by_project["P1"]["26-05-0000"]
+    assert [row["is_shadowed_by_same_code_total"] for row in rows] == [
+        False,
+        True,
+        True,
+    ]
+    assert code_budget_amount(rows) == 1000.0
+
+
+def test_equal_uncoded_breakdown_does_not_double_count_its_coded_subtotal() -> None:
+    rows = [
+        {
+            "budget": "1000",
+            "quantity": "1",
+            "unit_price": "1000",
+            "is_breakdown": False,
+            "is_rolled": False,
+        },
+        {
+            "budget": "600",
+            "is_breakdown": True,
+            "is_rolled": False,
+        },
+        {
+            "budget": "400",
+            "is_breakdown": True,
+            "is_rolled": False,
+        },
+    ]
+
+    assert code_budget_amount(rows) == 1000.0
+
+
+def test_auto_summary_row_never_contributes_to_a_cost_code_budget() -> None:
+    version = _version(budget_amount=1000)
+    version["summary_row_index"] = 3
+    version["summary_row_manual"] = 0
+    version["snapshot_json"]["values"][3][5] = "1000"
+
+    by_project = budget_rows_by_project_and_code(
+        [version],
+        resolve_cost_code=lambda value: value.split()[0],
+    )
+
+    assert code_budget_amount(by_project["P1"]["12-30-0020"]) == 7378.82
+
+
+def test_exact_outline_parent_total_replaces_different_code_children() -> None:
+    version = _version(budget_amount=1000)
+    version["summary_row_index"] = -1
+    version["summary_row_manual"] = 0
+    version["snapshot_json"] = {
+        "values": [
+            ["Cost Code", "Item", "Qty", "Unit", "Price", "Budget", "Remark"],
+            ["11-31-0010", "Equipment", "", "", "", "1000", ""],
+            ["11-31-0020", "Material", "", "", "", "600", ""],
+            ["", "Labor", "", "", "", "400", ""],
+        ],
+        "outline": [0, 1, 2, 2],
+    }
+    version["recognized_json"] = {
+        "1": {"cost_code": "11-31-0010 Equipment"},
+        "2": {"cost_code": "11-31-0020 Material"},
+        "3": {"cost_code": "11-31-0020 Material"},
+    }
+
+    by_project = budget_rows_by_project_and_code(
+        [version],
+        resolve_cost_code=lambda value: value.split()[0],
+    )
+
+    assert code_budget_amount(by_project["P1"]["11-31-0010"]) == 1000.0
+    assert code_budget_amount(by_project["P1"]["11-31-0020"]) == 0.0
+
+
+def test_manual_cutoff_does_not_assign_an_earlier_uncoded_grand_total() -> None:
+    version = _version(budget_amount=1000)
+    version["summary_row_index"] = 4
+    version["summary_row_manual"] = 1
+    version["snapshot_json"] = {
+        "values": [
+            ["Cost Code", "Item", "Qty", "Unit", "Price", "Budget", "Remark"],
+            ["33-10-0000", "Finish", "", "", "", "1000", ""],
+            ["", "Project Total", "", "", "", "1000", ""],
+            ["", "Note", "", "", "", "", ""],
+            ["", "Manual cutoff", "", "", "", "", ""],
+        ],
+        "outline": [0, 1, 0, 0, 0],
+    }
+    version["recognized_json"] = {
+        "1": {"cost_code": "33-10-0000 Finish"},
+        "2": {"cost_code": "33-10-0000 Finish"},
+    }
+
+    by_project = budget_rows_by_project_and_code(
+        [version],
+        resolve_cost_code=lambda value: value.split()[0],
+    )
+
+    assert code_budget_amount(by_project["P1"]["33-10-0000"]) == 1000.0

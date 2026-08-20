@@ -984,8 +984,15 @@ def _apply_p1_cost_code_overrides(
         dynamic_total = _decimal(incurred_total + pending_total)
         paid_total = _decimal(facts.paid)
         remaining_total = _decimal(max(dynamic_total - paid_total, Decimal("0")))
-        overrun_total = _decimal(footer_overrun_total)
-        surplus_total = _decimal(footer_surplus_total)
+        # Project summary cards have one authoritative budget boundary.  The
+        # cost-code budget rows can legitimately sum to a different amount
+        # when a workbook carries an explicit authoritative summary row, so a
+        # sum of per-code overruns/surpluses is not a project-level balance.
+        # Keep per-code cells and their footer ownership unchanged, but derive
+        # the project totals from the documented project formula.
+        project_budget = _decimal(facts.budget)
+        overrun_total = _decimal(max(dynamic_total - project_budget, Decimal("0")))
+        surplus_total = _decimal(max(project_budget - dynamic_total, Decimal("0")))
     return P1ProjectFinancialFacts(
         budget=_decimal(facts.budget),
         incurred=incurred_total,

@@ -1286,7 +1286,11 @@ async def apply_contract_ledger_mutation(
     )
     existing = dict(await cur.fetchone() or {})
     project_id = str(body.payload.get("project_id") or existing.get("project_id") or "").strip()
-    await _require_project(cur, project_id, user)
+    project_name = str(body.payload.get("project_name") or "").strip()
+    if project_name:
+        project_id = await _project_id_for_name(cur, project_name, user)
+    else:
+        await _require_project(cur, project_id, user)
     if body.operation in {"delete", "restore"}:
         target_deleted = body.operation == "delete"
         if not existing or bool(existing.get("is_deleted", 0)) == target_deleted:
@@ -1323,8 +1327,7 @@ async def apply_contract_ledger_mutation(
             raise MutationRejected(400, "unsupported_field", "contract field is not editable")
         value = body.payload.get("new_value")
         if field_key == "project_id":
-            value = str(value or "").strip()
-            await _require_project(cur, value, user)
+            value = await _project_id_for_name(cur, str(value or ""), user)
         await cur.execute(
             f"""update cloud_contract_ledger set {column}=%s,updated_at=now(),
             revision=revision+1 where org_id=%s and id=%s""",
@@ -1403,6 +1406,9 @@ async def apply_contract_ledger_line_mutation(
         or contract.get("project_id")
         or ""
     ).strip()
+    project_name = str(body.payload.get("project_name") or "").strip()
+    if project_name:
+        project_id = await _project_id_for_name(cur, project_name, user)
     if not is_field_update and project_id != str(contract.get("project_id") or "").strip():
         raise MutationRejected(400, "project_mismatch", "contract line project differs from parent")
     await _require_project(cur, project_id, user)
@@ -1430,8 +1436,7 @@ async def apply_contract_ledger_line_mutation(
             raise MutationRejected(400, "unsupported_field", "contract line field is not editable")
         value = body.payload.get("new_value")
         if field_key == "project_id":
-            value = str(value or "").strip()
-            await _require_project(cur, value, user)
+            value = await _project_id_for_name(cur, str(value or ""), user)
         elif field_key == "scope_cost_code":
             value = _stringify(value)
         await cur.execute(
@@ -2100,6 +2105,27 @@ async def _require_project(cur, project_id: str, user: UserContext) -> None:
     )
     if await cur.fetchone() is None:
         raise MutationRejected(404, "entity_not_found", "project row no longer exists")
+
+
+async def _project_id_for_name(cur, project_name: str, user: UserContext) -> str:
+    clean_name = str(project_name or "").strip()
+    if not clean_name:
+        raise MutationRejected(400, "project_name_required", "project name is required")
+    await cur.execute(
+        """select project_id from cloud_project_master
+        where org_id=%s and lower(btrim(project_name))=lower(btrim(%s))
+          and coalesce(is_deleted,0)=0
+        order by project_id limit 2 for update""",
+        (ORG_ID, clean_name),
+    )
+    matches = [dict(row) for row in await cur.fetchall()]
+    if not matches:
+        raise MutationRejected(404, "project_name_not_found", "project name is not authoritative")
+    if len(matches) != 1:
+        raise MutationRejected(409, "ambiguous_project_name", "project name is ambiguous")
+    project_id = str(matches[0].get("project_id") or "").strip()
+    await _require_project(cur, project_id, user)
+    return project_id
 
 
 def _canonical_entity_parts(

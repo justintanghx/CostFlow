@@ -844,7 +844,13 @@ async def _runtime_snapshot_payload(
             lambda: provider.cost_code_dict(limit=bounded, cursor=cursor)
         )
     if clean_view in {"worker_roster", "worker_master"}:
-        return await run_in_threadpool(lambda: provider.worker_roster(limit=bounded, cursor=cursor))
+        return await run_in_threadpool(
+            lambda: provider.worker_roster(
+                project_ids=project_ids,
+                limit=bounded,
+                cursor=cursor,
+            )
+        )
     if clean_view == "source_transactions":
         return await run_in_threadpool(
             lambda: provider.source_transactions(
