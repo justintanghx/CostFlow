@@ -2276,12 +2276,20 @@ def test_real_view_switch_entry_routes_all_14_modes_without_local_presenter(
         )
         if mode == ViewMode.PAYMENT:
             assert window._v2_center_stack.currentWidget() is window._v2_payment_widget
+            assert window.lbl_table_hint.text() == t(
+                "status.cloud.authoritative_payment_one"
+            ).format(count=1)
         elif mode == ViewMode.COST_REPORT:
             assert window._v2_center_stack.currentWidget() is window._v2_cost_report_widget
             assert window._v2_cost_report_widget._all_snapshots[0]["id"] == "report-1"
+            assert window.lbl_table_hint.text() == t(
+                "status.cloud.authoritative_cost_reports"
+            ).format(count=1)
         elif mode == ViewMode.METRICS:
             assert window._v2_center_stack.currentWidget() is window._v2_metrics_widget
-            assert "云端权威数据 指标分析" in window.lbl_table_hint.text()
+            assert window.lbl_table_hint.text() == t(
+                "status.cloud.authoritative_metrics"
+            ).format(count=0)
         elif mode == ViewMode.PROJECT_BUDGET:
             assert window._v2_center_stack.currentWidget() is window._v2_budget_workbook
             assert "当前范围没有数据" in window.lbl_table_hint.text()
@@ -2656,7 +2664,10 @@ def test_payment_composite_uses_only_server_widget_payload(
     scope = _Scope("acct", "org", "project", "payment")
     payload = _payload(
         scope,
-        rows=[_row("payment-row", values={"marker": "authority"})],
+        rows=[
+            _row("payment-row-1", values={"marker": "authority-1"}),
+            _row("payment-row-2", values={"marker": "authority-2"}),
+        ],
         presentation={
             "kind": "payment",
             "metadata": {"project_ids": ["project"]},
@@ -2700,6 +2711,11 @@ def test_payment_composite_uses_only_server_widget_payload(
             },
         },
     )
+    # Payment transports many normalized source rows but presents one
+    # authoritative column per project.  Its semantic count must never be
+    # combined with the transport-row count as an impossible ``2/1 rows``
+    # status message.
+    payload["total_count"] = 1
     runtime = _Runtime(
         {"payment": _Envelope(_Manifest(scope, "payment-r1", _hash(payload), 7), payload)}
     )
@@ -2730,6 +2746,9 @@ def test_payment_composite_uses_only_server_widget_payload(
     assert timelines["project"].by_code == {"06-01": {"26M7": 12.5}}
     assert descriptions == {"06-01": "材料"}
     assert project_names == {"project": "Project"}
+    assert window.lbl_table_hint.text() == t(
+        "status.cloud.authoritative_payment_one"
+    ).format(count=1)
     week_index = window._v2_payment_widget._granularity_combo.findData("week")
     window._v2_payment_widget._granularity_combo.setCurrentIndex(week_index)
     qapp.processEvents()

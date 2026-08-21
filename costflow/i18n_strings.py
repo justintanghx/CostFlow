@@ -1785,6 +1785,10 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "zh": "云端权威付款数据：{count:,} 个项目",
         "en": "Cloud authoritative payment: {count:,} projects",
     },
+    "status.cloud.authoritative_payment_one": {
+        "zh": "云端权威付款数据：1 个项目",
+        "en": "Cloud authoritative payment: 1 project",
+    },
     "status.cloud.metrics_incomplete": {
         "zh": "云端指标显示数据不完整；本地回退已禁用。",
         "en": "Cloud metrics presentation is incomplete; local fallback disabled.",

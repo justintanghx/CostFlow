@@ -90,6 +90,79 @@ def test_footer_hidden_clears_viewport_margin(qapp):
     assert grid.viewportMargins().bottom() == 0
 
 
+def test_authoritative_footer_switches_to_the_same_column_contract_as_the_grid(qapp):
+    """A view switch must not leave the pinned footer on the previous schema."""
+
+    grid = Grid()
+    grid.apply_authoritative_rows(
+        rows=[],
+        mode=ViewMode.COST_SUMMARY,
+        footer=GridRow(
+            row_id="__totals__",
+            record_id=-1,
+            level=0,
+            cells={
+                "summary_project_id": "Total",
+                "summary_dynamic_cost": "10.00",
+            },
+        ),
+    )
+    cost_code_row = GridRow(
+        row_id="cc-row",
+        record_id=-1,
+        level=0,
+        cells={"cc_code": "01-00-0000", "bg_amount": "1,800.00"},
+    )
+    grid.apply_authoritative_rows(
+        rows=[cost_code_row],
+        mode=ViewMode.COST_CODE,
+        footer=GridRow(
+            row_id="__totals__",
+            record_id=-1,
+            level=0,
+            cells={
+                "cc_code": "Total",
+                "bg_amount": "1,800.00",
+                "subject_dynamic_cost": "24,811.28",
+            },
+        ),
+    )
+
+    main_keys = [column.key for column in grid.grid_model().columns()]
+    footer_keys = [column.key for column in grid._footer_model.columns()]
+    assert footer_keys == main_keys
+    for key, expected in {
+        "cc_code": "Total",
+        "bg_amount": "1,800.00",
+        "subject_dynamic_cost": "24,811.28",
+    }.items():
+        column = main_keys.index(key)
+        assert grid._footer_model.data(
+            grid._footer_model.index(0, column), Qt.ItemDataRole.DisplayRole
+        ) == expected
+
+    grid.set_frozen_count(2)
+    grid.resize(620, 240)
+    grid.show()
+    qapp.processEvents()
+    grid.horizontalScrollBar().setValue(grid.horizontalScrollBar().maximum())
+    qapp.processEvents()
+    for column in grid._frozen_logical_columns():
+        main_rect = grid.frozen_cell_rect(grid.model().index(0, column))
+        footer_rect = grid._footer_view.frozen_cell_rect(
+            grid._footer_model.index(0, column)
+        )
+        assert main_rect is not None and footer_rect is not None
+        assert (footer_rect.left(), footer_rect.width()) == (
+            main_rect.left(),
+            main_rect.width(),
+        )
+
+    grid.close()
+    grid.deleteLater()
+    qapp.processEvents()
+
+
 def test_footer_values_follow_canonical_columns_through_freeze_hide_and_scroll(qapp):
     """主表、固定合计行和冻结绘制必须共享同一列 key、宽度、隐藏态与横滚坐标。"""
     grid = Grid()

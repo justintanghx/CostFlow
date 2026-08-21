@@ -2709,6 +2709,15 @@ class Grid(QTableView):
         target_columns = visible_columns(mode, set(hidden_keys or ()))
         target_keys = [column.key for column in target_columns]
         current_keys = [column.key for column in self._model._cols]
+        footer_keys = [column.key for column in self._footer_model._cols]
+        if self._footer_model._mode != mode or footer_keys != target_keys:
+            # The pinned footer is a second model over the same presentation
+            # contract.  Switching only the main model leaves the footer on
+            # the previous view's keys, so verified totals exist in GridRow
+            # but render as an empty/misaligned band (and frozen painting then
+            # repeats that stale schema).  Rebind the footer before publishing
+            # its row so both surfaces resolve identical canonical keys.
+            self._footer_model.set_view_mode(mode, set(hidden_keys or ()))
         same_schema = (
             not self._model.matrix_mode()
             and self._model._mode == mode

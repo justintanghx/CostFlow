@@ -306,6 +306,9 @@ class ExplicitPresentationKeyTest(unittest.TestCase):
         assert "Cloud authoritative payment" in t_for_language(
             "status.cloud.authoritative_payment", "en"
         ).format(count=2)
+        assert t_for_language("status.cloud.authoritative_payment_one", "en") == (
+            "Cloud authoritative payment: 1 project"
+        )
 
     def test_batch4_change_log_and_master_actions_use_explicit_keys(self):
         import costflow.i18n_strings  # noqa: F401

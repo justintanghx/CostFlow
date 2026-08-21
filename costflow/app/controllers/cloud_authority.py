@@ -103,6 +103,47 @@ def _localized_cloud_state(value: object) -> str:
     )
 
 
+def _authoritative_snapshot_hint(snapshot, mode: ViewMode, rows) -> str:
+    """Describe one verified snapshot in the unit actually shown to the user."""
+
+    presentation = getattr(snapshot, "presentation", {}) or {}
+    widget_payload = presentation.get("widget_payload")
+    widget_payload = widget_payload if isinstance(widget_payload, dict) else {}
+    if mode == ViewMode.PAYMENT:
+        return _authoritative_payment_hint(
+            int(getattr(snapshot, "total_count", 0) or 0)
+        )
+    if mode == ViewMode.PROJECT_BUDGET:
+        return t("status.cloud.authoritative_project_budget")
+    if mode == ViewMode.COST_REPORT:
+        snapshots = widget_payload.get("snapshots")
+        count = len(snapshots) if isinstance(snapshots, list) else len(rows)
+        return t("status.cloud.authoritative_cost_reports").format(count=count)
+    if mode == ViewMode.METRICS:
+        count = 0
+        for key in ("building", "benchmark", "contract"):
+            table = widget_payload.get(key)
+            table_rows = table.get("rows") if isinstance(table, dict) else None
+            if isinstance(table_rows, list):
+                count += len(table_rows)
+        return t("status.cloud.authoritative_metrics").format(count=count)
+    total = int(getattr(snapshot, "total_count", len(rows)) or len(rows))
+    return t("status.cloud.authoritative_rows").format(
+        view=t(f"view.{mode.value}"),
+        loaded=len(rows),
+        total=total,
+    )
+
+
+def _authoritative_payment_hint(count: int) -> str:
+    key = (
+        "status.cloud.authoritative_payment_one"
+        if int(count) == 1
+        else "status.cloud.authoritative_payment"
+    )
+    return t(key).format(count=int(count))
+
+
 def run_cloud_startup_gate(
     window,
     *,
@@ -328,17 +369,10 @@ class CloudAuthorityMixin:
         mode = getattr(self, "_v2_view_mode", None)
         if snapshot is not None and mode is not None:
             rows = tuple(getattr(snapshot, "rows", ()) or ())
-            total = int(getattr(snapshot, "total_count", len(rows)) or len(rows))
             if str(getattr(snapshot, "state", "") or "") == "verified_empty":
                 hint.setText(t("status.cloud.current_scope_empty"))
             else:
-                hint.setText(
-                    t("status.cloud.authoritative_rows").format(
-                        view=t(f"view.{getattr(mode, 'value', mode)}"),
-                        loaded=len(rows),
-                        total=total,
-                    )
-                )
+                hint.setText(_authoritative_snapshot_hint(snapshot, mode, rows))
             hint.setStyleSheet("color: #107c41; font-weight: bold;")
         return ""
 
@@ -1529,13 +1563,7 @@ class CloudAuthorityMixin:
             elif snapshot_state == "verified_empty":
                 hint.setText(t("status.cloud.current_scope_empty"))
             else:
-                hint.setText(
-                    t("status.cloud.authoritative_rows").format(
-                        view=t(f"view.{mode.value}"),
-                        loaded=len(rows),
-                        total=int(getattr(snapshot, "total_count", len(rows)) or len(rows)),
-                    )
-                )
+                hint.setText(_authoritative_snapshot_hint(snapshot, mode, rows))
             hint.setStyleSheet(
                 ("color: #b3261e;" if incomplete_message else "color: #107c41;")
                 + " font-weight: bold;"
@@ -2469,7 +2497,7 @@ class CloudAuthorityMixin:
         stack.setCurrentWidget(widget)
         hint = getattr(self, "lbl_table_hint", None)
         if hint is not None:
-            hint.setText(t("status.cloud.authoritative_payment").format(count=len(timelines)))
+            hint.setText(_authoritative_payment_hint(len(timelines)))
             hint.setStyleSheet("color: #107c41; font-weight: bold;")
         return True
 
