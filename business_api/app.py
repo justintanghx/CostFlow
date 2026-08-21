@@ -1575,6 +1575,7 @@ def create_app(
     )
     app.state.runtime_snapshot_cache = OrderedDict()
     app.state.flow_projection_warm_task = None
+    app.state.flow_projection_warm_lock = asyncio.Lock()
     if app.state.async_postgres_pool is not None:
         for component in (
             app.state.repository,
@@ -1609,20 +1610,35 @@ def create_app(
                 if async_pool is not None:
                     await async_pool.close()
 
-    async def open_read_model_pool() -> None:
-        open_provider = getattr(app.state.read_model_provider, "open", None)
-        if callable(open_provider):
-            await run_in_threadpool(open_provider)
+    async def start_flow_projection_warm(*, retry_failed: bool) -> asyncio.Task | None:
         warm_flow = getattr(app.state.read_model_provider, "warm_flow_projection", None)
-        if callable(warm_flow):
+        if not callable(warm_flow):
+            return None
+        async with app.state.flow_projection_warm_lock:
+            existing = app.state.flow_projection_warm_task
+            if existing is not None:
+                if not existing.done():
+                    return existing
+                if not retry_failed:
+                    return existing
+                if not existing.cancelled() and existing.exception() is None:
+                    return existing
             event_sequence = await app.state.change_event_store.latest_event_sequence(
                 scope_key=ORG_SCOPE_KEY,
                 scope_keys=(ORG_SCOPE_KEY,),
             )
-            app.state.flow_projection_warm_task = asyncio.create_task(
+            task = asyncio.create_task(
                 run_in_threadpool(lambda: warm_flow(event_sequence=int(event_sequence))),
                 name="costflow-flow-projection-warm",
             )
+            app.state.flow_projection_warm_task = task
+            return task
+
+    async def open_read_model_pool() -> None:
+        open_provider = getattr(app.state.read_model_provider, "open", None)
+        if callable(open_provider):
+            await run_in_threadpool(open_provider)
+        await start_flow_projection_warm(retry_failed=False)
 
     async def await_flow_projection_warm(view_key: str) -> None:
         if canonical_view_key(view_key) != "flow":
@@ -1632,8 +1648,13 @@ def create_app(
             return
         try:
             await warm_task
-        except Exception as exc:
-            raise ReadModelUnavailable("flow projection warm-up failed") from exc
+        except Exception:
+            retry_task = await start_flow_projection_warm(retry_failed=True)
+            try:
+                if retry_task is not None:
+                    await retry_task
+            except Exception as retry_exc:
+                raise ReadModelUnavailable("flow projection warm-up failed") from retry_exc
 
     app.router.add_event_handler("startup", open_read_model_pool)
     app.router.add_event_handler("shutdown", close_postgres_pools)

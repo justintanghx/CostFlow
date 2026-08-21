@@ -476,6 +476,30 @@ def test_runtime_snapshot_materialization_is_reused_for_the_same_durable_cursor(
     assert manifest.json()["content_hash"] == snapshot.json()["content_hash"]
 
 
+def test_flow_snapshot_retries_startup_warm_after_projection_becomes_ready() -> None:
+    class RecoveringWarmProvider(_Provider):
+        def __init__(self) -> None:
+            super().__init__()
+            self.warm_calls = 0
+
+        def warm_flow_projection(self, *, event_sequence: int) -> None:
+            assert event_sequence == 0
+            self.warm_calls += 1
+            if self.warm_calls == 1:
+                raise ReadModelUnavailable("flow projection output is unavailable")
+
+    provider = RecoveringWarmProvider()
+    with _client(InMemoryChangeEventStore([_event()]), provider=provider) as client:
+        response = client.get(
+            "/runtime/snapshots/manifest",
+            params={"scope_key": "p1", "view_key": "flow"},
+            headers=_headers(),
+        )
+
+    assert response.status_code == 200, (response.json(), provider.warm_calls)
+    assert provider.warm_calls == 2
+
+
 def test_org_analysis_snapshot_is_not_retained_in_process_cache() -> None:
     class CountingProvider(_Provider):
         def __init__(self) -> None:
