@@ -447,9 +447,12 @@ def test_matching_verified_cache_publishes_without_http_observer_or_redownload(t
     store.activate(_envelope(manifest, payload))
     adapter = _Adapter([manifest], [])
 
-    result = HttpCloudRuntime(adapter, cache=store).load_authoritative_snapshot(scope)
+    runtime = HttpCloudRuntime(adapter, cache=store)
+    result = runtime.load_authoritative_snapshot(scope)
+    revisited = runtime.load_authoritative_snapshot(scope)
 
     assert result.payload == payload
+    assert revisited.payload == payload
     assert adapter.manifest_calls == 1
     assert adapter.snapshot_calls == 0
 
