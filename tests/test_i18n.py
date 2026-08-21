@@ -256,6 +256,19 @@ class StringRegistryTest(unittest.TestCase):
 
 
 class ExplicitPresentationKeyTest(unittest.TestCase):
+    def test_metrics_and_budget_system_headers_are_bilingual(self):
+        from costflow.services.i18n import t_for_language
+
+        expected = {
+            "wd.metrics.column.mx_code": ("科目代码", "Cost Code"),
+            "wd.metrics.column.mc_code": ("对应科目代码", "Mapped Cost Code"),
+            "wd.budget.recognition.cost_code": ("科目代码", "Cost Code"),
+            "wd.budget.field.cost_code": ("科目代码列", "Cost Code Column"),
+        }
+        for key, (zh, en) in expected.items():
+            self.assertEqual(t_for_language(key, "zh"), zh)
+            self.assertEqual(t_for_language(key, "en"), en)
+
     def test_cost_code_dictionary_headers_use_canonical_field_keys(self):
         from costflow.services.i18n import t_for_language
 

@@ -1061,7 +1061,7 @@ class BudgetSheetWidget(QWidget):
                 if item is not None:
                     item.setText(_ui_t(key, default))
                     item.setToolTip(_ui_t("ui.chrome.software_recognition_column_auto_recognized_can_manually_edit_in_cell"))
-            for oc, combo in self._label_combos.items():
+            for _oc, combo in self._label_combos.items():
                 current = combo.currentData()
                 combo.blockSignals(True)
                 combo.clear()
@@ -1162,12 +1162,24 @@ class BudgetSheetWidget(QWidget):
         )
 
     def _update_footer(self) -> None:
-        from costflow.services.i18n import t as _t
+        self.footer.setText(
+            _budget_footer_text(
+                self._parsed.get("budget_amount"),
+                self._detail_sum(),
+            )
+        )
 
-        amt = self._parsed.get("budget_amount")
-        detail = self._detail_sum()
-        amt_txt = "—" if amt is None else f"{float(amt):,.2f}"
-        warn = ""
-        if amt is not None and abs(float(amt) - detail) > 0.5:
-            warn = _t("wd.budget.footer_warn")
-        self.footer.setText(_t("wd.budget.footer").format(amount=amt_txt, detail=detail, warn=warn))
+
+def _budget_footer_text(amount: object, detail: float) -> str:
+    from costflow.services.i18n import t as _t
+
+    amount_text = "—" if amount is None else f"{float(amount):,.2f}"
+    detail_text = f"{float(detail):,.2f}"
+    warning = ""
+    if amount is not None and abs(float(amount) - float(detail)) > 0.5:
+        warning = _t("wd.budget.footer_warn")
+    return _t("wd.budget.footer").format(
+        amount=amount_text,
+        detail=detail_text,
+        warn=warning,
+    )

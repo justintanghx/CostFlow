@@ -22,6 +22,26 @@ import unittest
 from costflow.views.presenter import _code_budget_own
 
 
+class BudgetFooterPresentationTest(unittest.TestCase):
+    def test_footer_labels_summary_and_detail_totals_without_concatenation(self):
+        from costflow.services.i18n import current_language, set_language
+        from costflow.views.budget_sheet import _budget_footer_text
+
+        previous = current_language()
+        try:
+            set_language("zh")
+            self.assertEqual(
+                _budget_footer_text(1630774.02, 1630774.02),
+                "预算金额 1,630,774.02 | 明细合计 1,630,774.02",
+            )
+            self.assertIn(
+                "汇总金额与明细合计不一致",
+                _budget_footer_text(1630774.02, 1600000.0),
+            )
+        finally:
+            set_language(previous)
+
+
 class SchemaAndDaoManualFlagTest(unittest.TestCase):
     def setUp(self):
         handle = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
