@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -34,6 +35,10 @@ LANE_ORDER = ("a", "b", "c")
 MODULE_ISOLATED_LANES = frozenset({"b"})
 RUNTIME_DSN_ENV = "COSTFLOW_TEST_POSTGRES_DSN"
 ADMIN_DSN_ENV = "COSTFLOW_TEST_POSTGRES_ADMIN_DSN"
+_POSTGRES_USERINFO_RE = re.compile(
+    r"(?P<scheme>postgres(?:ql)?://)[^/@\s\"'<>]+(?::[^@\s\"'<>]*)?@",
+    re.IGNORECASE,
+)
 
 
 class LaneConfigurationError(ValueError):
@@ -87,6 +92,21 @@ def _write_json(path: Path, payload: Any) -> None:
     )
 
 
+def redact_postgres_userinfo(text: str) -> str:
+    """Remove PostgreSQL credentials from captured Gate evidence."""
+
+    return _POSTGRES_USERINFO_RE.sub(r"\g<scheme><redacted>@", text)
+
+
+def _sanitize_evidence_file(path: Path) -> None:
+    if not path.is_file():
+        return
+    original = path.read_text(encoding="utf-8", errors="replace")
+    sanitized = redact_postgres_userinfo(original)
+    if sanitized != original:
+        path.write_text(sanitized, encoding="utf-8", newline="\n")
+
+
 def _merge_junit_reports(paths: list[Path], destination: Path) -> None:
     root = ET.Element("testsuites")
     totals = {name: 0 for name in ("tests", "failures", "errors", "skipped")}
@@ -106,13 +126,19 @@ def _merge_junit_reports(paths: list[Path], destination: Path) -> None:
 
 
 def _run_captured(command: list[str], repo: Path) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
+    completed = subprocess.run(
         command,
         cwd=repo,
         text=True,
         encoding="utf-8",
         errors="replace",
         capture_output=True,
+    )
+    return subprocess.CompletedProcess(
+        completed.args,
+        completed.returncode,
+        redact_postgres_userinfo(completed.stdout),
+        redact_postgres_userinfo(completed.stderr),
     )
 
 
@@ -186,6 +212,7 @@ def _run_lane(
                 ]
                 commands.append(command)
                 completed = _run_captured(command, repo)
+                _sanitize_evidence_file(shard_junit)
                 stdout_chunks.append(completed.stdout)
                 stderr_chunks.append(completed.stderr)
                 if completed.returncode != 0 and exit_code == 0:
@@ -215,6 +242,7 @@ def _run_lane(
         ]
         commands.append(command)
         completed = _run_captured(command, repo)
+        _sanitize_evidence_file(junit)
         exit_code = completed.returncode
         stdout_chunks.append(completed.stdout)
         stderr_chunks.append(completed.stderr)

@@ -14,6 +14,7 @@ from scripts import phase9_authority_job_receipts as jobs
 from scripts import phase9_authority_mutation_scenarios as mutations
 from scripts import phase9_full_cloud_authority_terminal as authority
 from scripts import phase9_semantic_parity_evidence as business
+from scripts.phase7s_pytest_lanes import redact_postgres_userinfo
 from scripts.phase9_terminal_credentials import (
     TerminalCredentialError,
     assert_secret_free_command,
@@ -282,6 +283,16 @@ def test_subprocess_command_rejects_embedded_secret() -> None:
         assert_secret_free_command(
             ["python", "driver.py", "--dsn=postgresql://user:secret@localhost/db"]
         )
+
+
+def test_quality_gate_evidence_redacts_postgres_userinfo() -> None:
+    canary = _canary()
+    rendered = redact_postgres_userinfo(
+        f"dsn=postgresql://runtime:{canary}@127.0.0.1:5432/costflow_shadow"
+    )
+
+    assert rendered == "dsn=postgresql://<redacted>@127.0.0.1:5432/costflow_shadow"
+    assert canary not in rendered
 
 
 @pytest.mark.parametrize(
