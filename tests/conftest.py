@@ -59,6 +59,12 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 _QUALITY_GATE_MARKERS = ("gate_a", "gate_b", "gate_c")
 _QUALITY_GATE_B_MODULES = {
     "test_phase9_staging_client_transport_timeout.py",
+    # This module owns a QApplication and repeatedly crosses real subprocess
+    # boundaries (Git/Python probes).  Running it in the xdist lane can exhaust
+    # the Windows process/DLL initialization budget and turn unrelated tests
+    # into 0xC0000142 failures.  Keep the product assertions, but execute the
+    # module in the existing serial Qt/process lane.
+    "test_product_behavior_real_ui.py",
     "test_signed_gui_acceptance.py",
 }
 _QUALITY_GATE_B_FIXTURES = {"main_window", "loaded_window"}
