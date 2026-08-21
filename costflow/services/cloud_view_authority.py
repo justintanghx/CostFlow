@@ -256,9 +256,14 @@ class CloudAuthorityState:
         ready = runtime.ensure_session_ready()
         if not bool(getattr(ready, "active", False)):
             raise SnapshotValidationError("active cloud session is required")
-        envelope = runtime.load_authoritative_snapshot(scope)
-        manifest = getattr(envelope, "manifest", None)
         current = self.current(scope)
+        revalidate = getattr(runtime, "revalidate_authoritative_snapshot", None)
+        envelope = (
+            revalidate(scope)
+            if current is not None and callable(revalidate)
+            else runtime.load_authoritative_snapshot(scope)
+        )
+        manifest = getattr(envelope, "manifest", None)
         if (
             manifest is not None
             and current is not None

@@ -1607,15 +1607,25 @@ def _empty_cost_code_source_values() -> dict[str, Any]:
 
 
 def _cost_code_source_values(flow: Mapping[str, Any]) -> dict[str, Any]:
+    source_project_name = _text(flow.get("project_name"))
+    source_flow_project = _text(flow.get("flow_project"))
+    scoped_project_name = _text(
+        flow.get("recognized_project_name") or source_project_name
+    )
     return {
         "source_key": _text(flow.get("source_key")),
         "record_key": _text(flow.get("record_key")),
         "record_id": _int(flow.get("record_id")),
         "project_id": _text(flow.get("project_id")),
-        "project_name": _text(flow.get("project_name")),
-        "recognized_project_name": _text(
-            flow.get("recognized_project_name") or flow.get("project_name")
-        ),
+        # The raw workbook token is diagnostic evidence, not a business join
+        # or a derived-view scope label.  A project-scoped Cost Code view must
+        # display the Project Master name that the authoritative projection
+        # resolved for this row; otherwise a multi-project source record looks
+        # like foreign-project data even though its split amount is scoped.
+        "_source_project_name": source_project_name,
+        "_source_flow_project": source_flow_project,
+        "project_name": scoped_project_name,
+        "recognized_project_name": scoped_project_name,
         "request_no": _text(flow.get("request_no")),
         "flow_type": _text(flow.get("flow_type")),
         "flow_status": _text(flow.get("flow_status")),
@@ -1623,7 +1633,7 @@ def _cost_code_source_values(flow: Mapping[str, Any]) -> dict[str, Any]:
         "recognized_vendor_name": _text(flow.get("vendor_name")),
         "flow_reason": _text(flow.get("flow_reason")),
         "flow_details": _text(flow.get("flow_details")),
-        "flow_project": _text(flow.get("flow_project")),
+        "flow_project": scoped_project_name if source_flow_project else "",
         "flow_detail_semantic": True,
         "flow_cost_code": _text(flow.get("flow_cost_code")),
         "recognized_cost_code": _text(flow.get("recognized_cost_code")),
@@ -1862,6 +1872,48 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
             **_grid_row_presentation_values(row),
             "_exact_p1_display": True,
         }
+        scoped_source = _cost_code_source_values(flow)
+        presented_project_name = _display_text(
+            row.cells.get("recognized_project_name")
+        ) or _text(scoped_source.get("recognized_project_name"))
+        scoped_source.update(
+            {
+                "project_name": presented_project_name,
+                "recognized_project_name": presented_project_name,
+                "flow_project": (
+                    presented_project_name
+                    if _text(scoped_source.get("_source_flow_project"))
+                    else ""
+                ),
+            }
+        )
+        scoped_flow_project = _text(scoped_source.get("flow_project"))
+        # The frozen presenter correctly owns hierarchy and styling, but its
+        # display cells were built from the workbook's raw multi-project text.
+        # Rebind only the project-facing derived-view fields to the scoped
+        # Project Master authority after copying those display cells.  Preserve
+        # the original tokens under private diagnostic keys.
+        values.update(
+            {
+                key: scoped_source[key]
+                for key in (
+                    "_source_project_name",
+                    "_source_flow_project",
+                    "project_name",
+                    "recognized_project_name",
+                    "flow_project",
+                )
+            }
+        )
+        values["flow_detail"] = "\n".join(
+            item
+            for item in (
+                _text(flow.get("flow_reason")),
+                _text(flow.get("flow_details")),
+                scoped_flow_project,
+            )
+            if item
+        )
         values.update(
             {
                 field: parent[field]

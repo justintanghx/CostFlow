@@ -437,7 +437,7 @@ def test_verified_snapshot_store_closes_constructor_connection(tmp_path, monkeyp
     connection.close.assert_called_once_with()
 
 
-def test_matching_verified_cache_publishes_without_http_observer_or_redownload(tmp_path):
+def test_matching_verified_cache_revalidates_manifest_without_redownloading_payload(tmp_path):
     from costflow.services.cloud_runtime import HttpCloudRuntime, VerifiedSnapshotStore
 
     scope = _scope(view_key="cost_summary")
@@ -445,15 +445,17 @@ def test_matching_verified_cache_publishes_without_http_observer_or_redownload(t
     manifest = _manifest("r1", payload, 7, scope=scope)
     store = VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=_Protector())
     store.activate(_envelope(manifest, payload))
-    adapter = _Adapter([manifest], [])
+    adapter = _Adapter([manifest, manifest], [])
 
     runtime = HttpCloudRuntime(adapter, cache=store)
     result = runtime.load_authoritative_snapshot(scope)
     revisited = runtime.load_authoritative_snapshot(scope)
+    revalidated = runtime.revalidate_authoritative_snapshot(scope)
 
     assert result.payload == payload
     assert revisited.payload == payload
-    assert adapter.manifest_calls == 1
+    assert revalidated.payload == payload
+    assert adapter.manifest_calls == 2
     assert adapter.snapshot_calls == 0
 
 

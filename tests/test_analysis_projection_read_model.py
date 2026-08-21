@@ -1353,6 +1353,7 @@ def test_cost_code_selected_project_name_overrides_stale_projection_display_name
     runner = _AnalysisRunner()
     for flow in runner.flow_rows:
         flow["recognized_project_name"] = "Project Two"
+        flow["flow_project"] = "Project Two | Project Three"
     client = _client(runner)
 
     response = client.get(
@@ -1362,12 +1363,20 @@ def test_cost_code_selected_project_name_overrides_stale_projection_display_name
     )
 
     assert response.status_code == 200
-    names = {
-        str(row["values"].get("recognized_project_name") or "")
+    details = [
+        row["values"]
         for row in response.json()["payload"]["rows"]
         if row["values"]["row_kind"] == "detail"
+    ]
+    assert {str(row.get("project_name") or "") for row in details} == {"Project One"}
+    assert {str(row.get("recognized_project_name") or "") for row in details} == {
+        "Project One"
     }
-    assert names == {"Project One"}
+    assert {str(row.get("flow_project") or "") for row in details} == {"Project One"}
+    assert all("Project Two" not in str(row.get("flow_detail") or "") for row in details)
+    assert {str(row.get("_source_flow_project") or "") for row in details} == {
+        "Project Two | Project Three"
+    }
 
 
 def test_contract_ledger_runtime_rows_keep_each_split_under_its_contract() -> None:
@@ -2450,12 +2459,14 @@ def test_cost_code_provider_runtime_qt_footer_contract_is_end_to_end() -> None:
     }
     assert all(row.merge_group == labor_header.merge_group for row in labor_details)
     first_detail = labor_details[0]
-    assert first_detail.raw_cells["flow_detail"] == "Labor\nSecond split\nProject detail"
+    assert first_detail.raw_cells["flow_detail"] == "Labor\nSecond split\nProject One"
+    assert first_detail.raw_cells["flow_project"] == "Project One"
+    assert first_detail.raw_cells["_source_flow_project"] == "Project detail"
     assert first_detail.raw_cells["attachment"] == "yes"
     assert first_detail.raw_cells["include_in_dynamic"] == "yes"
     assert first_detail.raw_cells["split_row_type"] == "split.row_type.cost_code"
     assert first_detail.cells["flow_detail"] == (
-        "【原因】Labor\n【明细】Second split\n【归属】Project detail"
+        "【原因】Labor\n【明细】Second split\n【归属】Project One"
     )
     assert first_detail.cells["attachment"] == "有/2"
     assert first_detail.cells["include_in_dynamic"] == "是"
@@ -2475,7 +2486,7 @@ def test_cost_code_provider_runtime_qt_footer_contract_is_end_to_end() -> None:
         CloudAuthorityMixin._v2_retranslate_loaded_cloud_rows(window)
         assert first_detail.raw_cells == raw_before
         assert first_detail.cells["flow_detail"] == (
-            "[Reason] Labor\n[Details] Second split\n[Project] Project detail"
+            "[Reason] Labor\n[Details] Second split\n[Project] Project One"
         )
         assert first_detail.cells["attachment"] == "Yes/2"
         assert first_detail.cells["include_in_dynamic"] == "Yes"
@@ -2485,7 +2496,7 @@ def test_cost_code_provider_runtime_qt_footer_contract_is_end_to_end() -> None:
         CloudAuthorityMixin._v2_retranslate_loaded_cloud_rows(window)
         assert first_detail.raw_cells == raw_before
         assert first_detail.cells["flow_detail"] == (
-            "【原因】Labor\n【明细】Second split\n【归属】Project detail"
+            "【原因】Labor\n【明细】Second split\n【归属】Project One"
         )
         assert first_detail.cells["attachment"] == "有/2"
         assert first_detail.cells["include_in_dynamic"] == "是"

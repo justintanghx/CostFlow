@@ -1353,6 +1353,20 @@ class HttpCloudRuntime:
         self._known_hashes.pop(scope_key, None)
         self._cache.clear_scope(scope)
 
+    def revalidate_authoritative_snapshot(self, scope: CloudScope) -> SnapshotEnvelope:
+        """Check the online manifest while retaining matching verified payload bytes.
+
+        A view revisit must not trust one process-lifetime validation forever: a
+        deployment/backfill can publish a newer revision without an SSE event
+        reaching this client.  Advancing the authority epoch bypasses only the
+        warm-memory shortcut.  ``load_authoritative_snapshot`` then fetches the
+        small manifest and reuses the exact memory/disk payload when revision,
+        content hash and event sequence still match.
+        """
+
+        self._mark_scope_invalidated(scope)
+        return self.load_authoritative_snapshot(scope)
+
     def load_authoritative_snapshot(self, scope: CloudScope) -> SnapshotEnvelope:
         ready = self.ensure_session_ready()
         _validate_requested_scope(

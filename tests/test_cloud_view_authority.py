@@ -1647,6 +1647,36 @@ def test_exact_in_memory_envelope_reuses_current_validated_snapshot(monkeypatch)
     assert second is first
 
 
+def test_exact_in_memory_snapshot_uses_runtime_manifest_revalidation(monkeypatch) -> None:
+    from costflow.services import cloud_view_authority
+
+    scope = _Scope("acct", "org", "project", "flow")
+
+    class _RevalidatingRuntime(_Runtime):
+        def __init__(self, envelopes):
+            super().__init__(envelopes)
+            self.revalidations = []
+
+        def revalidate_authoritative_snapshot(self, requested_scope):
+            self.revalidations.append(requested_scope)
+            return self.envelopes[requested_scope.view_key]
+
+    runtime = _RevalidatingRuntime({"flow": _envelope(scope)})
+    state = CloudAuthorityState()
+    first = state.load(runtime, scope, generation=state.begin(scope))
+
+    monkeypatch.setattr(
+        cloud_view_authority,
+        "validate_view_snapshot",
+        lambda *_args, **_kwargs: pytest.fail("exact manifest must reuse verified rows"),
+    )
+    second = state.load(runtime, scope, generation=state.begin(scope))
+
+    assert second is first
+    assert runtime.scopes == [scope]
+    assert runtime.revalidations == [scope]
+
+
 def test_org_subset_and_full_org_are_distinct_authority_scopes() -> None:
     subset = _Scope(
         "acct",
