@@ -2069,24 +2069,11 @@ class Grid(QTableView):
         self.horizontalScrollBar().valueChanged.connect(self._on_hscroll)
         self.verticalScrollBar().rangeChanged.connect(lambda *_: self._update_footer_geometry())
 
-        # 条7(owner 定): 冻结列时合计行也要把冻结列钉在最左, 否则横滚后合计行与主表冻结列错位
-        # (owner 报「合计金额跑到识别CostCode列下」的真因)。本 overlay 镜像 _frozen_view: 同用
-        # _footer_model、只显冻结那几列、钉在合计带左侧 → 合计行与主表(viewport+frozen overlay)布局
-        # 完全一致, 永不错位。
-        self._frozen_footer_view = QTableView(self)
-        self._frozen_footer_view.setModel(self._footer_model)
-        self._frozen_footer_view.verticalHeader().hide()
-        self._frozen_footer_view.horizontalHeader().hide()
-        self._frozen_footer_view.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self._frozen_footer_view.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
-        self._frozen_footer_view.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self._frozen_footer_view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._frozen_footer_view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._frozen_footer_view.setStyleSheet(
-            "QTableView { border-top: 2px solid #d6a300; background: #FFF8E1;"
-            " gridline-color: #d9d9d9; }"
-        )
-        self._frozen_footer_view.hide()
+        # footer 本身已经是 _FrozenPaintTableView，并通过 provider 取得主表当前冻结列。
+        # 旧实现曾在这里再叠一张 QTableView；它与 footer 各自维护列宽、隐藏态和横滚位置，
+        # 会在 _update_footer_geometry 中重新 show，覆盖单控件 footer，造成金额空白/列错位。
+        # 保留显式 None 供旧的防御式 getattr 调用兼容，但不再创建第二个渲染面。
+        self._frozen_footer_view = None
 
         self._apply_column_widths()
 
@@ -3107,19 +3094,14 @@ class Grid(QTableView):
         # 修#10: 用 _cols 直接引用替 columns() 的 list() 拷贝
         cols = self._model._cols  # type: ignore[attr-defined]
         skip_frozen = _FROZEN_VIEW_MIRROR_OFF
-        has_frozen_footer = getattr(self, "_frozen_footer_view", None) is not None
         for i, c in enumerate(cols):
             w = c.width if z == 1.0 else max(1, round(c.width * z))  # 缩放只在渲染期, 不改列谱
             self.setColumnWidth(i, w)
             if not skip_frozen:
                 self._frozen_view.setColumnWidth(i, w)  # 修#10: 死视角, 默认跳过
             self._footer_view.setColumnWidth(i, w)
-            if has_frozen_footer:
-                self._frozen_footer_view.setColumnWidth(i, w)
         if self._footer_model.rowCount():
             self._footer_view.setRowHeight(0, self._footer_height)
-            if getattr(self, "_frozen_footer_view", None) is not None:
-                self._frozen_footer_view.setRowHeight(0, self._footer_height)
 
     def _footer_total_height(self) -> int:
         return self._footer_height + 3
@@ -3341,33 +3323,6 @@ class Grid(QTableView):
         self._footer_view.setGeometry(x, y, w, h)
         self._footer_view.horizontalScrollBar().setValue(self.horizontalScrollBar().value())
         self._footer_view.raise_()
-        self._update_frozen_footer_geometry()
-
-    def _update_frozen_footer_geometry(self) -> None:
-        """条7: 把合计行的冻结列 overlay 钉在合计带左侧(镜像 _frozen_view), 横滚时合计行不错位。"""
-        ffv = getattr(self, "_frozen_footer_view", None)
-        if ffv is None:
-            return
-        froz = self._frozen_logical_columns() if self._frozen_count > 0 else []
-        if not froz or not self._footer_model.rowCount() or self._footer_view.isHidden():
-            ffv.hide()
-            return
-        froz_set = set(froz)
-        for i in range(len(self._model.columns())):
-            want_hidden = i not in froz_set
-            if ffv.isColumnHidden(i) != want_hidden:
-                ffv.setColumnHidden(i, want_hidden)
-            if not want_hidden and ffv.columnWidth(i) != self.columnWidth(i):
-                ffv.setColumnWidth(i, self.columnWidth(i))
-        width = sum(self.columnWidth(i) for i in froz)
-        if width <= 0:
-            ffv.hide()
-            return
-        geo = self.viewport().geometry()
-        ffv.setRowHeight(0, self._footer_height)
-        ffv.setGeometry(geo.x(), geo.y() + geo.height(), width, self._footer_total_height())
-        ffv.show()
-        ffv.raise_()
 
     def scrollTo(self, index, hint=QAbstractItemView.ScrollHint.EnsureVisible):  # type: ignore[override]
         # 冻结列恒在最左可见 → 定位到冻结列时只纵向滚动, 横向保持不动(避免把主体横滚到冻结列"之下",

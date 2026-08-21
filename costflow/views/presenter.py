@@ -63,6 +63,14 @@ _DEFAULT_DOWNLOAD_TEXT = "0 / —"
 _NO_COST_CODE_LABEL = UNCATEGORIZED_COST_CODE_BUCKET_ID
 
 
+def _display_cost_code_identity(value: str) -> str:
+    """Translate only the internal uncategorized identity for visible cells."""
+
+    if value == _NO_COST_CODE_LABEL:
+        return _ui_t("bucket.cost_code.uncategorized")
+    return value
+
+
 def _download_status_text(status: dict) -> str:
     """Render semantic download state while accepting the legacy text field."""
 
@@ -1347,7 +1355,8 @@ def _populate(
     grow.raw_cells["split_row_type_key"] = split_row_type_key(sr.level)
     cells["split_basis"] = sr.split_basis
     cells["remark"] = rec.get("remark")
-    cells["sw_cost_code"] = sr.cost_code
+    cells["sw_cost_code"] = _display_cost_code_identity(sr.cost_code)
+    grow.raw_cells["sw_cost_code"] = sr.cost_code
     # 识别Cost Code (动态成本大改造 M1): 取数叶子(L0/L3)自身识别。显示 "code␠Description"
     # (随字典改名实时跟随, 快照兜底)。D3 未识别 → 保留原流程Cost Code 文本 + 黄底提示。
     # L1 汇总行 / 遗留 L2 不识别, 仅回显原码不着色。
@@ -1360,7 +1369,8 @@ def _populate(
         if _eff and _eff != _rcc:
             # 工人补空码(字典码→正常显示) 或 未识别回退原码(不在字典→黄底待确认)。
             _combined = _g_cost_code_combined().get(_eff, "")
-            cells["recognized_cost_code"] = _combined or _eff
+            cells["recognized_cost_code"] = _combined or _display_cost_code_identity(_eff)
+            grow.raw_cells["recognized_cost_code"] = _eff
             if not _combined:
                 grow.cell_backgrounds["recognized_cost_code"] = ui_colors.RECOGNITION_UNMATCHED
                 grow.tooltips["recognized_cost_code"] = _tooltip(
@@ -1369,22 +1379,27 @@ def _populate(
         elif _rcc:
             _combined = _g_cost_code_combined().get(_rcc, "")
             cells["recognized_cost_code"] = _combined or (
-                f"{_rcc} {sr.recognized_cost_code_desc or ''}".strip()
+                _display_cost_code_identity(_rcc)
+                if _rcc == _NO_COST_CODE_LABEL
+                else f"{_rcc} {sr.recognized_cost_code_desc or ''}".strip()
             )
+            grow.raw_cells["recognized_cost_code"] = _rcc
             if (sr.recognized_cost_code_state or "") == "user":
                 grow.cell_backgrounds["recognized_cost_code"] = ui_colors.USER_MODIFIED
                 grow.tooltips["recognized_cost_code"] = _tooltip(
                     "grid.tooltip.cost_code.user_confirmed"
                 )
         else:
-            cells["recognized_cost_code"] = sr.cost_code or ""
+            cells["recognized_cost_code"] = _display_cost_code_identity(sr.cost_code or "")
+            grow.raw_cells["recognized_cost_code"] = sr.cost_code or ""
             if (sr.cost_code or "").strip():
                 grow.cell_backgrounds["recognized_cost_code"] = ui_colors.RECOGNITION_UNMATCHED
                 grow.tooltips["recognized_cost_code"] = _tooltip(
                     "grid.tooltip.cost_code.unmatched"
                 )
     else:
-        cells["recognized_cost_code"] = sr.cost_code or ""
+        cells["recognized_cost_code"] = _display_cost_code_identity(sr.cost_code or "")
+        grow.raw_cells["recognized_cost_code"] = sr.cost_code or ""
     # 归属合同 (动态成本大改造 M5): 取数叶子匹配到的合同名; 多候选未定(歧义)→空+黄待人工指定。
     if sr.level in (0, 3):
         if sr.row_id in _g_contract_ambiguous():

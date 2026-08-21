@@ -5,6 +5,8 @@
 左/宽与 viewport 对齐(不伸进纵向滚动条)。回归 owner 报障的“合计行挡住数据”。
 """
 
+from PyQt6.QtCore import Qt
+
 from costflow.views.grid import Grid, GridRow
 from costflow.views.grid_columns import ViewMode
 
@@ -86,3 +88,75 @@ def test_footer_hidden_clears_viewport_margin(qapp):
     assert not grid._footer_view.isVisible()
     # 撤掉合计行后, 底部预留带归零, 数据区收回该空间。
     assert grid.viewportMargins().bottom() == 0
+
+
+def test_footer_values_follow_canonical_columns_through_freeze_hide_and_scroll(qapp):
+    """主表、固定合计行和冻结绘制必须共享同一列 key、宽度、隐藏态与横滚坐标。"""
+    grid = Grid()
+    row = GridRow(
+        row_id="cc-01-00-0000",
+        record_id=-1,
+        level=0,
+        is_group=True,
+        cells={
+            "cc_code": "01-00-0000",
+            "bg_amount": "1,800.00",
+            "subject_dynamic_cost": "24,811.28",
+        },
+    )
+    footer = GridRow(
+        row_id="__totals__",
+        record_id=-1,
+        level=0,
+        is_group=True,
+        cells={
+            "cc_code": "合计",
+            "bg_amount": "1,800.00",
+            "subject_dynamic_cost": "24,811.28",
+        },
+    )
+    grid.apply_state(
+        rows=[row],
+        footer=footer,
+        mode=ViewMode.COST_CODE,
+        frozen_count=2,
+    )
+    grid.apply_column_level(3)
+    for column in grid._visible_logical_columns():
+        grid.setColumnWidth(column, 150)
+    grid.resize(620, 240)
+    grid.show()
+    qapp.processEvents()
+    grid.horizontalScrollBar().setValue(grid.horizontalScrollBar().maximum())
+    qapp.processEvents()
+
+    columns = grid.grid_model().columns()
+    by_key = {column.key: index for index, column in enumerate(columns)}
+    for key, expected in {
+        "bg_amount": "1,800.00",
+        "subject_dynamic_cost": "24,811.28",
+    }.items():
+        column = by_key[key]
+        assert grid._footer_model.data(
+            grid._footer_model.index(0, column), Qt.ItemDataRole.DisplayRole
+        ) == expected
+
+    assert grid._footer_view.horizontalScrollBar().value() == grid.horizontalScrollBar().value()
+    for column in range(len(columns)):
+        assert grid._footer_view.isColumnHidden(column) == grid.isColumnHidden(column)
+        assert grid._footer_view.columnWidth(column) == grid.columnWidth(column)
+        if grid.isColumnHidden(column) or column in grid._frozen_logical_columns():
+            continue
+        main_rect = grid.visualRect(grid.model().index(0, column))
+        footer_rect = grid._footer_view.visualRect(grid._footer_model.index(0, column))
+        assert footer_rect.left() == main_rect.left()
+
+    for column in grid._frozen_logical_columns():
+        main_rect = grid.frozen_cell_rect(grid.model().index(0, column))
+        footer_rect = grid._footer_view.frozen_cell_rect(grid._footer_model.index(0, column))
+        assert main_rect is not None and footer_rect is not None
+        assert (footer_rect.left(), footer_rect.width()) == (main_rect.left(), main_rect.width())
+
+    grid.close()
+    grid.deleteLater()
+    qapp.processEvents()

@@ -200,6 +200,36 @@ class FrozenFooterTest(unittest.TestCase):
         g = self._grid()
         self.assertEqual(list(g._footer_view._frozen_provider()), [])
 
+    def test_footer_has_only_one_visible_frozen_render_surface(self):
+        """冻结 footer 只能由自身原地重画；旧双表 overlay 不得再次盖到它上面。"""
+        g = self._grid()
+        footer = GridRow(
+            row_id="__totals__",
+            record_id=-1,
+            level=0,
+            is_group=True,
+            cells={"cc_code": "合计", "bg_amount": "1,800.00"},
+        )
+        g.apply_state(
+            rows=_cc_rows(),
+            footer=footer,
+            mode=ViewMode.COST_CODE,
+            frozen_count=2,
+        )
+        g.resize(560, 220)
+        g.show()
+        _app.processEvents()
+
+        self.assertTrue(g._footer_view.isVisible())
+        self.assertEqual(g._footer_model.rowCount(), 1)
+        # _footer_view 已经是 _FrozenPaintTableView；再显示旧
+        # _frozen_footer_view 会形成两套独立列宽/滚动几何并遮盖真实合计值。
+        legacy_overlay = getattr(g, "_frozen_footer_view", None)
+        self.assertTrue(legacy_overlay is None or legacy_overlay.isHidden())
+        g.close()
+        g.deleteLater()
+        _app.processEvents()
+
 
 class FrozenPaintTableViewCountModeTest(unittest.TestCase):
     """指标分析等复用的 `_FrozenPaintTableView`(count 模式, 退役 FrozenColumns overlay): 自管冻结数 +

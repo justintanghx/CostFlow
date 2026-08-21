@@ -1,8 +1,10 @@
 import unittest
 
+from costflow.constants import UNCATEGORIZED_COST_CODE_BUCKET_ID
 from costflow.cost_code import CostCodeEntry, CostCodeIndex
 from costflow.project_map import ProjectIndex
 from costflow.schema import Record
+from costflow.services.i18n import current_language, set_language, t
 from costflow.split_engine import SplitEngine, SplitRow
 from costflow.views.grid import GridRow
 from costflow.views.grid_columns import (
@@ -102,6 +104,34 @@ class PresenterSmokeTest(unittest.TestCase):
         rows = build_rows([record], self.split_engine, self.cost_codes, view_mode=ViewMode.FLOW)
 
         self.assertEqual(rows[0].cells["attachment"], "有/2")
+
+    def test_uncategorized_cost_code_keeps_identity_out_of_visible_cells(self):
+        self.split_row.cost_code = UNCATEGORIZED_COST_CODE_BUCKET_ID
+        original_language = current_language()
+        try:
+            for language in ("zh", "en"):
+                with self.subTest(language=language):
+                    set_language(language)
+                    rows = build_rows(
+                        [self.record],
+                        self.split_engine,
+                        self.cost_codes,
+                        view_mode=ViewMode.FLOW,
+                    )
+
+                    row = rows[0]
+                    expected = t("bucket.cost_code.uncategorized")
+                    self.assertEqual(row.cells["sw_cost_code"], expected)
+                    self.assertEqual(row.cells["recognized_cost_code"], expected)
+                    self.assertEqual(
+                        row.raw_cells["sw_cost_code"], UNCATEGORIZED_COST_CODE_BUCKET_ID
+                    )
+                    self.assertEqual(
+                        row.raw_cells["recognized_cost_code"],
+                        UNCATEGORIZED_COST_CODE_BUCKET_ID,
+                    )
+        finally:
+            set_language(original_language)
 
     def test_build_footer_row_does_not_double_count_flow_amount(self):
         rows = [
