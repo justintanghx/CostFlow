@@ -187,7 +187,7 @@ def test_p1_pending_is_summed_after_each_second_level_cost_code_is_evaluated() -
     assert facts.surplus == Decimal("0")
 
 
-def test_p1_project_balance_uses_authoritative_workbook_total_not_code_allocation() -> None:
+def test_p1_project_balance_preserves_the_per_code_owner_rule() -> None:
     facts = calculate_p1_project_financial_facts(
         budget_amount=Decimal("100"),
         budget_by_code={
@@ -203,7 +203,11 @@ def test_p1_project_balance_uses_authoritative_workbook_total_not_code_allocatio
 
     assert facts.pending == Decimal("100")
     assert facts.dynamic == Decimal("200")
-    assert facts.overrun == Decimal("100")
+    # Owner 2026-06-24: pending/overrun/surplus are computed per Cost Code
+    # leaf and parent/project values are sums of those leaf results.  The
+    # workbook total remains the displayed project budget, but it must not
+    # replace the cost-code allocation when deriving these three columns.
+    assert facts.overrun == Decimal("0")
     assert facts.surplus == Decimal("0")
 
 
