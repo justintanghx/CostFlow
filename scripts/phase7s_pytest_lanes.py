@@ -95,7 +95,7 @@ def _write_json(path: Path, payload: Any) -> None:
 def redact_postgres_userinfo(text: str) -> str:
     """Remove PostgreSQL credentials from captured Gate evidence."""
 
-    return _POSTGRES_USERINFO_RE.sub(r"\g<scheme><redacted>@", text)
+    return _POSTGRES_USERINFO_RE.sub(r"\g<scheme>[redacted]@", text)
 
 
 def _sanitize_evidence_file(path: Path) -> None:

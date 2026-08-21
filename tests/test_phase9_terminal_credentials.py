@@ -291,7 +291,7 @@ def test_quality_gate_evidence_redacts_postgres_userinfo() -> None:
         f"dsn=postgresql://runtime:{canary}@127.0.0.1:5432/costflow_shadow"
     )
 
-    assert rendered == "dsn=postgresql://<redacted>@127.0.0.1:5432/costflow_shadow"
+    assert rendered == "dsn=postgresql://[redacted]@127.0.0.1:5432/costflow_shadow"
     assert canary not in rendered
 
 
