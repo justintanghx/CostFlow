@@ -336,6 +336,71 @@ def test_cost_code_runtime_binds_description_suffix_to_existing_financial_fact(
     assert rows[1]["values"]["cc_code"] == rows[0]["values"]["cc_code"]
 
 
+def test_cost_code_hierarchy_does_not_attach_same_level_code_prefix(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def group(code: str) -> SimpleNamespace:
+        return SimpleNamespace(
+            row_id=f"cc-{code}",
+            is_group=True,
+            raw_cells={"cc_code": code},
+            cost_code_level=3,
+            level=0,
+            merge_group=f"cc-{code}",
+            cells={},
+            span_overrides={},
+            default_collapsed=False,
+            background="",
+            cell_backgrounds={},
+            cell_fg={},
+            cell_bold=set(),
+            tooltips={},
+        )
+
+    facts = {
+        code: {
+            "level": 3,
+            "row_count": 1,
+            "budget_amount": 0,
+            "dynamic_amount": 0,
+            "incurred_amount": 0,
+            "pending_amount": 0,
+            "budget_overrun": 0,
+            "budget_surplus": 0,
+        }
+        for code in ("99-11-0000", "99-11-0108")
+    }
+    monkeypatch.setattr(
+        analysis_projections,
+        "_p1_presenter_rows",
+        lambda _scope, *, view_key: (
+            [group("99-11-0000"), group("99-11-0108")],
+            {},
+        ),
+    )
+
+    populated = analysis_projections._build_cost_code_rows(
+        {
+            "flows": [{"row_id": "not-presented"}],
+            "entries": {},
+            "facts": facts,
+            "contract_displays": {},
+        }
+    )
+    empty = _build_empty_flow_cost_code_rows(
+        {
+            "entries": {},
+            "facts": facts,
+            "contract_displays": {},
+        }
+    )
+
+    for rows in (populated, empty):
+        child = next(row for row in rows if row["row_key"] == "scope:99-11-0108")
+        assert child["values"]["cost_code_level"] == 3
+        assert child["values"]["parent_row_key"] == ""
+
+
 def test_cost_code_v1_wire_keeps_released_display_while_v2_uses_semantics() -> None:
     values = {
         "_exact_p1_display": True,

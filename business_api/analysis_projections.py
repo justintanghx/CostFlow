@@ -1741,8 +1741,15 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
             level = _int(row.cost_code_level) or 3
             ancestors = code_ancestors(code)
             if ancestors:
-                immediate_parent_key = f"scope:{ancestors[0]}"
-                parent_key = immediate_parent_key if immediate_parent_key in header_values else ""
+                parent_key = ""
+                for ancestor in ancestors:
+                    candidate_key = f"scope:{ancestor}"
+                    candidate = header_values.get(candidate_key)
+                    if candidate is not None and (
+                        _int(candidate.get("cost_code_level")) == level - 1
+                    ):
+                        parent_key = candidate_key
+                        break
             else:
                 lower_levels = [known for known in group_stack if known < level]
                 parent_key = f"scope:{group_stack[max(lower_levels)]}" if lower_levels else ""
@@ -2079,11 +2086,14 @@ def _build_empty_flow_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str,
         entry = entries.get(code, {})
         unmatched = code == "(unrecognized)"
         display_code = "" if unmatched else code
-        parent_code = next(
-            (ancestor for ancestor in code_ancestors(code) if ancestor in facts),
-            "",
-        )
         level = 1 if unmatched else (_int(fact.get("level")) or 3)
+        parent_code = ""
+        for ancestor in code_ancestors(code):
+            ancestor_fact = dict(facts.get(ancestor) or {})
+            ancestor_level = _int(ancestor_fact.get("level")) or 3
+            if ancestor_fact and ancestor_level == level - 1:
+                parent_code = ancestor
+                break
         pending = _to_float(fact.get("pending_amount")) if level == 2 else 0.0
         overrun = _to_float(fact.get("budget_overrun")) if level == 2 else 0.0
         surplus = _to_float(fact.get("budget_surplus")) if level == 2 else 0.0
