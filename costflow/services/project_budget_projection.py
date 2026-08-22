@@ -11,11 +11,25 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from costflow.services.cost_code_utils import normalise_cost_code
 
 CostCodeResolver = Callable[[str], str]
+
+
+@dataclass(frozen=True)
+class BudgetAllocationResult:
+    """One cost-code allocation reconciled to the workbook project total."""
+
+    amounts: dict[str, float]
+    source_declared_total: float
+    authoritative_total: float
+    allocated_total: float
+    strategy: str
+    state: str
+    missing_requirements: tuple[str, ...] = ()
 
 
 def field_index_map(column_label_map: Mapping[Any, Any]) -> dict[str, int]:
@@ -66,7 +80,7 @@ def _outline_shadowed_budget_rows(
     summary_index: int,
     summary_manual: bool,
 ) -> set[int]:
-    """Return detail rows already represented by an exact Excel outline total."""
+    """Return Excel outline parent totals replaced by their finest detail."""
 
     shadowed: set[int] = set()
     for parent_index, row in enumerate(values):
@@ -81,8 +95,6 @@ def _outline_shadowed_budget_rows(
             parent_level = max(0, int(outline[parent_index]))
         except (IndexError, TypeError, ValueError):
             parent_level = 0
-        if parent_level < 1:
-            continue
         budget_index = indexes.get("budget")
         parent_amount = amount_value(
             row[budget_index]
@@ -91,8 +103,6 @@ def _outline_shadowed_budget_rows(
         )
         if abs(parent_amount) <= 1e-9:
             continue
-        descendant_rows: list[int] = []
-        immediate_amount = 0.0
         immediate_count = 0
         for child_index in range(parent_index + 1, len(values)):
             if child_index == summary_index or (
@@ -105,7 +115,6 @@ def _outline_shadowed_budget_rows(
                 child_level = 0
             if child_level <= parent_level:
                 break
-            descendant_rows.append(child_index)
             if child_level == parent_level + 1:
                 child_row = values[child_index]
                 child_amount = amount_value(
@@ -114,12 +123,14 @@ def _outline_shadowed_budget_rows(
                     and indexes["budget"] < len(child_row)
                     else 0
                 )
-                immediate_amount += child_amount
                 if abs(child_amount) > 1e-9:
                     immediate_count += 1
-        tolerance = max(0.01, abs(parent_amount) * 1e-6)
-        if immediate_count and abs(parent_amount - immediate_amount) <= tolerance:
-            shadowed.update(descendant_rows)
+        # User authority: detail wins even when a workbook subtotal disagrees.
+        # Once an amount-bearing immediate child exists, the parent is display
+        # metadata only.  Deeper parents are evaluated independently so the
+        # final contribution always comes from the finest available rows.
+        if immediate_count:
+            shadowed.add(parent_index)
     return shadowed
 
 
@@ -178,7 +189,7 @@ def budget_rows_by_project_and_code(
         current_code: str | None = None
         current_rolled = False
         current_explicit = ""
-        outline_anchors: dict[int, tuple[str, float]] = {}
+        outline_anchors: dict[int, tuple[str, float, int]] = {}
         authoritative_total = amount_value(_value(version, "budget_amount", 0))
         for row_key, recognition in sorted(
             (recognized or {}).items(),
@@ -222,8 +233,14 @@ def budget_rows_by_project_and_code(
                 # distinguishes it from allocatable cost-code budget rows.
                 continue
             shadowed_by_same_code_total = any(
-                anchor_code == code and abs(anchor_amount) > 1e-9
-                for level, (anchor_code, anchor_amount) in outline_anchors.items()
+                anchor_code == code
+                and abs(anchor_amount) > 1e-9
+                and anchor_index not in outline_shadowed
+                for level, (
+                    anchor_code,
+                    anchor_amount,
+                    anchor_index,
+                ) in outline_anchors.items()
                 if level < outline_level
             )
             if raw_code:
@@ -255,13 +272,14 @@ def budget_rows_by_project_and_code(
                     "row_index": row_index,
                     "outline_level": outline_level,
                     "is_shadowed_by_same_code_total": shadowed_by_same_code_total,
-                    "is_shadowed_by_outline_total": row_index in outline_shadowed,
+                    "is_shadowed_by_outline_detail": row_index in outline_shadowed,
                 }
             )
             if raw_code:
                 outline_anchors[outline_level] = (
                     code,
                     row_budget_amount,
+                    row_index,
                 )
     return {
         project_id: dict(rows_by_code)
@@ -338,7 +356,7 @@ def code_budget_contribution_rows(
         row
         for row in rows
         if not row.get("is_shadowed_by_same_code_total")
-        and not row.get("is_shadowed_by_outline_total")
+        and not row.get("is_shadowed_by_outline_detail")
     ]
     own = [row for row in visible_rows if not row.get("is_rolled")]
     own_contributions = budget_contribution_rows(own)
@@ -360,4 +378,73 @@ def code_budget_amount(rows: Sequence[Mapping[str, Any]]) -> float:
             for row in code_budget_contribution_rows(rows)
         ),
         2,
+    )
+
+
+def reconciled_budget_allocation(
+    rows_by_code: Mapping[str, Sequence[Mapping[str, Any]]],
+    *,
+    authoritative_total: Any,
+) -> BudgetAllocationResult:
+    """Build the authoritative budget bottom-up from the finest entered detail.
+
+    User authority: when a workbook total or parent subtotal disagrees with its
+    descendants, the descendants win.  L3 detail rolls to L2, L2 rolls to L1,
+    and the project budget is the sum of the resulting L1 hierarchy.  A parent
+    amount without any budgeted descendant remains an independent detail amount.
+    The workbook's declared total is retained only for diagnostics.
+    """
+
+    from costflow.cost_rollup import budget_leaf_codes
+
+    declared_total = round(amount_value(authoritative_total), 2)
+
+    def leaf_total(amounts: Mapping[str, float]) -> float:
+        leaves = budget_leaf_codes(dict(amounts))
+        return round(sum(float(amounts[code]) for code in leaves), 2)
+
+    default_amounts = {
+        str(code): code_budget_amount(list(rows))
+        for code, rows in rows_by_code.items()
+    }
+    default_amounts = {
+        code: amount for code, amount in default_amounts.items() if abs(amount) > 1e-9
+    }
+    default_total = leaf_total(default_amounts)
+    if default_amounts:
+        return BudgetAllocationResult(
+            amounts=default_amounts,
+            source_declared_total=declared_total,
+            authoritative_total=default_total,
+            allocated_total=default_total,
+            strategy="detail_bottom_up",
+            state="verified",
+        )
+
+    recognized_amount_rows = [
+        (str(code), row)
+        for code, rows in rows_by_code.items()
+        for row in rows
+        if not bool(row.get("is_breakdown"))
+        and abs(amount_value(row.get("budget"))) > 1e-9
+    ]
+    if not recognized_amount_rows:
+        return BudgetAllocationResult(
+            amounts={},
+            source_declared_total=declared_total,
+            authoritative_total=declared_total,
+            allocated_total=0.0,
+            strategy="project_total_only",
+            state="verified_total_only",
+        )
+
+    # Defensive only: recognized rows can all be zero.  Their bottom-up total is
+    # still authoritative and must not be replaced by a stale workbook summary.
+    return BudgetAllocationResult(
+        amounts={},
+        source_declared_total=declared_total,
+        authoritative_total=0.0,
+        allocated_total=0.0,
+        strategy="detail_bottom_up_zero",
+        state="verified",
     )

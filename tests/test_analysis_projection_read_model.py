@@ -23,6 +23,7 @@ from business_api.config import Settings
 from business_api.financial_consistency import build_financial_contract
 from business_api.models import TokenResponse, UserContext
 from business_api.postgres_read_models import PostgresReadModelProvider
+from business_api.project_rollup_jobs import COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION
 from business_api.runtime_snapshots import (
     COST_CODE_DISPLAY_FIELDS,
     attach_financial_contract,
@@ -515,6 +516,10 @@ class _AnalysisRunner:
                 "output_revision": 9,
                 "values": {
                     "financial_authority_profile": "calculation_2_2_0_p1",
+                    "financial_by_cost_code_schema_version": (
+                        COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION
+                    ),
+                    "budget_cost_code_allocation_state": "verified",
                     "budget_version_id": f"budget-{project_id}",
                     "financial_by_cost_code": [
                         _financial_fact(
@@ -1527,6 +1532,10 @@ def test_presented_uncategorized_flow_gets_zero_fact_when_excluded_from_dynamic(
                 "output_revision": 7,
                 "values": {
                     "financial_authority_profile": "calculation_2_2_0_p1",
+                    "financial_by_cost_code_schema_version": (
+                        COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION
+                    ),
+                    "budget_cost_code_allocation_state": "verified",
                     "financial_by_cost_code": [],
                 },
             }

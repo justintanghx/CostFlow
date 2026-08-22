@@ -1256,6 +1256,17 @@ def _financial_facts_by_code(
         values = _json_object(project_row.get("values"))
         if values.get("financial_authority_profile") != "calculation_2_2_0_p1":
             raise ReadModelUnavailable("project rollup P1 financial profile is missing")
+        from .project_rollup_jobs import COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION
+
+        if (
+            values.get("financial_by_cost_code_schema_version")
+            != COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION
+        ):
+            raise ReadModelUnavailable("project rollup cost-code financial schema is stale")
+        if values.get("budget_cost_code_allocation_state") == "incomplete":
+            raise ReadModelUnavailable(
+                "project budget cost-code allocation does not reconcile to its total"
+            )
         by_code = values.get("financial_by_cost_code")
         if not isinstance(by_code, list):
             raise ReadModelUnavailable("project rollup cost-code financial facts are missing")

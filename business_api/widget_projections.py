@@ -209,7 +209,46 @@ def project_budget_widget_payload(native: Mapping[str, Any]) -> dict[str, Any]:
     if not current_versions:
         current_versions = list(current_by_project.values())
     current = current_versions[0] if len(current_versions) == 1 else None
-    summary_budget = sum(_float(row.get("budget_amount")) for row in current_versions)
+    source_declared_budget = sum(
+        _float(row.get("budget_amount")) for row in current_versions
+    )
+    financial_contract = native.get("financial_contract")
+    contract_metrics = (
+        dict(financial_contract.get("metrics") or {})
+        if isinstance(financial_contract, Mapping)
+        else {}
+    )
+    budget_warnings = [
+        dict(item)
+        for item in (
+            financial_contract.get("warnings") or ()
+            if isinstance(financial_contract, Mapping)
+            else ()
+        )
+        if isinstance(item, Mapping)
+        and _text(item.get("code")) == "budget.declared_total_mismatch"
+    ]
+    warning_by_project = {
+        _text(item.get("project_id")): item
+        for item in budget_warnings
+        if _text(item.get("project_id"))
+    }
+    for row in current_versions:
+        declared = _float(row.get("budget_amount"))
+        warning = warning_by_project.get(_text(row.get("project_id")))
+        calculated = (
+            _float(warning.get("calculated_detail_total"))
+            if warning is not None
+            else declared
+        )
+        row["source_declared_budget_amount"] = declared
+        row["authoritative_budget_amount"] = calculated
+        row["budget_total_difference"] = calculated - declared
+    authoritative_budget = (
+        _float(contract_metrics.get("budget_amount"))
+        if "budget_amount" in contract_metrics
+        else source_declared_budget
+    )
     return {
         "schema_version": "project_budget_widget.v1",
         "project_id": project_id,
@@ -220,7 +259,10 @@ def project_budget_widget_payload(native: Mapping[str, Any]) -> dict[str, Any]:
         "current_version": current,
         "current_versions": current_versions,
         "summary": {
-            "budget_amount": summary_budget,
+            "budget_amount": authoritative_budget,
+            "source_declared_budget_amount": source_declared_budget,
+            "budget_total_difference": authoritative_budget - source_declared_budget,
+            "budget_warnings": budget_warnings,
             "source_file_name": _text((current or {}).get("source_file_name")),
             "source_sheet_name": _text((current or {}).get("source_sheet_name")),
             "imported_at": _text((current or {}).get("imported_at")),

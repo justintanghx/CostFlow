@@ -138,6 +138,39 @@ def test_financial_contract_fails_closed_on_duplicate_project_rollups() -> None:
     }
 
 
+def test_financial_contract_preserves_budget_total_mismatch_as_warning() -> None:
+    row = _rollup(
+        "P-1",
+        revision=7,
+        budget=1200,
+        dynamic=900,
+        incurred=600,
+        pending=300,
+        overrun=0,
+        surplus=300,
+        unpaid=300,
+    )
+    row["values"].update(
+        {
+            "budget_source_declared_total": 1000,
+            "budget_cost_code_allocation_total": 1200,
+        }
+    )
+
+    contract = build_financial_contract([row], scope_key="P-1")
+
+    assert contract["metrics"]["budget_amount"] == 1200.0
+    assert contract["warnings"] == [
+        {
+            "code": "budget.declared_total_mismatch",
+            "project_id": "P-1",
+            "source_declared_total": 1000.0,
+            "calculated_detail_total": 1200.0,
+            "difference": 200.0,
+        }
+    ]
+
+
 def test_cross_view_contract_difference_is_structured_and_names_first_record_keys() -> None:
     authority = build_financial_contract(
         [

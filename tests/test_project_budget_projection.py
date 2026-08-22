@@ -4,6 +4,7 @@ from costflow.services.project_budget_projection import (
     budget_contribution_rows,
     budget_rows_by_project_and_code,
     code_budget_amount,
+    reconciled_budget_allocation,
 )
 
 
@@ -74,7 +75,7 @@ def test_outline_child_rows_do_not_double_count_the_same_code_parent_total() -> 
             ["26-05-0000", "Material", "1", "EA", "600", "600", ""],
             ["", "Labor", "1", "EA", "400", "400", ""],
         ],
-        "outline": [0, 1, 2, 2],
+        "outline": [0, 0, 1, 1],
     }
     version["recognized_json"] = {
         "1": {"cost_code": "26-05-0000 Electrical"},
@@ -88,10 +89,10 @@ def test_outline_child_rows_do_not_double_count_the_same_code_parent_total() -> 
     )
 
     rows = by_project["P1"]["26-05-0000"]
-    assert [row["is_shadowed_by_same_code_total"] for row in rows] == [
+    assert [row["is_shadowed_by_outline_detail"] for row in rows] == [
+        True,
         False,
-        True,
-        True,
+        False,
     ]
     assert code_budget_amount(rows) == 1000.0
 
@@ -134,16 +135,16 @@ def test_auto_summary_row_never_contributes_to_a_cost_code_budget() -> None:
     assert code_budget_amount(by_project["P1"]["12-30-0020"]) == 7378.82
 
 
-def test_exact_outline_parent_total_replaces_different_code_children() -> None:
+def test_outline_detail_replaces_different_code_parent_even_when_totals_disagree() -> None:
     version = _version(budget_amount=1000)
     version["summary_row_index"] = -1
     version["summary_row_manual"] = 0
     version["snapshot_json"] = {
         "values": [
             ["Cost Code", "Item", "Qty", "Unit", "Price", "Budget", "Remark"],
-            ["11-31-0010", "Equipment", "", "", "", "1000", ""],
-            ["11-31-0020", "Material", "", "", "", "600", ""],
-            ["", "Labor", "", "", "", "400", ""],
+            ["11-31-0010", "Equipment", "", "", "", "1200", ""],
+            ["11-31-0020", "Material", "1", "EA", "600", "600", ""],
+            ["", "Labor", "1", "EA", "400", "400", ""],
         ],
         "outline": [0, 1, 2, 2],
     }
@@ -158,8 +159,8 @@ def test_exact_outline_parent_total_replaces_different_code_children() -> None:
         resolve_cost_code=lambda value: value.split()[0],
     )
 
-    assert code_budget_amount(by_project["P1"]["11-31-0010"]) == 1000.0
-    assert code_budget_amount(by_project["P1"]["11-31-0020"]) == 0.0
+    assert code_budget_amount(by_project["P1"]["11-31-0010"]) == 0.0
+    assert code_budget_amount(by_project["P1"]["11-31-0020"]) == 1000.0
 
 
 def test_manual_cutoff_does_not_assign_an_earlier_uncoded_grand_total() -> None:
@@ -187,3 +188,66 @@ def test_manual_cutoff_does_not_assign_an_earlier_uncoded_grand_total() -> None:
     )
 
     assert code_budget_amount(by_project["P1"]["33-10-0000"]) == 1000.0
+
+
+def test_budget_allocation_uses_finest_detail_when_parent_and_total_disagree() -> None:
+    version = _version(budget_amount=1000)
+    version["summary_row_index"] = -1
+    version["summary_row_manual"] = 0
+    version["snapshot_json"] = {
+        "values": [
+            ["Cost Code", "Item", "Qty", "Unit", "Price", "Budget", "Remark"],
+            ["01-10-0000", "General", "", "", "", "400", ""],
+            ["01-10-0010", "General detail", "", "", "", "450", ""],
+            ["02-10-0000", "Site", "", "", "", "600", ""],
+            ["02-10-0010", "Site detail", "", "", "", "570", ""],
+        ],
+        "outline": [0, 0, 1, 0, 1],
+    }
+    version["recognized_json"] = {
+        "1": {"cost_code": "01-10-0000 General"},
+        "2": {"cost_code": "01-10-0010 General detail"},
+        "3": {"cost_code": "02-10-0000 Site"},
+        "4": {"cost_code": "02-10-0010 Site detail"},
+    }
+    rows_by_code = budget_rows_by_project_and_code(
+        [version], resolve_cost_code=lambda value: value.split()[0]
+    )["P1"]
+
+    allocation = reconciled_budget_allocation(
+        rows_by_code,
+        authoritative_total=version["budget_amount"],
+    )
+
+    assert allocation.state == "verified"
+    assert allocation.strategy == "detail_bottom_up"
+    assert allocation.amounts == {
+        "01-10-0010": 450.0,
+        "02-10-0010": 570.0,
+    }
+    assert allocation.source_declared_total == 1000.0
+    assert allocation.allocated_total == allocation.authoritative_total == 1020.0
+
+
+def test_budget_allocation_replaces_mismatched_declared_total_with_detail_sum() -> None:
+    version = _version(budget_amount=1000)
+    version["summary_row_index"] = -1
+    version["summary_row_manual"] = 0
+    version["snapshot_json"]["values"][1][5] = "1200"
+
+    rows_by_code = budget_rows_by_project_and_code(
+        [version], resolve_cost_code=lambda value: value.split()[0]
+    )["P1"]
+    allocation = reconciled_budget_allocation(
+        rows_by_code,
+        authoritative_total=version["budget_amount"],
+    )
+
+    assert allocation.state == "verified"
+    assert allocation.strategy == "detail_bottom_up"
+    assert allocation.source_declared_total == 1000.0
+    assert allocation.authoritative_total == 1700.0
+    assert allocation.amounts == {
+        "12-30-0020": 1200.0,
+        "99-99-9999": 500.0,
+    }

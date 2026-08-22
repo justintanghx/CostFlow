@@ -231,7 +231,11 @@ class WorkbookMixin:
             except Exception as e:
                 print(f"restore hidden_columns failed: {e}")
             try:
-                frozen_by_mode = self._v2_display_pref_get("frozen_columns_by_mode", None)
+                # 冻结列是当前设备的纯显示状态，不读取云端偏好，也不参与权威
+                # 数据同步。这样恢复布局不会隐式触发视图下载。
+                frozen_by_mode = self._v2_local_display_pref_get(
+                    "frozen_columns_by_mode", None
+                )
                 if isinstance(frozen_by_mode, dict):
                     self._v2_frozen_count_by_mode = {
                         str(k): max(0, int(v or 0)) for k, v in frozen_by_mode.items()

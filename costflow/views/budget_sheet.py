@@ -120,6 +120,11 @@ def parse_version_row(row) -> dict[str, Any]:
         "imported_at": _col("imported_at", ""),
         "imported_by": _col("imported_by", ""),
         "budget_amount": _col("budget_amount", None),
+        "source_declared_budget_amount": _col(
+            "source_declared_budget_amount", _col("budget_amount", None)
+        ),
+        "authoritative_budget_amount": _col("authoritative_budget_amount", None),
+        "budget_total_difference": _col("budget_total_difference", None),
         "is_current": int(_col("is_current", 0) or 0),
         "header_row_number": int(_col("header_row_number", 0) or 0),
         "summary_row_index": int(_col("summary_row_index", -1) or -1),
@@ -1152,6 +1157,9 @@ class BudgetSheetWidget(QWidget):
             self._restore_persisted_current(pid)
 
     def _detail_sum(self) -> float:
+        authoritative = self._parsed.get("authoritative_budget_amount")
+        if authoritative is not None:
+            return float(authoritative)
         from costflow.services.project_budget_workbook import leaf_detail_sum
 
         return leaf_detail_sum(
@@ -1164,7 +1172,10 @@ class BudgetSheetWidget(QWidget):
     def _update_footer(self) -> None:
         self.footer.setText(
             _budget_footer_text(
-                self._parsed.get("budget_amount"),
+                self._parsed.get(
+                    "source_declared_budget_amount",
+                    self._parsed.get("budget_amount"),
+                ),
                 self._detail_sum(),
             )
         )

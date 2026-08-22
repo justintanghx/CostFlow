@@ -720,6 +720,28 @@ def test_scan_and_build_version_payload(db, tmp_path):
     assert "9" not in payload["recognized"]  # summary row excluded from recognition
 
 
+def test_cloud_budget_footer_uses_authoritative_detail_and_preserves_source_total() -> None:
+    from costflow.views.budget_sheet import _budget_footer_text, parse_version_row
+
+    parsed = parse_version_row(
+        {
+            "budget_amount": 1000.0,
+            "source_declared_budget_amount": 1000.0,
+            "authoritative_budget_amount": 1200.0,
+            "budget_total_difference": 200.0,
+        }
+    )
+    assert parsed["budget_amount"] == 1000.0
+    assert parsed["source_declared_budget_amount"] == 1000.0
+    assert parsed["authoritative_budget_amount"] == 1200.0
+    text = _budget_footer_text(
+        parsed["source_declared_budget_amount"],
+        parsed["authoritative_budget_amount"],
+    )
+    assert "1,000.00" in text
+    assert "1,200.00" in text
+
+
 def test_match_dialog_selections(qapp, db, tmp_path):
     from costflow.services.project_budget_workbook import scan_budget_files
     from costflow.views.budget_workbook import BudgetProjectMatchDialog

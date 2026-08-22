@@ -45,6 +45,7 @@ class CloudFinancialDisplay:
     detail_amount_key: str
     detail_amount_total: float
     summary_text: str
+    budget_warnings: tuple[dict[str, Any], ...] = ()
     contract_count: int = 0
     contract_line_count: int = 0
 
@@ -139,6 +140,12 @@ def build_cloud_financial_display(
         detail_amount_key=primary_key,
         detail_amount_total=detail_total,
         summary_text=summary,
+        budget_warnings=tuple(
+            dict(item)
+            for item in contract.get("warnings") or ()
+            if isinstance(item, Mapping)
+            and str(item.get("code") or "") == "budget.declared_total_mismatch"
+        ),
         contract_count=contract_count,
         contract_line_count=contract_line_count,
     )

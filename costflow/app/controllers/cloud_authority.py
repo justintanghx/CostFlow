@@ -61,6 +61,23 @@ def _localized_missing_requirements(requirements) -> str:
     return ", ".join(translated)
 
 
+def _budget_allocation_warning_message(display) -> str:
+    """Render a source-total mismatch without hiding usable detail data."""
+    warnings = tuple(getattr(display, "budget_warnings", ()) or ())
+    if not warnings:
+        return ""
+    if len(warnings) > 1:
+        return t("status.cloud.budget_detail_mismatch_multiple").format(
+            count=len(warnings)
+        )
+    warning = warnings[0]
+    return t("status.cloud.budget_detail_mismatch").format(
+        declared=float(warning.get("source_declared_total") or 0.0),
+        calculated=float(warning.get("calculated_detail_total") or 0.0),
+        difference=float(warning.get("difference") or 0.0),
+    )
+
+
 def _localized_session_loss(reason_code: str, diagnostics_id: str) -> str:
     message_key = {
         "authentication_failed": "status.cloud.session_reason.authentication_failed",
@@ -1412,6 +1429,7 @@ class CloudAuthorityMixin:
                 self._v2_cloud_financial_display = display
                 self._v2_cloud_page_unavailable_reason = ""
                 self._v2_cloud_sse_unavailable_reason = ""
+                budget_warning_message = _budget_allocation_warning_message(display)
                 if incomplete_message:
                     self._v2_cloud_publication_error = incomplete_message
                 else:
@@ -1420,9 +1438,24 @@ class CloudAuthorityMixin:
                     self._v2_ensure_cloud_change_listener(scope, snapshot)
                 self._v2_cloud_publication_error = incomplete_message
                 self._v2_restore_cloud_mutation_failure_hint()
+                hint = getattr(self, "lbl_table_hint", None)
+                if (
+                    budget_warning_message
+                    and not incomplete_message
+                    and not self.__dict__.get("_v2_cloud_last_mutation_error")
+                    and hint is not None
+                ):
+                    hint.setText(budget_warning_message)
+                    hint.setStyleSheet("color: #7a4b00; font-weight: bold;")
                 self._v2_set_data_state_banner(
-                    incomplete_message,
-                    tone="error" if incomplete_message else "neutral",
+                    incomplete_message or budget_warning_message,
+                    tone=(
+                        "error"
+                        if incomplete_message
+                        else "warning"
+                        if budget_warning_message
+                        else "neutral"
+                    ),
                 )
                 self._v2_finish_cloud_preference_refresh(mode)
             else:
@@ -1556,21 +1589,32 @@ class CloudAuthorityMixin:
                 == str(getattr(snapshot, "full_content_hash", "") or "")
             )
         self._v2_publish_cloud_financial_surfaces(display)
+        budget_warning_message = _budget_allocation_warning_message(display)
         hint = getattr(self, "lbl_table_hint", None)
         if hint is not None:
             if incomplete_message:
                 hint.setText(incomplete_message)
+            elif budget_warning_message:
+                hint.setText(budget_warning_message)
             elif snapshot_state == "verified_empty":
                 hint.setText(t("status.cloud.current_scope_empty"))
             else:
                 hint.setText(_authoritative_snapshot_hint(snapshot, mode, rows))
             hint.setStyleSheet(
-                ("color: #b3261e;" if incomplete_message else "color: #107c41;")
+                (
+                    "color: #b3261e;"
+                    if incomplete_message
+                    else "color: #7a4b00;"
+                    if budget_warning_message
+                    else "color: #107c41;"
+                )
                 + " font-weight: bold;"
             )
         self._v2_cloud_publication_error = incomplete_message
         if incomplete_message:
             self._v2_set_data_state_banner(incomplete_message, tone="error")
+        elif budget_warning_message:
+            self._v2_set_data_state_banner(budget_warning_message, tone="warning")
         elif snapshot_state == "verified_empty":
             self._v2_set_data_state_banner(
                 t("status.cloud.current_scope_empty"),
@@ -2842,6 +2886,7 @@ class CloudAuthorityMixin:
             return
         palette = {
             "loading": ("#7a4b00", "#fff7e6", "#f0c36d"),
+            "warning": ("#7a4b00", "#fff7e6", "#f0c36d"),
             "empty": ("#315d44", "#eef8f1", "#a9d7b7"),
             "error": ("#8a1c1c", "#fff1f0", "#efaaa6"),
         }

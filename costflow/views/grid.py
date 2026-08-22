@@ -1647,6 +1647,31 @@ def paint_frozen_columns(
         for ci, c in enumerate(cols):
             x_by_col[c] = _x
             _x += widths[ci]
+        painted_spans: set[tuple[int, int]] = set()
+
+        def span_origin(row: int, column: int, rect: QRect) -> tuple[int, int]:
+            """Return the real top-left index for a Qt table span.
+
+            ``rowSpan``/``columnSpan`` report the full span for every covered
+            index.  When vertical scrolling starts inside that span, its
+            top-left row can be outside the viewport; skipping covered rows
+            then paints nothing in the frozen strip.  Walk only within the
+            reported finite span and compare Qt's shared visual rectangle.
+            """
+            rs = max(1, int(view.rowSpan(row, column)))
+            cs = max(1, int(view.columnSpan(row, column)))
+            origin_row = row
+            for candidate in range(row - 1, max(-1, row - rs), -1):
+                if view.visualRect(model.index(candidate, column)) != rect:
+                    break
+                origin_row = candidate
+            origin_column = column
+            for candidate in range(column - 1, max(-1, column - cs), -1):
+                if view.visualRect(model.index(origin_row, candidate)) != rect:
+                    break
+                origin_column = candidate
+            return origin_row, origin_column
+
         for r in range(first, min(last + 1, row_count)):
             if view.isRowHidden(r):
                 continue
@@ -1654,11 +1679,17 @@ def paint_frozen_columns(
             row_h = view.rowHeight(r)
             for ci, c in enumerate(cols):
                 idx = model.index(r, c)
-                delegate = view.itemDelegateForColumn(c) or view.itemDelegate()
-                vr = view.visualRect(idx)  # 含合并: 任意被合并格都返回整块(原点)矩形
-                # 竖向合并: 若整块顶部 < 本行顶部, 说明本行是被上方块覆盖的行 → 跳过(原点行已画整块)。
-                if vr.top() < row_top - 1:
+                vr = view.visualRect(idx)
+                origin_row, origin_column = span_origin(r, c, vr)
+                span_key = (origin_row, origin_column)
+                is_span = view.rowSpan(r, c) > 1 or view.columnSpan(r, c) > 1
+                if is_span and span_key in painted_spans:
                     continue
+                if is_span:
+                    painted_spans.add(span_key)
+                    idx = model.index(origin_row, origin_column)
+                delegate = view.itemDelegateForColumn(idx.column()) or view.itemDelegate()
+                cell_top = vr.top() if is_span else row_top
                 cell_h = vr.height() if vr.height() > 0 else row_h
                 # 横向合并(罕见于冻结列): 用 visualRect 宽度, 但裁到冻结右缘不外溢。
                 cell_w = vr.width() if vr.width() > 0 else widths[ci]
@@ -1667,7 +1698,7 @@ def paint_frozen_columns(
                     cell_w = max_w
                 opt = QStyleOptionViewItem()
                 opt.initFrom(view)
-                opt.rect = QRect(x_by_col[c], row_top, cell_w, cell_h)
+                opt.rect = QRect(x_by_col[c], cell_top, cell_w, cell_h)
                 state = QStyle.StateFlag.State_Enabled
                 if active:
                     state |= QStyle.StateFlag.State_Active

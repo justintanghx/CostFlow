@@ -12,6 +12,7 @@ from PyQt6.QtCore import QEvent, QItemSelectionModel, QObject, Qt
 from PyQt6.QtWidgets import QMessageBox, QPushButton
 
 from business_api.financial_consistency import build_financial_contract
+from costflow.app.controllers.cloud_authority import _budget_allocation_warning_message
 from costflow.services.cloud_financial_display import (
     CloudFinancialDisplayError,
     build_cloud_financial_display,
@@ -846,6 +847,87 @@ def test_cloud_financial_display_uses_one_authoritative_result_for_footer_and_su
     )
     assert zh_display.summary_text == "全部筛选结果：2 条明细 | 明细金额 300.00"
     assert "revision" not in zh_display.summary_text.casefold()
+
+
+def test_budget_source_mismatch_is_preserved_and_localized_for_the_ui() -> None:
+    from costflow.services.i18n import current_language, set_language
+
+    contract = build_financial_contract([], scope_key="project")
+    contract["warnings"] = [
+        {
+            "code": "budget.declared_total_mismatch",
+            "project_id": "project",
+            "source_declared_total": 1000.0,
+            "calculated_detail_total": 1200.0,
+            "difference": 200.0,
+        }
+    ]
+    display = build_cloud_financial_display(
+        rows=[],
+        columns=[],
+        view_key="cost_code",
+        scope_key="project",
+        snapshot_revision="cost-code-r7",
+        financial_contract=contract,
+    )
+    assert display.budget_warnings == tuple(contract["warnings"])
+
+    previous = current_language()
+    try:
+        set_language("zh")
+        assert "源表总计 1,000.00" in _budget_allocation_warning_message(display)
+        assert "明细重算 1,200.00" in _budget_allocation_warning_message(display)
+        set_language("en")
+        assert "source total 1,000.00" in _budget_allocation_warning_message(display)
+        assert "detail total 1,200.00" in _budget_allocation_warning_message(display)
+    finally:
+        set_language(previous)
+
+
+def test_project_budget_composite_surfaces_detail_mismatch_after_cloud_readback(
+    loaded_window,
+    qapp,
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "project_budget")
+    envelope = _populated_composite_envelope(scope)
+    payload = copy.deepcopy(envelope.payload)
+    contract = payload["presentation"]["metadata"]["financial_contract"]
+    contract["warnings"] = [
+        {
+            "code": "budget.declared_total_mismatch",
+            "project_id": "project",
+            "source_declared_total": 1000.0,
+            "calculated_detail_total": 1200.0,
+            "difference": 200.0,
+        }
+    ]
+    runtime = _Runtime(
+        {
+            "project_budget": _Envelope(
+                _Manifest(scope, "project_budget:warning-r1", _hash(payload), 7),
+                payload,
+            )
+        }
+    )
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+        mutation_factory=SimpleNamespace,
+    )
+    window._v2_view_mode = ViewMode.PROJECT_BUDGET
+
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    expected = _budget_allocation_warning_message(window._v2_cloud_financial_display)
+    assert expected
+    assert window.lbl_table_hint.text() == expected
+    assert not window._v2_data_state_banner.isHidden()
+    assert window._v2_data_state_banner.text() == expected
 
 
 def test_contract_ledger_summary_reports_parent_contracts_and_split_lines() -> None:
@@ -2586,6 +2668,50 @@ def test_cloud_column_preferences_never_touch_local_cache_or_sqlite(
             "frozen_columns_by_mode": {"flow": 1},
         },
     }
+
+
+def test_freeze_is_device_local_and_does_not_reload_cloud_rows(
+    loaded_window, qapp, monkeypatch
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _envelope(scope)})
+    load_calls = 0
+    original_load = runtime.load_authoritative_snapshot
+
+    def load_snapshot(request_scope):
+        nonlocal load_calls
+        load_calls += 1
+        return original_load(request_scope)
+
+    monkeypatch.setattr(runtime, "load_authoritative_snapshot", load_snapshot)
+    local_prefs = {}
+    monkeypatch.setattr(
+        window._costflow_cache,
+        "set_user_pref",
+        lambda key, value: local_prefs.__setitem__(key, value),
+    )
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+        mutation_factory=SimpleNamespace,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    assert load_calls == 1
+
+    window._v2_dyn_grid.set_frozen_count(2)
+    window._v2_persist_frozen_counts()
+    qapp.processEvents()
+
+    assert local_prefs["frozen_columns_by_mode"]["flow"] == 2
+    assert runtime.mutations == []
+    assert load_calls == 1
 
 
 def test_cloud_preferences_coalesce_while_refreshing_without_clearing_verified_rows(

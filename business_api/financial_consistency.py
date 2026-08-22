@@ -43,6 +43,7 @@ def build_financial_contract(
     rollup projection, never a view-specific subtotal or desktop presenter.
     """
     by_project: dict[str, dict[str, Any]] = {}
+    budget_warnings: list[dict[str, Any]] = []
     for raw_row in rollup_rows:
         row = dict(raw_row)
         values = _mapping(row.get("values"))
@@ -75,6 +76,39 @@ def build_financial_contract(
                     record_keys=[project_id],
                 ),
             )
+        allocation_state = _text(values.get("budget_cost_code_allocation_state"))
+        if allocation_state == "incomplete":
+            raise FinancialConsistencyError(
+                f"project budget allocation is incomplete for {project_id}",
+                evidence=_evidence(
+                    view="financial_authority",
+                    metric="budget_cost_code_allocation",
+                    scope=scope_key,
+                    revision=str(revision),
+                    detail_total=values.get("budget_cost_code_allocation_total"),
+                    summary_total=values.get("summary_budget_amount"),
+                    record_keys=[project_id],
+                ),
+            )
+        if (
+            "budget_source_declared_total" in values
+            and "budget_cost_code_allocation_total" in values
+        ):
+            declared_total = _number(values.get("budget_source_declared_total"))
+            calculated_total = _number(
+                values.get("budget_cost_code_allocation_total")
+            )
+            difference = calculated_total - declared_total
+            if abs(difference) > Decimal("0.01"):
+                budget_warnings.append(
+                    {
+                        "code": "budget.declared_total_mismatch",
+                        "project_id": project_id,
+                        "source_declared_total": _float(declared_total),
+                        "calculated_detail_total": _float(calculated_total),
+                        "difference": _float(difference),
+                    }
+                )
         by_project[project_id] = {
             "project_id": project_id,
             "output_revision": revision,
@@ -107,6 +141,13 @@ def build_financial_contract(
         **identity,
         "revision": f"financial:{_canonical_hash(identity['project_revisions'])[:24]}",
         "content_hash": content_hash,
+        # Additive/backward-compatible advisory metadata.  The outer runtime
+        # snapshot hash binds it; released clients that do not know this field
+        # continue to validate and display the same financial contract.
+        "warnings": sorted(
+            budget_warnings,
+            key=lambda item: (str(item["project_id"]), str(item["code"])),
+        ),
     }
 
 

@@ -32,7 +32,7 @@ ORG_ID = "local"
 PROJECT_ROLLUP_JOB_TYPE = "recalculate_project_rollups"
 PROJECT_ROLLUP_KEY = "project_rollup"
 COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION = (
-    "costflow.project_cost_code_financial_fact.v2"
+    "costflow.project_cost_code_financial_fact.v4"
 )
 _COST_CODE_OVERRIDE_FIELDS = frozenset(
     {"incurred", "unincurred", "unincurred_remark"}
@@ -274,7 +274,12 @@ async def rebuild_project_rollup(cur: Any, job: dict[str, Any]) -> ProjectRollup
         for row in active_rows
         if str(row.get("project_id") or "").strip()
     )
-    financial_by_project, budget_version_ids, row_counts_by_project_code = (
+    (
+        financial_by_project,
+        budget_version_ids,
+        row_counts_by_project_code,
+        budget_allocations,
+    ) = (
         await _load_p1_project_financial_facts(cur, active_project_ids)
     )
     source_tokens_by_project = await _load_summary_source_project_tokens(
@@ -334,6 +339,14 @@ async def rebuild_project_rollup(cur: Any, job: dict[str, Any]) -> ProjectRollup
         values["financial_authority_profile"] = "calculation_2_2_0_p1"
         values["financial_by_cost_code_schema_version"] = (
             COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION
+        )
+        budget_allocation = budget_allocations[project_id]
+        values["budget_cost_code_allocation_state"] = budget_allocation.state
+        values["budget_cost_code_allocation_strategy"] = budget_allocation.strategy
+        values["budget_source_declared_total"] = budget_allocation.source_declared_total
+        values["budget_cost_code_allocation_total"] = budget_allocation.allocated_total
+        values["budget_cost_code_allocation_missing_requirements"] = list(
+            budget_allocation.missing_requirements
         )
         values["budget_version_id"] = budget_version_ids[project_id]
         values["financial_by_cost_code"] = [
@@ -506,11 +519,12 @@ async def _load_p1_project_financial_facts(
     dict[str, P1ProjectFinancialFacts],
     dict[str, str],
     dict[tuple[str, str], int],
+    dict[str, Any],
 ]:
     """Load one set-based P1 fact set for rollups and report snapshots."""
 
     if not project_ids:
-        return {}, {}, {}
+        return {}, {}, {}, {}
 
     await cur.execute(
         """
@@ -656,7 +670,9 @@ async def _load_p1_project_financial_facts(
         [dict(row) for row in await cur.fetchall()],
         cost_code_index,
     )
-    budget_rows = _budget_rows_by_project(current_budgets.values(), cost_code_index)
+    budget_rows, budget_allocations = _budget_rows_by_project(
+        current_budgets.values(), cost_code_index
+    )
     commitments = _commitments_by_project(
         contract_rows,
         cost_code_index=cost_code_index,
@@ -671,21 +687,36 @@ async def _load_p1_project_financial_facts(
     for row in flow_rows:
         key = (
             str(row.get("project_id") or ""),
-            str(row.get("cost_code") or "(unrecognized)"),
+            _resolve_financial_cost_code(
+                cost_code_index,
+                row.get("cost_code"),
+            ),
         )
-        flow_paid[key] = _decimal(row.get("paid_amount"))
+        flow_paid[key] = flow_paid.get(key, Decimal("0")) + _decimal(
+            row.get("paid_amount")
+        )
         row_counts[key] += int(row.get("row_count") or 0)
     for row in off_process_rows:
         key = (
             str(row.get("project_id") or ""),
-            str(row.get("cost_code") or "(unrecognized)"),
+            _resolve_financial_cost_code(
+                cost_code_index,
+                row.get("cost_code"),
+            ),
         )
-        off_process_incurred[key] = _decimal(row.get("incurred_amount"))
-        off_process_paid[key] = _decimal(row.get("paid_amount"))
+        off_process_incurred[key] = off_process_incurred.get(
+            key, Decimal("0")
+        ) + _decimal(row.get("incurred_amount"))
+        off_process_paid[key] = off_process_paid.get(
+            key, Decimal("0")
+        ) + _decimal(row.get("paid_amount"))
         row_counts[key] += int(row.get("row_count") or 0)
 
     facts_by_project: dict[str, P1ProjectFinancialFacts] = {}
     version_ids: dict[str, str] = {}
+    from costflow.cost_rollup import budget_leaf_codes
+    from costflow.services.project_budget_projection import BudgetAllocationResult
+
     for project_id in project_ids:
         version = current_budgets.get(project_id)
         project_budget_rows = (
@@ -697,6 +728,27 @@ async def _load_p1_project_financial_facts(
             code: _decimal(amount)
             for code, amount in project_budget_rows.items()
         }
+        if version is not None:
+            budget_allocation = budget_allocations[project_id]
+        else:
+            legacy_leaf_codes = budget_leaf_codes(
+                {code: float(amount) for code, amount in budget_by_code.items()}
+            )
+            legacy_total = round(
+                sum(float(budget_by_code[code]) for code in legacy_leaf_codes), 2
+            )
+            budget_allocation = BudgetAllocationResult(
+                amounts={
+                    str(code): float(amount)
+                    for code, amount in project_budget_rows.items()
+                },
+                source_declared_total=legacy_total,
+                authoritative_total=legacy_total,
+                allocated_total=legacy_total,
+                strategy="legacy_detail_bottom_up",
+                state="verified",
+            )
+            budget_allocations[project_id] = budget_allocation
         commitment_by_code = commitments.get(project_id, {})
         codes = (
             set(budget_by_code)
@@ -719,11 +771,7 @@ async def _load_p1_project_financial_facts(
                 Decimal("0"),
             )
         base_facts = calculate_p1_project_financial_facts(
-            budget_amount=(
-                _decimal(version.get("budget_amount"))
-                if version is not None
-                else sum(budget_by_code.values(), Decimal("0"))
-            ),
+            budget_amount=_decimal(budget_allocation.authoritative_total),
             budget_by_code=budget_by_code,
             incurred_by_code=incurred_by_code,
             paid_by_code=paid_by_code,
@@ -737,7 +785,7 @@ async def _load_p1_project_financial_facts(
         version_ids[project_id] = (
             str(version.get("version_id") or "") if version is not None else ""
         )
-    return facts_by_project, version_ids, dict(row_counts)
+    return facts_by_project, version_ids, dict(row_counts), budget_allocations
 
 
 def _cost_code_overrides_by_project(
@@ -1026,34 +1074,65 @@ def _cost_code_index(rows: list[dict[str, Any]]):
     )
 
 
+def _resolve_financial_cost_code(cost_code_index: Any, value: Any) -> str:
+    """Return a canonical dictionary code without inventing legacy mappings.
+
+    Flow and off-process sources can persist the stable canonical code together
+    with a human description in the same cell.  Treat that as the dictionary
+    code so one business amount cannot split into two display buckets.  Values
+    such as ``04-1400`` are intentionally left untouched: the domain contract
+    classifies them as non-standard and does not define a safe three-level
+    mapping.
+    """
+
+    from costflow.services.cost_code_utils import normalise_cost_code
+
+    text = str(value or "").strip()
+    if not text:
+        return "(unrecognized)"
+    entry = cost_code_index.get(text)
+    if entry is not None:
+        return str(entry.code)
+    token = text.split()[0] if text.split() else text
+    normalized = normalise_cost_code(token)
+    return normalized or text
+
+
 def _budget_rows_by_project(
     versions: Any,
     cost_code_index: Any,
-) -> dict[str, dict[str, float]]:
-    from costflow.services.cost_code_utils import normalise_cost_code
+) -> tuple[dict[str, dict[str, float]], dict[str, Any]]:
     from costflow.services.project_budget_projection import (
         budget_rows_by_project_and_code,
-        code_budget_amount,
+        reconciled_budget_allocation,
     )
 
     def resolve_cost_code(value: str) -> str:
-        entry = cost_code_index.get(str(value or ""))
-        if entry is not None:
-            return str(entry.code)
-        token = str(value or "").split()[0] if str(value or "").split() else ""
-        return normalise_cost_code(token) or str(value or "").strip()
+        return _resolve_financial_cost_code(cost_code_index, value)
 
+    selected_versions = tuple(versions)
     normalized = budget_rows_by_project_and_code(
-        versions,
+        selected_versions,
         resolve_cost_code=resolve_cost_code,
     )
-    return {
-        project_id: {
-            code: code_budget_amount(rows)
-            for code, rows in rows_by_code.items()
-        }
-        for project_id, rows_by_code in normalized.items()
+    authority_by_project = {
+        str(version.get("project_id") or ""): version.get("budget_amount")
+        for version in selected_versions
     }
+    allocations = {
+        project_id: reconciled_budget_allocation(
+            normalized.get(project_id, {}),
+            authoritative_total=authoritative_total,
+        )
+        for project_id, authoritative_total in authority_by_project.items()
+    }
+    return (
+        {
+            project_id: dict(allocation.amounts)
+            for project_id, allocation in allocations.items()
+        },
+        allocations,
+    )
 
 
 def _legacy_budget_rows_by_project(
@@ -1062,14 +1141,8 @@ def _legacy_budget_rows_by_project(
 ) -> dict[str, dict[str, Decimal]]:
     """Return active legacy rows by project/code for P1's no-version fallback."""
 
-    from costflow.services.cost_code_utils import normalise_cost_code
-
     def resolve_cost_code(value: str) -> str:
-        entry = cost_code_index.get(str(value or ""))
-        if entry is not None:
-            return str(entry.code)
-        token = str(value or "").split()[0] if str(value or "").split() else ""
-        return normalise_cost_code(token) or str(value or "").strip()
+        return _resolve_financial_cost_code(cost_code_index, value)
 
     grouped: dict[str, dict[str, Decimal]] = defaultdict(
         lambda: defaultdict(lambda: Decimal("0"))

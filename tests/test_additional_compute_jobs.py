@@ -45,6 +45,7 @@ from business_api.financial_authority import (
 )
 from business_api.flow_projection_jobs import FlowProjectionResult, rebuild_flow_projection
 from business_api.project_rollup_jobs import (
+    COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION,
     ProjectRollupResult,
     _apply_p1_cost_code_overrides,
     rebuild_project_rollup,
@@ -491,6 +492,7 @@ def test_projection_worker_bootstrap_enqueues_missing_required_outputs_once() ->
     assert "count(distinct (resolution.source_key,resolution.record_key))" in sql
     assert "business_supplier_rollup_outputs" in sql
     assert "business_project_rollup_outputs" in sql
+    assert "financial_by_cost_code_schema_version" in sql
     assert "business_contract_rollup_outputs" in sql
     assert "where project_ids='[]'::jsonb" in sql
     assert "insert into business_mutations" in sql
@@ -1238,7 +1240,7 @@ def test_project_rollup_uses_one_p1_fact_set_for_contract_flow_and_off_process()
             [
                 {
                     "project_id": "project-1",
-                    "cost_code": "01-10-0010",
+                    "cost_code": "01-10-0010 Contract work",
                     "paid_amount": 120,
                     "row_count": 3,
                 }
@@ -1399,7 +1401,7 @@ def test_project_rollup_applies_cost_code_overrides_with_exact_l1_precedence() -
     values = json.loads(row_insert[1][3])
     assert (
         values["financial_by_cost_code_schema_version"]
-        == "costflow.project_cost_code_financial_fact.v2"
+        == COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION
     )
     assert values["summary_incurred_cost"] == 80.0
     assert values["summary_pending_cost"] == 300.0

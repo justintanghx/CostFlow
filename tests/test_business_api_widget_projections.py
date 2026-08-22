@@ -545,6 +545,50 @@ def test_budget_and_report_widget_actions_are_in_normalized_contract() -> None:
     }
 
 
+def test_project_budget_widget_keeps_source_total_but_publishes_detail_authority() -> None:
+    financial = {
+        "metrics": {"budget_amount": 1200.0},
+        "warnings": [
+            {
+                "code": "budget.declared_total_mismatch",
+                "project_id": "p1",
+                "source_declared_total": 1000.0,
+                "calculated_detail_total": 1200.0,
+                "difference": 200.0,
+            }
+        ],
+    }
+    normalized = normalize_runtime_snapshot(
+        "project_budget",
+        {
+            "project_id": "p1",
+            "projection_revision": "budget-r1",
+            "source_complete": True,
+            "financial_contract": financial,
+            "versions": [
+                {
+                    "project_id": "p1",
+                    "version_id": "v1",
+                    "is_current": 1,
+                    "budget_amount": 1000.0,
+                }
+            ],
+            "tabs": [],
+        },
+    )
+
+    widget = normalized["presentation"]["widget_payload"]
+    assert widget["summary"]["budget_amount"] == 1200.0
+    assert widget["summary"]["source_declared_budget_amount"] == 1000.0
+    assert widget["summary"]["budget_total_difference"] == 200.0
+    assert widget["summary"]["budget_warnings"] == financial["warnings"]
+    current = widget["current_version"]
+    assert current["budget_amount"] == 1000.0
+    assert current["source_declared_budget_amount"] == 1000.0
+    assert current["authoritative_budget_amount"] == 1200.0
+    assert current["budget_total_difference"] == 200.0
+
+
 def test_org_budget_snapshot_matches_desktop_composite_contract() -> None:
     class BudgetProvider:
         def project_budget(

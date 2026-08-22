@@ -15,9 +15,9 @@ import unittest
 
 from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtGui import QColor, QImage
-from PyQt6.QtWidgets import QAbstractItemView, QApplication
+from PyQt6.QtWidgets import QAbstractItemView, QApplication, QStyledItemDelegate
 
-from costflow.views.grid import FROZEN_DIVIDER_COLOR, Grid, GridRow
+from costflow.views.grid import FROZEN_DIVIDER_COLOR, Grid, GridRow, paint_frozen_columns
 from costflow.views.grid_columns import ViewMode
 
 _app = QApplication.instance() or QApplication([])
@@ -180,6 +180,43 @@ class FrozenSingleControlTest(unittest.TestCase):
             if found:
                 break
         self.assertTrue(found, "冻结区右缘绿色分隔线未画出 → 冻结区可能没原地绘制")
+
+    def test_span_origin_above_viewport_is_still_painted_once(self):
+        """Scrolling into a merged block must not blank its frozen column."""
+
+        class RecordingDelegate(QStyledItemDelegate):
+            def __init__(self, parent=None):
+                super().__init__(parent)
+                self.painted = []
+
+            def paint(self, painter, option, index):
+                self.painted.append((index.row(), index.column(), option.rect.top()))
+                super().paint(painter, option, index)
+
+        rows = [
+            GridRow(
+                row_id=f"span-{row}",
+                record_id=row,
+                level=0,
+                cells={"cc_code": "06-00-0000" if row == 0 else "", "flow_detail": str(row)},
+                merge_group="shared-span",
+                shared_columns={"cc_code"},
+            )
+            for row in range(24)
+        ]
+        self.g.set_rows(rows)
+        self.g.set_frozen_count(1)
+        delegate = RecordingDelegate(self.g)
+        self.g.setItemDelegate(delegate)
+        self.g.verticalScrollBar().setValue(self.g.verticalScrollBar().maximum())
+        _app.processEvents()
+        delegate.painted.clear()
+
+        paint_frozen_columns(self.g, self.g._frozen_logical_columns(), 0)
+
+        frozen_column = self.g._frozen_logical_columns()[0]
+        span_paints = [item for item in delegate.painted if item[:2] == (0, frozen_column)]
+        self.assertEqual(len(span_paints), 1)
 
 
 class FrozenFooterTest(unittest.TestCase):

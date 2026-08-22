@@ -55,6 +55,7 @@ from .job_control import (
 )
 from .models import ComputeJobRunItem, ComputeJobRunResponse
 from .project_rollup_jobs import (
+    COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION,
     PROJECT_ROLLUP_JOB_TYPE,
     ProjectRollupResult,
     rebuild_project_rollup,
@@ -501,6 +502,10 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
              where org_id='local') as supplier_row_count,
             (select count(*) from business_project_rollup_rows
              where org_id='local') as project_row_count,
+            (select count(*) from business_project_rollup_rows
+             where org_id='local'
+               and coalesce(values->>'financial_by_cost_code_schema_version','')<>%s)
+              as project_financial_schema_mismatch_count,
             (select count(*) from business_contract_rollup_rows
              where org_id='local') as contract_row_count,
             revisions.*,
@@ -538,12 +543,16 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
             or vendor_revision is distinct from supplier_vendor_revision
             or supplier_row_count is distinct from supplier_output_rows as supplier_missing,
           project_revision is distinct from project_output_revision
-            or project_row_count is distinct from project_output_rows as project_rollup_missing,
+            or project_row_count is distinct from project_output_rows
+            or project_financial_schema_mismatch_count<>0 as project_rollup_missing,
           contract_output_rows is null
             or contract_row_count is distinct from contract_output_rows as contract_rollup_missing
         from coverage
         """,
-        (list(foundational_types),),
+        (
+            COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION,
+            list(foundational_types),
+        ),
     )
     state = dict(await cur.fetchone() or {})
     if bool(state.get("foundational_job_active")):

@@ -811,12 +811,12 @@ WIDGETS: dict[str, dict[str, str]] = {
         "en": 'No project budgets — click "Import Budget…" to start',
     },
     "wd.budget.footer_warn": {
-        "zh": " · 汇总金额与明细合计不一致，请复核",
-        "en": " · Summary amount differs from the detail total; review required",
+        "zh": " · 源表总计与明细重算不一致，已按明细金额作为预算，请复核源表",
+        "en": " · Source total differs from recalculated detail; detail is authoritative, review the source workbook",
     },
     "wd.budget.footer": {
-        "zh": "预算金额 {amount} | 明细合计 {detail}{warn}",
-        "en": "Budget amount {amount} | Detail total {detail}{warn}",
+        "zh": "源表总计 {amount} | 权威预算（明细重算）{detail}{warn}",
+        "en": "Source total {amount} | Authoritative budget (recalculated detail) {detail}{warn}",
     },
     "wd.budget.recognition.cost_code": {"zh": "科目代码", "en": "Cost Code"},
     "wd.budget.recognition.description_zh": {
@@ -902,6 +902,14 @@ WIDGETS: dict[str, dict[str, str]] = {
     "dlg.budget_detail.col.unit_price": {"zh": "单价", "en": "Unit Price"},
     "dlg.budget_detail.col.budget": {"zh": "预算金额", "en": "Budget"},
     "dlg.budget_detail.col.remark": {"zh": "备注", "en": "Remark"},
+    "status.cloud.budget_detail_mismatch": {
+        "zh": "预算源表总计 {declared:,.2f} 与明细重算 {calculated:,.2f} 不一致（差额 {difference:,.2f}）；当前已按明细自下而上计算。",
+        "en": "The budget source total {declared:,.2f} differs from the detail total {calculated:,.2f} (difference {difference:,.2f}). The current result was calculated bottom-up from detail.",
+    },
+    "status.cloud.budget_detail_mismatch_multiple": {
+        "zh": "{count} 个项目的预算源表总计与明细重算不一致；当前均已按明细自下而上计算。",
+        "en": "Budget source totals differ from detail totals for {count} projects. Current results were calculated bottom-up from detail.",
+    },
     "dlg.budget_history.title": {"zh": "{project} - 版本历史", "en": "{project} - Version History"},
     "dlg.budget_history.summary": {"zh": "共 {n} 个预算版本", "en": "{n} budget versions"},
     "dlg.budget_history.hint": {

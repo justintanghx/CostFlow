@@ -359,7 +359,10 @@ def normalize_runtime_snapshot(
     clean_view = canonical_view_key(view_key)
     native = dict(payload) if isinstance(payload, dict) else {"rows": list(payload or [])}
     native.setdefault("view_key", clean_view)
-    if clean_view == "project_budget" and "widget_payload" not in native:
+    if clean_view == "project_budget":
+        # Rebuild after the financial contract is attached.  The raw workbook
+        # keeps its declared total; the widget publishes bottom-up authority and
+        # explicit mismatch metadata from that same contract.
         native["widget_payload"] = project_budget_widget_payload(native)
     elif clean_view == "cost_report" and "widget_payload" not in native:
         native["widget_payload"] = cost_report_widget_payload(native)

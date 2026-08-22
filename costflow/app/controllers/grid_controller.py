@@ -4715,14 +4715,38 @@ class GridMixin:
     def _v2_persist_frozen_counts(self) -> None:
         try:
             self._v2_remember_frozen_count_for_mode()
-            self._v2_display_pref_set(
+            # 冻结列只改变当前设备的表格布局。它不改变任何业务数据，也不应触发
+            # user_column_pref mutation 后的权威视图重读；否则一次纯显示操作会造成
+            # 云端下载、界面短暂清空和不必要的流量。
+            self._v2_local_display_pref_set(
                 "frozen_columns_by_mode",
                 {k: int(v or 0) for k, v in (self._v2_frozen_count_by_mode or {}).items()},
             )
         except Exception as e:
             print(f"_v2_persist_frozen_counts warning: {e}")
 
-    # ---- 全量上云 Part3-B: 视图显示偏好(冻结/折叠/大纲级别/列集)上云同步 ----
+    def _v2_local_display_pref_set(self, key: str, value) -> None:
+        """Persist a device-local presentation preference without cloud I/O."""
+        cache = getattr(self, "_costflow_cache", None)
+        if cache is None:
+            return
+        try:
+            cache.set_user_pref(str(key), value)
+        except Exception as e:
+            print(f"_v2_local_display_pref_set warning: {e}")
+
+    def _v2_local_display_pref_get(self, key: str, default=None):
+        """Read a device-local presentation preference without cloud I/O."""
+        cache = getattr(self, "_costflow_cache", None)
+        if cache is None:
+            return default
+        try:
+            return cache.get_user_pref(str(key), default)
+        except Exception as e:
+            print(f"_v2_local_display_pref_get warning: {e}")
+            return default
+
+    # ---- 全量上云 Part3-B: 共享视图显示偏好(折叠/大纲级别/列集)上云同步 ----
     # owner 2026-06-17:「所有数据都要上云能多机同步」。这些「怎么看」的偏好原本只存本机 JSON
     # (AutoCacheService.set_user_pref), 换机看不到。复用既有的 cloud_user_column_preferences 同步通路
     # (entity=user_column_pref): 用固定哨兵 view_key="__display_prefs__" + user_id="local"(与已同步的

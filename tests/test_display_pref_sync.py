@@ -109,3 +109,21 @@ def test_no_db_uses_local_cache_only(tmp_path):
     ctrl._v2_display_pref_set("frozen_columns_by_mode", {"flow": 9})
     assert cache.prefs["frozen_columns_by_mode"] == {"flow": 9}
     assert ctrl._v2_display_pref_get("frozen_columns_by_mode") == {"flow": 9}
+
+
+def test_frozen_columns_device_local_helpers_never_write_cloud_mirror(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    cache = _FakeCache()
+    ctrl = _Ctrl(db, cache)
+
+    ctrl._v2_local_display_pref_set("frozen_columns_by_mode", {"flow": 2})
+
+    assert ctrl._v2_local_display_pref_get("frozen_columns_by_mode") == {"flow": 2}
+    assert (
+        ColumnPreferenceService(db).view_preferences("local", _VIEW_KEY).get(
+            "frozen_columns_by_mode"
+        )
+        is None
+    )
+    assert db.fetchall("SELECT entity_type FROM sync_queue") == []
+    db.close()
