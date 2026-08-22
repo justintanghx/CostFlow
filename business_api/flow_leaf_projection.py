@@ -1783,7 +1783,8 @@ async def _contract_authority_rows(cur: Any) -> list[dict[str, Any]]:
           contract.vendor_name,contract.project_id,contract.contract_amount,
           contract.signed_date,contract.contracting_method,contract.award_status,
           line.id as line_id,line.project_id as line_project_id,
-          line.scope_cost_code,line.split_amount
+          line.scope_cost_code,line.split_amount,
+          line.raw_json as line_raw_json
         from cloud_contract_ledger contract
         left join cloud_contract_ledger_lines line
           on line.org_id=contract.org_id and line.contract_id=contract.id
@@ -1792,7 +1793,12 @@ async def _contract_authority_rows(cur: Any) -> list[dict[str, Any]]:
         order by contract.id,line.id""",
         (ORG_ID,),
     )
-    return [dict(row) for row in await cur.fetchall()]
+    rows = [dict(row) for row in await cur.fetchall()]
+    from costflow.services.contract_ledger_split import (
+        reconcile_effective_contract_line_amounts,
+    )
+
+    return reconcile_effective_contract_line_amounts(rows)
 
 
 def _vendor_resolver_from_rows(rows: list[dict[str, Any]]) -> VendorResolver:

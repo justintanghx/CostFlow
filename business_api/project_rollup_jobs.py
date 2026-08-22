@@ -620,7 +620,8 @@ async def _load_p1_project_financial_facts(
                c.contract_amount,c.signed_date,c.contracting_method,
                c.award_status,c.project_id as contract_project_id,
                l.id as line_id,l.project_id as line_project_id,
-               l.scope_cost_code,l.split_amount
+               l.scope_cost_code,l.split_amount,
+               l.raw_json as line_raw_json
         from cloud_contract_ledger c
         left join cloud_contract_ledger_lines l
           on l.org_id=c.org_id and l.contract_id=c.id
@@ -635,6 +636,11 @@ async def _load_p1_project_financial_facts(
         (ORG_ID, list(project_ids), list(project_ids)),
     )
     contract_rows = [dict(row) for row in await cur.fetchall()]
+    from costflow.services.contract_ledger_split import (
+        reconcile_effective_contract_line_amounts,
+    )
+
+    contract_rows = reconcile_effective_contract_line_amounts(contract_rows)
 
     await cur.execute(
         """

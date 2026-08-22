@@ -259,19 +259,40 @@ async def recalculate_contract_rollups(
     project_resolver, projects = _project_resolver_from_rows(await cur.fetchall())
     canonical_project_ids = {project.project_id for project in projects}
     await cur.execute(
-        """select c.id as contract_id,c.project_id,c.contract_no,c.contract_name,
+        """with line_rollup as (
+             select l.org_id,l.contract_id,count(l.id) as line_count,
+                    count(l.id) filter (
+                      where coalesce(l.raw_json,'') !~*
+                            '"user_edited"[[:space:]]*:[[:space:]]*(true|"true"|1)'
+                    ) as automatic_count,
+                    count(l.id) filter (
+                      where coalesce(l.raw_json,'') ~*
+                            '"user_edited"[[:space:]]*:[[:space:]]*(true|"true"|1)'
+                    ) as manual_count,
+                    coalesce(sum(coalesce(l.split_amount,0)) filter (
+                      where coalesce(l.raw_json,'') ~*
+                            '"user_edited"[[:space:]]*:[[:space:]]*(true|"true"|1)'
+                    ),0) as manual_amount,
+                    coalesce(sum(coalesce(l.split_amount,0)),0) as source_allocated_amount
+             from cloud_contract_ledger_lines l
+             where l.org_id=%s and coalesce(l.is_deleted,0)=0
+             group by l.org_id,l.contract_id
+           )
+           select c.id as contract_id,c.project_id,c.contract_no,c.contract_name,
                   c.vendor_id,c.vendor_name,c.contract_amount,c.contract_status,
-                  coalesce(count(l.id),0) as line_count,
-                  coalesce(sum(coalesce(l.split_amount,0)),0) as allocated_amount
+                  coalesce(lines.line_count,0) as line_count,
+                  case
+                    when coalesce(lines.automatic_count,0)>0
+                     and coalesce(lines.manual_count,0)>0
+                      then greatest(coalesce(c.contract_amount,0),lines.manual_amount)
+                    else coalesce(lines.source_allocated_amount,0)
+                  end as allocated_amount
            from cloud_contract_ledger c
-           left join cloud_contract_ledger_lines l
-             on l.org_id=c.org_id and l.contract_id=c.id
-            and coalesce(l.is_deleted,0)=0
+           left join line_rollup lines
+             on lines.org_id=c.org_id and lines.contract_id=c.id
            where c.org_id=%s and coalesce(c.is_deleted,0)=0
-           group by c.id,c.project_id,c.contract_no,c.contract_name,c.vendor_id,
-                    c.vendor_name,c.contract_amount,c.contract_status
            order by c.project_id,c.id""",
-        (ORG_ID,),
+        (ORG_ID, ORG_ID),
     )
     rows = []
     project_scope = set(project_ids)

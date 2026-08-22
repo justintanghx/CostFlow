@@ -92,8 +92,13 @@ class FrozenSingleControlTest(unittest.TestCase):
 
     def test_freeze_at_current_counts_visible_not_logical(self):
         vis = self.g._visible_logical_columns()
+        self._scroll_to_right()
+        self.assertGreater(self.g.horizontalScrollBar().value(), 0)
         self.g.setCurrentIndex(self.g._model.index(0, vis[2]))
         self.assertEqual(self.g.freeze_at_current(), 3)  # 按可见列计数
+        self.assertEqual(self.g.horizontalScrollBar().value(), 0)
+        frozen_width = sum(self.g.columnWidth(column) for column in vis[:3])
+        self.assertEqual(self.g.columnViewportPosition(vis[3]), frozen_width)
 
     def test_unfreeze_clears(self):
         self.g.set_frozen_count(2)

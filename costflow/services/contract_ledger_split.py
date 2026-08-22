@@ -19,8 +19,9 @@ Cost Code 各一行。金额自动分摊: 单叶子=全额, 多叶子=先平均�
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Any
 
 
 @dataclass
@@ -29,12 +30,12 @@ class LedgerLineSpec:
 
     project_id: str
     scope_cost_code: str
-    split_amount: Optional[float]
+    split_amount: float | None
     user_edited: bool
     line_id: str = ""
 
 
-def equal_split(amount: Optional[float], n: int) -> List[Optional[float]]:
+def equal_split(amount: float | None, n: int) -> list[float | None]:
     """把 ``amount`` 平均成 ``n`` 份(各两位小数, 末份吸收余数使合计精确等于 amount)。
 
     ``amount`` 为 None 或 ``n<=0`` → 返回 ``[None]*n``。"""
@@ -43,16 +44,16 @@ def equal_split(amount: Optional[float], n: int) -> List[Optional[float]]:
     if amount is None:
         return [None] * n
     base = round(float(amount) / n, 2)
-    out: List[Optional[float]] = [base] * n
+    out: list[float | None] = [base] * n
     out[-1] = round(float(amount) - base * (n - 1), 2)
     return out
 
 
 def area_weighted_amounts(
-    amount: Optional[float],
+    amount: float | None,
     projects: Sequence[str],
-    area_by_project: Optional[Dict[str, float]],
-) -> Dict[str, Optional[float]]:
+    area_by_project: dict[str, float] | None,
+) -> dict[str, float | None]:
     """按建筑面积占比把合同金额分到各项目(owner 反馈4 决策① + item23)。
 
     ``amount`` 为 None → 各项目 None(无金额可分)。**owner 决策(item23): 只要有任一项目缺面积(=0)
@@ -71,7 +72,7 @@ def area_weighted_amounts(
         shares = equal_split(amount, n)
         return {p: shares[i] for i, p in enumerate(plist)}
     total = sum(areas)
-    out: Dict[str, Optional[float]] = {}
+    out: dict[str, float | None] = {}
     acc = 0.0
     for i, p in enumerate(plist):
         if i < n - 1:
@@ -87,24 +88,97 @@ def _norm(value) -> str:
     return str(value or "").strip()
 
 
+def _user_edited(value: Any) -> bool:
+    if isinstance(value, Mapping):
+        return bool(value.get("user_edited"))
+    if not isinstance(value, str) or not value.strip():
+        return False
+    try:
+        import json
+
+        payload = json.loads(value)
+    except (TypeError, ValueError):
+        return False
+    return bool(payload.get("user_edited")) if isinstance(payload, dict) else False
+
+
+def reconcile_effective_contract_line_amounts(
+    rows: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Return contract lines with automatic amounts limited to the residual.
+
+    Historical clients could preserve a manually edited line and then generate
+    automatic lines from the *full* contract amount again.  That made the
+    contract commitment exceed its header even though the user had not entered
+    an over-allocation.  Manual rows remain authoritative.  Automatic rows only
+    share the non-negative residual, preserving their existing proportions and
+    leaving the source amount observable as ``source_split_amount``.
+
+    The input is the joined header/line shape used by server projections.  Rows
+    without a line are copied unchanged.  A genuine manual over-allocation is
+    not hidden: manual values remain untouched and automatic values become 0.
+    """
+
+    copied = [dict(row) for row in rows]
+    by_contract: dict[str, list[dict[str, Any]]] = {}
+    for row in copied:
+        contract_id = _norm(row.get("contract_id") or row.get("id"))
+        if contract_id and _norm(row.get("line_id")):
+            by_contract.setdefault(contract_id, []).append(row)
+
+    for lines in by_contract.values():
+        amount_raw = lines[0].get("contract_amount")
+        if amount_raw in (None, ""):
+            continue
+        contract_amount = round(float(amount_raw), 2)
+        manual = [line for line in lines if _user_edited(line.get("line_raw_json"))]
+        automatic = [line for line in lines if line not in manual]
+        # A purely automatic partial allocation can be an intentional staged
+        # contract.  Reconciliation is only needed for the historical mixed
+        # state that preserved manual rows and regenerated automatic rows.
+        if not manual or not automatic:
+            continue
+        manual_total = round(sum(float(line.get("split_amount") or 0) for line in manual), 2)
+        residual = max(round(contract_amount - manual_total, 2), 0.0)
+        weights = [max(float(line.get("split_amount") or 0), 0.0) for line in automatic]
+        weight_total = sum(weights)
+        assigned = 0.0
+        for index, line in enumerate(automatic):
+            source_amount = line.get("split_amount")
+            if index == len(automatic) - 1:
+                effective = round(residual - assigned, 2)
+            elif weight_total > 0:
+                effective = round(residual * weights[index] / weight_total, 2)
+                assigned = round(assigned + effective, 2)
+            else:
+                effective = round(residual / len(automatic), 2)
+                assigned = round(assigned + effective, 2)
+            line["source_split_amount"] = source_amount
+            line["split_amount"] = effective
+            line["split_amount_reconciled"] = (
+                round(float(source_amount or 0), 2) != effective
+            )
+    return copied
+
+
 def rebuild_contract_lines(
     project_ids: Sequence[str],
     codes: Sequence[str],
-    contract_amount: Optional[float],
-    existing: Sequence[Dict],
-    area_by_project: Optional[Dict[str, float]] = None,
+    contract_amount: float | None,
+    existing: Sequence[dict],
+    area_by_project: dict[str, float] | None = None,
     allow_auto: bool = True,
-) -> List[LedgerLineSpec]:
+) -> list[LedgerLineSpec]:
     """重建一份合同的目标明细行集合。见模块 docstring 的规则。
 
     ``existing``: 现有明细 dict 列表, 每条含 ``id / project_id / scope_cost_code /
     split_amount / user_edited``。返回目标 :class:`LedgerLineSpec` 列表(用户行在前, 自动行在后)。"""
-    projects: List[str] = []
+    projects: list[str] = []
     for p in project_ids or ():
         p = _norm(p)
         if p and p not in projects:
             projects.append(p)
-    code_list: List[str] = []
+    code_list: list[str] = []
     for c in codes or ():
         c = _norm(c)
         if c and c not in code_list:
@@ -118,13 +192,13 @@ def rebuild_contract_lines(
         for e in existing
         if e.get("user_edited") and _norm(e.get("project_id")) in project_set
     ]
-    auto_by_key: Dict[Tuple[str, str], Dict] = {
+    auto_by_key: dict[tuple[str, str], dict] = {
         (_norm(e.get("project_id")), _norm(e.get("scope_cost_code"))): e
         for e in existing
         if not e.get("user_edited")
     }
 
-    result: List[LedgerLineSpec] = []
+    result: list[LedgerLineSpec] = []
     for e in kept:
         result.append(
             LedgerLineSpec(
@@ -144,7 +218,7 @@ def rebuild_contract_lines(
 
     if code_list:
         # 有识别码: 叶子 = 项目 × 码; 已被用户行(项目,码)占用的不再自动生成。
-        desired: List[Tuple[str, str]] = [(p, c) for p in projects for c in code_list]
+        desired: list[tuple[str, str]] = [(p, c) for p in projects for c in code_list]
         covered = {
             (_norm(e.get("project_id")), _norm(e.get("scope_cost_code"))) for e in kept
         }
@@ -154,21 +228,51 @@ def rebuild_contract_lines(
         desired = [(p, "") for p in projects]
         covered = {(p, "") for p in projects if p in kept_projects}
 
-    # 份额预填: 默认按全部 desired 叶子平均(全新合同合计==合同金额)。
-    # 提供 area_by_project(反馈4 决策①)时: 先按建筑面积占比把金额分到各项目, 再在项目内按码均分。
+    # 份额预填: 用户行先占用合同金额，自动行只分剩余额。这防止用户改码/改额后
+    # 系统又按整份合同补自动行，造成合同金额重复。用户行本身超额仍原样保留，
+    # 由既有不匹配提示暴露；自动行不再扩大超额。
+    manual_total = round(
+        sum(float(e.get("split_amount") or 0) for e in kept),
+        2,
+    )
+    residual_total = (
+        None
+        if contract_amount is None
+        else max(round(float(contract_amount) - manual_total, 2), 0.0)
+    )
+
+    # 提供 area_by_project(反馈4 决策①)时: 先按建筑面积占比得到项目目标额，
+    # 再扣除该项目已有用户行，只将项目剩余额分给未覆盖的自动叶子。
     if area_by_project is not None:
         proj_amt = area_weighted_amounts(contract_amount, projects, area_by_project)
-        leaves_by_proj: Dict[str, List[Tuple[str, str]]] = {}
+        leaves_by_proj: dict[str, list[tuple[str, str]]] = {}
         for leaf in desired:
+            if leaf in covered:
+                continue
             leaves_by_proj.setdefault(leaf[0], []).append(leaf)
         share_by_leaf = {}
         for p, leaves in leaves_by_proj.items():
-            sub = equal_split(proj_amt.get(p), len(leaves))
-            for leaf, s in zip(leaves, sub):
+            manual_project_total = round(
+                sum(
+                    float(e.get("split_amount") or 0)
+                    for e in kept
+                    if _norm(e.get("project_id")) == p
+                ),
+                2,
+            )
+            project_target = proj_amt.get(p)
+            project_residual = (
+                None
+                if project_target is None
+                else max(round(float(project_target) - manual_project_total, 2), 0.0)
+            )
+            sub = equal_split(project_residual, len(leaves))
+            for leaf, s in zip(leaves, sub, strict=True):
                 share_by_leaf[leaf] = s
     else:
-        shares = equal_split(contract_amount, len(desired))
-        share_by_leaf = {leaf: shares[i] for i, leaf in enumerate(desired)}
+        uncovered = [leaf for leaf in desired if leaf not in covered]
+        shares = equal_split(residual_total, len(uncovered))
+        share_by_leaf = {leaf: shares[i] for i, leaf in enumerate(uncovered)}
 
     for leaf in desired:
         if leaf in covered:

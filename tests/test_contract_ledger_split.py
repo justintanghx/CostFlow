@@ -12,6 +12,7 @@ from costflow.services.contract_ledger_split import (
     area_weighted_amounts,
     equal_split,
     rebuild_contract_lines,
+    reconcile_effective_contract_line_amounts,
 )
 
 
@@ -108,6 +109,26 @@ class RebuildContractLinesTest(unittest.TestCase):
         autos = [s for s in specs if not s.user_edited]
         self.assertEqual(len(autos), 1)
         self.assertEqual(autos[0].scope_cost_code, "03-31-0020")
+        self.assertEqual(autos[0].split_amount, 0.0)
+
+    def test_manual_override_only_leaves_residual_for_automatic_rows(self):
+        existing = [
+            {
+                "id": "L1",
+                "project_id": "S0001",
+                "scope_cost_code": "22-05-0030",
+                "split_amount": 300.0,
+                "user_edited": True,
+            }
+        ]
+        specs = rebuild_contract_lines(
+            ["S0001"], ["22-00-0000", "22-10-0000"], 500.0, existing
+        )
+        self.assertEqual(sum(s.split_amount for s in specs), 500.0)
+        self.assertEqual(
+            [s.split_amount for s in specs if not s.user_edited],
+            [100.0, 100.0],
+        )
 
     def test_no_codes_does_not_duplicate_user_line_for_same_project(self):
         existing = [
@@ -238,6 +259,86 @@ class RebuildWithAreaWeightTest(unittest.TestCase):
         # 不传 area_by_project → 旧平均行为(回归保护)。
         specs = rebuild_contract_lines(["P1", "P2"], ["06-11-0010"], 800.0, [])
         self.assertEqual(sorted(s.split_amount for s in specs), [400.0, 400.0])
+
+    def test_area_weighted_automatic_rows_only_receive_project_residual(self):
+        specs = rebuild_contract_lines(
+            ["P1", "P2"],
+            ["06-11-0010"],
+            800.0,
+            [
+                {
+                    "id": "U1",
+                    "project_id": "P1",
+                    "scope_cost_code": "06-11-0099",
+                    "split_amount": 500.0,
+                    "user_edited": True,
+                }
+            ],
+            area_by_project={"P1": 3000, "P2": 1000},
+        )
+        by_project = {}
+        for spec in specs:
+            by_project.setdefault(spec.project_id, 0.0)
+            by_project[spec.project_id] += spec.split_amount
+        self.assertEqual(by_project, {"P1": 600.0, "P2": 200.0})
+
+
+class EffectiveContractLineAmountsTest(unittest.TestCase):
+    def test_historical_manual_and_full_amount_auto_row_use_residual(self):
+        rows = reconcile_effective_contract_line_amounts(
+            [
+                {
+                    "contract_id": "C1",
+                    "contract_amount": 52000,
+                    "line_id": "manual",
+                    "split_amount": 52000,
+                    "line_raw_json": '{"user_edited": true}',
+                },
+                {
+                    "contract_id": "C1",
+                    "contract_amount": 52000,
+                    "line_id": "auto",
+                    "split_amount": 52000,
+                    "line_raw_json": '{"user_edited": false}',
+                },
+            ]
+        )
+        by_id = {row["line_id"]: row for row in rows}
+        self.assertEqual(by_id["manual"]["split_amount"], 52000)
+        self.assertEqual(by_id["auto"]["split_amount"], 0.0)
+        self.assertEqual(by_id["auto"]["source_split_amount"], 52000)
+        self.assertTrue(by_id["auto"]["split_amount_reconciled"])
+
+    def test_automatic_rows_preserve_proportion_of_residual(self):
+        rows = reconcile_effective_contract_line_amounts(
+            [
+                {
+                    "contract_id": "C1",
+                    "contract_amount": 1000,
+                    "line_id": "manual",
+                    "split_amount": 400,
+                    "line_raw_json": {"user_edited": True},
+                },
+                {
+                    "contract_id": "C1",
+                    "contract_amount": 1000,
+                    "line_id": "auto-1",
+                    "split_amount": 300,
+                    "line_raw_json": {},
+                },
+                {
+                    "contract_id": "C1",
+                    "contract_amount": 1000,
+                    "line_id": "auto-2",
+                    "split_amount": 100,
+                    "line_raw_json": {},
+                },
+            ]
+        )
+        by_id = {row["line_id"]: row for row in rows}
+        self.assertEqual(by_id["auto-1"]["split_amount"], 450.0)
+        self.assertEqual(by_id["auto-2"]["split_amount"], 150.0)
+        self.assertEqual(sum(row["split_amount"] for row in rows), 1000.0)
 
 
 if __name__ == "__main__":

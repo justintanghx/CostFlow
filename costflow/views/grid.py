@@ -1807,6 +1807,8 @@ class _FrozenPaintTableView(QTableView):
     def set_frozen_count(self, n: int) -> None:
         vis = self._visible_cols()
         self._frozen_n = max(0, min(int(n or 0), max(len(vis) - 1, 0)))
+        if self._frozen_n > 0:
+            self.horizontalScrollBar().setValue(0)
         self._sync_header_frozen()
         self.viewport().update()
 
@@ -2947,6 +2949,13 @@ class Grid(QTableView):
         total = len(self._model.columns())
         n = max(0, min(n, total))
         self._frozen_count = n
+        if n > 0:
+            # A horizontal offset from the pre-freeze/pre-view layout leaves
+            # the first scrollable column underneath the painted frozen strip;
+            # only its tail remains visible and the group header looks shifted.
+            # Start the scrollable pane at its first column.  This is local
+            # presentation geometry only and performs no cloud read or write.
+            self.horizontalScrollBar().setValue(0)
         self._refresh_frozen()
 
     def _refresh_frozen(self) -> None:

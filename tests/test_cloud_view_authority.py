@@ -884,6 +884,87 @@ def test_budget_source_mismatch_is_preserved_and_localized_for_the_ui() -> None:
         set_language(previous)
 
 
+def test_cost_code_footer_uses_project_financial_contract_for_summary_metrics() -> None:
+    contract = build_financial_contract(
+        [
+            {
+                "project_id": "project",
+                "output_revision": 7,
+                "values": {
+                    "summary_budget_amount": 100,
+                    "summary_dynamic_cost": 150,
+                    "summary_incurred_cost": 120,
+                    "summary_pending_cost": 30,
+                    "summary_budget_overrun": 50,
+                    "summary_budget_surplus": 0,
+                    "summary_paid_amount": 80,
+                    "summary_remaining_payment": 70,
+                },
+            }
+        ],
+        scope_key="project",
+    )
+    row = GridRow(
+        row_id="scope:01-00-0000",
+        record_id=-1,
+        level=0,
+        is_group=True,
+        cells={},
+        raw_cells={
+            "__footer_own": {
+                "bg_amount": 90,
+                "subject_dynamic_cost": 110,
+                "subject_incurred_dynamic_cost": 100,
+                "subject_unincurred_dynamic_cost": 10,
+                "subject_budget_overrun": 20,
+                "subject_budget_surplus": 0,
+            }
+        },
+        footer_own={
+            "bg_amount": 90,
+            "subject_dynamic_cost": 110,
+            "subject_incurred_dynamic_cost": 100,
+            "subject_unincurred_dynamic_cost": 10,
+            "subject_budget_overrun": 20,
+            "subject_budget_surplus": 0,
+        },
+    )
+    columns = [
+        SimpleNamespace(
+            key=key,
+            is_amount=True,
+            is_percent=False,
+            no_footer_sum=False,
+        )
+        for key in (
+            "bg_amount",
+            "subject_dynamic_cost",
+            "subject_incurred_dynamic_cost",
+            "subject_unincurred_dynamic_cost",
+            "subject_budget_overrun",
+            "subject_budget_surplus",
+        )
+    ]
+
+    display = build_cloud_financial_display(
+        rows=[row],
+        columns=columns,
+        view_key="cost_code",
+        scope_key="project",
+        snapshot_revision="cost-code:r7",
+        financial_contract=contract,
+    )
+
+    assert display.footer_raw_cells == {
+        "bg_amount": 100.0,
+        "subject_dynamic_cost": 150.0,
+        "subject_incurred_dynamic_cost": 120.0,
+        "subject_unincurred_dynamic_cost": 30.0,
+        "subject_budget_overrun": 50.0,
+        "subject_budget_surplus": 0.0,
+    }
+
+
 def test_project_budget_composite_surfaces_detail_mismatch_after_cloud_readback(
     loaded_window,
     qapp,

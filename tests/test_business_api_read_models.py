@@ -1444,6 +1444,7 @@ def test_postgres_contract_ledger_scope_keeps_whole_contract_when_a_line_matches
                     "id": "contract-1",
                     "project_id": "project-2",
                     "contract_name": "Shared contract",
+                    "contract_amount": "100.00",
                     "revision": 4,
                 }
             ]
@@ -1454,7 +1455,8 @@ def test_postgres_contract_ledger_scope_keeps_whole_contract_when_a_line_matches
                     "contract_id": "contract-1",
                     "project_id": "project-1",
                     "scope_cost_code": "01-100",
-                    "split_amount": "25.00",
+                    "split_amount": "100.00",
+                    "line_raw_json": {"user_edited": True},
                     "revision": 4,
                 },
                 {
@@ -1462,7 +1464,8 @@ def test_postgres_contract_ledger_scope_keeps_whole_contract_when_a_line_matches
                     "contract_id": "contract-1",
                     "project_id": "project-2",
                     "scope_cost_code": "02-100",
-                    "split_amount": "75.00",
+                    "split_amount": "100.00",
+                    "line_raw_json": {"user_edited": False},
                     "revision": 4,
                 },
             ]
@@ -1474,6 +1477,9 @@ def test_postgres_contract_ledger_scope_keeps_whole_contract_when_a_line_matches
 
     assert [row["id"] for row in payload["contracts"]] == ["contract-1"]
     assert [row["id"] for row in payload["lines"]] == ["line-1", "line-2"]
+    assert [row["split_amount"] for row in payload["lines"]] == ["100.00", 0.0]
+    assert payload["lines"][1]["source_split_amount"] == "100.00"
+    assert payload["lines"][1]["split_amount_reconciled"] is True
     header_queries = [query for query, _params in observed if "cloud_contract_ledger.project_id" in query]
     assert header_queries
     assert all("or exists" in query for query in header_queries)

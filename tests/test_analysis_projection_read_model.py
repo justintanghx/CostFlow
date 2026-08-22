@@ -252,6 +252,90 @@ def test_cost_code_scope_alias_does_not_publish_a_duplicate_header(
     }
 
 
+def test_cost_code_runtime_binds_description_suffix_to_existing_financial_fact(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    group = SimpleNamespace(
+        row_id="cc-04-1400 Material",
+        is_group=True,
+        raw_cells={"cc_code": "04-1400 Material"},
+        cost_code_level=0,
+        level=0,
+        merge_group="cc-04-1400 Material",
+        cells={},
+        span_overrides={},
+        default_collapsed=False,
+        background="",
+        cell_backgrounds={},
+        cell_fg={},
+        cell_bold=set(),
+        tooltips={},
+    )
+    detail = SimpleNamespace(
+        row_id="material-leaf",
+        is_group=False,
+        raw_cells={},
+        cost_code_level=0,
+        level=1,
+        merge_group="cc-04-1400 Material",
+        cells={},
+        span_overrides={},
+        default_collapsed=False,
+        background="",
+        cell_backgrounds={},
+        cell_fg={},
+        cell_bold=set(),
+        tooltips={},
+    )
+    flow = {
+        "source_key": "speed_lark",
+        "record_key": "material-record",
+        "record_id": 1,
+        "row_id": "material-leaf",
+        "project_id": "project-1",
+        "recognized_cost_code": "04-1400",
+        "cost_code": "04-1400 Material",
+        "split_amount": 1560.42,
+    }
+    monkeypatch.setattr(
+        analysis_projections,
+        "_p1_presenter_rows",
+        lambda _scope, *, view_key: ([group, detail], {"material-leaf": flow}),
+    )
+
+    rows = analysis_projections._build_cost_code_rows(
+        {
+            "flows": [flow],
+            "entries": {},
+            "facts": {
+                "04-1400": {
+                    "level": 0,
+                    "budget_amount": 0,
+                    "dynamic_amount": 1560.42,
+                    "incurred_amount": 1560.42,
+                    "pending_amount": None,
+                    "budget_overrun": None,
+                    "budget_surplus": None,
+                    "footer_incurred_amount": 1560.42,
+                    "footer_pending_amount": 0,
+                    "footer_budget_overrun": 0,
+                    "footer_budget_surplus": 0,
+                    "footer_dynamic_amount": 1560.42,
+                }
+            },
+            "contract_displays": {},
+        }
+    )
+
+    assert [row["row_key"] for row in rows] == [
+        "scope:04-1400",
+        "detail:04-1400:speed_lark:material-record:material-leaf",
+    ]
+    assert rows[0]["values"]["subject_incurred_dynamic_cost"] == "1,560.42"
+    assert rows[1]["values"]["parent_row_key"] == "scope:04-1400"
+    assert rows[1]["values"]["cc_code"] == rows[0]["values"]["cc_code"]
+
+
 def test_cost_code_v1_wire_keeps_released_display_while_v2_uses_semantics() -> None:
     values = {
         "_exact_p1_display": True,
@@ -521,6 +605,14 @@ class _AnalysisRunner:
                     ),
                     "budget_cost_code_allocation_state": "verified",
                     "budget_version_id": f"budget-{project_id}",
+                    "summary_budget_amount": 50,
+                    "summary_dynamic_cost": 55,
+                    "summary_incurred_cost": 55,
+                    "summary_pending_cost": 0,
+                    "summary_budget_overrun": 5,
+                    "summary_budget_surplus": 0,
+                    "summary_paid_amount": 55,
+                    "summary_remaining_payment": 0,
                     "financial_by_cost_code": [
                         _financial_fact(
                             "01",
@@ -2623,6 +2715,51 @@ def test_cost_code_runtime_allows_one_source_row_under_multiple_cost_codes() -> 
         financial_contract=financial,
     )
     assert display.footer_raw_cells["split_amount"] == 55.0
+
+
+def test_cost_code_runtime_rejoins_legacy_alias_details_to_canonical_parent() -> None:
+    runner = _AnalysisRunner()
+    replacements = {
+        "01": "01",
+        "01-00": "01-21",
+        "01-00-0010": "01-21-0000",
+        "01-00-0020": "01-21-0016",
+    }
+    for row in runner.cost_code_rows:
+        row["code"] = replacements[row["code"]]
+    for project in runner.project_financial_rows.values():
+        for fact in project["values"]["financial_by_cost_code"]:
+            if fact["cost_code"] in replacements:
+                fact["cost_code"] = replacements[fact["cost_code"]]
+    runner.flow_rows[0]["recognized_cost_code"] = "001-2100 Allowances"
+    runner.flow_rows[0]["cost_code"] = "001-2100 Allowances"
+    runner.flow_rows[0]["flow_cost_code"] = "001-2100 Allowances"
+    runner.flow_rows[1]["recognized_cost_code"] = "01-21-0016"
+    runner.flow_rows[1]["cost_code"] = "01-21-0016"
+    runner.flow_rows[2]["recognized_cost_code"] = "01-21-0016"
+    runner.flow_rows[2]["cost_code"] = "01-21-0016"
+
+    native = read_analysis_projection(
+        runner,
+        org_id="local",
+        view_key="cost_code",
+        project_ids=("project-1",),
+        limit=250,
+        cursor="",
+    )
+    rows = native["rows"]
+    parent_index = next(
+        index for index, row in enumerate(rows) if row["row_key"] == "scope:01-21-0000"
+    )
+    detail = next(
+        row for row in rows if row["values"].get("row_id") == "leaf-labor-1"
+    )
+    detail_index = rows.index(detail)
+    assert detail_index == parent_index + 1
+    assert detail["values"]["parent_row_key"] == "scope:01-21-0000"
+    assert detail["values"]["scope_cost_code"] == "01-21-0000"
+    assert detail["values"]["cc_code"].startswith("01-21-0000")
+    assert not detail["values"]["cc_code"].startswith("001-")
 
 
 @pytest.mark.parametrize("same_page", [True, False])

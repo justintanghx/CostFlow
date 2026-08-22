@@ -236,6 +236,7 @@ def _metrics_contract_inputs(
           contract.contract_amount,contract.signed_date,contract.remark,
           contract.project_id as contract_project_id,
           line.id as line_id,line.scope_cost_code,line.split_amount,
+          line.raw_json as line_raw_json,
           coalesce(nullif(line.project_id,''),contract.project_id) as line_project_id
         from cloud_contract_ledger contract
         left join cloud_contract_ledger_lines line
@@ -249,8 +250,12 @@ def _metrics_contract_inputs(
         order by contract.created_at,contract.id,line.created_at,line.id""",
         (org_id, list(project_ids), list(project_ids)),
     )
+    from costflow.services.contract_ledger_split import (
+        reconcile_effective_contract_line_amounts,
+    )
+
     by_id: dict[str, dict[str, Any]] = {}
-    for raw in rows:
+    for raw in reconcile_effective_contract_line_amounts(rows):
         row = dict(raw)
         contract_id = _text(row.get("id"))
         if not contract_id:
@@ -972,6 +977,7 @@ def _load_cost_scope(
                    contract.project_id as contract_project_id,
                    line.id as line_id,line.project_id as line_project_id,
                    line.scope_cost_code,line.split_amount,
+                   line.raw_json as line_raw_json,
                    coalesce(project.project_name,
                             nullif(line.project_id,''),
                             contract.project_id) as contract_project_name
@@ -995,6 +1001,11 @@ def _load_cost_scope(
     )
     if len(contract_rows) > _ANALYSIS_INPUT_ROW_LIMIT:
         raise ReadModelUnavailable("contract ledger exceeds the bounded analysis input")
+    from costflow.services.contract_ledger_split import (
+        reconcile_effective_contract_line_amounts,
+    )
+
+    contract_rows = reconcile_effective_contract_line_amounts(contract_rows)
 
     project_master_rows = list(
         fetchall(
@@ -1687,6 +1698,33 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
     presenter_rows, flow_by_row_id = _p1_presenter_rows(scope, view_key="cost_code")
     entries = dict(scope.get("entries") or {})
     facts = dict(scope.get("facts") or {})
+    # Source/presenter rows may still carry a human suffix (``04-1400
+    # Material``) while the persisted financial fact is correctly keyed by
+    # ``04-1400``.  Dictionary entries are not guaranteed for every historical
+    # source code, so identity resolution must also recognize the finite set of
+    # authoritative fact keys.  This is display binding only: original source
+    # text remains in the private/source fields below.
+    authority_markers = (
+        "row_count",
+        "own_budget_amount",
+        "own_incurred_amount",
+        "own_paid_amount",
+        "own_contract_amount",
+        "budget_amount",
+        "incurred_amount",
+        "paid_amount",
+        "contract_amount",
+        "dynamic_amount",
+        "pending_amount",
+        "budget_overrun",
+        "budget_surplus",
+    )
+    identity_entries = {
+        code: {}
+        for code, fact in facts.items()
+        if any(fact.get(field) not in (None, "", 0, 0.0) for field in authority_markers)
+    }
+    identity_entries.update(entries)
     contracts = dict(scope.get("contract_displays") or {})
     rows: list[dict[str, Any]] = []
     group_stack: dict[int, str] = {}
@@ -1699,7 +1737,7 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
             if not code and source_row_id.startswith("cc-"):
                 code = source_row_id[3:]
             if code != UNCATEGORIZED_COST_CODE_BUCKET_ID:
-                code = _scope_cost_code(code, entries)
+                code = _scope_cost_code(code, identity_entries)
             level = _int(row.cost_code_level) or 3
             ancestors = code_ancestors(code)
             if ancestors:
@@ -1839,7 +1877,7 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
         flow = flow_by_row_id.get(source_row_id)
         if flow is None:
             raise ReadModelUnavailable("P1 presenter emitted an unbound Cost Code detail row")
-        parent_key = _cost_code_parent_key(row.merge_group, entries)
+        parent_key = _cost_code_parent_key(row.merge_group, identity_entries)
         parent = header_values.get(parent_key)
         if parent is None:
             raise ReadModelUnavailable("P1 presenter Cost Code hierarchy is incomplete")
@@ -1938,6 +1976,22 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
                 )
             }
         )
+        # The frozen presenter can still carry a historical display alias
+        # (for example ``001-2100 Allowances``) after the row has resolved to
+        # the canonical ``01-21-0000`` authority bucket.  A detail row must
+        # display the same Cost Code identity as its canonical parent.  The
+        # source-specific fields below continue to preserve the original
+        # imported text for diagnostics.
+        values.update(
+            {
+                "cc_code": parent.get("cc_code", ""),
+                "cc_desc_zh": parent.get("cc_desc_zh", ""),
+                "cost_code_description": parent.get("cost_code_description", ""),
+                "cost_code_description_zh": parent.get(
+                    "cost_code_description_zh", ""
+                ),
+            }
+        )
         stable = ":".join(
             (
                 values["source_key"],
@@ -1958,7 +2012,58 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
                 "values": values,
             }
         )
-    return rows
+    # A legacy alias can make P1 emit a second, late group header.  The
+    # duplicate header is suppressed above, but its detail rows previously
+    # retained the late presenter position.  That split one canonical group
+    # into distant blocks, so merged values appeared beneath unrelated Cost
+    # Codes while scrolling.  Rebuild the finite hierarchy from the already
+    # authoritative parent_row_key and keep every detail adjacent to its one
+    # canonical header.
+    headers_by_parent: dict[str, list[dict[str, Any]]] = {}
+    details_by_parent: dict[str, list[dict[str, Any]]] = {}
+    for item in rows:
+        item_values = item.get("values") or {}
+        parent_key = _text(item_values.get("parent_row_key"))
+        target = (
+            headers_by_parent
+            if _text(item_values.get("row_kind")) == "header"
+            else details_by_parent
+        )
+        target.setdefault(parent_key, []).append(item)
+
+    ordered: list[dict[str, Any]] = []
+    emitted: set[str] = set()
+
+    def append_header(item: dict[str, Any]) -> None:
+        row_key = _text(item.get("row_key"))
+        if not row_key or row_key in emitted:
+            return
+        emitted.add(row_key)
+        ordered.append(item)
+        for detail in details_by_parent.get(row_key, ()):
+            detail_key = _text(detail.get("row_key"))
+            if detail_key and detail_key not in emitted:
+                emitted.add(detail_key)
+                ordered.append(detail)
+        for child in headers_by_parent.get(row_key, ()):
+            append_header(child)
+
+    for root in headers_by_parent.get("", ()):
+        append_header(root)
+    # Preserve observability if malformed historical data contains an orphan;
+    # normal verified snapshots do not enter this fail-safe branch.
+    for item in rows:
+        item_key = _text(item.get("row_key"))
+        if item_key in emitted:
+            continue
+        if _text((item.get("values") or {}).get("row_kind")) == "header":
+            append_header(item)
+        else:
+            emitted.add(item_key)
+            ordered.append(item)
+    for position, item in enumerate(ordered):
+        item["_sort_key"] = f"{position:08d}"
+    return ordered
 
 
 def _build_empty_flow_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:

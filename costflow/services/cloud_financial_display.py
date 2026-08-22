@@ -23,6 +23,25 @@ _PRIMARY_DETAIL_AMOUNT = {
     "off_process_cost": "op_amount",
 }
 
+_PROJECT_METRIC_FOOTER_FIELDS = {
+    "cost_code": {
+        "bg_amount": "budget_amount",
+        "subject_dynamic_cost": "dynamic_cost",
+        "subject_incurred_dynamic_cost": "incurred_cost",
+        "subject_unincurred_dynamic_cost": "pending_cost",
+        "subject_budget_overrun": "budget_overrun",
+        "subject_budget_surplus": "budget_surplus",
+    },
+    "fee_category": {
+        "fee_budget_amount": "budget_amount",
+        "fee_dynamic_cost": "dynamic_cost",
+        "fee_incurred_dynamic_cost": "incurred_cost",
+        "fee_unincurred_dynamic_cost": "pending_cost",
+        "fee_budget_overrun": "budget_overrun",
+        "fee_budget_surplus": "budget_surplus",
+    },
+}
+
 
 class CloudFinancialDisplayError(ValueError):
     """Raised when a cloud financial display cannot be bound safely."""
@@ -105,16 +124,27 @@ def build_cloud_financial_display(
         values = _mapping(bound_footer.get("values"))
         totals = {key: _decimal(values.get(key)) for key in amount_keys if key in values}
         detail_count = int(bound_footer.get("total_count") or 0)
+    metrics = {
+        str(key): _float(_decimal(value))
+        for key, value in _mapping(contract.get("metrics")).items()
+    }
+    # Financial summary cells in the Cost Code/Fee Category footers describe
+    # the selected project scope, not a second sum of hierarchical presenter
+    # rows.  Parent/child ownership and uncategorized amounts can make that
+    # row-derived sum diverge from the one persisted financial contract.  Bind
+    # these six user-facing totals to the same project authority used by cards,
+    # widgets and Cost Summary; detail ``split_amount`` remains row-derived.
+    for footer_key, metric_key in _PROJECT_METRIC_FOOTER_FIELDS.get(
+        str(view_key or ""), {}
+    ).items():
+        if footer_key in amount_keys and metric_key in metrics:
+            totals[footer_key] = _decimal(metrics[metric_key])
     footer_cells = {key: _format_amount(value) for key, value in totals.items()}
     footer_raw = {key: _float(value) for key, value in totals.items()}
     primary_key = _PRIMARY_DETAIL_AMOUNT.get(str(view_key or ""), "")
     if primary_key not in totals:
         primary_key = next(iter(totals), "")
     detail_total = _float(totals.get(primary_key, Decimal()))
-    metrics = {
-        str(key): _float(_decimal(value))
-        for key, value in _mapping(contract.get("metrics")).items()
-    }
     revision = str(snapshot_revision or "").strip()
     contract_count = sum(1 for row in rows if _row_kind(row) == "contract")
     contract_line_count = sum(1 for row in rows if _row_kind(row) == "line")

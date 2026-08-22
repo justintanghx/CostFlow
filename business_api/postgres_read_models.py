@@ -2422,7 +2422,7 @@ class PostgresReadModelProvider:
         contract_ids = [
             _text(row.get("id")) for row in payload["contracts"] if _text(row.get("id"))
         ]
-        payload["lines"] = (
+        contract_lines = (
             [
                 _row_dict(row)
                 for row in self._fetchall(
@@ -2434,7 +2434,7 @@ class PostgresReadModelProvider:
                                   and coalesce(project.is_deleted,0)=0
                                   and nullif(btrim(project.project_name),'') is not null
                                 limit 1), '') as project_name,
-                              scope_cost_code, split_amount,
+                              scope_cost_code, split_amount, raw_json as line_raw_json,
                               revision, updated_at
                        from cloud_contract_ledger_lines
                        where org_id=%s and contract_id=any(%s)
@@ -2446,6 +2446,27 @@ class PostgresReadModelProvider:
             if contract_ids
             else []
         )
+        if contract_lines:
+            from costflow.services.contract_ledger_split import (
+                reconcile_effective_contract_line_amounts,
+            )
+
+            contract_amounts = {
+                _text(contract.get("id")): contract.get("contract_amount")
+                for contract in payload["contracts"]
+                if _text(contract.get("id"))
+            }
+            enriched_lines = [
+                {
+                    **line,
+                    "line_id": line.get("id"),
+                    "contract_amount": contract_amounts.get(_text(line.get("contract_id"))),
+                }
+                for line in contract_lines
+            ]
+            payload["lines"] = reconcile_effective_contract_line_amounts(enriched_lines)
+        else:
+            payload["lines"] = []
         payload["canonical_hash"] = _a8_canonical_hash(
             {key: value for key, value in payload.items() if key != "canonical_hash"}
         )
