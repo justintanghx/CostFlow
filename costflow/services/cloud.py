@@ -284,6 +284,10 @@ class CloudClient:
     def __init__(self, db: Database, *, admin_api_url: str | None = None):
         self.db = db
         self._auth_lock = threading.RLock()
+        # supabase-py refreshes its in-memory session independently.  Serialize
+        # adoption of those rotated tokens so Business/Admin callers never race
+        # while publishing an access/refresh-token pair.
+        self._session_refresh_lock = threading.Lock()
         self._admin_api_url_override = str(admin_api_url or "").strip().rstrip("/")
         self._client = None
         self._user_id: Optional[str] = None
@@ -470,7 +474,79 @@ class CloudClient:
             }
             self._session_ready = True
 
-    def _current_auth_context(self) -> _AuthContext | None:
+    @staticmethod
+    def _jwt_subject(access_token: str) -> str:
+        """Return the unverified JWT subject for same-session correlation only.
+
+        Server endpoints still perform signature and claim verification.  This
+        local value is used solely to prevent adopting a refreshed SDK session
+        belonging to a different user.
+        """
+        import base64
+        import json
+
+        try:
+            payload = str(access_token or "").split(".", 2)[1]
+            payload += "=" * (-len(payload) % 4)
+            claims = json.loads(base64.urlsafe_b64decode(payload).decode("utf-8"))
+            return str(claims.get("sub") or "").strip()
+        except Exception:
+            return ""
+
+    def _synchronize_supabase_session(self) -> None:
+        """Adopt access/refresh tokens rotated by supabase-py's auto-refresh.
+
+        The Business API publishes a session only after authoritative heartbeat
+        and scope checks.  supabase-py subsequently owns refresh-token rotation;
+        without this bridge, Admin heartbeat and Business clients keep sending
+        the original one-hour JWT even though the SDK has already refreshed it.
+        """
+        with self._auth_lock:
+            if (
+                not self._session_ready
+                or not self._user_id
+                or not self._business_refresh_token
+                or self._business_access_token.count(".") != 2
+            ):
+                return
+            expected_user_id = str(self._user_id)
+
+        with self._session_refresh_lock:
+            with self._auth_lock:
+                if not self._session_ready or str(self._user_id or "") != expected_user_id:
+                    return
+            try:
+                # get_session() is local when the JWT is current and performs
+                # the SDK's supported refresh flow when it is near expiry.
+                session = self._ensure_client().auth.get_session()
+            except Exception as exc:
+                log.warning("cloud session token synchronization failed: %s", type(exc).__name__)
+                return
+            if session is None:
+                return
+            session = getattr(session, "session", None) or session
+            access_token = str(getattr(session, "access_token", "") or "").strip()
+            refresh_token = str(getattr(session, "refresh_token", "") or "").strip()
+            session_user = getattr(session, "user", None)
+            refreshed_user_id = str(getattr(session_user, "id", "") or "").strip()
+            if not refreshed_user_id:
+                refreshed_user_id = self._jwt_subject(access_token)
+            if not access_token or not refresh_token:
+                return
+            if refreshed_user_id != expected_user_id:
+                raise CloudSessionReadyError(
+                    "refreshed authentication identity does not match the active session",
+                    code="session_refresh_identity_mismatch",
+                )
+            with self._auth_lock:
+                if not self._session_ready or str(self._user_id or "") != expected_user_id:
+                    return
+                self._business_access_token = access_token
+                self._business_refresh_token = refresh_token
+
+    def _current_auth_context(self, *, synchronize: bool = True) -> _AuthContext | None:
+        if synchronize:
+            self._synchronize_supabase_session()
         with self._auth_lock:
             if not self._business_access_token or not self._user_id:
                 return None
@@ -1051,6 +1127,7 @@ class CloudClient:
 
         Remembered identity alone never publishes this token.
         """
+        self._synchronize_supabase_session()
         with self._auth_lock:
             if self._session_ready and self._business_access_token:
                 return self._business_access_token

@@ -369,6 +369,94 @@ def test_cloud_client_only_becomes_session_ready_after_explicit_active_heartbeat
         db.close()
 
 
+def test_cloud_client_adopts_supabase_rotated_tokens_for_business_and_heartbeat(tmp_path):
+    from types import SimpleNamespace
+
+    from costflow.db import open_db
+    from costflow.services.cloud import CloudClient
+
+    old_token = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1MSJ9.old"
+    new_token = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1MSJ9.new"
+
+    class _Auth:
+        calls = 0
+
+        def get_session(self):
+            self.calls += 1
+            return SimpleNamespace(
+                access_token=new_token,
+                refresh_token="refresh-2",
+                user=SimpleNamespace(id="u1"),
+            )
+
+    class _Supabase:
+        auth = _Auth()
+
+    db = open_db(str(tmp_path / "cloud.db"))
+    client = CloudClient(db)
+    client._client = _Supabase()
+    client._business_access_token = old_token
+    client._business_refresh_token = "refresh-1"
+    client._user_id = "u1"
+    client._user_email = "justin@costflow.local"
+    client._username = "justin"
+    client._user_role = "editor"
+    client._org_id = "org1"
+    client._project_ids = ("p1",)
+    client._session_ready = True
+    admin_calls = []
+    client._admin_request = lambda method, path, payload, *, access_token=None: (
+        admin_calls.append((method, path, payload, access_token))
+        or _server_ready()
+    )
+    try:
+        assert client._access_token() == new_token
+        assert client._business_refresh_token == "refresh-2"
+        client.session_heartbeat()
+    finally:
+        db.close()
+
+    assert _Supabase.auth.calls == 2
+    assert admin_calls[0][1] == "/sessions/heartbeat"
+    assert admin_calls[0][3] == new_token
+
+
+def test_cloud_client_rejects_rotated_session_for_another_user(tmp_path):
+    from types import SimpleNamespace
+
+    import pytest
+
+    from costflow.db import open_db
+    from costflow.services.cloud import CloudClient, CloudSessionReadyError
+
+    class _Auth:
+        def get_session(self):
+            return SimpleNamespace(
+                access_token="eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1MiJ9.new",
+                refresh_token="refresh-2",
+                user=SimpleNamespace(id="u2"),
+            )
+
+    class _Supabase:
+        auth = _Auth()
+
+    db = open_db(str(tmp_path / "cloud.db"))
+    client = CloudClient(db)
+    client._client = _Supabase()
+    client._business_access_token = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1MSJ9.old"
+    client._business_refresh_token = "refresh-1"
+    client._user_id = "u1"
+    client._session_ready = True
+    try:
+        with pytest.raises(CloudSessionReadyError) as exc_info:
+            client._access_token()
+        assert exc_info.value.code == "session_refresh_identity_mismatch"
+        assert client._business_access_token.endswith(".old")
+        assert client._business_refresh_token == "refresh-1"
+    finally:
+        db.close()
+
+
 def test_cloud_client_hides_auth_identity_until_heartbeat_and_scope_are_ready(tmp_path):
     import pytest
 
