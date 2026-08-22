@@ -108,9 +108,12 @@ class FrozenSingleControlTest(unittest.TestCase):
 
     def test_frozen_survives_apply_state_refresh(self):
         self.g.set_frozen_count(2)
+        self.g.horizontalScrollBar().setValue(80)
+        self.assertGreater(self.g.horizontalScrollBar().value(), 0)
         self.g.apply_state(rows=_cc_rows(), mode=ViewMode.COST_CODE, frozen_count=2)
         vis = self.g._visible_logical_columns()
         self.assertEqual(self.g._header._frozen_cols, vis[:2])
+        self.assertEqual(self.g.horizontalScrollBar().value(), 0)
 
     def test_frozen_cell_rect_fixed_under_hscroll(self):
         vis = self.g._visible_logical_columns()

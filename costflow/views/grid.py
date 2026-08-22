@@ -2702,6 +2702,14 @@ class Grid(QTableView):
             self._frozen_count = max(0, min(int(frozen_count), total))
         self.set_footer_row(footer)  # 条7: 钉住的底部合计浮层(自愈对齐, 不滚到底也可见)
         self._apply_column_widths()
+        if self._frozen_count > 0:
+            # ``apply_state`` restores the device-local freeze count directly
+            # instead of calling ``set_frozen_count``.  A view switch can
+            # therefore inherit the previous view's pixel scroll offset and
+            # expose only the tail of the first scrollable column beside the
+            # frozen divider.  Reset after the new schema/widths are final so
+            # every shared Grid view starts at an aligned freeze boundary.
+            self.horizontalScrollBar().setValue(0)
         self._apply_spans()
         self._sync_frozen_view()
         self._update_footer_geometry()
