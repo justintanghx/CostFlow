@@ -23,7 +23,7 @@ from costflow.views.presenter import _code_budget_own
 
 
 class BudgetFooterPresentationTest(unittest.TestCase):
-    def test_footer_labels_summary_and_detail_totals_without_concatenation(self):
+    def test_footer_labels_source_and_authoritative_totals_without_concatenation(self):
         from costflow.services.i18n import current_language, set_language
         from costflow.views.budget_sheet import _budget_footer_text
 
@@ -32,10 +32,10 @@ class BudgetFooterPresentationTest(unittest.TestCase):
             set_language("zh")
             self.assertEqual(
                 _budget_footer_text(1630774.02, 1630774.02),
-                "预算金额 1,630,774.02 | 明细合计 1,630,774.02",
+                "源表总计 1,630,774.02 | 权威预算（明细重算）1,630,774.02",
             )
             self.assertIn(
-                "汇总金额与明细合计不一致",
+                "源表总计与明细重算不一致",
                 _budget_footer_text(1630774.02, 1600000.0),
             )
         finally:
