@@ -94,6 +94,7 @@ class ProjectBudgetWorkbookWidget(QWidget):
         self.tabs = QTabWidget(self)
         self.tabs.setTabPosition(QTabWidget.TabPosition.North)
         self.tabs.setDocumentMode(True)
+        self.tabs.currentChanged.connect(self._materialize_authoritative_tab)
         # 右键项目标签 → 版本历史 / 重挂 / 软删除 (汇总表标签 idx 0 不弹菜单)
         self.tabs.tabBar().setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.tabs.tabBar().customContextMenuRequested.connect(self._on_tab_menu)
@@ -105,6 +106,7 @@ class ProjectBudgetWorkbookWidget(QWidget):
         self._authoritative_payload = None
         self._authoritative_actions: dict[str, dict] = {}
         self._authoritative_submit = None
+        self._authoritative_lazy_versions: dict[str, dict] = {}
         # Loading is explicit at the controller authority boundary. Constructing
         # MainWindow before cloud session admission must not hydrate a hidden
         # workbook from a legacy local business database.
@@ -307,6 +309,10 @@ class ProjectBudgetWorkbookWidget(QWidget):
             for version_id, descriptor in action_descriptors.items()
         }
         self._authoritative_submit = submit_action
+        self._authoritative_lazy_versions = {
+            str(version.get("version_id") or ""): dict(version)
+            for version in current_versions
+        }
         self._render_authoritative()
 
     def clear_authoritative(self) -> None:
@@ -314,7 +320,65 @@ class ProjectBudgetWorkbookWidget(QWidget):
         self._authoritative_payload = None
         self._authoritative_actions = {}
         self._authoritative_submit = None
+        self._authoritative_lazy_versions = {}
         self.tabs.clear()
+
+    def _build_authoritative_sheet(self, current: dict) -> BudgetSheetWidget:
+        version_id = str(current.get("version_id") or "")
+        payload = self._authoritative_payload or {}
+        project_id = str(
+            current.get("project_id") or payload.get("project_id") or ""
+        )
+        descriptor = self._authoritative_actions.get(version_id)
+        editable = bool(
+            descriptor and "update_current" in (descriptor.get("operations") or ())
+        )
+        dao = (
+            _AuthoritativeBudgetMutationAdapter(
+                descriptor=descriptor,
+                submit_action=self._authoritative_submit,
+            )
+            if editable
+            else None
+        )
+        sheet = BudgetSheetWidget(
+            parse_version_row(current),
+            parent=self,
+            dao=dao,
+            index=None,
+            org_id="cloud",
+            editable=editable,
+        )
+        sheet.setProperty("project_id", project_id)
+        return sheet
+
+    def _materialize_authoritative_tab(self, index: int) -> None:
+        """Build only the selected cloud budget sheet, never all project sheets."""
+        if index <= 0 or not self._authoritative_lazy_versions:
+            return
+        placeholder = self.tabs.widget(index)
+        if placeholder is None or isinstance(placeholder, BudgetSheetWidget):
+            return
+        version_id = str(
+            placeholder.property("costflow_authoritative_version_id") or ""
+        )
+        current = self._authoritative_lazy_versions.get(version_id)
+        if not isinstance(current, dict):
+            return
+        text = self.tabs.tabText(index)
+        tooltip = self.tabs.tabToolTip(index)
+        visible = self.tabs.isTabVisible(index)
+        sheet = self._build_authoritative_sheet(current)
+        prior = self.tabs.blockSignals(True)
+        try:
+            self.tabs.removeTab(index)
+            self.tabs.insertTab(index, sheet, text)
+            self.tabs.setTabToolTip(index, tooltip)
+            self.tabs.setTabVisible(index, visible)
+            self.tabs.setCurrentIndex(index)
+        finally:
+            self.tabs.blockSignals(prior)
+        placeholder.deleteLater()
 
     def _render_authoritative(self) -> None:
         from costflow.services.i18n import t as _t
@@ -337,32 +401,13 @@ class ProjectBudgetWorkbookWidget(QWidget):
         for current in current_versions:
             version_id = str(current.get("version_id") or "")
             current_project_id = str(current.get("project_id") or project_id)
-            descriptor = self._authoritative_actions.get(version_id)
-            editable = bool(
-                descriptor
-                and "update_current" in (descriptor.get("operations") or ())
-            )
-            dao = (
-                _AuthoritativeBudgetMutationAdapter(
-                    descriptor=descriptor,
-                    submit_action=self._authoritative_submit,
-                )
-                if editable
-                else None
-            )
-            sheet = BudgetSheetWidget(
-                parse_version_row(current),
-                parent=self,
-                dao=dao,
-                index=None,
-                org_id="cloud",
-                editable=editable,
-            )
-            sheet.setProperty("project_id", current_project_id)
+            placeholder = QWidget(self)
+            placeholder.setProperty("project_id", current_project_id)
+            placeholder.setProperty("costflow_authoritative_version_id", version_id)
             full = self._tab_label(current_project_id, "")
             fm = QFontMetrics(self.tabs.font())
             index = self.tabs.addTab(
-                sheet,
+                placeholder,
                 fm.elidedText(full, Qt.TextElideMode.ElideRight, 160),
             )
             self.tabs.setTabToolTip(index, full)
@@ -372,6 +417,7 @@ class ProjectBudgetWorkbookWidget(QWidget):
         self.btn_summary.setVisible(organization_scope or not current_versions)
         if current_versions:
             self.tabs.setCurrentIndex(0 if organization_scope else 1)
+            self._materialize_authoritative_tab(self.tabs.currentIndex())
         self.btn_restore.setEnabled(False)
         self._status.setText(
             _t("wd.budget.status_count").format(n=count)

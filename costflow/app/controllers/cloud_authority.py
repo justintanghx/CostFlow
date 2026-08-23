@@ -93,7 +93,6 @@ def _budget_allocation_warning_identity(display, scope) -> str:
             "project_ids": sorted(
                 str(value) for value in (getattr(scope, "project_ids", ()) or ())
             ),
-            "view_key": str(getattr(scope, "view_key", "") or ""),
         },
         "warnings": [
             {

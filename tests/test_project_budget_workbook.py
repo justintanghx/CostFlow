@@ -269,6 +269,10 @@ def test_authoritative_org_workbook_renders_each_project_current_budget(qapp, db
             "P1",
             "P2",
         ]
+        assert [
+            wb.tabs.widget(index).property("costflow_authoritative_version_id")
+            for index in (1, 2)
+        ] == ["P1-v1", "P2-v1"]
         assert [wb.tabs.tabToolTip(index) for index in (1, 2)] == [
             "100 Main St",
             "200 Oak Ave",
@@ -284,6 +288,10 @@ def test_authoritative_org_workbook_renders_each_project_current_budget(qapp, db
             "100.00",
             "200.00",
         ]
+        assert wb.select_project_tab("P2")
+        qapp.processEvents()
+        assert wb.tabs.widget(2).__class__.__name__ == "BudgetSheetWidget"
+        assert wb.tabs.widget(1).__class__.__name__ == "QWidget"
     finally:
         wb.deleteLater()
 

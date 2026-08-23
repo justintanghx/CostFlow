@@ -12,7 +12,10 @@ from PyQt6.QtCore import QEvent, QItemSelectionModel, QObject, Qt
 from PyQt6.QtWidgets import QMessageBox, QPushButton
 
 from business_api.financial_consistency import build_financial_contract
-from costflow.app.controllers.cloud_authority import _budget_allocation_warning_message
+from costflow.app.controllers.cloud_authority import (
+    _budget_allocation_warning_identity,
+    _budget_allocation_warning_message,
+)
 from costflow.services.cloud_financial_display import (
     CloudFinancialDisplayError,
     build_cloud_financial_display,
@@ -1006,6 +1009,14 @@ def test_project_budget_composite_surfaces_detail_mismatch_after_cloud_readback(
     assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
     expected = _budget_allocation_warning_message(window._v2_cloud_financial_display)
     assert expected
+    identity = _budget_allocation_warning_identity(
+        window._v2_cloud_financial_display,
+        scope,
+    )
+    assert identity == _budget_allocation_warning_identity(
+        window._v2_cloud_financial_display,
+        replace(scope, view_key="cost_code"),
+    )
     assert window.lbl_table_hint.text() == expected
     assert not window._v2_data_state_banner.isHidden()
     assert window._v2_data_state_banner.text() == expected
