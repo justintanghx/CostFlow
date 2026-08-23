@@ -2103,6 +2103,11 @@ class HttpxCloudRuntimeAdapter:
                 verify=verify,
                 timeout=timeout_seconds,
                 headers={"Accept-Encoding": "gzip"},
+                # CostFlow first-party API traffic must not be redirected through
+                # machine/user proxy settings.  Besides leaking loopback traffic,
+                # inherited proxies can leave snapshot and SSE workers waiting on
+                # an unrelated endpoint indefinitely.
+                trust_env=False,
             )
         self._client = client
 

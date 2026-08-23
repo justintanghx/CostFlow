@@ -9,6 +9,32 @@ from collections.abc import Iterable
 import pytest
 
 
+def test_httpx_cloud_runtime_ignores_machine_proxy_environment(monkeypatch):
+    from costflow.services.cloud_runtime import HttpxCloudRuntimeAdapter, SessionReady
+
+    captured = {}
+
+    class _Client:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+        def close(self):
+            return None
+
+    import httpx
+
+    monkeypatch.setattr(httpx, "Client", _Client)
+    adapter = HttpxCloudRuntimeAdapter(
+        base_url="http://127.0.0.1:62730",
+        token_provider=lambda: "token",
+        session_id_provider=lambda: "session",
+        session_registrar=lambda: SessionReady("user", "session", True),
+    )
+    adapter.close()
+
+    assert captured["trust_env"] is False
+
+
 class _Protector:
     def protect(self, plaintext: bytes) -> bytes:
         return b"protected:" + plaintext
