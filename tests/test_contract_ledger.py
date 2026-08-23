@@ -432,13 +432,21 @@ class ContractLedgerDAOTest(unittest.TestCase):
         edited = next(ln for ln in self.dao.lines_for(cid) if str(ln["id"]) == lid)
         self.assertEqual(float(edited["split_amount"]), 250.0)
         self.assertTrue(json.loads(edited["raw_json"])["user_edited"])
-        # 改合同金额触发重算 → 用户行 250 保留, 其余自动行刷新
+        # 改合同金额触发重算 → 用户行 250 保留, 其余自动行只分剩余 550。
+        # 不能继续按整份合同生成 3 x 200，否则合同会累计成 850。
         w._v2_save_contract_ledger_field(f"ledger-{cid}::", "led_contract_amount", "", "800")
         after = self.dao.lines_for(cid)
         survivor = next(ln for ln in after if str(ln["id"]) == lid)
         self.assertEqual(float(survivor["split_amount"]), 250.0)
         autos = [ln for ln in after if str(ln["id"]) != lid]
-        self.assertTrue(all(abs(float(ln["split_amount"]) - 200.0) < 0.01 for ln in autos))
+        auto_amounts = [round(float(ln["split_amount"]), 2) for ln in autos]
+        self.assertEqual(len(auto_amounts), 3)
+        self.assertAlmostEqual(sum(auto_amounts), 550.0, places=2)
+        self.assertAlmostEqual(
+            float(survivor["split_amount"]) + sum(auto_amounts),
+            800.0,
+            places=2,
+        )
 
     def test_recognize_all_skips_user_edited_contract(self):
         # bug#4(owner 铁律 2026-06-27): 用户改过明细码的合同, 自动重识别(重算/切视角触发)不再从
