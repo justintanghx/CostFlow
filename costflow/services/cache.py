@@ -25,7 +25,6 @@ import threading
 import time
 import zipfile
 from dataclasses import dataclass
-from typing import List, Optional
 
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
@@ -38,6 +37,57 @@ LOCKFILE = ".unclean"
 PREFS_FILENAME = "user_prefs.json"
 KEEP_LAST = 30
 INTERVAL_MS = 10 * 60 * 1000   # 10 minutes
+_DEVICE_PREFS_LOCK = threading.RLock()
+
+
+def _device_user_prefs_path(script_dir: str) -> tuple[str, str]:
+    base_state = state_dir(script_dir)
+    user = getpass.getuser() or "default"
+    safe_user = re.sub(r"[^A-Za-z0-9_.-]+", "_", user) or "default"
+    path = os.path.join(base_state, f"user_prefs_{safe_user}.json")
+    legacy_path = os.path.join(base_state, PREFS_FILENAME)
+    if not os.path.isfile(path) and os.path.isfile(legacy_path):
+        try:
+            shutil.copyfile(legacy_path, path)
+        except OSError:
+            pass
+    return safe_user, path
+
+
+def get_device_user_pref(script_dir: str, key: str, default=None):
+    """Read one presentation preference without constructing legacy caches."""
+    _, path = _device_user_prefs_path(script_dir)
+    with _DEVICE_PREFS_LOCK:
+        if not os.path.isfile(path):
+            return default
+        try:
+            with open(path, encoding="utf-8") as fh:
+                data = json.load(fh)
+        except (OSError, json.JSONDecodeError):
+            return default
+        return data.get(key, default) if isinstance(data, dict) else default
+
+
+def set_device_user_pref(script_dir: str, key: str, value) -> None:
+    """Persist one presentation preference without cloud or business I/O."""
+    _, path = _device_user_prefs_path(script_dir)
+    with _DEVICE_PREFS_LOCK:
+        data: dict = {}
+        if os.path.isfile(path):
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    loaded = json.load(fh)
+                if isinstance(loaded, dict):
+                    data = loaded
+            except (OSError, json.JSONDecodeError):
+                pass
+        data[str(key)] = value
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump(data, fh, ensure_ascii=False, indent=2)
+        except OSError as exc:
+            print(f"set_device_user_pref error: {exc}")
 
 
 @dataclass
@@ -61,18 +111,9 @@ class AutoCacheService(QObject):
         self.lock_path = os.path.join(base_state, LOCKFILE)
         # 按当前 OS 用户名隔离 user_prefs：多人共用同一份脚本目录（例如 Google Drive
         # 同步文件夹）时也能保持筛选/列偏好独立。
-        user = getpass.getuser() or "default"
-        safe_user = re.sub(r"[^A-Za-z0-9_.-]+", "_", user) or "default"
+        safe_user, prefs_path = _device_user_prefs_path(script_dir)
         self.prefs_user = safe_user
-        user_prefs_name = f"user_prefs_{safe_user}.json"
-        self.prefs_path = os.path.join(base_state, user_prefs_name)
-        # 首次启动若仅存在历史共享文件，则迁移给当前用户作为初始值。
-        legacy_prefs = os.path.join(base_state, PREFS_FILENAME)
-        if not os.path.isfile(self.prefs_path) and os.path.isfile(legacy_prefs):
-            try:
-                shutil.copyfile(legacy_prefs, self.prefs_path)
-            except OSError:
-                pass
+        self.prefs_path = prefs_path
         os.makedirs(self.cache_dir, exist_ok=True)
         self._lock = threading.RLock()
         self._dirty = False
@@ -122,7 +163,7 @@ class AutoCacheService(QObject):
         with self._lock:
             self._dirty = True
 
-    def snapshot(self, *, force: bool = False) -> Optional[str]:
+    def snapshot(self, *, force: bool = False) -> str | None:
         with self._lock:
             if not force and not self._dirty:
                 return None
@@ -192,8 +233,8 @@ class AutoCacheService(QObject):
             except OSError:
                 pass
 
-    def _list_snapshots(self) -> List[CacheSnapshot]:
-        out: List[CacheSnapshot] = []
+    def _list_snapshots(self) -> list[CacheSnapshot]:
+        out: list[CacheSnapshot] = []
         if not os.path.isdir(self.cache_dir):
             return out
         for name in os.listdir(self.cache_dir):
@@ -213,7 +254,7 @@ class AutoCacheService(QObject):
         if not os.path.isfile(self.prefs_path):
             return {}
         try:
-            with open(self.prefs_path, "r", encoding="utf-8") as fh:
+            with open(self.prefs_path, encoding="utf-8") as fh:
                 data = json.load(fh)
                 return data if isinstance(data, dict) else {}
         except (OSError, json.JSONDecodeError):
@@ -238,7 +279,7 @@ class AutoCacheService(QObject):
             self._save_prefs(data)
 
     # ---- recovery -------------------------------------------------------
-    def offer_recovery(self) -> Optional[CacheSnapshot]:
+    def offer_recovery(self) -> CacheSnapshot | None:
         """If lockfile is present from previous run, return the newest snapshot."""
         if not os.path.isfile(self.lock_path):
             return None
@@ -248,7 +289,7 @@ class AutoCacheService(QObject):
         return snaps[-1]
 
     # ---- public helpers used by UI -----------------------------------------
-    def list_snapshots(self) -> List[CacheSnapshot]:
+    def list_snapshots(self) -> list[CacheSnapshot]:
         """Return all cached snapshots sorted oldest -> newest."""
         return self._list_snapshots()
 
@@ -259,11 +300,11 @@ class AutoCacheService(QObject):
         """Copy a snapshot zip to ``dest_path``. Raises on failure."""
         shutil.copyfile(src_path, dest_path)
 
-    def snapshot_now(self) -> Optional[str]:
+    def snapshot_now(self) -> str | None:
         """Synchronously create a snapshot and return its path."""
         return self.snapshot(force=True)
 
-    def protected_cells_dump(self) -> List[dict]:
+    def protected_cells_dump(self) -> list[dict]:
         """Return user-protected ``cell_state`` rows (``is_user_modified=1``)
         as plain dicts for read-only inspection."""
         try:

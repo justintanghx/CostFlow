@@ -37,9 +37,13 @@ class _FakeCache:
 class _Ctrl(GridMixin):
     """只装两个助手需要的依赖, 不跑 GridMixin 其它初始化。"""
 
-    def __init__(self, db, cache):
+    def __init__(self, db, cache, script_dir=None):
         self._costflow_db = db
         self._costflow_cache = cache
+        self._script_dir = str(script_dir or "")
+
+    def script_dir(self):
+        return self._script_dir
 
 
 def test_set_writes_both_local_and_cloud_mirror(tmp_path):
@@ -127,3 +131,17 @@ def test_frozen_columns_device_local_helpers_never_write_cloud_mirror(tmp_path):
     )
     assert db.fetchall("SELECT entity_type FROM sync_queue") == []
     db.close()
+
+
+def test_device_local_helpers_persist_when_cloud_authority_skips_legacy_cache(tmp_path):
+    ctrl = _Ctrl(None, None, tmp_path)
+
+    ctrl._v2_local_display_pref_set(
+        "dismissed_data_state_warning_ids",
+        {"qa-user": ["warning-identity"]},
+    )
+
+    restarted = _Ctrl(None, None, tmp_path)
+    assert restarted._v2_local_display_pref_get(
+        "dismissed_data_state_warning_ids"
+    ) == {"qa-user": ["warning-identity"]}

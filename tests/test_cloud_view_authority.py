@@ -1069,8 +1069,11 @@ def test_project_budget_composite_surfaces_detail_mismatch_after_cloud_readback(
         lambda: getattr(window._v2_cloud_snapshot, "revision", "")
         == "project_budget:warning-r2",
     )
-    assert not window._v2_data_state_banner.isHidden()
-    assert "1,300.00" in window._v2_data_state_banner.text()
+    assert identity == _budget_allocation_warning_identity(
+        window._v2_cloud_financial_display,
+        scope,
+    )
+    assert window._v2_data_state_banner.isHidden()
 
 
 def test_contract_ledger_summary_reports_parent_contracts_and_split_lines() -> None:

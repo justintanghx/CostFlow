@@ -4728,20 +4728,25 @@ class GridMixin:
     def _v2_local_display_pref_set(self, key: str, value) -> None:
         """Persist a device-local presentation preference without cloud I/O."""
         cache = getattr(self, "_costflow_cache", None)
-        if cache is None:
-            return
         try:
-            cache.set_user_pref(str(key), value)
+            if cache is not None:
+                cache.set_user_pref(str(key), value)
+                return
+            from costflow.services.cache import set_device_user_pref
+
+            set_device_user_pref(self.script_dir(), str(key), value)
         except Exception as e:
             print(f"_v2_local_display_pref_set warning: {e}")
 
     def _v2_local_display_pref_get(self, key: str, default=None):
         """Read a device-local presentation preference without cloud I/O."""
         cache = getattr(self, "_costflow_cache", None)
-        if cache is None:
-            return default
         try:
-            return cache.get_user_pref(str(key), default)
+            if cache is not None:
+                return cache.get_user_pref(str(key), default)
+            from costflow.services.cache import get_device_user_pref
+
+            return get_device_user_pref(self.script_dir(), str(key), default)
         except Exception as e:
             print(f"_v2_local_display_pref_get warning: {e}")
             return default

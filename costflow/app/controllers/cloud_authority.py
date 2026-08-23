@@ -80,7 +80,7 @@ def _budget_allocation_warning_message(display) -> str:
 
 
 def _budget_allocation_warning_identity(display, scope) -> str:
-    """Stable semantic identity for one user-dismissible budget discrepancy."""
+    """Stable category-and-scope identity for one user-dismissible warning."""
     warnings = tuple(getattr(display, "budget_warnings", ()) or ())
     if not warnings:
         return ""
@@ -94,20 +94,6 @@ def _budget_allocation_warning_identity(display, scope) -> str:
                 str(value) for value in (getattr(scope, "project_ids", ()) or ())
             ),
         },
-        "warnings": [
-            {
-                "code": str(warning.get("code") or ""),
-                "project_id": str(warning.get("project_id") or ""),
-                "source_declared_total": str(
-                    warning.get("source_declared_total") or "0"
-                ),
-                "calculated_detail_total": str(
-                    warning.get("calculated_detail_total") or "0"
-                ),
-                "difference": str(warning.get("difference") or "0"),
-            }
-            for warning in warnings
-        ],
     }
     encoded = json.dumps(payload, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
@@ -2922,7 +2908,7 @@ class CloudAuthorityMixin:
         self._v2_set_data_state_banner(str(message), tone="error")
 
     def _v2_data_state_warning_is_dismissed(self, identity: str) -> bool:
-        """Return whether the current user dismissed this exact warning payload."""
+        """Return whether the current user dismissed this warning category/scope."""
         clean_identity = str(identity or "").strip()
         if not clean_identity:
             return False
@@ -2937,7 +2923,7 @@ class CloudAuthorityMixin:
         return clean_identity in identities if isinstance(identities, (list, tuple)) else False
 
     def _v2_dismiss_data_state_banner(self) -> None:
-        """Dismiss only the exact warning for this user, scope, and mismatch values."""
+        """Dismiss this warning category and scope for the current user."""
         identity = str(
             self.__dict__.get("_v2_data_state_banner_dismissal_identity") or ""
         ).strip()
