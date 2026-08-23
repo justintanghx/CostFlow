@@ -229,15 +229,19 @@ def test_authoritative_org_workbook_renders_each_project_current_budget(qapp, db
             "version_id": f"{project_id}-v1",
             "is_current": 1,
             "revision": 1,
+            "authoritative_budget_amount": amount,
         }
-        for project_id in ("P1", "P2")
+        for project_id, amount in (("P1", 100.0), ("P2", 200.0))
     ]
     payload = {
         "schema_version": "project_budget_widget.v1",
         "project_id": "__org__",
         "project_ids": ["P1", "P2"],
         "versions": versions,
-        "tabs": [],
+        "tabs": [
+            {"project_id": "P1", "tab_alias": "100 Main St"},
+            {"project_id": "P2", "tab_alias": "200 Oak Ave"},
+        ],
         "current_version_id": "",
         "current_version": None,
         "current_versions": versions,
@@ -264,6 +268,21 @@ def test_authoritative_org_workbook_renders_each_project_current_budget(qapp, db
         assert [wb.tabs.widget(index).property("project_id") for index in (1, 2)] == [
             "P1",
             "P2",
+        ]
+        assert [wb.tabs.tabToolTip(index) for index in (1, 2)] == [
+            "100 Main St",
+            "200 Oak Ave",
+        ]
+        summary = wb.tabs.widget(0)
+        assert summary.src.rowCount() == 2
+        assert [summary.src.item(row, 0).text() for row in range(2)] == ["P1", "P2"]
+        assert [summary.src.item(row, 1).text() for row in range(2)] == [
+            "100 Main St",
+            "200 Oak Ave",
+        ]
+        assert [summary.src.item(row, 7).text() for row in range(2)] == [
+            "100.00",
+            "200.00",
         ]
     finally:
         wb.deleteLater()

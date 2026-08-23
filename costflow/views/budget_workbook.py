@@ -147,6 +147,8 @@ class ProjectBudgetWorkbookWidget(QWidget):
             for tab in self._authoritative_payload.get("tabs") or ():
                 if not isinstance(tab, dict):
                     continue
+                if str(tab.get("project_id") or "") != str(project_id):
+                    continue
                 alias = str(tab.get("tab_alias") or "").strip()
                 if alias:
                     return alias
@@ -1083,43 +1085,52 @@ class BudgetSummaryWidget(QWidget):
     def load_authoritative(self, payload: dict) -> None:
         """Populate the summary from verified widget data, without a database."""
         self.src.removeRows(0, self.src.rowCount())
-        project_id = str(payload.get("project_id") or "")
-        current = payload.get("current_version")
         tabs = payload.get("tabs") or []
-        alias = next(
-            (
-                str(tab.get("tab_alias") or "").strip()
-                for tab in tabs
-                if isinstance(tab, dict) and str(tab.get("tab_alias") or "").strip()
-            ),
-            "",
-        )
-        summary = payload.get("summary") or {}
-        values = [project_id, alias or project_id, "", "", "", "", ""]
-        items = []
-        for column, text in enumerate(values):
-            item = QStandardItem(str(text or ""))
-            item.setEditable(False)
-            item.setData(
-                _summary_num(text) if column in self._NUMERIC_COLS else str(text).casefold(),
-                _SORT_ROLE,
-            )
-            if column == 1:
-                item.setData(project_id, _PID_ROLE)
-                item.setForeground(QBrush(Qt.GlobalColor.blue))
-            items.append(item)
-        amount = summary.get("budget_amount")
-        amount_text = "" if amount is None else f"{float(amount):,.2f}"
-        amount_item = QStandardItem(amount_text)
-        amount_item.setEditable(False)
-        amount_item.setData(float(amount or 0.0), _SORT_ROLE)
-        version_item = QStandardItem(QStandardItem('' if current is None else _ui_t('budget.view_versions')))
-        version_item.setEditable(False)
-        version_item.setData(project_id, _PID_ROLE)
-        version_item.setData(version_item.text(), _SORT_ROLE)
-        if current is not None:
+        alias_by_project = {
+            str(tab.get("project_id") or ""): str(tab.get("tab_alias") or "").strip()
+            for tab in tabs
+            if isinstance(tab, dict) and str(tab.get("project_id") or "")
+        }
+        current_versions = [
+            dict(version)
+            for version in payload.get("current_versions") or ()
+            if isinstance(version, dict)
+        ]
+        if not current_versions and isinstance(payload.get("current_version"), dict):
+            current_versions = [dict(payload["current_version"])]
+        for current in current_versions:
+            project_id = str(current.get("project_id") or "")
+            if not project_id or project_id == "__org__":
+                continue
+            alias = alias_by_project.get(project_id) or project_id
+            values = [project_id, alias, "", "", "", "", ""]
+            items = []
+            for column, text in enumerate(values):
+                item = QStandardItem(str(text or ""))
+                item.setEditable(False)
+                item.setData(
+                    _summary_num(text)
+                    if column in self._NUMERIC_COLS
+                    else str(text).casefold(),
+                    _SORT_ROLE,
+                )
+                if column == 1:
+                    item.setData(project_id, _PID_ROLE)
+                    item.setForeground(QBrush(Qt.GlobalColor.blue))
+                items.append(item)
+            amount = current.get("authoritative_budget_amount")
+            if amount is None:
+                amount = current.get("budget_amount")
+            amount_text = "" if amount is None else f"{float(amount):,.2f}"
+            amount_item = QStandardItem(amount_text)
+            amount_item.setEditable(False)
+            amount_item.setData(float(amount or 0.0), _SORT_ROLE)
+            version_item = QStandardItem(_ui_t("budget.view_versions"))
+            version_item.setEditable(False)
+            version_item.setData(project_id, _PID_ROLE)
+            version_item.setData(version_item.text(), _SORT_ROLE)
             version_item.setForeground(QBrush(Qt.GlobalColor.blue))
-        self.src.appendRow(items + [amount_item, version_item])
+            self.src.appendRow(items + [amount_item, version_item])
         self._repopulate_options([], [])
 
     def _repopulate_options(self, types, owners) -> None:
