@@ -967,6 +967,17 @@ class _AnalysisRunner:
         if "from cloud_cost_code_dict" in normalized:
             return list(self.cost_code_rows)
         if "from cloud_contract_ledger contract" in normalized:
+            if "coalesce(nullif(line.project_id,''),contract.project_id)=any(%s)" in normalized:
+                project_ids = next(
+                    (set(value) for value in params if isinstance(value, list)),
+                    set(),
+                )
+                return [
+                    dict(row)
+                    for row in self.contract_rows
+                    if str(row.get("line_project_id") or row.get("contract_project_id") or "")
+                    in project_ids
+                ]
             return list(self.contract_rows)
         if (
             "select coalesce(" in normalized
@@ -984,6 +995,23 @@ class _AnalysisRunner:
                 )
             ]
         if "select leaf.source_key,leaf.record_key,leaf.row_id,leaf.level" in normalized:
+            if "selected.recognized_project_id=any(%s)" in normalized:
+                project_ids = next(
+                    (
+                        set(value)
+                        for value in params
+                        if isinstance(value, list)
+                        and value
+                        and all(str(item).startswith("project-") for item in value)
+                    ),
+                    set(),
+                )
+                return [
+                    dict(row)
+                    for row in self.global_contract_context_rows
+                    if str(row.get("project_id") or row.get("recognized_project_id") or "")
+                    in project_ids
+                ]
             return [dict(row) for row in self.global_contract_context_rows]
         if "from business_flow_projection_leaf_rows" in normalized:
             project_ids = next(
@@ -1829,7 +1857,7 @@ def test_fee_category_uses_leaf_description_for_preserved_raw_cost_code() -> Non
     )
 
 
-def test_cost_code_contract_amount_is_exact_x_slash_y_display_and_numeric_footer_fact() -> None:
+def test_cost_code_contract_display_excludes_foreign_project_contracts() -> None:
     runner = _AnalysisRunner()
     runner.contract_rows = [
         {
@@ -1866,6 +1894,8 @@ def test_cost_code_contract_amount_is_exact_x_slash_y_display_and_numeric_footer
     runner.global_contract_context_rows.append(
         {
             "row_id": "other-project-leaf",
+            "project_id": "project-2",
+            "recognized_project_id": "project-2",
             "level": 3,
             "recognized_project_name": "Project Two",
             "recognized_cost_code": "01-00-0010",
@@ -1898,16 +1928,15 @@ def test_cost_code_contract_amount_is_exact_x_slash_y_display_and_numeric_footer
     rows = {row["row_key"]: row["values"] for row in response.json()["payload"]["rows"]}
     labor = rows["scope:01-00-0010"]
     contract_names = labor["subject_contract_names"]
-    assert contract_names.index(" Framing Contract") < contract_names.index(
-        "Global Framing Contract"
-    )
-    assert labor["subject_contract_amount"] == "75.00 / 30.00\n50.00 / —"
+    assert " Framing Contract" in contract_names
+    assert "Global Framing Contract" not in contract_names
+    assert labor["subject_contract_amount"] == "75.00 / 30.00"
     # The exact oracle does not inject the desktop controller's optional
     # contract-match context into this view-snapshot call.
     assert labor["subject_contract_commitment"] == 0.0
     assert labor["footer_own"]["subject_contract_amount"] == 0.0
     detail = rows["detail:01-00-0010:speed:record-labor:leaf-labor-1"]
-    assert detail["subject_contract_amount"] == "75.00 / 30.00\n50.00 / —"
+    assert detail["subject_contract_amount"] == "75.00 / 30.00"
     assert detail["subject_contract_commitment"] == 0.0
     assert detail["footer_own"] == {}
     contract_sql = next(
@@ -1916,6 +1945,7 @@ def test_cost_code_contract_amount_is_exact_x_slash_y_display_and_numeric_footer
         if "from cloud_contract_ledger contract" in sql and "order by contract.created_at" in sql
     )
     assert "order by contract.created_at,contract.id,line.created_at,line.id" in contract_sql
+    assert "coalesce(nullif(line.project_id,''),contract.project_id)=any(%s)" in contract_sql
     global_sql, global_params = next(
         (sql, params)
         for sql, params in runner.calls
@@ -1928,6 +1958,7 @@ def test_cost_code_contract_amount_is_exact_x_slash_y_display_and_numeric_footer
     assert "leaf.contract_match_section_code=match_code.value" in global_sql
     assert "leaf.contract_match_division_code=match_code.value" in global_sql
     assert "selected.level in (0,3)" in global_sql
+    assert "selected.recognized_project_id=any(%s)" in global_sql
     assert "bool_or(candidate.is_user_modified) over" in global_sql
     assert "record_is_user_modified" in global_sql
     assert "01-00-0010" in global_params[1]
@@ -1940,6 +1971,7 @@ def test_cost_code_contract_amount_is_exact_x_slash_y_display_and_numeric_footer
         global_params[5],
         "local",
         "local",
+        ["project-1"],
         100_001,
         "local",
     )
@@ -1954,6 +1986,8 @@ def test_global_contract_context_passes_only_explicit_overrides_to_live_matcher(
     runner.global_contract_context_rows = [
         {
             "row_id": "forced-empty",
+            "project_id": "project-1",
+            "recognized_project_id": "project-1",
             "level": 3,
             "recognized_project_name": "Project One",
             "recognized_cost_code": "01-00-0010",
@@ -1967,6 +2001,8 @@ def test_global_contract_context_passes_only_explicit_overrides_to_live_matcher(
         },
         {
             "row_id": "new-unattributed-leaf",
+            "project_id": "project-1",
+            "recognized_project_id": "project-1",
             "level": 3,
             "recognized_project_name": "Project One",
             "recognized_cost_code": "01-00-0010",

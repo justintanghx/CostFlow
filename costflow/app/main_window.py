@@ -2165,14 +2165,37 @@ class MainWindow(
         ctx_widget.setLayout(ctx_toolbar)
         data_layout.addWidget(ctx_widget)
 
-        self._v2_data_state_banner = QLabel("", data_widget)
+        self._v2_data_state_banner_container = QWidget(data_widget)
+        self._v2_data_state_banner_container.setObjectName("DataStateBannerContainer")
+        banner_layout = QHBoxLayout(self._v2_data_state_banner_container)
+        banner_layout.setContentsMargins(0, 0, 0, 0)
+        banner_layout.setSpacing(4)
+        self._v2_data_state_banner = QLabel("", self._v2_data_state_banner_container)
         self._v2_data_state_banner.setObjectName("DataStateBanner")
         self._v2_data_state_banner.setWordWrap(True)
+        self._v2_data_state_banner.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Preferred,
+        )
         self._v2_data_state_banner.setAlignment(
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
         )
         self._v2_data_state_banner.setVisible(False)
-        data_layout.addWidget(self._v2_data_state_banner)
+        banner_layout.addWidget(self._v2_data_state_banner, 1)
+        self._v2_data_state_banner_dismiss_btn = QToolButton(
+            self._v2_data_state_banner_container
+        )
+        self._v2_data_state_banner_dismiss_btn.setObjectName("DataStateBannerDismiss")
+        self._v2_data_state_banner_dismiss_btn.setText("×")
+        self._v2_data_state_banner_dismiss_btn.setToolTip(_ui_t("common.close"))
+        self._v2_data_state_banner_dismiss_btn.setAccessibleName(_ui_t("common.close"))
+        self._v2_data_state_banner_dismiss_btn.clicked.connect(
+            self._v2_dismiss_data_state_banner
+        )
+        self._v2_data_state_banner_dismiss_btn.setVisible(False)
+        banner_layout.addWidget(self._v2_data_state_banner_dismiss_btn, 0)
+        self._v2_data_state_banner_container.setVisible(False)
+        data_layout.addWidget(self._v2_data_state_banner_container)
         self._v2_data_state_progress = QProgressBar(data_widget)
         self._v2_data_state_progress.setObjectName("DataStateProgress")
         self._v2_data_state_progress.setRange(0, 0)

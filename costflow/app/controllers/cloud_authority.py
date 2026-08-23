@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import uuid
 from dataclasses import replace
@@ -76,6 +77,41 @@ def _budget_allocation_warning_message(display) -> str:
         calculated=float(warning.get("calculated_detail_total") or 0.0),
         difference=float(warning.get("difference") or 0.0),
     )
+
+
+def _budget_allocation_warning_identity(display, scope) -> str:
+    """Stable semantic identity for one user-dismissible budget discrepancy."""
+    warnings = tuple(getattr(display, "budget_warnings", ()) or ())
+    if not warnings:
+        return ""
+    payload = {
+        "kind": "budget.declared_total_mismatch",
+        "scope": {
+            "account_id": str(getattr(scope, "account_id", "") or ""),
+            "org_id": str(getattr(scope, "org_id", "") or ""),
+            "project_id": str(getattr(scope, "project_id", "") or ""),
+            "project_ids": sorted(
+                str(value) for value in (getattr(scope, "project_ids", ()) or ())
+            ),
+            "view_key": str(getattr(scope, "view_key", "") or ""),
+        },
+        "warnings": [
+            {
+                "code": str(warning.get("code") or ""),
+                "project_id": str(warning.get("project_id") or ""),
+                "source_declared_total": str(
+                    warning.get("source_declared_total") or "0"
+                ),
+                "calculated_detail_total": str(
+                    warning.get("calculated_detail_total") or "0"
+                ),
+                "difference": str(warning.get("difference") or "0"),
+            }
+            for warning in warnings
+        ],
+    }
+    encoded = json.dumps(payload, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
 def _localized_session_loss(reason_code: str, diagnostics_id: str) -> str:
@@ -1430,6 +1466,10 @@ class CloudAuthorityMixin:
                 self._v2_cloud_page_unavailable_reason = ""
                 self._v2_cloud_sse_unavailable_reason = ""
                 budget_warning_message = _budget_allocation_warning_message(display)
+                budget_warning_identity = _budget_allocation_warning_identity(display, scope)
+                budget_warning_dismissed = self._v2_data_state_warning_is_dismissed(
+                    budget_warning_identity
+                )
                 if incomplete_message:
                     self._v2_cloud_publication_error = incomplete_message
                 else:
@@ -1441,6 +1481,7 @@ class CloudAuthorityMixin:
                 hint = getattr(self, "lbl_table_hint", None)
                 if (
                     budget_warning_message
+                    and not budget_warning_dismissed
                     and not incomplete_message
                     and not self.__dict__.get("_v2_cloud_last_mutation_error")
                     and hint is not None
@@ -1455,6 +1496,9 @@ class CloudAuthorityMixin:
                         else "warning"
                         if budget_warning_message
                         else "neutral"
+                    ),
+                    dismissal_identity=(
+                        budget_warning_identity if not incomplete_message else ""
                     ),
                 )
                 self._v2_finish_cloud_preference_refresh(mode)
@@ -1590,11 +1634,15 @@ class CloudAuthorityMixin:
             )
         self._v2_publish_cloud_financial_surfaces(display)
         budget_warning_message = _budget_allocation_warning_message(display)
+        budget_warning_identity = _budget_allocation_warning_identity(display, scope)
+        budget_warning_dismissed = self._v2_data_state_warning_is_dismissed(
+            budget_warning_identity
+        )
         hint = getattr(self, "lbl_table_hint", None)
         if hint is not None:
             if incomplete_message:
                 hint.setText(incomplete_message)
-            elif budget_warning_message:
+            elif budget_warning_message and not budget_warning_dismissed:
                 hint.setText(budget_warning_message)
             elif snapshot_state == "verified_empty":
                 hint.setText(t("status.cloud.current_scope_empty"))
@@ -1605,7 +1653,7 @@ class CloudAuthorityMixin:
                     "color: #b3261e;"
                     if incomplete_message
                     else "color: #7a4b00;"
-                    if budget_warning_message
+                    if budget_warning_message and not budget_warning_dismissed
                     else "color: #107c41;"
                 )
                 + " font-weight: bold;"
@@ -1614,7 +1662,11 @@ class CloudAuthorityMixin:
         if incomplete_message:
             self._v2_set_data_state_banner(incomplete_message, tone="error")
         elif budget_warning_message:
-            self._v2_set_data_state_banner(budget_warning_message, tone="warning")
+            self._v2_set_data_state_banner(
+                budget_warning_message,
+                tone="warning",
+                dismissal_identity=budget_warning_identity,
+            )
         elif snapshot_state == "verified_empty":
             self._v2_set_data_state_banner(
                 t("status.cloud.current_scope_empty"),
@@ -2870,17 +2922,79 @@ class CloudAuthorityMixin:
             hint.setStyleSheet("color: #b3261e; font-weight: bold;")
         self._v2_set_data_state_banner(str(message), tone="error")
 
-    def _v2_set_data_state_banner(self, message: str, *, tone: str = "error") -> None:
+    def _v2_data_state_warning_is_dismissed(self, identity: str) -> bool:
+        """Return whether the current user dismissed this exact warning payload."""
+        clean_identity = str(identity or "").strip()
+        if not clean_identity:
+            return False
+        get_pref = getattr(self, "_v2_local_display_pref_get", None)
+        if not callable(get_pref):
+            return False
+        stored = get_pref("dismissed_data_state_warning_ids", {})
+        if not isinstance(stored, dict):
+            return False
+        current_user = str(self._current_user_id() or "local")
+        identities = stored.get(current_user, ())
+        return clean_identity in identities if isinstance(identities, (list, tuple)) else False
+
+    def _v2_dismiss_data_state_banner(self) -> None:
+        """Dismiss only the exact warning for this user, scope, and mismatch values."""
+        identity = str(
+            self.__dict__.get("_v2_data_state_banner_dismissal_identity") or ""
+        ).strip()
+        if not identity:
+            return
+        get_pref = getattr(self, "_v2_local_display_pref_get", None)
+        set_pref = getattr(self, "_v2_local_display_pref_set", None)
+        if callable(get_pref) and callable(set_pref):
+            stored = get_pref("dismissed_data_state_warning_ids", {})
+            stored = dict(stored) if isinstance(stored, dict) else {}
+            current_user = str(self._current_user_id() or "local")
+            existing = stored.get(current_user, ())
+            identities = [
+                str(value)
+                for value in existing
+                if isinstance(value, str) and value != identity
+            ] if isinstance(existing, (list, tuple)) else []
+            identities.append(identity)
+            stored[current_user] = identities[-128:]
+            set_pref("dismissed_data_state_warning_ids", stored)
+        hint = getattr(self, "lbl_table_hint", None)
+        banner = getattr(self, "_v2_data_state_banner", None)
+        if hint is not None and banner is not None and hint.text() == banner.text():
+            hint.setText("")
+            hint.setStyleSheet("")
+        self._v2_set_data_state_banner("")
+
+    def _v2_set_data_state_banner(
+        self,
+        message: str,
+        *,
+        tone: str = "error",
+        dismissal_identity: str = "",
+    ) -> None:
         """Publish loading, empty, or failure state inside the data card."""
 
         banner = getattr(self, "_v2_data_state_banner", None)
         if banner is None:
             return
+        container = getattr(self, "_v2_data_state_banner_container", None)
+        dismiss_button = getattr(self, "_v2_data_state_banner_dismiss_btn", None)
         progress = getattr(self, "_v2_data_state_progress", None)
         clean_message = str(message or "").strip()
+        clean_identity = str(dismissal_identity or "").strip()
+        if clean_identity and self._v2_data_state_warning_is_dismissed(clean_identity):
+            clean_message = ""
+        self.__dict__["_v2_data_state_banner_dismissal_identity"] = (
+            clean_identity if clean_message and tone == "warning" else ""
+        )
         banner.setText(clean_message)
         if not clean_message:
             banner.setVisible(False)
+            if dismiss_button is not None:
+                dismiss_button.setVisible(False)
+            if container is not None:
+                container.setVisible(False)
             if progress is not None:
                 progress.setVisible(False)
             return
@@ -2897,6 +3011,10 @@ class CloudAuthorityMixin:
             f"border: 1px solid {border}; border-radius: 7px;"
         )
         banner.setVisible(True)
+        if dismiss_button is not None:
+            dismiss_button.setVisible(bool(clean_identity and tone == "warning"))
+        if container is not None:
+            container.setVisible(True)
         if progress is not None:
             progress.setVisible(tone == "loading")
 

@@ -1009,6 +1009,57 @@ def test_project_budget_composite_surfaces_detail_mismatch_after_cloud_readback(
     assert window.lbl_table_hint.text() == expected
     assert not window._v2_data_state_banner.isHidden()
     assert window._v2_data_state_banner.text() == expected
+    assert not window._v2_data_state_banner_dismiss_btn.isHidden()
+
+    window._v2_data_state_banner_dismiss_btn.click()
+    qapp.processEvents()
+    assert window._v2_data_state_banner.isHidden()
+
+    window._v2_cloud_snapshot = None
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    assert window._v2_data_state_banner.isHidden()
+
+    prior_session = getattr(window, "session", None)
+    window.session = SimpleNamespace(user_id="second-user")
+    window._v2_cloud_snapshot = None
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    assert not window._v2_data_state_banner.isHidden()
+    window.session = prior_session
+
+    changed_payload = copy.deepcopy(payload)
+    changed_warning = changed_payload["presentation"]["metadata"]["financial_contract"][
+        "warnings"
+    ][0]
+    changed_warning["calculated_detail_total"] = 1300.0
+    changed_warning["difference"] = 300.0
+    changed_runtime = _Runtime(
+        {
+            "project_budget": _Envelope(
+                _Manifest(scope, "project_budget:warning-r2", _hash(changed_payload), 8),
+                changed_payload,
+            )
+        }
+    )
+    window._v2_configure_cloud_runtime(
+        changed_runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+        mutation_factory=SimpleNamespace,
+    )
+    window._v2_cloud_snapshot = None
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(
+        qapp,
+        lambda: getattr(window._v2_cloud_snapshot, "revision", "")
+        == "project_budget:warning-r2",
+    )
+    assert not window._v2_data_state_banner.isHidden()
+    assert "1,300.00" in window._v2_data_state_banner.text()
 
 
 def test_contract_ledger_summary_reports_parent_contracts_and_split_lines() -> None:

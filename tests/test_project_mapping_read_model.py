@@ -463,7 +463,9 @@ def test_a8_project_read_models_are_scoped_cacheable_and_desktop_consumable() ->
     assert ledger_payload["lines"] == [
         {
             "id": "line-1",
+            "line_id": "line-1",
             "contract_id": "contract-1",
+            "contract_amount": 100,
             "project_id": "project-allowed",
             "scope_cost_code": "01-00-0010",
             "split_amount": 100,

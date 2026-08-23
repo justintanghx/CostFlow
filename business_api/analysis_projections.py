@@ -987,14 +987,16 @@ def _load_cost_scope(
              and coalesce(line.is_deleted,0)=0
             left join cloud_project_master project
               on project.org_id=contract.org_id
-             and project.project_id=contract.project_id
+             and project.project_id=coalesce(nullif(line.project_id,''),contract.project_id)
              and coalesce(project.is_deleted,0)=0
             where contract.org_id=%s and coalesce(contract.is_deleted,0)=0
+              and coalesce(nullif(line.project_id,''),contract.project_id)=any(%s)
             order by contract.created_at,contract.id,line.created_at,line.id
             limit %s
             """,
             (
                 org_id,
+                list(project_ids),
                 _ANALYSIS_INPUT_ROW_LIMIT + 1,
             ),
         )
@@ -1089,6 +1091,7 @@ def _load_cost_scope(
                 from business_flow_projection_leaf_rows selected
                 where selected.org_id=%s and selected.row_id=candidate.row_id
                   and selected.level in (0,3)
+                  and selected.recognized_project_id=any(%s)
                 offset 0
               ) leaf
             ),
@@ -1153,6 +1156,7 @@ def _load_cost_scope(
                 division_scope_codes,
                 org_id,
                 org_id,
+                list(project_ids),
                 _ANALYSIS_INPUT_ROW_LIMIT + 1,
                 org_id,
             ),
