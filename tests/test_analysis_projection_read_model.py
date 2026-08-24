@@ -2683,6 +2683,8 @@ def test_cost_code_provider_runtime_qt_footer_contract_is_end_to_end() -> None:
     window._v2_cloud_flow_base_rows = []
     window._v2_dyn_grid = None
     window._v2_cloud_financial_display = None
+    window._v2_update_transient_read_only_state = lambda: ""
+    window._v2_set_data_state_banner = lambda *_args, **_kwargs: None
     try:
         set_language("en")
         CloudAuthorityMixin._v2_retranslate_loaded_cloud_rows(window)
@@ -2769,7 +2771,12 @@ def test_language_repaint_relocalizes_published_budget_warning() -> None:
     hint.setStyleSheet = lambda value: setattr(hint, "style", value)
     banner_calls: list[tuple[str, str, str]] = []
     window = SimpleNamespace(
-        _v2_cloud_snapshot=SimpleNamespace(presentation={}, scope=scope),
+        _v2_cloud_snapshot=SimpleNamespace(
+            presentation={},
+            scope=scope,
+            state="ready",
+            missing_requirements=(),
+        ),
         _v2_view_mode=ViewMode.COST_SUMMARY,
         _v2_hidden_keys=set(),
         _v2_dyn_grid=None,
@@ -2779,6 +2786,7 @@ def test_language_repaint_relocalizes_published_budget_warning() -> None:
         lbl_table_hint=hint,
     )
     window._v2_publish_cloud_financial_surfaces = lambda _display: None
+    window._v2_update_transient_read_only_state = lambda: ""
     window._v2_data_state_warning_is_dismissed = lambda _identity: False
     window._v2_set_data_state_banner = (
         lambda message, *, tone="error", dismissal_identity="": banner_calls.append(
