@@ -1492,6 +1492,13 @@ class RefreshMixin:
         worker.require_login_signal.connect(self.show_lark_refresh_login_warning)
         worker.succeeded.connect(self.on_source_refresh_succeeded)
         worker.failed.connect(self.on_source_refresh_failed)
+        # ``failed``/``succeeded`` are emitted from ``run`` before QThread has
+        # transitioned out of Running.  The immediate completion callback is
+        # therefore allowed to observe the worker as active and leave the next
+        # collector queued.  Retry once at the authoritative thread terminal;
+        # the queue/running guards make this a no-op when another path already
+        # advanced it.
+        worker.finished.connect(self._start_next_lark_source_refresh)
         worker.start()
 
     def _create_source_refresh_worker(self, source_key):

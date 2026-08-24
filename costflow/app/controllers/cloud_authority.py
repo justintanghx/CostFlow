@@ -27,9 +27,6 @@ from costflow.services.error_guard import (
     log_exception,
     record_error_diagnostic,
 )
-from costflow.services.error_guard import (
-    safe_error_message as _ui_error_message,
-)
 from costflow.services.i18n import current_language, t
 from costflow.services.i18n import t as _ui_t
 from costflow.services.ui_responsiveness import UiEventLoopGapProbe
@@ -60,6 +57,33 @@ def _localized_missing_requirements(requirements) -> str:
         if message not in translated:
             translated.append(message)
     return ", ".join(translated)
+
+
+def _localized_snapshot_state_message(state: str, requirements=()) -> tuple[str, str, str]:
+    """Render a language-neutral snapshot state in the active UI language."""
+
+    clean_state = str(state or "incomplete")
+    if clean_state == "loading":
+        return t("status.cloud.loading_snapshot"), "loading", "#b06000"
+    if clean_state == "building":
+        message = t("status.cloud.data_building")
+        tone = "loading"
+        color = "#b06000"
+    elif clean_state == "failed":
+        message = t("status.cloud.data_build_failed")
+        tone = "error"
+        color = "#b3261e"
+    else:
+        message = t("status.cloud.data_incomplete")
+        tone = "error"
+        color = "#b3261e"
+    reasons = _localized_missing_requirements(requirements)
+    if reasons:
+        message = t("status.cloud.missing_requirements").format(
+            message=message,
+            requirements=reasons,
+        )
+    return message, tone, color
 
 
 def _budget_allocation_warning_message(display) -> str:
@@ -129,16 +153,63 @@ def _localized_cloud_state(value: object) -> str:
     if reason_code:
         return _localized_session_loss(reason_code, diagnostics_id)
     message_key = str(value.get("message_key") or "status.cloud.live_unavailable")
-    message = t(message_key).format(**dict(value.get("params") or {}))
-    if not diagnostics_id:
+    params = dict(value.get("params") or {})
+    nested_reason = value.get("reason_state")
+    if nested_reason is not None:
+        params.setdefault("reason", _localized_cloud_state(nested_reason))
+    diagnostics = ""
+    if diagnostics_id:
+        diagnostics = t("error.detail.diagnostics_reference").format(
+            diagnostics_id=diagnostics_id
+        )
+        for name in ("error", "errors", "reason", "detail", "message"):
+            params.setdefault(name, diagnostics)
+    message = t(message_key).format(**params)
+    if not diagnostics_id or diagnostics in message:
         return message
-    diagnostics = t("error.detail.diagnostics_reference").format(
-        diagnostics_id=diagnostics_id
-    )
     return t("error.message.with_diagnostics").format(
         message=message,
         diagnostics=diagnostics,
     )
+
+
+class _SemanticCloudMessage(str):
+    """Rendered UI copy carrying its language-neutral redraw contract."""
+
+    def __new__(cls, value: str, error_state: dict[str, object]):
+        instance = super().__new__(cls, value)
+        instance.error_state = dict(error_state)
+        return instance
+
+
+def _semantic_cloud_message(message_key: str, **params: object) -> str:
+    state: dict[str, object] = {"message_key": str(message_key)}
+    if params:
+        state["params"] = dict(params)
+    return _SemanticCloudMessage(_localized_cloud_state(state), state)
+
+
+def _ui_error_message(
+    message_key: str,
+    error: object,
+    *,
+    context: str,
+    correlation_id: str = "",
+    **message_params: object,
+) -> str:
+    """Render a sanitized error while retaining its semantic redraw state."""
+
+    state: dict[str, object] = {
+        "message_key": str(message_key),
+        "diagnostics_id": record_error_diagnostic(
+            error,
+            context=context,
+            correlation_id=correlation_id,
+        ),
+    }
+    if message_params:
+        state["params"] = dict(message_params)
+    return _SemanticCloudMessage(_localized_cloud_state(state), state)
 
 
 def _authoritative_snapshot_hint(snapshot, mode: ViewMode, rows) -> str:
@@ -303,6 +374,7 @@ class CloudAuthorityMixin:
         self._v2_cloud_last_mutation_error = ""
         self._v2_cloud_last_mutation_diagnostics_raw = ""
         self._v2_cloud_publication_error = ""
+        self._v2_cloud_snapshot_state_descriptor = {}
         self._v2_cloud_page_unavailable_reason = ""
         self._v2_cloud_sse_unavailable_reason = ""
         self._v2_presence_unavailable_reason = ""
@@ -400,18 +472,45 @@ class CloudAuthorityMixin:
         if hint is None:
             return message
         if message:
-            hint.setText(t("status.cloud.unavailable_readonly").format(reason=message))
+            visible_message = t("status.cloud.unavailable_readonly").format(
+                reason=message
+            )
+            hint.setText(visible_message)
             hint.setStyleSheet("color: #b06000; font-weight: bold;")
+            self._v2_set_data_state_banner(visible_message, tone="warning")
             return message
         snapshot = self.__dict__.get("_v2_cloud_snapshot")
         mode = getattr(self, "_v2_view_mode", None)
         if snapshot is not None and mode is not None:
             rows = tuple(getattr(snapshot, "rows", ()) or ())
-            if str(getattr(snapshot, "state", "") or "") == "verified_empty":
-                hint.setText(t("status.cloud.current_scope_empty"))
+            snapshot_state = str(getattr(snapshot, "state", "") or "")
+            display = self.__dict__.get("_v2_cloud_financial_display")
+            warning_message = _budget_allocation_warning_message(display)
+            warning_identity = _budget_allocation_warning_identity(
+                display,
+                getattr(snapshot, "scope", None),
+            )
+            warning_dismissed = bool(
+                warning_message
+                and self._v2_data_state_warning_is_dismissed(warning_identity)
+            )
+            if warning_message and not warning_dismissed:
+                hint.setText(warning_message)
+                hint.setStyleSheet("color: #7a4b00; font-weight: bold;")
+                self._v2_set_data_state_banner(
+                    warning_message,
+                    tone="warning",
+                    dismissal_identity=warning_identity,
+                )
+            elif snapshot_state == "verified_empty":
+                empty_message = t("status.cloud.current_scope_empty")
+                hint.setText(empty_message)
+                hint.setStyleSheet("color: #107c41; font-weight: bold;")
+                self._v2_set_data_state_banner(empty_message, tone="empty")
             else:
                 hint.setText(_authoritative_snapshot_hint(snapshot, mode, rows))
-            hint.setStyleSheet("color: #107c41; font-weight: bold;")
+                hint.setStyleSheet("color: #107c41; font-weight: bold;")
+                self._v2_set_data_state_banner("")
         return ""
 
     def _v2_cloud_authority_active(self) -> bool:
@@ -435,6 +534,10 @@ class CloudAuthorityMixin:
         )
         detail = _localized_cloud_state(state)
         self._v2_publish_cloud_empty_state(mode, detail)
+        self._v2_cloud_snapshot_state_descriptor = {
+            "state": "semantic_error",
+            "error_state": state,
+        }
         self._v2_cloud_publication_error = state
         return False
 
@@ -536,10 +639,18 @@ class CloudAuthorityMixin:
             self._v2_clear_cloud_publication_state(mode)
         current_mode = getattr(self, "_v2_view_mode", None)
         if isinstance(current_mode, ViewMode):
+            error_state = {
+                "message_key": "status.cloud.session_closed",
+                "reason_state": state_reason,
+            }
             self._v2_publish_cloud_empty_state(
                 current_mode,
-                t("status.cloud.session_closed").format(reason=clean_reason),
+                _localized_cloud_state(error_state),
             )
+            self._v2_cloud_snapshot_state_descriptor = {
+                "state": "semantic_error",
+                "error_state": error_state,
+            }
 
     def _v2_queue_cloud_session_boundary(self, ready) -> None:
         """Queue an adapter session re-registration boundary onto the Qt thread."""
@@ -1211,6 +1322,10 @@ class CloudAuthorityMixin:
         )
         resume_action = self.__dict__.get("_v2_cloud_flow_resume_action")
         if not preserve_verified_surface:
+            self._v2_cloud_snapshot_state_descriptor = {
+                "state": "loading",
+                "missing_requirements": (),
+            }
             self._v2_publish_cloud_empty_state(
                 mode,
                 t("status.cloud.loading_snapshot"),
@@ -1350,23 +1465,17 @@ class CloudAuthorityMixin:
         incomplete_message = ""
         if snapshot_state not in {"ready", "verified_empty"}:
             self._v2_cloud_loading_scope = None
-            reasons = _localized_missing_requirements(
-                getattr(snapshot, "missing_requirements", ())
+            missing_requirements = tuple(
+                getattr(snapshot, "missing_requirements", ()) or ()
             )
-            if snapshot_state == "building":
-                message = t("status.cloud.data_building")
-                color = "#b06000"
-            elif snapshot_state == "failed":
-                message = t("status.cloud.data_build_failed")
-                color = "#b3261e"
-            else:
-                message = t("status.cloud.data_incomplete")
-                color = "#b3261e"
-            if reasons:
-                message = t("status.cloud.missing_requirements").format(
-                    message=message,
-                    requirements=reasons,
-                )
+            self._v2_cloud_snapshot_state_descriptor = {
+                "state": snapshot_state,
+                "missing_requirements": missing_requirements,
+            }
+            message, tone, color = _localized_snapshot_state_message(
+                snapshot_state,
+                missing_requirements,
+            )
             # An incomplete projection with verified rows is not an empty
             # project.  Preserve and show the bounded partial authority in a
             # read-only state with an explicit error banner; only a true zero
@@ -1379,7 +1488,7 @@ class CloudAuthorityMixin:
                 self._v2_publish_cloud_empty_state(mode, message)
                 self._v2_set_data_state_banner(
                     message,
-                    tone="loading" if snapshot_state == "building" else "error",
+                    tone=tone,
                 )
                 hint = getattr(self, "lbl_table_hint", None)
                 if hint is not None:
@@ -1388,6 +1497,8 @@ class CloudAuthorityMixin:
                 if not local_repaint:
                     self._v2_ensure_cloud_change_listener(scope, snapshot)
                 return
+        else:
+            self._v2_cloud_snapshot_state_descriptor = {}
         if (
             mode == ViewMode.FLOW
             and pending_query_cursor
@@ -1401,7 +1512,7 @@ class CloudAuthorityMixin:
                 state.invalidate(scope)
                 self._v2_publish_cloud_candidate_error(
                     mode,
-                    t("status.cloud.flow_cursor_mismatch"),
+                    _semantic_cloud_message("status.cloud.flow_cursor_mismatch"),
                 )
                 return
             self._v2_on_authoritative_flow_page_loaded(snapshot)
@@ -1448,6 +1559,11 @@ class CloudAuthorityMixin:
             if self._v2_publish_authoritative_composite(snapshot, mode):
                 self._v2_cloud_snapshot = snapshot
                 self._v2_cloud_financial_display = display
+                # Composite widgets do not use the main grid footer.  A cached
+                # revisit can publish here without passing through the loading
+                # empty-state path, so explicitly retire the previous grid
+                # view's fixed summary instead of leaving stale business data.
+                self._v2_update_grid_summary_bar()
                 self._v2_cloud_page_unavailable_reason = ""
                 self._v2_cloud_sse_unavailable_reason = ""
                 budget_warning_message = _budget_allocation_warning_message(display)
@@ -1596,7 +1712,7 @@ class CloudAuthorityMixin:
                 state.invalidate(scope)
                 self._v2_publish_cloud_candidate_error(
                     mode,
-                    t("status.cloud.flow_count_too_small"),
+                    _semantic_cloud_message("status.cloud.flow_count_too_small"),
                 )
                 return
             self._v2_cloud_flow_base_snapshot = snapshot
@@ -1709,7 +1825,7 @@ class CloudAuthorityMixin:
         ):
             self._v2_publish_cloud_candidate_error(
                 ViewMode.FLOW,
-                t("status.cloud.flow_base_changed"),
+                _semantic_cloud_message("status.cloud.flow_base_changed"),
             )
             return
         rows, flat_layout = self._v2_cloud_grid_rows(snapshot, ViewMode.FLOW)
@@ -1784,7 +1900,7 @@ class CloudAuthorityMixin:
         if current is None:
             self._v2_publish_cloud_candidate_error(
                 mode,
-                t("status.cloud.flow_continuation_without_base"),
+                _semantic_cloud_message("status.cloud.flow_continuation_without_base"),
             )
             return
         expected_total = int(self.__dict__.get("_v2_cloud_flow_total_count") or 0)
@@ -1798,7 +1914,7 @@ class CloudAuthorityMixin:
         ):
             self._v2_publish_cloud_candidate_error(
                 mode,
-                t("status.cloud.flow_page_changed"),
+                _semantic_cloud_message("status.cloud.flow_page_changed"),
             )
             return
         current_keys = {str(row.get("row_key") or "") for row in current.rows}
@@ -1806,7 +1922,7 @@ class CloudAuthorityMixin:
         if len(set(page_keys)) != len(page_keys) or current_keys.intersection(page_keys):
             self._v2_publish_cloud_candidate_error(
                 mode,
-                t("status.cloud.flow_continuation_duplicate"),
+                _semantic_cloud_message("status.cloud.flow_continuation_duplicate"),
             )
             return
         known_keys = set(current_keys)
@@ -1815,7 +1931,9 @@ class CloudAuthorityMixin:
             if parent_key and (parent_key == row_key or parent_key not in known_keys):
                 self._v2_publish_cloud_candidate_error(
                     mode,
-                    t("status.cloud.flow_continuation_parent_missing"),
+                    _semantic_cloud_message(
+                        "status.cloud.flow_continuation_parent_missing"
+                    ),
                 )
                 return
             known_keys.add(row_key)
@@ -1825,7 +1943,7 @@ class CloudAuthorityMixin:
         ):
             self._v2_publish_cloud_candidate_error(
                 mode,
-                t("status.cloud.flow_continuation_count_mismatch"),
+                _semantic_cloud_message("status.cloud.flow_continuation_count_mismatch"),
             )
             return
         closing_hash = (
@@ -1836,7 +1954,7 @@ class CloudAuthorityMixin:
         if not page.has_more and canonical_flow_content_hash(combined_rows) != closing_hash:
             self._v2_publish_cloud_candidate_error(
                 mode,
-                t("status.cloud.flow_continuation_hash_mismatch"),
+                _semantic_cloud_message("status.cloud.flow_continuation_hash_mismatch"),
             )
             return
         page_grid_rows, flat_layout, metadata = self._v2_cloud_grid_rows_with_metadata(
@@ -1846,7 +1964,7 @@ class CloudAuthorityMixin:
         if not flat_layout:
             self._v2_publish_cloud_candidate_error(
                 mode,
-                t("status.cloud.flow_continuation_layout_invalid"),
+                _semantic_cloud_message("status.cloud.flow_continuation_layout_invalid"),
             )
             return
         assembled = replace(
@@ -2322,7 +2440,7 @@ class CloudAuthorityMixin:
         resume_action = self.__dict__.get("_v2_cloud_flow_pending_action")
         self._v2_publish_cloud_empty_state(
             mode,
-            t("status.cloud.connection_stale_hidden"),
+            _semantic_cloud_message("status.cloud.connection_stale_hidden"),
         )
         if resume_load_all:
             self._v2_cloud_flow_resume_load_all = True
@@ -2382,7 +2500,10 @@ class CloudAuthorityMixin:
         if kind != mode.value:
             self._v2_publish_cloud_candidate_error(
                 mode,
-                t("status.cloud.presentation_missing").format(view=mode.value),
+                _semantic_cloud_message(
+                    "status.cloud.presentation_missing",
+                    view=mode.value,
+                ),
             )
             return False
         if mode == ViewMode.COST_REPORT:
@@ -2427,7 +2548,7 @@ class CloudAuthorityMixin:
         ):
             self._v2_publish_cloud_candidate_error(
                 ViewMode.COST_REPORT,
-                t("status.cloud.cost_report_incomplete"),
+                _semantic_cloud_message("status.cloud.cost_report_incomplete"),
             )
             return False
         row_ids = {
@@ -2446,7 +2567,9 @@ class CloudAuthorityMixin:
             ):
                 self._v2_publish_cloud_candidate_error(
                     ViewMode.COST_REPORT,
-                    t("status.cloud.cost_report_lifecycle_invalid"),
+                    _semantic_cloud_message(
+                        "status.cloud.cost_report_lifecycle_invalid"
+                    ),
                 )
                 return False
             lifecycle_actions[snapshot_id] = dict(descriptor)
@@ -2456,20 +2579,22 @@ class CloudAuthorityMixin:
             if not isinstance(item, dict):
                 self._v2_publish_cloud_candidate_error(
                     ViewMode.COST_REPORT,
-                    t("status.cloud.cost_report_invalid"),
+                    _semantic_cloud_message("status.cloud.cost_report_invalid"),
                 )
                 return False
             values = dict(item)
             if any(key not in values for key in required):
                 self._v2_publish_cloud_candidate_error(
                     ViewMode.COST_REPORT,
-                    t("status.cloud.cost_report_incomplete"),
+                    _semantic_cloud_message("status.cloud.cost_report_incomplete"),
                 )
                 return False
             if str(values["id"]) not in row_ids:
                 self._v2_publish_cloud_candidate_error(
                     ViewMode.COST_REPORT,
-                    t("status.cloud.cost_report_identity_mismatch"),
+                    _semantic_cloud_message(
+                        "status.cloud.cost_report_identity_mismatch"
+                    ),
                 )
                 return False
             snapshots.append(
@@ -2486,7 +2611,7 @@ class CloudAuthorityMixin:
         if {str(item["id"]) for item in raw_snapshots} != row_ids:
             self._v2_publish_cloud_candidate_error(
                 ViewMode.COST_REPORT,
-                t("status.cloud.cost_report_rows_incomplete"),
+                _semantic_cloud_message("status.cloud.cost_report_rows_incomplete"),
             )
             return False
         self._v2_cloud_cost_report_actions = {
@@ -2515,7 +2640,7 @@ class CloudAuthorityMixin:
         if not isinstance(widget_payload, dict) or widget is None or stack is None:
             self._v2_publish_cloud_candidate_error(
                 ViewMode.PAYMENT,
-                t("status.cloud.payment_incomplete"),
+                _semantic_cloud_message("status.cloud.payment_incomplete"),
             )
             return False
         try:
@@ -2601,7 +2726,7 @@ class CloudAuthorityMixin:
         if not isinstance(widget_payload, dict) or widget is None or stack is None:
             self._v2_publish_cloud_candidate_error(
                 ViewMode.METRICS,
-                t("status.cloud.metrics_incomplete"),
+                _semantic_cloud_message("status.cloud.metrics_incomplete"),
             )
             return False
         try:
@@ -2670,7 +2795,7 @@ class CloudAuthorityMixin:
         if not isinstance(widget_payload, dict) or widget is None or stack is None:
             self._v2_publish_cloud_candidate_error(
                 ViewMode.PROJECT_BUDGET,
-                t("status.cloud.project_budget_incomplete"),
+                _semantic_cloud_message("status.cloud.project_budget_incomplete"),
             )
             return False
         try:
@@ -2819,11 +2944,9 @@ class CloudAuthorityMixin:
                 error,
                 context="cloud_authority._v2_on_authoritative_view_failed.cached",
             )
-            self._v2_cloud_page_unavailable_reason = {
-                "message_key": "status.cloud.data_unavailable",
-                "params": {"error": message},
-                "diagnostics_id": "",
-            }
+            self._v2_cloud_page_unavailable_reason = dict(
+                getattr(message, "error_state", {})
+            )
             self._v2_set_data_state_banner(message, tone="error")
             self._v2_update_transient_read_only_state()
             return
@@ -2871,22 +2994,48 @@ class CloudAuthorityMixin:
             return
         state.invalidate(scope)
         self._v2_cloud_loading_scope = None
-        message = _ui_error_message(
-            "status.cloud.data_unavailable",
-            error,
-            context="cloud_authority._v2_on_authoritative_view_failed",
+        error_state = {
+            "message_key": "status.cloud.data_unavailable",
+            "diagnostics_id": record_error_diagnostic(
+                error,
+                context="cloud_authority._v2_on_authoritative_view_failed",
+            ),
+        }
+        self._v2_publish_cloud_candidate_error(
+            mode,
+            _localized_cloud_state(error_state),
+            error_state=error_state,
         )
-        self._v2_publish_cloud_candidate_error(mode, message)
 
-    def _v2_publish_cloud_candidate_error(self, mode, message: str) -> None:
+    def _v2_publish_cloud_candidate_error(
+        self,
+        mode,
+        message: str,
+        *,
+        error_state: dict[str, object] | None = None,
+    ) -> None:
         """Reject an unverified candidate and remove every prior business surface."""
         self._v2_cloud_loading_scope = None
         self._v2_discard_authoritative_candidate(mode)
         self._v2_publish_cloud_empty_state(mode, message)
+        semantic_state = error_state or getattr(message, "error_state", None)
+        self._v2_cloud_snapshot_state_descriptor = {
+            "state": "semantic_error",
+            "error_state": dict(
+                semantic_state
+                or {"message_key": "status.cloud.data_unavailable_generic"}
+            ),
+        }
         self._v2_cloud_publication_error = str(message)
 
     def _v2_publish_cloud_empty_state(self, mode, message: str) -> None:
         self._v2_clear_cloud_publication_state(mode)
+        semantic_state = getattr(message, "error_state", None)
+        if semantic_state:
+            self._v2_cloud_snapshot_state_descriptor = {
+                "state": "semantic_error",
+                "error_state": dict(semantic_state),
+            }
         grid = getattr(self, "_v2_dyn_grid", None)
         if grid is not None:
             if mode == ViewMode.FLOW:
@@ -3189,9 +3338,32 @@ class CloudAuthorityMixin:
         those values and repaint the current model only.
         """
 
-        snapshot = self.__dict__.get("_v2_cloud_snapshot")
         mode = getattr(self, "_v2_view_mode", None)
-        if snapshot is None or not isinstance(mode, ViewMode):
+        if not isinstance(mode, ViewMode):
+            return
+        snapshot = self.__dict__.get("_v2_cloud_snapshot")
+        state_descriptor = self.__dict__.get(
+            "_v2_cloud_snapshot_state_descriptor"
+        )
+        if snapshot is None:
+            if isinstance(state_descriptor, dict) and state_descriptor.get("state"):
+                if state_descriptor.get("state") == "semantic_error":
+                    message = _localized_cloud_state(
+                        state_descriptor.get("error_state")
+                    )
+                    tone = "error"
+                    color = "#b3261e"
+                else:
+                    message, tone, color = _localized_snapshot_state_message(
+                        str(state_descriptor.get("state") or ""),
+                        tuple(state_descriptor.get("missing_requirements") or ()),
+                    )
+                hint = getattr(self, "lbl_table_hint", None)
+                if hint is not None:
+                    hint.setText(message)
+                    hint.setStyleSheet(f"color: {color}; font-weight: bold;")
+                self._v2_cloud_publication_error = message
+                self._v2_set_data_state_banner(message, tone=tone)
             return
         presentation = getattr(snapshot, "presentation", {}) or {}
         contract = presentation.get("contract") if isinstance(presentation, dict) else {}
@@ -3261,6 +3433,9 @@ class CloudAuthorityMixin:
             grid.viewport().update()
 
         display = self.__dict__.get("_v2_cloud_financial_display")
+        budget_warning_message = ""
+        budget_warning_identity = ""
+        budget_warning_dismissed = False
         if display is not None:
             localized = replace(
                 display,
@@ -3276,16 +3451,15 @@ class CloudAuthorityMixin:
             self._v2_cloud_financial_display = localized
             self._v2_publish_cloud_financial_surfaces(localized)
             budget_warning_message = _budget_allocation_warning_message(localized)
+            budget_warning_identity = _budget_allocation_warning_identity(
+                localized,
+                getattr(snapshot, "scope", None),
+            )
             if (
                 budget_warning_message
                 and not self.__dict__.get("_v2_cloud_publication_error")
                 and not self.__dict__.get("_v2_cloud_last_mutation_error")
             ):
-                scope = getattr(snapshot, "scope", None)
-                budget_warning_identity = _budget_allocation_warning_identity(
-                    localized,
-                    scope,
-                )
                 if not self._v2_data_state_warning_is_dismissed(
                     budget_warning_identity
                 ):
@@ -3298,6 +3472,50 @@ class CloudAuthorityMixin:
                         tone="warning",
                         dismissal_identity=budget_warning_identity,
                     )
+                else:
+                    budget_warning_dismissed = True
+
+        snapshot_state = str(getattr(snapshot, "state", "") or "")
+        if snapshot_state not in {"ready", "verified_empty"}:
+            message, tone, color = _localized_snapshot_state_message(
+                snapshot_state,
+                tuple(getattr(snapshot, "missing_requirements", ()) or ()),
+            )
+            hint = getattr(self, "lbl_table_hint", None)
+            if hint is not None:
+                hint.setText(message)
+                hint.setStyleSheet(f"color: {color}; font-weight: bold;")
+            self._v2_cloud_publication_error = message
+            self._v2_set_data_state_banner(message, tone=tone)
+            return
+        if (
+            snapshot_state in {"ready", "verified_empty"}
+            and not self.__dict__.get("_v2_cloud_last_mutation_error")
+        ):
+            transient_message = self._v2_update_transient_read_only_state()
+            if transient_message:
+                hint = getattr(self, "lbl_table_hint", None)
+                self._v2_set_data_state_banner(
+                    hint.text() if hint is not None else transient_message,
+                    tone="warning",
+                )
+            elif budget_warning_message and not budget_warning_dismissed:
+                hint = getattr(self, "lbl_table_hint", None)
+                if hint is not None:
+                    hint.setText(budget_warning_message)
+                    hint.setStyleSheet("color: #7a4b00; font-weight: bold;")
+                self._v2_set_data_state_banner(
+                    budget_warning_message,
+                    tone="warning",
+                    dismissal_identity=budget_warning_identity,
+                )
+            elif snapshot_state == "verified_empty":
+                self._v2_set_data_state_banner(
+                    t("status.cloud.current_scope_empty"),
+                    tone="empty",
+                )
+            elif not budget_warning_message:
+                self._v2_set_data_state_banner("")
 
     def _v2_submit_authoritative_cell_edit(
         self,
@@ -3340,7 +3558,7 @@ class CloudAuthorityMixin:
             else:
                 self._v2_publish_cloud_empty_state(
                     mode,
-                    t("status.cloud.snapshot_edit_rejected"),
+                    _semantic_cloud_message("status.cloud.snapshot_edit_rejected"),
                 )
             return True
         descriptor = (meta.get("field_mutations") or {}).get(str(col_key))
@@ -3352,7 +3570,7 @@ class CloudAuthorityMixin:
             else:
                 self._v2_publish_cloud_empty_state(
                     mode,
-                    t("status.cloud.mutation_contract_missing"),
+                    _semantic_cloud_message("status.cloud.mutation_contract_missing"),
                 )
             return True
         operation = str(descriptor.get("operation") or "")
@@ -3375,7 +3593,7 @@ class CloudAuthorityMixin:
             else:
                 self._v2_publish_cloud_empty_state(
                     mode,
-                    t("status.cloud.mutation_contract_invalid"),
+                    _semantic_cloud_message("status.cloud.mutation_contract_invalid"),
                 )
             return True
         factory = self.__dict__.get("_v2_cloud_mutation_factory")
@@ -3398,7 +3616,7 @@ class CloudAuthorityMixin:
             else:
                 self._v2_publish_cloud_empty_state(
                     mode,
-                    t("status.cloud.mutation_contract_invalid"),
+                    _semantic_cloud_message("status.cloud.mutation_contract_invalid"),
                 )
             return True
         operation_id = uuid.uuid4().hex
@@ -3614,7 +3832,7 @@ class CloudAuthorityMixin:
         if snapshot is None:
             self._v2_publish_cloud_empty_state(
                 getattr(self, "_v2_view_mode", ViewMode.FLOW),
-                t("status.cloud.business_action_rejected"),
+                _semantic_cloud_message("status.cloud.business_action_rejected"),
             )
             return False
         metadata = self.__dict__.get("_v2_cloud_row_metadata") or {}
@@ -3622,7 +3840,7 @@ class CloudAuthorityMixin:
         if not create and not row_meta:
             self._v2_publish_cloud_empty_state(
                 getattr(self, "_v2_view_mode", ViewMode.FLOW),
-                t("status.cloud.row_version_missing"),
+                _semantic_cloud_message("status.cloud.row_version_missing"),
             )
             return True
         factory = self.__dict__.get("_v2_cloud_mutation_factory")
@@ -3683,7 +3901,7 @@ class CloudAuthorityMixin:
         if snapshot is None:
             self._v2_publish_cloud_empty_state(
                 getattr(self, "_v2_view_mode", ViewMode.FLOW),
-                t("status.cloud.business_actions_rejected"),
+                _semantic_cloud_message("status.cloud.business_actions_rejected"),
             )
             return False
         factory = self.__dict__.get("_v2_cloud_mutation_factory")
@@ -3701,7 +3919,7 @@ class CloudAuthorityMixin:
             if not create and not row_meta:
                 self._v2_publish_cloud_empty_state(
                     getattr(self, "_v2_view_mode", ViewMode.FLOW),
-                    t("status.cloud.selected_row_version_missing"),
+                    _semantic_cloud_message("status.cloud.selected_row_version_missing"),
                 )
                 return True
             expected_revision = (
@@ -3712,7 +3930,7 @@ class CloudAuthorityMixin:
             if expected_revision in (None, ""):
                 self._v2_publish_cloud_empty_state(
                     getattr(self, "_v2_view_mode", ViewMode.FLOW),
-                    t("status.cloud.selected_row_version_missing"),
+                    _semantic_cloud_message("status.cloud.selected_row_version_missing"),
                 )
                 return True
             operation_id = uuid.uuid4().hex

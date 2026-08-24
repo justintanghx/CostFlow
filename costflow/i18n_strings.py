@@ -1745,6 +1745,10 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "zh": "云端数据不可用；本地回退已禁用：{error}",
         "en": "Cloud data unavailable; local fallback disabled: {error}",
     },
+    "status.cloud.data_unavailable_generic": {
+        "zh": "云端数据不可用；本地业务数据回退已禁用。",
+        "en": "Cloud data is unavailable; local business-data fallback is disabled.",
+    },
     "status.cloud.financial_invalid": {
         "zh": "云端财务合同无效；本地回退已禁用：{error}",
         "en": "Cloud financial contract is invalid; local fallback disabled: {error}",

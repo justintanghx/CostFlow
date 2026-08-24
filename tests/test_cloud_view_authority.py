@@ -1022,9 +1022,32 @@ def test_project_budget_composite_surfaces_detail_mismatch_after_cloud_readback(
     assert window._v2_data_state_banner.text() == expected
     assert not window._v2_data_state_banner_dismiss_btn.isHidden()
 
+    window._v2_presence_unavailable_reason = {
+        "message_key": "status.cloud.live_unavailable"
+    }
+    window._v2_cloud_publication_error = "heartbeat pending"
+    window._v2_retranslate_loaded_cloud_rows()
+    transient = t("status.cloud.live_unavailable")
+    assert transient in window.lbl_table_hint.text()
+    assert transient in window._v2_data_state_banner.text()
+    window._v2_presence_unavailable_reason = ""
+    window._v2_retranslate_loaded_cloud_rows()
+    assert window.lbl_table_hint.text() == expected
+    assert window._v2_data_state_banner.text() == expected
+
     window._v2_data_state_banner_dismiss_btn.click()
     qapp.processEvents()
     assert window._v2_data_state_banner.isHidden()
+
+    window._v2_presence_unavailable_reason = {
+        "message_key": "status.cloud.live_unavailable"
+    }
+    window._v2_retranslate_loaded_cloud_rows()
+    assert transient in window._v2_data_state_banner.text()
+    window._v2_presence_unavailable_reason = ""
+    window._v2_update_transient_read_only_state()
+    assert window._v2_data_state_banner.isHidden()
+    assert window.lbl_table_hint.text() != expected
 
     window._v2_cloud_snapshot = None
     assert window._v2_request_authoritative_view()
@@ -3021,6 +3044,16 @@ def test_payment_composite_uses_only_server_widget_payload(
     assert window.lbl_table_hint.text() == t(
         "status.cloud.authoritative_payment_one"
     ).format(count=1)
+    window._v2_cloud_snapshot = SimpleNamespace(
+        scope=_Scope("acct", "org", "project", "fee_category")
+    )
+    window._v2_grid_summary_bar.setText("stale fee-category summary")
+    assert window._v2_request_authoritative_view(ViewMode.PAYMENT)
+    assert _wait_until(
+        qapp,
+        lambda: getattr(window._v2_cloud_snapshot.scope, "view_key", "") == "payment",
+    )
+    assert window._v2_grid_summary_bar.text() == ""
     week_index = window._v2_payment_widget._granularity_combo.findData("week")
     window._v2_payment_widget._granularity_combo.setCurrentIndex(week_index)
     qapp.processEvents()
@@ -3360,6 +3393,8 @@ def test_cloud_cost_report_blocked_action_uses_bilingual_display_label(monkeypat
 def test_failed_cloud_view_entry_clears_prior_rows_and_disables_editing(
     loaded_window, qapp, monkeypatch
 ) -> None:
+    from costflow.services.i18n import current_language, set_language
+
     window = loaded_window
     scope = _Scope("acct", "org", "project", "flow")
     runtime = _Runtime({"flow": _editable_flow_envelope(scope)})
@@ -3397,6 +3432,20 @@ def test_failed_cloud_view_entry_clears_prior_rows_and_disables_editing(
     assert t("status.cloud.data_unavailable").split("{error}", 1)[0] in (
         window._v2_data_state_banner.text()
     )
+    request_count = len(runtime.scopes)
+    previous_language = current_language()
+    try:
+        set_language("en")
+        window._v2_retranslate_ui()
+        qapp.processEvents()
+        assert "Cloud data unavailable" in window.lbl_table_hint.text()
+        assert "diagnostics ID" in window.lbl_table_hint.text()
+        assert "loading" not in window.lbl_table_hint.text().casefold()
+        assert window.lbl_table_hint.text() == window._v2_data_state_banner.text()
+        assert len(runtime.scopes) == request_count
+    finally:
+        set_language(previous_language)
+
     window._v2_submit_authoritative_cell_edit("flow-1", "project_name", "Old", "New")
     qapp.processEvents()
     assert runtime.mutations == []
@@ -3405,6 +3454,91 @@ def test_failed_cloud_view_entry_clears_prior_rows_and_disables_editing(
         qapp,
         lambda: not any(worker.isRunning() for worker in window._v2_cloud_workers),
     )
+
+
+def test_session_loss_retranslates_as_terminal_error_without_reload(
+    loaded_window, qapp
+) -> None:
+    from costflow.services.i18n import current_language, set_language
+
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _editable_flow_envelope(scope)})
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    window._v2_cloud_snapshot_state_descriptor = {"state": "loading"}
+    previous_language = current_language()
+    try:
+        set_language("zh")
+        window._v2_on_cloud_session_lost(
+            {
+                "reason_code": "session_not_active",
+                "diagnostics_id": "diag-session-loss",
+            }
+        )
+        request_count = len(runtime.scopes)
+        assert t("status.cloud.session_closed").split("{reason}", 1)[0] in (
+            window.lbl_table_hint.text()
+        )
+        assert "diag-session-loss" in window.lbl_table_hint.text()
+
+        set_language("en")
+        window._v2_retranslate_ui()
+        qapp.processEvents()
+
+        assert "Cloud session closed" in window.lbl_table_hint.text()
+        assert "diag-session-loss" in window.lbl_table_hint.text()
+        assert "loading" not in window.lbl_table_hint.text().casefold()
+        assert window.lbl_table_hint.text() == window._v2_data_state_banner.text()
+        assert len(runtime.scopes) == request_count
+    finally:
+        set_language(previous_language)
+
+
+def test_rejected_edit_retranslates_terminal_empty_state_without_reload(
+    loaded_window, qapp
+) -> None:
+    from costflow.services.i18n import current_language, set_language
+
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _editable_flow_envelope(scope)})
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    window._v2_cloud_snapshot = None
+    window._v2_cloud_row_metadata = {}
+    previous_language = current_language()
+    try:
+        set_language("zh")
+        assert window._v2_submit_authoritative_cell_edit(
+            "flow-1", "project_name", "Old", "New"
+        )
+        request_count = len(runtime.scopes)
+        assert window.lbl_table_hint.text() == t("status.cloud.snapshot_edit_rejected")
+
+        set_language("en")
+        window._v2_retranslate_ui()
+        qapp.processEvents()
+
+        assert window.lbl_table_hint.text() == t("status.cloud.snapshot_edit_rejected")
+        assert window.lbl_table_hint.text() == window._v2_data_state_banner.text()
+        assert len(runtime.scopes) == request_count
+    finally:
+        set_language(previous_language)
 
 
 def test_cloud_numeric_cells_reach_grid_model_through_column_contracts(loaded_window) -> None:
@@ -3544,6 +3678,8 @@ def test_cloud_flow_summary_omits_totals_when_verified_contract_is_missing() -> 
 def test_incomplete_authoritative_view_clears_stale_rows_and_explains_reason(
     loaded_window, qapp
 ) -> None:
+    from costflow.services.i18n import current_language, set_language
+
     window = loaded_window
     scope = _Scope("acct", "org", "project", "project_info")
     runtime = _Runtime({"project_info": _envelope(scope)})
@@ -3582,6 +3718,77 @@ def test_incomplete_authoritative_view_clears_stale_rows_and_explains_reason(
     assert not window._v2_data_state_banner.isHidden()
     assert "云端数据不完整" in window._v2_data_state_banner.text()
 
+    previous = current_language()
+    try:
+        set_language("en")
+        window._v2_retranslate_ui()
+        qapp.processEvents()
+        assert "Cloud data is incomplete" in window.lbl_table_hint.text()
+        assert "the current project scope is incomplete" in window.lbl_table_hint.text()
+        assert "Cloud data is incomplete" in window._v2_data_state_banner.text()
+    finally:
+        set_language(previous)
+
+
+@pytest.mark.parametrize(
+    ("state", "message_key"),
+    (
+        ("building", "status.cloud.data_building"),
+        ("failed", "status.cloud.data_build_failed"),
+    ),
+)
+def test_language_toggle_retranslates_empty_nonterminal_authoritative_state(
+    loaded_window, qapp, state, message_key
+) -> None:
+    from costflow.services.i18n import current_language, set_language
+
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "project_info")
+    payload = _payload(scope, rows=[])
+    payload["state"] = state
+    payload["missing_requirements"] = ["scope.project_coverage"]
+    runtime = _Runtime(
+        {
+            "project_info": _Envelope(
+                _Manifest(scope, "project_info:r2", _hash(payload), 7),
+                payload,
+            )
+        }
+    )
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.PROJECT_INFO
+
+    previous = current_language()
+    try:
+        set_language("zh")
+        zh_message = t(message_key)
+        assert window._v2_request_authoritative_view()
+        assert _wait_until(qapp, lambda: zh_message in window.lbl_table_hint.text()), (
+            zh_message,
+            window.lbl_table_hint.text(),
+            window.__dict__.get("_v2_cloud_snapshot_state_descriptor"),
+        )
+        request_count = len(runtime.scopes)
+        assert window._v2_cloud_snapshot is None
+
+        set_language("en")
+        en_message = t(message_key)
+        window._v2_retranslate_ui()
+        qapp.processEvents()
+
+        assert en_message in window.lbl_table_hint.text()
+        assert en_message in window._v2_data_state_banner.text()
+        assert len(runtime.scopes) == request_count
+    finally:
+        set_language(previous)
+
 
 def test_verified_empty_authoritative_view_is_distinct_from_incomplete(
     loaded_window, qapp
@@ -3616,6 +3823,55 @@ def test_verified_empty_authoritative_view_is_distinct_from_incomplete(
     assert window._v2_cloud_snapshot is not None
     assert window._v2_cloud_snapshot.state == "verified_empty"
     assert window._v2_dyn_grid.grid_model().rows() == []
+
+
+def test_language_toggle_retranslates_loaded_authoritative_state_without_reload(
+    loaded_window, qapp
+) -> None:
+    from costflow.services.i18n import current_language, set_language
+
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "off_process_cost")
+    payload = _payload(scope, rows=[])
+    payload["presentation"]["metadata"]["financial_contract"] = _financial_contract(scope)
+    runtime = _Runtime(
+        {
+            "off_process_cost": _Envelope(
+                _Manifest(scope, "off_process_cost:r1", _hash(payload), 7),
+                payload,
+            )
+        }
+    )
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.OFF_PROCESS_COST
+
+    previous = current_language()
+    try:
+        set_language("zh")
+        assert window._v2_request_authoritative_view()
+        assert _wait_until(
+            qapp,
+            lambda: "当前范围没有数据" in window.lbl_table_hint.text(),
+        )
+        request_count = len(runtime.scopes)
+
+        set_language("en")
+        window._v2_retranslate_ui()
+        qapp.processEvents()
+
+        expected = t("status.cloud.current_scope_empty")
+        assert window.lbl_table_hint.text() == expected
+        assert window._v2_data_state_banner.text() == expected
+        assert len(runtime.scopes) == request_count
+    finally:
+        set_language(previous)
 
 
 def test_cloud_recalc_discards_the_verified_scope_before_online_reload(
@@ -4309,6 +4565,7 @@ def test_cloud_source_refresh_entry_starts_desktop_collectors_with_api_adapter(
             self.require_login_signal = _Signal()
             self.succeeded = _Signal()
             self.failed = _Signal()
+            self.finished = _Signal()
             self.defer_excel_calculation = False
 
         def start(self):
@@ -4349,6 +4606,90 @@ def test_cloud_source_refresh_entry_starts_desktop_collectors_with_api_adapter(
     assert created == [SOURCE_RAMP, SOURCE_SPEED_LARK]
     assert started == [SOURCE_RAMP, SOURCE_SPEED_LARK]
     assert window._r13_keys_before is None
+
+
+def test_lark_collector_queue_resumes_only_after_failed_worker_finishes(
+    main_window, monkeypatch
+) -> None:
+    from costflow.constants import SOURCE_PAYMENT_LARK, SOURCE_SPEED_LARK
+
+    window = main_window
+    started = []
+    created = []
+    workers = {}
+
+    class _Signal:
+        def __init__(self):
+            self.callbacks = []
+
+        def connect(self, callback):
+            self.callbacks.append(callback)
+
+        def emit(self, *args):
+            for callback in tuple(self.callbacks):
+                callback(*args)
+
+    class _Worker:
+        def __init__(self, source_key):
+            self.source_key = source_key
+            self.progress = _Signal()
+            self.require_login_signal = _Signal()
+            self.succeeded = _Signal()
+            self.failed = _Signal()
+            self.finished = _Signal()
+            self.defer_excel_calculation = False
+            self.running = False
+
+        def start(self):
+            self.running = True
+            started.append(self.source_key)
+
+        def isRunning(self):
+            return self.running
+
+    def create_worker(source_key):
+        created.append(source_key)
+        worker = _Worker(source_key)
+        workers[source_key] = worker
+        return worker
+
+    monkeypatch.setattr(window, "_create_source_refresh_worker", create_worker)
+    monkeypatch.setattr(window, "_v2_record_source_refresh_failure", lambda *_a: None)
+    monkeypatch.setattr(window, "update_lark_refresh_stage", lambda *_a, **_k: None)
+    monkeypatch.setattr(window, "finish_combined_refresh_if_ready", lambda: None)
+    window.pending_lark_sources = [SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK]
+    window.source_refresh_workers = {}
+    window.refresh_pending = {SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK}
+    window.defer_excel_calculation_for_batch = True
+
+    window._start_next_lark_source_refresh()
+    assert started == [SOURCE_SPEED_LARK]
+
+    speed = workers[SOURCE_SPEED_LARK]
+    speed.failed.emit(SOURCE_SPEED_LARK, "signed-out")
+    assert started == [SOURCE_SPEED_LARK]
+
+    speed.running = False
+    speed.finished.emit()
+
+    assert started == [SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK]
+    assert created == [SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK]
+    assert SOURCE_SPEED_LARK not in window.refresh_pending
+
+    speed.finished.emit()
+    assert started == [SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK]
+    assert created == [SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK]
+
+    payment = workers[SOURCE_PAYMENT_LARK]
+    payment.failed.emit(SOURCE_PAYMENT_LARK, "signed-out")
+    payment.running = False
+    payment.finished.emit()
+    payment.finished.emit()
+
+    assert started == [SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK]
+    assert created == [SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK]
+    assert window.pending_lark_sources == []
+    assert window.refresh_pending == set()
 
 
 def test_cloud_collector_success_runs_exact_artifact_through_preview_lifecycle(
