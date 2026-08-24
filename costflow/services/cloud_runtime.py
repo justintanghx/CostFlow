@@ -2437,7 +2437,16 @@ class HttpxCloudRuntimeAdapter:
     def _headers(self) -> dict[str, str]:
         from costflow import __version__
 
-        token = str(self._token_provider() or "").strip()
+        try:
+            token = str(self._token_provider() or "").strip()
+        except Exception as exc:
+            if str(getattr(exc, "code", "") or "") != "session_refresh_unavailable":
+                raise
+            error = CloudRuntimeError("cloud session refresh is temporarily unavailable")
+            error.code = "session_refresh_unavailable"
+            error.status_code = 0
+            error.diagnostics_id = str(getattr(exc, "diagnostics_id", "") or "")
+            raise error from exc
         session_id = str(self._session_id_provider() or "").strip()
         if not token or not session_id:
             raise CloudRuntimeAuthError(

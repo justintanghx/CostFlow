@@ -2737,6 +2737,72 @@ def test_cost_code_provider_runtime_qt_footer_contract_is_end_to_end() -> None:
     assert display.footer_raw_cells["split_amount"] == 55.0
 
 
+def test_language_repaint_relocalizes_published_budget_warning() -> None:
+    from costflow.services.i18n import current_language, set_language
+
+    financial = build_financial_contract([], scope_key="project")
+    financial["warnings"] = [
+        {
+            "code": "budget.declared_total_mismatch",
+            "project_id": "project-1",
+            "source_declared_total": 1000.0,
+            "calculated_detail_total": 1200.0,
+            "difference": 200.0,
+        }
+    ]
+    display = build_cloud_financial_display(
+        rows=[],
+        columns=[],
+        view_key="cost_summary",
+        scope_key="project",
+        snapshot_revision="cost-summary-warning-r1",
+        financial_contract=financial,
+    )
+    scope = SimpleNamespace(
+        account_id="account",
+        org_id="org",
+        project_id="project-1",
+        project_ids=(),
+    )
+    hint = SimpleNamespace(text="", style="")
+    hint.setText = lambda value: setattr(hint, "text", value)
+    hint.setStyleSheet = lambda value: setattr(hint, "style", value)
+    banner_calls: list[tuple[str, str, str]] = []
+    window = SimpleNamespace(
+        _v2_cloud_snapshot=SimpleNamespace(presentation={}, scope=scope),
+        _v2_view_mode=ViewMode.COST_SUMMARY,
+        _v2_hidden_keys=set(),
+        _v2_dyn_grid=None,
+        _v2_base_grid_rows=[],
+        _v2_cloud_flow_base_rows=[],
+        _v2_cloud_financial_display=display,
+        lbl_table_hint=hint,
+    )
+    window._v2_publish_cloud_financial_surfaces = lambda _display: None
+    window._v2_data_state_warning_is_dismissed = lambda _identity: False
+    window._v2_set_data_state_banner = (
+        lambda message, *, tone="error", dismissal_identity="": banner_calls.append(
+            (message, tone, dismissal_identity)
+        )
+    )
+
+    previous = current_language()
+    try:
+        set_language("en")
+        CloudAuthorityMixin._v2_retranslate_loaded_cloud_rows(window)
+        assert "source total 1,000.00" in hint.text
+        assert banner_calls[-1][1] == "warning"
+        assert banner_calls[-1][2]
+        assert "source total 1,000.00" in banner_calls[-1][0]
+
+        set_language("zh")
+        CloudAuthorityMixin._v2_retranslate_loaded_cloud_rows(window)
+        assert "源表总计 1,000.00" in hint.text
+        assert "源表总计 1,000.00" in banner_calls[-1][0]
+    finally:
+        set_language(previous)
+
+
 def test_cost_code_runtime_allows_one_source_row_under_multiple_cost_codes() -> None:
     runner = _AnalysisRunner()
     flow = runner.flow_rows[0]

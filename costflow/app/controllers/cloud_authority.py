@@ -3275,6 +3275,29 @@ class CloudAuthorityMixin:
             )
             self._v2_cloud_financial_display = localized
             self._v2_publish_cloud_financial_surfaces(localized)
+            budget_warning_message = _budget_allocation_warning_message(localized)
+            if (
+                budget_warning_message
+                and not self.__dict__.get("_v2_cloud_publication_error")
+                and not self.__dict__.get("_v2_cloud_last_mutation_error")
+            ):
+                scope = getattr(snapshot, "scope", None)
+                budget_warning_identity = _budget_allocation_warning_identity(
+                    localized,
+                    scope,
+                )
+                if not self._v2_data_state_warning_is_dismissed(
+                    budget_warning_identity
+                ):
+                    hint = getattr(self, "lbl_table_hint", None)
+                    if hint is not None:
+                        hint.setText(budget_warning_message)
+                        hint.setStyleSheet("color: #7a4b00; font-weight: bold;")
+                    self._v2_set_data_state_banner(
+                        budget_warning_message,
+                        tone="warning",
+                        dismissal_identity=budget_warning_identity,
+                    )
 
     def _v2_submit_authoritative_cell_edit(
         self,
@@ -4771,6 +4794,7 @@ def _is_transient_cloud_read_failure(error: object) -> bool:
     ) in {
         "auth_backend_unavailable",
         "session_backend_unavailable",
+        "session_refresh_unavailable",
         "transport_unavailable",
     }
 

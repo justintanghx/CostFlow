@@ -747,6 +747,51 @@ def test_cost_summary_redesign_service_edit_filter_and_custom_column(loaded_wind
     assert "custom_reviewer_note" in [col.key for col in window._v2_dyn_grid.grid_model().columns()]
 
 
+def test_cost_summary_cloud_display_filter_uses_authoritative_project_catalog(
+    main_window, monkeypatch
+):
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtWidgets import QListWidget
+
+    window = main_window
+    monkeypatch.setattr(window, "_v2_cloud_authority_active", lambda: True)
+    window._nav_cloud_project_catalog_revision = "catalog-r1"
+    window._nav_cloud_project_catalog = {
+        "P-002": {
+            "project_name": "Second Project",
+            "cost_owner": "Owner B",
+            "project_type": "Commercial",
+        },
+        "P-001": {
+            "project_name": "First Project",
+            "cost_owner": "Owner A",
+            "project_type": "Residential",
+        },
+    }
+
+    dialog = window._v2_build_summary_display_filter_dialog()
+    owner_list = dialog.findChild(QListWidget, "summary_display_owner_list")
+    type_list = dialog.findChild(QListWidget, "summary_display_type_list")
+    project_list = dialog.findChild(QListWidget, "summary_display_project_list")
+
+    assert [owner_list.item(i).text() for i in range(owner_list.count())] == [
+        "Owner A",
+        "Owner B",
+    ]
+    assert [type_list.item(i).text() for i in range(type_list.count())] == [
+        "Commercial",
+        "Residential",
+    ]
+    assert [project_list.item(i).text() for i in range(project_list.count())] == [
+        "First Project",
+        "Second Project",
+    ]
+    assert [
+        project_list.item(i).data(Qt.ItemDataRole.UserRole)
+        for i in range(project_list.count())
+    ] == ["P-001", "P-002"]
+
+
 def test_cost_summary_applies_service_column_preferences(loaded_window):
     from costflow.services.project_views import VIEW_COST_SUMMARY, ColumnPreferenceService
 

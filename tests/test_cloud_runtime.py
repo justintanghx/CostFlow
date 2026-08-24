@@ -35,6 +35,41 @@ def test_httpx_cloud_runtime_ignores_machine_proxy_environment(monkeypatch):
     assert captured["trust_env"] is False
 
 
+def test_http_adapter_treats_token_refresh_outage_as_transient_without_sending_request():
+    from costflow.services.cloud_runtime import (
+        CloudRuntimeError,
+        HttpxCloudRuntimeAdapter,
+        SessionReady,
+    )
+
+    class _RefreshUnavailable(RuntimeError):
+        code = "session_refresh_unavailable"
+
+    class _Client:
+        calls = 0
+
+        def request(self, *args, **kwargs):
+            del args, kwargs
+            self.calls += 1
+            raise AssertionError("an expired token must never reach the transport")
+
+    client = _Client()
+    adapter = HttpxCloudRuntimeAdapter(
+        base_url="https://api.costflowx.com/business-api",
+        token_provider=lambda: (_ for _ in ()).throw(_RefreshUnavailable()),
+        session_id_provider=lambda: "s1",
+        session_registrar=lambda: SessionReady("u1", "s1", True),
+        client=client,
+    )
+
+    with pytest.raises(CloudRuntimeError) as exc_info:
+        adapter.fetch_snapshot_manifest(_scope())
+
+    assert exc_info.value.code == "session_refresh_unavailable"
+    assert exc_info.value.status_code == 0
+    assert client.calls == 0
+
+
 class _Protector:
     def protect(self, plaintext: bytes) -> bytes:
         return b"protected:" + plaintext

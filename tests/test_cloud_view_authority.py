@@ -3808,6 +3808,17 @@ def test_transient_manifest_failure_keeps_verified_cached_scope_visible(
     assert not window._v2_data_state_banner.isHidden()
 
 
+def test_session_refresh_outage_is_a_transient_cached_read_failure() -> None:
+    from costflow.app.controllers.cloud_authority import _is_transient_cloud_read_failure
+    from costflow.services.cloud_runtime import CloudRuntimeError
+
+    error = CloudRuntimeError("refresh temporarily unavailable")
+    error.code = "session_refresh_unavailable"
+    error.status_code = 0
+
+    assert _is_transient_cloud_read_failure(error) is True
+
+
 def test_recalculate_and_resplit_user_entries_start_exact_server_jobs_without_local_compute(
     loaded_window, qapp, monkeypatch
 ) -> None:

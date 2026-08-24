@@ -1616,19 +1616,49 @@ class AnalysisMixin:
         return out
 
     def _v2_build_summary_display_filter_dialog(self) -> QDialog:
-        if self._costflow_db is None:
-            raise RuntimeError("数据库未初始化。")
         state = self._v2_load_summary_display_filter()
-        rows = self._costflow_db.fetchall(
-            """
-            SELECT m.project_id, m.project_name, p.cost_owner, p.project_type
-            FROM cloud_project_master m
-            LEFT JOIN cloud_project_profile p
-              ON p.org_id=m.org_id AND p.project_id=m.project_id AND p.is_deleted=0
-            WHERE m.org_id='local' AND m.is_deleted=0
-            ORDER BY COALESCE(p.cost_owner, ''), COALESCE(p.project_type, ''), m.project_id
-            """
-        )
+        if self._v2_cloud_authority_active():
+            catalog = dict(getattr(self, "_nav_cloud_project_catalog", {}) or {})
+            revision = str(
+                getattr(self, "_nav_cloud_project_catalog_revision", "") or ""
+            ).strip()
+            if not catalog or not revision:
+                raise RuntimeError(_ui_t("scope.project_catalog_unavailable.message"))
+            rows = [
+                {
+                    "project_id": str(project_id or "").strip(),
+                    "project_name": str(item.get("project_name") or "").strip(),
+                    "cost_owner": str(item.get("cost_owner") or "").strip(),
+                    "project_type": str(item.get("project_type") or "").strip(),
+                }
+                for project_id, item in catalog.items()
+                if str(project_id or "").strip()
+                and isinstance(item, dict)
+                and str(item.get("project_name") or "").strip()
+            ]
+            rows.sort(
+                key=lambda row: (
+                    row["cost_owner"].casefold(),
+                    row["project_type"].casefold(),
+                    row["project_name"].casefold(),
+                )
+            )
+        else:
+            if self._costflow_db is None:
+                raise RuntimeError("数据库未初始化。")
+            rows = [
+                dict(row)
+                for row in self._costflow_db.fetchall(
+                    """
+                    SELECT m.project_id, m.project_name, p.cost_owner, p.project_type
+                    FROM cloud_project_master m
+                    LEFT JOIN cloud_project_profile p
+                      ON p.org_id=m.org_id AND p.project_id=m.project_id AND p.is_deleted=0
+                    WHERE m.org_id='local' AND m.is_deleted=0
+                    ORDER BY COALESCE(p.cost_owner, ''), COALESCE(p.project_type, ''), m.project_id
+                    """
+                )
+            ]
         owners = sorted(
             {str(row["cost_owner"] or "") for row in rows if str(row["cost_owner"] or "").strip()}
         )
@@ -1682,7 +1712,7 @@ class AnalysisMixin:
             state.get("project_types") or set(),
             "summary_display_type_list",
         )
-        project_values = [f"{row['project_id']} | {row['project_name'] or ''}" for row in rows]
+        project_values = [str(row["project_name"] or "") for row in rows]
         project_list = make_list(
             _ui_t("ui.controller.analysis.v2_build_summary_display_filter_dialog.title_3"),
             project_values,
@@ -1690,9 +1720,9 @@ class AnalysisMixin:
             "summary_display_project_list",
         )
         checked_project_ids = state.get("project_ids") or set()
-        for idx in range(project_list.count()):
+        for idx, row in enumerate(rows):
             item = project_list.item(idx)
-            project_id = str(item.text().split("|", 1)[0]).strip()
+            project_id = str(row["project_id"] or "").strip()
             item.setData(Qt.ItemDataRole.UserRole, project_id)
             item.setCheckState(
                 Qt.CheckState.Checked

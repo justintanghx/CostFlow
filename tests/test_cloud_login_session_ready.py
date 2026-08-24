@@ -421,6 +421,114 @@ def test_cloud_client_adopts_supabase_rotated_tokens_for_business_and_heartbeat(
     assert admin_calls[0][3] == new_token
 
 
+def test_cloud_client_forces_refresh_when_sdk_returns_expired_session(tmp_path):
+    import base64
+    import json
+    import time
+    from types import SimpleNamespace
+
+    from costflow.db import open_db
+    from costflow.services.cloud import CloudClient
+
+    def token(*, expires_at: int, suffix: str) -> str:
+        payload = base64.urlsafe_b64encode(
+            json.dumps({"sub": "u1", "exp": expires_at}).encode("utf-8")
+        ).decode("ascii").rstrip("=")
+        return f"eyJhbGciOiJub25lIn0.{payload}.{suffix}"
+
+    old_token = token(expires_at=int(time.time()) - 5, suffix="old")
+    new_token = token(expires_at=int(time.time()) + 3600, suffix="new")
+
+    class _Auth:
+        get_calls = 0
+        refresh_calls = []
+
+        def get_session(self):
+            self.get_calls += 1
+            return SimpleNamespace(
+                access_token=old_token,
+                refresh_token="refresh-1",
+                user=SimpleNamespace(id="u1"),
+            )
+
+        def refresh_session(self, refresh_token):
+            self.refresh_calls.append(refresh_token)
+            return SimpleNamespace(
+                session=SimpleNamespace(
+                    access_token=new_token,
+                    refresh_token="refresh-2",
+                    user=SimpleNamespace(id="u1"),
+                )
+            )
+
+    class _Supabase:
+        auth = _Auth()
+
+    db = open_db(str(tmp_path / "cloud.db"))
+    client = CloudClient(db)
+    client._client = _Supabase()
+    client._business_access_token = old_token
+    client._business_refresh_token = "refresh-1"
+    client._user_id = "u1"
+    client._session_ready = True
+    try:
+        assert client._access_token() == new_token
+        assert client._business_refresh_token == "refresh-2"
+    finally:
+        db.close()
+
+    assert _Supabase.auth.get_calls == 1
+    assert _Supabase.auth.refresh_calls == ["refresh-1"]
+
+
+def test_cloud_client_never_publishes_expired_token_when_refresh_is_unavailable(tmp_path):
+    import base64
+    import json
+    import time
+    from types import SimpleNamespace
+
+    import pytest
+
+    from costflow.db import open_db
+    from costflow.services.cloud import CloudClient, CloudSessionReadyError
+
+    payload = base64.urlsafe_b64encode(
+        json.dumps({"sub": "u1", "exp": int(time.time()) - 5}).encode("utf-8")
+    ).decode("ascii").rstrip("=")
+    old_token = f"eyJhbGciOiJub25lIn0.{payload}.old"
+
+    class _Auth:
+        def get_session(self):
+            return SimpleNamespace(
+                access_token=old_token,
+                refresh_token="refresh-1",
+                user=SimpleNamespace(id="u1"),
+            )
+
+        def refresh_session(self, refresh_token):
+            assert refresh_token == "refresh-1"
+            raise OSError("temporary network outage")
+
+    class _Supabase:
+        auth = _Auth()
+
+    db = open_db(str(tmp_path / "cloud.db"))
+    client = CloudClient(db)
+    client._client = _Supabase()
+    client._business_access_token = old_token
+    client._business_refresh_token = "refresh-1"
+    client._user_id = "u1"
+    client._session_ready = True
+    try:
+        with pytest.raises(CloudSessionReadyError) as exc_info:
+            client._access_token()
+        assert exc_info.value.code == "session_refresh_unavailable"
+        assert client._business_access_token == old_token
+        assert client.is_session_ready is True
+    finally:
+        db.close()
+
+
 def test_cloud_client_rejects_rotated_session_for_another_user(tmp_path):
     from types import SimpleNamespace
 

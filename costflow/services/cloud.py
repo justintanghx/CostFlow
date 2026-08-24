@@ -30,8 +30,9 @@ import logging
 import ssl
 import threading
 import time
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+from typing import Any
 from urllib.parse import quote
 
 from ..db import Database
@@ -66,6 +67,7 @@ CONFIG_KEYS = {
 INTERNAL_EMAIL_DOMAIN = "costflow.local"
 PASSWORD_POLICY_VERSION = "phase9a-strong-v1"
 OFFLINE_RELOGIN_GRACE_SECONDS = 7 * 24 * 60 * 60
+SESSION_REFRESH_MARGIN_SECONDS = 60
 COMMON_WEAK_PASSWORDS = {
     "12345678",
     "123456789",
@@ -162,7 +164,7 @@ def username_to_email(username: str) -> str:
     return f"{u.lower()}@{INTERNAL_EMAIL_DOMAIN}"
 
 
-def validate_password_policy(username: str, password: str) -> Optional[str]:
+def validate_password_policy(username: str, password: str) -> str | None:
     """Return a translation key when the password violates the Phase 9A policy."""
     text = password or ""
     if len(text) < 8:
@@ -290,12 +292,12 @@ class CloudClient:
         self._session_refresh_lock = threading.Lock()
         self._admin_api_url_override = str(admin_api_url or "").strip().rstrip("/")
         self._client = None
-        self._user_id: Optional[str] = None
-        self._user_email: Optional[str] = None
-        self._username: Optional[str] = None
+        self._user_id: str | None = None
+        self._user_email: str | None = None
+        self._username: str | None = None
         self._user_force_password_change = False
         self._user_metadata: dict[str, Any] = {}
-        self._user_role: Optional[str] = None  # 从登录 JWT app_metadata.role 取(Phase 5 角色传播)
+        self._user_role: str | None = None  # 从登录 JWT app_metadata.role 取(Phase 5 角色传播)
         self._org_id = ""
         self._project_ids: tuple[str, ...] = ()
         self._business_access_token = ""
@@ -305,7 +307,7 @@ class CloudClient:
         self._load_config()
 
     # ---- config ----
-    def _setting(self, key: str) -> Optional[str]:
+    def _setting(self, key: str) -> str | None:
         from ..db import SettingsDAO
 
         return SettingsDAO(self.db).get(key)
@@ -493,6 +495,39 @@ class CloudClient:
         except Exception:
             return ""
 
+    @staticmethod
+    def _jwt_expires_at(access_token: str) -> int | None:
+        """Read the unverified expiry only to decide when to request a refresh."""
+        import base64
+        import json
+
+        try:
+            payload = str(access_token or "").split(".", 2)[1]
+            payload += "=" * (-len(payload) % 4)
+            claims = json.loads(base64.urlsafe_b64decode(payload).decode("utf-8"))
+            expires_at = claims.get("exp")
+            if isinstance(expires_at, bool):
+                return None
+            return int(expires_at)
+        except (IndexError, TypeError, ValueError, json.JSONDecodeError):
+            return None
+
+    @classmethod
+    def _session_needs_refresh(cls, session: object, access_token: str) -> bool:
+        expires_at = getattr(session, "expires_at", None)
+        if isinstance(expires_at, bool):
+            expires_at = None
+        try:
+            expiry = int(expires_at) if expires_at is not None else None
+        except (TypeError, ValueError):
+            expiry = None
+        if expiry is None:
+            expiry = cls._jwt_expires_at(access_token)
+        return bool(
+            expiry is not None
+            and expiry <= int(time.time()) + SESSION_REFRESH_MARGIN_SECONDS
+        )
+
     def _synchronize_supabase_session(self) -> None:
         """Adopt access/refresh tokens rotated by supabase-py's auto-refresh.
 
@@ -515,16 +550,48 @@ class CloudClient:
             with self._auth_lock:
                 if not self._session_ready or str(self._user_id or "") != expected_user_id:
                     return
+                published_access_token = str(self._business_access_token)
+                published_refresh_token = str(self._business_refresh_token)
             try:
                 # get_session() is local when the JWT is current and performs
                 # the SDK's supported refresh flow when it is near expiry.
                 session = self._ensure_client().auth.get_session()
             except Exception as exc:
-                log.warning("cloud session token synchronization failed: %s", type(exc).__name__)
-                return
+                if not self._session_needs_refresh(object(), published_access_token):
+                    log.warning(
+                        "cloud session token synchronization failed: %s",
+                        type(exc).__name__,
+                    )
+                    return
+                raise CloudSessionReadyError(
+                    "cloud session refresh is temporarily unavailable",
+                    code="session_refresh_unavailable",
+                ) from exc
             if session is None:
-                return
-            session = getattr(session, "session", None) or session
+                if not self._session_needs_refresh(object(), published_access_token):
+                    return
+                session_refresh_token = published_refresh_token
+            else:
+                session = getattr(session, "session", None) or session
+                session_refresh_token = str(
+                    getattr(session, "refresh_token", "") or published_refresh_token
+                ).strip()
+            session_access_token = str(
+                getattr(session, "access_token", "") if session is not None else ""
+            ).strip()
+            if not session_access_token:
+                session_access_token = published_access_token
+            if self._session_needs_refresh(session or object(), session_access_token):
+                try:
+                    refreshed = self._ensure_client().auth.refresh_session(
+                        session_refresh_token
+                    )
+                except Exception as exc:
+                    raise CloudSessionReadyError(
+                        "cloud session refresh is temporarily unavailable",
+                        code="session_refresh_unavailable",
+                    ) from exc
+                session = getattr(refreshed, "session", None) or refreshed
             access_token = str(getattr(session, "access_token", "") or "").strip()
             refresh_token = str(getattr(session, "refresh_token", "") or "").strip()
             session_user = getattr(session, "user", None)
@@ -845,7 +912,7 @@ class CloudClient:
             except Exception:
                 pass
 
-    def restore_user_from_settings(self) -> Optional[str]:
+    def restore_user_from_settings(self) -> str | None:
         """Return remembered prefill identity without publishing a live login.
 
         The active user/token/scope fields remain empty until authentication and
@@ -853,7 +920,7 @@ class CloudClient:
         """
         return self._setting(CONFIG_KEYS["user_id"])
 
-    def remembered_password(self) -> Optional[str]:
+    def remembered_password(self) -> str | None:
         """Decrypted stored password for pre-fill, or ``None`` (记住密码).
 
         Only returns a value when the user opted into 记住密码 on a prior login.
@@ -1137,7 +1204,7 @@ class CloudClient:
         self,
         method: str,
         path: str,
-        payload: Optional[dict] = None,
+        payload: dict | None = None,
         *,
         access_token: str | None = None,
     ) -> Any:
@@ -1198,7 +1265,7 @@ class CloudClient:
         except Exception:
             return {}
 
-    def admin_list_users(self) -> List[dict]:
+    def admin_list_users(self) -> list[dict]:
         """List all accounts (admin only). Each row: user_id/username/display_name/
         department/role/active/created_at/last_sign_in_at."""
         data = self._admin_request("GET", "/admin/users")
@@ -1286,7 +1353,7 @@ class CloudClient:
         )
 
     # ---- account requests (admin-managed only for Phase 9A) ----
-    def _admin_public_request(self, method: str, path: str, payload: Optional[dict] = None) -> Any:
+    def _admin_public_request(self, method: str, path: str, payload: dict | None = None) -> Any:
         """Call the admin helper WITHOUT a login token (for the public submit path).
 
         Used by an un-logged-in applicant; the server stores the request for an
@@ -1334,7 +1401,7 @@ class CloudClient:
             "account requests are disabled for Phase 9A; ask an administrator to create the account"
         )
 
-    def admin_list_account_requests(self) -> List[dict]:
+    def admin_list_account_requests(self) -> list[dict]:
         """List pending account requests (admin only)."""
         data = self._admin_request("GET", "/account-requests")
         return list(data.get("requests", []))
@@ -1413,7 +1480,7 @@ class CloudClient:
         """Drop this instance's session row (on logout / close)."""
         return self._admin_request("POST", "/sessions/end", {"session_id": self.session_id()})
 
-    def admin_list_sessions(self) -> List[dict]:
+    def admin_list_sessions(self) -> list[dict]:
         """List recent sessions with an online flag (admin only)."""
         data = self._admin_request("GET", "/sessions")
         return list(data.get("sessions", []))
@@ -1422,7 +1489,7 @@ class CloudClient:
         """Force a session offline (admin only)."""
         return self._admin_request("POST", f"/sessions/{session_id}/force-offline")
 
-    def remembered_user(self) -> Optional[dict]:
+    def remembered_user(self) -> dict | None:
         """Cached identity for online-login username prefill, or ``None``.
 
         Returns ``{"user_id", "username", "email"}`` only when a prior login set
@@ -1450,7 +1517,7 @@ class CloudClient:
         return str(self._user_email or self._user_id or "")
 
     # ---- sync ----
-    def push_local_changes(self, progress: Optional[Callable[[str], None]] = None) -> int:
+    def push_local_changes(self, progress: Callable[[str], None] | None = None) -> int:
         progress = progress or (lambda m: None)
         if not self.is_logged_in:
             raise RuntimeError("请先登录云端账号")
@@ -1509,8 +1576,8 @@ class CloudClient:
         return len(payload)
 
     def pull_remote_changes(
-        self, progress: Optional[Callable[[str], None]] = None
-    ) -> Tuple[int, List[SyncConflict]]:
+        self, progress: Callable[[str], None] | None = None
+    ) -> tuple[int, list[SyncConflict]]:
         progress = progress or (lambda m: None)
         if not self.is_logged_in:
             raise RuntimeError("请先登录云端账号")
@@ -1520,7 +1587,7 @@ class CloudClient:
         # 用 >= 重取边界行无害(server_updated_at + 幂等 upsert 重放安全)。
         # 分页拉(审计 H3 修复, 同 Lane B): 单次 select 超 PostgREST ~1000 行会静默截断 + 水位线越过未取行
         # → 永久漏行; cell_state 是最大的表(~2.6万格)。order_by=主键(record_id,column)稳定全序, 跨页不跳/不重。
-        rows: List[dict] = []
+        rows: list[dict] = []
         _page = 1000
         _start = 0
         while True:
@@ -1538,7 +1605,7 @@ class CloudClient:
             if len(_batch) < _page:
                 break
             _start += _page
-        conflicts: List[SyncConflict] = []
+        conflicts: list[SyncConflict] = []
         applied = 0
         max_ts = last  # ★水位线取「已见最大远端 ts」, 绝不用本地墙钟(同 Lane B 的 R6, 防时钟偏移永久漏行)
         for r in rows:
@@ -1610,7 +1677,7 @@ class CloudClient:
         progress(f"同步：应用 {applied} 个云端修改，{len(conflicts)} 个冲突。")
         return applied, conflicts
 
-    def push_rows(self, table: str, rows: List[Dict[str, object]]) -> int:
+    def push_rows(self, table: str, rows: list[dict[str, object]]) -> int:
         """Upsert mirror-table rows to Supabase via PostgREST (Phase 4 车道 B).
 
         ``rows`` 必须是完整行(含主键列): PostgREST upsert 按云表主键解决冲突, 缺列会被
@@ -1637,7 +1704,7 @@ class CloudClient:
             pass
         return ()
 
-    def any_changes_since(self, watermarks: Dict[str, float]) -> Optional[bool]:
+    def any_changes_since(self, watermarks: dict[str, float]) -> bool | None:
         """P1 空转预检: 一次 RPC ``cf_any_changes(wms)`` 问服务器「**任一**镜像表有没有
         ``updated_at > 本表水位线`` 的行」。``True`` = 有(需拉); ``False`` = 全无(可跳过 27 表逐表 pull,
         把空转 tick 的 27 round-trip ≈1.4s 砍成一次 ≈ms)。
@@ -1655,7 +1722,7 @@ class CloudClient:
         except Exception:  # noqa: BLE001 — RPC 缺失/网络错 → None → 调用方全量 pull(fail-safe)
             return None
 
-    def pull_rows(self, table: str, since: float = 0.0) -> List[Dict[str, object]]:
+    def pull_rows(self, table: str, since: float = 0.0) -> list[dict[str, object]]:
         """拉某镜像表里 ``updated_at >= since`` 的远端行(Phase 4 车道 B 下行)。
 
         含软删行(``is_deleted=1`` 也带 ``updated_at`` → 会被拉到, 让本机据 LWW 应用软删)。
@@ -1679,7 +1746,7 @@ class CloudClient:
         *,
         page_size: int = 1000,
         order_by: Iterable[str] = (),
-    ) -> List[Dict[str, object]]:
+    ) -> list[dict[str, object]]:
         """同 :meth:`pull_rows` 但**只取指定列**(M4.3 源数据: 周期性只拉轻量元数据, 不拉大 blob)。
 
         源数据整批表 ``payload_json`` 每行可达数 MB; 用 ``select(*)`` + ``.gte`` 水位线会把边界行的
@@ -1697,7 +1764,7 @@ class CloudClient:
         c = self._ensure_client()
         sel = ",".join(columns)
         order_cols = list(order_by)
-        out: List[Dict[str, object]] = []
+        out: list[dict[str, object]] = []
         start = 0
         while True:
             q = c.table(table).select(sel).gte("updated_at", since)
@@ -1713,7 +1780,7 @@ class CloudClient:
 
     def fetch_one(
         self, table: str, *, columns: Iterable[str] = ("*",), **eq: object
-    ) -> Optional[Dict[str, object]]:
+    ) -> dict[str, object] | None:
         """按等值过滤取单行(M4.3: 只对「内容变了」的那个源拉完整 payload)。仅登录时调用。
 
         ``columns`` 默认取全列; 传指定列(如 ``("content_hash",)``)只取轻量元数据、不下载大 blob
