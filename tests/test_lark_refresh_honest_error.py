@@ -131,6 +131,40 @@ def test_more_button_discovery_uses_stable_lark_icon_semantics(worker) -> None:
     ]
 
 
+def test_header_more_uses_bound_semantic_element_and_dom_click(worker, monkeypatch) -> None:
+    calls = []
+
+    class _Element:
+        def evaluate(self, script):
+            calls.append(("dom_click", script))
+
+    class _Handle:
+        def as_element(self):
+            return _Element()
+
+    class _Page:
+        def evaluate_handle(self, script):
+            calls.append(("semantic_lookup", "MoreOutlined" in script))
+            return _Handle()
+
+    export_item = object()
+    monkeypatch.setattr(worker, "find_export_menu_item", lambda _page, timeout: export_item)
+    monkeypatch.setattr(
+        worker,
+        "wait_for_first_visible",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(TimeoutError()),
+    )
+    monkeypatch.setattr("costflow.integrations.lark_refresh.time.sleep", lambda _seconds: None)
+
+    assert worker.open_semantic_header_more_and_find_export(_Page()) == (
+        True,
+        export_item,
+    )
+    assert calls[0] == ("semantic_lookup", True)
+    assert calls[1][0] == "dom_click"
+    assert ".click()" in calls[1][1]
+
+
 def test_website_capture_profiles_are_task_data_paths(qapp, tmp_path) -> None:
     from costflow.integrations.ramp_refresh import RampDataRefreshWorker
     from costflow.paths import chrome_profile_dir

@@ -676,6 +676,10 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
         except Exception:
             pass
 
+        handled, export_item = self.open_semantic_header_more_and_find_export(page)
+        if handled:
+            return export_item
+
         more_candidates = self.wait_for_visible_more_candidates(page)
         if not more_candidates:
             self.capture_debug(page, "more_button_missing")
@@ -731,6 +735,69 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
             "已尝试所有可见“更多/三点”按钮，但没有找到“导出/Export”菜单项。"
             f" 可能是当前账号无导出权限或飞书页面结构变化。最后错误: {last_error}"
         )
+
+    def open_semantic_header_more_and_find_export(self, page):
+        """Open Lark's document-header menu without a drift-prone locator index.
+
+        Lark reorders unrelated ``more`` controls while the Base page hydrates.
+        Re-resolving a previously observed ``selector + nth`` can therefore
+        click an AI/sidebar control instead of the document-header menu.  Bind
+        each attempt to the visible header ``MoreOutlined`` element itself and
+        use a DOM click because Lark's handler can keep Playwright's actionability
+        click pending even after the menu has opened.
+        """
+
+        script = """
+() => {
+    const visible = (element) => {
+        if (!element) return false;
+        const rect = element.getBoundingClientRect();
+        const style = window.getComputedStyle(element);
+        return rect.width > 0 && rect.height > 0 &&
+            style.display !== 'none' && style.visibility !== 'hidden';
+    };
+    const matches = Array.from(document.querySelectorAll('svg[data-icon="MoreOutlined"]'))
+        .map((icon) => icon.closest('button,[role="button"]'))
+        .filter((button) => button && visible(button))
+        .map((button) => ({ button, rect: button.getBoundingClientRect() }))
+        .filter(({ rect }) => rect.top < 80 &&
+            rect.left > window.innerWidth * 0.55 && rect.right <= window.innerWidth);
+    matches.sort((left, right) =>
+        left.rect.top - right.rect.top || right.rect.left - left.rect.left
+    );
+    return matches.length ? matches[0].button : null;
+}
+"""
+        for attempt in range(1, 4):
+            try:
+                handle = page.evaluate_handle(script)
+                element = handle.as_element()
+                if not element:
+                    time.sleep(0.5)
+                    continue
+                element.evaluate("button => button.click()")
+                self.emit_progress(
+                    f"已按顶栏 MoreOutlined 语义打开更多菜单（第 {attempt} 次）"
+                )
+                time.sleep(1.0)
+                try:
+                    self.wait_for_first_visible(
+                        page, self.EXCEL_CSV_SELECTORS, timeout=2500
+                    )
+                    self.emit_progress("更多菜单中已直接出现 Excel/CSV 选项。")
+                    return True, None
+                except Exception:
+                    pass
+                export_item = self.find_export_menu_item(page, timeout=3500)
+                if export_item:
+                    return True, export_item
+                export_item = self.open_nested_more_menu_and_find_export(page)
+                if export_item:
+                    return True, export_item
+            except Exception:
+                pass
+            time.sleep(0.75)
+        return False, None
 
     def find_export_menu_item(self, page, timeout=3000):
         deadline = time.time() + timeout / 1000
