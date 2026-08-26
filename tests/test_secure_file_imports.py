@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import time
+import threading
 from dataclasses import asdict
 from io import BytesIO
 
@@ -47,19 +47,22 @@ def test_apply_lease_heartbeat_retries_transient_connection_error() -> None:
 
         def __init__(self) -> None:
             self.renew_calls = 0
+            self.second_renewed = asyncio.Event()
 
         async def renew_claim(self, **_kwargs):
             self.renew_calls += 1
             if self.renew_calls == 1:
                 raise OSError("temporary name resolution failure")
+            self.second_renewed.set()
             return {"status": "applying"}
-
-    async def apply(*_args):
-        await asyncio.sleep(0.7)
-        return {"ok": True}
 
     async def run_canary():
         store = Store()
+
+        async def apply(*_args):
+            await asyncio.wait_for(store.second_renewed.wait(), timeout=2)
+            return {"ok": True}
+
         result = await _invoke_apply_with_lease(
             store=store,
             run_id="run-1",
@@ -482,6 +485,9 @@ async def _ramp_contract_is_persisted_in_durable_preview_metadata(monkeypatch) -
 def test_durable_preview_parsing_does_not_block_server_event_loop(
     monkeypatch,
 ) -> None:
+    parse_started = threading.Event()
+    release_parse = threading.Event()
+
     class _Lifecycle:
         async def find_idempotent_preview(self, **_kwargs):
             return None
@@ -504,7 +510,9 @@ def test_durable_preview_parsing_does_not_block_server_event_loop(
             raise AssertionError("valid preview must not fail")
 
     def slow_parse(**_kwargs):
-        time.sleep(0.25)
+        parse_started.set()
+        if not release_parse.wait(timeout=5):
+            raise AssertionError("server event loop did not release parser thread")
         return ParsedImportFile(
             import_type="source_speed_lark",
             entity_type="source_rows",
@@ -524,13 +532,13 @@ def test_durable_preview_parsing_does_not_block_server_event_loop(
             lifecycle_store=_Lifecycle(),
         )
         payload = _speed_upload()
-        loop = asyncio.get_running_loop()
-        started = time.perf_counter()
-        callback_elapsed: list[float] = []
-        loop.call_later(
-            0.02,
-            lambda: callback_elapsed.append(time.perf_counter() - started),
-        )
+
+        async def release_from_server_loop() -> None:
+            while not parse_started.is_set():
+                await asyncio.sleep(0)
+            release_parse.set()
+
+        release_task = asyncio.create_task(release_from_server_loop())
 
         preview = await service.preview_async_stream(
             user=UserContext(user_id="u1", role="editor"),
@@ -538,10 +546,11 @@ def test_durable_preview_parsing_does_not_block_server_event_loop(
             stream=_chunks(payload),
             apply=_apply,
         )
-        await asyncio.sleep(0.03)
+        await release_task
 
         assert preview["status"] == "awaiting_confirmation"
-        assert callback_elapsed and callback_elapsed[0] < 0.15
+        assert parse_started.is_set()
+        assert release_parse.is_set()
 
     asyncio.run(scenario())
 
