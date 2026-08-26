@@ -147,3 +147,36 @@ def test_link_user_entry_reports_missing_authoritative_link(monkeypatch) -> None
         assert messages == [("Open Link", "No valid authoritative link is available for this record.")]
     finally:
         set_language("zh")
+
+
+def test_flow_presentation_preserves_authoritative_url_outside_display_cell() -> None:
+    from costflow.services.right_click_actions import SelectionResolver
+    from costflow.services.runtime_presentation import normalize_runtime_presentation_row
+
+    url = "https://www.larksuite.com/base/authoritative-row"
+    structure, values = normalize_runtime_presentation_row(
+        "flow",
+        row_key="flow-row-1",
+        raw={},
+        values={
+            "row_kind": "detail",
+            "source_key": "speed_lark",
+            "record_key": "record-1",
+            "row_id": "source-row-1",
+            "record_id": 1,
+            "attachment": url,
+            "has_attachment": True,
+            "attachment_count": 1,
+        },
+    )
+
+    assert values["attachment"] == "yes"
+    assert values["flow_url"] == url
+
+    context = SelectionResolver().resolve(
+        view_key="flow",
+        rows=[{**structure, "values": values}],
+        selected_row_ids=["source-row-1"],
+    )
+    assert len(context.rows) == 1
+    assert context.rows[0].flow_url == url

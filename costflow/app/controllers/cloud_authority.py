@@ -29,6 +29,7 @@ from costflow.services.error_guard import (
 )
 from costflow.services.i18n import current_language, t
 from costflow.services.i18n import t as _ui_t
+from costflow.services.link_opening import normalize_authoritative_url
 from costflow.services.ui_responsiveness import UiEventLoopGapProbe
 from costflow.views.grid import GridRow
 from costflow.views.grid_columns import ViewMode, visible_columns
@@ -3264,6 +3265,20 @@ class CloudAuthorityMixin:
                 "__footer_own": footer_own,
                 "lineage": dict(item.get("lineage") or {}),
             }
+            if mode in {ViewMode.FLOW, ViewMode.COST_CODE}:
+                # Released 2.2.3 servers carry the authoritative attachment URL
+                # in ``attachment`` while the client renders that visible cell
+                # as a localized yes/no/count label.  Preserve the validated
+                # wire value under a non-display key before ``cells`` can
+                # overwrite it.  Newer servers may already provide ``flow_url``;
+                # this remains additive and backward compatible in both cases.
+                flow_url = normalize_authoritative_url(
+                    raw_cells.get("flow_url")
+                    or raw_cells.get("url")
+                    or raw_cells.get("attachment")
+                )
+                if flow_url:
+                    raw_cells["flow_url"] = flow_url
             cost_code_level = _safe_int(item.get("cost_code_level"), default=0)
             row = GridRow(
                 row_id=row_key,

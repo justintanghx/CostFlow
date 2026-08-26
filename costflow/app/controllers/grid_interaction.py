@@ -73,11 +73,17 @@ class GridInteractionMixin:
         for row in model.rows():
             values = dict(row.raw_cells or {})
             values.update(row.cells or {})
+            source_row_id = str(values.get("row_id") or row.source_row_id or "")
             row_payloads.append(
                 {
+                    **values,
+                    "source_row_id": source_row_id,
+                    # Selection coordinates use the stable GridRow identity.
+                    # A source projection also carries its own ``row_id``;
+                    # allowing that value to overwrite this key makes every
+                    # selected cloud row disappear from the action context.
                     "row_id": row.row_id,
                     "record_id": row.record_id,
-                    **values,
                 }
             )
         selected_cells: list[tuple[str, str]] = []
@@ -526,13 +532,23 @@ class GridInteractionMixin:
             except Exception:
                 _cloud_link_ok = False
             if _cloud_link_ok:
+                values = self._v2_grid_row_values_for_context(row_id, grid=grid)
+                from costflow.services.link_opening import normalize_authoritative_url
+
+                has_authoritative_link = bool(
+                    normalize_authoritative_url(
+                        values.get("flow_url")
+                        or values.get("url")
+                        or values.get("attachment")
+                    )
+                )
                 return [
                     GridContextMenuSection(
                         actions=[
                             (
                                 _ui_t("menu.table.open_row_link"),
                                 lambda: self._v2_on_row_double_clicked(row_id, "attachment"),
-                                True,
+                                has_authoritative_link,
                                 "source_row.open_link",
                             )
                         ],

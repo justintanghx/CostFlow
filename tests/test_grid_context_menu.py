@@ -25,6 +25,7 @@ from costflow.services.right_click_actions import (
 )
 from costflow.views.excel_header_menu import TEXT_CONTAINS, HeaderFilterSpec
 from costflow.views.grid import GridRow
+from costflow.views.grid_columns import ViewMode
 from costflow.views.grid_context_menu import (
     ACTION_LABELS_ZH,
     GridContextMenuRequest,
@@ -207,6 +208,62 @@ class GridContextMenuTest(unittest.TestCase):
         self.assertTrue(keys, "expected stable translation keys in extra-section seam")
         bad = [key for key in keys if CJK_RE.search(t_for_language(key, "en"))]
         self.assertFalse(bad, f"stable keys still resolve to Chinese in English mode: {bad}")
+
+    def test_cloud_selection_keeps_grid_identity_and_authoritative_flow_url(self):
+        url = "https://www.larksuite.com/base/authoritative-row"
+        row = GridRow(
+            "wire-row-key",
+            7,
+            0,
+            cells={"attachment": "有/1"},
+            raw_cells={
+                "row_id": "source-row-1",
+                "source_key": "speed_lark",
+                "record_key": "record-1",
+                "flow_url": url,
+            },
+        )
+
+        class Model:
+            def rows(self):
+                return [row]
+
+        class Grid:
+            def grid_model(self):
+                return Model()
+
+            def selectionModel(self):
+                raise RuntimeError("use context-menu anchor")
+
+        class Window(GridInteractionMixin):
+            _v2_view_mode = "flow"
+
+        context = Window()._v2_selection_context_from_grid(
+            Grid(), "wire-row-key", "attachment"
+        )
+
+        self.assertEqual(len(context.rows), 1)
+        self.assertEqual(context.rows[0].row_id, "wire-row-key")
+        self.assertEqual(context.rows[0].flow_url, url)
+
+    def test_cloud_link_action_is_disabled_without_a_unique_authoritative_url(self):
+        class Window(GridInteractionMixin):
+            _v2_view_mode = ViewMode.FLOW
+
+            def _v2_cloud_authority_active(self):
+                return True
+
+            def _v2_grid_row_values_for_context(self, row_id, grid=None):
+                del row_id, grid
+                return {"attachment": "有/1"}
+
+        sections = Window()._v2_build_grid_context_extra_sections(
+            "group-row", "attachment", grid=None
+        )
+
+        self.assertEqual(len(sections), 1)
+        self.assertEqual(sections[0].actions[0][3], "source_row.open_link")
+        self.assertFalse(sections[0].actions[0][2])
 
 
 if __name__ == "__main__":

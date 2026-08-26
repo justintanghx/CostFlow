@@ -3595,6 +3595,37 @@ def test_cloud_numeric_cells_reach_grid_model_through_column_contracts(loaded_wi
     assert model.data(paid_index, Qt.ItemDataRole.FontRole).bold() is True
 
 
+def test_released_flow_wire_url_survives_localized_attachment_display(loaded_window) -> None:
+    url = "https://www.larksuite.com/base/authoritative-row"
+    snapshot = SimpleNamespace(
+        rows=[
+            {
+                "row_key": "flow-1",
+                "record_id": 7,
+                "values": {
+                    "source_key": "speed_lark",
+                    "record_key": "record-1",
+                    "attachment": url,
+                    "attachment_count": "1 attachment(s)",
+                    "has_attachment": "有",
+                },
+            }
+        ],
+        presentation={"contract": {"field_aliases": {}}},
+        revision="flow:r1",
+    )
+
+    rows, _flat_layout, _metadata = loaded_window._v2_cloud_grid_rows_with_metadata(
+        snapshot,
+        ViewMode.FLOW,
+    )
+
+    assert rows[0].cells["attachment"] != url
+    assert "/1" in rows[0].cells["attachment"]
+    assert rows[0].raw_cells["attachment"] == url
+    assert rows[0].raw_cells["flow_url"] == url
+
+
 def test_cloud_flow_summary_never_falls_back_to_unscoped_legacy_financial_totals() -> None:
     from costflow.app.main_window import MainWindow
 

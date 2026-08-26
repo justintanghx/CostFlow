@@ -23,6 +23,7 @@ from costflow.constants import (
 )
 from costflow.cost_logic import area_type_legacy_label
 from costflow.dynamic_cost import parse_in_dynamic_override
+from costflow.services.link_opening import normalize_authoritative_url
 from costflow.services.off_process_cost import normalised_in_dynamic
 from costflow.text_utils import attachment_present, parse_int
 
@@ -935,6 +936,21 @@ def normalize_runtime_presentation_row(
                     continue
                 normalized_values[canonical] = candidate
                 break
+    if clean_view in {"cost_code", "flow"}:
+        # ``attachment`` is the released wire name for the authoritative URL,
+        # but the visible cell is deliberately rendered as a localized
+        # yes/no/count value below.  Preserve the validated URL under an
+        # additive, non-display identity key before that presentation rewrite.
+        # Existing 2.2.3 clients keep consuming ``attachment`` unchanged while
+        # current clients can dispatch the exact persisted link without parsing
+        # the display text or reopening an imported workbook.
+        flow_url = normalize_authoritative_url(
+            normalized_values.get("flow_url")
+            or normalized_values.get("url")
+            or normalized_values.get("attachment")
+        )
+        if flow_url:
+            normalized_values["flow_url"] = flow_url
     if clean_view == "cost_code":
         normalized_values.update(
             cost_code_display_aliases(
