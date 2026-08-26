@@ -2035,7 +2035,6 @@ class PostgresReadModelProvider:
                 base_total_count = _int(cached_base.get("total_count"))
                 full_content_hash = _text(cached_base.get("full_content_hash"))
                 content_inventory = tuple(cached_base.get("content_inventory") or ())
-                query_inventory_rows = tuple(cached_base.get("query_inventory_rows") or ())
                 base_footer_totals = dict(cached_base.get("footer_totals") or {})
             else:
                 if clean_project_ids:
@@ -2123,7 +2122,6 @@ class PostgresReadModelProvider:
                     unpaged_detail_query,
                     detail_params,
                 )
-                query_inventory_rows = ()
                 if (
                     raw_rollups
                     and "total_count" in raw_rollups[0]
@@ -2140,7 +2138,6 @@ class PostgresReadModelProvider:
                         "full_content_hash": full_content_hash,
                         "event_sequence": int(event_sequence),
                         "content_inventory": content_inventory,
-                        "query_inventory_rows": query_inventory_rows,
                         "encoded_inventory": encoded_inventory,
                         "footer_totals": dict(base_footer_totals),
                     }
@@ -2149,37 +2146,27 @@ class PostgresReadModelProvider:
                 result_content_hash = full_content_hash
                 footer_totals = base_footer_totals
             else:
-                if len(query_inventory_rows) != len(content_inventory):
-                    if query_inventory_rows:
-                        raise ReadModelUnavailable(
-                            "flow query cache differs from canonical inventory"
-                        )
-                    query_inventory_rows = _flow_query_inventory_rows(content_inventory)
-                    with self._flow_base_cache_lock:
-                        current_cache = self._flow_base_cache_payload
-                        if (
-                            self._flow_base_cache_key == base_cache_key
-                            and current_cache is not None
-                            and current_cache.get("content_inventory") is content_inventory
-                        ):
-                            current_cache["query_inventory_rows"] = query_inventory_rows
-                query_full_details = _apply_flow_query(
-                    list(query_inventory_rows),
+                (
+                    query_inventory_count,
+                    inventory_page_row_ids,
+                    result_content_hash,
+                    footer_totals,
+                ) = _flow_query_inventory_result(
+                    content_inventory,
                     flow_query,
+                    offset=query_offset,
+                    page_size=len(details),
                 )
-                if len(query_full_details) != total_count:
+                if query_inventory_count != total_count:
                     raise ReadModelUnavailable(
                         "flow query canonical inventory count differs from PostgreSQL"
                     )
-                inventory_page = query_full_details[query_offset : query_offset + len(details)]
-                if [row.get("row_id") for row in inventory_page] != [
+                if list(inventory_page_row_ids) != [
                     row.get("row_id") for row in details
                 ]:
                     raise ReadModelUnavailable(
                         "flow query canonical inventory order differs from PostgreSQL"
                     )
-                result_content_hash = _flow_serialized_content_hash(query_full_details)
-                footer_totals = _flow_footer_totals(query_full_details)
         base_logical_hash = _a8_canonical_hash(
             {
                 "schema_version": "flow_projection.logical.v1",
@@ -3326,14 +3313,6 @@ class PostgresReadModelProvider:
         for index, entry in enumerate(updated_inventory):
             if entry is not inventory[index]:
                 encoded_inventory[index] = _flow_inventory_line(entry[2])
-        cached_query_inventory = tuple(cached.get("query_inventory_rows") or ())
-        if cached_query_inventory and len(cached_query_inventory) != len(inventory):
-            return None
-        query_inventory_rows = list(cached_query_inventory)
-        if query_inventory_rows:
-            for index, entry in enumerate(updated_inventory):
-                if entry is not inventory[index]:
-                    query_inventory_rows[index] = _flow_query_inventory_row(entry)
         digest = hashlib.sha256()
         for encoded in encoded_inventory:
             digest.update(encoded)
@@ -3342,7 +3321,6 @@ class PostgresReadModelProvider:
             "event_sequence": event_sequence,
             "full_content_hash": digest.hexdigest(),
             "content_inventory": updated_inventory,
-            "query_inventory_rows": tuple(query_inventory_rows),
             "encoded_inventory": tuple(encoded_inventory),
         }
 
@@ -4286,8 +4264,6 @@ def _apply_flow_query(
     rows: list[dict[str, Any]],
     query: Mapping[str, Any],
 ) -> list[dict[str, Any]]:
-    filters = dict(query.get("filters") or {})
-    search = str(query.get("search") or "")
     ordered_rows = sorted(
         rows,
         key=lambda row: (
@@ -4298,45 +4274,99 @@ def _apply_flow_query(
             _text(row.get("source_key")),
         ),
     )
-    if not filters and not search:
-        filtered = ordered_rows
-    else:
-        filtered = []
-        for row in ordered_rows:
-            search_cells = row.get("_flow_search_cells")
-            if search and not isinstance(search_cells, tuple):
-                search_cells = tuple(
-                    _normalize_flow_search(_flow_query_cell(row, key))
-                    for key in _FLOW_QUERY_COLUMNS
-                )
-            if search and not any(search in value for value in search_cells):
-                continue
-            if any(
-                not _flow_filter_matches(_flow_query_cell(row, key), spec)
-                for key, spec in filters.items()
-            ):
-                continue
-            filtered.append(row)
-
-    def sort_key(row: Mapping[str, Any], key: str) -> tuple[int, float, str]:
-        value = _flow_query_cell(row, key)
-        numeric = _flow_numeric_value(value)
-        if numeric is None:
-            return 1, 0.0, value.lower()
-        return 0, numeric, "" if key in {"flow_amount", "split_amount"} else value.lower()
+    filtered = [row for row in ordered_rows if _flow_query_matches(row, query)]
 
     for key, direction in reversed(list(query.get("sorts") or [])):
         filtered.sort(
-            key=lambda row, key=key: sort_key(row, key),
+            key=lambda row, key=key: _flow_query_sort_key(row, key),
             reverse=direction == "desc",
         )
     return filtered
 
 
-def _flow_query_inventory_rows(
+def _flow_query_inventory_result(
     inventory: tuple[tuple[str, int, str], ...],
-) -> tuple[dict[str, Any], ...]:
-    return tuple(_flow_query_inventory_row(entry) for entry in inventory)
+    query: Mapping[str, Any],
+    *,
+    offset: int,
+    page_size: int,
+) -> tuple[int, tuple[str, ...], str, dict[str, float]]:
+    """Evaluate a query without retaining a second full decoded inventory.
+
+    The canonical inventory is already a compact tuple of serialized rows.
+    Keeping a decoded dict for every FLOW row roughly doubled the widest
+    organisation snapshot and allowed one filter/sort request to exhaust the
+    production host.  This path decodes each row only while matching, retains
+    compact sort metadata plus the inventory index, and hashes the selected
+    canonical rows directly.
+    """
+
+    sorts = list(query.get("sorts") or [])
+    matches: list[
+        tuple[
+            tuple[str, int, int, str, str],
+            tuple[tuple[int, float, str], ...],
+            int,
+        ]
+    ] = []
+    split_total = Decimal()
+    flow_total = Decimal()
+    seen_flows: set[tuple[str, str]] = set()
+    for index, entry in enumerate(inventory):
+        row = _flow_query_inventory_row(entry)
+        if not _flow_query_matches(row, query):
+            continue
+        matches.append(
+            (
+                (
+                    _text(row.get("recognized_project_id")),
+                    _int(row.get("record_id")),
+                    _int(row.get("sort_order")),
+                    _text(row.get("row_id")),
+                    _text(row.get("source_key")),
+                ),
+                tuple(_flow_query_sort_key(row, str(key)) for key, _direction in sorts),
+                index,
+            )
+        )
+        is_leaf = row.get("is_leaf")
+        if is_leaf is None:
+            is_leaf = _text(row.get("is_group")).lower() not in {"1", "true", "yes"}
+        if bool(is_leaf):
+            split_total += Decimal(str(row.get("split_amount") or "0")).quantize(
+                Decimal("0.01"),
+                rounding=ROUND_HALF_EVEN,
+            )
+        flow_identity = (_text(row.get("source_key")), _text(row.get("record_key")))
+        if all(flow_identity) and flow_identity not in seen_flows:
+            seen_flows.add(flow_identity)
+            flow_total += Decimal(str(row.get("flow_amount") or "0"))
+
+    matches.sort(key=lambda match: match[0])
+    for sort_index in reversed(range(len(sorts))):
+        _key, direction = sorts[sort_index]
+        matches.sort(
+            key=lambda match, sort_index=sort_index: match[1][sort_index],
+            reverse=direction == "desc",
+        )
+
+    digest = hashlib.sha256()
+    for match in matches:
+        digest.update(_flow_inventory_line(inventory[match[2]][2]))
+    clean_offset = max(0, int(offset))
+    clean_page_size = max(0, int(page_size))
+    page = matches[clean_offset : clean_offset + clean_page_size]
+    quantum = Decimal("0.01")
+    footer_totals = {
+        "flow_amount": float(flow_total.quantize(quantum, rounding=ROUND_HALF_EVEN)),
+        "split_amount": float(split_total.quantize(quantum, rounding=ROUND_HALF_EVEN)),
+    }
+    return (
+        len(matches),
+        tuple(inventory[match[2]][0] for match in page),
+        digest.hexdigest(),
+        footer_totals,
+    )
 
 
 def _flow_query_inventory_row(entry: tuple[str, int, str]) -> dict[str, Any]:
@@ -4351,6 +4381,33 @@ def _flow_query_inventory_row(entry: tuple[str, int, str]) -> dict[str, Any]:
         "canonical_content_row": serialized,
     }
     return row
+
+
+def _flow_query_matches(row: Mapping[str, Any], query: Mapping[str, Any]) -> bool:
+    filters = dict(query.get("filters") or {})
+    search = str(query.get("search") or "")
+    search_cells = row.get("_flow_search_cells")
+    if search and not isinstance(search_cells, tuple):
+        search_cells = tuple(
+            _normalize_flow_search(_flow_query_cell(row, key)) for key in _FLOW_QUERY_COLUMNS
+        )
+    if search and not any(search in value for value in search_cells):
+        return False
+    return not any(
+        not _flow_filter_matches(_flow_query_cell(row, key), spec)
+        for key, spec in filters.items()
+    )
+
+
+def _flow_query_sort_key(
+    row: Mapping[str, Any],
+    key: str,
+) -> tuple[int, float, str]:
+    value = _flow_query_cell(row, key)
+    numeric = _flow_numeric_value(value)
+    if numeric is None:
+        return 1, 0.0, value.lower()
+    return 0, numeric, "" if key in {"flow_amount", "split_amount"} else value.lower()
 
 
 def _flow_query_cell(row: Mapping[str, Any], key: str) -> str:

@@ -529,6 +529,73 @@ def test_cloud_client_never_publishes_expired_token_when_refresh_is_unavailable(
         db.close()
 
 
+def test_cloud_client_rebuilds_poisoned_session_transport_once(tmp_path, monkeypatch):
+    import base64
+    import json
+    import time
+    from types import SimpleNamespace
+
+    import httpx
+
+    from costflow.db import open_db
+    from costflow.services.cloud import CloudClient
+
+    payload = base64.urlsafe_b64encode(
+        json.dumps({"sub": "u1", "exp": int(time.time()) + 3600}).encode("utf-8")
+    ).decode("ascii").rstrip("=")
+    access_token = f"eyJhbGciOiJub25lIn0.{payload}.current"
+
+    class _Transport:
+        closed = False
+
+        def close(self):
+            self.closed = True
+
+    class _PoisonedAuth:
+        _http_client = _Transport()
+
+        def get_session(self):
+            raise httpx.PoolTimeout("stale connection pool")
+
+    class _RecoveredAuth:
+        sessions = []
+
+        def set_session(self, access, refresh):
+            self.sessions.append((access, refresh))
+
+        def get_session(self):
+            return SimpleNamespace(
+                access_token=access_token,
+                refresh_token="refresh-1",
+                user=SimpleNamespace(id="u1"),
+                expires_at=int(time.time()) + 3600,
+            )
+
+    poisoned = SimpleNamespace(auth=_PoisonedAuth())
+    recovered = SimpleNamespace(auth=_RecoveredAuth())
+    db = open_db(str(tmp_path / "cloud.db"))
+    client = CloudClient(db)
+    client._client = poisoned
+    client._business_access_token = access_token
+    client._business_refresh_token = "refresh-1"
+    client._user_id = "u1"
+    client._session_ready = True
+
+    def ensure_client():
+        if client._client is None:
+            client._client = recovered
+        return client._client
+
+    monkeypatch.setattr(client, "_ensure_client", ensure_client)
+    try:
+        assert client._access_token() == access_token
+    finally:
+        db.close()
+
+    assert poisoned.auth._http_client.closed is True
+    assert recovered.auth.sessions == [(access_token, "refresh-1")]
+
+
 def test_cloud_client_rejects_rotated_session_for_another_user(tmp_path):
     from types import SimpleNamespace
 

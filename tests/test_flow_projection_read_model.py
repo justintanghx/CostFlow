@@ -373,6 +373,9 @@ def test_flow_projection_uses_keyset_cursor_and_stable_revision_hash() -> None:
         20.0,
     ]
     assert queried.json()["payload"]["total_count"] == 3
+    flow_cache = client.app.state.read_model_provider._flow_base_cache_payload
+    assert flow_cache is not None
+    assert "query_inventory_rows" not in flow_cache
     cross_scope = client.get(
         "/read-models/flow-projection",
         params={"project_ids": "project-2", "limit": 2, "cursor": cursor},

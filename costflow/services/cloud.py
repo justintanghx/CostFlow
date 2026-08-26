@@ -286,6 +286,7 @@ class CloudClient:
     def __init__(self, db: Database, *, admin_api_url: str | None = None):
         self.db = db
         self._auth_lock = threading.RLock()
+        self._client_lock = threading.RLock()
         # supabase-py refreshes its in-memory session independently.  Serialize
         # adoption of those rotated tokens so Business/Admin callers never race
         # while publishing an access/refresh-token pair.
@@ -327,7 +328,7 @@ class CloudClient:
         self._save_setting(CONFIG_KEYS["url"], url)
         self._save_setting(CONFIG_KEYS["anon_key"], anon_key)
         self._configured = True
-        self._client = None  # force rebuild
+        self._discard_supabase_client()
 
     def ensure_default_config(self) -> bool:
         """Auto-configure from the embedded server URL + anon key (Phase 1 登录).
@@ -384,26 +385,86 @@ class CloudClient:
             return bool(self._session_ready and self._user_id and self._business_access_token)
 
     def _ensure_client(self):
-        if self._client:
+        with self._client_lock:
+            if self._client:
+                return self._client
+            if not self._configured:
+                raise RuntimeError("尚未配置 Supabase URL / Anon Key")
+            from supabase import create_client
+
+            url = self._setting(CONFIG_KEYS["url"])
+            key = self._setting(CONFIG_KEYS["anon_key"])
+            options = None
+            if str(url or "").lower().startswith("https"):
+                try:
+                    import httpx
+                    from supabase.lib.client_options import SyncClientOptions
+
+                    options = SyncClientOptions(
+                        httpx_client=httpx.Client(verify=_httpx_verify_value())
+                    )
+                except Exception as e:
+                    print(f"cloud TLS option warning: {e}")
+                    options = None
+            self._client = create_client(url, key, options) if options else create_client(url, key)
             return self._client
-        if not self._configured:
-            raise RuntimeError("尚未配置 Supabase URL / Anon Key")
-        from supabase import create_client
 
-        url = self._setting(CONFIG_KEYS["url"])
-        key = self._setting(CONFIG_KEYS["anon_key"])
-        options = None
-        if str(url or "").lower().startswith("https"):
-            try:
-                import httpx
-                from supabase.lib.client_options import SyncClientOptions
+    def _discard_supabase_client(self) -> None:
+        """Drop a transport-poisoned SDK client without clearing auth state."""
 
-                options = SyncClientOptions(httpx_client=httpx.Client(verify=_httpx_verify_value()))
-            except Exception as e:
-                print(f"cloud TLS option warning: {e}")
-                options = None
-        self._client = create_client(url, key, options) if options else create_client(url, key)
-        return self._client
+        with self._client_lock:
+            client = self._client
+            self._client = None
+        if client is None:
+            return
+        closed: set[int] = set()
+        for candidate in (
+            getattr(getattr(client, "auth", None), "_http_client", None),
+            getattr(client, "_http_client", None),
+        ):
+            if candidate is None or id(candidate) in closed:
+                continue
+            closed.add(id(candidate))
+            close = getattr(candidate, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    pass
+
+    @staticmethod
+    def _is_retryable_transport_error(exc: BaseException) -> bool:
+        retryable_names = {
+            "ConnectError",
+            "ConnectTimeout",
+            "NetworkError",
+            "PoolTimeout",
+            "ReadError",
+            "ReadTimeout",
+            "RemoteProtocolError",
+            "TimeoutException",
+            "WriteError",
+            "WriteTimeout",
+        }
+        current: BaseException | None = exc
+        seen: set[int] = set()
+        while current is not None and id(current) not in seen:
+            seen.add(id(current))
+            module = type(current).__module__
+            if module.startswith(("httpx", "httpcore")) and type(current).__name__ in retryable_names:
+                return True
+            current = current.__cause__ or current.__context__
+        return False
+
+    def _rebuild_supabase_session_client(
+        self,
+        access_token: str,
+        refresh_token: str,
+    ):
+        self._discard_supabase_client()
+        client = self._ensure_client()
+        client.auth.set_session(access_token, refresh_token)
+        return client
 
     # ---- auth ----
     def _business_auth_context_from_payload(
@@ -557,16 +618,32 @@ class CloudClient:
                 # the SDK's supported refresh flow when it is near expiry.
                 session = self._ensure_client().auth.get_session()
             except Exception as exc:
-                if not self._session_needs_refresh(object(), published_access_token):
+                session_error: Exception | None = exc
+                if self._is_retryable_transport_error(exc):
+                    try:
+                        rebuilt = self._rebuild_supabase_session_client(
+                            published_access_token,
+                            published_refresh_token,
+                        )
+                        session = rebuilt.auth.get_session()
+                    except Exception as retry_exc:
+                        session_error = retry_exc
+                    else:
+                        session_error = None
+                        log.info("cloud session transport recovered with a fresh SDK client")
+                if session_error is None:
+                    pass
+                elif not self._session_needs_refresh(object(), published_access_token):
                     log.warning(
                         "cloud session token synchronization failed: %s",
-                        type(exc).__name__,
+                        type(session_error).__name__,
                     )
                     return
-                raise CloudSessionReadyError(
-                    "cloud session refresh is temporarily unavailable",
-                    code="session_refresh_unavailable",
-                ) from exc
+                else:
+                    raise CloudSessionReadyError(
+                        "cloud session refresh is temporarily unavailable",
+                        code="session_refresh_unavailable",
+                    ) from session_error
             if session is None:
                 if not self._session_needs_refresh(object(), published_access_token):
                     return
