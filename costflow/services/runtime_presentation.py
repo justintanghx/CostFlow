@@ -951,6 +951,25 @@ def normalize_runtime_presentation_row(
         )
         if flow_url:
             normalized_values["flow_url"] = flow_url
+    if clean_view == "flow":
+        # The visible FLOW aliases below intentionally combine or fall back
+        # across several source fields.  Keep the unmodified authority beside
+        # those display values so a paged desktop client can reconstruct the
+        # server's canonical full-content hash without applying presentation
+        # aliases a second time.  These additive private keys are not visible
+        # columns and do not change the released display wire.
+        for field in (
+            "sw_cost_code",
+            "recognized_cost_code",
+            "payee",
+            "recognized_vendor_name",
+            "project_name",
+            "recognized_project_name",
+        ):
+            normalized_values.setdefault(
+                f"_source_{field}",
+                normalized_values.get(field, ""),
+            )
     if clean_view == "cost_code":
         normalized_values.update(
             cost_code_display_aliases(

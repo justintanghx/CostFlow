@@ -1962,12 +1962,6 @@ class CloudAuthorityMixin:
             page,
             mode,
         )
-        if not flat_layout:
-            self._v2_publish_cloud_candidate_error(
-                mode,
-                _semantic_cloud_message("status.cloud.flow_continuation_layout_invalid"),
-            )
-            return
         assembled = replace(
             current,
             rows=tuple(combined_rows),
@@ -1976,18 +1970,42 @@ class CloudAuthorityMixin:
             total_count=page.total_count,
             logical_hash=page.logical_hash,
         )
-        base_rows = list(self.__dict__.get("_v2_base_grid_rows") or ())
-        base_rows.extend(page_grid_rows)
+        appendable_layout = flat_layout and bool(
+            getattr(self._v2_dyn_grid, "_authoritative_flat_layout", False)
+        )
+        if appendable_layout:
+            base_rows = list(self.__dict__.get("_v2_base_grid_rows") or ())
+            base_rows.extend(page_grid_rows)
+        else:
+            # FLOW is normally hierarchical: detail rows retain their verified
+            # parent_row_key and later pages may introduce additional groups.
+            # The paging contract above has already closed revision, logical
+            # hash, duplicate identity, parent presence, count and final hash.
+            # Rebuild from that verified cumulative snapshot instead of
+            # rejecting correct non-flat authority or trying to append it as a
+            # flat model page.
+            base_rows, assembled_flat_layout, metadata = (
+                self._v2_cloud_grid_rows_with_metadata(assembled, mode)
+            )
         try:
             display, footer = self._v2_cloud_financial_binding(
                 assembled,
                 mode,
                 base_rows,
             )
-            self._v2_dyn_grid.append_authoritative_rows(
-                rows=page_grid_rows,
-                footer=footer,
-            )
+            if appendable_layout:
+                self._v2_dyn_grid.append_authoritative_rows(
+                    rows=page_grid_rows,
+                    footer=footer,
+                )
+            else:
+                self._v2_dyn_grid.apply_authoritative_rows(
+                    rows=base_rows,
+                    mode=mode,
+                    hidden_keys=getattr(self, "_v2_hidden_keys", set()),
+                    flat_layout=assembled_flat_layout,
+                    footer=footer,
+                )
         except (CloudFinancialDisplayError, ValueError) as exc:
             self._v2_publish_cloud_candidate_error(
                 mode,
@@ -2001,7 +2019,10 @@ class CloudAuthorityMixin:
         self._v2_cloud_snapshot = assembled
         self._v2_cloud_page_unavailable_reason = ""
         self._v2_base_grid_rows = base_rows
-        self._v2_cloud_row_metadata.update(metadata)
+        if appendable_layout:
+            self._v2_cloud_row_metadata.update(metadata)
+        else:
+            self._v2_cloud_row_metadata = metadata
         self._v2_cloud_financial_display = display
         self._v2_publish_cloud_financial_surfaces(display)
         self._v2_cloud_flow_pending_cursor = ""

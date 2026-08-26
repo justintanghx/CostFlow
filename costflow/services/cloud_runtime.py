@@ -2710,6 +2710,14 @@ def _canonical_flow_row_bytes(raw: Mapping[str, Any]) -> bytes:
     values = row.get("values")
     values = dict(values) if isinstance(values, Mapping) else row
     row_id = str(row.get("row_id") or values.get("row_id") or "")
+    level = int(row.get("level", values.get("level", 0)) or 0)
+
+    def source_value(field_name: str) -> Any:
+        private_name = f"_source_{field_name}"
+        if private_name in values:
+            return values.get(private_name)
+        return row.get(field_name, values.get(field_name))
+
     serialized = bytearray()
     for field_name in FLOW_CANONICAL_CONTENT_FIELDS:
         if field_name == "row_key":
@@ -2727,6 +2735,81 @@ def _canonical_flow_row_bytes(raw: Mapping[str, Any]) -> bytes:
             value = row.get(field_name) or row_id
         elif field_name == "is_group":
             value = bool(row.get(field_name, values.get(field_name, False)))
+        elif field_name == "attributed_contract":
+            value = row.get(field_name, values.get(field_name, ""))
+            if isinstance(value, (list, tuple)):
+                value = " | ".join(str(item).strip() for item in value if str(item).strip())
+        elif field_name == "sw_cost_code":
+            value = (
+                values.get("cost_code")
+                or source_value("sw_cost_code")
+                or values.get("desc_cost_code")
+                or ""
+            )
+        elif field_name == "recognized_cost_code":
+            code = str(
+                source_value("recognized_cost_code")
+                or values.get("cost_code")
+                or ""
+            ).strip()
+            description = str(values.get("recognized_cost_code_desc") or "").strip()
+            # Runtime pages from an already deployed compatible server may
+            # contain the visible ``code + description`` alias without the
+            # additive private source key.  Do not append the description a
+            # second time; native pages and upgraded runtime pages still use
+            # the exact raw source value.
+            value = (
+                code
+                if description and code.endswith(f" {description}")
+                else " ".join(part for part in (code, description) if part)
+            )
+        elif field_name == "flow_detail":
+            value = "\n".join(
+                str(values.get(part) or "").strip()
+                for part in ("desc_reason", "desc_details", "desc_project")
+                if str(values.get(part) or "").strip()
+            )
+        elif field_name == "include_in_dynamic":
+            raw_value = str(
+                row.get(field_name, values.get(field_name, "")) or ""
+            ).strip().casefold()
+            value = "no" if raw_value in {"否", "no", "false", "0"} else "yes"
+        elif field_name == "payee":
+            value = source_value("payee") or source_value("recognized_vendor_name") or ""
+        elif field_name == "recognized_vendor_name":
+            value = source_value("recognized_vendor_name") or source_value("payee") or ""
+        elif field_name == "project_name":
+            value = source_value("project_name") or ""
+        elif field_name == "recognized_project_name":
+            value = source_value("recognized_project_name") or source_value("project_name") or ""
+        elif field_name == "attachment":
+            count_text = str(values.get("attachment_count") or "")
+            digits = "".join(character for character in count_text if character.isdigit())
+            count = int(digits) if digits else 0
+            hint = str(values.get("has_attachment") or "").strip().casefold()
+            source_url = str(
+                values.get("flow_url")
+                or values.get("_source_attachment")
+                or values.get("url")
+                or values.get("attachment")
+                or ""
+            ).strip()
+            value = (
+                "yes"
+                if count > 0
+                or hint in {"yes", "y", "是", "有", "true", "1"}
+                or (not hint and source_url.startswith(("http://", "https://")))
+                else "no"
+            )
+        elif field_name == "split_row_type":
+            value = {
+                0: "split.row_type.none",
+                1: "split.row_type.flow",
+                2: "split.row_type.project",
+                3: "split.row_type.cost_code",
+            }.get(level, row.get(field_name, values.get(field_name, "")))
+        elif field_name == "download_info":
+            value = "0 / —"
         else:
             value = row.get(field_name, values.get(field_name))
         if isinstance(value, bool):

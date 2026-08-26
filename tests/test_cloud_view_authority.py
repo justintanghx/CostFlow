@@ -26,6 +26,7 @@ from costflow.services.cloud_view_authority import (
     CLOUD_VIEW_KEYS,
     CloudAuthorityState,
     SnapshotValidationError,
+    ValidatedViewSnapshot,
 )
 from costflow.services.i18n import t
 from costflow.services.runtime_presentation import (
@@ -33,6 +34,7 @@ from costflow.services.runtime_presentation import (
     PRESENTATION_CONTRACT_VERSION,
     RUNTIME_PRESENTATION_SCHEMA,
     VIEW_PRESENTATION_CONTRACTS,
+    normalize_runtime_presentation_row,
     presentation_contract_payload,
 )
 from costflow.services.ui_responsiveness import UiEventLoopGapProbe
@@ -3624,6 +3626,173 @@ def test_released_flow_wire_url_survives_localized_attachment_display(loaded_win
     assert "/1" in rows[0].cells["attachment"]
     assert rows[0].raw_cells["attachment"] == url
     assert rows[0].raw_cells["flow_url"] == url
+
+
+def test_hierarchical_flow_continuation_rebuilds_verified_cumulative_snapshot(
+    loaded_window,
+    monkeypatch,
+) -> None:
+    from costflow.services.cloud_runtime import canonical_flow_content_hash
+
+    scope = _Scope("acct", "org", "project", "flow")
+    first_rows = (
+        _row(
+            "group-1",
+            values={"row_kind": "group", "is_group": True, "flow_detail": "Group"},
+        ),
+        _row(
+            "detail-1",
+            values={"parent_row_key": "group-1", "flow_detail": "First"},
+        ),
+    )
+    page_rows = (
+        _row(
+            "detail-2",
+            values={"parent_row_key": "group-1", "flow_detail": "Second"},
+        ),
+    )
+    all_rows = (*first_rows, *page_rows)
+    closing_hash = canonical_flow_content_hash(all_rows)
+    common = {
+        "scope": scope,
+        "revision": "flow:r1",
+        "content_hash": "payload-r1",
+        "event_sequence": 7,
+        "projection_revision": "flow:projection-r1",
+        "state": "ready",
+        "presentation_contract_version": PRESENTATION_CONTRACT_VERSION,
+        "missing_requirements": (),
+        "payload": {},
+        "presentation": {},
+        "preferences": {},
+        "preferences_revision": "preferences-r1",
+        "total_count": 3,
+        "logical_hash": "logical-r1",
+        "base_total_count": 3,
+        "base_logical_hash": "logical-r1",
+        "query_hash": "",
+        "full_content_hash": closing_hash,
+        "result_content_hash": closing_hash,
+    }
+    current = ValidatedViewSnapshot(
+        **common,
+        rows=first_rows,
+        next_cursor="cursor-2",
+        has_more=True,
+    )
+    page = ValidatedViewSnapshot(
+        **common,
+        rows=page_rows,
+        page_cursor="cursor-2",
+        next_cursor="",
+        has_more=False,
+    )
+    first_grid_rows, flat_layout, first_metadata = (
+        loaded_window._v2_cloud_grid_rows_with_metadata(current, ViewMode.FLOW)
+    )
+    assert flat_layout is False
+    loaded_window._v2_dyn_grid.apply_authoritative_rows(
+        rows=first_grid_rows,
+        mode=ViewMode.FLOW,
+        hidden_keys=set(),
+        flat_layout=flat_layout,
+        footer=None,
+    )
+    loaded_window._v2_cloud_snapshot = current
+    loaded_window._v2_base_grid_rows = list(first_grid_rows)
+    loaded_window._v2_cloud_row_metadata = first_metadata
+    loaded_window._v2_cloud_flow_total_count = 3
+    loaded_window._v2_cloud_flow_logical_hash = "logical-r1"
+    loaded_window._v2_cloud_flow_load_all = False
+    monkeypatch.setattr(
+        loaded_window,
+        "_v2_cloud_financial_binding",
+        lambda snapshot, mode, rows: ({}, None),
+    )
+    monkeypatch.setattr(loaded_window, "_v2_publish_cloud_financial_surfaces", lambda _display: None)
+    monkeypatch.setattr(loaded_window, "_v2_update_transient_read_only_state", lambda: None)
+
+    loaded_window._v2_on_authoritative_flow_page_loaded(page)
+
+    assert loaded_window._v2_cloud_snapshot.rows == all_rows
+    assert loaded_window._v2_dyn_grid.grid_model().rowCount() == 3
+    assert [row.row_id for row in loaded_window._v2_base_grid_rows] == [
+        "group-1",
+        "detail-1",
+        "detail-2",
+    ]
+    assert set(loaded_window._v2_cloud_row_metadata) == {
+        "group-1",
+        "detail-1",
+        "detail-2",
+    }
+
+
+def test_flow_hash_reconstructs_hidden_group_wire_semantics() -> None:
+    from costflow.services.cloud_runtime import canonical_flow_content_hash
+
+    group = {
+        "row_key": "group-1",
+        "row_id": "group-1",
+        "row_kind": "group",
+        "is_group": True,
+        "level": 1,
+        "include_in_dynamic": "",
+        "attachment": "",
+        "attachment_count": "0",
+        "split_row_type": "",
+        "download_info": "",
+    }
+    canonical = {
+        **group,
+        "include_in_dynamic": "yes",
+        "attachment": "no",
+        "split_row_type": "split.row_type.flow",
+        "download_info": "0 / —",
+    }
+
+    assert canonical_flow_content_hash([group]) == canonical_flow_content_hash([canonical])
+
+
+def test_flow_hash_accepts_native_and_compatible_runtime_display_rows() -> None:
+    from costflow.services.cloud_runtime import canonical_flow_content_hash
+
+    native = {
+        "row_key": "detail-1",
+        "row_id": "detail-1",
+        "record_id": 1,
+        "row_kind": "detail",
+        "is_group": False,
+        "level": 3,
+        "cost_code": "04-10-0010",
+        "recognized_cost_code": "04-10-0010",
+        "recognized_cost_code_desc": "Concrete",
+        "payee": "",
+        "recognized_vendor_name": "Vendor",
+        "project_name": "Project",
+        "recognized_project_name": "Project",
+        "include_in_dynamic": "yes",
+        "attachment_count": "0",
+        "has_attachment": "no",
+    }
+    _presentation, runtime_values = normalize_runtime_presentation_row(
+        "flow",
+        row_key="detail-1",
+        raw=native,
+        values=native,
+    )
+    runtime = {
+        "row_key": "detail-1",
+        "row_id": "detail-1",
+        "record_id": 1,
+        "is_group": False,
+        "level": 3,
+        "values": runtime_values,
+    }
+
+    assert runtime_values["recognized_cost_code"] == "04-10-0010 Concrete"
+    assert runtime_values["_source_recognized_cost_code"] == "04-10-0010"
+    assert canonical_flow_content_hash([runtime]) == canonical_flow_content_hash([native])
 
 
 def test_cloud_flow_summary_never_falls_back_to_unscoped_legacy_financial_totals() -> None:
