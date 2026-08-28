@@ -20,26 +20,26 @@ def test_zh_en_same_structure():
     assert zh_vers == en_vers == [f"V{i}" for i in range(len(zh_vers))]
 
 
-def test_html_zh_has_key_content():
+def test_html_zh_is_compact_product_information():
     html = ac.about_html(is_english=False, version_label="V26")
     assert "CostFlow_X" in html
     assert "汤怀鑫" in html
     assert "V26" in html
-    assert "解决的问题" in html
-    assert "核心能力" in html
-    assert "版本演进" in html
-    assert "<table" in html  # 版本史以表格呈现
-    assert "V0" in html and "V26" in html
+    assert "整理、分析和查看项目成本" in html
+    assert "开发者：汤怀鑫" in html
+    assert "版本演进" not in html
+    assert "<table" not in html
 
 
-def test_html_en_has_key_content():
+def test_html_en_is_compact_product_information():
     html = ac.about_html(is_english=True, version_label="V26")
     assert "CostFlow_X" in html
     assert "汤怀鑫" in html  # 创建人不翻译
-    assert "The Problem" in html
-    assert "Core Capabilities" in html
-    assert "Version History" in html
-    assert "Cost data is scattered" in html
+    assert "Organize, analyze, and review project costs" in html
+    assert "Developer: 汤怀鑫" in html
+    assert "All rights reserved." in html
+    assert "保留所有权利" not in html
+    assert "Version History" not in html
 
 
 def test_html_zh_and_en_differ():

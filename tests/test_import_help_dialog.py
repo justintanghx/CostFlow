@@ -133,6 +133,33 @@ def test_data_menu_help_action_opens_real_bilingual_dialog(
     dialog.deleteLater()
 
 
+@pytest.mark.parametrize(
+    ("language", "required", "forbidden"),
+    (
+        (
+            "zh",
+            "项目编号只用于显示，不参与识别、匹配或勾稽",
+            "项目编号仅用于显示和辅助匹配",
+        ),
+        (
+            "en",
+            "Project numbers are display-only and never participate",
+            "optional matching",
+        ),
+    ),
+)
+def test_project_import_help_uses_project_name_as_business_identity(
+    qapp, language, required, forbidden
+) -> None:
+    set_language(language)
+    dialog = ImportHelpDialog()
+    content = _dialog_text_by_type(dialog)["project_master"]
+
+    assert required in content
+    assert forbidden not in content
+    dialog.deleteLater()
+
+
 def test_data_menu_help_failure_is_visible(main_window, monkeypatch) -> None:
     import costflow.views.import_help_dialog as help_module
 

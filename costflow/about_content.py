@@ -18,7 +18,7 @@ COPYRIGHT = "Copyright © 2026 汤怀鑫·Cost工作室. 保留所有权利。"
 ZH: dict[str, object] = {
     "creator_label": "创建人",
     "version_label": "当前版本",
-    "tagline": "全过程成本数据整理分析，全视角动态成本展示",
+    "tagline": "集中整理、分析和查看项目成本",
     "problem_heading": "一、解决的问题",
     "problem": [
         "成本数据分散在多个系统与表格中，来源不同、格式各异、口径不一，长期依赖人工反复核对，"
@@ -109,7 +109,7 @@ ZH: dict[str, object] = {
 EN: dict[str, object] = {
     "creator_label": "Creator",
     "version_label": "Version",
-    "tagline": "Full-lifecycle cost organization and analysis — dynamic cost, viewed from every perspective.",
+    "tagline": "Organize, analyze, and review project costs in one place.",
     "problem_heading": "The Problem",
     "problem": [
         "Cost data is scattered across many systems and spreadsheets — different sources, different "
@@ -274,48 +274,29 @@ def _esc(text: str) -> str:
 
 
 def about_html(is_english: bool = False, version_label: str = "V26") -> str:
-    """渲染「软件信息」HTML(供 QTextBrowser)。``version_label`` 由调用方按 schema 版本传入。"""
+    """Render the short, user-facing Software Information panel."""
     data = EN if is_english else ZH
-    creator_label = _esc(data["creator_label"])  # type: ignore[index]
     version_lbl = _esc(data["version_label"])  # type: ignore[index]
-    tagline = _esc(data["tagline"])  # type: ignore[index]
-
-    parts: list[str] = []
-    parts.append(
-        f"<h2 style='margin-bottom:2px'>{_esc(APP_NAME)}</h2>"
-        f"<p style='color:#5f6368;margin-top:0'>"
-        f"{creator_label}&nbsp;&nbsp;{_esc(CREATOR)}"
-        f"&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;{version_lbl}&nbsp;&nbsp;{_esc(version_label)}</p>"
-        f"<p style='color:#1a73e8;font-style:italic'>{tagline}</p>"
-        f"<hr>"
+    purpose = (
+        "Organize, analyze, and review project costs."
+        if is_english
+        else "整理、分析和查看项目成本。"
     )
-
-    parts.append(f"<h3>{_esc(data['problem_heading'])}</h3>")  # type: ignore[index]
-    for para in data["problem"]:  # type: ignore[index]
-        parts.append(f"<p>{_esc(para)}</p>")
-
-    parts.append(f"<h3>{_esc(data['features_heading'])}</h3>")  # type: ignore[index]
-    features: list[tuple[str, str]] = data["features"]  # type: ignore[assignment]
-    for title, body in features:
-        parts.append(f"<p><b>{_esc(title)}</b><br>{_esc(body)}</p>")
-
-    parts.append(f"<h3>{_esc(data['history_heading'])}</h3>")  # type: ignore[index]
-    col_ver, col_text = data["history_cols"]  # type: ignore[misc]
-    rows = [
-        "<table cellspacing='0' cellpadding='4' style='border-collapse:collapse'>",
-        f"<tr style='background:#f1f3f4'>"
-        f"<th align='left'>{_esc(col_ver)}</th><th align='left'>{_esc(col_text)}</th></tr>",
-    ]
-    history: list[tuple[str, str]] = data["history"]  # type: ignore[assignment]
-    for ver, text in history:
-        rows.append(f"<tr><td valign='top'><b>{_esc(ver)}</b></td><td>{_esc(text)}</td></tr>")
-    rows.append("</table>")
-    parts.append("".join(rows))
-
-    # ★署名页脚(owner 2026-06-25): 公司/工作室 + 版权
-    parts.append(
-        f"<hr><p style='color:#9aa0a6;font-size:11px;margin-top:6px'>"
-        f"{_esc(COMPANY)}<br>{_esc(COPYRIGHT)}</p>"
+    developer = "Developer" if is_english else "开发者"
+    separator = ": " if is_english else "："
+    copyright_text = (
+        f"Copyright © 2026 {COMPANY}. All rights reserved."
+        if is_english
+        else COPYRIGHT
     )
-
-    return "<div>" + "".join(parts) + "</div>"
+    return (
+        "<div style='margin:8px'>"
+        f"<h2 style='margin:0 0 6px 0'>{_esc(APP_NAME)}</h2>"
+        f"<p style='color:#5f6368;margin:0 0 18px 0'>"
+        f"{version_lbl} {_esc(version_label)}</p>"
+        f"<p style='font-size:14px;margin:0 0 22px 0'>{_esc(purpose)}</p>"
+        f"<p style='margin:0'>{_esc(developer)}{separator}{_esc(CREATOR)}</p>"
+        f"<p style='color:#9aa0a6;font-size:11px;margin-top:12px'>"
+        f"{_esc(copyright_text)}</p>"
+        "</div>"
+    )

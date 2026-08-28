@@ -99,7 +99,7 @@ IMPORT_HELP_SPECS = (
         "Speed Lark 流程",
         "Speed Lark source",
         """
-<p><b>正式类型：</b><code>source_speed_lark</code></p>
+<p><b>导入类型：</b><code>source_speed_lark</code></p>
 <p><b>文件：</b>Speed 原始 Excel 导出。至少保留以下任一原始工作表名：</p>
 <ul>
   <li><code>Construction Cost Request</code></li>
@@ -113,7 +113,7 @@ IMPORT_HELP_SPECS = (
 <p>每个非空 Request No. 是流程审计证据；状态、金额、附件和流程描述均以原始导出为准。</p>
 """,
         """
-<p><b>Formal type:</b> <code>source_speed_lark</code></p>
+<p><b>Import type:</b> <code>source_speed_lark</code></p>
 <p><b>File:</b> the original Speed Excel export. Keep at least one original sheet:</p>
 <ul>
   <li><code>Construction Cost Request</code></li>
@@ -135,7 +135,7 @@ attachments, and workflow descriptions come from the original export.</p>
         "Payment Lark 流程",
         "Payment Lark source",
         """
-<p><b>正式类型：</b><code>source_payment_lark</code></p>
+<p><b>导入类型：</b><code>source_payment_lark</code></p>
 <p><b>文件：</b>Payment 原始 Excel 导出；工作表名必须为
 <code>Payment Request 2026</code>。</p>
 <p><b>必填结构：</b>第 A 列是非空流程编号（原始标题通常为
@@ -146,7 +146,7 @@ Project Expense、Hard Cost 与 Soft Cost。附件列可使用原始导出的
 Invoice/Receipt/Attachment 类标题。</p>
 """,
         """
-<p><b>Formal type:</b> <code>source_payment_lark</code></p>
+<p><b>Import type:</b> <code>source_payment_lark</code></p>
 <p><b>File:</b> the original Payment Excel export with the exact sheet name
 <code>Payment Request 2026</code>.</p>
 <p><b>Required structure:</b> column A is the non-empty workflow identifier
@@ -163,7 +163,7 @@ headers are accepted for attachment evidence.</p>
         "Ramp（两个完整表单）",
         "Ramp (two complete forms)",
         """
-<p><b>正式类型：</b><code>source_ramp</code>；支持 CSV、XLSX/XLSM，或包含这些表的 ZIP。</p>
+<p><b>导入类型：</b><code>source_ramp</code>；支持 CSV、XLSX/XLSM，或包含这些表的 ZIP。</p>
 <p>导入时必须先选择正确表单：</p>
 <ul>
   <li><code>other_ramp</code>：必须使用 <code>Cost Code ID</code> +
@@ -188,7 +188,7 @@ headers are accepted for attachment evidence.</p>
 无法可靠一一匹配时，预览必须 fail-closed 并要求人工处理。</p>
 """,
         """
-<p><b>Formal type:</b> <code>source_ramp</code>. CSV, XLSX/XLSM, and ZIP archives
+<p><b>Import type:</b> <code>source_ramp</code>. CSV, XLSX/XLSM, and ZIP archives
 containing those tables are supported.</p>
 <p>Select the correct form before upload:</p>
 <ul>
@@ -223,32 +223,33 @@ edits. A match that is not reliably one-to-one fails closed in preview.</p>
         "项目主数据",
         "Project master",
         """
-<p><b>正式类型：</b><code>project_master</code></p>
-<p><b>最低有效字段：</b>Project Name 或 Project ID 至少一个非空。建议同时提供：</p>
+<p><b>导入类型：</b><code>project_master</code></p>
+<p><b>最低有效字段：</b>Project Name 必须非空。建议同时提供：</p>
 <ul>
   <li>Project ID：<code>Project ID</code> / <code>project_id</code> /
-      <code>项目编号</code> / <code>项目ID</code></li>
+      <code>项目ID</code>（仅用于保持已有记录的内部稳定关联）</li>
   <li>Project Number：<code>Project Number</code> / <code>project_number</code> /
       <code>项目编号</code> / <code>编号</code></li>
   <li>Project Name：<code>Project Name</code> / <code>Project</code> /
       <code>项目名称</code> / <code>项目</code></li>
 </ul>
-<p>项目名称是业务识别权威；编号用于显示与辅助匹配，内部关联使用稳定 ID。</p>
+<p>系统只按项目名称识别和勾稽项目。项目编号只用于显示，不参与识别、匹配或勾稽。</p>
 """,
         """
-<p><b>Formal type:</b> <code>project_master</code></p>
-<p><b>Minimum usable data:</b> either Project Name or Project ID must be non-empty.
-Providing all of the following is recommended:</p>
+<p><b>Import type:</b> <code>project_master</code></p>
+<p><b>Minimum usable data:</b> Project Name must be non-empty. Providing all of
+the following is recommended:</p>
 <ul>
   <li>Project ID: <code>Project ID</code> / <code>project_id</code> /
-      <code>项目编号</code> / <code>项目ID</code></li>
+      <code>项目ID</code> (only preserves the stable internal relation of an
+      existing record)</li>
   <li>Project Number: <code>Project Number</code> / <code>project_number</code> /
       <code>项目编号</code> / <code>编号</code></li>
   <li>Project Name: <code>Project Name</code> / <code>Project</code> /
       <code>项目名称</code> / <code>项目</code></li>
 </ul>
-<p>Project name is the business recognition authority. Numbers are display and
-supporting evidence; internal relationships use stable IDs.</p>
+<p>CostFlow identifies and links projects only by project name. Project numbers
+are display-only and never participate in recognition, matching, or linking.</p>
 """,
     ),
     _spec(
@@ -256,7 +257,7 @@ supporting evidence; internal relationships use stable IDs.</p>
         "供应商主数据（含 Vendor Scope）",
         "Vendor master (includes Vendor Scope)",
         """
-<p><b>正式类型：</b><code>vendor_master</code></p>
+<p><b>导入类型：</b><code>vendor_master</code></p>
 <p><b>最低有效字段：</b>Vendor Name 或 Vendor ID 至少一个非空。识别别名：</p>
 <ul>
   <li>Vendor ID：<code>Vendor ID</code> / <code>vendor_id</code> /
@@ -271,7 +272,7 @@ supporting evidence; internal relationships use stable IDs.</p>
 <p>Vendor Scope 随 <code>vendor_master</code> 导入；没有独立的 Vendor Scope import type。</p>
 """,
         """
-<p><b>Formal type:</b> <code>vendor_master</code></p>
+<p><b>Import type:</b> <code>vendor_master</code></p>
 <p><b>Minimum usable data:</b> either Vendor Name or Vendor ID must be non-empty.
 Recognized aliases:</p>
 <ul>
@@ -293,7 +294,7 @@ import type.</p>
         "无流程成本",
         "Off-process cost",
         """
-<p><b>正式类型：</b><code>off_process_cost</code></p>
+<p><b>导入类型：</b><code>off_process_cost</code></p>
 <p><b>最低有效字段：</b>Project ID 或 Project Name 至少一个非空；正式成本行还应提供 Amount。
 常用表头别名：</p>
 <ul>
@@ -312,7 +313,7 @@ import type.</p>
 </ul>
 """,
         """
-<p><b>Formal type:</b> <code>off_process_cost</code></p>
+<p><b>Import type:</b> <code>off_process_cost</code></p>
 <p><b>Minimum usable data:</b> either Project ID or Project Name must be non-empty;
 a real cost row should also provide Amount. Common header aliases:</p>
 <ul>
@@ -336,7 +337,7 @@ a real cost row should also provide Amount. Common header aliases:</p>
         "项目面积/属性",
         "Project area / attributes",
         """
-<p><b>正式类型：</b><code>project_area</code></p>
+<p><b>导入类型：</b><code>project_area</code></p>
 <p><b>三类必填表头：</b></p>
 <ul>
   <li>属性名：<code>Name</code> / <code>属性</code> / <code>名称</code> / <code>Item</code></li>
@@ -348,7 +349,7 @@ a real cost row should also provide Amount. Common header aliases:</p>
 各楼层、Garage、Porch、ADU 等竖排属性；同项目的可求和面积会按规则汇总。</p>
 """,
         """
-<p><b>Formal type:</b> <code>project_area</code></p>
+<p><b>Import type:</b> <code>project_area</code></p>
 <p><b>Three required header groups:</b></p>
 <ul>
   <li>Attribute name: <code>Name</code> / <code>属性</code> / <code>名称</code> / <code>Item</code></li>
@@ -366,7 +367,7 @@ Garage, Porch, and ADU. Additive areas are summed per project.</p>
         "项目预算",
         "Project budget",
         """
-<p><b>正式类型：</b><code>project_budget</code></p>
+<p><b>导入类型：</b><code>project_budget</code></p>
 <p><b>文件：</b>Excel；每个工作表代表一个项目，工作表名用作项目匹配提示。</p>
 <p><b>必填识别列：</b>Cost Code。别名：
 <code>Cost Code</code> / <code>Cost Codes</code> / <code>cost_code</code> /
@@ -379,7 +380,7 @@ Unit Price、Remark 及其常用中英文别名。</p>
 <p>预览必须显示表头行、列映射和工作表→项目匹配；未匹配项目不得静默导入。</p>
 """,
         """
-<p><b>Formal type:</b> <code>project_budget</code></p>
+<p><b>Import type:</b> <code>project_budget</code></p>
 <p><b>File:</b> Excel. Each sheet represents one project; the sheet name is the
 project matching hint.</p>
 <p><b>Required recognized column:</b> Cost Code. Aliases:
@@ -400,7 +401,7 @@ An unmatched project must not be imported silently.</p>
         "合同台账（含 Contract Scope）",
         "Contract ledger (includes Contract Scope)",
         """
-<p><b>正式类型：</b><code>contract_ledger</code></p>
+<p><b>导入类型：</b><code>contract_ledger</code></p>
 <p><b>关键表头：</b>Contract Scope 与 Vendor 至少应被识别；正式合同建议同时提供 Project 与 Amount。</p>
 <ul>
   <li>Project：<code>Project Name</code> / <code>Project</code> /
@@ -418,7 +419,7 @@ An unmatched project must not be imported silently.</p>
 <p>Contract Scope 随 <code>contract_ledger</code> 导入；没有独立的 Contract Scope import type。</p>
 """,
         """
-<p><b>Formal type:</b> <code>contract_ledger</code></p>
+<p><b>Import type:</b> <code>contract_ledger</code></p>
 <p><b>Key headers:</b> Contract Scope and Vendor should be recognized. A usable
 contract should also provide Project and Amount.</p>
 <ul>
@@ -444,7 +445,7 @@ import type.</p>
         "工人名单",
         "Worker roster",
         """
-<p><b>正式类型：</b><code>worker_roster</code></p>
+<p><b>导入类型：</b><code>worker_roster</code></p>
 <p><b>结构化文件必填：</b>姓名列。别名：
 <code>工人姓名</code> / <code>姓名</code> / <code>工人</code> /
 <code>Name</code> / <code>Worker</code> / <code>Worker Name</code> /
@@ -460,7 +461,7 @@ import type.</p>
 新文件应使用明确表头。</p>
 """,
         """
-<p><b>Formal type:</b> <code>worker_roster</code></p>
+<p><b>Import type:</b> <code>worker_roster</code></p>
 <p><b>Required for a structured file:</b> a name column. Aliases:
 <code>工人姓名</code> / <code>姓名</code> / <code>工人</code> /
 <code>Name</code> / <code>Worker</code> / <code>Worker Name</code> /
@@ -482,7 +483,7 @@ files should use explicit headers.</p>
         "成本代码字典",
         "Cost-code dictionary",
         """
-<p><b>正式类型：</b><code>cost_code_dict</code></p>
+<p><b>导入类型：</b><code>cost_code_dict</code></p>
 <p><b>必填表头：</b>Cost Code。别名：
 <code>Cost Code</code> / <code>CostCode</code> / <code>代码</code> / <code>科目代码</code>。</p>
 <p>可选说明列：</p>
@@ -499,7 +500,7 @@ files should use explicit headers.</p>
 只有以数字开头的非空 Cost Code 行进入预览。</p>
 """,
         """
-<p><b>Formal type:</b> <code>cost_code_dict</code></p>
+<p><b>Import type:</b> <code>cost_code_dict</code></p>
 <p><b>Required header:</b> Cost Code. Aliases:
 <code>Cost Code</code> / <code>CostCode</code> / <code>代码</code> / <code>科目代码</code>.</p>
 <p>Optional description columns:</p>

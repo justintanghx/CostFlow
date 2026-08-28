@@ -300,15 +300,87 @@ class ExplicitPresentationKeyTest(unittest.TestCase):
         assert t_for_language("status.cloud.requirement_scope", "en") == (
             "the current project scope is incomplete"
         )
-        assert "云端权威付款数据" in t_for_language(
+        assert "已加载付款数据" in t_for_language(
             "status.cloud.authoritative_payment", "zh"
         ).format(count=2)
-        assert "Cloud authoritative payment" in t_for_language(
+        assert "Payment data loaded" in t_for_language(
             "status.cloud.authoritative_payment", "en"
         ).format(count=2)
         assert t_for_language("status.cloud.authoritative_payment_one", "en") == (
-            "Cloud authoritative payment: 1 project"
+            "Payment data loaded: 1 project"
         )
+        assert t_for_language("status.cloud.flow_count_too_small", "zh") == (
+            "流程数据不完整，请刷新后重试。"
+        )
+        assert t_for_language("status.cloud.flow_continuation_hash_mismatch", "en") == (
+            "Workflow data validation failed. Refresh and try again."
+        )
+        assert t_for_language(
+            "ui.view.budget_sheet.on_vheader_menu.action_2",
+            "en",
+        ) == "Set as Budget Total Row"
+        assert t_for_language("status.cloud.flow_cursor_mismatch", "zh") == (
+            "流程数据加载顺序异常，请刷新后重试。"
+        )
+        assert "published" not in t_for_language(
+            "status.cloud.flow_query_invalid", "en"
+        ).casefold()
+        assert t_for_language(
+            "ui.controller.grid_controller.v2_force_recalc.message", "en"
+        ) == (
+            "Recalculation is complete. All views are refreshed, and manual changes "
+            "were preserved."
+        )
+        assert t_for_language("ui.view.app_widgets.search_all.item_3", "en") == (
+            "Searching all results…"
+        )
+        assert t_for_language("status.cloud.scope_revalidating", "zh") == (
+            "数据已更新，正在加载最新内容；完成前暂不显示旧数据。"
+        )
+        assert t_for_language("status.cloud.flow_loading", "en") == (
+            "Preparing workflow data…"
+        )
+        assert t_for_language("status.cloud.missing_requirements", "zh") == (
+            "数据尚未准备完整，请稍后刷新。"
+        )
+        assert t_for_language("login.cloud_authority_attach_failed", "en") == (
+            "Sign-in succeeded, but project permissions could not be loaded. "
+            "Try again; if it continues, contact your administrator."
+        )
+        assert t_for_language("workbook.import.lark_ramp_complete", "zh").format(
+            record_count=3
+        ) == "已导入 3 行 Lark/Ramp 数据。"
+
+        from costflow.i18n_strings import all_strings
+
+        machine_terms = (
+            "权威",
+            "自下而上",
+            "全成本大盘",
+            "本地回退",
+            "流程投影",
+            "authoritative",
+            "bottom-up",
+            "cockpit",
+            "local fallback",
+            "business api",
+            "presentation contract",
+            "mutation contract",
+            "scoped-authority",
+            "logical snapshot",
+            "content hash",
+            "verified first page",
+            "legacy mirror",
+            "current cloud service",
+        )
+        for key, translations in all_strings().items():
+            for language, text in translations.items():
+                lowered = str(text).casefold()
+                assert not any(term.casefold() in lowered for term in machine_terms), (
+                    key,
+                    language,
+                    text,
+                )
 
     def test_batch4_change_log_and_master_actions_use_explicit_keys(self):
         import costflow.i18n_strings  # noqa: F401
