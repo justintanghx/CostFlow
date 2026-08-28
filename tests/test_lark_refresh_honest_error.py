@@ -319,7 +319,8 @@ def test_lark_profile_downloads_are_saved_automatically_without_os_dialog(
         "save_as",
         "normalize",
     ]
-    assert calls[0] == ("expect_download", 90000)
+    expected_timeout = 300000 if worker_type is SpeedLarkRefreshWorker else 90000
+    assert calls[0] == ("expect_download", expected_timeout)
     assert calls[-1][2] == prefix
 
 

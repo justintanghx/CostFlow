@@ -8,8 +8,19 @@
 
   - name: costflow-business-api
     url: http://business_api:8080/
+    # Full source previews intentionally keep the complete parse/reconcile
+    # workload inside one request. Match the desktop's longest existing
+    # 900-second source-import operation budget instead of cutting a valid
+    # Speed/Payment preview off at the route layer.
+    connect_timeout: 60000
+    read_timeout: 900000
+    write_timeout: 900000
     routes:
       - name: costflow-business-api-route
         strip_path: true
+        # Mutations and snapshot reads are small, while /events is an SSE
+        # stream.  Kong must forward each heartbeat/change frame immediately.
+        request_buffering: false
+        response_buffering: false
         paths:
           - /business-api

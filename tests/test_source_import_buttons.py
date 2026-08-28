@@ -52,7 +52,7 @@ def test_startup_dialog_english_chrome_and_import_status(qapp):
             dlg.chk_cloud.toolTip()
             == "No cloud account configured — bind one in Settings to enable this."
         )
-        assert "cloud business API" in import_btns[0].toolTip()
+        assert "CostFlow will import it using the same process" in import_btns[0].toolTip()
         import_btns[0].click()
         assert "Import Successful" in dlg._status_labels["speed_lark"].text()
         assert {b.text() for b in buttons} >= {"Confirm Update", "Skip"}

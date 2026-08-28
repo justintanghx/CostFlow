@@ -751,8 +751,39 @@ def _compose_patched(text: str) -> str:
 
 def _kong_patched(text: str) -> str:
     snippet = KONG_SNIPPET.read_text(encoding="utf-8").rstrip() + "\n"
-    if "  - name: costflow-business-api" in text:
-        return text
+    marker = "  - name: costflow-business-api"
+    if marker in text:
+        start = text.index(marker)
+        next_service = text.find("\n  - name: ", start + len(marker))
+        next_comment = text.find("\n  ## ", start + len(marker))
+        candidates = [index for index in (next_service, next_comment) if index >= 0]
+        end = min(candidates) + 1 if candidates else len(text)
+        block = text[start:end]
+        if "\n    routes:" not in block:
+            return text[:start] + snippet + text[end:]
+
+        def upsert(line_key: str, rendered: str, before: str) -> None:
+            nonlocal block
+            pattern = rf"(?m)^\s+{re.escape(line_key)}:.*$"
+            if re.search(pattern, block):
+                block = re.sub(pattern, rendered, block, count=1)
+                return
+            block = block.replace(before, rendered + "\n" + before, 1)
+
+        upsert("connect_timeout", "    connect_timeout: 60000", "    routes:")
+        upsert("read_timeout", "    read_timeout: 900000", "    routes:")
+        upsert("write_timeout", "    write_timeout: 900000", "    routes:")
+        upsert(
+            "request_buffering",
+            "        request_buffering: false",
+            "        paths:",
+        )
+        upsert(
+            "response_buffering",
+            "        response_buffering: false",
+            "        paths:",
+        )
+        return text[:start] + block + text[end:]
     return _inject_before_marker(text, snippet, marker="  ## Open Auth routes")
 
 

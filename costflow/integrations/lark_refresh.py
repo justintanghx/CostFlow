@@ -377,6 +377,12 @@ class SingleLarkSourceRefreshWorker(LarkDataRefreshWorker):
 
 
 class SpeedLarkRefreshWorker(SingleLarkSourceRefreshWorker):
+    # Exporting every table is materially slower than exporting one visible
+    # table.  Lark keeps the page in its "exporting document" state while it
+    # assembles the workbook, so the ordinary single-table download budget can
+    # expire before a download event exists.
+    DOWNLOAD_TIMEOUT_MS = 300_000
+
     def __init__(self, script_dir, *, import_adapter=None, defer_import=False):
         super().__init__(
             script_dir,
@@ -1266,7 +1272,9 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
     def download_export_file(self, page, prefix="lark_export"):
         self.emit_progress("正在触发飞书导出下载...")
         try:
-            with page.expect_download(timeout=90000) as download_info:
+            with page.expect_download(
+                timeout=int(getattr(self, "DOWNLOAD_TIMEOUT_MS", 90_000))
+            ) as download_info:
                 self.click_first_visible(
                     page, self.DOWNLOAD_BUTTON_SELECTORS, timeout=10000, description="下载按钮"
                 )

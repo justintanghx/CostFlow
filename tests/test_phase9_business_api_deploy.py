@@ -288,15 +288,36 @@ services:
     )
     assert patched.index("  - name: costflow-business-api") < patched.index("  ## Open Auth routes")
     assert patched.count("  - name: costflow-business-api\n") == 1
+    assert "    connect_timeout: 60000\n" in patched
+    assert "    read_timeout: 900000\n" in patched
+    assert "    write_timeout: 900000\n" in patched
+    assert "        request_buffering: false\n" in patched
+    assert "        response_buffering: false\n" in patched
 
 
-def test_kong_patch_is_idempotent_when_route_already_present():
+def test_kong_patch_repairs_existing_business_api_route_in_place():
     original = """
 services:
   - name: costflow-business-api
     url: http://business_api:8080/
+    connect_timeout: 1000
+    routes:
+      - name: costflow-business-api-route
+        strip_path: true
+        paths:
+          - /business-api
+  - name: auth-v1-open
+    url: http://auth:9999/verify
 """.lstrip()
-    assert _kong_patched(original) == original
+    patched = _kong_patched(original)
+    assert patched.count("  - name: costflow-business-api\n") == 1
+    assert "    connect_timeout: 60000\n" in patched
+    assert "    read_timeout: 900000\n" in patched
+    assert "    write_timeout: 900000\n" in patched
+    assert "        request_buffering: false\n" in patched
+    assert "        response_buffering: false\n" in patched
+    assert "  - name: auth-v1-open\n" in patched
+    assert _kong_patched(patched) == patched
 
 
 def test_env_patch_appends_business_api_settings_when_missing():
