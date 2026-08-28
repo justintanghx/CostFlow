@@ -33,6 +33,7 @@ from costflow.services.runtime_presentation import (
     LEGACY_PRESENTATION_CONTRACT_VERSION,
     PRESENTATION_CONTRACT_VERSION,
     presentation_contract_payload,
+    presentation_filter_values,
     presentation_widget_fields,
 )
 
@@ -62,6 +63,46 @@ def test_presentation_registry_covers_every_view_and_matches_grid_fields() -> No
     dictionary_aliases = dict(VIEW_PRESENTATION_CONTRACTS["cost_code_dict"].field_aliases)
     assert dictionary_aliases["ccd_code"] == ("code",)
     assert "fee_notes" in VIEW_PRESENTATION_CONTRACTS["fee_category"].display_fields
+    expected_project_fields = {
+        "cost_summary": ("summary_project_name",),
+        "project_info": ("project_info_project_name",),
+        "cost_code": ("project_name", "recognized_project_name"),
+        "flow": ("project_name", "recognized_project_name"),
+        "contract_ledger": ("led_projects", "led_split_project"),
+        "off_process_cost": ("op_project",),
+    }
+    for view_key, contract in VIEW_PRESENTATION_CONTRACTS.items():
+        assert contract.project_name_fields == expected_project_fields.get(view_key, ())
+        assert set(contract.project_name_fields).issubset(contract.display_fields)
+        assert contract.flow_source_field == ("flow_type" if view_key == "flow" else "")
+        assert contract.flow_status_field == ("flow_status" if view_key == "flow" else "")
+        assert "project_name_fields" not in presentation_contract_payload(view_key)
+
+    assert presentation_filter_values(
+        "contract_ledger",
+        {
+            "led_projects": "Project A",
+            "led_split_project": "Project B",
+            "project_name": "undeclared alias",
+        },
+    ) == {
+        "project_names": ("Project A", "Project B"),
+        "flow_source": "",
+        "flow_status": "",
+    }
+    assert presentation_filter_values(
+        "flow",
+        {
+            "project_name": "Project A",
+            "recognized_project_name": "Project A",
+            "flow_type": "Speed Lark",
+            "flow_status": "Approved",
+        },
+    ) == {
+        "project_names": ("Project A",),
+        "flow_source": "Speed Lark",
+        "flow_status": "Approved",
+    }
 
 
 @pytest.mark.parametrize(

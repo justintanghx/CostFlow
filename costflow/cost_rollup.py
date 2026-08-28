@@ -382,7 +382,7 @@ def three_cols_by_level(
     unincurred_override_by_code: Optional[Dict[str, object]] = None,
     target_codes: Optional[Iterable[str]] = None,
 ) -> Dict[str, Tuple[Optional[float], Optional[float], Optional[float], float]]:
-    """owner 2026-06-26(560 报障): 待发生/预算超支/预算结余 = 「二级行算·一级汇总二级·三级空白」。
+    """Return pending at L2 and overrun/surplus only at L1.
 
     替代旧的「叶子(三级)各自算 → 父级 Σ 叶子」(``rollup_three_cols_from_leaves`` 已退役) —— 真实库
     实测旧法对「已发生挂二级、预算挂三级(或反之)」的科目算错(虚高待发生、漏报超支): 同一二级下
@@ -393,9 +393,11 @@ def three_cols_by_level(
     已发生口径全由调用方提供, 从根上杜绝「待发生 ≠ 显示预算 − 显示已发生」的视觉错位(owner: 别动预算/
     已发生逻辑)。
 
-      * **二级**: ``compute_three_cols(已发生, 预算, override)``; 动态 = 已发生 + (待发生 or 0)。
+      * **二级**: 计算待发生供一级汇总；超支/结余不展示；动态 = 已发生 + (待发生 or 0)。
       * **三级 / 非标准码**: 待发生/超支/结余 恒 None(空白); 动态 = 该行已发生(待发生空=0)。
-      * **一级**: 三列 = Σ 其下二级(``sum_three_cols`` None-aware); 动态 = 已发生(L1)+ (待发生_L1 or 0)。
+      * **一级**: 待发生 = Σ 其下二级；超支/结余只按一级预算与一级动态成本计算；
+        动态 = 已发生(L1)+ (待发生_L1 or 0)。项目合计分别汇总各一级的超支与结余，
+        因而两列可以同时非零。
         - 一级自身被手改待发生(override) → 用一级预算 + override 算, 且**其下二级三列清空**(三态: 父改→子空)。
         - **Bug1 兜底**: 一级有预算但其下无任何参与计算的二级(极少见) → 退回用一级自己预算−已发生 算
           (honor「预算直接写父级行则父级行运算」)。
@@ -444,7 +446,8 @@ def three_cols_by_level(
         lvl = code_level(c)
         inc = _inc(c)
         if lvl == 2:
-            un, over, sur = l2_three.get(c, (None, None, None))
+            un, _over, _sur = l2_three.get(c, (None, None, None))
+            over, sur = (None, None)
         elif lvl == 1:
             b = _bud(c)
             if c in l1_override:

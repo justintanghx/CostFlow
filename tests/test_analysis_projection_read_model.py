@@ -564,8 +564,8 @@ def _financial_fact(
     row_count: int,
 ) -> dict[str, Any]:
     footer_pending = pending if level == 2 and pending is not None else 0.0
-    footer_overrun = overrun if level == 2 and overrun is not None else 0.0
-    footer_surplus = surplus if level == 2 and surplus is not None else 0.0
+    footer_overrun = overrun if level == 1 and overrun is not None else 0.0
+    footer_surplus = surplus if level == 1 and surplus is not None else 0.0
     return {
         "cost_code": cost_code,
         "level": level,

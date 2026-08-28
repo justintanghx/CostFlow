@@ -250,6 +250,7 @@ def calculate_p1_project_financial_facts(
     }
     project_budget = _money(budget_amount)
     has_canonical_budget = any(own_budget.values())
+    total_only_budget = bool(project_budget) and not has_canonical_budget
 
     all_codes = set(own_budget) | set(own_incurred) | set(own_paid) | set(own_contract)
     budget_leaves = budget_leaf_codes(
@@ -308,7 +309,7 @@ def calculate_p1_project_financial_facts(
     pending_raw, overrun_raw, surplus_raw = sum_three_cols(
         level_values[code][:3]
         for code in level_values
-        if code_level(code) == 2
+        if code_level(code) == 1
     )
 
     incurred = _money(sum(own_incurred.values(), ZERO))
@@ -324,9 +325,10 @@ def calculate_p1_project_financial_facts(
     )
     dynamic = _money(incurred + pending)
     remaining = _money(max(dynamic - paid, ZERO))
-    # Owner 2026-06-24: pending/overrun/surplus share one leaf-first Cost Code
-    # authority across every view.  The project boundary sums the L2 results;
-    # it must not replace that allocation with a project-total comparison.
+    # The project boundary separately sums L1 overrun and L1 surplus.  This
+    # preserves the business meaning that one L1 category may be over budget
+    # while another still has a surplus; a net project comparison would hide
+    # both facts.
     # A total-only workbook has no approved Cost Code allocation, so only that
     # explicit fallback is evaluated against the authoritative project total.
     overrun = (
@@ -357,10 +359,18 @@ def calculate_p1_project_financial_facts(
                 None if level_values[code][0] is None else float(_money(level_values[code][0]))
             ),
             "budget_overrun": (
-                None if level_values[code][1] is None else float(_money(level_values[code][1]))
+                None
+                if total_only_budget
+                or code_level(code) != 1
+                or level_values[code][1] is None
+                else float(_money(level_values[code][1]))
             ),
             "budget_surplus": (
-                None if level_values[code][2] is None else float(_money(level_values[code][2]))
+                None
+                if total_only_budget
+                or code_level(code) != 1
+                or level_values[code][2] is None
+                else float(_money(level_values[code][2]))
             ),
             "dynamic_amount": float(_money(level_values[code][3])),
         }

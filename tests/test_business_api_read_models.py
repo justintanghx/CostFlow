@@ -1427,7 +1427,7 @@ def test_postgres_contract_ledger_empty_scope_reads_all_non_hidden_contracts() -
     assert all(params[0] == "local" for _query, params in observed)
 
 
-def test_postgres_contract_ledger_scope_keeps_whole_contract_when_a_line_matches() -> None:
+def test_postgres_contract_ledger_scope_returns_only_matching_project_lines() -> None:
     from business_api.postgres_read_models import PostgresReadModelProvider
 
     observed: list[tuple[str, tuple]] = []
@@ -1454,6 +1454,7 @@ def test_postgres_contract_ledger_scope_keeps_whole_contract_when_a_line_matches
                     "id": "line-1",
                     "contract_id": "contract-1",
                     "project_id": "project-1",
+                    "project_name": "Project One",
                     "scope_cost_code": "01-100",
                     "split_amount": "100.00",
                     "line_raw_json": {"user_edited": True},
@@ -1463,6 +1464,7 @@ def test_postgres_contract_ledger_scope_keeps_whole_contract_when_a_line_matches
                     "id": "line-2",
                     "contract_id": "contract-1",
                     "project_id": "project-2",
+                    "project_name": "Project Two",
                     "scope_cost_code": "02-100",
                     "split_amount": "100.00",
                     "line_raw_json": {"user_edited": False},
@@ -1476,16 +1478,22 @@ def test_postgres_contract_ledger_scope_keeps_whole_contract_when_a_line_matches
     ).contract_ledger(project_ids=("project-1",))
 
     assert [row["id"] for row in payload["contracts"]] == ["contract-1"]
-    assert [row["id"] for row in payload["lines"]] == ["line-1", "line-2"]
-    assert [row["split_amount"] for row in payload["lines"]] == ["100.00", 0.0]
-    assert payload["lines"][1]["source_split_amount"] == "100.00"
-    assert payload["lines"][1]["split_amount_reconciled"] is True
+    assert payload["contracts"][0]["project_name"] == "Project One"
+    assert [row["id"] for row in payload["lines"]] == ["line-1"]
+    assert [row["split_amount"] for row in payload["lines"]] == ["100.00"]
     header_queries = [query for query, _params in observed if "cloud_contract_ledger.project_id" in query]
     assert header_queries
     assert all("or exists" in query for query in header_queries)
     whole_block_query = next(query for query, _params in observed if "select id, contract_id" in query)
     assert "contract_id=any" in whole_block_query
-    assert "project_id=any" not in whole_block_query
+    line_revision_query = next(
+        query
+        for query, _params in observed
+        if "coalesce(max(revision)" in query and "cloud_contract_ledger_lines" in query
+    )
+    assert "coalesce(" in line_revision_query
+    assert "cloud_contract_ledger_lines.project_id" in line_revision_query
+    assert "scoped_contract.project_id" in line_revision_query
 
 
 def _worker_resolution_coverage(**overrides: int) -> dict[str, int]:

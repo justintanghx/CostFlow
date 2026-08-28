@@ -2336,25 +2336,20 @@ class PostgresReadModelProvider:
                   where scoped_contract.org_id=cloud_contract_ledger_lines.org_id
                     and scoped_contract.id=cloud_contract_ledger_lines.contract_id
                     and coalesce(scoped_contract.is_deleted,0)=0
-                    and (
-                      scoped_contract.project_id=any(%s)
-                      or exists (
-                        select 1 from cloud_contract_ledger_lines scoped_match
-                        where scoped_match.org_id=scoped_contract.org_id
-                          and scoped_match.contract_id=scoped_contract.id
-                          and scoped_match.project_id=any(%s)
-                          and coalesce(scoped_match.is_deleted,0)=0
-                      )
-                    )
+                    and coalesce(
+                      nullif(btrim(cloud_contract_ledger_lines.project_id),''),
+                      scoped_contract.project_id
+                    )=any(%s)
                 )"""
             if project_scope
             else ""
         )
+        line_scope_values: tuple[Any, ...] = (list(project_scope),) if project_scope else ()
         line_revision = self._fetchall(
             f"""select coalesce(max(revision), 0) as revision
                from cloud_contract_ledger_lines
                where org_id=%s{line_scope_sql} and coalesce(is_deleted, 0)=0""",
-            (self._org_id, *header_scope_values),
+            (self._org_id, *line_scope_values),
         )[0]
         header_revision = self._fetchall(
             f"""select coalesce(max(revision), 0) as revision
@@ -2451,7 +2446,35 @@ class PostgresReadModelProvider:
                 }
                 for line in contract_lines
             ]
-            payload["lines"] = reconcile_effective_contract_line_amounts(enriched_lines)
+            reconciled_lines = reconcile_effective_contract_line_amounts(enriched_lines)
+            if project_scope:
+                contract_projects = {
+                    _text(contract.get("id")): _text(contract.get("project_id"))
+                    for contract in payload["contracts"]
+                    if _text(contract.get("id"))
+                }
+                project_scope_set = set(project_scope)
+                reconciled_lines = [
+                    line
+                    for line in reconciled_lines
+                    if (
+                        _text(line.get("project_id"))
+                        or contract_projects.get(_text(line.get("contract_id")), "")
+                    )
+                    in project_scope_set
+                ]
+                names_by_contract: dict[str, set[str]] = {}
+                for line in reconciled_lines:
+                    project_name = _text(line.get("project_name"))
+                    if project_name:
+                        names_by_contract.setdefault(_text(line.get("contract_id")), set()).add(
+                            project_name
+                        )
+                for contract in payload["contracts"]:
+                    scoped_names = names_by_contract.get(_text(contract.get("id")), set())
+                    if scoped_names:
+                        contract["project_name"] = " | ".join(sorted(scoped_names))
+            payload["lines"] = reconciled_lines
         else:
             payload["lines"] = []
         payload["canonical_hash"] = _a8_canonical_hash(

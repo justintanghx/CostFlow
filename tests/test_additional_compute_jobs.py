@@ -111,6 +111,58 @@ def test_total_only_budget_survives_cost_code_projection_enrichment() -> None:
     assert enriched.dynamic == Decimal("20000.00")
     assert enriched.remaining == Decimal("6000.00")
     assert enriched.overrun == Decimal("0.00")
+    assert enriched.surplus == Decimal("0.00")
+    assert all(row["budget_overrun"] is None for row in enriched.cost_codes)
+    assert all(row["budget_surplus"] is None for row in enriched.cost_codes)
+
+
+def test_zero_total_without_l1_allocation_does_not_fabricate_overrun() -> None:
+    facts = calculate_p1_project_financial_facts(
+        budget_amount=Decimal("0"),
+        budget_by_code={},
+        incurred_by_code={"01-10-0010": Decimal("100")},
+        paid_by_code={},
+    )
+
+    enriched = _apply_p1_cost_code_overrides(
+        facts,
+        {},
+        parent_codes=set(),
+        budget_allocation_state="verified_total_only",
+    )
+
+    assert enriched.overrun == Decimal("0")
+    assert enriched.surplus == Decimal("0")
+    assert all(row["budget_overrun"] is None for row in enriched.cost_codes)
+    assert all(row["budget_surplus"] is None for row in enriched.cost_codes)
+
+
+def test_total_only_leaf_override_reconciles_summary_incurred() -> None:
+    facts = calculate_p1_project_financial_facts(
+        budget_amount=Decimal("200"),
+        budget_by_code={},
+        incurred_by_code={"01-10-0010": Decimal("100")},
+        paid_by_code={},
+    )
+
+    enriched = _apply_p1_cost_code_overrides(
+        facts,
+        {
+            "01-10-0010": {
+                "incurred": {"value": "70", "revision": 3},
+            }
+        },
+        parent_codes=set(),
+        budget_allocation_state="verified_total_only",
+    )
+
+    leaf = next(
+        row for row in enriched.cost_codes if row["cost_code"] == "01-10-0010"
+    )
+    assert leaf["own_incurred_amount"] == 70.0
+    assert leaf["footer_incurred_amount"] == 70.0
+    assert enriched.incurred == Decimal("70.0")
+    assert enriched.dynamic == enriched.incurred + enriched.pending
 
 
 class _CursorContext:
@@ -1407,8 +1459,6 @@ def test_project_rollup_applies_cost_code_overrides_with_exact_l1_precedence() -
     assert values["summary_pending_cost"] == 300.0
     assert values["summary_dynamic_cost"] == 380.0
     assert values["summary_remaining_payment"] == 330.0
-    # With no canonical per-code budget authority, the one project workbook
-    # summary remains the fallback balance authority.
     assert values["summary_budget_overrun"] == 180.0
     assert values["summary_budget_surplus"] == 0.0
     by_code = {row["cost_code"]: row for row in values["financial_by_cost_code"]}
@@ -1424,7 +1474,12 @@ def test_project_rollup_applies_cost_code_overrides_with_exact_l1_precedence() -
     assert l1["pending_remark_override_value"] == "Owner plan"
     assert l1["pending_footer_owner"] is True
     assert l1["footer_pending_amount"] == 300.0
-    assert l1["footer_budget_overrun"] == 150.0
+    # The leaf override is re-rolled into the L1 amount.  Balance is then
+    # computed once at L1: (70 + 10 + 300 pending) - 200 budget = 180.
+    assert l1["budget_overrun"] == 180.0
+    assert l1["budget_surplus"] is None
+    assert l1["footer_budget_overrun"] == 180.0
+    assert l1["footer_budget_surplus"] == 0.0
     l2 = by_code["01-10-0000"]
     assert l2["pending_override_value"] == "25"
     assert l2["pending_amount"] is None

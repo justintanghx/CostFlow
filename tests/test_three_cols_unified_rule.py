@@ -105,7 +105,7 @@ class SumThreeColsTest(unittest.TestCase):
 
 
 class LevelRollupTest(unittest.TestCase):
-    """three_cols_by_level: 二级算·一级汇总二级·三级空。输入为已卷好(rolled)的每码预算/已发生。"""
+    """L2 supplies pending; only L1 exposes overrun and surplus."""
 
     def test_l2_compute_l1_sum_l3_blank(self):
         # 一级 03-00-0000; 二级 03-32-0000 (rolled 预算 115480 / 已发生 102425.65); 三级 03-32-0010。
@@ -121,21 +121,45 @@ class LevelRollupTest(unittest.TestCase):
         # 三级: 三列空白, 动态 = 已发生(0)。
         self.assertEqual(out["03-32-0010"], (None, None, None, 0.0))
 
-    def test_overrun_surfaces_at_l2(self):
-        # Roofing 二级: 预算 31539.75 / 已发生 36794.83 → 超支 5255.08(旧叶子模型漏报为待发生)。
+    def test_overrun_surfaces_at_l1_only(self):
         out = three_cols_by_level(
-            {"07-40-0000": 36794.83}, {"07-40-0000": 31539.75}, target_codes=["07-00-0000"]
+            {"07-40-0000": 36794.83, "07-00-0000": 36794.83},
+            {"07-40-0000": 31539.75, "07-00-0000": 31539.75},
+            target_codes=["07-00-0000"],
         )
-        self.assertEqual(out["07-40-0000"], (None, 5255.08, None, 36794.83))
+        self.assertEqual(out["07-40-0000"], (None, None, None, 36794.83))
+        self.assertEqual(out["07-00-0000"], (None, 5255.08, None, 36794.83))
 
-    def test_no_budget_l2_shows_overrun(self):
+    def test_no_budget_l2_rolls_overrun_to_l1(self):
         out = three_cols_by_level(
             {"09-60-0000": 24016.01, "09-00-0000": 24016.01},
             {},
             target_codes=["09-00-0000"],
         )
-        self.assertEqual(out["09-60-0000"], (None, 24016.01, None, 24016.01))
+        self.assertEqual(out["09-60-0000"], (None, None, None, 24016.01))
         self.assertEqual(out["09-00-0000"][1], 24016.01)
+
+    def test_distinct_l1_categories_preserve_both_overrun_and_surplus(self):
+        out = three_cols_by_level(
+            {
+                "01-10-0000": 150.0,
+                "01-00-0000": 150.0,
+                "06-10-0000": 50.0,
+                "06-00-0000": 50.0,
+            },
+            {
+                "01-10-0000": 100.0,
+                "01-00-0000": 100.0,
+                "06-10-0000": 100.0,
+                "06-00-0000": 100.0,
+            },
+            unincurred_override_by_code={"06-00-0000": "0"},
+        )
+
+        self.assertEqual(out["01-00-0000"][1:3], (50.0, None))
+        self.assertEqual(out["06-00-0000"][1:3], (None, 50.0))
+        self.assertEqual(out["01-10-0000"][1:3], (None, None))
+        self.assertEqual(out["06-10-0000"][1:3], (None, None))
 
     def test_l1_surplus_uses_own_budget_and_dynamic_not_child_sum(self):
         out = three_cols_by_level(
@@ -144,7 +168,7 @@ class LevelRollupTest(unittest.TestCase):
             unincurred_override_by_code={"03-32-0000": ""},
             target_codes=["03-00-0000", "03-32-0000"],
         )
-        self.assertEqual(out["03-32-0000"], (None, None, 115480.0, 0.0))
+        self.assertEqual(out["03-32-0000"], (None, None, None, 0.0))
         self.assertEqual(out["03-00-0000"], (None, None, None, 115480.0))
 
     def test_no_budget_l1_direct_cost_shows_overrun(self):
@@ -292,14 +316,23 @@ class Real560RegressionTest(unittest.TestCase):
         ]
         rolled_inc = {c: i for c, _b, i in rows}
         rolled_bud = {c: b for c, b, _i in rows}
+        for code, budget, incurred in rows:
+            l1 = f"{code[:2]}-00-0000"
+            rolled_inc[l1] = round(rolled_inc.get(l1, 0.0) + incurred, 2)
+            rolled_bud[l1] = round(rolled_bud.get(l1, 0.0) + budget, 2)
         out = three_cols_by_level(rolled_inc, rolled_bud, target_codes=list(rolled_inc))
         # 关键码逐项。
         self.assertEqual(out["03-32-0000"][0], 13054.35)  # Crawl space 待发生
         self.assertEqual(out["06-11-0000"][0], 24740.05)  # Framing 待发生
-        self.assertEqual(out["07-40-0000"][1], 5255.08)  # Roofing 超支
-        self.assertEqual(out["01-52-0000"][1], 493.64)  # Construction Facilities 超支
-        # 合计(Σ二级)= 各二级三列求和(None-aware)。
-        un, ovr, _sur = sum_three_cols([(out[c][0], out[c][1], out[c][2]) for c in rolled_inc])
+        self.assertIsNone(out["07-40-0000"][1])
+        self.assertIsNone(out["01-52-0000"][1])
+        self.assertEqual(out["07-00-0000"][1], 5255.08)  # Roofing L1 超支
+        self.assertEqual(out["01-00-0000"][1], 493.64)  # General Requirements L1 超支
+        # 项目合计分别汇总一级超支与结余。
+        l1_codes = [code for code in rolled_inc if code.endswith("-00-0000")]
+        un, ovr, _sur = sum_three_cols(
+            [(out[c][0], out[c][1], out[c][2]) for c in l1_codes]
+        )
         self.assertEqual(
             un, round(2981.07 + 13054.35 + 24740.05 + 28408.26 + 9755.75 + 29583.19, 2)
         )

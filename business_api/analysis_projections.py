@@ -2099,8 +2099,8 @@ def _build_empty_flow_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str,
                 parent_code = ancestor
                 break
         pending = _to_float(fact.get("pending_amount")) if level == 2 else 0.0
-        overrun = _to_float(fact.get("budget_overrun")) if level == 2 else 0.0
-        surplus = _to_float(fact.get("budget_surplus")) if level == 2 else 0.0
+        overrun = _to_float(fact.get("budget_overrun")) if level == 1 else 0.0
+        surplus = _to_float(fact.get("budget_surplus")) if level == 1 else 0.0
         own_incurred = _to_float(fact.get("own_incurred_amount"))
         contract = contracts.get(
             code,

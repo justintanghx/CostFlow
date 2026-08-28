@@ -32,7 +32,7 @@ ORG_ID = "local"
 PROJECT_ROLLUP_JOB_TYPE = "recalculate_project_rollups"
 PROJECT_ROLLUP_KEY = "project_rollup"
 COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION = (
-    "costflow.project_cost_code_financial_fact.v4"
+    "costflow.project_cost_code_financial_fact.v6"
 )
 _COST_CODE_OVERRIDE_FIELDS = frozenset(
     {"incurred", "unincurred", "unincurred_remark"}
@@ -787,6 +787,7 @@ async def _load_p1_project_financial_facts(
             base_facts,
             overrides_by_project.get(project_id, {}),
             parent_codes=parent_codes,
+            budget_allocation_state=budget_allocation.state,
         )
         version_ids[project_id] = (
             str(version.get("version_id") or "") if version is not None else ""
@@ -870,8 +871,14 @@ def _apply_p1_cost_code_overrides(
     overrides_by_code: dict[str, dict[str, dict[str, Any]]],
     *,
     parent_codes: set[str],
+    budget_allocation_state: str = "",
 ) -> P1ProjectFinancialFacts:
-    from costflow.cost_rollup import code_ancestors, code_level, three_cols_by_level
+    from costflow.cost_rollup import (
+        code_ancestors,
+        code_level,
+        hierarchy_rollup,
+        three_cols_by_level,
+    )
 
     rows = [dict(row) for row in facts.cost_codes]
     by_code = {
@@ -879,29 +886,53 @@ def _apply_p1_cost_code_overrides(
         for row in rows
         if str(row.get("cost_code") or "")
     }
-    displayed_incurred = {
-        code: float(_decimal(row.get("incurred_amount")))
+    own_incurred = {
+        code: float(_decimal(row.get("own_incurred_amount")))
         for code, row in by_code.items()
     }
     displayed_budget = {
         code: float(_decimal(row.get("budget_amount")))
         for code, row in by_code.items()
     }
-    total_only_budget = bool(facts.budget) and not any(
-        _decimal(row.get("own_budget_amount")) for row in rows
+    total_only_budget = (
+        str(budget_allocation_state or "").strip() == "verified_total_only"
+        or (
+            bool(facts.budget)
+            and not any(_decimal(row.get("own_budget_amount")) for row in rows)
+        )
     )
     pending_overrides: dict[str, object] = {}
     for code, overrides in overrides_by_code.items():
         incurred_override = overrides.get("incurred")
         if incurred_override is not None:
             value = incurred_override["value"]
-            if str(value).strip():
-                displayed_incurred[code] = float(_decimal(value))
+            if str(value).strip() and code not in parent_codes:
+                own_incurred[code] = float(_decimal(value))
         pending_override = overrides.get("unincurred")
         if pending_override is not None:
             pending_overrides[code] = pending_override["value"]
 
     target_codes = set(by_code) | set(overrides_by_code)
+    displayed_incurred = {
+        code: float(values.get("incurred", 0.0))
+        for code, values in hierarchy_rollup(
+            {
+                code: {"incurred": amount}
+                for code, amount in own_incurred.items()
+            },
+            target_codes=target_codes,
+        ).items()
+    }
+    # A direct parent override retains its established meaning of replacing
+    # that presented aggregate. Leaf overrides, however, must be re-rolled so
+    # every ancestor, footer and summary uses the same number.
+    for code, overrides in overrides_by_code.items():
+        incurred_override = overrides.get("incurred")
+        if incurred_override is None or code not in parent_codes:
+            continue
+        value = incurred_override["value"]
+        if str(value).strip():
+            displayed_incurred[code] = float(_decimal(value))
     three_columns = three_cols_by_level(
         displayed_incurred,
         displayed_budget,
@@ -929,11 +960,13 @@ def _apply_p1_cost_code_overrides(
         if incurred_override is not None and str(
             incurred_override["value"]
         ).strip():
-            row["incurred_amount"] = float(
-                _decimal(incurred_override["value"])
-            )
             if code not in parent_codes:
-                row["own_incurred_amount"] = row["incurred_amount"]
+                row["own_incurred_amount"] = float(
+                    _decimal(incurred_override["value"])
+                )
+        row["incurred_amount"] = float(
+            _decimal(displayed_incurred.get(code, row.get("incurred_amount")))
+        )
 
         pending, overrun, surplus, dynamic = three_columns.get(
             code,
@@ -943,10 +976,14 @@ def _apply_p1_cost_code_overrides(
             None if pending is None else float(_decimal(pending))
         )
         row["budget_overrun"] = (
-            None if overrun is None else float(_decimal(overrun))
+            None
+            if total_only_budget or overrun is None
+            else float(_decimal(overrun))
         )
         row["budget_surplus"] = (
-            None if surplus is None else float(_decimal(surplus))
+            None
+            if total_only_budget or surplus is None
+            else float(_decimal(surplus))
         )
         row["dynamic_amount"] = float(_decimal(dynamic))
 
@@ -963,11 +1000,13 @@ def _apply_p1_cost_code_overrides(
             else Decimal("0")
         )
         footer_overrun = (
-            _decimal(overrun) if pending_footer_owner and overrun is not None
+            _decimal(overrun)
+            if not total_only_budget and level == 1 and overrun is not None
             else Decimal("0")
         )
         footer_surplus = (
-            _decimal(surplus) if pending_footer_owner and surplus is not None
+            _decimal(surplus)
+            if not total_only_budget and level == 1 and surplus is not None
             else Decimal("0")
         )
 
@@ -1024,29 +1063,35 @@ def _apply_p1_cost_code_overrides(
         footer_surplus_total += footer_surplus
         output_rows.append(row)
 
-    if total_only_budget and not overrides_by_code:
-        incurred_total = _decimal(facts.incurred)
-        pending_total = _decimal(facts.pending)
-        dynamic_total = _decimal(facts.dynamic)
+    if total_only_budget:
+        incurred_total = (
+            _decimal(footer_incurred_total)
+            if overrides_by_code
+            else _decimal(facts.incurred)
+        )
+        if overrides_by_code:
+            pending_total = _decimal(footer_pending_total)
+            dynamic_total = _decimal(incurred_total + pending_total)
+        else:
+            pending_total = _decimal(facts.pending)
+            dynamic_total = _decimal(facts.dynamic)
         paid_total = _decimal(facts.paid)
-        remaining_total = _decimal(facts.remaining)
-        overrun_total = _decimal(facts.overrun)
-        surplus_total = _decimal(facts.surplus)
+        remaining_total = _decimal(max(dynamic_total - paid_total, Decimal("0")))
+        # A project total is not an L1 allocation.  Keep its explicit pending
+        # authority, but never fabricate L1 balance columns from it.
+        overrun_total = Decimal("0")
+        surplus_total = Decimal("0")
     else:
         incurred_total = _decimal(footer_incurred_total)
         pending_total = _decimal(footer_pending_total)
         dynamic_total = _decimal(incurred_total + pending_total)
         paid_total = _decimal(facts.paid)
         remaining_total = _decimal(max(dynamic_total - paid_total, Decimal("0")))
-        # Project summary cards have one authoritative budget boundary.  The
-        # cost-code budget rows can legitimately sum to a different amount
-        # when a workbook carries an explicit authoritative summary row, so a
-        # sum of per-code overruns/surpluses is not a project-level balance.
-        # Keep per-code cells and their footer ownership unchanged, but derive
-        # the project totals from the documented project formula.
-        project_budget = _decimal(facts.budget)
-        overrun_total = _decimal(max(dynamic_total - project_budget, Decimal("0")))
-        surplus_total = _decimal(max(project_budget - dynamic_total, Decimal("0")))
+        # One L1 category may be over budget while another has a surplus.
+        # Preserve both business facts instead of netting them at the project
+        # boundary.
+        overrun_total = _decimal(footer_overrun_total)
+        surplus_total = _decimal(footer_surplus_total)
     return P1ProjectFinancialFacts(
         budget=_decimal(facts.budget),
         incurred=incurred_total,

@@ -421,14 +421,13 @@ def reconciled_budget_allocation(
             state="verified",
         )
 
-    recognized_amount_rows = [
+    recognized_detail_rows = [
         (str(code), row)
         for code, rows in rows_by_code.items()
         for row in rows
         if not bool(row.get("is_breakdown"))
-        and abs(amount_value(row.get("budget"))) > 1e-9
     ]
-    if not recognized_amount_rows:
+    if not recognized_detail_rows:
         return BudgetAllocationResult(
             amounts={},
             source_declared_total=declared_total,
@@ -438,8 +437,9 @@ def reconciled_budget_allocation(
             state="verified_total_only",
         )
 
-    # Defensive only: recognized rows can all be zero.  Their bottom-up total is
-    # still authoritative and must not be replaced by a stale workbook summary.
+    # Recognized detail rows can legitimately all be zero. Their bottom-up
+    # total is still authoritative and must not be replaced by a stale workbook
+    # summary merely because every amount is zero.
     return BudgetAllocationResult(
         amounts={},
         source_declared_total=declared_total,

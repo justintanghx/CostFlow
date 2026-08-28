@@ -251,3 +251,34 @@ def test_budget_allocation_replaces_mismatched_declared_total_with_detail_sum() 
         "12-30-0020": 1200.0,
         "99-99-9999": 500.0,
     }
+
+
+def test_zero_detail_rows_remain_authoritative_over_stale_declared_total() -> None:
+    version = _version(budget_amount=1000)
+    version["summary_row_index"] = -1
+    version["summary_row_manual"] = 0
+    version["snapshot_json"] = {
+        "values": [
+            ["Cost Code", "Item", "Qty", "Unit", "Price", "Budget", "Remark"],
+            ["01-10-0010", "Recognized zero detail", "", "", "", "0", ""],
+        ],
+        "outline": [0, 0],
+    }
+    version["recognized_json"] = {
+        "1": {"cost_code": "01-10-0010 Recognized zero detail"},
+    }
+    rows_by_code = budget_rows_by_project_and_code(
+        [version], resolve_cost_code=lambda value: value.split()[0]
+    )["P1"]
+
+    allocation = reconciled_budget_allocation(
+        rows_by_code,
+        authoritative_total=version["budget_amount"],
+    )
+
+    assert allocation.state == "verified"
+    assert allocation.strategy == "detail_bottom_up_zero"
+    assert allocation.amounts == {}
+    assert allocation.source_declared_total == 1000.0
+    assert allocation.authoritative_total == 0.0
+    assert allocation.allocated_total == 0.0

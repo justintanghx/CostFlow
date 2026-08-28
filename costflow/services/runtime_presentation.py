@@ -106,6 +106,13 @@ class ViewPresentationContract:
     nonempty_fields: tuple[str, ...] = ()
     computed_fields: tuple[str, ...] = ()
     link_fields: tuple[str, ...] = ()
+    # Device-local filtering roles.  These are deliberately not serialized in
+    # ``presentation_contract_payload``: they describe how the current client
+    # may filter already-verified rows without changing the released wire
+    # contract or asking the server to re-project data.
+    project_name_fields: tuple[str, ...] = ()
+    flow_source_field: str = ""
+    flow_status_field: str = ""
 
 
 _COST_SUMMARY_FIELDS = (
@@ -344,6 +351,7 @@ VIEW_PRESENTATION_CONTRACTS = MappingProxyType(
                 computed_fields=tuple(
                     field for field in _COST_SUMMARY_FIELDS if "amount" in field or "cost" in field
                 ),
+                project_name_fields=("summary_project_name",),
             ),
             ViewPresentationContract(
                 "project_info",
@@ -355,6 +363,7 @@ VIEW_PRESENTATION_CONTRACTS = MappingProxyType(
                     "project_info_project_id",
                     "project_info_project_name",
                 ),
+                project_name_fields=("project_info_project_name",),
             ),
             ViewPresentationContract(
                 "cost_code",
@@ -363,12 +372,16 @@ VIEW_PRESENTATION_CONTRACTS = MappingProxyType(
                 field_aliases=_FIELD_ALIASES["cost_code"],
                 empty_policy="catalog_empty_only",
                 nonempty_fields=("cc_code",),
+                project_name_fields=("project_name", "recognized_project_name"),
             ),
             ViewPresentationContract(
                 "flow",
                 "project_or_org",
                 COST_CODE_DISPLAY_FIELDS[17:],
                 field_aliases=_FIELD_ALIASES["flow"],
+                project_name_fields=("project_name", "recognized_project_name"),
+                flow_source_field="flow_type",
+                flow_status_field="flow_status",
             ),
             ViewPresentationContract(
                 "supplier",
@@ -419,6 +432,7 @@ VIEW_PRESENTATION_CONTRACTS = MappingProxyType(
                 ),
                 field_aliases=_FIELD_ALIASES["contract_ledger"],
                 link_fields=("led_preview_link", "led_download_link"),
+                project_name_fields=("led_projects", "led_split_project"),
             ),
             ViewPresentationContract(
                 "worker_roster",
@@ -439,6 +453,7 @@ VIEW_PRESENTATION_CONTRACTS = MappingProxyType(
                 _OFF_PROCESS_FIELDS,
                 field_aliases=_FIELD_ALIASES["off_process_cost"],
                 nonempty_fields=("op_project",),
+                project_name_fields=("op_project",),
             ),
         )
     }
@@ -447,6 +462,37 @@ VIEW_PRESENTATION_CONTRACTS = MappingProxyType(
 
 def view_presentation_contract(view_key: str) -> ViewPresentationContract | None:
     return VIEW_PRESENTATION_CONTRACTS.get(str(view_key or "").strip())
+
+
+def presentation_filter_values(
+    view_key: str,
+    values: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Return only contract-declared values safe for local row filtering."""
+
+    contract = view_presentation_contract(view_key)
+    if contract is None:
+        return {"project_names": (), "flow_source": "", "flow_status": ""}
+    project_names = tuple(
+        dict.fromkeys(
+            value
+            for field in contract.project_name_fields
+            if (value := _text(values.get(field)))
+        )
+    )
+    return {
+        "project_names": project_names,
+        "flow_source": (
+            _text(values.get(contract.flow_source_field))
+            if contract.flow_source_field
+            else ""
+        ),
+        "flow_status": (
+            _text(values.get(contract.flow_status_field))
+            if contract.flow_status_field
+            else ""
+        ),
+    }
 
 
 def presentation_widget_fields(
@@ -1876,6 +1922,7 @@ __all__ = [
     "missing_presentation_requirements",
     "normalize_runtime_presentation_row",
     "presentation_contract_payload",
+    "presentation_filter_values",
     "presentation_widget_fields",
     "presentation_state",
     "semantic_presentation_total_count",
