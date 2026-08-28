@@ -39,6 +39,36 @@ def _any_exists(paths) -> bool:
     return any(os.path.exists(p) for p in paths)
 
 
+def _profile_browser_channel(user_data_dir):
+    """Keep an existing persistent profile on the browser that created it.
+
+    Edge and Chromium profiles are not interchangeable in practice.  Chromium
+    writes the creating executable to ``Last Browser``; switching an existing
+    Edge profile to Playwright's bundled Chromium can close the browser before
+    a page is created.  Only recognised system browser paths are honoured so a
+    profile file can never select an arbitrary executable.
+    """
+    if not user_data_dir:
+        return None
+    try:
+        marker = os.path.join(os.fspath(user_data_dir), "Last Browser")
+        with open(marker, "rb") as stream:
+            raw = stream.read(4096)
+        encoding = "utf-16-le" if b"\x00" in raw else "utf-8"
+        recorded = raw.decode(encoding, errors="ignore").strip("\x00\ufeff\r\n ")
+        normalized = os.path.normcase(os.path.normpath(recorded))
+    except (OSError, TypeError, ValueError):
+        return None
+
+    edge_paths = {os.path.normcase(os.path.normpath(path)) for path in _EDGE_PATHS}
+    chrome_paths = {os.path.normcase(os.path.normpath(path)) for path in _CHROME_PATHS}
+    if normalized in edge_paths and _any_exists(_EDGE_PATHS):
+        return "msedge"
+    if normalized in chrome_paths and _any_exists(_CHROME_PATHS):
+        return "chrome"
+    return None
+
+
 def resolve_chromium_channel(playwright):
     """决定 launch_persistent_context 的 ``channel``:
 
@@ -56,10 +86,19 @@ def resolve_chromium_channel(playwright):
 
 
 def launch_persistent(playwright, *args, **kwargs):
-    """``playwright.chromium.launch_persistent_context`` 的薄封装: 自带 chromium 缺失时自动注入系统
-    浏览器 channel。调用方已显式传 ``channel`` 的(如 Ramp 的 'chrome')保持不动。"""
+    """Launch a persistent context without changing an existing profile engine.
+
+    Existing Edge/Chrome profiles retain their creating browser.  A new or
+    unrecognised profile keeps the normal bundled-Chromium then Edge/Chrome
+    fallback order.  An explicit caller-provided channel is never overridden.
+    """
     if "channel" not in kwargs:
-        channel = resolve_chromium_channel(playwright)
+        user_data_dir = kwargs.get("user_data_dir")
+        if user_data_dir is None and args:
+            user_data_dir = args[0]
+        channel = _profile_browser_channel(user_data_dir)
+        if channel is None:
+            channel = resolve_chromium_channel(playwright)
         if channel:
             kwargs["channel"] = channel
     return playwright.chromium.launch_persistent_context(*args, **kwargs)

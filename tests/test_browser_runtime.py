@@ -52,6 +52,35 @@ def test_launch_injects_channel_when_chromium_missing(monkeypatch):
     assert pw.chromium.last[1].get("user_data_dir") == "P"  # 原参数透传
 
 
+def test_launch_keeps_existing_edge_profile_on_edge(tmp_path, monkeypatch):
+    profile = tmp_path / "profile"
+    profile.mkdir()
+    (profile / "Last Browser").write_text(br._EDGE_PATHS[0], encoding="utf-16-le")
+    bundled = tmp_path / "bundled-chromium.exe"
+    bundled.write_text("x")
+    monkeypatch.setattr(br, "_any_exists", lambda paths: paths is br._EDGE_PATHS)
+
+    pw = _PW(str(bundled))
+    br.launch_persistent(pw, user_data_dir=profile, headless=False)
+
+    assert pw.chromium.last[1].get("channel") == "msedge"
+    assert pw.chromium.last[1].get("user_data_dir") == profile
+
+
+def test_unrecognised_profile_browser_uses_normal_resolution(tmp_path, monkeypatch):
+    profile = tmp_path / "profile"
+    profile.mkdir()
+    (profile / "Last Browser").write_text(
+        r"D:\unknown-browser\browser.exe", encoding="utf-16-le"
+    )
+    monkeypatch.setattr(br, "resolve_chromium_channel", lambda pw: "chrome")
+
+    pw = _PW(r"D:\nope.exe")
+    br.launch_persistent(pw, user_data_dir=profile)
+
+    assert pw.chromium.last[1].get("channel") == "chrome"
+
+
 def test_launch_respects_explicit_channel(monkeypatch):
     # 调用方已显式传 channel(如 Ramp 的 'chrome') → 不覆盖。
     monkeypatch.setattr(br, "resolve_chromium_channel", lambda pw: "msedge")
