@@ -90,14 +90,15 @@ class MarkImportedTest(unittest.TestCase):
         GridMixin._v2_apply_import_flash(s, rows)  # 无 _v2_imported_ids 不抛
         self.assertIsNone(rows[0].background)
 
-    def test_clear_imported_marks_empties_and_refreshes(self):
+    def test_clear_imported_marks_empties_and_repaints_locally(self):
         s = _Stub()
         s._v2_imported_ids = {"vendor": {"V1"}}
         calls = []
-        s._v2_refresh_grid = lambda *a, **k: calls.append(1)
+        s._v2_repaint_local_highlight_state = lambda: calls.append("local-repaint")
+        s._v2_refresh_grid = lambda *a, **k: calls.append("cloud-read")
         GridMixin._v2_clear_imported_marks(s)
         self.assertEqual(s._v2_imported_ids, {})
-        self.assertEqual(calls, [1])
+        self.assertEqual(calls, ["local-repaint"])
 
     def test_flow_record_flash_still_works(self):
         s = _Stub()

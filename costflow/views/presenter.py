@@ -2399,9 +2399,10 @@ def _build_cost_code_view(
         # 该码全部预算明细已存到小计行 raw_cells["__budget_detail"], 改由右键弹窗只读查看
         # (_v2_show_budget_detail_for_code → BudgetDetailDialog), 不再污染表身。
 
-    # ── owner 2026-06-26 (560 报障) 后处理: 待发生/超支/结余/动态 「二级算·一级汇总二级·三级空」 ──
+    # ── 层级财务列：待发生由二级汇总；超支/结余只在一级计算，项目合计分别求和 ──
     # 主循环已收齐每行**显示**的预算(_disp_bud)/已发生(_disp_inc)。这里统一算三列+动态并回填小计行与其
-    # 流程行(合并块同步), 三级三列空白且只读(owner: 只二级/一级可改), footer 按「合计 = Σ 二级」回填。
+    # 流程行(合并块同步)，三级三列空白且只读。footer 的待发生取二级；超支和结余只取一级，
+    # 因而不同一级科目可以分别贡献超支与结余，互不抵销。
     _three_cc = cost_rollup.three_cols_by_level(
         _disp_inc_by_code,
         _disp_bud_by_code,
@@ -2434,22 +2435,17 @@ def _build_cost_code_view(
             _hdr.readonly_override.add("subject_unincurred_dynamic_cost")
             for _fr in _flow_rows_by_code.get(_cc, []):
                 _fr.readonly_override.add("subject_unincurred_dynamic_cost")
-        # footer 归属(合计 = Σ 二级): 二级(未被一级 override 清空)算自己; 一级被手改时算一级; 其余 0。
+        # footer 归属：待发生 = Σ二级（一级手改时改取该一级）；超支/结余 = Σ一级。
         _foot_un = _foot_ov = _foot_su = 0.0
         if _lvl_cc == 2:
             _parent_l1 = (cost_rollup.code_ancestors(_cc) or [None])[0]
             if _parent_l1 not in _l1_override_cc:
-                _foot_un, _foot_ov, _foot_su = (
-                    float(_un_v or 0.0),
-                    float(_ov_v or 0.0),
-                    float(_su_v or 0.0),
-                )
-        elif _lvl_cc == 1 and _cc in _l1_override_cc:
-            _foot_un, _foot_ov, _foot_su = (
-                float(_un_v or 0.0),
-                float(_ov_v or 0.0),
-                float(_su_v or 0.0),
-            )
+                _foot_un = float(_un_v or 0.0)
+        elif _lvl_cc == 1:
+            if _cc in _l1_override_cc:
+                _foot_un = float(_un_v or 0.0)
+            _foot_ov = float(_ov_v or 0.0)
+            _foot_su = float(_su_v or 0.0)
         _fo = _hdr.raw_cells.get("__footer_own")
         if isinstance(_fo, dict):
             _fo["subject_unincurred_dynamic_cost"] = round(_foot_un, 2)

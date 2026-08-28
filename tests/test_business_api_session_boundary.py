@@ -282,10 +282,14 @@ def test_global_session_loss_transition_is_idempotent() -> None:
         _v2_cloud_job_workers_by_scope = {}
         _v2_cloud_authority_state = None
         cleared = 0
+        catalog_cancellations = 0
 
         @staticmethod
         def _v2_cancel_cloud_change_listener():
             return None
+
+        def _v2_cancel_navigation_project_catalog(self):
+            self.catalog_cancellations += 1
 
         def _v2_clear_cloud_publication_state(self, _mode):
             self.cleared += 1
@@ -298,6 +302,7 @@ def test_global_session_loss_transition_is_idempotent() -> None:
     CloudAuthorityMixin._v2_on_cloud_session_lost(window, "expired again")
 
     assert window._v2_cloud_transport_epoch == 8
+    assert window.catalog_cancellations == 1
     assert first_clear_count > 0
     assert window.cleared == first_clear_count
 

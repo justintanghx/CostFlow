@@ -39,11 +39,14 @@ class GridOutlineModelTest(unittest.TestCase):
         m = GridModel()
         m.set_rows([_row("a", 0), _row("b", 0)])
         self.assertEqual(m.outline_groups(), {})
-        # 折叠态在行集变化时复位。
+        # 同一行集刷新时保留本地折叠状态，避免用户刚折叠就自动展开。
         m.set_rows([_row("a", 1), _row("b", 2)])
         m.toggle_group(0)
         self.assertIn(0, m._collapsed)
         m.set_rows([_row("a", 1), _row("b", 2)])
+        self.assertEqual(m._collapsed, {0})
+        # 行身份真正变化时才清理不再有效的折叠状态。
+        m.set_rows([_row("c", 1), _row("d", 2)])
         self.assertEqual(m._collapsed, set())
 
 

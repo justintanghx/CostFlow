@@ -180,13 +180,13 @@ def test_source_row_dialog_repaints_authoritative_payload(qapp) -> None:
     ]
     assert any("ramp" in value for value in rendered)
     assert dialog.tree.topLevelItemCount() >= 6
-    assert dialog.status_label.text() == "已加载权威源数据"
+    assert dialog.status_label.text() == "已加载最新源数据"
     assert not any("revision" in value.casefold() or "content_hash" in value for value in rendered)
     try:
         set_language("en")
         dialog.retranslate()
         assert dialog.windowTitle() == "Source Row"
-        assert dialog.status_label.text() == "Loaded authoritative source row"
+        assert dialog.status_label.text() == "Loaded current source row"
         assert dialog.tree.headerItem().text(0) == "Field"
         assert any(
             child.text(1) == "A & B"
@@ -239,7 +239,7 @@ def test_project_dialog_filters_sources_and_emits_keyset_page_request(qapp) -> N
         set_language("en")
         dialog.retranslate()
         assert dialog.windowTitle() == "Project Source Data — p-1"
-        assert dialog.status_label.text() == "Loading authoritative project source data…"
+        assert dialog.status_label.text() == "Loading current project source data…"
         assert dialog.source_filter.currentData() == ("ramp",)
         assert dialog.source_filter.currentText() == "Ramp"
         assert dialog.table.horizontalHeaderItem(4).text() == "Payee"
@@ -337,6 +337,6 @@ def test_row_entry_opens_immediately_then_repaints_from_worker(qapp) -> None:
     loop.exec()
     qapp.processEvents()
 
-    assert dialog.status_label.text() == "已加载权威源数据"
+    assert dialog.status_label.text() == "已加载最新源数据"
     assert dialog.tree.topLevelItemCount() >= 6
     dialog.close()

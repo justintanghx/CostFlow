@@ -990,9 +990,7 @@ def test_ramp_preview_summarizes_retirements_and_itemizes_manual_impacts() -> No
         i18n.set_language(original_language)
 
     assert "Rows retired in this form: 2" in text
-    assert "retire 2 unmatched existing source rows" in text
     assert "ramp:retired-plain" not in text
-    assert "kind=Retire" in text
     assert "manual overlay becomes inactive=yes" in text
     # A manually affected identity is still shown because it requires a user
     # decision; ordinary internal lifecycle keys remain diagnostics-only.

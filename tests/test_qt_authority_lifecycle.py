@@ -327,7 +327,7 @@ def test_cloud_double_click_missing_verified_link_is_visible_and_never_reads_loc
     )
 
     assert harness.opened == []
-    assert messages == [("打开链接", "当前已验证的云端权威行没有可用链接。")]
+    assert messages == [("打开链接", "当前记录没有可打开的链接。")]
 
 
 class _Signal:

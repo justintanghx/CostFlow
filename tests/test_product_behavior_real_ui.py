@@ -2288,6 +2288,7 @@ def test_contract_create_performance_executes_real_ui_readback_and_cleanup(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from costflow.services.scoped_views import Scope
     from scripts import phase9_full_cloud_authority_ui_driver as authority
 
     monkeypatch.setenv("COSTFLOW_PRODUCT_BEHAVIOR_PROJECT_ID", "project-a")
@@ -2379,6 +2380,7 @@ def test_contract_create_performance_executes_real_ui_readback_and_cleanup(
     }
     probe._execute_flow_enter_observer_snapshot = lambda: _complete_performance_observers()
     real_main_window._v2_view_mode = ViewMode.CONTRACT_LEDGER
+    real_main_window._nav_scope = Scope("project_id", "project-a")
     real_main_window._v2_cloud_row_metadata = {}
     real_main_window._v2_cloud_snapshot = SimpleNamespace(
         revision="contract_ledger:1",
@@ -2678,6 +2680,7 @@ def test_contract_create_performance_preserves_ui_mutation_failure(
     failure: str,
     message: str,
 ) -> None:
+    from costflow.services.scoped_views import Scope
     from scripts import phase9_full_cloud_authority_ui_driver as authority
 
     monkeypatch.setenv("COSTFLOW_PRODUCT_BEHAVIOR_PROJECT_ID", "project-a")
@@ -2731,6 +2734,7 @@ def test_contract_create_performance_preserves_ui_mutation_failure(
         "_raw_output_path_sha256": "b" * 64,
     }
     real_main_window._v2_view_mode = ViewMode.CONTRACT_LEDGER
+    real_main_window._nav_scope = Scope("project_id", "project-a")
     real_main_window._v2_cloud_row_metadata = {}
     real_main_window._v2_cloud_snapshot = SimpleNamespace(
         revision="contract_ledger:1",
@@ -2763,9 +2767,16 @@ def test_contract_create_performance_preserves_ui_mutation_failure(
         lambda *_args, **_kwargs: failure != "guard",
     )
 
+    class _Signal:
+        def connect(self, *_args) -> None:
+            return None
+
+        def disconnect(self, *_args) -> None:
+            return None
+
     class RunningWorker:
-        changed = SimpleNamespace(connect=lambda *_args: None)
-        completed = SimpleNamespace(connect=lambda *_args: None)
+        changed = _Signal()
+        completed = _Signal()
 
         def isRunning(self) -> bool:
             return True

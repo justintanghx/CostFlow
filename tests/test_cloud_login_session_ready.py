@@ -154,7 +154,7 @@ def test_legacy_login_dialog_without_cloud_client_fails_closed(qapp, monkeypatch
         dialog._on_login()
 
         assert dialog.result() == 0
-        assert warnings and "活动会话" in warnings[0]
+        assert warnings and "登录服务暂不可用" in warnings[0]
         assert dialog.edt_url.isHidden()
         assert dialog.edt_anon.isHidden()
     finally:

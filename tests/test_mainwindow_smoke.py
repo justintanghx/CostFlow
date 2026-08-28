@@ -156,9 +156,9 @@ def test_scoped_workbench_without_authority_fails_visibly(main_window, monkeypat
     assert result is None
     assert warnings == [
         (
-            "Cloud scope unavailable",
-            "Scoped workbench requires a verified cloud scope snapshot; "
-            "stale or local business-data fallback is disabled.",
+            "Data Unavailable",
+            "Data for the current selection has not finished loading. "
+            "It is hidden to avoid showing outdated information.",
         )
     ]
     assert main_window.lbl_table_hint.text() == warnings[0][1]
@@ -193,8 +193,8 @@ def test_scoped_authority_state_rerenders_without_exposing_raw_failure(loaded_wi
         set_language(original)
         dialog.close()
 
-    assert "云端范围数据校验失败" in chinese
-    assert "Cloud scoped-authority validation failed" in english
+    assert "所选项目数据加载失败" in chinese
+    assert "Data for the selected projects could not be loaded" in english
     assert "diag-scope" in chinese and "diag-scope" in english
 
 
@@ -623,7 +623,6 @@ def test_cost_summary_redesign_service_edit_filter_and_custom_column(loaded_wind
     from costflow.services.business_api_read_models import SETTING_BUSINESS_API_READ_MODELS
     from costflow.services.project_views import (
         VIEW_COST_SUMMARY,
-        ColumnPreferenceService,
         CustomColumnService,
     )
 
@@ -727,9 +726,8 @@ def test_cost_summary_redesign_service_edit_filter_and_custom_column(loaded_wind
     assert "custom_reviewer_note" not in [
         col.key for col in window._v2_dyn_grid.grid_model().columns()
     ]
-    assert "custom_reviewer_note" in ColumnPreferenceService(db).hidden_columns(
-        "local", VIEW_COST_SUMMARY
-    )
+    hidden_by_mode = window._v2_local_display_pref_get("hidden_columns_by_mode", {})
+    assert "custom_reviewer_note" in hidden_by_mode[ViewMode.COST_SUMMARY.value]
 
     window._v2_set_cost_summary_column_hidden("custom_reviewer_note", False)
     assert "custom_reviewer_note" in [col.key for col in window._v2_dyn_grid.grid_model().columns()]
@@ -792,14 +790,14 @@ def test_cost_summary_cloud_display_filter_uses_authoritative_project_catalog(
     ] == ["P-001", "P-002"]
 
 
-def test_cost_summary_applies_service_column_preferences(loaded_window):
-    from costflow.services.project_views import VIEW_COST_SUMMARY, ColumnPreferenceService
-
+def test_cost_summary_applies_device_local_column_preferences(loaded_window):
     window = loaded_window
-    ColumnPreferenceService(window._costflow_db).set_hidden_columns(
-        "local",
-        VIEW_COST_SUMMARY,
-        ["summary_budget_amount"],
+    window._v2_hidden_keys_by_mode[ViewMode.COST_SUMMARY.value] = {
+        "summary_budget_amount"
+    }
+    window._v2_local_display_pref_set(
+        "hidden_columns_by_mode",
+        {ViewMode.COST_SUMMARY.value: ["summary_budget_amount"]},
     )
 
     window._v2_on_view_mode_changed(ViewMode.COST_SUMMARY)
@@ -1104,7 +1102,6 @@ def test_project_info_custom_columns_preferences_and_formula_details(loaded_wind
     from costflow.db import SettingsDAO
     from costflow.services.project_views import (
         VIEW_PROJECT_INFO,
-        ColumnPreferenceService,
         CustomColumnService,
     )
 
@@ -1162,9 +1159,8 @@ def test_project_info_custom_columns_preferences_and_formula_details(loaded_wind
     assert "custom_project_info_note" not in [
         col.key for col in window._v2_dyn_grid.grid_model().columns()
     ]
-    assert "custom_project_info_note" in ColumnPreferenceService(db).hidden_columns(
-        "local", VIEW_PROJECT_INFO
-    )
+    hidden_by_mode = window._v2_local_display_pref_get("hidden_columns_by_mode", {})
+    assert "custom_project_info_note" in hidden_by_mode[ViewMode.PROJECT_INFO.value]
 
     window._v2_set_project_info_column_hidden("custom_project_info_note", False)
     assert "custom_project_info_note" in [
@@ -1186,14 +1182,14 @@ def test_project_info_custom_columns_preferences_and_formula_details(loaded_wind
     ]
 
 
-def test_project_info_applies_service_column_preferences(loaded_window):
-    from costflow.services.project_views import VIEW_PROJECT_INFO, ColumnPreferenceService
-
+def test_project_info_applies_device_local_column_preferences(loaded_window):
     window = loaded_window
-    ColumnPreferenceService(window._costflow_db).set_hidden_columns(
-        "local",
-        VIEW_PROJECT_INFO,
-        ["project_info_roof_area"],
+    window._v2_hidden_keys_by_mode[ViewMode.PROJECT_INFO.value] = {
+        "project_info_roof_area"
+    }
+    window._v2_local_display_pref_set(
+        "hidden_columns_by_mode",
+        {ViewMode.PROJECT_INFO.value: ["project_info_roof_area"]},
     )
 
     window._v2_on_view_mode_changed(ViewMode.PROJECT_INFO)
@@ -1670,7 +1666,7 @@ def test_cloud_project_mapping_editor_fails_visibly_before_dialog_without_sqlite
 
     counters = window._costflow_db.cloud_authority_runtime_counters()
     assert warnings
-    assert "无法读取权威项目映射快照" in warnings[0][1]
+    assert "无法加载项目映射数据" in warnings[0][1]
     assert "诊断编号" in warnings[0][1]
     assert "snapshot hash mismatch" not in warnings[0][1]
     assert counters["shared_business_reads"] == 0

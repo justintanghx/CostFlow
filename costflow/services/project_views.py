@@ -2039,9 +2039,12 @@ def _budget_own_by_project_code(db: Database, org_id: str, cost_codes) -> dict:
 
 
 def _proj_level_three(own_inc: dict, own_bud: dict):
-    """单项目 Σ二级 ``(待发生, 超支, 结余)`` —— 与科目视角 ``three_cols_by_level`` 完全同口径
-    (二级算·一级汇总·三级空; own 预算经 budget_leaf 去重后卷)。own_inc/own_bud = 该项目每码 own
-    已发生/预算。空项目返 (None,None,None)。"""
+    """Return one project's pending and independent L1 overrun/surplus totals.
+
+    待发生汇总二级结果；预算超支和预算结余只汇总一级科目结果。同一项目可以同时存在
+    超支的一级科目和结余的一级科目，两列互不抵销。own 预算经 budget_leaf 去重后卷；
+    无逐码预算时返回 ``None``，由调用方走项目总额回退。
+    """
     from costflow.cost_rollup import (
         budget_leaf_codes,
         code_level,
@@ -2052,7 +2055,7 @@ def _proj_level_three(own_inc: dict, own_bud: dict):
 
     # 无逐码预算(测试/旧数据/该项目无工作簿版本) → 返 None, 调用方回退项目总额口径(max(0,预算−已发生));
     # 否则按二级算会把待发生强行算成 0(忽略了 _budget_totals 的合计行预算)。
-    if not any(_to_float(v) for v in (own_bud or {}).values()):
+    if not own_bud:
         return None
     all_codes = set(own_inc or {}) | set(own_bud or {})
     leaves = budget_leaf_codes(own_bud or {})
@@ -2070,7 +2073,13 @@ def _proj_level_three(own_inc: dict, own_bud: dict):
     rinc = {c: ri.get(c, {}).get("i", 0.0) for c in ri}
     rbud = {c: rb.get(c, {}).get("b", 0.0) for c in rb}
     three = three_cols_by_level(rinc, rbud, target_codes=set(rinc) | set(rbud))
-    return sum_three_cols([three[c][:3] for c in three if code_level(c) == 2])
+    pending, _unused_overrun, _unused_surplus = sum_three_cols(
+        [three[c][:3] for c in three if code_level(c) == 2]
+    )
+    _unused_pending, overrun, surplus = sum_three_cols(
+        [three[c][:3] for c in three if code_level(c) == 1]
+    )
+    return pending, overrun, surplus
 
 
 def _row_str(row: Mapping[str, Any], key: str) -> str:

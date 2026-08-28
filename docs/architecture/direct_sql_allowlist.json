@@ -451,7 +451,7 @@
       4661,
       4662
     ],
-    "expected_hit_count": 39,
+    "expected_hit_count": 31,
     "feature_id": "cost_summary",
     "reason": "Grid controller still coordinates view-specific reads, permissions and column state directly on the window DB handle.",
     "target_repository": "Read-model services and permission adapters",

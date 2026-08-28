@@ -669,13 +669,12 @@ class ProjectViewsTest(unittest.TestCase):
 
 
 class ProjLevelThreeTest(unittest.TestCase):
-    """owner 2026-06-26 (560 报障): 成本汇总待发生 = Σ二级(_proj_level_three), 不再项目总额 max(0,预算−已发生)。
-    钉死: 整体超支(已发生>预算)的项目, 待发生仍按二级算出正值(不被夹成 0); 无逐码预算时返 None 走回退。"""
+    """项目汇总：待发生汇总二级，超支和结余分别汇总一级。"""
 
     def test_sum_l2_not_clamped_when_project_over_budget(self):
         from costflow.services.project_views import _proj_level_three
 
-        # 二级 03-32-0000 预算<已发生(超支); 二级 06-11-0000 预算>已发生(有待发生)。项目整体已发生>预算。
+        # 03 与 06 是两个一级科目；前者超支、后者仍有待发生。
         own_inc = {"03-32-0000": 100000.0, "06-11-0000": 60000.0}
         own_bud = {"03-32-0000": 50000.0, "06-11-0000": 100000.0}
         un, ov, su = _proj_level_three(own_inc, own_bud)
@@ -689,6 +688,13 @@ class ProjLevelThreeTest(unittest.TestCase):
 
         self.assertIsNone(_proj_level_three({"03-32-0000": 100.0}, {}))  # 无逐码预算 → 回退信号
         self.assertIsNone(_proj_level_three({}, {}))
+
+    def test_explicit_zero_budget_details_do_not_fall_back_to_declared_total(self):
+        from costflow.services.project_views import _proj_level_three
+
+        result = _proj_level_three({}, {"01-10-0000": 0.0})
+        self.assertIsNotNone(result)
+        self.assertEqual(result, (None, None, None))
 
 
 if __name__ == "__main__":

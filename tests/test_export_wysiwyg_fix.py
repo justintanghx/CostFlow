@@ -132,7 +132,7 @@ def test_current_cloud_export_stops_when_complete_authority_cannot_be_loaded(
     w.export_data("csv")
 
     assert messages
-    assert "本地旧数据" in messages[0][1]
+    assert "没有使用过期数据" in messages[0][1]
 
 
 def test_verified_empty_cloud_export_never_falls_back_to_legacy_rows(
