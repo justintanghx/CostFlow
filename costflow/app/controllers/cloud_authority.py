@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import copy
 import hashlib
 import json
 import uuid
@@ -37,6 +38,7 @@ from costflow.workers.cloud_runtime_worker import (
     CloudChangeListenerWorker,
     CloudJobWorker,
     CloudMutationWorker,
+    CloudScopeBundleWorker,
     CloudSnapshotWorker,
 )
 
@@ -78,12 +80,10 @@ def _localized_snapshot_state_message(state: str, requirements=()) -> tuple[str,
         message = t("status.cloud.data_incomplete")
         tone = "error"
         color = "#b3261e"
-    reasons = _localized_missing_requirements(requirements)
-    if reasons:
-        message = t("status.cloud.missing_requirements").format(
-            message=message,
-            requirements=reasons,
-        )
+    # Missing-requirement identifiers are diagnostics, not normal UI copy.
+    # Keep the state-specific user message (preparing, failed, or incomplete)
+    # so a failed build is never softened into a generic "not ready" state.
+    # The descriptor remains available to sanitized diagnostics below.
     return message, tone, color
 
 
@@ -335,6 +335,7 @@ class CloudAuthorityMixin:
             str(value or "").strip() for value in authorized_project_ids if str(value or "").strip()
         )
         self._v2_cancel_cloud_change_listener()
+        self._v2_cancel_navigation_project_catalog()
         self._v2_cloud_runtime = runtime
         self._v2_cloud_transport_epoch = (
             int(self.__dict__.get("_v2_cloud_transport_epoch") or 0) + 1
@@ -364,6 +365,8 @@ class CloudAuthorityMixin:
         self._v2_cloud_change_generation = int(
             self.__dict__.get("_v2_cloud_change_generation") or 0
         )
+        self._v2_navigation_catalog_worker = None
+        self._v2_navigation_catalog_request = None
         self._v2_cloud_job_workers_by_scope = {}
         self._v2_cloud_job_scope_by_generation = {}
         self._v2_cloud_workers = []
@@ -380,13 +383,18 @@ class CloudAuthorityMixin:
         self._v2_cloud_sse_unavailable_reason = ""
         self._v2_presence_unavailable_reason = ""
         self._v2_cloud_row_metadata = {}
+        self._v2_cloud_derived_row_ids = set()
         self._v2_cloud_snapshot = None
         self._v2_cloud_financial_display = None
         self._v2_reset_flow_paging()
         grid = getattr(self, "_v2_dyn_grid", None)
         if grid is not None and not self.__dict__.get("_v2_flow_scroll_connected"):
-            grid.verticalScrollBar().valueChanged.connect(
-                self._v2_maybe_request_flow_page
+            # Only an explicit user scroll action may request the next page.
+            # ``valueChanged`` also fires when a local filter, outline toggle,
+            # freeze or model reset clamps the scrollbar; treating that as a
+            # user scroll caused presentation-only actions to download data.
+            grid.verticalScrollBar().actionTriggered.connect(
+                self._v2_queue_flow_page_request_from_user_scroll
             )
             self._v2_flow_scroll_connected = True
         boundary_setter = getattr(runtime, "set_session_boundary_callback", None)
@@ -547,6 +555,7 @@ class CloudAuthorityMixin:
         if bool(self.__dict__.get("_v2_cloud_session_loss_applied")):
             return
         self._v2_cloud_session_loss_applied = True
+        self._v2_cancel_navigation_project_catalog()
         if isinstance(reason, dict):
             state_reason = dict(reason)
         elif isinstance(reason, BaseException):
@@ -584,7 +593,10 @@ class CloudAuthorityMixin:
             None,
         )
         if callable(clear_scoped_workbenches):
-            clear_scoped_workbenches(clean_reason)
+            clear_scoped_workbenches(
+                clean_reason,
+                clear_navigation_catalog=True,
+            )
         self._v2_cloud_transport_epoch = (
             int(self.__dict__.get("_v2_cloud_transport_epoch") or 0) + 1
         )
@@ -633,6 +645,7 @@ class CloudAuthorityMixin:
         self._v2_cloud_job_scope_by_generation = {}
         self._v2_cloud_snapshot = None
         self._v2_cloud_row_metadata = {}
+        self._v2_cloud_derived_row_ids = set()
         self._v2_cloud_financial_display = None
         self._v2_base_grid_rows = []
 
@@ -695,6 +708,13 @@ class CloudAuthorityMixin:
 
     def _v2_on_cloud_session_boundary(self, ready) -> None:
         """Keep verified rows read-only while revalidating a renewed session."""
+        # A queued "active" boundary from the old client must not replace the
+        # terminal session-closed state.  Only a complete runtime
+        # reconfiguration after a new login clears these flags.
+        if bool(self.__dict__.get("_v2_cloud_session_loss_applied")) or str(
+            self.__dict__.get("_v2_cloud_fail_closed_reason") or ""
+        ):
+            return
         if isinstance(ready, dict):
             ready_active = ready.get("active")
             ready_user_id = str(ready.get("user_id") or "").strip()
@@ -1026,6 +1046,177 @@ class CloudAuthorityMixin:
             )
         self._v2_cloud_project_catalog_ids = frozenset(project_ids)
 
+    def _v2_cancel_navigation_project_catalog(self) -> int:
+        generation = int(
+            self.__dict__.get("_v2_navigation_catalog_generation") or 0
+        ) + 1
+        self._v2_navigation_catalog_generation = generation
+        worker = self.__dict__.get("_v2_navigation_catalog_worker")
+        if worker is not None and worker.isRunning():
+            worker.cancel()
+        self._v2_navigation_catalog_worker = None
+        self._v2_navigation_catalog_request = None
+        self.__dict__.pop("_v2_pending_summary_filter_dialog", None)
+        return generation
+
+    def _v2_request_navigation_project_catalog(self, *, force: bool = False) -> bool:
+        """Load the project directory without replacing the visible project/view."""
+
+        runtime = self._v2_cloud_runtime_instance()
+        if runtime is None:
+            return False
+        account_id = str(self.__dict__.get("_v2_cloud_account_id") or "").strip()
+        org_id = str(self.__dict__.get("_v2_cloud_org_id") or "").strip()
+        if not account_id or not org_id:
+            return False
+        factory = self.__dict__.get("_v2_cloud_scope_factory")
+        if factory is None:
+            from costflow.services.cloud_runtime import CloudScope
+
+            factory = CloudScope
+        scope = factory(
+            account_id=account_id,
+            org_id=org_id,
+            project_id="__org__",
+            view_key=ViewMode.PROJECT_INFO.value,
+            project_ids=(),
+        )
+        identity = (
+            account_id,
+            org_id,
+            id(runtime),
+            int(self.__dict__.get("_v2_cloud_transport_epoch") or 0),
+        )
+        current = self.__dict__.get("_v2_navigation_catalog_worker")
+        request = self.__dict__.get("_v2_navigation_catalog_request")
+        if (
+            not force
+            and current is not None
+            and current.isRunning()
+            and isinstance(request, tuple)
+            and len(request) == 3
+            and tuple(request[1]) == identity
+        ):
+            return True
+        if current is not None and current.isRunning():
+            current.cancel()
+        generation = int(
+            self.__dict__.get("_v2_navigation_catalog_generation") or 0
+        ) + 1
+        self._v2_navigation_catalog_generation = generation
+        self._v2_navigation_catalog_request = (generation, identity, scope)
+        worker = CloudScopeBundleWorker(
+            runtime=runtime,
+            scopes=(scope,),
+            generation=generation,
+            request_identity=identity,
+            parent=self,
+        )
+        worker.loaded.connect(self._v2_on_navigation_project_catalog_loaded)
+        worker.failed.connect(self._v2_on_navigation_project_catalog_failed)
+        self._v2_navigation_catalog_worker = worker
+        self._v2_retain_cloud_worker(worker)
+        worker.start()
+        return True
+
+    def _v2_take_navigation_catalog_request(self, generation: int, identity):
+        request = self.__dict__.get("_v2_navigation_catalog_request")
+        if (
+            not isinstance(request, tuple)
+            or len(request) != 3
+            or int(request[0]) != int(generation)
+            or tuple(request[1]) != tuple(identity)
+        ):
+            return None
+        self._v2_navigation_catalog_request = None
+        self._v2_navigation_catalog_worker = None
+        return request[2]
+
+    def _v2_finish_navigation_catalog_failure(self, error) -> None:
+        if _is_cloud_auth_failure(error):
+            self._v2_handle_cloud_auth_failure(error)
+            return
+        self.__dict__.pop("_v2_pending_summary_filter_dialog", None)
+        complete_branch = getattr(self, "_nav_complete_pending_dynamic_branch", None)
+        if callable(complete_branch):
+            complete_branch()
+        hint = getattr(self, "lbl_table_hint", None)
+        if hint is not None:
+            hint.setText(t("status.cloud.empty_scope_catalog"))
+            hint.setStyleSheet("color: #b3261e; font-weight: bold;")
+        log_exception(error, context="cloud_authority.navigation_project_catalog")
+
+    def _v2_on_navigation_project_catalog_loaded(
+        self,
+        generation: int,
+        identity,
+        result,
+    ) -> None:
+        requested_scope = self._v2_take_navigation_catalog_request(
+            generation,
+            identity,
+        )
+        if requested_scope is None:
+            return
+        old_catalog_ids = frozenset(
+            self.__dict__.get("_v2_cloud_project_catalog_ids") or ()
+        )
+        try:
+            snapshots = tuple(
+                result.get("snapshots") or () if isinstance(result, dict) else ()
+            )
+            if len(snapshots) != 1:
+                raise SnapshotVerificationError("project directory response is incomplete")
+            snapshot = snapshots[0]
+            if _cloud_scope_identity(
+                getattr(snapshot, "scope", None)
+            ) != _cloud_scope_identity(requested_scope):
+                raise SnapshotVerificationError(
+                    "project directory scope changed while loading"
+                )
+            self._v2_accept_cloud_project_catalog(snapshot)
+            rows, _flat_layout, _metadata = self._v2_cloud_grid_rows_with_metadata(
+                snapshot,
+                ViewMode.PROJECT_INFO,
+                hidden_keys=set(),
+            )
+            accept_catalog = getattr(self, "_nav_accept_cloud_catalog", None)
+            if not callable(accept_catalog):
+                raise SnapshotVerificationError(
+                    "project directory consumer is unavailable"
+                )
+            accept_catalog(rows, snapshot)
+        except Exception as exc:  # noqa: BLE001 - reject the whole candidate
+            self._v2_cloud_project_catalog_ids = old_catalog_ids
+            self._v2_finish_navigation_catalog_failure(exc)
+            return
+        complete_branch = getattr(self, "_nav_complete_pending_dynamic_branch", None)
+        if callable(complete_branch):
+            complete_branch()
+        if self.__dict__.pop("_v2_pending_summary_filter_dialog", False):
+            from PyQt6.QtCore import QTimer
+
+            open_dialog = getattr(self, "_v2_open_summary_display_filter_dialog", None)
+            if callable(open_dialog):
+                QTimer.singleShot(0, open_dialog)
+        refresh_scoped = getattr(
+            self,
+            "_v2_refresh_scoped_workbench_authority",
+            None,
+        )
+        if callable(refresh_scoped):
+            refresh_scoped()
+
+    def _v2_on_navigation_project_catalog_failed(
+        self,
+        generation: int,
+        identity,
+        error,
+    ) -> None:
+        if self._v2_take_navigation_catalog_request(generation, identity) is None:
+            return
+        self._v2_finish_navigation_catalog_failure(error)
+
     def _v2_reset_flow_paging(self) -> None:
         self._v2_cloud_flow_scope = None
         self._v2_cloud_flow_generation = 0
@@ -1057,6 +1248,19 @@ class CloudAuthorityMixin:
         bar = grid.verticalScrollBar()
         if bar.maximum() - int(value) <= max(1, bar.pageStep()):
             self._v2_request_next_flow_page()
+
+    def _v2_queue_flow_page_request_from_user_scroll(self, _action: int) -> None:
+        """Check pagination after Qt finishes one explicit scrollbar action."""
+
+        from PyQt6.QtCore import QTimer
+
+        QTimer.singleShot(0, self._v2_maybe_request_flow_page_from_scrollbar)
+
+    def _v2_maybe_request_flow_page_from_scrollbar(self) -> None:
+        grid = getattr(self, "_v2_dyn_grid", None)
+        if grid is None:
+            return
+        self._v2_maybe_request_flow_page(grid.verticalScrollBar().value())
 
     def _v2_request_next_flow_page(self, *, load_all: bool = False) -> bool:
         if getattr(self, "_v2_view_mode", None) != ViewMode.FLOW:
@@ -1188,9 +1392,15 @@ class CloudAuthorityMixin:
         return True
 
     def _v2_prepare_search_rows(self, query: str, dialog) -> bool:
-        if not self._v2_cloud_authority_active() or self._v2_flow_base_is_complete():
-            return False
-        return self._v2_request_flow_query(search=str(query or ""), search_dialog=dialog)
+        """Keep find-in-view local even while FLOW paging is in progress."""
+
+        del query, dialog
+        if self._v2_cloud_authority_active() and not self._v2_flow_base_is_complete():
+            self._v2_set_data_state_banner(
+                t("status.cloud.local_view_incomplete"),
+                tone="warning",
+            )
+        return False
 
     def _v2_restore_flow_base_page(self) -> bool:
         base = self.__dict__.get("_v2_cloud_flow_base_snapshot")
@@ -1202,11 +1412,28 @@ class CloudAuthorityMixin:
         state.restore(scope, base, generation=generation)
         rows, flat_layout = self._v2_cloud_grid_rows(base, ViewMode.FLOW)
         display, footer = self._v2_cloud_financial_binding(base, ViewMode.FLOW, rows)
+        display_rows, display_flat_layout = self._v2_cloud_local_display_rows(
+            rows,
+            ViewMode.FLOW,
+            flat_layout,
+            complete=not bool(
+                getattr(base, "has_more", False)
+                or getattr(base, "next_cursor", "")
+            ),
+        )
+        self._v2_set_cloud_flow_presentation_source(
+            rows,
+            complete=not bool(
+                getattr(base, "has_more", False)
+                or getattr(base, "next_cursor", "")
+            ),
+            flat_layout=flat_layout,
+        )
         self._v2_dyn_grid.apply_authoritative_rows(
-            rows=rows,
+            rows=display_rows,
             mode=ViewMode.FLOW,
             hidden_keys=getattr(self, "_v2_hidden_keys", set()),
-            flat_layout=flat_layout,
+            flat_layout=display_flat_layout,
             footer=footer,
         )
         self._v2_cloud_snapshot = base
@@ -1330,10 +1557,6 @@ class CloudAuthorityMixin:
             self._v2_publish_cloud_empty_state(
                 mode,
                 t("status.cloud.loading_snapshot"),
-            )
-        if not preserve_verified_surface:
-            self._v2_set_data_state_banner(
-                t("status.cloud.loading_snapshot"),
                 tone="loading",
             )
         if mode == ViewMode.FLOW:
@@ -1441,6 +1664,72 @@ class CloudAuthorityMixin:
         )
         return self.__dict__.get("_v2_cloud_snapshot") is snapshot
 
+    def _v2_restore_cached_authoritative_view(self, mode: ViewMode | None = None) -> bool:
+        """Show a previously verified view without downloading it again.
+
+        View switching is presentation navigation.  The in-memory authority
+        state already keeps verified snapshots per exact scope; reuse one when
+        available and attach its SSE listener from the saved event sequence.
+        A missing or explicitly invalidated snapshot still falls through to
+        the normal online load path.
+        """
+
+        target_mode = mode or getattr(self, "_v2_view_mode", None)
+        grid = getattr(self, "_v2_dyn_grid", None)
+        state = self.__dict__.get("_v2_cloud_authority_state")
+        runtime = self._v2_cloud_runtime_instance()
+        if (
+            runtime is None
+            or bool(self.__dict__.get("_v2_cloud_session_loss_applied"))
+            or str(self.__dict__.get("_v2_cloud_fail_closed_reason") or "")
+            or grid is None
+            or not isinstance(target_mode, ViewMode)
+            or state is None
+        ):
+            return False
+        scope = self._v2_cloud_scope_for_mode(target_mode)
+        snapshot = state.current(scope)
+        if snapshot is None:
+            return False
+        worker = self.__dict__.get("_v2_cloud_snapshot_worker")
+        if worker is not None and worker.isRunning():
+            # A worker for another view must not turn a cached view switch into
+            # another download. Cancel that superseded request, then repaint
+            # the already verified target snapshot locally. If this scope had
+            # been invalidated, ``state.current(scope)`` above would be empty
+            # and the normal online load path would remain mandatory.
+            worker.cancel()
+            self._v2_cloud_snapshot_worker = None
+        generation = state.begin(scope)
+        self._v2_on_authoritative_view_loaded(
+            generation,
+            scope,
+            snapshot,
+            local_repaint=True,
+        )
+        if self.__dict__.get("_v2_cloud_snapshot") is not snapshot:
+            return False
+        self._v2_ensure_cloud_change_listener(scope, snapshot)
+        return True
+
+    def _v2_retire_authoritative_view_request(self) -> None:
+        """Cancel one superseded view request without starting another read."""
+
+        worker = self.__dict__.get("_v2_cloud_snapshot_worker")
+        if worker is not None:
+            cancel = getattr(worker, "cancel", None)
+            if callable(cancel):
+                cancel()
+        state = self.__dict__.get("_v2_cloud_authority_state")
+        if state is not None:
+            state.cancel()
+        # A view without a valid project scope must also retire the previous
+        # scope's SSE subscription.  Otherwise a queued event can reload the
+        # old project after the UI has deliberately published an empty scope.
+        self._v2_cancel_cloud_change_listener()
+        self._v2_cloud_snapshot_worker = None
+        self._v2_cloud_loading_scope = None
+
     def _v2_on_authoritative_view_loaded(
         self,
         generation,
@@ -1452,10 +1741,16 @@ class CloudAuthorityMixin:
         state = self.__dict__.get("_v2_cloud_authority_state")
         if state is None or not state.is_current(scope, generation):
             return
-        self._v2_cloud_snapshot_worker = None
         mode = ViewMode(str(getattr(scope, "view_key", "")))
         if mode != getattr(self, "_v2_view_mode", None):
             return
+        target_scope = self._v2_cloud_scope_for_mode(mode)
+        if _cloud_scope_identity(scope) != _cloud_scope_identity(target_scope):
+            # A completed request for the previous project/view can still have
+            # a queued Qt signal after navigation.  Never let that stale result
+            # clear the new worker reference or repaint rows from another scope.
+            return
+        self._v2_cloud_snapshot_worker = None
         pending_cursor = str(
             self.__dict__.get("_v2_cloud_flow_pending_cursor") or ""
         )
@@ -1486,11 +1781,15 @@ class CloudAuthorityMixin:
             ) > 0:
                 incomplete_message = message
             else:
-                self._v2_publish_cloud_empty_state(mode, message)
-                self._v2_set_data_state_banner(
-                    message,
-                    tone=tone,
-                )
+                self._v2_publish_cloud_empty_state(mode, message, tone=tone)
+                # ``_v2_publish_cloud_empty_state`` owns the visual reset and
+                # records a generic loading/error tone.  Restore the precise
+                # semantic state so a later language toggle says "preparing",
+                # "failed", or "incomplete" instead of reverting to loading.
+                self._v2_cloud_snapshot_state_descriptor = {
+                    "state": snapshot_state,
+                    "missing_requirements": missing_requirements,
+                }
                 hint = getattr(self, "lbl_table_hint", None)
                 if hint is not None:
                     hint.setStyleSheet(f"color: {color}; font-weight: bold;")
@@ -1522,7 +1821,10 @@ class CloudAuthorityMixin:
         if callable(update_master_buttons):
             update_master_buttons()
         self._v2_cloud_loading_scope = None
-        self._v2_hidden_keys = self._v2_cloud_hidden_keys(snapshot, mode)
+        # Column visibility, grouping, outline levels and freeze are this
+        # device's presentation state.  A cloud snapshot must not overwrite
+        # them or make a local display action depend on business-data I/O.
+        self._v2_hidden_keys = self._v2_hidden_keys_for_mode(mode)
         if mode in {
             ViewMode.PROJECT_BUDGET,
             ViewMode.PAYMENT,
@@ -1610,7 +1912,8 @@ class CloudAuthorityMixin:
         rows, flat_layout = self._v2_cloud_grid_rows(snapshot, mode)
         if (
             not local_repaint
-            and mode == ViewMode.COST_SUMMARY
+            and mode == ViewMode.PROJECT_INFO
+            and str(getattr(scope, "project_id", "") or "") == "__org__"
             and not tuple(getattr(scope, "project_ids", ()) or ())
         ):
             accept_catalog = getattr(self, "_nav_accept_cloud_catalog", None)
@@ -1659,12 +1962,32 @@ class CloudAuthorityMixin:
         stack = getattr(self, "_v2_center_stack", None)
         if stack is not None:
             stack.setCurrentWidget(self._v2_dyn_grid)
+        presentation_complete = self._v2_snapshot_is_locally_complete(snapshot)
+        if mode == ViewMode.FLOW:
+            self._v2_set_cloud_flow_presentation_source(
+                rows,
+                complete=presentation_complete,
+                flat_layout=flat_layout,
+            )
+        display_rows, display_flat_layout = self._v2_cloud_local_display_rows(
+            rows,
+            mode,
+            flat_layout,
+            complete=presentation_complete,
+        )
         self._v2_dyn_grid.apply_authoritative_rows(
-            rows=rows,
+            rows=display_rows,
             mode=mode,
             hidden_keys=getattr(self, "_v2_hidden_keys", set()),
-            flat_layout=flat_layout,
+            flat_layout=display_flat_layout,
             footer=footer,
+            frozen_count=int(
+                (
+                    getattr(self, "_v2_frozen_count_by_mode", {}) or {}
+                ).get(mode.value, 0)
+                or 0
+            ),
+            collapsed_groups=self._v2_collapsed_groups_for_mode(mode),
         )
         repaint_state = self.__dict__.pop("_v2_cloud_repaint_state", None)
         if (
@@ -1784,12 +2107,13 @@ class CloudAuthorityMixin:
             self._v2_ensure_cloud_change_listener(scope, snapshot)
         self._v2_restore_cloud_mutation_failure_hint()
         self._v2_finish_cloud_preference_refresh(mode)
-        if not local_repaint and mode == ViewMode.FLOW and self._v2_cloud_flow_next_cursor and (
-            bool(getattr(self, "_v2_grid_header_filters", {}) or {})
-            or bool(getattr(self, "_v2_grid_header_sorts", {}) or {})
-        ):
-            self._v2_apply_header_filters()
-        elif not local_repaint and mode == ViewMode.FLOW and self.__dict__.pop(
+        reapply_local_filters = getattr(self, "_v2_apply_cloud_filters_locally", None)
+        if callable(reapply_local_filters):
+            # Cached revisits, SSE snapshots and complete responses must all
+            # preserve every local filter/sort state.  This reprojects the
+            # verified in-memory rows and never issues a request.
+            reapply_local_filters(only_if_active=True)
+        if not local_repaint and mode == ViewMode.FLOW and self.__dict__.pop(
             "_v2_cloud_flow_resume_load_all",
             False,
         ):
@@ -1801,7 +2125,7 @@ class CloudAuthorityMixin:
                 from PyQt6.QtCore import QTimer
 
                 QTimer.singleShot(0, action)
-        if not local_repaint and mode == ViewMode.COST_SUMMARY:
+        if not local_repaint and mode == ViewMode.PROJECT_INFO:
             complete_branch = getattr(
                 self,
                 "_nav_complete_pending_dynamic_branch",
@@ -1836,11 +2160,28 @@ class CloudAuthorityMixin:
                 ViewMode.FLOW,
                 rows,
             )
+            display_rows, display_flat_layout = self._v2_cloud_local_display_rows(
+                rows,
+                ViewMode.FLOW,
+                flat_layout,
+                complete=not bool(
+                    getattr(snapshot, "has_more", False)
+                    or getattr(snapshot, "next_cursor", "")
+                ),
+            )
+            self._v2_set_cloud_flow_presentation_source(
+                rows,
+                complete=not bool(
+                    getattr(snapshot, "has_more", False)
+                    or getattr(snapshot, "next_cursor", "")
+                ),
+                flat_layout=flat_layout,
+            )
             self._v2_dyn_grid.apply_authoritative_rows(
-                rows=rows,
+                rows=display_rows,
                 mode=ViewMode.FLOW,
                 hidden_keys=getattr(self, "_v2_hidden_keys", set()),
-                flat_layout=flat_layout,
+                flat_layout=display_flat_layout,
                 footer=footer,
             )
         except (CloudFinancialDisplayError, ValueError) as exc:
@@ -1970,12 +2311,15 @@ class CloudAuthorityMixin:
             total_count=page.total_count,
             logical_hash=page.logical_hash,
         )
-        appendable_layout = flat_layout and bool(
-            getattr(self._v2_dyn_grid, "_authoritative_flat_layout", False)
+        appendable_layout = (
+            flat_layout
+            and bool(getattr(self._v2_dyn_grid, "_authoritative_flat_layout", False))
+            and not self._v2_cloud_flow_local_presentation_active()
         )
         if appendable_layout:
             base_rows = list(self.__dict__.get("_v2_base_grid_rows") or ())
             base_rows.extend(page_grid_rows)
+            self._v2_cloud_row_metadata.update(metadata)
         else:
             # FLOW is normally hierarchical: detail rows retain their verified
             # parent_row_key and later pages may introduce additional groups.
@@ -1987,6 +2331,7 @@ class CloudAuthorityMixin:
             base_rows, assembled_flat_layout, metadata = (
                 self._v2_cloud_grid_rows_with_metadata(assembled, mode)
             )
+            self._v2_cloud_row_metadata = metadata
         try:
             display, footer = self._v2_cloud_financial_binding(
                 assembled,
@@ -1999,11 +2344,20 @@ class CloudAuthorityMixin:
                     footer=footer,
                 )
             else:
+                display_rows, display_flat_layout = self._v2_cloud_local_display_rows(
+                    base_rows,
+                    mode,
+                    assembled_flat_layout,
+                    complete=not bool(
+                        getattr(assembled, "has_more", False)
+                        or getattr(assembled, "next_cursor", "")
+                    ),
+                )
                 self._v2_dyn_grid.apply_authoritative_rows(
-                    rows=base_rows,
+                    rows=display_rows,
                     mode=mode,
                     hidden_keys=getattr(self, "_v2_hidden_keys", set()),
-                    flat_layout=assembled_flat_layout,
+                    flat_layout=display_flat_layout,
                     footer=footer,
                 )
         except (CloudFinancialDisplayError, ValueError) as exc:
@@ -2019,10 +2373,18 @@ class CloudAuthorityMixin:
         self._v2_cloud_snapshot = assembled
         self._v2_cloud_page_unavailable_reason = ""
         self._v2_base_grid_rows = base_rows
-        if appendable_layout:
-            self._v2_cloud_row_metadata.update(metadata)
-        else:
-            self._v2_cloud_row_metadata = metadata
+        self._v2_set_cloud_flow_presentation_source(
+            base_rows,
+            complete=not bool(
+                getattr(assembled, "has_more", False)
+                or getattr(assembled, "next_cursor", "")
+            ),
+            flat_layout=(
+                bool(getattr(self._v2_dyn_grid, "_authoritative_flat_layout", False))
+                if appendable_layout
+                else assembled_flat_layout
+            ),
+        )
         self._v2_cloud_financial_display = display
         self._v2_publish_cloud_financial_surfaces(display)
         self._v2_cloud_flow_pending_cursor = ""
@@ -2113,6 +2475,39 @@ class CloudAuthorityMixin:
             )
         return display, footer
 
+    @staticmethod
+    def _v2_snapshot_is_locally_complete(snapshot) -> bool:
+        """Return whether the snapshot rows are a complete verified working set."""
+
+        if snapshot is None:
+            return False
+        state = str(getattr(snapshot, "state", "ready") or "ready")
+        if state not in {"ready", "verified_empty"}:
+            return False
+        if tuple(getattr(snapshot, "missing_requirements", ()) or ()):
+            return False
+        if bool(getattr(snapshot, "has_more", False)) or str(
+            getattr(snapshot, "next_cursor", "") or ""
+        ):
+            return False
+        source_rows = tuple(getattr(snapshot, "rows", ()) or ())
+        total_count = int(getattr(snapshot, "total_count", len(source_rows)) or 0)
+        return len(source_rows) == total_count
+
+    @staticmethod
+    def _v2_cloud_leaf_identities(rows) -> set[str]:
+        identities: set[str] = set()
+        for row in rows or ():
+            row_kind = str(row.raw_cells.get("row_kind") or "").strip().casefold()
+            if row.is_group or row_kind in {"group", "header"}:
+                continue
+            identity = str(
+                row.raw_cells.get("_canonical_row_id") or row.row_id or ""
+            ).strip()
+            if identity:
+                identities.add(identity)
+        return identities
+
     def _v2_cloud_cost_totals_note(self) -> str:
         """Return totals only from the verified contract for this cloud view."""
         if self.__dict__.get("_v2_cloud_runtime") is None:
@@ -2184,9 +2579,6 @@ class CloudAuthorityMixin:
     def _v2_apply_header_filters(self) -> None:
         """Filter verified cloud rows without re-entering legacy presenters/DAO."""
         mode = getattr(self, "_v2_view_mode", None)
-        if mode == ViewMode.FLOW and not self._v2_flow_base_is_complete():
-            self._v2_request_flow_query()
-            return
         if mode == ViewMode.FLOW and self.__dict__.get("_v2_cloud_flow_query_hash"):
             self._v2_restore_flow_base_page()
         snapshot = self.__dict__.get("_v2_cloud_snapshot")
@@ -2198,22 +2590,27 @@ class CloudAuthorityMixin:
         grid = getattr(self, "_v2_dyn_grid", None)
         if not isinstance(mode, ViewMode) or grid is None:
             return
+        source_complete = self._v2_snapshot_is_locally_complete(snapshot)
+        if mode == ViewMode.FLOW:
+            source_complete = source_complete and self._v2_flow_base_is_complete()
         source_rows = (
             list(self.__dict__.get("_v2_cloud_flow_base_rows") or ())
             if mode == ViewMode.FLOW
             else list(self.__dict__.get("_v2_base_grid_rows") or ())
         )
         rows = self._v2_apply_header_filters_to_rows(source_rows)
+        local_subset = self._v2_cloud_leaf_identities(rows) != self._v2_cloud_leaf_identities(
+            source_rows
+        )
         try:
             display, footer = self._v2_cloud_financial_binding(
                 snapshot,
                 mode,
                 rows,
-                complete_local_result=(mode == ViewMode.FLOW),
+                complete_local_result=(mode == ViewMode.FLOW and source_complete),
             )
         except CloudFinancialDisplayError as exc:
-            self._v2_publish_cloud_empty_state(
-                mode,
+            self._v2_publish_local_presentation_error(
                 _ui_error_message(
                     "status.cloud.financial_invalid",
                     exc,
@@ -2221,13 +2618,42 @@ class CloudAuthorityMixin:
                 ),
             )
             return
+        if mode == ViewMode.FLOW and not source_complete and local_subset:
+            footer = None
+        display_rows = rows
+        display_flat_layout = not any(
+            int(getattr(row, "cost_code_level", 0) or 0) for row in rows
+        )
+        if mode == ViewMode.FLOW:
+            self._v2_set_cloud_flow_presentation_source(
+                rows,
+                complete=source_complete,
+                flat_layout=display_flat_layout,
+            )
+            display_rows, display_flat_layout = self._v2_cloud_local_display_rows(
+                rows,
+                mode,
+                display_flat_layout,
+                complete=source_complete,
+            )
+        captured = _capture_cloud_grid_repaint_state(grid)
         grid.apply_authoritative_rows(
-            rows=rows,
+            rows=display_rows,
             mode=mode,
             hidden_keys=getattr(self, "_v2_hidden_keys", set()),
-            flat_layout=not any(int(getattr(row, "cost_code_level", 0) or 0) for row in rows),
+            flat_layout=display_flat_layout,
             footer=footer,
+            frozen_count=int(
+                (getattr(self, "_v2_frozen_count_by_mode", {}) or {}).get(
+                    mode.value,
+                    0,
+                )
+                or 0
+            ),
+            collapsed_groups=self._v2_collapsed_groups_for_mode(mode),
         )
+        _restore_cloud_grid_repaint_state(grid, captured)
+        self._v2_clear_local_presentation_error(snapshot, mode, rows)
         self._v2_cloud_financial_display = display
         self._v2_publish_cloud_financial_surfaces(display)
         self._v2_update_header_markers()
@@ -2285,6 +2711,15 @@ class CloudAuthorityMixin:
             return
         if _cloud_scope_identity(getattr(event, "scope", None)) != _cloud_scope_identity(scope):
             return
+        try:
+            mode = ViewMode(str(getattr(scope, "view_key", "") or ""))
+        except ValueError:
+            return
+        if mode != getattr(self, "_v2_view_mode", None):
+            return
+        target_scope = self._v2_cloud_scope_for_mode(mode)
+        if _cloud_scope_identity(scope) != _cloud_scope_identity(target_scope):
+            return
         if str(getattr(event, "event_type", "") or "") == "stream_disconnected":
             self._v2_on_cloud_transport_disconnected(scope)
             return
@@ -2292,6 +2727,34 @@ class CloudAuthorityMixin:
         if state is None:
             return
         payload = getattr(event, "payload", None)
+        if str(getattr(event, "entity_type", "") or "") in {
+            "project_master",
+            "project_profile",
+            "user_project_permission",
+            "permission_rule",
+        }:
+            # Keep the existing directory usable while a complete Project Info
+            # revision is loaded.  Successful validation replaces it atomically;
+            # a failed refresh must not make the current project disappear.
+            self._v2_request_navigation_project_catalog(force=True)
+        if str(getattr(event, "entity_type", "") or "") == "user_column_pref":
+            view_key = str(getattr(event, "entity_id", "") or "").strip()
+            if view_key == str(getattr(scope, "view_key", "") or ""):
+                raw = payload if isinstance(payload, dict) else {}
+                preferences = raw.get("preferences_json")
+                if not isinstance(preferences, dict):
+                    preferences = raw.get("preferences")
+                if isinstance(preferences, dict):
+                    revision = str(raw.get("revision") or getattr(event, "revision", "") or "")
+                    updated = state.apply_preference_update(
+                        scope,
+                        preferences=preferences,
+                        revision=revision,
+                        event_sequence=int(getattr(event, "sequence", 0) or 0),
+                    )
+                    if updated is not None:
+                        self._v2_cloud_snapshot = updated
+                    return
         current = self.__dict__.get("_v2_cloud_snapshot")
         if (
             str(getattr(event, "event_type", "") or "") == "snapshot_reloaded"
@@ -2332,7 +2795,9 @@ class CloudAuthorityMixin:
                 )
                 if not flat_layout:
                     raise ValueError("incremental FLOW rows are not flat")
-                self._v2_dyn_grid.patch_authoritative_rows(rows=changed_grid_rows)
+                local_presentation = self._v2_cloud_flow_local_presentation_active()
+                if not local_presentation:
+                    self._v2_dyn_grid.patch_authoritative_rows(rows=changed_grid_rows)
             except Exception:
                 # The normal invalidation path below remains the fail-closed
                 # authority fallback for any malformed or stale delta.
@@ -2360,19 +2825,42 @@ class CloudAuthorityMixin:
                 self._v2_cloud_flow_base_next_cursor = ""
                 self._v2_cloud_flow_base_verified_complete = True
                 footer_valid = False
-                try:
-                    display, footer = self._v2_cloud_financial_binding(
-                        snapshot,
-                        ViewMode.FLOW,
-                        self._v2_cloud_flow_base_rows,
-                    )
-                except CloudFinancialDisplayError:
-                    pass
-                else:
-                    self._v2_dyn_grid.set_footer_row(footer)
-                    self._v2_cloud_financial_display = display
-                    self._v2_publish_cloud_financial_surfaces(display)
+                reapply_local_filters = getattr(
+                    self,
+                    "_v2_apply_cloud_filters_locally",
+                    None,
+                )
+                local_filters_reapplied = bool(
+                    callable(reapply_local_filters)
+                    and reapply_local_filters(only_if_active=True)
+                )
+                if local_filters_reapplied:
+                    # Rebuild the current working set from the newly patched
+                    # complete base. Reusing the previous working rows would
+                    # make an active local filter or sort stale after SSE.
                     footer_valid = True
+                else:
+                    try:
+                        display, footer = self._v2_cloud_financial_binding(
+                            snapshot,
+                            ViewMode.FLOW,
+                            self._v2_cloud_flow_base_rows,
+                        )
+                    except CloudFinancialDisplayError:
+                        pass
+                    else:
+                        if local_presentation:
+                            self._v2_set_cloud_flow_presentation_source(
+                                self._v2_cloud_flow_base_rows,
+                                complete=True,
+                                flat_layout=True,
+                            )
+                            self._v2_apply_current_cloud_flow_presentation(footer=footer)
+                        else:
+                            self._v2_dyn_grid.set_footer_row(footer)
+                        self._v2_cloud_financial_display = display
+                        self._v2_publish_cloud_financial_surfaces(display)
+                        footer_valid = True
                 hint = getattr(self, "lbl_table_hint", None)
                 if hint is not None:
                     hint.setText(
@@ -2475,6 +2963,15 @@ class CloudAuthorityMixin:
             self.__dict__.get("_v2_cloud_change_scope")
         ) != _cloud_scope_identity(scope):
             return
+        try:
+            mode = ViewMode(str(getattr(scope, "view_key", "") or ""))
+        except ValueError:
+            return
+        if mode != getattr(self, "_v2_view_mode", None):
+            return
+        target_scope = self._v2_cloud_scope_for_mode(mode)
+        if _cloud_scope_identity(scope) != _cloud_scope_identity(target_scope):
+            return
         if _is_cloud_auth_failure(error):
             self._v2_handle_cloud_auth_failure(error)
             return
@@ -2489,7 +2986,6 @@ class CloudAuthorityMixin:
         )
         if callable(prefetch_permissions):
             prefetch_permissions(force=True)
-        mode = ViewMode(str(getattr(scope, "view_key", "")))
         self._v2_publish_cloud_empty_state(
             mode,
             _ui_error_message(
@@ -2564,13 +3060,21 @@ class CloudAuthorityMixin:
             or stack is None
             or schema_version != "cost_report_widget.v1"
             or not isinstance(raw_snapshots, list)
-            or not _valid_cost_report_capture_action(capture_action)
-            or not _valid_cost_report_history_action(history_action)
             or export_authority != "cloud_snapshot_payload"
         ):
             self._v2_publish_cloud_candidate_error(
                 ViewMode.COST_REPORT,
                 _semantic_cloud_message("status.cloud.cost_report_incomplete"),
+            )
+            return False
+        if not _valid_cost_report_capture_action(
+            capture_action
+        ) or not _valid_cost_report_history_action(history_action):
+            self._v2_publish_cloud_candidate_error(
+                ViewMode.COST_REPORT,
+                _semantic_cloud_message(
+                    "status.cloud.cost_report_lifecycle_invalid"
+                ),
             )
             return False
         row_ids = {
@@ -2951,6 +3455,11 @@ class CloudAuthorityMixin:
             self._v2_handle_cloud_auth_failure(error)
             return
         mode = ViewMode(str(getattr(scope, "view_key", "")))
+        if mode != getattr(self, "_v2_view_mode", None):
+            return
+        target_scope = self._v2_cloud_scope_for_mode(mode)
+        if _cloud_scope_identity(scope) != _cloud_scope_identity(target_scope):
+            return
         pending_cursor = str(self.__dict__.get("_v2_cloud_flow_pending_cursor") or "")
         current = self.__dict__.get("_v2_cloud_snapshot")
         if (
@@ -3050,13 +3559,62 @@ class CloudAuthorityMixin:
         }
         self._v2_cloud_publication_error = str(message)
 
-    def _v2_publish_cloud_empty_state(self, mode, message: str) -> None:
+    def _v2_publish_local_presentation_error(self, message: str) -> None:
+        """Report a local rendering failure without discarding verified data."""
+
+        clean_message = str(message or "").strip()
+        # A local sort/filter/layout repaint failure is not an authority
+        # failure.  Keeping it separate prevents one transient display problem
+        # from disabling later edits and jobs against the still-verified
+        # snapshot.
+        self._v2_cloud_local_presentation_error = clean_message
+        hint = getattr(self, "lbl_table_hint", None)
+        if hint is not None:
+            hint.setText(clean_message)
+            hint.setStyleSheet("color: #b3261e; font-weight: bold;")
+        self._v2_set_data_state_banner(clean_message, tone="error")
+
+    def _v2_clear_local_presentation_error(self, snapshot, mode, rows) -> None:
+        """Clear only a recovered local display error, preserving cloud state."""
+
+        previous = str(
+            self.__dict__.get("_v2_cloud_local_presentation_error") or ""
+        ).strip()
+        if not previous:
+            return
+        self._v2_cloud_local_presentation_error = ""
+        hint = getattr(self, "lbl_table_hint", None)
+        if hint is not None and hint.text() == previous:
+            hint.setText(_authoritative_snapshot_hint(snapshot, mode, rows))
+            hint.setStyleSheet("")
+        banner = getattr(self, "_v2_data_state_banner", None)
+        if banner is not None and banner.text() == previous:
+            self._v2_set_data_state_banner("")
+
+    def _v2_publish_cloud_empty_state(
+        self,
+        mode,
+        message: str,
+        *,
+        tone: str = "error",
+    ) -> None:
         self._v2_clear_cloud_publication_state(mode)
         semantic_state = getattr(message, "error_state", None)
         if semantic_state:
             self._v2_cloud_snapshot_state_descriptor = {
                 "state": "semantic_error",
                 "error_state": dict(semantic_state),
+            }
+        elif tone == "empty":
+            self._v2_cloud_snapshot_state_descriptor = {
+                "state": "verified_empty",
+                "missing_requirements": (),
+            }
+            self._v2_cloud_publication_error = ""
+        elif tone == "loading":
+            self._v2_cloud_snapshot_state_descriptor = {
+                "state": "loading",
+                "missing_requirements": (),
             }
         grid = getattr(self, "_v2_dyn_grid", None)
         if grid is not None:
@@ -3075,8 +3633,12 @@ class CloudAuthorityMixin:
         hint = getattr(self, "lbl_table_hint", None)
         if hint is not None:
             hint.setText(str(message))
-            hint.setStyleSheet("color: #b3261e; font-weight: bold;")
-        self._v2_set_data_state_banner(str(message), tone="error")
+            color = {
+                "empty": "#107c41",
+                "loading": "#b06000",
+            }.get(tone, "#b3261e")
+            hint.setStyleSheet(f"color: {color}; font-weight: bold;")
+        self._v2_set_data_state_banner(str(message), tone=tone)
 
     def _v2_data_state_warning_is_dismissed(self, identity: str) -> bool:
         """Return whether the current user dismissed this warning category/scope."""
@@ -3180,6 +3742,7 @@ class CloudAuthorityMixin:
             self._v2_reset_flow_paging()
         self._v2_cloud_snapshot = None
         self._v2_cloud_row_metadata = {}
+        self._v2_cloud_derived_row_ids = set()
         self._v2_cloud_financial_display = None
         self._v2_base_grid_rows = []
         summary = getattr(self, "_v2_grid_summary_bar", None)
@@ -3218,7 +3781,441 @@ class CloudAuthorityMixin:
             mode,
         )
         self._v2_cloud_row_metadata = metadata
+        self._v2_cloud_derived_row_ids = set()
         return rows, flat_layout
+
+    def _v2_cloud_flow_local_presentation_active(self) -> bool:
+        return bool(
+            getattr(self, "_v2_hide_split_rows", False)
+            or getattr(self, "_v2_flow_group_by_cost_code", False)
+        )
+
+    def _v2_set_cloud_flow_presentation_source(
+        self,
+        rows,
+        *,
+        complete: bool,
+        flat_layout: bool,
+    ) -> None:
+        """Remember the current canonical FLOW working set for local controls.
+
+        The full verified base, a server query result, and a locally filtered
+        result are different things.  Presentation controls must project the
+        exact working set currently on screen; they must never silently restore
+        the full base or turn their derived rows into authority data.
+        """
+
+        self._v2_cloud_flow_presentation_source_rows = list(rows or ())
+        self._v2_cloud_flow_presentation_source_complete = bool(complete)
+        self._v2_cloud_flow_presentation_source_flat_layout = bool(flat_layout)
+
+    def _v2_cloud_local_display_rows(
+        self,
+        rows,
+        mode: ViewMode,
+        flat_layout: bool,
+        *,
+        complete: bool = False,
+    ) -> tuple[list[GridRow], bool]:
+        """Apply device-local FLOW presentation without changing authority rows.
+
+        The server snapshot, paging hashes, metadata and financial binding stay
+        canonical.  Hide/group controls only derive a display list from that
+        verified in-memory row set, so clicking them cannot start a download or
+        turn a query working set into the new authority base.
+        """
+
+        canonical_rows = list(rows or ())
+        if mode != ViewMode.FLOW:
+            return canonical_rows, bool(flat_layout)
+
+        # Derived row metadata belongs only to the current local repaint.  It
+        # must never accumulate in the canonical snapshot metadata as the user
+        # sorts or filters the same rows.
+        canonical_metadata = dict(self.__dict__.get("_v2_cloud_row_metadata") or {})
+        for row_id in set(self.__dict__.get("_v2_cloud_derived_row_ids") or ()):
+            canonical_metadata.pop(str(row_id), None)
+        self._v2_cloud_row_metadata = canonical_metadata
+        self._v2_cloud_derived_row_ids = set()
+
+        display_rows = canonical_rows
+        if bool(getattr(self, "_v2_hide_split_rows", False)):
+            display_rows = [
+                copy.deepcopy(row)
+                for row in canonical_rows
+                if not row.is_group
+                and str(row.raw_cells.get("row_kind") or "") != "group"
+            ]
+
+        if not bool(getattr(self, "_v2_flow_group_by_cost_code", False)):
+            return display_rows, True if bool(getattr(self, "_v2_hide_split_rows", False)) else bool(flat_layout)
+
+        from costflow.constants import UNCATEGORIZED_COST_CODE_BUCKET_ID
+        from costflow.schema import split_multi_token
+
+        buckets: dict[str, list[GridRow]] = {}
+        for row in display_rows:
+            row_kind = str(row.raw_cells.get("row_kind") or "").strip().casefold()
+            if row.is_group or row_kind in {"group", "header"}:
+                continue
+            raw_code = str(
+                row.raw_cells.get("_source_recognized_cost_code")
+                or row.raw_cells.get("_source_sw_cost_code")
+                or row.raw_cells.get("cost_code")
+                or row.raw_cells.get("sw_cost_code")
+                or row.raw_cells.get("recognized_cost_code")
+                or ""
+            ).strip()
+            codes = list(
+                dict.fromkeys(
+                    str(value).strip()
+                    for value in split_multi_token(raw_code)
+                    if str(value).strip()
+                )
+            )
+            # One projected leaf carries one business amount.  A legacy or
+            # unresolved ``A | B`` value does not carry an allocation vector,
+            # so fanning that leaf into every display bucket duplicates money.
+            # The production rollup/analysis contract assigns this anomalous
+            # single amount to the first canonical token until the source row
+            # is explicitly resolved into separate leaves.
+            code = codes[0] if codes else UNCATEGORIZED_COST_CODE_BUCKET_ID
+            buckets.setdefault(code, []).append(row)
+
+        def amount(row: GridRow, key: str) -> Decimal:
+            raw = row.raw_cells.get(key)
+            if raw in {None, ""}:
+                raw = row.cells.get(key, "")
+            try:
+                value = Decimal(str(raw or "0").replace(",", "").strip() or "0")
+            except (InvalidOperation, ValueError):
+                return Decimal(0)
+            return value if value.is_finite() else Decimal(0)
+
+        ordered_codes = sorted(
+            buckets,
+            key=lambda value: (
+                value == UNCATEGORIZED_COST_CODE_BUCKET_ID,
+                value.casefold(),
+            ),
+        )
+        grouped_rows: list[GridRow] = []
+        for code in ordered_codes:
+            bucket = buckets[code]
+            group_id = "__local_flow_cost_code__:" + hashlib.sha256(
+                code.encode("utf-8")
+            ).hexdigest()[:20]
+            leaf_rows = list(bucket)
+            flow_by_record: dict[object, Decimal] = {}
+            for row in bucket:
+                identity: object = row.record_id
+                if int(row.record_id) < 0:
+                    identity = (
+                        row.source_key,
+                        row.record_key,
+                        row.source_row_id,
+                        row.row_id,
+                    )
+                flow_by_record.setdefault(identity, amount(row, "flow_amount"))
+            flow_total = sum(flow_by_record.values(), Decimal(0))
+            split_total = sum(
+                (amount(row, "split_amount") for row in leaf_rows),
+                Decimal(0),
+            )
+            description = next(
+                (
+                    str(row.raw_cells.get("recognized_cost_code_desc") or "").strip()
+                    for row in bucket
+                    if str(row.raw_cells.get("recognized_cost_code_desc") or "").strip()
+                ),
+                "",
+            )
+            label = (
+                t("bucket.cost_code.uncategorized")
+                if code == UNCATEGORIZED_COST_CODE_BUCKET_ID
+                else code
+            )
+            amount_cells = {
+                "flow_amount": _display_value(flow_total, is_amount=True)
+                if complete
+                else "",
+                "split_amount": _display_value(split_total, is_amount=True)
+                if complete
+                else "",
+            }
+            header = GridRow(
+                row_id=group_id,
+                record_id=-1,
+                level=0,
+                is_group=True,
+                background="#ECEFF1",
+                cost_code_level=1,
+                cells={
+                    "sw_cost_code": label,
+                    "recognized_cost_code": label,
+                    "flow_detail": description,
+                    **amount_cells,
+                },
+                raw_cells={
+                    "row_kind": "header",
+                    "sw_cost_code": code,
+                    "recognized_cost_code": code,
+                    "recognized_cost_code_desc": description,
+                    "flow_amount": flow_total if complete else None,
+                    "split_amount": split_total if complete else None,
+                    "flow_count": len(flow_by_record),
+                },
+                readonly_override={
+                    column.key for column in visible_columns(ViewMode.FLOW, set())
+                },
+                cell_bold={
+                    "sw_cost_code",
+                    "recognized_cost_code",
+                    "flow_amount",
+                    "split_amount",
+                },
+            )
+            grouped_rows.append(header)
+            derived_metadata: dict[str, dict[str, Any]] = {}
+            derived_row_ids: set[str] = set()
+            for row in bucket:
+                child = copy.deepcopy(row)
+                child.cost_code_level = 2
+                canonical_row_id = str(row.row_id)
+                child.row_id = (
+                    f"{canonical_row_id}::local-cost-code::"
+                    f"{hashlib.sha256(code.encode('utf-8')).hexdigest()[:12]}"
+                )
+                child.parent_row_key = group_id
+                child.raw_cells["_canonical_row_id"] = canonical_row_id
+                canonical_meta = canonical_metadata.get(canonical_row_id)
+                if canonical_meta is not None:
+                    derived_metadata[child.row_id] = canonical_meta
+                    derived_row_ids.add(child.row_id)
+                grouped_rows.append(child)
+            canonical_metadata.update(derived_metadata)
+            self._v2_cloud_row_metadata = canonical_metadata
+            self._v2_cloud_derived_row_ids.update(derived_row_ids)
+        return grouped_rows, False
+
+    def _v2_apply_current_cloud_flow_presentation(self, *, footer=None) -> bool:
+        """Repaint current verified FLOW rows locally; never request authority."""
+
+        if not self._v2_cloud_authority_active():
+            return False
+        if getattr(self, "_v2_view_mode", None) != ViewMode.FLOW:
+            return False
+        grid = getattr(self, "_v2_dyn_grid", None)
+        if grid is None:
+            return True
+        snapshot = self.__dict__.get("_v2_cloud_snapshot")
+        canonical_rows = list(
+            self.__dict__.get("_v2_cloud_flow_presentation_source_rows")
+            or self.__dict__.get("_v2_base_grid_rows")
+            or ()
+        )
+        working_complete = bool(
+            self.__dict__.get("_v2_cloud_flow_presentation_source_complete", False)
+        )
+        working_flat_layout = bool(
+            self.__dict__.get(
+                "_v2_cloud_flow_presentation_source_flat_layout",
+                getattr(grid, "_authoritative_flat_layout", False),
+            )
+        )
+        if snapshot is None:
+            # A load already in progress will apply the current switches when
+            # it publishes. Otherwise report that there is no local source so
+            # the caller can perform the one necessary initial read instead of
+            # silently accepting a display click that can never repaint.
+            return bool(self.__dict__.get("_v2_cloud_snapshot_worker"))
+        target_scope = self._v2_cloud_scope_for_mode(ViewMode.FLOW)
+        if _cloud_scope_identity(getattr(snapshot, "scope", None)) != _cloud_scope_identity(
+            target_scope
+        ):
+            return False
+        if footer is None:
+            _display, footer = self._v2_cloud_financial_binding(
+                snapshot,
+                ViewMode.FLOW,
+                canonical_rows,
+                complete_local_result=working_complete,
+            )
+        display_rows, flat_layout = self._v2_cloud_local_display_rows(
+            canonical_rows,
+            ViewMode.FLOW,
+            working_flat_layout,
+            complete=working_complete,
+        )
+        captured = _capture_cloud_grid_repaint_state(grid)
+        grid.apply_authoritative_rows(
+            rows=display_rows,
+            mode=ViewMode.FLOW,
+            hidden_keys=getattr(self, "_v2_hidden_keys", set()),
+            flat_layout=flat_layout,
+            footer=footer,
+            frozen_count=int(
+                (getattr(self, "_v2_frozen_count_by_mode", {}) or {}).get(
+                    ViewMode.FLOW.value,
+                    0,
+                )
+                or 0
+            ),
+            collapsed_groups=self._v2_collapsed_groups_for_mode(ViewMode.FLOW),
+        )
+        _restore_cloud_grid_repaint_state(grid, captured)
+        self._v2_clear_local_presentation_error(
+            snapshot,
+            ViewMode.FLOW,
+            canonical_rows,
+        )
+        return True
+
+    def _v2_apply_current_cloud_rows_locally(
+        self,
+        *,
+        record_ids=None,
+        row_ids=None,
+    ) -> bool:
+        """Repaint local display state without issuing a business request.
+
+        This is the shared boundary for project/combo/source/status filters,
+        summary display filters and transient row highlighting.  These actions
+        operate on the verified in-memory snapshot; only a scope change, cache
+        invalidation or explicit data refresh is allowed to request authority.
+        """
+
+        if not self._v2_cloud_authority_active():
+            return False
+        mode = getattr(self, "_v2_view_mode", None)
+        snapshot = self.__dict__.get("_v2_cloud_snapshot")
+        grid = getattr(self, "_v2_dyn_grid", None)
+        if not isinstance(mode, ViewMode) or snapshot is None or grid is None:
+            # If the initial snapshot is already loading, a presentation click
+            # must not create a second worker.  The new state will be applied
+            # by the publication path.
+            return bool(self.__dict__.get("_v2_cloud_snapshot_worker"))
+        target_scope = self._v2_cloud_scope_for_mode(mode)
+        if _cloud_scope_identity(getattr(snapshot, "scope", None)) != _cloud_scope_identity(
+            target_scope
+        ):
+            return False
+
+        base_rows = copy.deepcopy(list(self.__dict__.get("_v2_base_grid_rows") or ()))
+        rows = list(base_rows)
+        if row_ids is not None:
+            keep_row_ids = {str(value) for value in row_ids if str(value)}
+            changed = True
+            while changed:
+                changed = False
+                for row in rows:
+                    if (
+                        str(row.row_id) in keep_row_ids
+                        and str(row.parent_row_key or "")
+                        and str(row.parent_row_key) not in keep_row_ids
+                    ):
+                        keep_row_ids.add(str(row.parent_row_key))
+                        changed = True
+            rows = [row for row in rows if str(row.row_id) in keep_row_ids]
+        elif record_ids is not None:
+            allowed_ids = {int(value) for value in record_ids}
+            keep_row_ids = {
+                str(row.row_id)
+                for row in rows
+                if not row.is_group and int(row.record_id) in allowed_ids
+            }
+            changed = True
+            while changed:
+                changed = False
+                for row in rows:
+                    if (
+                        str(row.row_id) in keep_row_ids
+                        and str(row.parent_row_key or "")
+                        and str(row.parent_row_key) not in keep_row_ids
+                    ):
+                        keep_row_ids.add(str(row.parent_row_key))
+                        changed = True
+            rows = [row for row in rows if str(row.row_id) in keep_row_ids]
+
+        if mode == ViewMode.COST_SUMMARY:
+            summary_filter = getattr(self, "_v2_cost_summary_filter_for_presenter", None)
+            if callable(summary_filter):
+                contract = summary_filter()
+                rows = [row for row in rows if contract.matches(row.raw_cells)]
+            filter_rows = getattr(self, "_v2_filter_cost_summary_rows", None)
+            if callable(filter_rows):
+                rows = list(filter_rows(rows))
+
+        rows = self._v2_apply_header_filters_to_rows(rows)
+        complete = self._v2_snapshot_is_locally_complete(snapshot)
+        if mode == ViewMode.FLOW:
+            complete = complete and self._v2_flow_base_is_complete()
+        local_subset = self._v2_cloud_leaf_identities(rows) != self._v2_cloud_leaf_identities(
+            base_rows
+        )
+        try:
+            display, footer = self._v2_cloud_financial_binding(
+                snapshot,
+                mode,
+                rows,
+                complete_local_result=(mode == ViewMode.FLOW and complete),
+            )
+        except CloudFinancialDisplayError as exc:
+            self._v2_publish_local_presentation_error(
+                _ui_error_message(
+                    "status.cloud.financial_invalid",
+                    exc,
+                    context="cloud_authority.local_presentation",
+                ),
+            )
+            return True
+        if mode == ViewMode.FLOW and not complete and local_subset:
+            footer = None
+
+        flat_layout = not any(
+            int(getattr(row, "cost_code_level", 0) or 0) for row in rows
+        )
+        display_rows = rows
+        if mode == ViewMode.FLOW:
+            self._v2_set_cloud_flow_presentation_source(
+                rows,
+                complete=complete,
+                flat_layout=flat_layout,
+            )
+            display_rows, flat_layout = self._v2_cloud_local_display_rows(
+                rows,
+                mode,
+                flat_layout,
+                complete=complete,
+            )
+        captured = _capture_cloud_grid_repaint_state(grid)
+        grid.apply_authoritative_rows(
+            rows=display_rows,
+            mode=mode,
+            hidden_keys=getattr(self, "_v2_hidden_keys", set()),
+            flat_layout=flat_layout,
+            footer=footer,
+            frozen_count=int(
+                (getattr(self, "_v2_frozen_count_by_mode", {}) or {}).get(
+                    mode.value,
+                    0,
+                )
+                or 0
+            ),
+            collapsed_groups=self._v2_collapsed_groups_for_mode(mode),
+        )
+        _restore_cloud_grid_repaint_state(grid, captured)
+        self._v2_clear_local_presentation_error(snapshot, mode, rows)
+        self._v2_cloud_financial_display = display
+        self._v2_publish_cloud_financial_surfaces(display)
+        if mode == ViewMode.FLOW and not complete:
+            self._v2_set_data_state_banner(
+                t("status.cloud.local_view_incomplete"),
+                tone="warning",
+            )
+        self._v2_update_header_markers()
+        self._v2_update_filter_status_label()
+        return True
 
     def _v2_cloud_grid_rows_with_metadata(
         self,
@@ -3461,12 +4458,18 @@ class CloudAuthorityMixin:
         rehydrate(model.rows() if model is not None else ())
         rehydrate(self.__dict__.get("_v2_base_grid_rows"))
         rehydrate(self.__dict__.get("_v2_cloud_flow_base_rows"))
+        rehydrate(self.__dict__.get("_v2_cloud_flow_presentation_source_rows"))
         if model is not None and model.rowCount() and model.columnCount():
             model.dataChanged.emit(
                 model.index(0, 0),
                 model.index(model.rowCount() - 1, model.columnCount() - 1),
             )
             grid.viewport().update()
+        if mode == ViewMode.FLOW and self._v2_cloud_flow_local_presentation_active():
+            # Synthetic local headers are language-dependent display rows.
+            # Rebuild them from canonical working rows; never translate or
+            # persist their previous rendered strings.
+            self._v2_apply_current_cloud_flow_presentation()
 
         display = self.__dict__.get("_v2_cloud_financial_display")
         budget_warning_message = ""
@@ -4076,11 +5079,53 @@ class CloudAuthorityMixin:
         self._v2_cloud_mutation_worker = None
         return entry
 
-    def _v2_continue_authoritative_mutations(self) -> None:
+    def _v2_continue_authoritative_mutations(self, *, refresh: bool = True) -> None:
         if self.__dict__.get("_v2_cloud_mutation_queue"):
             self._v2_start_next_authoritative_mutation()
             return
-        self._v2_request_authoritative_view()
+        if refresh:
+            self._v2_request_authoritative_view()
+
+    def _v2_apply_completed_cloud_preference(self, entry, result) -> ViewMode | None:
+        """Apply a preference mutation acknowledgement without reloading rows."""
+
+        context = dict(entry.get("context") or {})
+        view_key = str(context.get("preference_view_key") or "").strip()
+        if not view_key:
+            return None
+        snapshot = self.__dict__.get("_v2_cloud_snapshot")
+        scope = getattr(snapshot, "scope", None)
+        if (
+            snapshot is None
+            or str(getattr(scope, "view_key", "") or "") != view_key
+        ):
+            return None
+        raw = getattr(result, "payload", None)
+        raw = raw if isinstance(raw, dict) else {}
+        preferences = raw.get("preferences_json")
+        if not isinstance(preferences, dict):
+            preferences = raw.get("preferences")
+        if not isinstance(preferences, dict):
+            preferences = context.get("proposed_value")
+        if not isinstance(preferences, dict):
+            return None
+        preference_revision = str(
+            raw.get("revision") or getattr(result, "revision", "") or ""
+        ).strip()
+        state = self.__dict__.get("_v2_cloud_authority_state")
+        if state is None or not preference_revision:
+            return None
+        updated = state.apply_preference_update(
+            scope,
+            preferences=preferences,
+            revision=preference_revision,
+            event_sequence=int(getattr(result, "event_sequence", 0) or 0),
+        )
+        if updated is None:
+            return None
+        self._v2_cloud_snapshot = updated
+        mode = ViewMode(view_key)
+        return mode
 
     def _v2_rebase_queued_entity_mutations(self, entry, result) -> None:
         """Advance queued edits that share the completed revision authority."""
@@ -4126,15 +5171,21 @@ class CloudAuthorityMixin:
         entry = self._v2_take_active_mutation(generation)
         if entry is None:
             return
-        preference_view_key = str(
-            dict(entry.get("context") or {}).get("preference_view_key") or ""
+        is_preference_mutation = bool(
+            str(
+                dict(entry.get("context") or {}).get("preference_view_key")
+                or ""
+            ).strip()
         )
-        if preference_view_key:
-            self._v2_preserve_verified_surface_for_preference_view = (
-                preference_view_key
-            )
+        preference_mode = self._v2_apply_completed_cloud_preference(entry, result)
         self._v2_rebase_queued_entity_mutations(entry, result)
         self._v2_refresh_scoped_dialog_after_mutation(entry)
+        if is_preference_mutation:
+            self._v2_continue_authoritative_mutations(refresh=False)
+            if preference_mode is not None:
+                self._v2_finish_cloud_preference_refresh(preference_mode)
+                self._v2_update_transient_read_only_state()
+            return
         self._v2_continue_authoritative_mutations()
 
     def _v2_on_authoritative_mutation_failed(self, generation, error) -> None:
@@ -4653,6 +5704,28 @@ def _capture_cloud_grid_repaint_state(grid) -> dict[str, Any]:
         "identity_candidates": tuple(sorted(identity_candidates)),
         "scroll": grid.verticalScrollBar().value(),
     }
+
+
+def _restore_cloud_grid_repaint_state(grid, captured: dict[str, Any]) -> None:
+    """Restore selection and scroll after a device-local model reset."""
+
+    wanted_ids = set(captured.get("identity_candidates") or ())
+    if wanted_ids:
+        from PyQt6.QtCore import QItemSelectionModel
+
+        selection = grid.selectionModel()
+        first = True
+        for row_index, row in enumerate(grid.grid_model().rows()):
+            if not (_cloud_grid_row_identity_candidates(row) & wanted_ids):
+                continue
+            flag = (
+                QItemSelectionModel.SelectionFlag.ClearAndSelect
+                if first
+                else QItemSelectionModel.SelectionFlag.Select
+            )
+            selection.select(grid.grid_model().index(row_index, 0), flag)
+            first = False
+    grid.verticalScrollBar().setValue(int(captured.get("scroll") or 0))
 
 
 def _safe_int(value: Any, *, default: int) -> int:

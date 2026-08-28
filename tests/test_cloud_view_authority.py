@@ -30,6 +30,9 @@ from costflow.services.cloud_view_authority import (
 )
 from costflow.services.i18n import t
 from costflow.services.runtime_presentation import (
+    COST_CODE_BUDGET_SPAN_FIELDS,
+    COST_CODE_FOOTER_FIELDS,
+    COST_CODE_SHARED_COLUMNS,
     LEGACY_PRESENTATION_CONTRACT_VERSION,
     PRESENTATION_CONTRACT_VERSION,
     RUNTIME_PRESENTATION_SCHEMA,
@@ -305,7 +308,10 @@ class _AuthoritativePaintObserver(QObject):
 
 
 def _envelope(scope: _Scope, *, marker: str = "cloud") -> _Envelope:
-    row = _row(f"{scope.view_key}-row", values={"marker": marker})
+    values = {"marker": marker}
+    if scope.view_key == "flow":
+        values["flow_detail"] = marker
+    row = _row(f"{scope.view_key}-row", values=values)
     presentation = {"kind": scope.view_key, "metadata": {}}
     if scope.view_key == "cost_report":
         row = _row(
@@ -881,10 +887,10 @@ def test_budget_source_mismatch_is_preserved_and_localized_for_the_ui() -> None:
     try:
         set_language("zh")
         assert "源表总计 1,000.00" in _budget_allocation_warning_message(display)
-        assert "明细重算 1,200.00" in _budget_allocation_warning_message(display)
+        assert "明细合计 1,200.00" in _budget_allocation_warning_message(display)
         set_language("en")
         assert "source total 1,000.00" in _budget_allocation_warning_message(display)
-        assert "detail total 1,200.00" in _budget_allocation_warning_message(display)
+        assert "detail-row total 1,200.00" in _budget_allocation_warning_message(display)
     finally:
         set_language(previous)
 
@@ -1423,9 +1429,10 @@ def test_cloud_project_info_publication_shows_master_import_toolbar(
     assert not window._v2_top_toolbar.btn_master_import.isHidden()
 
 
-def test_cloud_flow_aliases_fill_visible_stable_keys_without_overwriting_server_values(
+def test_paged_cloud_flow_header_filter_is_local_and_aliases_remain_canonical(
     loaded_window,
     qapp,
+    monkeypatch,
 ) -> None:
     window = loaded_window
     scope = _Scope("acct", "org", "project", "flow")
@@ -1441,6 +1448,8 @@ def test_cloud_flow_aliases_fill_visible_stable_keys_without_overwriting_server_
                     "flow_detail": "Visible details",
                     "cost_code": "alias-code",
                     "sw_cost_code": "canonical-code",
+                    "flow_type": "Speed Lark",
+                    "flow_status": "Approved",
                 },
             ),
             _row(
@@ -1448,6 +1457,10 @@ def test_cloud_flow_aliases_fill_visible_stable_keys_without_overwriting_server_
                 values={
                     "desc_details": "Alias must not replace this",
                     "flow_details": "Stable details",
+                    "cost_code": "alias-code",
+                    "sw_cost_code": "canonical-code",
+                    "flow_type": "Ramp",
+                    "flow_status": "",
                 },
             ),
         ],
@@ -1584,34 +1597,75 @@ def test_cloud_flow_aliases_fill_visible_stable_keys_without_overwriting_server_
     window._v2_view_mode = ViewMode.FLOW
 
     assert window._v2_request_authoritative_view()
+
+    def visible_leaf_ids() -> list[str]:
+        return [
+            str(row.raw_cells.get("_canonical_row_id") or row.row_id)
+            for row in window._v2_dyn_grid.grid_model().rows()
+            if not row.is_group
+        ]
+
     assert _wait_until(
         qapp,
-        lambda: window._v2_dyn_grid.grid_model().rowCount() == 2,
+        lambda: visible_leaf_ids() == ["flow-visible", "flow-stable"],
         timeout=8.0,
     )
+    initial_snapshot = window._v2_cloud_snapshot
+    initial_scope_calls = list(runtime.scopes)
+    initial_session_calls = runtime.session_calls
+    base_signature = [
+        (row.row_id, dict(row.raw_cells), dict(row.cells))
+        for row in window._v2_cloud_flow_base_rows
+    ]
+    new_workers = []
+    from costflow.app.controllers import cloud_authority as cloud_authority_module
+
+    original_worker = cloud_authority_module.CloudSnapshotWorker
+
+    def track_worker(*args, **kwargs):
+        worker = original_worker(*args, **kwargs)
+        new_workers.append(worker)
+        return worker
+
+    monkeypatch.setattr(cloud_authority_module, "CloudSnapshotWorker", track_worker)
+    page_requests = []
+    monkeypatch.setattr(
+        window,
+        "_v2_request_next_flow_page",
+        lambda *, load_all=False: page_requests.append(bool(load_all)) or True,
+    )
+
+    # A programmatic clamp is what Qt emits when a local filter, collapse or
+    # model reset shortens the table.  It must not be mistaken for the user
+    # scrolling to the end of a paged result.
+    scroll_bar = window._v2_dyn_grid.verticalScrollBar()
+    scroll_bar.setRange(0, 100)
+    scroll_bar.setPageStep(10)
+    scroll_bar.setValue(50)
+    scroll_bar.setRange(0, 0)
+    qapp.processEvents()
+    assert page_requests == []
+
     window._v2_grid_header_filters = {
         "flow_detail": HeaderFilterSpec(
             column_key="flow_detail",
-            selected_values={"Alias details"},
+            selected_values={"Visible details"},
         )
     }
     window._v2_apply_header_filters()
     assert _wait_until(
         qapp,
-        lambda: bool(runtime.page_calls) and window._v2_dyn_grid.grid_model().rowCount() == 1,
+        lambda: visible_leaf_ids() == ["flow-visible"],
         timeout=8.0,
     ), (
         window.__dict__.get("_v2_cloud_publication_error"),
         window.lbl_table_hint.text(),
         runtime.page_calls,
     )
-    assert len(runtime.page_calls) == 1
-    assert runtime.page_calls[0][0].startswith("fq1.")
-    assert runtime.page_calls[0][1:] == (
-        "flow:projection-r1",
-        logical_hash,
-        7,
-    )
+    # The source is still paged.  A local subset cannot truthfully expose the
+    # server's unfiltered full footer as "all filtered results".
+    assert window._v2_dyn_grid._footer_active is False
+    assert runtime.page_calls == []
     rows = {row.row_id: row for row in window._v2_cloud_flow_base_rows}
     assert rows["flow-visible"].cells["flow_detail"] == "Visible details"
     assert rows["flow-visible"].raw_cells["flow_detail"] == "Visible details"
@@ -1620,12 +1674,237 @@ def test_cloud_flow_aliases_fill_visible_stable_keys_without_overwriting_server_
     assert rows["flow-stable"].raw_cells["flow_detail"] == ""
     assert rows["flow-stable"].raw_cells["flow_details"] == "Stable details"
     assert rows["flow-stable"].raw_cells["desc_details"] == "Alias must not replace this"
-    assert window._v2_dyn_grid.grid_model().rowCount() == 1
-    query_row = window._v2_dyn_grid.grid_model().rows()[0]
-    assert query_row.row_id == "flow-alias"
-    assert query_row.cells["flow_detail"] == "Alias details"
-    assert query_row.raw_cells["flow_detail"] == ""
-    assert query_row.raw_cells["desc_details"] == "Alias details"
+    filtered_row = next(
+        row
+        for row in window._v2_dyn_grid.grid_model().rows()
+        if not row.is_group
+    )
+    assert filtered_row.raw_cells["_canonical_row_id"] == "flow-visible"
+    assert filtered_row.cells["flow_detail"] == "Visible details"
+    assert window._v2_cloud_snapshot.has_more is True
+
+    window._v2_grid_header_filters = {}
+    window._v2_grid_header_sorts = {"flow_detail": "asc"}
+    window._v2_apply_header_filters()
+    assert visible_leaf_ids() == ["flow-stable", "flow-visible"]
+
+    window.show_search_dialog()
+    window.search_dialog.txt_query.setText("visible details")
+    window.search_dialog.btn_search.click()
+    qapp.processEvents()
+    assert len(window.search_dialog.matches) == 1
+    match_kind, match_row_id, match_column = window.search_dialog.matches[0]
+    assert match_kind == "v2"
+    assert match_row_id.startswith("flow-visible::local-cost-code::")
+    assert match_column == "flow_detail"
+    window.search_dialog.close()
+
+    window._v2_grid_header_sorts = {}
+    window._v2_apply_header_filters()
+    window.cmb_source_filter.set_checked_data({"Speed Lark"})
+    window.cmb_status_filter.set_checked_data({"Approved"})
+    window.btn_apply_source_filter.click()
+    assert _wait_until(
+        qapp,
+        lambda: visible_leaf_ids() == ["flow-visible"],
+        timeout=3.0,
+    )
+
+    window.cmb_source_filter.set_all_checked(True)
+    window.cmb_status_filter.set_all_checked(True)
+    window.btn_apply_source_filter.click()
+    assert _wait_until(
+        qapp,
+        lambda: visible_leaf_ids() == ["flow-visible", "flow-stable"],
+        timeout=3.0,
+    )
+
+    assert window._v2_dyn_grid.grid_model().outline_groups() == {0: (1, 2)}
+    window._v2_dyn_grid._on_outline_toggle(0)
+    qapp.processEvents()
+    assert window._v2_dyn_grid.isRowHidden(1)
+    assert window._v2_dyn_grid.isRowHidden(2)
+
+    window._v2_dyn_grid.setCurrentIndex(window._v2_dyn_grid.grid_model().index(0, 1))
+    window._v2_freeze_btn.click()
+    window._v2_freeze_btn.click()
+    window._v2_on_metric_mode_toggled(True)
+    window._v2_on_metric_mode_toggled(False)
+    qapp.processEvents()
+    assert window._v2_dyn_grid.isRowHidden(1)
+    assert window._v2_dyn_grid.isRowHidden(2)
+
+    window._v2_dyn_grid._on_outline_toggle(0)
+    qapp.processEvents()
+    assert not window._v2_dyn_grid.isRowHidden(1)
+    assert not window._v2_dyn_grid.isRowHidden(2)
+
+    assert page_requests == []
+    assert new_workers == []
+    assert runtime.page_calls == []
+    assert runtime.scopes == initial_scope_calls == [scope]
+    assert runtime.session_calls == initial_session_calls
+    assert runtime.mutations == []
+    assert window._v2_cloud_snapshot is initial_snapshot
+    assert [
+        (row.row_id, dict(row.raw_cells), dict(row.cells))
+        for row in window._v2_cloud_flow_base_rows
+    ] == base_signature
+
+    from PyQt6.QtWidgets import QAbstractSlider
+
+    scroll_bar.setRange(0, 100)
+    scroll_bar.setPageStep(10)
+    scroll_bar.setValue(80)
+    scroll_bar.triggerAction(QAbstractSlider.SliderAction.SliderToMaximum)
+    qapp.processEvents()
+    assert page_requests == [False]
+
+
+def test_same_view_project_scope_uses_exact_cache_or_loads_once(
+    loaded_window, qapp
+) -> None:
+    window = loaded_window
+    first_scope = _Scope("acct", "org", "project-1", "flow")
+    second_scope = _Scope("acct", "org", "project-2", "flow")
+    envelopes = {
+        "project-1": _envelope(first_scope, marker="project-1"),
+        "project-2": _envelope(second_scope, marker="project-2"),
+    }
+
+    class ScopeRuntime(_Runtime):
+        def load_authoritative_snapshot(self, scope):
+            self.scopes.append(scope)
+            return self.envelopes[scope.project_id]
+
+    runtime = ScopeRuntime(envelopes)
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project-1",
+        authorized_project_ids=("project-1", "project-2"),
+        scope_factory=_Scope,
+        mutation_factory=SimpleNamespace,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(
+        qapp,
+        lambda: getattr(window._v2_cloud_snapshot, "scope", None) == first_scope,
+    )
+    assert runtime.scopes == [first_scope]
+
+    window._v2_cloud_project_id = "project-2"
+    window._v2_cloud_selected_project_ids = ("project-2",)
+    window._v2_on_view_mode_changed(ViewMode.FLOW)
+    assert _wait_until(
+        qapp,
+        lambda: getattr(window._v2_cloud_snapshot, "scope", None) == second_scope,
+    )
+    assert runtime.scopes == [first_scope, second_scope]
+    visible = window._v2_dyn_grid.grid_model().rows()
+    assert next(row for row in visible if not row.is_group).raw_cells["flow_detail"] == (
+        "project-2"
+    )
+
+    window._v2_cloud_project_id = "project-1"
+    window._v2_cloud_selected_project_ids = ("project-1",)
+    window._v2_on_view_mode_changed(ViewMode.FLOW)
+    qapp.processEvents()
+    assert window._v2_cloud_snapshot.scope == first_scope
+    assert next(
+        row for row in window._v2_dyn_grid.grid_model().rows() if not row.is_group
+    ).raw_cells["flow_detail"] == "project-1"
+    assert runtime.scopes == [first_scope, second_scope]
+
+
+def test_retired_project_failure_cannot_replace_verified_empty_scope(
+    loaded_window, qapp, monkeypatch
+) -> None:
+    window = loaded_window
+    old_scope = _Scope("acct", "org", "project-1", "flow")
+    runtime = _Runtime({"flow": _envelope(old_scope, marker="project-1")})
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project-1",
+        authorized_project_ids=("project-1", "project-2"),
+        scope_factory=_Scope,
+        mutation_factory=SimpleNamespace,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    generation = window._v2_cloud_authority_state.begin(old_scope)
+    listener_cancellations = []
+    monkeypatch.setattr(
+        window,
+        "_v2_cancel_cloud_change_listener",
+        lambda: listener_cancellations.append(True) or 1,
+    )
+
+    window._v2_retire_authoritative_view_request()
+    window._v2_cloud_project_id = ""
+    window._v2_cloud_selected_project_ids = ()
+    window._v2_publish_cloud_empty_state(
+        ViewMode.FLOW,
+        "No data for this project.",
+        tone="empty",
+    )
+    empty_hint = window.lbl_table_hint.text()
+
+    window._v2_on_authoritative_view_failed(
+        generation,
+        old_scope,
+        RuntimeError("late old-project failure"),
+    )
+    qapp.processEvents()
+
+    assert window.lbl_table_hint.text() == empty_hint
+    assert window._v2_dyn_grid.grid_model().rows() == []
+    assert window._v2_cloud_snapshot_worker is None
+    assert listener_cancellations == [True]
+
+
+def test_late_sse_for_previous_project_cannot_reload_current_scope(
+    loaded_window,
+    monkeypatch,
+) -> None:
+    window = loaded_window
+    old_scope = _Scope("acct", "org", "project-1", "flow")
+    window._v2_configure_cloud_runtime(
+        _Runtime({"flow": _envelope(old_scope)}),
+        account_id="acct",
+        org_id="org",
+        project_id="project-1",
+        authorized_project_ids=("project-1", "project-2"),
+        scope_factory=_Scope,
+        mutation_factory=SimpleNamespace,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    window._v2_cloud_project_id = "project-2"
+    window._v2_cloud_selected_project_ids = ("project-2",)
+    window._v2_cloud_change_generation = 7
+    window._v2_cloud_change_scope = old_scope
+    requests = []
+    monkeypatch.setattr(
+        window,
+        "_v2_request_authoritative_view",
+        lambda mode=None: requests.append(mode) or True,
+    )
+
+    window._v2_on_cloud_scope_changed(
+        7,
+        old_scope,
+        SimpleNamespace(
+            scope=old_scope,
+            event_type="changed",
+            entity_type="flow",
+            payload={},
+        ),
+    )
+
+    assert requests == []
 
 
 def test_cloud_grid_fails_closed_when_financial_contract_is_missing(
@@ -1667,6 +1946,74 @@ def test_cloud_grid_fails_closed_when_financial_contract_is_missing(
     assert window._v2_dyn_grid.grid_model().rowCount() == 0
     assert window._v2_dyn_grid._footer_model.rowCount() == 0
     assert runtime.discarded == [scope]
+
+
+def test_local_presentation_failure_keeps_verified_rows_and_snapshot(
+    loaded_window,
+    qapp,
+    monkeypatch,
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _editable_flow_envelope(scope)})
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+
+    snapshot = window._v2_cloud_snapshot
+    base_rows_before = [
+        (row.row_id, dict(row.cells), dict(row.raw_cells))
+        for row in window._v2_base_grid_rows
+    ]
+    rows_before = [
+        (row.row_id, dict(row.cells), dict(row.raw_cells))
+        for row in window._v2_dyn_grid.grid_model().rows()
+    ]
+    assert rows_before
+
+    def fail_local_presentation(*_args, **_kwargs):
+        raise CloudFinancialDisplayError("local display contract mismatch")
+
+    original_binding = window._v2_cloud_financial_binding
+    monkeypatch.setattr(window, "_v2_cloud_financial_binding", fail_local_presentation)
+
+    assert window._v2_apply_current_cloud_rows_locally() is True
+    qapp.processEvents()
+
+    assert window._v2_cloud_snapshot is snapshot
+    assert [
+        (row.row_id, dict(row.cells), dict(row.raw_cells))
+        for row in window._v2_dyn_grid.grid_model().rows()
+    ] == rows_before
+    assert [
+        (row.row_id, dict(row.cells), dict(row.raw_cells))
+        for row in window._v2_base_grid_rows
+    ] == base_rows_before
+    assert runtime.discarded == []
+    assert window._v2_cloud_publication_error == ""
+    assert window._v2_cloud_local_presentation_error
+    assert t("status.cloud.financial_invalid").split("{error}", 1)[0] in (
+        window.lbl_table_hint.text()
+    )
+    assert "local display contract mismatch" not in window.lbl_table_hint.text()
+    assert not window._v2_data_state_banner.isHidden()
+
+    monkeypatch.setattr(window, "_v2_cloud_financial_binding", original_binding)
+    assert window._v2_apply_current_cloud_rows_locally() is True
+    qapp.processEvents()
+
+    assert window._v2_cloud_snapshot is snapshot
+    assert window._v2_cloud_local_presentation_error == ""
+    assert window._v2_cloud_publication_error == ""
+    assert window._v2_data_state_banner.isHidden()
 
 
 @pytest.mark.parametrize(
@@ -2382,6 +2729,7 @@ def _wait_until(qapp, predicate, timeout: float = 3.0) -> bool:
 
 def test_snapshot_refresh_hides_previous_revision_until_atomic_publish(loaded_window, qapp) -> None:
     window = loaded_window
+    window._v2_flow_group_by_cost_code = False
     scope = _Scope("acct", "org", "project", "flow")
     runtime = _BlockingSnapshotRuntime({"flow": _envelope(scope)})
     window._v2_configure_cloud_runtime(
@@ -2481,7 +2829,10 @@ def test_returning_to_verified_scope_keeps_its_rows_during_manifest_revalidation
     qapp.processEvents()
 
     assert window._v2_cloud_snapshot is cached_flow
-    assert window._v2_dyn_grid.grid_model().rows()[0].raw_cells["marker"] == "FLOW-CACHED"
+    cached_leaf = next(
+        row for row in window._v2_dyn_grid.grid_model().rows() if not row.is_group
+    )
+    assert cached_leaf.raw_cells["marker"] == "FLOW-CACHED"
     assert window._v2_data_state_progress.isHidden()
 
     blocking_runtime.release_snapshot.set()
@@ -2496,6 +2847,7 @@ def test_real_view_switch_entry_routes_all_14_modes_without_local_presenter(
     loaded_window, qapp, monkeypatch
 ) -> None:
     window = loaded_window
+    window._v2_flow_group_by_cost_code = False
     scopes = [_Scope("acct", "org", "project", mode.value) for mode in ViewMode]
     runtime = _Runtime({scope.view_key: _envelope(scope) for scope in scopes})
     window._v2_configure_cloud_runtime(
@@ -2556,6 +2908,656 @@ def test_real_view_switch_entry_routes_all_14_modes_without_local_presenter(
             assert window._v2_dyn_grid.grid_model()._mode == mode
 
     assert [scope.view_key for scope in runtime.scopes] == list(CLOUD_VIEW_KEYS)
+
+
+def test_revisiting_loaded_view_is_local_and_does_not_download_again(
+    loaded_window, qapp, monkeypatch
+) -> None:
+    window = loaded_window
+    flow = _Scope("acct", "org", "project", "flow")
+    supplier = _Scope("acct", "org", "project", "supplier")
+    supplier_payload = _payload(
+        supplier,
+        rows=[
+            _row("supplier-alpha", values={"supplier_name": "Alpha"}),
+            _row("supplier-beta", values={"supplier_name": "Beta"}),
+        ],
+    )
+    runtime = _Runtime(
+        {
+            "flow": _envelope(flow),
+            "supplier": _Envelope(
+                _Manifest(supplier, "supplier:r1", _hash(supplier_payload), 7),
+                supplier_payload,
+            ),
+        }
+    )
+    load_calls = 0
+    original_load = runtime.load_authoritative_snapshot
+
+    def load_snapshot(scope):
+        nonlocal load_calls
+        load_calls += 1
+        return original_load(scope)
+
+    monkeypatch.setattr(runtime, "load_authoritative_snapshot", load_snapshot)
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+        mutation_factory=SimpleNamespace,
+    )
+
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(
+        qapp,
+        lambda: window._v2_cloud_snapshot is not None
+        and window._v2_cloud_snapshot.scope.view_key == "flow",
+    )
+    window._v2_on_view_mode_changed(ViewMode.SUPPLIER)
+    assert _wait_until(
+        qapp,
+        lambda: window._v2_cloud_snapshot is not None
+        and window._v2_cloud_snapshot.scope.view_key == "supplier",
+    )
+    assert load_calls == 2
+
+    window._v2_grid_header_filters = {
+        "supplier_name": HeaderFilterSpec(
+            column_key="supplier_name",
+            selected_values={"Alpha", "Beta"},
+        )
+    }
+    window._v2_grid_header_sorts = {"supplier_name": "desc"}
+    window._v2_apply_header_filters()
+    assert [
+        row.cells["supplier_name"] for row in window._v2_dyn_grid.grid_model().rows()
+    ] == ["Beta", "Alpha"]
+
+    window._v2_on_view_mode_changed(ViewMode.FLOW)
+    qapp.processEvents()
+    assert window._v2_cloud_snapshot.scope.view_key == "flow"
+    assert load_calls == 2
+
+    # Cached and fresh publications must reapply saved local presentation;
+    # they must not repaint raw rows under stale filter/sort markers.
+    window._v2_on_view_mode_changed(ViewMode.SUPPLIER)
+    qapp.processEvents()
+    assert [
+        row.cells["supplier_name"] for row in window._v2_dyn_grid.grid_model().rows()
+    ] == ["Beta", "Alpha"]
+    assert load_calls == 2
+
+    refreshed_payload = _payload(
+        supplier,
+        rows=[
+            _row("supplier-alpha", values={"supplier_name": "Alpha"}),
+            _row("supplier-beta", values={"supplier_name": "Beta"}),
+            _row("supplier-gamma", values={"supplier_name": "Gamma"}),
+        ],
+    )
+    runtime.envelopes["supplier"] = _Envelope(
+        _Manifest(supplier, "supplier:r2", _hash(refreshed_payload), 8),
+        refreshed_payload,
+    )
+    window._v2_cloud_authority_state.invalidate(supplier)
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(
+        qapp,
+        lambda: window._v2_cloud_snapshot is not None
+        and window._v2_cloud_snapshot.revision == "supplier:r2",
+    )
+    assert [
+        row.cells["supplier_name"] for row in window._v2_dyn_grid.grid_model().rows()
+    ] == ["Beta", "Alpha"]
+    assert load_calls == 3
+
+    window._v2_on_view_mode_changed(ViewMode.FLOW)
+    qapp.processEvents()
+    assert window._v2_cloud_snapshot.scope.view_key == "flow"
+    assert load_calls == 3
+
+
+def test_cached_view_restore_cancels_unrelated_worker_without_downloading(
+    loaded_window, qapp, monkeypatch
+) -> None:
+    window = loaded_window
+    flow = _Scope("acct", "org", "project", "flow")
+    supplier = _Scope("acct", "org", "project", "supplier")
+    runtime = _Runtime({"flow": _envelope(flow), "supplier": _envelope(supplier)})
+    load_calls = 0
+    original_load = runtime.load_authoritative_snapshot
+
+    def load_snapshot(scope):
+        nonlocal load_calls
+        load_calls += 1
+        return original_load(scope)
+
+    monkeypatch.setattr(runtime, "load_authoritative_snapshot", load_snapshot)
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+        mutation_factory=SimpleNamespace,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    window._v2_on_view_mode_changed(ViewMode.SUPPLIER)
+    assert _wait_until(
+        qapp,
+        lambda: window._v2_cloud_snapshot is not None
+        and window._v2_cloud_snapshot.scope.view_key == "supplier",
+    )
+
+    class _UnrelatedWorker:
+        def __init__(self):
+            self.cancelled = False
+            self._scope = supplier
+
+        def isRunning(self):
+            return True
+
+        def cancel(self):
+            self.cancelled = True
+
+    worker = _UnrelatedWorker()
+    window._v2_cloud_snapshot_worker = worker
+
+    window._v2_on_view_mode_changed(ViewMode.FLOW)
+    qapp.processEvents()
+
+    assert worker.cancelled is True
+    assert window._v2_cloud_snapshot.scope.view_key == "flow"
+    assert load_calls == 2
+
+
+def test_session_loss_never_restores_cached_rows_or_listener(
+    loaded_window, qapp, monkeypatch
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _envelope(scope)})
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+        mutation_factory=SimpleNamespace,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    listener_calls = []
+    monkeypatch.setattr(
+        window,
+        "_v2_ensure_cloud_change_listener",
+        lambda *args: listener_calls.append(args),
+    )
+    window._v2_cloud_session_loss_applied = True
+    window._v2_cloud_fail_closed_reason = "session expired"
+
+    assert window._v2_restore_cached_authoritative_view(ViewMode.FLOW) is False
+    assert listener_calls == []
+
+
+def test_queued_snapshot_completion_after_session_loss_is_ignored(
+    loaded_window, qapp, monkeypatch
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _envelope(scope)})
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+        mutation_factory=SimpleNamespace,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    listener_calls = []
+    monkeypatch.setattr(
+        window,
+        "_v2_ensure_cloud_change_listener",
+        lambda *args: listener_calls.append(args),
+    )
+
+    assert window._v2_request_authoritative_view()
+    worker = window._v2_cloud_snapshot_worker
+    assert worker is not None
+    assert worker.wait(5_000)
+    assert window._v2_cloud_snapshot is None
+
+    window._v2_on_cloud_session_lost(
+        {"reason_code": "invalid_token", "diagnostics_id": "diag-session-loss"}
+    )
+    terminal_hint = window.lbl_table_hint.text()
+    qapp.processEvents()
+
+    window._v2_on_cloud_session_boundary({"active": True, "user_id": "acct"})
+    qapp.processEvents()
+
+    assert window._v2_cloud_snapshot is None
+    assert window._v2_dyn_grid.grid_model().rows() == []
+    assert window.lbl_table_hint.text() == terminal_hint
+    assert listener_calls == []
+
+
+def test_flow_group_and_split_visibility_are_local_and_zero_download(
+    loaded_window, qapp, monkeypatch
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _envelope(scope)})
+    load_calls = 0
+    original_load = runtime.load_authoritative_snapshot
+
+    def load_snapshot(request_scope):
+        nonlocal load_calls
+        load_calls += 1
+        return original_load(request_scope)
+
+    monkeypatch.setattr(runtime, "load_authoritative_snapshot", load_snapshot)
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+        mutation_factory=SimpleNamespace,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    window._v2_on_flow_group_cost_toggled(False)
+    window._v2_on_flow_group_cost_toggled(True)
+    assert load_calls == 0
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    assert load_calls == 1
+    initial_ids = [row.row_id for row in window._v2_dyn_grid.grid_model().rows()]
+    assert len(initial_ids) == 2
+    assert window._v2_dyn_grid.grid_model().outline_groups() == {0: (1, 1)}
+    window._v2_dyn_grid._on_outline_toggle(0)
+    assert window._v2_dyn_grid.isRowHidden(1)
+
+    window._v2_on_flow_group_cost_toggled(False)
+    ungrouped_ids = [row.row_id for row in window._v2_dyn_grid.grid_model().rows()]
+    window._v2_on_toolbar_action("splits.show", {})
+    window._v2_on_toolbar_action("splits.hide", {})
+    window._v2_on_flow_group_cost_toggled(True)
+    qapp.processEvents()
+
+    assert load_calls == 1
+    assert runtime.scopes == [scope]
+    assert ungrouped_ids == ["flow-row"]
+    assert window._v2_dyn_grid.grid_model().rowCount() == 2
+    assert window._v2_dyn_grid.isRowHidden(1)
+
+
+def test_flow_project_source_and_status_filters_use_contract_fields_locally(
+    loaded_window, qapp, monkeypatch
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _envelope(scope)})
+    load_calls = 0
+    original_load = runtime.load_authoritative_snapshot
+
+    def load_snapshot(request_scope):
+        nonlocal load_calls
+        load_calls += 1
+        return original_load(request_scope)
+
+    monkeypatch.setattr(runtime, "load_authoritative_snapshot", load_snapshot)
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+        mutation_factory=SimpleNamespace,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+
+    rows = [
+        GridRow(
+            row_id="flow-alpha",
+            record_id=-1,
+            level=0,
+            cells={"flow_detail": "Alpha"},
+            raw_cells={
+                "project_name": "Project Alpha",
+                "recognized_project_name": "Project Alpha",
+                "flow_type": "Speed Lark",
+                "flow_status": "Approved",
+            },
+        ),
+        GridRow(
+            row_id="flow-beta",
+            record_id=-1,
+            level=0,
+            cells={"flow_detail": "Beta"},
+            raw_cells={
+                "project_name": "Project Beta",
+                "recognized_project_name": "Project Beta",
+                "flow_type": "Ramp",
+                "flow_status": "Pending",
+            },
+        ),
+    ]
+    window._v2_base_grid_rows = rows
+
+    class _ProjectState:
+        selected_names = {"Project Alpha"}
+        mode = "include"
+        match_mode = "exact"
+
+        def is_empty(self):
+            return False
+
+    window._v2_project_filter = SimpleNamespace(state=lambda: _ProjectState())
+    window._v2_combo_panel = None
+    window._v2_flow_group_by_cost_code = False
+    monkeypatch.setattr(window, "_v2_persist_active_filters", lambda: None)
+    monkeypatch.setattr(window, "selected_sources", lambda: ["Speed Lark"])
+    monkeypatch.setattr(window, "selected_statuses", lambda: ["Approved"])
+    monkeypatch.setattr(
+        window,
+        "_v2_cloud_financial_binding",
+        lambda *_args, **_kwargs: (SimpleNamespace(), None),
+    )
+    monkeypatch.setattr(window, "_v2_publish_cloud_financial_surfaces", lambda _display: None)
+
+    window._v2_apply_filters_impl()
+
+    assert [
+        row.row_id for row in window._v2_dyn_grid.grid_model().rows()
+    ] == ["flow-alpha"]
+    assert load_calls == 1
+
+    refreshed_payload = _payload(
+        scope,
+        rows=[
+            _row(
+                "flow-alpha",
+                values={
+                    "flow_detail": "Alpha refreshed",
+                    "project_name": "Project Alpha",
+                    "recognized_project_name": "Project Alpha",
+                    "flow_type": "Speed Lark",
+                    "flow_status": "Approved",
+                },
+            ),
+            _row(
+                "flow-beta",
+                values={
+                    "flow_detail": "Beta refreshed",
+                    "project_name": "Project Beta",
+                    "recognized_project_name": "Project Beta",
+                    "flow_type": "Ramp",
+                    "flow_status": "Pending",
+                },
+            ),
+        ],
+    )
+    runtime.envelopes["flow"] = _Envelope(
+        _Manifest(scope, "flow:r2", _hash(refreshed_payload), 8),
+        refreshed_payload,
+    )
+    window._v2_cloud_authority_state.invalidate(scope)
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(
+        qapp,
+        lambda: getattr(window._v2_cloud_snapshot, "revision", "") == "flow:r2",
+    )
+
+    visible_rows = [
+        row for row in window._v2_dyn_grid.grid_model().rows() if not row.is_group
+    ]
+    assert len(visible_rows) == 1
+    assert visible_rows[0].raw_cells["project_name"] == "Project Alpha"
+    assert visible_rows[0].raw_cells["flow_type"] == "Speed Lark"
+    assert load_calls == 2
+
+
+def test_cloud_flow_local_presentation_hides_parents_then_groups_leaves(
+    loaded_window,
+) -> None:
+    window = loaded_window
+    parent = GridRow(
+        row_id="parent",
+        record_id=7,
+        level=1,
+        is_group=True,
+        raw_cells={
+            "_source_recognized_cost_code": "01-00-0000",
+            "flow_amount": 100,
+            "split_amount": 100,
+        },
+    )
+    first = GridRow(
+        row_id="leaf-1",
+        record_id=7,
+        level=2,
+        parent_row_key="parent",
+        raw_cells={
+            "_source_recognized_cost_code": "01-00-0000",
+            "recognized_cost_code_desc": "General",
+            "flow_amount": 100,
+            "split_amount": 40,
+        },
+    )
+    second = GridRow(
+        row_id="leaf-2",
+        record_id=7,
+        level=2,
+        parent_row_key="parent",
+        raw_cells={
+            "_source_recognized_cost_code": "01-00-0000",
+            "recognized_cost_code_desc": "General",
+            "flow_amount": 100,
+            "split_amount": 60,
+        },
+    )
+    canonical = [parent, first, second]
+    window._v2_hide_split_rows = True
+    window._v2_flow_group_by_cost_code = True
+    window._v2_cloud_row_metadata = {
+        "parent": {"kind": "canonical"},
+        "leaf-1": {"kind": "canonical"},
+        "leaf-2": {"kind": "canonical"},
+    }
+    window._v2_cloud_derived_row_ids = set()
+
+    display, flat_layout = window._v2_cloud_local_display_rows(
+        canonical,
+        ViewMode.FLOW,
+        False,
+        complete=True,
+    )
+
+    assert [row.row_id for row in canonical] == ["parent", "leaf-1", "leaf-2"]
+    assert all("::local-cost-code::" in row.row_id for row in display[1:])
+    assert display[0].is_group is True
+    assert display[0].cells["flow_amount"] == "100.00"
+    assert display[0].cells["split_amount"] == "100.00"
+    assert all(row.parent_row_key == display[0].row_id for row in display[1:])
+    assert [row.level for row in display[1:]] == [2, 2]
+    assert all(row.raw_cells["_canonical_row_id"].startswith("leaf-") for row in display[1:])
+    first_derived_ids = {row.row_id for row in display[1:]}
+    expected_metadata_ids = {"parent", "leaf-1", "leaf-2", *first_derived_ids}
+    assert set(window._v2_cloud_row_metadata) == expected_metadata_ids
+    reordered, _ = window._v2_cloud_local_display_rows(
+        [parent, second, first],
+        ViewMode.FLOW,
+        False,
+        complete=True,
+    )
+    assert {row.row_id for row in reordered[1:]} == first_derived_ids
+    assert set(window._v2_cloud_row_metadata) == expected_metadata_ids
+    display[1].raw_cells["flow_amount"] = 999
+    assert first.raw_cells["flow_amount"] == 100
+    assert flat_layout is False
+
+    incomplete, _flat_layout = window._v2_cloud_local_display_rows(
+        canonical,
+        ViewMode.FLOW,
+        False,
+        complete=False,
+    )
+    assert incomplete[0].cells["flow_amount"] == ""
+    assert incomplete[0].cells["split_amount"] == ""
+    assert incomplete[0].raw_cells["flow_amount"] is None
+    assert incomplete[0].raw_cells["split_amount"] is None
+
+
+def test_flow_local_filter_working_set_survives_presentation_toggles_without_download(
+    loaded_window,
+    qapp,
+    monkeypatch,
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _envelope(scope)})
+    load_calls = 0
+    original_load = runtime.load_authoritative_snapshot
+
+    def load_snapshot(request_scope):
+        nonlocal load_calls
+        load_calls += 1
+        return original_load(request_scope)
+
+    monkeypatch.setattr(runtime, "load_authoritative_snapshot", load_snapshot)
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+        mutation_factory=SimpleNamespace,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    base_rows = [
+        GridRow(
+            row_id="flow-alpha",
+            record_id=1,
+            level=1,
+            cells={"flow_detail": "Alpha", "recognized_cost_code": "01-00-0000"},
+            raw_cells={
+                "flow_detail": "Alpha",
+                "recognized_cost_code": "01-00-0000",
+            },
+        ),
+        GridRow(
+            row_id="flow-beta",
+            record_id=2,
+            level=1,
+            cells={"flow_detail": "Beta", "recognized_cost_code": "01-00-0000"},
+            raw_cells={
+                "flow_detail": "Beta",
+                "recognized_cost_code": "01-00-0000",
+            },
+        ),
+    ]
+    window._v2_base_grid_rows = list(base_rows)
+    window._v2_cloud_flow_base_rows = list(base_rows)
+    window._v2_cloud_flow_base_total_count = len(base_rows)
+    window._v2_cloud_flow_base_next_cursor = ""
+    window._v2_cloud_flow_base_verified_complete = True
+    monkeypatch.setattr(
+        window,
+        "_v2_cloud_financial_binding",
+        lambda *_args, **_kwargs: (SimpleNamespace(), None),
+    )
+    monkeypatch.setattr(window, "_v2_publish_cloud_financial_surfaces", lambda _display: None)
+
+    window._v2_grid_header_filters = {
+        "flow_detail": HeaderFilterSpec(
+            column_key="flow_detail",
+            selected_values={"Alpha"},
+        )
+    }
+    window._v2_apply_header_filters()
+    assert load_calls == 1
+    assert {
+        row.raw_cells.get("_canonical_row_id")
+        for row in window._v2_dyn_grid.grid_model().rows()
+        if not row.is_group
+    } == {"flow-alpha"}
+
+    window._v2_grid_header_filters = {}
+    window._v2_grid_header_sorts = {"flow_detail": "desc"}
+    window._v2_apply_header_filters()
+    assert load_calls == 1
+    assert [
+        row.raw_cells.get("_canonical_row_id")
+        for row in window._v2_dyn_grid.grid_model().rows()
+        if not row.is_group
+    ] == ["flow-beta", "flow-alpha"]
+
+    window._v2_on_flow_group_cost_toggled(False)
+    window._v2_on_flow_group_cost_toggled(True)
+    qapp.processEvents()
+
+    assert load_calls == 1
+    assert [
+        row.raw_cells.get("_canonical_row_id")
+        for row in window._v2_dyn_grid.grid_model().rows()
+        if not row.is_group
+    ] == ["flow-beta", "flow-alpha"]
+
+
+def test_cloud_flow_local_grouping_counts_multi_code_rows_once(
+    loaded_window,
+) -> None:
+    window = loaded_window
+    row = GridRow(
+        row_id="multi",
+        record_id=12,
+        level=1,
+        raw_cells={
+            "_source_recognized_cost_code": "01-00-0000 | 02-00-0000",
+            "flow_amount": 50,
+            "split_amount": 50,
+        },
+    )
+    window._v2_hide_split_rows = False
+    window._v2_flow_group_by_cost_code = True
+
+    display, _flat_layout = window._v2_cloud_local_display_rows(
+        [row],
+        ViewMode.FLOW,
+        True,
+        complete=True,
+    )
+
+    children = [candidate for candidate in display if not candidate.is_group]
+    headers = [candidate for candidate in display if candidate.is_group]
+    assert len(children) == 1
+    assert len(headers) == 1
+    assert {candidate.raw_cells["_canonical_row_id"] for candidate in children} == {
+        "multi"
+    }
+    assert headers[0].raw_cells["recognized_cost_code"] == "01-00-0000"
+    assert headers[0].raw_cells["flow_amount"] == 50
+    assert headers[0].raw_cells["split_amount"] == 50
 
 
 def test_grid_cell_edit_entry_submits_cloud_mutation_and_never_writes_local_business_state(
@@ -2770,26 +3772,32 @@ def test_cloud_analysis_local_sinks_fail_closed_before_any_sqlite_access(
     assert window.lbl_table_hint.text() == t("status.cloud.local_authority_disabled")
 
 
-def test_cloud_column_preferences_never_touch_local_cache_or_sqlite(
+def test_display_preferences_are_device_local_and_never_reload_cloud_rows(
     loaded_window, qapp, monkeypatch
 ) -> None:
-    from costflow.services.cloud_runtime import canonical_preferences_hash
-
     window = loaded_window
     scope = _Scope("acct", "org", "project", "flow")
     envelope = _envelope(scope)
-    envelope.payload["preferences"]["preferences"] = {
-        "hidden_columns": ["adjustment_log"],
-        "frozen_columns_by_mode": {"flow": 1},
-    }
-    envelope.payload["preferences"]["content_hash"] = canonical_preferences_hash(
-        envelope.payload["preferences"]
-    )
     envelope = _Envelope(
         _Manifest(scope, "flow:r1", _hash(envelope.payload), 7),
         envelope.payload,
     )
     runtime = _Runtime({"flow": envelope})
+    load_calls = 0
+    original_load = runtime.load_authoritative_snapshot
+
+    def load_snapshot(request_scope):
+        nonlocal load_calls
+        load_calls += 1
+        return original_load(request_scope)
+
+    monkeypatch.setattr(runtime, "load_authoritative_snapshot", load_snapshot)
+    local_prefs = {}
+    monkeypatch.setattr(
+        window._costflow_cache,
+        "set_user_pref",
+        lambda key, value: local_prefs.__setitem__(key, value),
+    )
     window._v2_configure_cloud_runtime(
         runtime,
         account_id="acct",
@@ -2802,43 +3810,20 @@ def test_cloud_column_preferences_never_touch_local_cache_or_sqlite(
     window._v2_view_mode = ViewMode.FLOW
     assert window._v2_request_authoritative_view()
     assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
-    monkeypatch.setattr(
-        window._costflow_cache,
-        "set_user_pref",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(
-            AssertionError("cloud preference wrote local cache")
-        ),
-    )
-    monkeypatch.setattr(
-        "costflow.services.project_views.ColumnPreferenceService.set_hidden_columns",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(
-            AssertionError("cloud preference wrote SQLite")
-        ),
-    )
-    monkeypatch.setattr(
-        "costflow.services.project_views.ColumnPreferenceService.set_view_preferences",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(
-            AssertionError("cloud preference wrote SQLite")
-        ),
-    )
-
-    assert window._v2_display_pref_get("frozen_columns_by_mode") == {"flow": 1}
     window._v2_hidden_keys = {"adjustment_log", "project_name"}
     window._v2_persist_hidden_keys()
+    window._toggle_row_height(True)
+    window._toggle_row_height(False)
+    window.show_search_dialog()
+    qapp.processEvents()
 
-    assert _wait_until(qapp, lambda: len(runtime.mutations) == 1)
-    command = runtime.mutations[0]
-    assert command.operation == "upsert"
-    assert command.entity_type == "user_column_pref"
-    assert command.entity_id == "flow"
-    assert command.expected_revision == "pref-flow-r1"
-    assert command.payload == {
-        "view_key": "flow",
-        "preferences": {
-            "hidden_columns": ["adjustment_log", "project_name"],
-            "frozen_columns_by_mode": {"flow": 1},
-        },
-    }
+    assert local_prefs["hidden_columns_by_mode"]["flow"] == [
+        "adjustment_log",
+        "project_name",
+    ]
+    assert runtime.mutations == []
+    assert load_calls == 1
+    window.search_dialog.close()
 
 
 def test_freeze_is_device_local_and_does_not_reload_cloud_rows(
@@ -2885,7 +3870,121 @@ def test_freeze_is_device_local_and_does_not_reload_cloud_rows(
     assert load_calls == 1
 
 
-def test_cloud_preferences_coalesce_while_refreshing_without_clearing_verified_rows(
+def test_cost_code_outline_is_local_and_survives_cached_view_revisit(
+    loaded_window, qapp, monkeypatch
+) -> None:
+    window = loaded_window
+    cost_scope = _Scope("acct", "org", "project", "cost_code")
+    supplier_scope = _Scope("acct", "org", "project", "supplier")
+    header_geometry = {
+        "row_kind": "header",
+        "level": 0,
+        "is_group": True,
+        "shared_columns": sorted(COST_CODE_SHARED_COLUMNS),
+        "span_overrides": {
+            field: "budget" for field in COST_CODE_BUDGET_SPAN_FIELDS
+        },
+        "footer_own": {field: 0 for field in COST_CODE_FOOTER_FIELDS},
+    }
+    cost_payload = _payload(
+        cost_scope,
+        rows=[
+            _row(
+                "cost-l1",
+                values={
+                    "cc_code": "01-00-0000",
+                    "row_id": "cost-l1",
+                    "cost_code_level": 1,
+                    "merge_group": "cost-l1",
+                    **header_geometry,
+                },
+            ),
+            _row(
+                "cost-l2",
+                values={
+                    "cc_code": "01-10-0000",
+                    "row_id": "cost-l2",
+                    "parent_row_key": "cost-l1",
+                    "cost_code_level": 2,
+                    "merge_group": "cost-l2",
+                    **header_geometry,
+                },
+            ),
+            _row(
+                "cost-l3",
+                values={
+                    "cc_code": "01-10-0010",
+                    "row_id": "cost-l3",
+                    "parent_row_key": "cost-l2",
+                    "cost_code_level": 3,
+                    "merge_group": "cost-l3",
+                    **header_geometry,
+                },
+            ),
+        ],
+    )
+    runtime = _Runtime(
+        {
+            "cost_code": _Envelope(
+                _Manifest(cost_scope, "cost-code:r1", _hash(cost_payload), 7),
+                cost_payload,
+            ),
+            "supplier": _envelope(supplier_scope),
+        }
+    )
+    load_calls = 0
+    original_load = runtime.load_authoritative_snapshot
+
+    def load_snapshot(scope):
+        nonlocal load_calls
+        load_calls += 1
+        return original_load(scope)
+
+    monkeypatch.setattr(runtime, "load_authoritative_snapshot", load_snapshot)
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+        mutation_factory=SimpleNamespace,
+    )
+    window._v2_view_mode = ViewMode.COST_CODE
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(
+        qapp,
+        lambda: getattr(window._v2_cloud_snapshot, "revision", "") == "cost-code:r1",
+    ), (
+        window.lbl_table_hint.text(),
+        getattr(window, "_v2_cloud_publication_error", ""),
+        getattr(window, "_v2_cloud_snapshot_state_descriptor", {}),
+    )
+    assert load_calls == 1
+
+    window._v2_dyn_grid._on_outline_toggle(0)
+    qapp.processEvents()
+    assert window._v2_dyn_grid.isRowHidden(1)
+    assert window._v2_dyn_grid.isRowHidden(2)
+    assert load_calls == 1
+
+    window._v2_on_view_mode_changed(ViewMode.SUPPLIER)
+    assert _wait_until(
+        qapp,
+        lambda: getattr(window._v2_cloud_snapshot, "scope", None) == supplier_scope,
+    )
+    assert load_calls == 2
+    window._v2_on_view_mode_changed(ViewMode.COST_CODE)
+    qapp.processEvents()
+
+    assert getattr(window._v2_cloud_snapshot, "scope", None) == cost_scope
+    assert window._v2_dyn_grid.isRowHidden(1)
+    assert window._v2_dyn_grid.isRowHidden(2)
+    assert load_calls == 2
+    assert runtime.mutations == []
+
+
+def test_legacy_cloud_preferences_coalesce_without_reloading_business_rows(
     loaded_window, qapp, monkeypatch
 ) -> None:
     from costflow.services.cloud_runtime import canonical_preferences_hash
@@ -2905,16 +4004,11 @@ def test_cloud_preferences_coalesce_while_refreshing_without_clearing_verified_r
     )
     runtime = _BlockingMutationRuntime({"flow": envelope})
     load_calls = 0
-    refresh_started = threading.Event()
-    release_refresh = threading.Event()
 
     def load_snapshot(request_scope):
         nonlocal load_calls
         load_calls += 1
         runtime.scopes.append(request_scope)
-        if load_calls == 2:
-            refresh_started.set()
-            assert release_refresh.wait(5.0)
         return runtime.envelopes[request_scope.view_key]
 
     monkeypatch.setattr(runtime, "load_authoritative_snapshot", load_snapshot)
@@ -2933,15 +4027,18 @@ def test_cloud_preferences_coalesce_while_refreshing_without_clearing_verified_r
     verified_rows = list(window._v2_dyn_grid.grid_model().rows())
     assert verified_rows
 
-    window._v2_display_pref_set("frozen_columns_by_mode", {"flow": 2})
+    assert window._v2_submit_cloud_preference_patch(
+        view_key="flow",
+        patch={"frozen_columns_by_mode": {"flow": 2}},
+    )
     assert runtime.first_mutation_started.wait(5.0)
-    window._v2_display_pref_set("frozen_columns_by_mode", {"flow": 0})
+    assert window._v2_submit_cloud_preference_patch(
+        view_key="flow",
+        patch={"frozen_columns_by_mode": {"flow": 0}},
+    )
     assert window._v2_dyn_grid.grid_model().rows() == verified_rows
 
     runtime.release_first_mutation.set()
-    assert _wait_until(qapp, refresh_started.is_set)
-    assert window._v2_dyn_grid.grid_model().rows() == verified_rows
-    release_refresh.set()
     assert _wait_until(qapp, lambda: len(runtime.mutations) == 2)
     assert _wait_until(
         qapp,
@@ -2952,6 +4049,172 @@ def test_cloud_preferences_coalesce_while_refreshing_without_clearing_verified_r
         "frozen_columns_by_mode"
     ] == {"flow": 0}
     assert window._v2_dyn_grid.grid_model().rows() == verified_rows
+    assert load_calls == 1
+    assert window._v2_cloud_snapshot.preferences["frozen_columns_by_mode"] == {
+        "flow": 0
+    }
+
+
+def test_late_cloud_preference_ack_never_reloads_business_rows(
+    loaded_window, qapp, monkeypatch
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _BlockingMutationRuntime({"flow": _envelope(scope)})
+    load_calls = 0
+
+    def load_snapshot(request_scope):
+        nonlocal load_calls
+        load_calls += 1
+        return runtime.envelopes[request_scope.view_key]
+
+    monkeypatch.setattr(runtime, "load_authoritative_snapshot", load_snapshot)
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+        mutation_factory=SimpleNamespace,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+
+    assert window._v2_submit_cloud_preference_patch(
+        view_key="flow",
+        patch={"frozen_columns_by_mode": {"flow": 2}},
+    )
+    assert runtime.first_mutation_started.wait(5.0)
+    window._v2_cloud_snapshot = None
+    runtime.release_first_mutation.set()
+    assert _wait_until(
+        qapp,
+        lambda: window.__dict__.get("_v2_cloud_active_mutation") is None,
+    )
+    assert load_calls == 1
+
+
+def test_column_group_toggle_is_device_local_and_zero_business_reloads(
+    loaded_window, qapp, monkeypatch
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _envelope(scope)})
+    load_calls = 0
+    original_load = runtime.load_authoritative_snapshot
+
+    def load_snapshot(request_scope):
+        nonlocal load_calls
+        load_calls += 1
+        return original_load(request_scope)
+
+    monkeypatch.setattr(runtime, "load_authoritative_snapshot", load_snapshot)
+    local_prefs = {}
+    monkeypatch.setattr(
+        window._costflow_cache,
+        "set_user_pref",
+        lambda key, value: local_prefs.__setitem__(key, value),
+    )
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+        mutation_factory=SimpleNamespace,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+
+    window._v2_on_group_toggle("dyn_code_band")
+    qapp.processEvents()
+
+    assert load_calls == 1
+    assert runtime.mutations == []
+    assert "dyn_code_band" in local_prefs["collapsed_groups_by_mode"]["flow"]
+    assert "flow" in local_prefs["collapse_hidden_by_mode"]
+    assert "flow" in local_prefs["hidden_columns_by_mode"]
+
+
+def test_cost_code_group_toggle_preserves_frozen_scroll_anchor_without_reload(
+    loaded_window, qapp, monkeypatch
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "cost_code")
+    runtime = _Runtime({"cost_code": _envelope(scope)})
+    load_calls = 0
+    original_load = runtime.load_authoritative_snapshot
+
+    def load_snapshot(request_scope):
+        nonlocal load_calls
+        load_calls += 1
+        return original_load(request_scope)
+
+    monkeypatch.setattr(runtime, "load_authoritative_snapshot", load_snapshot)
+    monkeypatch.setattr(window._costflow_cache, "set_user_pref", lambda *_args: None)
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+        mutation_factory=SimpleNamespace,
+    )
+    window._v2_view_mode = ViewMode.COST_CODE
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+
+    grid = window._v2_dyn_grid
+    window._v2_frozen_count_by_mode[ViewMode.COST_CODE.value] = 2
+    grid.set_frozen_count(2)
+    for column in grid._visible_logical_columns():
+        grid.setColumnWidth(column, 140)
+    grid.resize(620, 260)
+    grid.show()
+    qapp.processEvents()
+    grid.horizontalScrollBar().setValue(grid.horizontalScrollBar().maximum())
+    qapp.processEvents()
+    before = grid._capture_frozen_scroll_anchor()
+    assert before is not None
+    assert grid.horizontalScrollBar().value() > 0
+
+    window._v2_on_group_toggle("budget_band")
+    qapp.processEvents()
+
+    after = grid._capture_frozen_scroll_anchor()
+    assert after is not None
+    assert after["anchor_key"] == before["anchor_key"]
+    assert grid.horizontalScrollBar().value() in grid._frozen_scroll_boundaries
+    assert grid._footer_view.horizontalScrollBar().value() == grid.horizontalScrollBar().value()
+    assert load_calls == 1
+    assert runtime.mutations == []
+
+
+def test_scoped_revalidation_keeps_project_catalog_until_session_boundary(
+    loaded_window,
+) -> None:
+    window = loaded_window
+    catalog = {"project": {"project_id": "project", "project_name": "Project"}}
+    window._nav_cloud_project_catalog = dict(catalog)
+    window._nav_cloud_project_catalog_revision = "catalog-r1"
+
+    window._v2_clear_scoped_workbench_authority("data changed")
+
+    assert window._nav_cloud_project_catalog == catalog
+    assert window._nav_cloud_project_catalog_revision == "catalog-r1"
+
+    window._v2_clear_scoped_workbench_authority(
+        "session ended",
+        clear_navigation_catalog=True,
+    )
+
+    assert window._nav_cloud_project_catalog == {}
+    assert window._nav_cloud_project_catalog_revision == ""
 
 
 def test_payment_composite_uses_only_server_widget_payload(
@@ -3440,7 +4703,12 @@ def test_failed_cloud_view_entry_clears_prior_rows_and_disables_editing(
         set_language("en")
         window._v2_retranslate_ui()
         qapp.processEvents()
-        assert "Cloud data unavailable" in window.lbl_table_hint.text()
+        from costflow.services.i18n import t_for_language
+
+        assert (
+            t_for_language("status.cloud.data_unavailable", "en").split("{error}", 1)[0]
+            in window.lbl_table_hint.text()
+        )
         assert "diagnostics ID" in window.lbl_table_hint.text()
         assert "loading" not in window.lbl_table_hint.text().casefold()
         assert window.lbl_table_hint.text() == window._v2_data_state_banner.text()
@@ -3495,7 +4763,9 @@ def test_session_loss_retranslates_as_terminal_error_without_reload(
         window._v2_retranslate_ui()
         qapp.processEvents()
 
-        assert "Cloud session closed" in window.lbl_table_hint.text()
+        assert t("status.cloud.session_closed").split("{reason}", 1)[0] in (
+            window.lbl_table_hint.text()
+        )
         assert "diag-session-loss" in window.lbl_table_hint.text()
         assert "loading" not in window.lbl_table_hint.text().casefold()
         assert window.lbl_table_hint.text() == window._v2_data_state_banner.text()
@@ -3635,6 +4905,8 @@ def test_hierarchical_flow_continuation_rebuilds_verified_cumulative_snapshot(
     from costflow.services.cloud_runtime import canonical_flow_content_hash
 
     scope = _Scope("acct", "org", "project", "flow")
+    loaded_window._v2_flow_group_by_cost_code = False
+    loaded_window._v2_hide_split_rows = False
     first_rows = (
         _row(
             "group-1",
@@ -3908,8 +5180,10 @@ def test_incomplete_authoritative_view_clears_stale_rows_and_explains_reason(
     )
 
     assert window._v2_request_authoritative_view()
-    assert _wait_until(qapp, lambda: "当前项目范围尚未完整" in window.lbl_table_hint.text())
-    assert "云端数据不完整" in window.lbl_table_hint.text()
+    assert _wait_until(
+        qapp,
+        lambda: t("status.cloud.data_incomplete") in window.lbl_table_hint.text(),
+    )
     assert "scope.project_coverage" not in window.lbl_table_hint.text()
     assert window._v2_dyn_grid.grid_model().rows() == []
     assert window._v2_cloud_snapshot is None
@@ -3924,7 +5198,7 @@ def test_incomplete_authoritative_view_clears_stale_rows_and_explains_reason(
         window._v2_retranslate_ui()
         qapp.processEvents()
         assert "Cloud data is incomplete" in window.lbl_table_hint.text()
-        assert "the current project scope is incomplete" in window.lbl_table_hint.text()
+        assert "scope.project_coverage" not in window.lbl_table_hint.text()
         assert "Cloud data is incomplete" in window._v2_data_state_banner.text()
     finally:
         set_language(previous)
@@ -4174,8 +5448,12 @@ def test_invalid_composite_revision_clears_snapshot_and_prior_action_descriptors
     assert window._v2_request_authoritative_view()
     assert _wait_until(
         qapp,
-        lambda: "成本报告显示数据不完整" in window.lbl_table_hint.text(),
+        lambda: window._v2_cloud_snapshot_worker is None,
     )
+    assert window._v2_cloud_snapshot is None
+    assert t("status.cloud.cost_report_lifecycle_invalid") in (
+        window.lbl_table_hint.text()
+    ), window.lbl_table_hint.text()
 
     assert window._v2_cloud_snapshot is None
     assert window._v2_cloud_cost_report_actions == {}
@@ -4190,6 +5468,7 @@ def test_incomplete_authoritative_view_preserves_verified_partial_rows_read_only
     loaded_window, qapp
 ) -> None:
     window = loaded_window
+    window._v2_flow_group_by_cost_code = False
     scope = _Scope("acct", "org", "project", "flow")
     payload = copy.deepcopy(_envelope(scope, marker="verified-partial").payload)
     payload["complete"] = False
@@ -4232,6 +5511,7 @@ def test_transient_manifest_failure_keeps_verified_cached_scope_visible(
     loaded_window, qapp
 ) -> None:
     window = loaded_window
+    window._v2_flow_group_by_cost_code = False
     scope = _Scope("acct", "org", "project", "flow")
     runtime = _Runtime({"flow": _envelope(scope, marker="verified-cache")})
     window._v2_configure_cloud_runtime(
@@ -5084,6 +6364,7 @@ def test_authoritative_user_entry_repaints_published_rows_after_event_loop_turn(
     loaded_window, qapp
 ) -> None:
     window = loaded_window
+    window._v2_flow_group_by_cost_code = False
     scope = _Scope("acct", "org", "project", "flow")
     runtime = _Runtime({"flow": _envelope(scope, marker="cloud")})
     observer = _AuthoritativePaintObserver(window._v2_dyn_grid)
@@ -5426,7 +6707,11 @@ def test_scope_change_listener_reloads_verified_authority_and_ignores_event_payl
         qapp,
         lambda: (
             window._v2_cloud_snapshot is not None
-            and window._v2_dyn_grid.grid_model().rows()[0].raw_cells["marker"] == "verified-refresh"
+            and any(
+                not row.is_group
+                and row.raw_cells.get("marker") == "verified-refresh"
+                for row in window._v2_dyn_grid.grid_model().rows()
+            )
         ),
     )
     assert "verified-refresh" in published_markers
@@ -5466,6 +6751,7 @@ def test_listener_disconnect_does_not_stale_current_mutation_refresh(
     loaded_window, qapp, monkeypatch
 ) -> None:
     window = loaded_window
+    window._v2_flow_group_by_cost_code = False
     scope = _Scope("acct", "org", "S0014", "flow")
     runtime = _StreamingRuntime({"flow": _envelope(scope, marker="initial")})
     window._v2_configure_cloud_runtime(
@@ -5591,7 +6877,7 @@ def test_automatic_session_registration_clears_every_qt_authority_before_reload(
     monkeypatch.setattr(
         window,
         "_v2_clear_scoped_workbench_authority",
-        lambda _reason: cleared.append("scoped"),
+        lambda _reason, **_kwargs: cleared.append("scoped"),
     )
     monkeypatch.setattr(
         window,
@@ -5703,6 +6989,133 @@ def test_scoped_bundle_worker_publishes_only_one_complete_verified_set(qapp) -> 
     assert tuple(scope.view_key for scope in runtime.scopes) == tuple(mode.value for mode in modes)
 
 
+def test_navigation_catalog_load_is_background_atomic_and_reopens_pending_picker(
+    loaded_window,
+    qapp,
+    monkeypatch,
+) -> None:
+    window = loaded_window
+    catalog_scope = _Scope("acct", "org", "__org__", "project_info")
+    payload = _payload(
+        catalog_scope,
+        rows=[
+            _row(
+                "project:P1",
+                entity_type="project_profile",
+                entity_id="P1",
+                values={
+                    "project_info_project_id": "P1",
+                    "project_info_project_name": "Project One",
+                    "project_info_project_type": "SFH",
+                    "project_info_cost_owner": "Owner A",
+                },
+            )
+        ],
+        presentation={"metadata": {"project_ids": ["P1"]}},
+    )
+    runtime = _Runtime(
+        {
+            "project_info": _Envelope(
+                _Manifest(catalog_scope, "project-info:r2", _hash(payload), 8),
+                payload,
+            )
+        }
+    )
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="current-project",
+        authorized_project_ids=("current-project", "P1"),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    current_snapshot = object()
+    window._v2_cloud_snapshot = current_snapshot
+    current_stack_widget = window._v2_center_stack.currentWidget()
+    current_row_ids = tuple(
+        row.row_id for row in window._v2_dyn_grid.grid_model().rows()
+    )
+    opened = []
+    window._v2_pending_summary_filter_dialog = True
+    monkeypatch.setattr(
+        window,
+        "_v2_open_summary_display_filter_dialog",
+        lambda: opened.append(True),
+    )
+
+    assert window._v2_request_navigation_project_catalog()
+    assert _wait_until(
+        qapp,
+        lambda: window.__dict__.get("_nav_cloud_project_catalog_revision")
+        == "project-info:r2",
+    )
+    assert _wait_until(qapp, lambda: opened == [True])
+
+    assert runtime.scopes == [catalog_scope]
+    assert window._v2_cloud_project_id == "current-project"
+    assert window._v2_cloud_selected_project_ids == ("current-project",)
+    assert window._v2_view_mode == ViewMode.FLOW
+    assert window._v2_cloud_snapshot is current_snapshot
+    assert window._v2_center_stack.currentWidget() is current_stack_widget
+    assert tuple(row.row_id for row in window._v2_dyn_grid.grid_model().rows()) == current_row_ids
+    assert window._nav_cloud_project_catalog == {
+        "P1": {
+            "project_id": "P1",
+            "project_name": "Project One",
+            "project_type": "SFH",
+            "cost_owner": "Owner A",
+        }
+    }
+
+
+def test_navigation_catalog_failure_preserves_verified_catalog_and_current_scope(
+    loaded_window,
+    qapp,
+) -> None:
+    window = loaded_window
+    runtime = _Runtime({})
+
+    def fail_load(scope):
+        runtime.scopes.append(scope)
+        raise RuntimeError("directory temporarily unavailable")
+
+    runtime.load_authoritative_snapshot = fail_load
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="current-project",
+        authorized_project_ids=("current-project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    window._nav_cloud_project_catalog = {
+        "current-project": {
+            "project_id": "current-project",
+            "project_name": "Current Project",
+            "project_type": "SFH",
+            "cost_owner": "Owner A",
+        }
+    }
+    window._nav_cloud_project_catalog_revision = "catalog:r1"
+    original_catalog = copy.deepcopy(window._nav_cloud_project_catalog)
+    original_rows = tuple(row.row_id for row in window._v2_dyn_grid.grid_model().rows())
+
+    assert window._v2_request_navigation_project_catalog(force=True)
+    assert _wait_until(
+        qapp,
+        lambda: window.__dict__.get("_v2_navigation_catalog_request") is None,
+    )
+
+    assert window._v2_cloud_project_id == "current-project"
+    assert window._v2_cloud_selected_project_ids == ("current-project",)
+    assert window._v2_view_mode == ViewMode.FLOW
+    assert window._nav_cloud_project_catalog == original_catalog
+    assert window._nav_cloud_project_catalog_revision == "catalog:r1"
+    assert tuple(row.row_id for row in window._v2_dyn_grid.grid_model().rows()) == original_rows
+
+
 def test_listener_gap_revalidates_once_without_infinite_resubscribe(loaded_window, qapp) -> None:
     window = loaded_window
     scope = _Scope("acct", "org", "project", "flow")
@@ -5789,3 +7202,36 @@ def test_scope_session_and_window_transitions_cancel_stale_change_listeners(
     window.close()
     qapp.processEvents()
     assert _wait_until(qapp, replacement_subscription.stop_event.is_set)
+
+
+def test_late_listener_failure_cannot_blank_a_different_current_view(
+    loaded_window,
+    monkeypatch,
+) -> None:
+    window = loaded_window
+    old_scope = _Scope("acct", "org", "project", "flow")
+    window._v2_cloud_change_generation = 17
+    window._v2_cloud_change_scope = old_scope
+    window._v2_view_mode = ViewMode.SUPPLIER
+    published = []
+    reloaded = []
+    monkeypatch.setattr(
+        window,
+        "_v2_publish_cloud_empty_state",
+        lambda *args, **kwargs: published.append((args, kwargs)),
+    )
+    monkeypatch.setattr(
+        window,
+        "_v2_request_authoritative_view",
+        lambda *args, **kwargs: reloaded.append((args, kwargs)),
+    )
+
+    window._v2_on_cloud_change_listener_failed(
+        17,
+        old_scope,
+        RuntimeError("late listener failure"),
+    )
+
+    assert published == []
+    assert reloaded == []
+    assert window._v2_cloud_change_scope == old_scope

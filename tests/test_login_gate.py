@@ -1829,7 +1829,8 @@ def test_cloud_startup_macro_arms_authority_before_show_and_close_fails_closed()
         def _v2_clear_cloud_publication_state(self, mode):
             self.cleared_modes.append(mode)
 
-        def _v2_publish_cloud_empty_state(self, mode, message):
+        def _v2_publish_cloud_empty_state(self, mode, message, *, tone="error"):
+            del tone
             self._v2_clear_cloud_publication_state(mode)
             self.empty_message = str(message)
 

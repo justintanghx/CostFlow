@@ -109,11 +109,38 @@ class FrozenSingleControlTest(unittest.TestCase):
     def test_frozen_survives_apply_state_refresh(self):
         self.g.set_frozen_count(2)
         self.g.horizontalScrollBar().setValue(80)
-        self.assertGreater(self.g.horizontalScrollBar().value(), 0)
+        before = self.g.horizontalScrollBar().value()
+        self.assertGreater(before, 0)
+        before_anchor = self.g._capture_frozen_scroll_anchor()["anchor_key"]
         self.g.apply_state(rows=_cc_rows(), mode=ViewMode.COST_CODE, frozen_count=2)
         vis = self.g._visible_logical_columns()
         self.assertEqual(self.g._header._frozen_cols, vis[:2])
-        self.assertEqual(self.g.horizontalScrollBar().value(), 0)
+        self.assertEqual(
+            self.g._capture_frozen_scroll_anchor()["anchor_key"],
+            before_anchor,
+        )
+        self.assertIn(
+            self.g.horizontalScrollBar().value(),
+            self.g._frozen_scroll_boundaries,
+        )
+
+    def test_same_schema_authoritative_refresh_preserves_frozen_column_anchor(self):
+        self.g.set_frozen_count(2)
+        self.g.horizontalScrollBar().setValue(80)
+        before = self.g.horizontalScrollBar().value()
+        self.assertGreater(before, 0)
+
+        self.g.apply_authoritative_rows(
+            rows=_cc_rows(),
+            mode=ViewMode.COST_CODE,
+            frozen_count=2,
+        )
+
+        self.assertEqual(self.g.horizontalScrollBar().value(), before)
+        self.assertEqual(
+            self.g._footer_view.horizontalScrollBar().value(),
+            before,
+        )
 
     def test_frozen_cell_rect_fixed_under_hscroll(self):
         vis = self.g._visible_logical_columns()
@@ -128,6 +155,52 @@ class FrozenSingleControlTest(unittest.TestCase):
         # 对照: 非冻结列的 visualRect 横滚后 x 变(确有横滚发生)。
         non = self.g._model.index(0, vis[3])
         self.assertIsNone(self.g.frozen_cell_rect(non))  # 非冻结列无固定 rect
+
+    def test_horizontal_scroll_uses_whole_column_boundaries_beside_frozen_strip(self):
+        vis = self.g._visible_logical_columns()
+        self.g.set_frozen_count(2)
+        divider = sum(self.g.columnWidth(column) for column in vis[:2])
+
+        # A pixel movement that previously exposed the tail of a column under
+        # the frozen strip must advance to the next complete column instead.
+        self.g.horizontalScrollBar().setValue(37)
+        _app.processEvents()
+        self.assertIn(
+            self.g.horizontalScrollBar().value(),
+            self.g._frozen_scroll_boundaries,
+        )
+        for column in vis[2:]:
+            left = self.g.columnViewportPosition(column)
+            right = left + self.g.columnWidth(column)
+            self.assertFalse(left < divider < right)
+
+        # The rounded-up maximum may leave a small blank strip, but the final
+        # column itself must be fully visible rather than clipped.
+        self._scroll_to_right()
+        last = vis[-1]
+        last_left = self.g.columnViewportPosition(last)
+        self.assertGreaterEqual(last_left, divider)
+        self.assertLessEqual(last_left + self.g.columnWidth(last), self.g.viewport().width())
+
+    def test_overwide_final_column_has_a_terminal_stop_for_its_right_edge(self):
+        vis = self.g._visible_logical_columns()
+        self.g.set_frozen_count(2)
+        divider = sum(self.g.columnWidth(column) for column in vis[:2])
+        pane_width = self.g.viewport().width() - divider
+        last = vis[-1]
+        self.g.setColumnWidth(last, pane_width + 240)
+        self.g._rebuild_frozen_scroll_plan()
+
+        self._scroll_to_right()
+
+        self.assertIn(
+            self.g.horizontalScrollBar().value(),
+            self.g._frozen_scroll_boundaries,
+        )
+        self.assertLessEqual(
+            self.g.columnViewportPosition(last) + self.g.columnWidth(last),
+            self.g.viewport().width(),
+        )
 
     def test_indexat_maps_frozen_strip_after_scroll(self):
         vis = self.g._visible_logical_columns()
@@ -331,6 +404,20 @@ class FrozenPaintTableViewCountModeTest(unittest.TestCase):
         v.close()
         v.deleteLater()
 
+    def test_count_mode_scroll_also_snaps_to_complete_columns(self):
+        v = self._view()
+        v.set_frozen_count(2)
+        divider = v.columnWidth(0) + v.columnWidth(1)
+        v.horizontalScrollBar().setValue(37)
+        _app.processEvents()
+        self.assertIn(v.horizontalScrollBar().value(), v._frozen_scroll_boundaries)
+        for column in range(2, v.model().columnCount()):
+            left = v.columnViewportPosition(column)
+            right = left + v.columnWidth(column)
+            self.assertFalse(left < divider < right)
+        v.close()
+        v.deleteLater()
+
 
 class FrozenScrollModeTest(unittest.TestCase):
     """横滚 per-pixel(根治「半截断开列」), 合计带同 px 跟随。单控件下仍保留这两条几何前提。"""
@@ -347,7 +434,10 @@ class FrozenScrollModeTest(unittest.TestCase):
         g.set_view_mode(ViewMode.COST_CODE)
         g.set_rows(_cc_rows())
         g.horizontalScrollBar().setValue(80)
-        self.assertEqual(g._footer_view.horizontalScrollBar().value(), 80)
+        self.assertEqual(
+            g._footer_view.horizontalScrollBar().value(),
+            g.horizontalScrollBar().value(),
+        )
 
 
 if __name__ == "__main__":

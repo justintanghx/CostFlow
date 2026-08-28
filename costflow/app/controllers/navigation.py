@@ -14,8 +14,8 @@ from __future__ import annotations
 
 # 视角 → (内容页眉标题, 副标题)。premium 卡片式数据区的页眉文案。
 _VIEW_HEADER = {
-    "cost_summary": ("成本汇总", "跨项目成本大盘"),
-    "project_info": ("项目信息", "项目主数据与面积信息"),
+    "cost_summary": ("成本汇总", "所有项目成本汇总"),
+    "project_info": ("项目信息", "项目资料和面积信息"),
     "project_budget": ("项目预算", "各项目预算工作簿"),
     "cost_code": ("科目视角", "按 Cost Code 的动态成本"),
     "contract_ledger": ("合同台账", "合同与变更台账"),
@@ -88,13 +88,30 @@ class NavigationMixin:
             if self._nav_populate_cloud_scope_items(scope_type):
                 return
             self._nav_pending_dynamic_branch = str(scope_type or "")
+            if str(
+                getattr(self, "_nav_cloud_project_catalog_revision", "") or ""
+            ).strip():
+                # A revision-bound empty directory is a completed empty result;
+                # repeatedly clicking the local picker must not redownload it.
+                self._nav_complete_pending_dynamic_branch()
+                return
             hint = getattr(self, "lbl_table_hint", None)
             if hint is not None:
                 from costflow.services.i18n import t
 
                 hint.setText(t("status.cloud.loading_scope_catalog"))
                 hint.setStyleSheet("color: #b06000; font-weight: bold;")
-            self._v2_on_toolbar_action("view.cost_summary", {})
+            # Navigation is a picker concern.  Load the complete organization
+            # directory independently so the current project/view and its
+            # verified rows remain visible while that read is in flight.
+            request_catalog = getattr(
+                self,
+                "_v2_request_navigation_project_catalog",
+                None,
+            )
+            if callable(request_catalog) and request_catalog():
+                return
+            self._nav_complete_pending_dynamic_branch()
             return
         try:
             from costflow.services.permissions import (
@@ -116,14 +133,24 @@ class NavigationMixin:
         return bool(callable(active) and active())
 
     def _nav_accept_cloud_catalog(self, rows, snapshot) -> None:
-        """Persist only the project dimensions from one verified cost-summary revision."""
+        """Persist project dimensions from one complete Project Info revision."""
         scope = getattr(snapshot, "scope", None)
-        if str(getattr(scope, "view_key", "") or "") != "cost_summary":
+        if (
+            str(getattr(scope, "view_key", "") or "") != "project_info"
+            or str(getattr(scope, "project_id", "") or "") != "__org__"
+            or tuple(getattr(scope, "project_ids", ()) or ())
+        ):
+            return
+        snapshot_state = str(getattr(snapshot, "state", "ready") or "ready")
+        total_count = int(getattr(snapshot, "total_count", len(rows)) or 0)
+        if snapshot_state not in {"ready", "verified_empty"}:
+            return
+        if snapshot_state == "verified_empty" and total_count != 0:
             return
         catalog: dict[str, dict[str, str]] = {}
         for row in rows:
             values = dict(getattr(row, "raw_cells", {}) or {})
-            project_id = str(values.get("summary_project_id") or "").strip()
+            project_id = str(values.get("project_info_project_id") or "").strip()
             if not project_id:
                 continue
             catalog[project_id] = {
@@ -132,9 +159,15 @@ class NavigationMixin:
                 # authoritative name must stay missing so the UI can fail
                 # visibly instead of silently presenting the number as the
                 # business identity.
-                "project_name": str(values.get("summary_project_name") or "").strip(),
-                "project_type": str(values.get("summary_project_type") or "").strip(),
-                "cost_owner": str(values.get("summary_cost_owner") or "").strip(),
+                "project_name": str(
+                    values.get("project_info_project_name") or ""
+                ).strip(),
+                "project_type": str(
+                    values.get("project_info_project_type") or ""
+                ).strip(),
+                "cost_owner": str(
+                    values.get("project_info_cost_owner") or ""
+                ).strip(),
             }
         self._nav_cloud_project_catalog = catalog
         self._nav_cloud_project_catalog_revision = str(
@@ -167,12 +200,24 @@ class NavigationMixin:
             return
         if self._nav_populate_cloud_scope_items(scope_type):
             return
+        # A verified empty Project Info result is a successful empty result, not a
+        # catalog outage.  Keep its neutral empty terminal instead of
+        # overwriting it with the red "project list unavailable" state.
+        if bool(getattr(self, "_v2_cloud_session_loss_applied", False)):
+            return
+        catalog_revision = str(
+            getattr(self, "_nav_cloud_project_catalog_revision", "") or ""
+        )
         hint = getattr(self, "lbl_table_hint", None)
         if hint is not None:
             from costflow.services.i18n import t
 
-            hint.setText(t("status.cloud.empty_scope_catalog"))
-            hint.setStyleSheet("color: #b3261e; font-weight: bold;")
+            if catalog_revision:
+                hint.setText(t("scope.verified_project_empty.message"))
+                hint.setStyleSheet("color: #107c41; font-weight: bold;")
+            else:
+                hint.setText(t("status.cloud.empty_scope_catalog"))
+                hint.setStyleSheet("color: #b3261e; font-weight: bold;")
 
     def _nav_on_scope_chosen(self, scope_type: str, scope_key: str) -> None:
         """选定具体类型/经办人(SFH / 汤怀鑫) → 弹第二侧边栏(该范围的项目列表)。"""
@@ -206,32 +251,8 @@ class NavigationMixin:
 
     def _nav_resolve_project_ids(self, scope) -> set:
         if self._nav_cloud_authority_active():
-            if scope is None:
-                return set()
-            if str(getattr(scope, "scope_type", "") or "") == "project_id":
-                requested = {
-                    str(value or "").strip()
-                    for value in scope.keys()
-                    if str(value or "").strip()
-                }
-                catalog = dict(getattr(self, "_nav_cloud_project_catalog", {}) or {})
-                return requested & set(catalog)
-            catalog = dict(getattr(self, "_nav_cloud_project_catalog", {}) or {})
-            field = (
-                "project_type"
-                if str(getattr(scope, "scope_type", "") or "") == "project_type"
-                else "cost_owner"
-            )
-            keys = {
-                str(value or "").strip()
-                for value in scope.keys()
-                if str(value or "").strip()
-            }
-            return {
-                project_id
-                for project_id, item in catalog.items()
-                if str(item.get(field) or "").strip() in keys
-            }
+            _status, project_ids = self._nav_cloud_scope_resolution(scope)
+            return project_ids
         db = getattr(self, "_costflow_db", None)
         if db is None or scope is None:
             return set()
@@ -242,6 +263,46 @@ class NavigationMixin:
         except Exception as e:  # noqa: BLE001
             print(f"_nav_resolve_project_ids warning: {e}")
             return set()
+
+    def _nav_cloud_scope_resolution(self, scope) -> tuple[str, set[str]]:
+        """Resolve a cloud scope without conflating empty and unavailable.
+
+        Project IDs remain storage handles; the verified catalog supplies the
+        business-name/dimension relationship.  The status lets callers keep a
+        successful zero-match result neutral while still failing closed when
+        the session or catalog is unavailable.
+        """
+
+        if bool(getattr(self, "_v2_cloud_session_loss_applied", False)):
+            return "session_invalid", set()
+        catalog_revision = str(
+            getattr(self, "_nav_cloud_project_catalog_revision", "") or ""
+        )
+        if not catalog_revision:
+            return "catalog_unavailable", set()
+        catalog = dict(getattr(self, "_nav_cloud_project_catalog", {}) or {})
+        if not catalog:
+            return "catalog_verified_empty", set()
+        if scope is None:
+            return "invalid_scope", set()
+        scope_type = str(getattr(scope, "scope_type", "") or "")
+        keys = {
+            str(value or "").strip()
+            for value in scope.keys()
+            if str(value or "").strip()
+        }
+        if not keys or scope_type not in {"project_id", "project_type", "cost_owner"}:
+            return "invalid_scope", set()
+        if scope_type == "project_id":
+            project_ids = keys & set(catalog)
+        else:
+            field = "project_type" if scope_type == "project_type" else "cost_owner"
+            project_ids = {
+                project_id
+                for project_id, item in catalog.items()
+                if str(item.get(field) or "").strip() in keys
+            }
+        return ("resolved", project_ids) if project_ids else ("scope_zero_match", set())
 
     def _nav_open_secondary(self, scope_type: str, scope_key: str) -> None:
         from costflow.services.scoped_views import Scope
@@ -428,26 +489,66 @@ class NavigationMixin:
         - 主数据(项目信息/合同台账/无流程付款): 走 _nav_filter_master_rows + _nav_scope。
         - 指标分析: 永远全局(组合全景), 即便从级联进入也不缩(owner 2026-06-14/06-17 拍板)。
         """
-        self._nav_scope = scope
-        self._nav_sub_mode = sub_mode
         if self._nav_cloud_authority_active():
-            project_ids = self._nav_resolve_project_ids(scope)
+            scope_status, project_ids = self._nav_cloud_scope_resolution(scope)
             if scope is not None and view_mode != "metrics" and not project_ids:
                 from costflow.services.i18n import t
                 from costflow.views.grid_columns import ViewMode
 
+                if scope_status == "session_invalid":
+                    # Session loss already published the precise sign-in state.
+                    # Do not overwrite it with a misleading project-scope error.
+                    return
+                if scope_status in {"catalog_unavailable", "invalid_scope"}:
+                    # Resolve first, commit second. A transient catalog failure
+                    # or malformed request must not destroy the valid project
+                    # and rows the user is already viewing.
+                    hint = getattr(self, "lbl_table_hint", None)
+                    if hint is not None:
+                        hint.setText(
+                            t(
+                                "scope.project_catalog_unavailable.message"
+                                if scope_status == "catalog_unavailable"
+                                else "scope.invalid.message"
+                            )
+                        )
+                        hint.setStyleSheet("color: #b3261e; font-weight: bold;")
+                    return
+                neutral_empty = scope_status in {
+                    "catalog_verified_empty",
+                    "scope_zero_match",
+                }
+                self._nav_scope = scope
+                self._nav_sub_mode = sub_mode
                 self._v2_cloud_project_id = ""
                 self._v2_cloud_selected_project_ids = ()
-                message = t("status.cloud.empty_scope_catalog")
+                retire = getattr(self, "_v2_retire_authoritative_view_request", None)
+                if callable(retire):
+                    retire()
+                message = t(
+                    "scope.verified_project_empty.message"
+                    if neutral_empty
+                    else "status.cloud.empty_scope_catalog"
+                )
                 publish = getattr(self, "_v2_publish_cloud_empty_state", None)
                 if callable(publish):
-                    publish(ViewMode(view_mode), message)
+                    publish(
+                        ViewMode(view_mode),
+                        message,
+                        tone="empty" if neutral_empty else "error",
+                    )
                 else:
                     hint = getattr(self, "lbl_table_hint", None)
                     if hint is not None:
                         hint.setText(message)
-                        hint.setStyleSheet("color: #b3261e; font-weight: bold;")
+                        hint.setStyleSheet(
+                            "color: #107c41; font-weight: bold;"
+                            if neutral_empty
+                            else "color: #b3261e; font-weight: bold;"
+                        )
                 return
+            self._nav_scope = scope
+            self._nav_sub_mode = sub_mode
             if view_mode == "metrics":
                 self._v2_cloud_project_id = "__org__"
                 self._v2_cloud_selected_project_ids = ()
@@ -462,6 +563,8 @@ class NavigationMixin:
             self._nav_update_header(view_mode)
             self._nav_animate_content()
             return
+        self._nav_scope = scope
+        self._nav_sub_mode = sub_mode
         pf = getattr(self, "_v2_project_filter", None)
         # 防 set_confirmed_names / apply_filters 触发 _v2_handle_project_filter_change 强切流程。
         self._v2_suppress_project_default_view = True
@@ -623,9 +726,15 @@ class NavigationMixin:
             self._v2_on_toolbar_action(f"view.{view_mode}", {})
         except Exception as e:  # noqa: BLE001
             print(f"_nav_apply view switch warning: {e}")
-        if old_view_mode == view_mode and hasattr(self, "_v2_refresh_grid"):
+        if (
+            old_view_mode == view_mode
+            and hasattr(self, "_v2_refresh_grid")
+            and not self._nav_cloud_authority_active()
+        ):
             try:
-                self._v2_refresh_grid()
+                repaint = getattr(self, "_v2_apply_current_cloud_rows_locally", None)
+                if not (callable(repaint) and repaint()):
+                    self._v2_refresh_grid()
             except Exception as e:  # noqa: BLE001
                 print(f"_nav_apply same-view refresh warning: {e}")
         # 同步侧边栏高亮。

@@ -113,6 +113,54 @@ class CloudAuthorityState:
         with self._lock:
             return self._snapshots.get(_scope_signature(scope))
 
+    def apply_preference_update(
+        self,
+        scope: Any,
+        *,
+        preferences: dict[str, Any],
+        revision: str,
+        event_sequence: int = 0,
+    ) -> ValidatedViewSnapshot | None:
+        """Update display preferences without invalidating business rows.
+
+        ``user_column_pref`` is a presentation-only mutation.  Re-reading the
+        complete business snapshot after it succeeds wastes bandwidth and can
+        overwrite the local layout that initiated the mutation.  The mutation
+        response already contains the saved preference revision, so update the
+        verified in-memory snapshot in place while leaving rows, projection
+        identity and business presentation untouched.
+        """
+
+        signature = _scope_signature(scope)
+        clean_revision = str(revision or "").strip()
+        if not clean_revision:
+            raise SnapshotValidationError("cloud preference revision is missing")
+        clean_preferences = dict(preferences or {})
+        with self._lock:
+            current = self._snapshots.get(signature)
+            if current is None:
+                return None
+            preference_envelope = {
+                "view_key": signature[3],
+                "preferences": clean_preferences,
+                "revision": clean_revision,
+            }
+            preference_envelope["content_hash"] = canonical_preferences_hash(
+                preference_envelope
+            )
+            payload = dict(current.payload)
+            payload["preferences"] = preference_envelope
+            updated = replace(
+                current,
+                payload=payload,
+                preferences=clean_preferences,
+                preferences_revision=clean_revision,
+                content_hash=canonical_snapshot_content_hash(payload),
+                event_sequence=max(current.event_sequence, int(event_sequence or 0)),
+            )
+            self._snapshots[signature] = updated
+            return updated
+
     def current_generation(self, scope: Any) -> int | None:
         """Return the active generation only when ``scope`` still owns it."""
         signature = _scope_signature(scope)

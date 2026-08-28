@@ -614,6 +614,17 @@ class GridModel(QAbstractTableModel):
         self._levels: list = []
         self._groups: dict = {}
         self._collapsed: set = set()
+        # Presentation state must survive the fail-closed loading publication
+        # (non-empty -> empty -> non-empty). Row indexes cannot survive a
+        # model reset, so remember collapsed groups by stable row identity and
+        # keep the sets separate for each view mode.
+        self._collapsed_row_ids_by_mode: dict[str, set[str]] = {}
+        # ``default_collapsed`` is only the initial state.  Remembering just
+        # the collapsed IDs loses the equally important user action of
+        # explicitly expanding one of those groups: the next local repaint
+        # would otherwise apply the default again and make the row appear to
+        # spring closed by itself.
+        self._expanded_row_ids_by_mode: dict[str, set[str]] = {}
         self._summary_row: int = -1  # 主网格合计走 footer 浮层, 无单一汇总体行
 
     def set_admin_edit_all(self, enabled: bool) -> None:
@@ -677,6 +688,10 @@ class GridModel(QAbstractTableModel):
         runtime_columns: Optional[Sequence[GridColumn]] = None,
     ) -> None:
         """Apply columns and rows in one reset to avoid Qt relayout storms."""
+        self._remember_collapsed_row_ids()
+        target_mode = mode if mode is not None else self._mode
+        preserve_collapsed = self._saved_collapsed_row_ids(target_mode)
+        preserve_expanded = self._saved_expanded_row_ids(target_mode)
         self.beginResetModel()
         if runtime_columns is not None:
             self._cols = list(runtime_columns)
@@ -687,14 +702,25 @@ class GridModel(QAbstractTableModel):
             self._cols = visible_columns(mode, self._hidden_keys)
             self._matrix_mode = False
         self._rows = list(rows)
-        self._recompute_outline()
+        self._recompute_outline(
+            preserve_collapsed_row_ids=preserve_collapsed,
+            preserve_expanded_row_ids=preserve_expanded,
+        )
         self.endResetModel()
+        self._remember_collapsed_row_ids()
 
     def set_rows(self, rows: Sequence[GridRow]) -> None:
+        self._remember_collapsed_row_ids()
+        preserve_collapsed = self._saved_collapsed_row_ids()
+        preserve_expanded = self._saved_expanded_row_ids()
         self.beginResetModel()
         self._rows = list(rows)
-        self._recompute_outline()
+        self._recompute_outline(
+            preserve_collapsed_row_ids=preserve_collapsed,
+            preserve_expanded_row_ids=preserve_expanded,
+        )
         self.endResetModel()
+        self._remember_collapsed_row_ids()
 
     def replace_flat_rows(self, rows: Sequence[GridRow]) -> None:
         """Replace an equal-shape flat snapshot without invalidating model indexes.
@@ -750,19 +776,83 @@ class GridModel(QAbstractTableModel):
                 [Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.EditRole],
             )
 
-    def _recompute_outline(self) -> None:
+    def _collapsed_row_ids(self) -> set[str]:
+        return {
+            str(self._rows[index].row_id)
+            for index in self._collapsed
+            if 0 <= index < len(self._rows) and str(self._rows[index].row_id or "")
+        }
+
+    @staticmethod
+    def _outline_mode_key(mode: ViewMode) -> str:
+        return str(getattr(mode, "value", mode))
+
+    def _saved_collapsed_row_ids(self, mode: ViewMode | None = None) -> set[str]:
+        key = self._outline_mode_key(mode if mode is not None else self._mode)
+        return set(self._collapsed_row_ids_by_mode.get(key, set()))
+
+    def _saved_expanded_row_ids(self, mode: ViewMode | None = None) -> set[str]:
+        key = self._outline_mode_key(mode if mode is not None else self._mode)
+        return set(self._expanded_row_ids_by_mode.get(key, set()))
+
+    def _remember_collapsed_row_ids(self) -> None:
+        # An empty publication is a transient loading/error surface, not a
+        # user request to expand every row. Do not overwrite the saved set
+        # until a real row collection is present again.
+        if not self._rows:
+            return
+        key = self._outline_mode_key(self._mode)
+        present_group_ids = {
+            str(self._rows[index].row_id)
+            for index in self._groups
+            if 0 <= index < len(self._rows) and str(self._rows[index].row_id or "")
+        }
+        # A local presentation can temporarily remove every synthetic outline
+        # header (for example, disabling FLOW grouping). That is not an expand
+        # command. Keep absent group identities, while replacing the state of
+        # groups that are actually present so a deliberate user expansion is
+        # still remembered.
+        if not present_group_ids:
+            return
+        remembered = set(self._collapsed_row_ids_by_mode.get(key, set()))
+        remembered.difference_update(present_group_ids)
+        current_collapsed = self._collapsed_row_ids()
+        remembered.update(current_collapsed)
+        self._collapsed_row_ids_by_mode[key] = remembered
+        expanded = set(self._expanded_row_ids_by_mode.get(key, set()))
+        expanded.difference_update(present_group_ids)
+        expanded.update(present_group_ids - current_collapsed)
+        expanded.difference_update(remembered)
+        self._expanded_row_ids_by_mode[key] = expanded
+
+    def _recompute_outline(
+        self,
+        *,
+        preserve_collapsed_row_ids: set[str] | None = None,
+        preserve_expanded_row_ids: set[str] | None = None,
+    ) -> None:
         """据各行 ``cost_code_level`` 重算折叠层级/分组(大改造III B1b)。
         无任何层级行 → 空分组(不折叠), 纵向表头退化为纯行号, 对旧视图零影响。
-        行集变化时折叠态复位(持久化由 Grid 控件层按视角负责)。"""
+        行集变化时按稳定 row_id 保留用户折叠态。"""
         self._levels = [int(getattr(r, "cost_code_level", 0) or 0) for r in self._rows]
         self._groups = compute_outline_groups(self._levels) if any(self._levels) else {}
         # Step B: 标了 default_collapsed 的开关行默认收起(如预算明细子节); 其余默认展开。
         # 不设该标记的行集合 → 空集(与旧行为完全一致, 零回归)。
+        expanded = set(preserve_expanded_row_ids or ())
         self._collapsed = {
             tr
             for tr in self._groups
-            if 0 <= tr < len(self._rows) and getattr(self._rows[tr], "default_collapsed", False)
+            if 0 <= tr < len(self._rows)
+            and getattr(self._rows[tr], "default_collapsed", False)
+            and str(self._rows[tr].row_id or "") not in expanded
         }
+        preserved = set(preserve_collapsed_row_ids or ())
+        if preserved:
+            self._collapsed.update(
+                index
+                for index in self._groups
+                if str(self._rows[index].row_id or "") in preserved
+            )
 
     def toggle_group(self, row: int) -> bool:
         """切换某折叠开关行的折叠态; 返回切换后是否折叠。非开关行返回 False 不动。"""
@@ -774,6 +864,7 @@ class GridModel(QAbstractTableModel):
         else:
             self._collapsed.add(row)
             collapsed = True
+        self._remember_collapsed_row_ids()
         self.headerDataChanged.emit(Qt.Orientation.Vertical, row, row)
         return collapsed
 
@@ -1603,6 +1694,72 @@ _OutlineCornerControl = OutlineCornerControl  # 兼容别名(主网格内部仍�
 FROZEN_DIVIDER_COLOR = "#107c41"  # 冻结区右缘竖线(品牌绿, 与旧 overlay 同色)
 
 
+def _frozen_scroll_plan(
+    view: QTableView,
+    frozen_cols: Sequence[int],
+    visible_cols: Sequence[int],
+) -> tuple[tuple[int, ...], int, int]:
+    """Return whole-column horizontal scroll stops for a painted frozen strip.
+
+    The table itself still scrolls in pixels, but while columns are frozen the
+    scroll value must land on the start of a non-frozen column. Otherwise a
+    partially scrolled column remains underneath the painted frozen strip and
+    its tail appears as a detached or misaligned column.
+
+    The maximum is rounded up to the next available column start. A small blank
+    area at the far right is preferable to clipping the final column.
+    """
+
+    visible = [int(column) for column in visible_cols]
+    frozen = [int(column) for column in frozen_cols]
+    non_frozen = visible[len(frozen) :]
+    frozen_width = sum(max(0, int(view.columnWidth(column))) for column in frozen)
+    pane_width = max(1, int(view.viewport().width()) - frozen_width)
+    if not non_frozen:
+        return (0,), 0, pane_width
+
+    starts = [0]
+    offset = 0
+    for column in non_frozen[:-1]:
+        offset += max(0, int(view.columnWidth(column)))
+        starts.append(offset)
+
+    total_width = sum(max(0, int(view.columnWidth(column))) for column in non_frozen)
+    natural_need = max(0, total_width - pane_width)
+    # A final column wider than the scrollable pane needs one terminal stop
+    # inside that column; otherwise its right edge can never be reached.  For
+    # ordinary columns we keep the whole-column-only stops so no detached tail
+    # can appear beside the frozen divider.
+    if int(view.columnWidth(non_frozen[-1])) > pane_width and natural_need not in starts:
+        starts.append(natural_need)
+        starts.sort()
+    maximum = starts[-1]
+    for boundary in starts:
+        if boundary >= natural_need:
+            maximum = boundary
+            break
+    boundaries = tuple(boundary for boundary in starts if boundary <= maximum) or (0,)
+    return boundaries, maximum, pane_width
+
+
+def _snap_frozen_scroll_value(
+    boundaries: Sequence[int],
+    raw_value: int,
+    previous_value: int,
+) -> int:
+    """Snap a pixel scrollbar movement to the next whole-column boundary."""
+
+    stops = tuple(sorted({max(0, int(value)) for value in boundaries})) or (0,)
+    raw = max(stops[0], min(int(raw_value), stops[-1]))
+    if raw in stops:
+        return raw
+    if raw > int(previous_value):
+        return next((stop for stop in stops if stop >= raw), stops[-1])
+    if raw < int(previous_value):
+        return next((stop for stop in reversed(stops) if stop <= raw), stops[0])
+    return min(stops, key=lambda stop: (abs(stop - raw), stop))
+
+
 def paint_frozen_columns(
     view: QTableView,
     frozen_cols: Sequence[int],
@@ -1780,8 +1937,12 @@ class _FrozenPaintTableView(QTableView):
         super().__init__(parent)
         self._frozen_provider: Optional[Callable[[], Sequence[int]]] = None
         self._frozen_n: int = 0
+        self._frozen_scroll_guard = False
+        self._frozen_scroll_boundaries: tuple[int, ...] = (0,)
+        self._frozen_scroll_value = 0
         self.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.horizontalScrollBar().valueChanged.connect(self._on_frozen_hscroll)
 
     def set_frozen_provider(self, fn: Optional[Callable[[], Sequence[int]]]) -> None:
         self._frozen_provider = fn
@@ -1808,8 +1969,10 @@ class _FrozenPaintTableView(QTableView):
         vis = self._visible_cols()
         self._frozen_n = max(0, min(int(n or 0), max(len(vis) - 1, 0)))
         if self._frozen_n > 0:
-            self.horizontalScrollBar().setValue(0)
+            self._frozen_scroll_value = 0
+            self._set_hscroll_value(0)
         self._sync_header_frozen()
+        self._rebuild_frozen_scroll_plan()
         self.viewport().update()
 
     def freeze_at_current(self) -> int:
@@ -1823,7 +1986,80 @@ class _FrozenPaintTableView(QTableView):
 
     def refresh(self) -> None:
         self._sync_header_frozen()
+        self._rebuild_frozen_scroll_plan()
         self.viewport().update()
+
+    def _set_hscroll_value(self, value: int) -> None:
+        self._frozen_scroll_guard = True
+        try:
+            self.horizontalScrollBar().setValue(int(value))
+        finally:
+            self._frozen_scroll_guard = False
+
+    def _rebuild_frozen_scroll_plan(self) -> None:
+        """Keep count-mode frozen scrolling on whole-column boundaries.
+
+        Provider-mode is controlled by the owning :class:`Grid`; it mirrors
+        that grid's range/value and must never normalize independently.
+        """
+
+        if self._frozen_provider is not None:
+            return
+        bar = self.horizontalScrollBar()
+        current = int(bar.value())
+        self._frozen_scroll_guard = True
+        try:
+            if self._frozen_n <= 0:
+                natural = max(
+                    0,
+                    sum(max(0, int(self.columnWidth(column))) for column in self._visible_cols())
+                    - max(1, int(self.viewport().width())),
+                )
+                self._frozen_scroll_boundaries = (0, natural) if natural else (0,)
+                bar.setRange(0, natural)
+                bar.setPageStep(max(1, int(self.viewport().width())))
+                target = max(0, min(current, natural))
+            else:
+                boundaries, maximum, page_step = _frozen_scroll_plan(
+                    self, self._frozen_cols(), self._visible_cols()
+                )
+                self._frozen_scroll_boundaries = boundaries
+                bar.setRange(0, maximum)
+                bar.setPageStep(page_step)
+                target = _snap_frozen_scroll_value(
+                    boundaries, current, self._frozen_scroll_value
+                )
+            bar.setValue(target)
+            self._frozen_scroll_value = target
+        finally:
+            self._frozen_scroll_guard = False
+
+    def _on_frozen_hscroll(self, raw_value: int) -> None:
+        if self._frozen_scroll_guard or self._frozen_provider is not None:
+            return
+        if self._frozen_n <= 0:
+            self._frozen_scroll_value = int(raw_value)
+            return
+        snapped = _snap_frozen_scroll_value(
+            self._frozen_scroll_boundaries,
+            int(raw_value),
+            self._frozen_scroll_value,
+        )
+        if snapped != int(raw_value):
+            self._set_hscroll_value(snapped)
+        self._frozen_scroll_value = snapped
+        self.viewport().update()
+        self.horizontalHeader().viewport().update()
+
+    def updateGeometries(self):  # type: ignore[override]
+        super().updateGeometries()
+        if hasattr(self, "_frozen_scroll_guard"):
+            self._rebuild_frozen_scroll_plan()
+
+    def resizeEvent(self, event):  # type: ignore[override]
+        super().resizeEvent(event)
+        if hasattr(self, "_frozen_scroll_guard"):
+            self._rebuild_frozen_scroll_plan()
 
     def _sync_header_frozen(self) -> None:
         if self._frozen_provider is not None:
@@ -1984,6 +2220,9 @@ class Grid(QTableView):
         # vertical scroll in lockstep with the main view. The user activates
         # this via Grid.set_frozen_count() from the toolbar.
         self._frozen_count: int = 0
+        self._frozen_scroll_guard = False
+        self._frozen_scroll_boundaries: tuple[int, ...] = (0,)
+        self._frozen_scroll_value = 0
         # 冻结 overlay 「延后核对」去重标志: 切视角/换列集/列宽批量变化后, 把核对推迟到本轮 Qt
         # 布局结束再做一次, 避免读到尚未定型的列宽 → overlay 错位(owner 报「偶尔错乱」的时序根因)。
         self._frozen_reconcile_pending = False
@@ -2093,9 +2332,6 @@ class Grid(QTableView):
             " gridline-color: #d9d9d9; }"
         )
         self._footer_view.hide()
-        self.horizontalScrollBar().valueChanged.connect(
-            self._footer_view.horizontalScrollBar().setValue
-        )
         # ★冻结列横滚自愈(owner 报「横滚时偶尔错乱」): 横滚不改列宽, 但主视图重绘后冻结 overlay
         # 可能被盖住/层级丢失。每次横滚把冻结 overlay(及合计冻结 overlay)重新提到最上, 永远盖住
         # 主视图最左列。只重提层级, 不重建列(省 per-pixel 开销)。
@@ -2116,6 +2352,7 @@ class Grid(QTableView):
         # 会让另一视角的冻结列“漏”到当前视角里。调用方（MainWindow._v2_apply_frozen_count_for_mode）
         # 会在 set_view_mode 之后按当前视角恢复正确的冻结数量。
         self._frozen_count = 0
+        self._frozen_scroll_value = 0
         self._frozen_view.hide()
         # 切换视角时退出矩阵模式,确保后续 set_rows 走静态 schema。
         self.clear_matrix_columns(refresh=False)
@@ -2128,6 +2365,7 @@ class Grid(QTableView):
             self.setColumnHidden(i, False)
             self._frozen_view.setColumnHidden(i, False)
         self._apply_column_widths()
+        self._rebuild_frozen_scroll_plan()
         self._apply_spans()
         self._sync_frozen_view()
         self._update_footer_geometry()
@@ -2148,6 +2386,7 @@ class Grid(QTableView):
         if groups:
             _GROUP_OVERRIDES.update(groups)
         self._frozen_count = 0
+        self._frozen_scroll_value = 0
         self._frozen_view.hide()
         self._model.set_runtime_columns(cols)
         self._footer_model.set_runtime_columns(cols)
@@ -2158,6 +2397,7 @@ class Grid(QTableView):
             self.setColumnHidden(i, False)
             self._frozen_view.setColumnHidden(i, False)
         self._apply_column_widths()
+        self._rebuild_frozen_scroll_plan()
         self._apply_spans()
         self._sync_frozen_view()
         self._update_footer_geometry()
@@ -2228,6 +2468,11 @@ class Grid(QTableView):
             return
         self._model.toggle_group(row)
         self._cc_row_level = 0  # 逐组手动折叠 → 非统一级别, 行级别按钮不高亮
+        self._levels_by_mode[self._mode_key(self._model._mode)] = (
+            0,
+            self._cc_col_level,
+        )
+        self._persist_cc_levels()
         self._apply_outline_visibility()
         self._update_footer_geometry()
         self._update_frozen_geometry()
@@ -2304,6 +2549,7 @@ class Grid(QTableView):
         model._collapsed = {
             t for t in groups if n >= 1 and (levels[t] if t < len(levels) else 0) >= n
         }
+        model._remember_collapsed_row_ids()
         # 修#10 hot loop: 40k 行折叠时镜像调用是纯浪费
         if _FROZEN_VIEW_MIRROR_OFF:
             for r in range(total):
@@ -2639,6 +2885,7 @@ class Grid(QTableView):
                 self._compensate_vertical_range()
         finally:
             self._in_update_geometries = False
+        self._rebuild_frozen_scroll_plan()
         self._update_footer_geometry()
         self._update_frozen_geometry()
 
@@ -2671,6 +2918,7 @@ class Grid(QTableView):
     ) -> None:
         """Batch a full grid refresh into the minimum number of model resets."""
         start = time.perf_counter()
+        frozen_scroll_anchor = self._capture_frozen_scroll_anchor()
         # 条7(owner): 合计行要「钉住」(不滚到底也一直可见)→ 用底部 pinned 浮层 _footer_view(M9 预留带
         # 机制), 不内嵌为末行(末行得滚到底才看见)。对齐靠 _update_footer_geometry 里的自愈: 合计带各列
         # 宽/隐藏每次都镜像主视图真实值, 与主表严丝合缝(同冻结 overlay 做法), 杜绝之前的列错位。
@@ -2702,14 +2950,6 @@ class Grid(QTableView):
             self._frozen_count = max(0, min(int(frozen_count), total))
         self.set_footer_row(footer)  # 条7: 钉住的底部合计浮层(自愈对齐, 不滚到底也可见)
         self._apply_column_widths()
-        if self._frozen_count > 0:
-            # ``apply_state`` restores the device-local freeze count directly
-            # instead of calling ``set_frozen_count``.  A view switch can
-            # therefore inherit the previous view's pixel scroll offset and
-            # expose only the tail of the first scrollable column beside the
-            # frozen divider.  Reset after the new schema/widths are final so
-            # every shared Grid view starts at an aligned freeze boundary.
-            self.horizontalScrollBar().setValue(0)
         self._apply_spans()
         self._sync_frozen_view()
         self._update_footer_geometry()
@@ -2723,6 +2963,7 @@ class Grid(QTableView):
                 self.apply_column_level(col_lv)
             if self._corner_has_rows() and 1 <= int(row_lv or 0) <= 4:
                 self.collapse_to_level(row_lv)
+        self._restore_frozen_scroll_anchor(frozen_scroll_anchor)
         try:
             from costflow.services import perf_log
 
@@ -2740,6 +2981,8 @@ class Grid(QTableView):
         hidden_keys: set[str] | None = None,
         flat_layout: bool = False,
         footer: GridRow | None = None,
+        frozen_count: int | None = None,
+        collapsed_groups: set[str] | None = None,
     ) -> None:
         """Atomically publish a cloud snapshot without legacy layout storms.
 
@@ -2747,7 +2990,12 @@ class Grid(QTableView):
         the cloud controller.  The grid only pins and exports that exact row;
         it never computes a second financial total.
         """
+        frozen_scroll_anchor = self._capture_frozen_scroll_anchor()
         target_columns = visible_columns(mode, set(hidden_keys or ()))
+        target_frozen_count = (
+            self._frozen_count if frozen_count is None else int(frozen_count)
+        )
+        target_frozen_count = max(0, min(target_frozen_count, len(target_columns)))
         target_keys = [column.key for column in target_columns]
         current_keys = [column.key for column in self._model._cols]
         footer_keys = [column.key for column in self._footer_model._cols]
@@ -2769,7 +3017,7 @@ class Grid(QTableView):
             same_schema
             and flat_layout
             and bool(getattr(self, "_authoritative_flat_layout", False))
-            and self._frozen_count == 0
+            and target_frozen_count == 0
             and len(current_rows) == len(rows)
         )
         if same_flat_rows:
@@ -2816,11 +3064,12 @@ class Grid(QTableView):
                 )
             self.viewport().update()
             self._outline_was_active = False
+            if collapsed_groups is not None:
+                self.set_collapsed_groups(collapsed_groups)
             self.set_footer_row(footer)
             return
         self.setUpdatesEnabled(False)
         try:
-            self._frozen_count = 0
             self._frozen_view.hide()
             if same_schema:
                 self._model.set_rows(rows)
@@ -2844,6 +3093,9 @@ class Grid(QTableView):
                     )
                     if self.columnWidth(index) != width:
                         self.setColumnWidth(index, width)
+            self._frozen_count = target_frozen_count
+            if collapsed_groups is not None:
+                self.set_collapsed_groups(collapsed_groups)
             self.set_footer_row(footer)
             self.clearSpans()
             if any(
@@ -2855,6 +3107,17 @@ class Grid(QTableView):
                 self._apply_outline_visibility()
             else:
                 self._outline_was_active = False
+            mode_key = self._mode_key(mode)
+            row_level, column_level = self._levels_by_mode.get(mode_key, (4, 4))
+            self._cc_row_level = row_level
+            self._cc_col_level = column_level
+            if self._corner_has_cols():
+                self.apply_column_level(column_level)
+            if self._corner_has_rows() and 1 <= int(row_level or 0) <= 4:
+                self.collapse_to_level(row_level)
+            self._sync_frozen_view()
+            self._update_footer_geometry()
+            self._restore_frozen_scroll_anchor(frozen_scroll_anchor)
         finally:
             self.setUpdatesEnabled(True)
         self._authoritative_flat_layout = bool(flat_layout)
@@ -2963,7 +3226,8 @@ class Grid(QTableView):
             # only its tail remains visible and the group header looks shifted.
             # Start the scrollable pane at its first column.  This is local
             # presentation geometry only and performs no cloud read or write.
-            self.horizontalScrollBar().setValue(0)
+            self._frozen_scroll_value = 0
+            self._set_hscroll_value(0)
         self._refresh_frozen()
 
     def _refresh_frozen(self) -> None:
@@ -2981,6 +3245,7 @@ class Grid(QTableView):
                 ffv.hide()
         except RuntimeError:
             pass
+        self._rebuild_frozen_scroll_plan()
         self.viewport().update()
         fv = getattr(self, "_footer_view", None)
         if fv is not None:
@@ -3073,17 +3338,182 @@ class Grid(QTableView):
         self.set_frozen_count(n)
         return self._frozen_count
 
-    def _on_hscroll(self, _value: int) -> None:
-        """横滚时把冻结 overlay 重新提到最上(z-order 自愈), 保证它永远盖在主视图最左列之上。
+    def _set_hscroll_value(self, value: int) -> None:
+        self._frozen_scroll_guard = True
+        try:
+            self.horizontalScrollBar().setValue(int(value))
+        finally:
+            self._frozen_scroll_guard = False
 
-        横滚不改变列宽 → 不需重建列/几何, 只重提层级, per-pixel 横滚也很轻。"""
+    def _capture_frozen_scroll_anchor(self) -> dict[str, object] | None:
+        """Capture the frozen pane by column identity before a local repaint.
+
+        A model reset can clamp Qt's pixel scrollbar to zero even when the view,
+        schema, and freeze identity are unchanged.  Keeping the first visible
+        scrollable column (plus an offset for an over-wide final column) makes
+        filter/sort/outline/column-layout repaints presentation-only instead of
+        appearing to undo the user's layout.
+        """
+
+        columns = self._model.columns()
+        visible = self._visible_logical_columns()
+        frozen = visible[: max(0, self._frozen_count)]
+        scrollable = visible[len(frozen) :]
+        if self._frozen_count <= 0 or not scrollable:
+            return None
+        value = max(0, int(self.horizontalScrollBar().value()))
+        offset = 0
+        anchor_position = 0
+        intra_column_offset = 0
+        for position, column in enumerate(scrollable):
+            width = max(1, int(self.columnWidth(column)))
+            if value < offset + width or position == len(scrollable) - 1:
+                anchor_position = position
+                intra_column_offset = max(0, value - offset)
+                break
+            offset += width
+        return {
+            "mode": self._mode_key(self._model._mode),
+            "schema": tuple(column.key for column in columns),
+            "frozen_keys": tuple(columns[column].key for column in frozen),
+            "scrollable_keys": tuple(columns[column].key for column in scrollable),
+            "anchor_key": columns[scrollable[anchor_position]].key,
+            "anchor_position": anchor_position,
+            "intra_column_offset": intra_column_offset,
+        }
+
+    def _restore_frozen_scroll_anchor(self, anchor: dict[str, object] | None) -> None:
+        """Restore a same-view frozen scroll anchor after rows/layout repaint."""
+
+        self._rebuild_frozen_scroll_plan()
         if self._frozen_count <= 0:
             return
-        if not self._frozen_view.isHidden():
-            self._frozen_view.raise_()
-        ffv = getattr(self, "_frozen_footer_view", None)
-        if ffv is not None and not ffv.isHidden():
-            ffv.raise_()
+        columns = self._model.columns()
+        visible = self._visible_logical_columns()
+        frozen = visible[: max(0, self._frozen_count)]
+        scrollable = visible[len(frozen) :]
+        same_identity = bool(anchor) and (
+            anchor.get("mode") == self._mode_key(self._model._mode)
+            and anchor.get("frozen_keys") == tuple(columns[column].key for column in frozen)
+        )
+        if not same_identity or not scrollable:
+            self._frozen_scroll_value = 0
+            self._set_hscroll_value(0)
+            self._sync_footer_hscroll()
+            return
+
+        current_by_key = {columns[column].key: column for column in scrollable}
+        anchor_key = str(anchor.get("anchor_key") or "")
+        chosen_key = anchor_key if anchor_key in current_by_key else ""
+        if not chosen_key:
+            old_keys = tuple(str(key) for key in anchor.get("scrollable_keys", ()))
+            old_position = max(0, int(anchor.get("anchor_position") or 0))
+            candidates = old_keys[old_position:] + tuple(reversed(old_keys[:old_position]))
+            chosen_key = next((key for key in candidates if key in current_by_key), "")
+        if not chosen_key:
+            self._frozen_scroll_value = 0
+            self._set_hscroll_value(0)
+            self._sync_footer_hscroll()
+            return
+
+        chosen_column = current_by_key[chosen_key]
+        target = 0
+        for column in scrollable:
+            if column == chosen_column:
+                break
+            target += max(0, int(self.columnWidth(column)))
+        if chosen_key == anchor_key:
+            target += max(0, int(anchor.get("intra_column_offset") or 0))
+        maximum = int(self.horizontalScrollBar().maximum())
+        target = max(0, min(target, maximum))
+        if target not in self._frozen_scroll_boundaries:
+            target = min(
+                self._frozen_scroll_boundaries,
+                key=lambda boundary: (abs(boundary - target), boundary),
+            )
+        self._frozen_scroll_value = target
+        self._set_hscroll_value(target)
+        self._sync_footer_hscroll()
+
+    def _sync_footer_hscroll(self) -> None:
+        footer = getattr(self, "_footer_view", None)
+        if footer is None:
+            return
+        source = self.horizontalScrollBar()
+        target = footer.horizontalScrollBar()
+        footer._frozen_scroll_guard = True
+        try:
+            target.setRange(source.minimum(), source.maximum())
+            target.setPageStep(source.pageStep())
+            target.setSingleStep(source.singleStep())
+            target.setValue(source.value())
+            footer._frozen_scroll_value = source.value()
+            footer._frozen_scroll_boundaries = self._frozen_scroll_boundaries
+        finally:
+            footer._frozen_scroll_guard = False
+
+    def _rebuild_frozen_scroll_plan(self) -> None:
+        if not hasattr(self, "_frozen_scroll_guard"):
+            return
+        bar = self.horizontalScrollBar()
+        current = int(bar.value())
+        self._frozen_scroll_guard = True
+        try:
+            if self._frozen_count <= 0:
+                natural = max(
+                    0,
+                    sum(
+                        max(0, int(self.columnWidth(column)))
+                        for column in self._visible_logical_columns()
+                    )
+                    - max(1, int(self.viewport().width())),
+                )
+                self._frozen_scroll_boundaries = (0, natural) if natural else (0,)
+                bar.setRange(0, natural)
+                bar.setPageStep(max(1, int(self.viewport().width())))
+                target = max(0, min(current, natural))
+            else:
+                boundaries, maximum, page_step = _frozen_scroll_plan(
+                    self,
+                    self._frozen_logical_columns(),
+                    self._visible_logical_columns(),
+                )
+                self._frozen_scroll_boundaries = boundaries
+                bar.setRange(0, maximum)
+                bar.setPageStep(page_step)
+                target = _snap_frozen_scroll_value(
+                    boundaries,
+                    current,
+                    self._frozen_scroll_value,
+                )
+            bar.setValue(target)
+            self._frozen_scroll_value = target
+        finally:
+            self._frozen_scroll_guard = False
+        self._sync_footer_hscroll()
+
+    def _on_hscroll(self, raw_value: int) -> None:
+        """Keep the scrollable pane aligned to whole columns beside the frozen strip."""
+
+        if self._frozen_scroll_guard:
+            return
+        value = int(raw_value)
+        if self._frozen_count > 0:
+            snapped = _snap_frozen_scroll_value(
+                self._frozen_scroll_boundaries,
+                value,
+                self._frozen_scroll_value,
+            )
+            if snapped != value:
+                self._set_hscroll_value(snapped)
+            value = snapped
+        self._frozen_scroll_value = value
+        self._sync_footer_hscroll()
+        self.viewport().update()
+        self.horizontalHeader().viewport().update()
+        footer = getattr(self, "_footer_view", None)
+        if footer is not None:
+            footer.viewport().update()
 
     def _schedule_frozen_reconcile(self) -> None:
         """把冻结 overlay 的完整核对推迟到本轮 Qt 布局结束后再做一次(去重避免重复排队)。
@@ -3102,6 +3532,7 @@ class Grid(QTableView):
         try:
             if self._frozen_count > 0:
                 self._sync_frozen_view()
+            self._rebuild_frozen_scroll_plan()
             self._update_footer_geometry()
         except RuntimeError:
             # 延后回调可能在控件已销毁后才触发(测试/关闭期), 底层 C++ 对象没了 → 安全忽略。
@@ -3378,7 +3809,7 @@ class Grid(QTableView):
         w = geo.width()
         y = geo.y() + geo.height()
         self._footer_view.setGeometry(x, y, w, h)
-        self._footer_view.horizontalScrollBar().setValue(self.horizontalScrollBar().value())
+        self._sync_footer_hscroll()
         self._footer_view.raise_()
 
     def scrollTo(self, index, hint=QAbstractItemView.ScrollHint.EnsureVisible):  # type: ignore[override]

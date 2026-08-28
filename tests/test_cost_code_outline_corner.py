@@ -155,6 +155,53 @@ class CornerControlGridTest(unittest.TestCase):
         # 行级别保持 2: L3 仍隐藏
         self.assertTrue(self.g.isRowHidden(2))
 
+    def test_levels_and_freeze_persist_across_authoritative_refresh(self):
+        self.g.apply_column_level(1)
+        self.g.collapse_to_level(2)
+        self.g.set_frozen_count(2)
+
+        self.g.apply_authoritative_rows(
+            rows=_cc_rows(),
+            mode=ViewMode.COST_CODE,
+            frozen_count=2,
+        )
+
+        cols = self.g._model.columns()
+        hidden = {column.key for index, column in enumerate(cols) if self.g.isColumnHidden(index)}
+        self.assertTrue(hidden)
+        self.assertNotIn("cc_code", hidden)
+        self.assertTrue(self.g.isRowHidden(2))
+        self.assertEqual(self.g.frozen_count(), 2)
+
+    def test_expand_select_freeze_unfreeze_keeps_rows_expanded(self):
+        self.g.collapse_to_level(1)
+        self.assertTrue(self.g.isRowHidden(1))
+
+        self.g.collapse_to_level(4)
+        self.assertFalse(any(self.g.isRowHidden(row) for row in range(5)))
+        self.g.setCurrentIndex(self.g.model().index(0, 1))
+
+        self.assertEqual(self.g.freeze_at_current(), 2)
+        self.assertFalse(any(self.g.isRowHidden(row) for row in range(5)))
+        self.assertEqual(self.g._cc_row_level, 4)
+        self.assertEqual(self.g.frozen_count(), 2)
+
+        self.g.set_frozen_count(0)
+        self.assertFalse(any(self.g.isRowHidden(row) for row in range(5)))
+        self.assertEqual(self.g._cc_row_level, 4)
+        self.assertEqual(self.g.frozen_count(), 0)
+
+    def test_manual_group_toggle_survives_column_only_repaint(self):
+        self.g._on_outline_toggle(0)
+        self.assertTrue(self.g.isRowHidden(1))
+        mode_key = self.g._mode_key(ViewMode.COST_CODE)
+        self.assertEqual(self.g._levels_by_mode[mode_key][0], 0)
+
+        self.g.apply_state(rows=_cc_rows(), mode=ViewMode.COST_CODE)
+
+        self.assertTrue(self.g.isRowHidden(1))
+        self.assertEqual(self.g._levels_by_mode[mode_key][0], 0)
+
     def test_persist_callback_only_on_user_click(self):
         captured = []
         # 多视图: 持久化回调签名 = (levels_by_mode, col_sets_by_mode); 级别按视图存。

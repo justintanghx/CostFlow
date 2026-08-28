@@ -215,6 +215,8 @@ def test_footer_values_follow_canonical_columns_through_freeze_hide_and_scroll(q
         ) == expected
 
     assert grid._footer_view.horizontalScrollBar().value() == grid.horizontalScrollBar().value()
+    assert grid._footer_view.horizontalScrollBar().maximum() == grid.horizontalScrollBar().maximum()
+    assert grid._footer_view.horizontalScrollBar().pageStep() == grid.horizontalScrollBar().pageStep()
     for column in range(len(columns)):
         assert grid._footer_view.isColumnHidden(column) == grid.isColumnHidden(column)
         assert grid._footer_view.columnWidth(column) == grid.columnWidth(column)

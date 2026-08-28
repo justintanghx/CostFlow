@@ -902,8 +902,19 @@ class AuthorityAccessMixin:
             )
         )
         if not project_ids:
+            catalog_ready = bool(
+                str(
+                    getattr(self, "_nav_cloud_project_catalog_revision", "") or ""
+                ).strip()
+            )
             dialog.set_authority_unavailable(
-                {"message_key": "dlg.scoped.authority.scope_empty"}
+                {
+                    "message_key": (
+                        "dlg.scoped.authority.scope_empty"
+                        if catalog_ready
+                        else "dlg.scoped.authority.unavailable"
+                    )
+                }
             )
             return False
 
@@ -1167,8 +1178,19 @@ class AuthorityAccessMixin:
         )
         return dialog, tuple(identity[3])
 
-    def _v2_clear_scoped_workbench_authority(self, reason: object) -> None:
-        """Cancel every scoped generation and hide all previously verified rows."""
+    def _v2_clear_scoped_workbench_authority(
+        self,
+        reason: object,
+        *,
+        clear_navigation_catalog: bool = False,
+    ) -> None:
+        """Cancel scoped dialogs without discarding an unrelated project catalog.
+
+        Open scoped dialogs are revision-bound and must be revalidated after a
+        data event.  The navigation project catalog, however, is session/org
+        identity and must survive same-session SSE and presentation changes.
+        Clearing both together made a valid selected project appear empty.
+        """
         self._v2_scoped_bundle_generation = int(
             self.__dict__.get("_v2_scoped_bundle_generation") or 0
         ) + 1
@@ -1180,8 +1202,9 @@ class AuthorityAccessMixin:
                 cancel()
         self._v2_scoped_bundle_workers = {}
         self._v2_scoped_bundle_requests = {}
-        self._nav_cloud_project_catalog = {}
-        self._nav_cloud_project_catalog_revision = ""
+        if clear_navigation_catalog:
+            self._nav_cloud_project_catalog = {}
+            self._nav_cloud_project_catalog_revision = ""
         for dialog in tuple(getattr(self, "_v2_scoped_dialogs", ()) or ()):
             try:
                 dialog.set_authority_unavailable(reason)
@@ -1250,10 +1273,20 @@ class AuthorityAccessMixin:
         if cloud_mode:
             project_ids = self._v2_scoped_project_ids_from_verified_catalog(scope)
             if not project_ids:
+                catalog_ready = bool(
+                    str(
+                        getattr(self, "_nav_cloud_project_catalog_revision", "")
+                        or ""
+                    ).strip()
+                )
                 QMessageBox.warning(
                     self,
                     _ui_t('scope.cloud_unavailable.title'),
-                    _ui_t('scope.verified_project_empty.message'),
+                    _ui_t(
+                        'scope.verified_project_empty.message'
+                        if catalog_ready
+                        else 'scope.project_catalog_unavailable.message'
+                    ),
                 )
                 return None
             dialog_kwargs.update(

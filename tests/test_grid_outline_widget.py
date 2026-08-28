@@ -84,6 +84,69 @@ class GridOutlineWidgetTest(unittest.TestCase):
         self.assertFalse(g.isRowHidden(1))
         self.assertTrue(g.isRowHidden(2))  # L2 仍折叠 → 行2 仍隐藏
 
+    def test_collapsed_row_survives_authoritative_repaint_by_stable_identity(self):
+        from costflow.views.grid_columns import ViewMode
+
+        g = Grid()
+        self.addCleanup(g.deleteLater)
+        rows = [_row("a", 1), _row("b", 2), _row("c", 3), _row("d", 1)]
+        g.apply_authoritative_rows(rows=rows, mode=ViewMode.COST_CODE)
+        g._on_outline_toggle(0)
+        self.assertTrue(g.isRowHidden(1))
+
+        replacement = [_row("a", 1), _row("b", 2), _row("c", 3), _row("d", 1)]
+        g.apply_authoritative_rows(rows=replacement, mode=ViewMode.COST_CODE)
+
+        self.assertIn(0, g._model._collapsed)
+        self.assertTrue(g.isRowHidden(1))
+
+    def test_collapsed_row_survives_loading_empty_then_authoritative_repaint(self):
+        from costflow.views.grid_columns import ViewMode
+
+        g = Grid()
+        self.addCleanup(g.deleteLater)
+        rows = [_row("a", 1), _row("b", 2), _row("c", 3), _row("d", 1)]
+        g.apply_authoritative_rows(rows=rows, mode=ViewMode.COST_CODE)
+        g._on_outline_toggle(0)
+        self.assertTrue(g.isRowHidden(1))
+
+        # Cloud loading/error surfaces intentionally publish no business rows.
+        # That transient state must not reset the user's local outline choice.
+        g.apply_authoritative_rows(rows=[], mode=ViewMode.COST_CODE)
+        g.apply_authoritative_rows(rows=list(rows), mode=ViewMode.COST_CODE)
+
+        self.assertIn(0, g._model._collapsed)
+        self.assertTrue(g.isRowHidden(1))
+
+    def test_expanded_default_collapsed_row_survives_local_repaint(self):
+        from costflow.views.grid_columns import ViewMode
+
+        g = Grid()
+        self.addCleanup(g.deleteLater)
+        rows = [
+            GridRow(
+                row_id="a",
+                record_id=0,
+                level=0,
+                cost_code_level=1,
+                default_collapsed=True,
+            ),
+            _row("b", 2),
+            _row("c", 1),
+        ]
+        g.set_view_mode(ViewMode.COST_CODE)
+        g.set_rows(rows)
+        self.assertTrue(g.isRowHidden(1))
+
+        # The first click is an explicit local expansion.  Repainting the same
+        # verified rows must not reapply the default and close it again.
+        g._on_outline_toggle(0)
+        self.assertFalse(g.isRowHidden(1))
+        g.set_rows(list(rows))
+
+        self.assertNotIn(0, g._model._collapsed)
+        self.assertFalse(g.isRowHidden(1))
+
     def test_collapse_to_level(self):
         g = Grid()
         self.addCleanup(g.deleteLater)

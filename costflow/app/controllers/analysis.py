@@ -507,6 +507,20 @@ class AnalysisMixin:
         else:
             target.discard(value)
         self._v2_cost_summary_cache = None
+        self._v2_refresh_summary_display_locally()
+
+    def _v2_refresh_summary_display_locally(self) -> None:
+        """Apply Cost Summary toolbar state without downloading the snapshot."""
+
+        repaint = getattr(self, "_v2_apply_current_cloud_rows_locally", None)
+        if callable(repaint) and repaint():
+            return
+        cloud_active = getattr(self, "_v2_cloud_authority_active", None)
+        if callable(cloud_active) and cloud_active():
+            publish_error = getattr(self, "_v2_publish_local_presentation_error", None)
+            if callable(publish_error):
+                publish_error(_ui_t("status.cloud.local_display_failed"))
+            return
         self._v2_refresh_grid()
 
     def _v2_set_home_view_mode(self, mode_value: str) -> None:
@@ -706,6 +720,7 @@ class AnalysisMixin:
         project_types=None,
         project_ids=None,
         persist: bool = True,
+        refresh: bool = True,
     ) -> None:
         self._v2_summary_display_filter = {
             "cost_owners": {str(v).strip() for v in (cost_owners or set()) if str(v).strip()},
@@ -717,10 +732,11 @@ class AnalysisMixin:
             self._v2_save_summary_display_filter()
         self._v2_cost_summary_cache = None
         self._v2_rebuild_summary_project_menu()
-        self._v2_refresh_grid()
+        if refresh:
+            self._v2_refresh_summary_display_locally()
 
-    def _v2_clear_summary_display_filter(self) -> None:
-        self._v2_apply_summary_display_filter(persist=True)
+    def _v2_clear_summary_display_filter(self, *, refresh: bool = True) -> None:
+        self._v2_apply_summary_display_filter(persist=True, refresh=refresh)
 
     def _v2_open_scoped_cost_owner_picker(self) -> None:
         self._v2_open_scoped_profile_picker("cost_owner")
@@ -931,16 +947,28 @@ class AnalysisMixin:
         column_key = str(column_key or "").strip()
         if not column_key:
             return
-        hidden_keys = set(getattr(self, "_v2_hidden_keys", set()) or set())
+        previous_hidden = set(getattr(self, "_v2_hidden_keys", set()) or set())
+        hidden_keys = set(previous_hidden)
         if hidden:
             hidden_keys.add(column_key)
         else:
             hidden_keys.discard(column_key)
         self._v2_hidden_keys = hidden_keys
+        apply_local = getattr(self, "_v2_apply_grid_column_state_only", None)
+        cloud_active = getattr(self, "_v2_cloud_authority_active", None)
+        if callable(cloud_active) and cloud_active():
+            if not (callable(apply_local) and apply_local()):
+                self._v2_hidden_keys = previous_hidden
+                publish_error = getattr(self, "_v2_publish_local_presentation_error", None)
+                if callable(publish_error):
+                    publish_error(_ui_t("status.cloud.local_display_failed"))
+                return
         if hasattr(self, "_v2_remember_hidden_keys_for_mode"):
             self._v2_remember_hidden_keys_for_mode()
         if hasattr(self, "_v2_persist_hidden_keys"):
             self._v2_persist_hidden_keys()
+        if callable(cloud_active) and cloud_active():
+            return
         self._v2_refresh_grid()
 
     # ----- 一键隐藏非关键列 (动态成本大改造 M8 / 需求11) -----------------------
@@ -949,16 +977,28 @@ class AnalysisMixin:
         column_key = str(column_key or "").strip()
         if not column_key:
             return
-        hidden_keys = set(getattr(self, "_v2_hidden_keys", set()) or set())
+        previous_hidden = set(getattr(self, "_v2_hidden_keys", set()) or set())
+        hidden_keys = set(previous_hidden)
         if hidden:
             hidden_keys.add(column_key)
         else:
             hidden_keys.discard(column_key)
         self._v2_hidden_keys = hidden_keys
+        apply_local = getattr(self, "_v2_apply_grid_column_state_only", None)
+        cloud_active = getattr(self, "_v2_cloud_authority_active", None)
+        if callable(cloud_active) and cloud_active():
+            if not (callable(apply_local) and apply_local()):
+                self._v2_hidden_keys = previous_hidden
+                publish_error = getattr(self, "_v2_publish_local_presentation_error", None)
+                if callable(publish_error):
+                    publish_error(_ui_t("status.cloud.local_display_failed"))
+                return
         if hasattr(self, "_v2_remember_hidden_keys_for_mode"):
             self._v2_remember_hidden_keys_for_mode()
         if hasattr(self, "_v2_persist_hidden_keys"):
             self._v2_persist_hidden_keys()
+        if callable(cloud_active) and cloud_active():
+            return
         self._v2_refresh_grid()
 
     def _v2_toggle_all_columns_hidden(self, mode) -> None:
@@ -969,16 +1009,28 @@ class AnalysisMixin:
         hideable = all_keys[1:]  # 保留第一列, 避免一键隐藏后整表空白
         if not hideable:
             return
-        hidden_keys = set(getattr(self, "_v2_hidden_keys", set()) or set())
+        previous_hidden = set(getattr(self, "_v2_hidden_keys", set()) or set())
+        hidden_keys = set(previous_hidden)
         if all(k in hidden_keys for k in hideable):
             hidden_keys.difference_update(hideable)  # 当前全隐 → 全部显示
         else:
             hidden_keys.update(hideable)  # 否则 → 隐藏全部(除首列)
         self._v2_hidden_keys = hidden_keys
+        apply_local = getattr(self, "_v2_apply_grid_column_state_only", None)
+        cloud_active = getattr(self, "_v2_cloud_authority_active", None)
+        if callable(cloud_active) and cloud_active():
+            if not (callable(apply_local) and apply_local()):
+                self._v2_hidden_keys = previous_hidden
+                publish_error = getattr(self, "_v2_publish_local_presentation_error", None)
+                if callable(publish_error):
+                    publish_error(_ui_t("status.cloud.local_display_failed"))
+                return
         if hasattr(self, "_v2_remember_hidden_keys_for_mode"):
             self._v2_remember_hidden_keys_for_mode()
         if hasattr(self, "_v2_persist_hidden_keys"):
             self._v2_persist_hidden_keys()
+        if callable(cloud_active) and cloud_active():
+            return
         self._v2_refresh_grid()
 
     def _v2_open_column_hide_menu(self, mode=None) -> None:
@@ -1166,7 +1218,8 @@ class AnalysisMixin:
                     hidden_keys.add(column_key)
             self._v2_hidden_keys = hidden_keys
             self._v2_persist_hidden_keys()
-            self._v2_refresh_grid()
+            if not self._v2_apply_grid_column_state_only():
+                self._v2_refresh_presentation_only()
 
         def delete_selected() -> None:
             column_key = selected_column_key()
@@ -1283,16 +1336,28 @@ class AnalysisMixin:
         column_key = str(column_key or "").strip()
         if not column_key:
             return
-        hidden_keys = set(getattr(self, "_v2_hidden_keys", set()) or set())
+        previous_hidden = set(getattr(self, "_v2_hidden_keys", set()) or set())
+        hidden_keys = set(previous_hidden)
         if hidden:
             hidden_keys.add(column_key)
         else:
             hidden_keys.discard(column_key)
         self._v2_hidden_keys = hidden_keys
+        apply_local = getattr(self, "_v2_apply_grid_column_state_only", None)
+        cloud_active = getattr(self, "_v2_cloud_authority_active", None)
+        if callable(cloud_active) and cloud_active():
+            if not (callable(apply_local) and apply_local()):
+                self._v2_hidden_keys = previous_hidden
+                publish_error = getattr(self, "_v2_publish_local_presentation_error", None)
+                if callable(publish_error):
+                    publish_error(_ui_t("status.cloud.local_display_failed"))
+                return
         if hasattr(self, "_v2_remember_hidden_keys_for_mode"):
             self._v2_remember_hidden_keys_for_mode()
         if hasattr(self, "_v2_persist_hidden_keys"):
             self._v2_persist_hidden_keys()
+        if callable(cloud_active) and cloud_active():
+            return
         self._v2_refresh_grid()
 
     def _v2_soft_delete_project_info_custom_column(self, column_key: str) -> None:
@@ -1446,7 +1511,8 @@ class AnalysisMixin:
                     hidden_keys.add(column_key)
             self._v2_hidden_keys = hidden_keys
             self._v2_persist_hidden_keys()
-            self._v2_refresh_grid()
+            if not self._v2_apply_grid_column_state_only():
+                self._v2_refresh_presentation_only()
 
         def delete_selected() -> None:
             column_key = selected_column_key()
@@ -1544,7 +1610,7 @@ class AnalysisMixin:
         self._v2_save_summary_project_filter()
         self._v2_rebuild_summary_project_menu()
         self._v2_cost_summary_cache = None
-        self._v2_refresh_grid()
+        self._v2_refresh_summary_display_locally()
 
     def _v2_toggle_summary_project(self, value: str, checked: bool) -> None:
         selected = self._v2_load_summary_project_filter()
@@ -1555,7 +1621,7 @@ class AnalysisMixin:
         self._v2_summary_project_filter = selected
         self._v2_save_summary_project_filter()
         self._v2_cost_summary_cache = None
-        self._v2_refresh_grid()
+        self._v2_refresh_summary_display_locally()
 
     def _v2_project_filter_key(self, text: str) -> set:
         try:
@@ -1622,7 +1688,7 @@ class AnalysisMixin:
             revision = str(
                 getattr(self, "_nav_cloud_project_catalog_revision", "") or ""
             ).strip()
-            if not catalog or not revision:
+            if not revision:
                 raise RuntimeError(_ui_t("scope.project_catalog_unavailable.message"))
             rows = [
                 {
@@ -1765,6 +1831,20 @@ class AnalysisMixin:
         return dlg
 
     def _v2_open_summary_display_filter_dialog(self) -> None:
+        if self._v2_cloud_authority_active():
+            revision = str(
+                getattr(self, "_nav_cloud_project_catalog_revision", "") or ""
+            ).strip()
+            if not revision:
+                self._v2_pending_summary_filter_dialog = True
+                request_catalog = getattr(
+                    self,
+                    "_v2_request_navigation_project_catalog",
+                    None,
+                )
+                if callable(request_catalog) and request_catalog():
+                    return
+                self.__dict__.pop("_v2_pending_summary_filter_dialog", None)
         try:
             dlg = self._v2_build_summary_display_filter_dialog()
         except RuntimeError as e:
@@ -1918,19 +1998,45 @@ class AnalysisMixin:
 
         # --- 隐藏被拆分行 ---
         if action_id == "splits.hide":
+            from costflow.views.grid_columns import ViewMode
+
+            if self._v2_view_mode != ViewMode.FLOW:
+                return
             self._v2_hide_split_rows = True
             if self._v2_top_toolbar is not None and hasattr(
                 self._v2_top_toolbar, "set_split_rows_hidden"
             ):
                 self._v2_top_toolbar.set_split_rows_hidden(True)
+            apply_local = getattr(self, "_v2_apply_current_cloud_flow_presentation", None)
+            if callable(apply_local) and apply_local():
+                return
+            cloud_active = getattr(self, "_v2_cloud_authority_active", None)
+            if callable(cloud_active) and cloud_active():
+                publish_error = getattr(self, "_v2_publish_local_presentation_error", None)
+                if callable(publish_error):
+                    publish_error(_ui_t("status.cloud.local_display_failed"))
+                return
             self._v2_refresh_grid()
             return
         if action_id == "splits.show":
+            from costflow.views.grid_columns import ViewMode
+
+            if self._v2_view_mode != ViewMode.FLOW:
+                return
             self._v2_hide_split_rows = False
             if self._v2_top_toolbar is not None and hasattr(
                 self._v2_top_toolbar, "set_split_rows_hidden"
             ):
                 self._v2_top_toolbar.set_split_rows_hidden(False)
+            apply_local = getattr(self, "_v2_apply_current_cloud_flow_presentation", None)
+            if callable(apply_local) and apply_local():
+                return
+            cloud_active = getattr(self, "_v2_cloud_authority_active", None)
+            if callable(cloud_active) and cloud_active():
+                publish_error = getattr(self, "_v2_publish_local_presentation_error", None)
+                if callable(publish_error):
+                    publish_error(_ui_t("status.cloud.local_display_failed"))
+                return
             self._v2_refresh_grid()
             return
         if action_id == "splits.open_parents":

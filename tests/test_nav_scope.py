@@ -97,6 +97,7 @@ class _CloudNavStub(_NavStub):
         self._costflow_db = object()
         self._v2_sidebar = _CloudScopeSidebar()
         self._v2_cloud_project_id = "__org__"
+        self._v2_cloud_selected_project_ids = ()
 
     def _v2_cloud_authority_active(self):
         return True
@@ -107,16 +108,27 @@ class _CloudNavStub(_NavStub):
     def _nav_project_names(self):
         return NavigationMixin._nav_project_names(self)
 
-    def _v2_publish_cloud_empty_state(self, mode, message):
-        self.calls.append(("scope_error", mode.value, message))
+    def _v2_publish_cloud_empty_state(self, mode, message, *, tone="error"):
+        self.calls.append(("scope_error", mode.value, message, tone))
+
+    def _v2_retire_authoritative_view_request(self):
+        self.calls.append(("retire_authoritative_view",))
+
+    def _v2_request_navigation_project_catalog(self):
+        self.calls.append(("project_catalog",))
+        return True
 
 
 class _HeaderLabel:
     def __init__(self):
         self.value = ""
+        self.style = ""
 
     def setText(self, value):
         self.value = str(value)
+
+    def setStyleSheet(self, value):
+        self.style = str(value)
 
 
 def _pinfo_row(pid):
@@ -218,33 +230,49 @@ class NavApplyScopedRoutingTest(unittest.TestCase):
 
 class CloudNavAuthorityTest(unittest.TestCase):
     @staticmethod
+    def _catalog_snapshot(
+        revision="catalog-rev",
+        *,
+        project_id="__org__",
+        state="ready",
+        total_count=2,
+    ):
+        return SimpleNamespace(
+            revision=revision,
+            state=state,
+            total_count=total_count,
+            scope=SimpleNamespace(
+                view_key="project_info",
+                project_id=project_id,
+                project_ids=(),
+            ),
+        )
+
+    @staticmethod
     def _catalog_rows():
         first = GridRow(row_id="P1", record_id=-1, level=0)
         first.raw_cells.update(
             {
-                "summary_project_id": "P1",
-                "summary_project_name": "Project One",
-                "summary_project_type": "SFH",
-                "summary_cost_owner": "Owner A",
+                "project_info_project_id": "P1",
+                "project_info_project_name": "Project One",
+                "project_info_project_type": "SFH",
+                "project_info_cost_owner": "Owner A",
             }
         )
         second = GridRow(row_id="P2", record_id=-1, level=0)
         second.raw_cells.update(
             {
-                "summary_project_id": "P2",
-                "summary_project_name": "Project Two",
-                "summary_project_type": "ADU",
-                "summary_cost_owner": "Owner B",
+                "project_info_project_id": "P2",
+                "project_info_project_name": "Project Two",
+                "project_info_project_type": "ADU",
+                "project_info_cost_owner": "Owner B",
             }
         )
         return [first, second]
 
     def test_dynamic_branch_uses_verified_cloud_catalog(self):
         stub = _CloudNavStub()
-        snapshot = SimpleNamespace(
-            revision="rev-1",
-            scope=SimpleNamespace(view_key="cost_summary"),
-        )
+        snapshot = self._catalog_snapshot("rev-1")
         stub._nav_accept_cloud_catalog(self._catalog_rows(), snapshot)
 
         stub._nav_on_dynamic_branch("project_type")
@@ -253,19 +281,24 @@ class CloudNavAuthorityTest(unittest.TestCase):
             stub._v2_sidebar.items["project_type"],
             [("ADU", "ADU"), ("SFH", "SFH")],
         )
-        self.assertNotIn(("toolbar", "view.cost_summary"), stub.calls)
+        self.assertNotIn(("toolbar", "view.project_info"), stub.calls)
 
-    def test_missing_catalog_loads_cost_summary_then_completes_branch(self):
+    def test_missing_catalog_loads_directory_without_replacing_current_scope(self):
         stub = _CloudNavStub()
+        stub._v2_cloud_project_id = "current-project"
+        stub._v2_cloud_selected_project_ids = ("current-project",)
 
         stub._nav_on_dynamic_branch("cost_owner")
 
-        self.assertIn(("toolbar", "view.cost_summary"), stub.calls)
+        self.assertIn(("project_catalog",), stub.calls)
+        self.assertNotIn(("toolbar", "view.project_info"), stub.calls)
         self.assertEqual(stub._nav_pending_dynamic_branch, "cost_owner")
-        snapshot = SimpleNamespace(
-            revision="rev-2",
-            scope=SimpleNamespace(view_key="cost_summary"),
+        self.assertEqual(stub._v2_cloud_project_id, "current-project")
+        self.assertEqual(
+            stub._v2_cloud_selected_project_ids,
+            ("current-project",),
         )
+        snapshot = self._catalog_snapshot("rev-2")
         stub._nav_accept_cloud_catalog(self._catalog_rows(), snapshot)
         stub._nav_complete_pending_dynamic_branch()
         self.assertEqual(
@@ -275,10 +308,7 @@ class CloudNavAuthorityTest(unittest.TestCase):
 
     def test_cloud_scope_resolves_from_catalog_and_never_local_service(self):
         stub = _CloudNavStub()
-        snapshot = SimpleNamespace(
-            revision="rev-3",
-            scope=SimpleNamespace(view_key="cost_summary"),
-        )
+        snapshot = self._catalog_snapshot("rev-3")
         stub._nav_accept_cloud_catalog(self._catalog_rows(), snapshot)
 
         self.assertEqual(
@@ -302,17 +332,52 @@ class CloudNavAuthorityTest(unittest.TestCase):
 
     def test_cloud_catalog_preserves_missing_project_name_instead_of_using_number(self):
         stub = _CloudNavStub()
-        snapshot = SimpleNamespace(
-            revision="rev-missing-name",
-            scope=SimpleNamespace(view_key="cost_summary"),
-        )
+        snapshot = self._catalog_snapshot("rev-missing-name")
         rows = self._catalog_rows()
-        rows[0].raw_cells["summary_project_name"] = ""
+        rows[0].raw_cells["project_info_project_name"] = ""
 
         stub._nav_accept_cloud_catalog(rows, snapshot)
 
         self.assertEqual(stub._nav_cloud_project_catalog["P1"]["project_name"], "")
         self.assertNotIn("P1", stub._nav_project_names())
+
+    def test_project_scoped_project_info_never_replaces_organization_catalog(self):
+        stub = _CloudNavStub()
+        org_snapshot = self._catalog_snapshot("org-rev")
+        stub._nav_accept_cloud_catalog(self._catalog_rows(), org_snapshot)
+        original = dict(stub._nav_cloud_project_catalog)
+
+        project_rows = self._catalog_rows()[:1]
+        project_rows[0].raw_cells["project_info_project_name"] = "Wrong partial catalog"
+        stub._nav_accept_cloud_catalog(
+            project_rows,
+            self._catalog_snapshot("project-rev", project_id="P1"),
+        )
+
+        self.assertEqual(stub._nav_cloud_project_catalog, original)
+        self.assertEqual(stub._nav_cloud_project_catalog_revision, "org-rev")
+
+    def test_incomplete_project_info_never_replaces_complete_catalog(self):
+        stub = _CloudNavStub()
+        stub._nav_accept_cloud_catalog(
+            self._catalog_rows(),
+            self._catalog_snapshot("complete-rev"),
+        )
+        original = dict(stub._nav_cloud_project_catalog)
+        incomplete_rows = self._catalog_rows()[:1]
+        incomplete_rows[0].raw_cells["project_info_project_name"] = "Partial"
+
+        stub._nav_accept_cloud_catalog(
+            incomplete_rows,
+            self._catalog_snapshot(
+                "incomplete-rev",
+                state="incomplete",
+                total_count=2,
+            ),
+        )
+
+        self.assertEqual(stub._nav_cloud_project_catalog, original)
+        self.assertEqual(stub._nav_cloud_project_catalog_revision, "complete-rev")
 
     def test_project_scope_header_uses_selected_authoritative_name_not_project_number(self):
         stub = _CloudNavStub()
@@ -330,10 +395,7 @@ class CloudNavAuthorityTest(unittest.TestCase):
 
     def test_cloud_scoped_view_uses_cloud_scope_without_local_filters(self):
         stub = _CloudNavStub()
-        snapshot = SimpleNamespace(
-            revision="rev-4",
-            scope=SimpleNamespace(view_key="cost_summary"),
-        )
+        snapshot = self._catalog_snapshot("rev-4")
         stub._nav_accept_cloud_catalog(self._catalog_rows(), snapshot)
 
         stub._nav_apply_scoped(Scope("project_id", "P2"), "flow")
@@ -348,9 +410,101 @@ class CloudNavAuthorityTest(unittest.TestCase):
 
         stub._nav_apply_scoped(Scope("project_id", "UNKNOWN"), "supplier")
 
+        self.assertEqual(stub._v2_cloud_project_id, "__org__")
+        self.assertNotIn(("toolbar", "view.supplier"), stub.calls)
+        self.assertFalse(any(call[0] == "scope_error" for call in stub.calls))
+
+    def test_transient_catalog_failure_preserves_current_project_and_rows(self):
+        stub = _CloudNavStub()
+        prior = Scope("project_id", "P1")
+        stub._nav_scope = prior
+        stub._v2_cloud_project_id = "P1"
+        stub._v2_cloud_selected_project_ids = ("P1",)
+        stub.lbl_table_hint = _HeaderLabel()
+
+        stub._nav_apply_scoped(Scope("project_id", "P2"), "supplier")
+
+        self.assertIs(stub._nav_scope, prior)
+        self.assertEqual(stub._v2_cloud_project_id, "P1")
+        self.assertEqual(stub._v2_cloud_selected_project_ids, ("P1",))
+        self.assertNotIn(("toolbar", "view.supplier"), stub.calls)
+        self.assertTrue(stub.lbl_table_hint.value)
+        self.assertIn("#b3261e", stub.lbl_table_hint.style)
+
+    def test_invalid_scope_type_preserves_current_project(self):
+        stub = _CloudNavStub()
+        stub._nav_cloud_project_catalog_revision = "catalog-rev"
+        stub._nav_cloud_project_catalog = {
+            "P1": {"project_name": "Project One"}
+        }
+        prior = Scope("project_id", "P1")
+        stub._nav_scope = prior
+        stub._v2_cloud_project_id = "P1"
+        stub._v2_cloud_selected_project_ids = ("P1",)
+        stub.lbl_table_hint = _HeaderLabel()
+
+        stub._nav_apply_scoped(Scope("unknown_scope", "P2"), "supplier")
+
+        self.assertIs(stub._nav_scope, prior)
+        self.assertEqual(stub._v2_cloud_project_id, "P1")
+        self.assertEqual(stub._v2_cloud_selected_project_ids, ("P1",))
+        self.assertNotIn(("toolbar", "view.supplier"), stub.calls)
+
+    def test_verified_empty_cloud_catalog_is_a_neutral_empty_result(self):
+        stub = _CloudNavStub()
+        stub._nav_cloud_project_catalog_revision = "catalog-empty-rev"
+        stub._nav_cloud_project_catalog = {}
+
+        stub._nav_apply_scoped(Scope("project_id", "P1"), "supplier")
+
         self.assertEqual(stub._v2_cloud_project_id, "")
         self.assertNotIn(("toolbar", "view.supplier"), stub.calls)
-        self.assertTrue(any(call[0] == "scope_error" for call in stub.calls))
+        self.assertIn(("retire_authoritative_view",), stub.calls)
+        self.assertEqual(stub.calls[-1][0], "scope_error")
+        self.assertEqual(stub.calls[-1][-1], "empty")
+
+    def test_verified_empty_dynamic_catalog_does_not_redownload_on_local_click(self):
+        stub = _CloudNavStub()
+        stub._nav_cloud_project_catalog_revision = "catalog-empty-rev"
+        stub._nav_cloud_project_catalog = {}
+        stub.lbl_table_hint = _HeaderLabel()
+
+        stub._nav_on_dynamic_branch("project_type")
+
+        self.assertNotIn(("project_catalog",), stub.calls)
+        self.assertNotIn(("toolbar", "view.project_info"), stub.calls)
+        self.assertTrue(stub.lbl_table_hint.value)
+        self.assertIn("#107c41", stub.lbl_table_hint.style)
+
+    def test_zero_match_in_verified_catalog_is_not_reported_as_catalog_failure(self):
+        stub = _CloudNavStub()
+        stub._nav_cloud_project_catalog_revision = "catalog-rev"
+        stub._nav_cloud_project_catalog = {
+            "P1": {
+                "project_name": "Project One",
+                "project_type": "SFH",
+                "cost_owner": "Owner A",
+            }
+        }
+
+        stub._nav_apply_scoped(Scope("project_id", "UNKNOWN"), "supplier")
+
+        self.assertEqual(stub.calls[-1][-1], "empty")
+
+    def test_session_loss_is_not_overwritten_by_a_scope_message(self):
+        stub = _CloudNavStub()
+        prior = Scope("project_id", "P1")
+        stub._nav_scope = prior
+        stub._v2_cloud_project_id = "P1"
+        stub._v2_cloud_selected_project_ids = ("P1",)
+        stub._v2_cloud_session_loss_applied = True
+
+        stub._nav_apply_scoped(Scope("project_id", "P2"), "supplier")
+
+        self.assertFalse(any(call[0] == "scope_error" for call in stub.calls))
+        self.assertIs(stub._nav_scope, prior)
+        self.assertEqual(stub._v2_cloud_project_id, "P1")
+        self.assertEqual(stub._v2_cloud_selected_project_ids, ("P1",))
 
     def test_verified_cloud_rows_are_not_filtered_again_by_legacy_scope(self):
         stub = _CloudNavStub()

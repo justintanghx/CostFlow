@@ -53,6 +53,10 @@ class FilteringMixin:
         start = time.perf_counter()
         # 每次筛选发生变化时按用户命名空间持久化，重新打开软件即可恢复。
         self._v2_persist_active_filters()
+        cloud_active = getattr(self, "_nav_cloud_authority_active", None)
+        if callable(cloud_active) and cloud_active():
+            self._v2_apply_cloud_filters_locally()
+            return
         if not self._costflow_records:
             self._v2_refresh_grid([])
             return
@@ -154,6 +158,219 @@ class FilteringMixin:
         self._v2_refresh_grid(survivors)
         self.update_data_stats()
         self._v2_update_filter_status_label()
+
+    def _v2_apply_cloud_filters_locally(self, *, only_if_active: bool = False) -> bool:
+        """Apply the legacy filter panel to verified rows without cloud I/O.
+
+        Cloud mode does not populate ``_costflow_records``. Treating that
+        legacy collection as the source therefore turned every filter change
+        into an empty grid and, through the refresh fallback, could start a
+        new snapshot request. The verified GridRows are the local source for
+        presentation-only project and combination filters.
+        """
+
+        apply_rows = getattr(self, "_v2_apply_current_cloud_rows_locally", None)
+        base_rows = list(getattr(self, "_v2_base_grid_rows", None) or ())
+        if not callable(apply_rows) or not base_rows:
+            # An initial snapshot may already be loading. A local filter click
+            # must neither clear the grid nor start a second worker.
+            return False
+
+        project_state = (
+            self._v2_project_filter.state()
+            if getattr(self, "_v2_project_filter", None) is not None
+            else None
+        )
+        view_key = str(getattr(getattr(self, "_v2_view_mode", None), "value", "") or "")
+        from costflow.services.runtime_presentation import (
+            presentation_filter_values,
+            view_presentation_contract,
+        )
+
+        presentation_contract = view_presentation_contract(view_key)
+        project_filter_supported = bool(
+            presentation_contract is not None
+            and presentation_contract.project_name_fields
+        )
+        flow_filter_supported = bool(
+            presentation_contract is not None
+            and presentation_contract.flow_source_field
+            and presentation_contract.flow_status_field
+        )
+        project_matcher = None
+        if (
+            project_filter_supported
+            and project_state is not None
+            and not project_state.is_empty()
+        ):
+            project_matcher = self._v2_make_project_matcher(project_state)
+
+        selected_sources = (
+            set(self.selected_sources())
+            if flow_filter_supported
+            and callable(getattr(self, "selected_sources", None))
+            else set()
+        )
+        selected_statuses = (
+            set(self.selected_statuses())
+            if flow_filter_supported
+            and callable(getattr(self, "selected_statuses", None))
+            else set()
+        )
+
+        conditions = []
+        logic = "all"
+        panel = getattr(self, "_v2_combo_panel", None)
+        if panel is not None:
+            try:
+                conditions = [condition for condition in panel.conditions() if not condition.is_empty()]
+                if hasattr(panel, "logic"):
+                    logic = panel.logic()
+            except Exception as exc:
+                print(f"cloud local filter conditions warning: {exc}")
+
+        header_presentation = bool(
+            getattr(self, "_v2_grid_header_filters", {}) or {}
+        ) or bool(getattr(self, "_v2_grid_header_sorts", {}) or {})
+        summary_state = getattr(self, "_v2_summary_display_filter", None)
+        if view_key != "cost_summary":
+            summary_presentation = False
+        elif isinstance(summary_state, dict):
+            summary_presentation = any(
+                summary_state.get(key)
+                for key in ("cost_owners", "project_types", "project_ids")
+            )
+        else:
+            summary_presentation = bool(
+                summary_state
+                and any(
+                    getattr(summary_state, key, None)
+                    for key in ("cost_owners", "project_types", "project_ids")
+                )
+            )
+
+        if (
+            project_matcher is None
+            and not conditions
+            and not selected_sources
+            and not selected_statuses
+            and not header_presentation
+            and not summary_presentation
+        ):
+            if only_if_active:
+                self._v2_update_filter_status_label()
+                return False
+            apply_rows(row_ids=None)
+            self._v2_update_filter_status_label()
+            return True
+
+        matching_row_ids: set[str] = set()
+        if selected_sources or selected_statuses:
+            from costflow.schema import display_flow_type_of, status_text_of
+
+        for row in base_rows:
+            if bool(getattr(row, "is_group", False)):
+                continue
+            raw = dict(getattr(row, "raw_cells", {}) or {})
+            cells = dict(getattr(row, "cells", {}) or {})
+            filter_values = presentation_filter_values(
+                view_key,
+                {**cells, **raw},
+            )
+            flow_type = str(filter_values["flow_source"] or "")
+            flow_status = str(filter_values["flow_status"] or "")
+            if selected_sources or selected_statuses:
+                display_type = display_flow_type_of(flow_type)
+                status_text = status_text_of(flow_type, flow_status)
+                if selected_sources and display_type not in selected_sources:
+                    continue
+                if selected_statuses and status_text not in selected_statuses:
+                    continue
+            if project_matcher is not None:
+                names = list(filter_values["project_names"])
+                if not project_matcher(" | ".join(names)):
+                    continue
+            if conditions and not self._v2_cloud_row_matches_combo(
+                row,
+                conditions,
+                logic,
+            ):
+                continue
+            matching_row_ids.add(str(getattr(row, "row_id", "") or ""))
+
+        apply_rows(row_ids=matching_row_ids)
+        self._v2_update_filter_status_label()
+        return True
+
+    @staticmethod
+    def _v2_cloud_row_matches_combo(row, conditions, logic="all") -> bool:
+        """Evaluate ComboFilterPanel terms against one verified GridRow."""
+
+        from costflow.services.filter_synonyms import expand_query
+
+        raw = dict(getattr(row, "raw_cells", {}) or {})
+        cells = dict(getattr(row, "cells", {}) or {})
+
+        def _matches(condition) -> bool:
+            keys = list(getattr(condition, "keys", ()) or ())
+            values = [
+                str(raw.get(key) if raw.get(key) is not None else cells.get(key) or "")
+                for key in keys
+            ]
+            if not keys:
+                values = [str(value or "") for value in (*raw.values(), *cells.values())]
+            terms = list(getattr(condition, "terms", ()) or ())
+            if terms:
+                def _hit(term: str) -> bool:
+                    expanded = expand_query(term)
+                    return any(
+                        token in value.casefold()
+                        for value in values
+                        for token in expanded
+                    )
+
+                matched = (
+                    all(_hit(term) for term in terms)
+                    if bool(getattr(condition, "all_fields", False))
+                    else any(_hit(term) for term in terms)
+                )
+                if bool(getattr(condition, "exclude", False)):
+                    matched = not matched
+                if not matched:
+                    return False
+            # Date comparisons remain a local presentation operation. Unknown
+            # or malformed dates do not match an explicit date range.
+            date_from = getattr(condition, "date_from", None)
+            date_to = getattr(condition, "date_to", None)
+            if date_from or date_to:
+                from datetime import date, datetime
+
+                candidate = None
+                for key in (*keys, "payment_date", "submitted_at", "completed_at"):
+                    value = raw.get(key) if raw.get(key) is not None else cells.get(key)
+                    if isinstance(value, datetime):
+                        candidate = value.date()
+                        break
+                    if isinstance(value, date):
+                        candidate = value
+                        break
+                    text = str(value or "").strip()
+                    if text:
+                        try:
+                            candidate = datetime.fromisoformat(text.replace("Z", "+00:00")).date()
+                            break
+                        except ValueError:
+                            continue
+                if candidate is None:
+                    return False
+                if date_from and candidate < date_from:
+                    return False
+                if date_to and candidate > date_to:
+                    return False
+            return True
+
+        results = [_matches(condition) for condition in conditions]
+        return any(results) if logic == "any" else all(results)
 
     def _v2_project_filter_signature(self, state):
         if state is None or state.is_empty():
@@ -1001,7 +1218,7 @@ class FilteringMixin:
                 finally:
                     self._v2_combo_panel.blockSignals(False)
             if hasattr(self, "_v2_clear_summary_display_filter"):
-                self._v2_clear_summary_display_filter()
+                self._v2_clear_summary_display_filter(refresh=False)
             self._v2_apply_filters()
             self._v2_persist_active_filters()
             self._v2_update_filter_status_label()

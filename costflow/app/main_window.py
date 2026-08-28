@@ -3949,7 +3949,8 @@ class MainWindow(
             if not keys:
                 return
             self._v2_hidden_keys.update(keys)
-            self._v2_refresh_grid()
+            if not self._v2_apply_grid_column_state_only():
+                return
             self._v2_persist_hidden_keys()
         except Exception as e:
             print(f"_v2_hide_selected_columns warning: {e}")
@@ -6375,32 +6376,23 @@ class MainWindow(
         msg.exec()
 
     def show_about(self):
-        # 「软件信息」内容(中英双版)集中在 costflow.about_content; 语言跟随界面 EN/中 切换
-        # (对话框模态, 按打开时的语言取词——切语言后重开即见对应语言)。版本号随 schema 走。
+        # 普通用户的「软件信息」只展示名称、版本、用途和开发者。
         from PyQt6.QtWidgets import QTextBrowser
 
         from costflow.about_content import about_html
         from costflow.services import i18n
 
-        # 「当前版本」同时显示 数据结构版本(V{schema})+ 软件版本(semver __version__)。semver 随每次
-        # 代码发布自动反映(不靠手改); schema 版变化时 about_content 的版本演进表须补一行(见 docs 发布清单)。
         try:
             from costflow import __version__ as _semver
-            from costflow.db import SCHEMA_VERSION
 
-            version_label = f"V{int(SCHEMA_VERSION)} · {_semver}"
+            version_label = _semver
         except Exception:
-            try:
-                from costflow import __version__ as _semver
-
-                version_label = _semver
-            except Exception:
-                version_label = "V28"
+            version_label = ""
         is_en = i18n.is_english()
 
         dialog = QDialog(self)
         dialog.setWindowTitle(i18n.t("about.title", "软件信息"))
-        dialog.resize(660, 700)
+        dialog.resize(480, 280)
         layout = QVBoxLayout(dialog)
 
         view = QTextBrowser(dialog)

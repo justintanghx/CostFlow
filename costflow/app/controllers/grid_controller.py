@@ -496,12 +496,26 @@ class GridMixin:
             self._v2_imported_ids = store
         store.setdefault(str(scope), set()).update(clean)
 
+    def _v2_repaint_local_highlight_state(self) -> None:
+        """Repaint transient highlighting without turning it into a data read."""
+
+        repaint = getattr(self, "_v2_apply_current_cloud_rows_locally", None)
+        if callable(repaint) and repaint():
+            return
+        cloud_active = getattr(self, "_v2_cloud_authority_active", None)
+        if callable(cloud_active) and cloud_active():
+            publish_error = getattr(self, "_v2_publish_local_presentation_error", None)
+            if callable(publish_error):
+                publish_error(t("status.cloud.local_display_failed"))
+            return
+        self._v2_refresh_grid()
+
     def _v2_clear_imported_marks(self) -> None:
         """条27: owner 点「保存到本地」后清除全部「本次导入」高亮并刷新当前网格。"""
         if getattr(self, "_v2_imported_ids", None):
             self._v2_imported_ids = {}
             try:
-                self._v2_refresh_grid()
+                self._v2_repaint_local_highlight_state()
             except Exception:
                 pass
 
@@ -524,7 +538,7 @@ class GridMixin:
         if getattr(self, "_v2_flash_record_ids", None):
             self._v2_flash_record_ids = None
             try:
-                self._v2_refresh_grid()
+                self._v2_repaint_local_highlight_state()
             except Exception:
                 pass
 
@@ -2907,6 +2921,21 @@ class GridMixin:
             hasattr(self, "_v2_cloud_authority_active")
             and self._v2_cloud_authority_active()
         ):
+            if records is not None:
+                repaint = getattr(self, "_v2_apply_current_cloud_rows_locally", None)
+                record_ids = set()
+                for record in records or ():
+                    raw_id = (
+                        record.get("record_id", -1)
+                        if isinstance(record, dict)
+                        else getattr(record, "record_id", -1)
+                    )
+                    try:
+                        record_ids.add(int(raw_id))
+                    except (TypeError, ValueError):
+                        continue
+                if callable(repaint) and repaint(record_ids=record_ids):
+                    return
             self._v2_request_authoritative_view(self._v2_view_mode)
             return
         # Phase6: 指标卡条默认隐藏, 仅成本汇总在下方生成路径里重新显示。
@@ -2926,6 +2955,7 @@ class GridMixin:
         if self._v2_uses_cloud_flow_projection():
             self._v2_refresh_cloud_flow_projection_grid()
             return
+
         # 项目预算视角用独立工作簿 widget(QStackedWidget 切页), 不走单 Grid。
         stack = getattr(self, "_v2_center_stack", None)
         if stack is not None:
@@ -3521,6 +3551,19 @@ class GridMixin:
 
             traceback.print_exc()
             print(f"_v2_refresh_grid error: {e}")
+
+    def _v2_refresh_presentation_only(self, records=None) -> bool:
+        """Repaint local presentation state without requesting business data."""
+        if self._v2_dyn_grid is None:
+            return False
+        if (
+            hasattr(self, "_v2_cloud_authority_active")
+            and self._v2_cloud_authority_active()
+        ):
+            repaint = getattr(self, "_v2_repaint_current_authoritative_view", None)
+            return bool(callable(repaint) and repaint())
+        self._v2_refresh_grid(records)
+        return True
 
     def _v2_fast_path_enabled(self) -> bool:
         """异步网格重建开关。优先级: 环境变量 COSTFLOW_FAST_PATH(0/1, 开发/排障) >
@@ -4151,7 +4194,16 @@ class GridMixin:
                     hasattr(self, "_v2_cloud_authority_active")
                     and self._v2_cloud_authority_active()
                 ):
-                    self._v2_request_authoritative_view(mode)
+                    if self._v2_refresh_presentation_only():
+                        return
+                    restore = getattr(self, "_v2_restore_cached_authoritative_view", None)
+                    if callable(restore) and restore(mode):
+                        return
+                    # The view name is unchanged but the exact project scope is
+                    # new and has no verified cache.  This is a real data
+                    # navigation, so request that one target scope instead of
+                    # repainting rows from the previous project.
+                    self._v2_refresh_grid()
                     return
                 if (
                     hasattr(self, "_v2_prepare_business_api_analysis_projection")
@@ -4193,7 +4245,14 @@ class GridMixin:
                 and hasattr(self, "_v2_prepare_business_api_analysis_projection")
             ):
                 self._v2_prepare_business_api_analysis_projection(mode)
-            self._v2_refresh_grid()
+            if not (
+                hasattr(self, "_v2_cloud_authority_active")
+                and self._v2_cloud_authority_active()
+                and getattr(self, "_v2_restore_cached_authoritative_view", lambda _mode: False)(
+                    mode
+                )
+            ):
+                self._v2_refresh_grid()
             # Keep TopToolbar toggle in sync (avoid recursion via blockSignals).
             if self._v2_top_toolbar is not None:
                 self._v2_top_toolbar.set_view_mode(mode.value)
@@ -4218,6 +4277,17 @@ class GridMixin:
 
     def _v2_on_flow_group_cost_toggled(self, checked: bool) -> None:
         self._v2_flow_group_by_cost_code = bool(checked)
+        apply_local = getattr(self, "_v2_apply_current_cloud_flow_presentation", None)
+        if callable(apply_local) and apply_local():
+            return
+        cloud_active = getattr(self, "_v2_cloud_authority_active", None)
+        if callable(cloud_active) and cloud_active():
+            publish_error = getattr(self, "_v2_publish_local_presentation_error", None)
+            if callable(publish_error):
+                from costflow.services.i18n import t
+
+                publish_error(t("status.cloud.local_display_failed"))
+            return
         self._v2_refresh_grid()
 
     def _v2_update_hide_columns_button(self) -> None:
@@ -4235,7 +4305,7 @@ class GridMixin:
         btn.setVisible(show)
 
     def _v2_update_split_page_button(self) -> None:
-        """条 7: 「拆分页面」按钮只在流程视角和科目视角显示, 其余视角隐藏。"""
+        """Show the split-row presentation switch only for FLOW authority."""
         tb = getattr(self, "_v2_top_toolbar", None)
         btn = getattr(tb, "btn_hide_splits", None) if tb is not None else None
         if btn is None:
@@ -4243,10 +4313,12 @@ class GridMixin:
         try:
             from costflow.views.grid_columns import ViewMode
 
-            show = self._v2_view_mode in (ViewMode.FLOW, ViewMode.COST_CODE)
+            show = self._v2_view_mode == ViewMode.FLOW
         except Exception:
             show = False
         btn.setVisible(show)
+        if hasattr(tb, "set_split_rows_hidden"):
+            tb.set_split_rows_hidden(bool(getattr(self, "_v2_hide_split_rows", False)))
 
     def _v2_worker_recognized_name(self, worker_row: dict) -> str:
         """识别工人名称(条11-3): 人工覆盖(raw_json)优先; 否则把工人姓名按**同识别收款单位的
@@ -4434,6 +4506,14 @@ class GridMixin:
         self._v2_metric_mode = "area"
         self._v2_hidden_keys = self._v2_hidden_keys_for_mode(self._v2_view_mode)
         self._v2_update_metric_mode_button()
+        if (
+            hasattr(self, "_v2_cloud_authority_active")
+            and self._v2_cloud_authority_active()
+        ):
+            repaint = getattr(self, "_v2_apply_current_cloud_rows_locally", None)
+            if callable(repaint):
+                repaint()
+            return
         self._v2_refresh_grid()
 
     def _v2_update_subject_group_buttons(self) -> None:
@@ -4491,6 +4571,12 @@ class GridMixin:
             if chid_map is None:
                 chid_map = {}
                 self._v2_collapse_hidden_by_mode = chid_map
+            previous_hidden = set(self._v2_hidden_keys or set())
+            previous_collapsed = set(collapsed_map.get(mode_key, set()))
+            previous_collapse_hidden = {
+                group: set(values)
+                for group, values in (chid_map.get(mode_key, {}) or {}).items()
+            }
             # 纯逻辑算新状态: 折叠隐除首列外未手动隐藏的列; 展开只恢复本次折叠隐藏的列(R5)。
             new_hidden, new_collapsed, new_chid = apply_group_toggle(
                 group_id,
@@ -4503,9 +4589,16 @@ class GridMixin:
             collapsed_map[mode_key] = new_collapsed
             chid_map[mode_key] = new_chid
             if not self._v2_apply_grid_column_state_only():
-                self._v2_refresh_grid()
-            self._v2_persist_hidden_keys()
-            self._v2_persist_collapsed_groups()
+                self._v2_hidden_keys = previous_hidden
+                collapsed_map[mode_key] = previous_collapsed
+                chid_map[mode_key] = previous_collapse_hidden
+                publish_error = getattr(self, "_v2_publish_local_presentation_error", None)
+                if callable(publish_error):
+                    from costflow.services.i18n import t
+
+                    publish_error(t("status.cloud.local_display_failed"))
+                return
+            self._v2_persist_group_display_state()
         except Exception as e:
             print(f"_v2_on_group_toggle warning: {e}")
 
@@ -4520,7 +4613,18 @@ class GridMixin:
             from costflow.views.grid_columns import visible_columns
             from costflow.views.presenter import build_footer_row
 
-            rows = self._v2_apply_header_filters_to_rows(list(base_rows))
+            cloud_active = bool(
+                hasattr(self, "_v2_cloud_authority_active")
+                and self._v2_cloud_authority_active()
+            )
+            if cloud_active:
+                # This method changes only the current device's presentation.
+                # Keep the exact rows already on screen instead of rebuilding
+                # them from a server/base snapshot (which can undo local
+                # grouping or a verified filtered result).
+                rows = list(self._v2_dyn_grid.grid_model().rows())
+            else:
+                rows = self._v2_apply_header_filters_to_rows(list(base_rows))
             mode_key = getattr(self._v2_view_mode, "value", str(self._v2_view_mode))
             frozen_count = int(
                 (getattr(self, "_v2_frozen_count_by_mode", {}) or {}).get(mode_key, 0) or 0
@@ -4533,13 +4637,46 @@ class GridMixin:
                 _budget_a, _incurred_a = _anchor[1], _anchor[2]
             else:
                 _budget_a = _incurred_a = None
-            footer = build_footer_row(
-                rows,
-                cols,
-                self._v2_view_mode,
-                budget_grand_total=_budget_a,
-                incurred_grand_total=_incurred_a,
-            )
+            cloud_display = None
+            snapshot = self.__dict__.get("_v2_cloud_snapshot")
+            if cloud_active and snapshot is not None:
+                from costflow.views.grid_columns import ViewMode
+
+                complete_check = getattr(self, "_v2_snapshot_is_locally_complete", None)
+                source_complete = bool(
+                    callable(complete_check) and complete_check(snapshot)
+                )
+                if self._v2_view_mode == ViewMode.FLOW:
+                    source_complete = source_complete and bool(
+                        getattr(self, "_v2_flow_base_is_complete", lambda: False)()
+                    )
+                identities = getattr(self, "_v2_cloud_leaf_identities", None)
+                local_subset = bool(
+                    callable(identities)
+                    and identities(rows) != identities(list(base_rows))
+                )
+                cloud_display, footer = self._v2_cloud_financial_binding(
+                    snapshot,
+                    self._v2_view_mode,
+                    rows,
+                    complete_local_result=bool(
+                        self._v2_view_mode == ViewMode.FLOW and source_complete
+                    ),
+                )
+                if (
+                    self._v2_view_mode == ViewMode.FLOW
+                    and not source_complete
+                    and local_subset
+                ):
+                    footer = None
+            else:
+                footer = build_footer_row(
+                    rows,
+                    cols,
+                    self._v2_view_mode,
+                    budget_grand_total=_budget_a,
+                    incurred_grand_total=_incurred_a,
+                )
             start = time.perf_counter()
             self._v2_dyn_grid.apply_state(
                 rows=rows,
@@ -4550,6 +4687,9 @@ class GridMixin:
                 collapsed_groups=self._v2_collapsed_groups_for_mode(),
             )
             self._v2_perf("v2_column_state_only", start, rows=len(rows))
+            if cloud_display is not None:
+                self._v2_cloud_financial_display = cloud_display
+                self._v2_publish_cloud_financial_surfaces(cloud_display)
             self._v2_update_header_markers()
             self._v2_update_freeze_status(self._v2_dyn_grid.frozen_count())
             return True
@@ -4579,6 +4719,12 @@ class GridMixin:
             self._v2_display_pref_set("collapse_hidden_by_mode", chid)
         except Exception as e:
             print(f"_v2_persist_collapsed_groups warning: {e}")
+
+    def _v2_persist_group_display_state(self) -> None:
+        """Persist one column-group click only in the device presentation cache."""
+
+        self._v2_persist_hidden_keys()
+        self._v2_persist_collapsed_groups()
 
     # ---- 左上角 Excel 格子: 各视图 行/列 级别 + 自定义列集 持久化 (Step4/5 + 多视图) ----
     def _v2_wire_cost_code_levels(self) -> None:
@@ -4751,75 +4897,13 @@ class GridMixin:
             print(f"_v2_local_display_pref_get warning: {e}")
             return default
 
-    # ---- 全量上云 Part3-B: 共享视图显示偏好(折叠/大纲级别/列集)上云同步 ----
-    # owner 2026-06-17:「所有数据都要上云能多机同步」。这些「怎么看」的偏好原本只存本机 JSON
-    # (AutoCacheService.set_user_pref), 换机看不到。复用既有的 cloud_user_column_preferences 同步通路
-    # (entity=user_column_pref): 用固定哨兵 view_key="__display_prefs__" + user_id="local"(与已同步的
-    # 隐藏列 set_hidden_columns 同口径——org 内共享、不依赖登录态)存一份偏好 blob。本地缓存照旧写
-    # (即时/离线 + 云端不可用兜底), 云端镜像为叠加; get 优先读云端镜像(别机改过会先 pull 进本地镜像表)。
-    _DISPLAY_PREFS_VIEW_KEY = "__display_prefs__"
-
     def _v2_display_pref_set(self, key: str, value) -> None:
-        """Persist a display preference without a local business-data fallback."""
-        if (
-            hasattr(self, "_v2_cloud_authority_active")
-            and self._v2_cloud_authority_active()
-        ):
-            mode = getattr(self, "_v2_view_mode", None)
-            view_key = str(getattr(mode, "value", mode) or "")
-            self._v2_submit_cloud_preference_patch(
-                view_key=view_key,
-                patch={str(key): value},
-            )
-            return
-        cache = getattr(self, "_costflow_cache", None)
-        if cache is not None:
-            try:
-                cache.set_user_pref(key, value)
-            except Exception as e:
-                print(f"_v2_display_pref_set local warning: {e}")
-        db = getattr(self, "_costflow_db", None)
-        if db is None:
-            return
-        try:
-            from costflow.services.project_views import ColumnPreferenceService
-
-            svc = ColumnPreferenceService(db)
-            prefs = dict(svc.view_preferences("local", self._DISPLAY_PREFS_VIEW_KEY))
-            prefs[key] = value
-            svc.set_view_preferences("local", self._DISPLAY_PREFS_VIEW_KEY, prefs)
-        except Exception as e:
-            print(f"_v2_display_pref_set cloud warning: {e}")
+        """Persist a device-local display preference without cloud I/O."""
+        self._v2_local_display_pref_set(key, value)
 
     def _v2_display_pref_get(self, key: str, default=None):
-        """Read a display preference from verified cloud state when configured."""
-        if (
-            hasattr(self, "_v2_cloud_authority_active")
-            and self._v2_cloud_authority_active()
-        ):
-            preferences = self._v2_cloud_preferences(
-                getattr(self, "_v2_view_mode", None)
-            )
-            return preferences.get(str(key), default)
-        db = getattr(self, "_costflow_db", None)
-        if db is not None:
-            try:
-                from costflow.services.project_views import ColumnPreferenceService
-
-                prefs = ColumnPreferenceService(db).view_preferences(
-                    "local", self._DISPLAY_PREFS_VIEW_KEY
-                )
-                if key in prefs:
-                    return prefs[key]
-            except Exception as e:
-                print(f"_v2_display_pref_get cloud warning: {e}")
-        cache = getattr(self, "_costflow_cache", None)
-        if cache is not None:
-            try:
-                return cache.get_user_pref(key, default)
-            except Exception as e:
-                print(f"_v2_display_pref_get local warning: {e}")
-        return default
+        """Read a device-local display preference without cloud I/O."""
+        return self._v2_local_display_pref_get(key, default)
 
     def _v2_remember_header_state_for_mode(self) -> None:
         if self._v2_view_mode is None:
@@ -4852,8 +4936,20 @@ class GridMixin:
                 visible, GROUP_BY_ID, hidden_keys=set(self._v2_hidden_keys), parent=self
             )
             if dlg.exec() == QDialog.DialogCode.Accepted:
+                previous_hidden = set(self._v2_hidden_keys or set())
                 self._v2_hidden_keys = set(dlg.hidden_keys())
-                self._v2_refresh_grid()
+                if not self._v2_apply_grid_column_state_only():
+                    self._v2_hidden_keys = previous_hidden
+                    publish_error = getattr(
+                        self,
+                        "_v2_publish_local_presentation_error",
+                        None,
+                    )
+                    if callable(publish_error):
+                        from costflow.services.i18n import t
+
+                        publish_error(t("status.cloud.local_display_failed"))
+                    return
                 self._v2_persist_hidden_keys()
         except Exception as e:
             import traceback
@@ -4913,18 +5009,6 @@ class GridMixin:
 
     def _v2_hidden_keys_for_mode(self, mode) -> set:
         key = getattr(mode, "value", str(mode))
-        if (
-            hasattr(self, "_v2_cloud_authority_active")
-            and self._v2_cloud_authority_active()
-        ):
-            hidden = self._v2_default_hidden_keys_for_mode(mode)
-            preferences = self._v2_cloud_preferences(mode)
-            cloud_hidden = preferences.get("hidden_columns", ())
-            if isinstance(cloud_hidden, list) and all(
-                isinstance(column_key, str) for column_key in cloud_hidden
-            ):
-                hidden.update(cloud_hidden)
-            return hidden
         store = getattr(self, "_v2_hidden_keys_by_mode", {}) or {}
         if key in store:
             hidden = set(store.get(key) or [])
@@ -4951,28 +5035,6 @@ class GridMixin:
                 pass
             return hidden
         hidden = self._v2_default_hidden_keys_for_mode(mode)
-        try:
-            from costflow.services.project_views import (
-                VIEW_COST_SUMMARY,
-                VIEW_PROJECT_INFO,
-                ColumnPreferenceService,
-            )
-            from costflow.views.grid_columns import ViewMode
-
-            if mode == ViewMode.COST_SUMMARY and self._costflow_db is not None:
-                hidden.update(
-                    ColumnPreferenceService(self._costflow_db).hidden_columns(
-                        "local", VIEW_COST_SUMMARY
-                    )
-                )
-            if mode == ViewMode.PROJECT_INFO and self._costflow_db is not None:
-                hidden.update(
-                    ColumnPreferenceService(self._costflow_db).hidden_columns(
-                        "local", VIEW_PROJECT_INFO
-                    )
-                )
-        except Exception as e:
-            print(f"_v2_hidden_keys_for_mode service preference warning: {e}")
         return hidden
 
     def _v2_remember_hidden_keys_for_mode(self) -> None:
@@ -4982,50 +5044,16 @@ class GridMixin:
         self._v2_hidden_keys_by_mode[key] = set(self._v2_hidden_keys or set())
 
     def _v2_persist_hidden_keys(self):
-        """Persist v2 hidden-column set to the costflow cache JSON."""
-        if (
-            hasattr(self, "_v2_cloud_authority_active")
-            and self._v2_cloud_authority_active()
-        ):
-            mode = getattr(self, "_v2_view_mode", None)
-            view_key = str(getattr(mode, "value", mode) or "")
-            self._v2_submit_cloud_preference_patch(
-                view_key=view_key,
-                patch={"hidden_columns": sorted(self._v2_hidden_keys or set())},
-            )
-            return
+        """Persist hidden columns as device-local presentation state."""
         try:
-            if self._costflow_cache is not None:
-                self._v2_remember_hidden_keys_for_mode()
-                payload = {
-                    key: sorted(values)
-                    for key, values in (self._v2_hidden_keys_by_mode or {}).items()
-                }
-                self._costflow_cache.set_user_pref("hidden_columns_by_mode", payload)
+            self._v2_remember_hidden_keys_for_mode()
+            payload = {
+                key: sorted(values)
+                for key, values in (self._v2_hidden_keys_by_mode or {}).items()
+            }
+            self._v2_local_display_pref_set("hidden_columns_by_mode", payload)
         except Exception as e:
             print(f"persist hidden_columns failed: {e}")
-        try:
-            from costflow.services.project_views import (
-                VIEW_COST_SUMMARY,
-                VIEW_PROJECT_INFO,
-                ColumnPreferenceService,
-            )
-            from costflow.views.grid_columns import ViewMode
-
-            if self._v2_view_mode == ViewMode.COST_SUMMARY and self._costflow_db is not None:
-                ColumnPreferenceService(self._costflow_db).set_hidden_columns(
-                    "local",
-                    VIEW_COST_SUMMARY,
-                    self._v2_hidden_keys or set(),
-                )
-            if self._v2_view_mode == ViewMode.PROJECT_INFO and self._costflow_db is not None:
-                ColumnPreferenceService(self._costflow_db).set_hidden_columns(
-                    "local",
-                    VIEW_PROJECT_INFO,
-                    self._v2_hidden_keys or set(),
-                )
-        except Exception as e:
-            print(f"persist cost summary column preferences failed: {e}")
 
     def _v2_update_metrics_scope_button(self) -> None:
         """Metrics scope button text follows the current UI language."""
