@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import os
 import runpy
 import subprocess
@@ -8,6 +9,47 @@ import types
 from pathlib import Path
 
 import pytest
+
+
+def test_self_test_dispatch_precedes_heavy_desktop_import():
+    repo = Path(__file__).resolve().parents[1]
+    tree = ast.parse((repo / "CostFlow.py").read_text(encoding="utf-8"))
+
+    heavy_import_index = next(
+        index
+        for index, node in enumerate(tree.body)
+        if isinstance(node, ast.ImportFrom) and node.module == "costflow.app.main_window"
+    )
+    self_test_dispatch_index = next(
+        index
+        for index, node in enumerate(tree.body)
+        if isinstance(node, ast.If)
+        and any(
+            isinstance(child, ast.Call)
+            and isinstance(child.func, ast.Name)
+            and child.func.id == "_run_self_test"
+            for child in ast.walk(node)
+        )
+    )
+
+    assert self_test_dispatch_index < heavy_import_index
+
+    run_self_test = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_run_self_test"
+    )
+    rendered = ast.unparse(run_self_test)
+    assert any(
+        isinstance(child, ast.Call)
+        and isinstance(child.func, ast.Attribute)
+        and child.func.attr == "setdefault"
+        and [argument.value for argument in child.args if isinstance(argument, ast.Constant)]
+        == ["QT_QPA_PLATFORM", "offscreen"]
+        for child in ast.walk(run_self_test)
+    )
+    assert "pyi_splash.close()" in rendered
+    assert rendered.count("persist()") >= 5
 
 
 def test_velopack_lifecycle_hook_exits_before_app_bootstrap(tmp_path):
