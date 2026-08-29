@@ -146,6 +146,22 @@ a = Analysis(
     excludes=excludes,
     noarchive=False,
 )
+
+# Qt6Core intentionally resolves Windows' system ICU compatibility DLL.  A build
+# host can also expose an unrelated Poppler ICU through PATH (the Codex desktop
+# runtime does this).  PyInstaller then mistakes that DLL for Qt's dependency and
+# places it at ``_internal/icuuc.dll``, where it shadows the Windows DLL and makes
+# the frozen ``PyQt6.QtWidgets`` import fail.  Remove only that environment leak
+# and its matching data DLL; application-owned binaries remain untouched.
+_poppler_icu_names = {"icuuc.dll", "icudt78.dll"}
+a.binaries = [
+    entry
+    for entry in a.binaries
+    if not (
+        _os.path.basename(entry[0]).lower() in _poppler_icu_names
+        and "poppler" in _os.path.normcase(entry[1]).lower()
+    )
+]
 pyz = PYZ(a.pure)
 
 # ★2026-06-25 启动闪屏(owner 报障"升级后空白几秒像没重启"): PyInstaller 原生 Splash 在

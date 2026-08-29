@@ -47,3 +47,11 @@ def test_costflow_spec_registers_numpy_runtime_hook() -> None:
     assert 'runtime_hooks=["runtime_hooks/pyi_rth_numpy_dll.py"]' in (
         ROOT / "CostFlow.spec"
     ).read_text(encoding="utf-8")
+
+
+def test_costflow_spec_excludes_environment_poppler_icu_collision() -> None:
+    spec = (ROOT / "CostFlow.spec").read_text(encoding="utf-8")
+
+    assert '_poppler_icu_names = {"icuuc.dll", "icudt78.dll"}' in spec
+    assert 'and "poppler" in _os.path.normcase(entry[1]).lower()' in spec
+    assert "a.binaries = [" in spec
