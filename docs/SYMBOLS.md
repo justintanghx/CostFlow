@@ -2265,19 +2265,19 @@ _Lark bitable export workers (Speed Lark / Payment Lark).._
 | method | `PaymentLarkRefreshWorker.click_option_by_subtitle` | 1163 |  |
 | method | `PaymentLarkRefreshWorker.click_option_by_title_and_subtitle` | 1215 |  |
 | method | `PaymentLarkRefreshWorker.download_export_file` | 1272 |  |
-| method | `PaymentLarkRefreshWorker.safe_filename` | 1297 |  |
-| method | `PaymentLarkRefreshWorker.normalize_downloaded_workbook` | 1302 |  |
-| method | `PaymentLarkRefreshWorker.validate_downloaded_workbook` | 1331 |  |
-| method | `PaymentLarkRefreshWorker.looks_like_csv_file` | 1334 |  |
-| method | `PaymentLarkRefreshWorker.resolve_workbook_sheet_name` | 1348 |  |
-| method | `PaymentLarkRefreshWorker.find_last_source_row` | 1358 |  |
-| method | `PaymentLarkRefreshWorker.read_csv_rows` | 1394 |  |
-| method | `PaymentLarkRefreshWorker.merge_export_into_workbook` | 1411 |  |
-| method | `PaymentLarkRefreshWorker.xlwings_sheet` | 1576 |  |
-| method | `PaymentLarkRefreshWorker.save_target_workbook` | 1587 |  |
-| method | `PaymentLarkRefreshWorker.fill_missing_geturl_formulas` | 1604 |  |
-| method | `PaymentLarkRefreshWorker.remove_downloaded_file` | 1616 |  |
-| method | `PaymentLarkRefreshWorker.capture_debug` | 1626 |  |
+| method | `PaymentLarkRefreshWorker.safe_filename` | 1315 |  |
+| method | `PaymentLarkRefreshWorker.normalize_downloaded_workbook` | 1320 |  |
+| method | `PaymentLarkRefreshWorker.validate_downloaded_workbook` | 1349 |  |
+| method | `PaymentLarkRefreshWorker.looks_like_csv_file` | 1352 |  |
+| method | `PaymentLarkRefreshWorker.resolve_workbook_sheet_name` | 1366 |  |
+| method | `PaymentLarkRefreshWorker.find_last_source_row` | 1376 |  |
+| method | `PaymentLarkRefreshWorker.read_csv_rows` | 1412 |  |
+| method | `PaymentLarkRefreshWorker.merge_export_into_workbook` | 1429 |  |
+| method | `PaymentLarkRefreshWorker.xlwings_sheet` | 1594 |  |
+| method | `PaymentLarkRefreshWorker.save_target_workbook` | 1605 |  |
+| method | `PaymentLarkRefreshWorker.fill_missing_geturl_formulas` | 1622 |  |
+| method | `PaymentLarkRefreshWorker.remove_downloaded_file` | 1634 |  |
+| method | `PaymentLarkRefreshWorker.capture_debug` | 1644 |  |
 
 ### `costflow/integrations/legacy_lark_ramp_transformer.py`
 
