@@ -1271,19 +1271,37 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
 
     def download_export_file(self, page, prefix="lark_export"):
         self.emit_progress("正在触发飞书导出下载...")
+        download_timeout = int(getattr(self, "DOWNLOAD_TIMEOUT_MS", 90_000))
         try:
-            with page.expect_download(
-                timeout=int(getattr(self, "DOWNLOAD_TIMEOUT_MS", 90_000))
-            ) as download_info:
+            with page.expect_download(timeout=download_timeout) as download_info:
                 self.click_first_visible(
                     page, self.DOWNLOAD_BUTTON_SELECTORS, timeout=10000, description="下载按钮"
                 )
             download = download_info.value
-        except Exception as exc:
-            self.capture_debug(page, "download_event_missing")
-            raise RuntimeError(
-                "点击下载后未捕获到文件下载事件，请确认导出权限或重试。"
-            ) from exc
+        except Exception:
+            # Lark may finish assembling a large all-tables workbook with its
+            # own recoverable "download failed / retry download" banner and no
+            # browser download event.  Retry that exact server-provided action
+            # once; do not repeat the export request or reopen the modal.
+            try:
+                with page.expect_download(timeout=download_timeout) as download_info:
+                    self.click_first_visible(
+                        page,
+                        [
+                            'text="重新下载"',
+                            'text="Retry download"',
+                            'text="Download again"',
+                        ],
+                        timeout=5000,
+                        description="重新下载按钮",
+                    )
+                download = download_info.value
+                self.emit_progress("飞书首次下载失败，已通过页面提供的重试入口恢复。")
+            except Exception as retry_exc:
+                self.capture_debug(page, "download_event_missing")
+                raise RuntimeError(
+                    "点击下载后未捕获到文件下载事件，且页面重试入口未能恢复下载。"
+                ) from retry_exc
 
         suggested_name = self.safe_filename(download.suggested_filename or f"{prefix}.xlsx")
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")

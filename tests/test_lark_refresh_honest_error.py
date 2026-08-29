@@ -324,6 +324,69 @@ def test_lark_profile_downloads_are_saved_automatically_without_os_dialog(
     assert calls[-1][2] == prefix
 
 
+def test_lark_profile_download_recovers_via_page_retry_once(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    worker = SpeedLarkRefreshWorker(str(tmp_path), defer_import=True)
+    calls = []
+
+    class _Download:
+        suggested_filename = "all tables.xlsx"
+
+        def save_as(self, path):
+            calls.append(("save_as", path))
+            with open(path, "wb") as output:
+                output.write(b"retried-download")
+
+    class _DownloadContext:
+        def __init__(self, attempt):
+            self.attempt = attempt
+
+        def __enter__(self):
+            calls.append(("expect_download_enter", self.attempt))
+            return self
+
+        def __exit__(self, *_args):
+            calls.append(("expect_download_exit", self.attempt))
+            if self.attempt == 1:
+                raise TimeoutError("Lark reported download failed")
+            return False
+
+        @property
+        def value(self):
+            calls.append(("download_value", self.attempt))
+            return _Download()
+
+    class _Page:
+        attempts = 0
+
+        def expect_download(self, *, timeout):
+            self.attempts += 1
+            calls.append(("expect_download", self.attempts, timeout))
+            return _DownloadContext(self.attempts)
+
+    def click(_page, selectors, *, timeout, description):
+        calls.append(("click", tuple(selectors), timeout, description))
+
+    monkeypatch.setattr(worker, "click_first_visible", click)
+    monkeypatch.setattr(
+        worker,
+        "normalize_downloaded_workbook",
+        lambda path, *, prefix: path,
+    )
+
+    saved_path = worker.download_export_file(_Page(), prefix="lark_export")
+
+    assert open(saved_path, "rb").read() == b"retried-download"
+    assert [call for call in calls if call[0] == "expect_download"] == [
+        ("expect_download", 1, 300000),
+        ("expect_download", 2, 300000),
+    ]
+    retry_click = [call for call in calls if call[0] == "click"][1]
+    assert 'text="重新下载"' in retry_click[1]
+    assert retry_click[3] == "重新下载按钮"
+
+
 def test_speed_all_tables_selection_does_not_depend_on_base_title(
     qapp, tmp_path, monkeypatch
 ) -> None:
