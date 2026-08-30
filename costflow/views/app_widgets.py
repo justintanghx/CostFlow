@@ -471,6 +471,7 @@ class SearchDialog(QDialog):
         self._target_grid = target_grid
         self.matches = []
         self.match_index = -1
+        self._matches_context = None
         self.setWindowTitle(_ui_t("tb.search_window"))
         self.resize(520, 360)
         self.setWindowModality(Qt.WindowModality.NonModal)
@@ -528,6 +529,54 @@ class SearchDialog(QDialog):
             return self._target_grid
         return getattr(self.parent_window, "_v2_dyn_grid", None)
 
+    def _current_result_context(self):
+        """Identify the exact displayed rows searched by the current results.
+
+        The main window deliberately reuses one non-modal search dialog across
+        views.  Row ids and the authoritative revision are part of the result
+        identity; without them a result from one view can scroll a later view
+        to an unrelated row that happens to occupy the same visual position.
+        """
+
+        grid = self._resolve_target_grid()
+        if grid is None:
+            model = getattr(self.parent_window, "table_model", None)
+            return ("legacy", id(model), len(getattr(model, "records", ()) or ()))
+        model = grid.grid_model()
+        rows = tuple(str(row.row_id or "") for row in model.rows())
+        columns = tuple(str(column.key or "") for column in model.columns())
+        mode = str(
+            getattr(getattr(self.parent_window, "_v2_view_mode", None), "value", "")
+            or ""
+        )
+        snapshot = getattr(self.parent_window, "_v2_cloud_snapshot", None)
+        scope = getattr(snapshot, "scope", None)
+        authority = (
+            str(getattr(scope, "account_id", "") or ""),
+            str(getattr(scope, "org_id", "") or ""),
+            str(getattr(scope, "project_id", "") or ""),
+            str(getattr(scope, "view_key", "") or ""),
+            tuple(str(value) for value in (getattr(scope, "project_ids", ()) or ())),
+            str(getattr(snapshot, "revision", "") or ""),
+            str(getattr(snapshot, "content_hash", "") or ""),
+            int(getattr(snapshot, "event_sequence", 0) or 0),
+        )
+        return ("v2", id(model), mode, authority, columns, rows)
+
+    def rebind_to_current_grid(self) -> None:
+        """Keep query text, but never retain results from another grid state."""
+
+        current = self._current_result_context()
+        if current == self._matches_context:
+            return
+        if self.txt_query.text().strip():
+            self.search_all()
+            return
+        self.lst_results.clear()
+        self.matches = []
+        self.match_index = -1
+        self._matches_context = current
+
     def _scroll_grid_to(self, grid, row_id, col_key):
         try:
             model = grid.grid_model()
@@ -552,6 +601,7 @@ class SearchDialog(QDialog):
         self.matches = []
         self.match_index = -1
         if not query:
+            self._matches_context = self._current_result_context()
             return
         ready_query = str(
             getattr(self, "_authoritative_search_ready_query", "") or ""
@@ -588,8 +638,10 @@ class SearchDialog(QDialog):
                         item.setData(Qt.ItemDataRole.UserRole, pos)
                         self.lst_results.addItem(item)
             if not self.matches:
+                self._matches_context = self._current_result_context()
                 self.lst_results.addItem(_ui_t("search.no_matches"))
             else:
+                self._matches_context = self._current_result_context()
                 self.jump(1)
             return
         model = self.parent_window.table_model
@@ -610,11 +662,16 @@ class SearchDialog(QDialog):
                     item.setData(Qt.ItemDataRole.UserRole, (row, col))
                     self.lst_results.addItem(item)
         if not self.matches:
+            self._matches_context = self._current_result_context()
             self.lst_results.addItem(_ui_t("search.no_matches"))
         else:
+            self._matches_context = self._current_result_context()
             self.jump(1)
 
     def jump_to_item(self, item):
+        if self._matches_context != self._current_result_context():
+            self.search_all()
+            return
         pos = item.data(Qt.ItemDataRole.UserRole)
         if not pos:
             return
@@ -629,6 +686,9 @@ class SearchDialog(QDialog):
             self.parent_window.jump_to_cell(*pos)
 
     def jump(self, step):
+        if self._matches_context != self._current_result_context():
+            self.search_all()
+            return
         if not self.matches:
             self.search_all()
             if not self.matches:

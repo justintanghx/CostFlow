@@ -44,6 +44,13 @@ class BadgePaletteTest(unittest.TestCase):
         self.assertEqual(gd.badge_palette_for("led_award_status", "招标中"), gd._BLUE)
         self.assertEqual(gd.badge_palette_for("led_award_status", "草拟"), gd._AMBER)
         self.assertEqual(gd.badge_palette_for("led_award_status", "作废"), gd._RED)
+        self.assertEqual(gd.badge_palette_for("led_award_status", "Awarded"), gd._GREEN)
+        self.assertEqual(
+            gd.badge_palette_for("led_award_status", "Under review"), gd._BLUE
+        )
+        self.assertEqual(
+            gd.badge_palette_for("led_award_status", "Not awarded"), gd._AMBER
+        )
         self.assertEqual(gd.badge_palette_for("led_award_status", "其它状态"), gd._GRAY)
 
     def test_empty_or_unknown_col(self):

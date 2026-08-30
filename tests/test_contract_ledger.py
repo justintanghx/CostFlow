@@ -138,6 +138,27 @@ class ContractLedgerDAOTest(unittest.TestCase):
         self.assertEqual(rows[0].cells.get("led_split_project"), "S0014")
         self.assertEqual(rows[0].cells.get("led_scope_split_amount"), "100,000.00")
 
+    def test_build_rows_localizes_structured_award_status(self):
+        from costflow.services.i18n import current_language, set_language
+        from costflow.views.presenter import build_contract_ledger_rows
+
+        self.dao.upsert_contract(
+            "local",
+            contract_name="Award status contract",
+            award_status="中标",
+        )
+        previous = current_language()
+        try:
+            set_language("en")
+            rows = build_contract_ledger_rows(self.db)
+            self.assertEqual(rows[0].cells.get("led_award_status"), "Awarded")
+
+            set_language("zh")
+            rows = build_contract_ledger_rows(self.db)
+            self.assertEqual(rows[0].cells.get("led_award_status"), "中标")
+        finally:
+            set_language(previous)
+
     def test_build_rows_scope_code_shows_combined_and_project_recognized(self):
         # 第二验收批 本批2: 合同拆分 Cost Code 显示 "码␠描述"; 本批3: 项目名按主数据识别,
         # 不再"有的带 S0042 编码前缀有的不带"。

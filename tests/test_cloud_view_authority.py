@@ -1866,6 +1866,52 @@ def test_retired_project_failure_cannot_replace_verified_empty_scope(
     assert listener_cancellations == [True]
 
 
+def test_stale_current_worker_failure_cannot_leave_visible_scope_loading(
+    loaded_window,
+    qapp,
+) -> None:
+    from costflow.services.cloud_runtime import SnapshotVerificationError
+
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "project_budget")
+    window._v2_configure_cloud_runtime(
+        _Runtime({"project_budget": _envelope(scope)}),
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.PROJECT_BUDGET
+    state = window._v2_cloud_authority_state
+    generation = state.begin(scope)
+    window._v2_cloud_loading_scope = scope
+    window._v2_cloud_snapshot_worker = SimpleNamespace(_generation=generation)
+    window._v2_publish_cloud_empty_state(
+        ViewMode.PROJECT_BUDGET,
+        t("status.cloud.loading_snapshot"),
+        tone="loading",
+    )
+
+    # Runtime session re-registration advances its independent authority epoch
+    # before this Qt generation receives the terminal worker failure.
+    state.cancel()
+    window._v2_on_authoritative_view_failed(
+        generation,
+        scope,
+        SnapshotVerificationError(
+            "cloud authority changed while the snapshot was loading"
+        ),
+    )
+    qapp.processEvents()
+
+    assert window._v2_cloud_loading_scope is None
+    assert window._v2_cloud_snapshot_worker is None
+    assert window._v2_cloud_snapshot_state_descriptor["state"] == "semantic_error"
+    assert window._v2_cloud_publication_error
+    assert window.lbl_table_hint.text() != t("status.cloud.loading_snapshot")
+
+
 def test_late_sse_for_previous_project_cannot_reload_current_scope(
     loaded_window,
     monkeypatch,
@@ -3826,6 +3872,65 @@ def test_display_preferences_are_device_local_and_never_reload_cloud_rows(
     window.search_dialog.close()
 
 
+def test_search_dialog_rebinds_existing_query_after_authoritative_view_switch(
+    loaded_window,
+    qapp,
+) -> None:
+    window = loaded_window
+    flow_scope = _Scope("acct", "org", "project", "flow")
+    supplier_scope = _Scope("acct", "org", "project", "supplier")
+    runtime = _Runtime(
+        {
+            "flow": _envelope(flow_scope, marker="Visible details"),
+            "supplier": _envelope(supplier_scope, marker="Different supplier"),
+        }
+    )
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(
+        qapp,
+        lambda: getattr(
+            getattr(window._v2_cloud_snapshot, "scope", None),
+            "view_key",
+            "",
+        )
+        == "flow",
+    )
+
+    window.show_search_dialog()
+    window.search_dialog.txt_query.setText("visible details")
+    window.search_dialog.search_all()
+    assert len(window.search_dialog.matches) == 1
+    assert window.search_dialog.lst_results.count() == 1
+
+    window._v2_on_view_mode_changed(ViewMode.SUPPLIER)
+    assert _wait_until(
+        qapp,
+        lambda: getattr(
+            getattr(window._v2_cloud_snapshot, "scope", None),
+            "view_key",
+            "",
+        )
+        == "supplier",
+    )
+    window.show_search_dialog()
+    qapp.processEvents()
+
+    assert window.search_dialog.txt_query.text() == "visible details"
+    assert window.search_dialog.matches == []
+    assert window.search_dialog.lst_results.count() == 1
+    assert window.search_dialog.lst_results.item(0).text() == t("search.no_matches")
+    window.search_dialog.close()
+
+
 def test_freeze_is_device_local_and_does_not_reload_cloud_rows(
     loaded_window, qapp, monkeypatch
 ) -> None:
@@ -5270,7 +5375,17 @@ def test_verified_empty_authoritative_view_is_distinct_from_incomplete(
     window = loaded_window
     scope = _Scope("acct", "org", "project", "off_process_cost")
     payload = _payload(scope, rows=[])
-    payload["presentation"]["metadata"]["financial_contract"] = _financial_contract(scope)
+    contract = _financial_contract(scope)
+    contract["warnings"] = [
+        {
+            "code": "budget.declared_total_mismatch",
+            "project_id": "project",
+            "source_declared_total": 1000.0,
+            "calculated_detail_total": 1200.0,
+            "difference": 200.0,
+        }
+    ]
+    payload["presentation"]["metadata"]["financial_contract"] = contract
     runtime = _Runtime(
         {
             "off_process_cost": _Envelope(
@@ -5297,6 +5412,9 @@ def test_verified_empty_authoritative_view_is_distinct_from_incomplete(
     assert window._v2_cloud_snapshot is not None
     assert window._v2_cloud_snapshot.state == "verified_empty"
     assert window._v2_dyn_grid.grid_model().rows() == []
+    assert window._v2_data_state_banner.text() == t(
+        "status.cloud.current_scope_empty"
+    )
 
 
 def test_language_toggle_retranslates_loaded_authoritative_state_without_reload(
@@ -5343,6 +5461,68 @@ def test_language_toggle_retranslates_loaded_authoritative_state_without_reload(
         expected = t("status.cloud.current_scope_empty")
         assert window.lbl_table_hint.text() == expected
         assert window._v2_data_state_banner.text() == expected
+        assert len(runtime.scopes) == request_count
+    finally:
+        set_language(previous)
+
+
+def test_language_toggle_retranslates_loaded_contract_status_without_reload(
+    loaded_window, qapp
+) -> None:
+    from costflow.services.i18n import current_language, set_language
+
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "contract_ledger")
+    payload = _payload(
+        scope,
+        rows=[
+            _row(
+                "contract-1",
+                entity_type="contract_ledger",
+                values={
+                    "led_project_name": "Project One",
+                    "led_contract_name": "Contract One",
+                    "led_award_status": "中标",
+                },
+            )
+        ],
+    )
+    runtime = _Runtime(
+        {
+            "contract_ledger": _Envelope(
+                _Manifest(scope, "contract-ledger:r1", _hash(payload), 7),
+                payload,
+            )
+        }
+    )
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.CONTRACT_LEDGER
+
+    previous = current_language()
+    try:
+        set_language("zh")
+        assert window._v2_request_authoritative_view()
+        assert _wait_until(
+            qapp,
+            lambda: bool(window._v2_dyn_grid.grid_model().rows()),
+        )
+        row = window._v2_dyn_grid.grid_model().rows()[0]
+        assert row.cells["led_award_status"] == "中标"
+        request_count = len(runtime.scopes)
+
+        set_language("en")
+        window._v2_retranslate_ui()
+        qapp.processEvents()
+
+        assert row.cells["led_award_status"] == "Awarded"
+        assert row.raw_cells["led_award_status"] == "中标"
         assert len(runtime.scopes) == request_count
     finally:
         set_language(previous)

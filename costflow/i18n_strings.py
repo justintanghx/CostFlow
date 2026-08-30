@@ -1028,6 +1028,12 @@ SHELL: dict[str, dict[str, str]] = {
 
 
 EXTENDED_STRINGS: dict[str, dict[str, str]] = {
+    "domain.contract.award_status.won": {"zh": "中标", "en": "Awarded"},
+    "domain.contract.award_status.reviewing": {
+        "zh": "在投标中",
+        "en": "Under review",
+    },
+    "domain.contract.award_status.lost": {"zh": "未中标", "en": "Not awarded"},
     "dlg.off_process_payment.title": {"zh": "支付明细", "en": "Payment Details"},
     "dlg.off_process_payment.date": {"zh": "支付日期", "en": "Payment Date"},
     "dlg.off_process_payment.payee": {"zh": "收款单位", "en": "Payee"},

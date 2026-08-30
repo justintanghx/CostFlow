@@ -1492,6 +1492,7 @@ class FilteringMixin:
     def show_search_dialog(self):
         if self.search_dialog is None:
             self.search_dialog = SearchDialog(self)
+        self.search_dialog.rebind_to_current_grid()
         self.search_dialog.show()
         self.search_dialog.raise_()
         self.search_dialog.activateWindow()

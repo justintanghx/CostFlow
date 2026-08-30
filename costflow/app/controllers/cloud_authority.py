@@ -31,6 +31,9 @@ from costflow.services.error_guard import (
 from costflow.services.i18n import current_language, t
 from costflow.services.i18n import t as _ui_t
 from costflow.services.link_opening import normalize_authoritative_url
+from costflow.services.runtime_presentation import (
+    contract_award_status_translation_key,
+)
 from costflow.services.ui_responsiveness import UiEventLoopGapProbe
 from costflow.views.grid import GridRow
 from costflow.views.grid_columns import ViewMode, visible_columns
@@ -503,7 +506,12 @@ class CloudAuthorityMixin:
                 warning_message
                 and self._v2_data_state_warning_is_dismissed(warning_identity)
             )
-            if warning_message and not warning_dismissed:
+            if snapshot_state == "verified_empty":
+                empty_message = t("status.cloud.current_scope_empty")
+                hint.setText(empty_message)
+                hint.setStyleSheet("color: #107c41; font-weight: bold;")
+                self._v2_set_data_state_banner(empty_message, tone="empty")
+            elif warning_message and not warning_dismissed:
                 hint.setText(warning_message)
                 hint.setStyleSheet("color: #7a4b00; font-weight: bold;")
                 self._v2_set_data_state_banner(
@@ -511,11 +519,6 @@ class CloudAuthorityMixin:
                     tone="warning",
                     dismissal_identity=warning_identity,
                 )
-            elif snapshot_state == "verified_empty":
-                empty_message = t("status.cloud.current_scope_empty")
-                hint.setText(empty_message)
-                hint.setStyleSheet("color: #107c41; font-weight: bold;")
-                self._v2_set_data_state_banner(empty_message, tone="empty")
             else:
                 hint.setText(_authoritative_snapshot_hint(snapshot, mode, rows))
                 hint.setStyleSheet("color: #107c41; font-weight: bold;")
@@ -2067,16 +2070,18 @@ class CloudAuthorityMixin:
         if hint is not None:
             if incomplete_message:
                 hint.setText(incomplete_message)
-            elif budget_warning_message and not budget_warning_dismissed:
-                hint.setText(budget_warning_message)
             elif snapshot_state == "verified_empty":
                 hint.setText(t("status.cloud.current_scope_empty"))
+            elif budget_warning_message and not budget_warning_dismissed:
+                hint.setText(budget_warning_message)
             else:
                 hint.setText(_authoritative_snapshot_hint(snapshot, mode, rows))
             hint.setStyleSheet(
                 (
                     "color: #b3261e;"
                     if incomplete_message
+                    else "color: #107c41;"
+                    if snapshot_state == "verified_empty"
                     else "color: #7a4b00;"
                     if budget_warning_message and not budget_warning_dismissed
                     else "color: #107c41;"
@@ -2086,16 +2091,16 @@ class CloudAuthorityMixin:
         self._v2_cloud_publication_error = incomplete_message
         if incomplete_message:
             self._v2_set_data_state_banner(incomplete_message, tone="error")
+        elif snapshot_state == "verified_empty":
+            self._v2_set_data_state_banner(
+                t("status.cloud.current_scope_empty"),
+                tone="empty",
+            )
         elif budget_warning_message:
             self._v2_set_data_state_banner(
                 budget_warning_message,
                 tone="warning",
                 dismissal_identity=budget_warning_identity,
-            )
-        elif snapshot_state == "verified_empty":
-            self._v2_set_data_state_banner(
-                t("status.cloud.current_scope_empty"),
-                tone="empty",
             )
         else:
             self._v2_set_data_state_banner("")
@@ -3449,7 +3454,45 @@ class CloudAuthorityMixin:
 
     def _v2_on_authoritative_view_failed(self, generation, scope, error) -> None:
         state = self.__dict__.get("_v2_cloud_authority_state")
-        if state is None or not state.is_current(scope, generation):
+        if state is None:
+            return
+        if not state.is_current(scope, generation):
+            # Session re-registration advances the runtime authority epoch
+            # before the worker can emit its terminal verification failure.
+            # Ignore genuinely retired workers, but never leave the *visible*
+            # worker's scope displaying an endless loading state when no
+            # successor request owns the UI.
+            worker = self.__dict__.get("_v2_cloud_snapshot_worker")
+            loading_scope = self.__dict__.get("_v2_cloud_loading_scope")
+            try:
+                mode = ViewMode(str(getattr(scope, "view_key", "")))
+            except ValueError:
+                return
+            target_scope = self._v2_cloud_scope_for_mode(mode)
+            current_visible_failure = (
+                int(getattr(worker, "_generation", 0) or 0) == int(generation)
+                and mode == getattr(self, "_v2_view_mode", None)
+                and _cloud_scope_identity(loading_scope)
+                == _cloud_scope_identity(scope)
+                and _cloud_scope_identity(target_scope)
+                == _cloud_scope_identity(scope)
+            )
+            if not current_visible_failure:
+                return
+            self._v2_cloud_snapshot_worker = None
+            self._v2_cloud_loading_scope = None
+            error_state = {
+                "message_key": "status.cloud.data_unavailable",
+                "diagnostics_id": record_error_diagnostic(
+                    error,
+                    context="cloud_authority._v2_on_authoritative_view_failed.stale_current",
+                ),
+            }
+            self._v2_publish_cloud_candidate_error(
+                mode,
+                _localized_cloud_state(error_state),
+                error_state=error_state,
+            )
             return
         if _is_cloud_auth_failure(error):
             self._v2_handle_cloud_auth_failure(error)
@@ -4471,6 +4514,7 @@ class CloudAuthorityMixin:
             # persist their previous rendered strings.
             self._v2_apply_current_cloud_flow_presentation()
 
+        snapshot_state = str(getattr(snapshot, "state", "") or "")
         display = self.__dict__.get("_v2_cloud_financial_display")
         budget_warning_message = ""
         budget_warning_identity = ""
@@ -4496,6 +4540,7 @@ class CloudAuthorityMixin:
             )
             if (
                 budget_warning_message
+                and snapshot_state != "verified_empty"
                 and not self.__dict__.get("_v2_cloud_publication_error")
                 and not self.__dict__.get("_v2_cloud_last_mutation_error")
             ):
@@ -4514,7 +4559,6 @@ class CloudAuthorityMixin:
                 else:
                     budget_warning_dismissed = True
 
-        snapshot_state = str(getattr(snapshot, "state", "") or "")
         if snapshot_state not in {"ready", "verified_empty"}:
             message, tone, color = _localized_snapshot_state_message(
                 snapshot_state,
@@ -4538,6 +4582,13 @@ class CloudAuthorityMixin:
                     hint.text() if hint is not None else transient_message,
                     tone="warning",
                 )
+            elif snapshot_state == "verified_empty":
+                empty_message = t("status.cloud.current_scope_empty")
+                hint = getattr(self, "lbl_table_hint", None)
+                if hint is not None:
+                    hint.setText(empty_message)
+                    hint.setStyleSheet("color: #107c41; font-weight: bold;")
+                self._v2_set_data_state_banner(empty_message, tone="empty")
             elif budget_warning_message and not budget_warning_dismissed:
                 hint = getattr(self, "lbl_table_hint", None)
                 if hint is not None:
@@ -4547,11 +4598,6 @@ class CloudAuthorityMixin:
                     budget_warning_message,
                     tone="warning",
                     dismissal_identity=budget_warning_identity,
-                )
-            elif snapshot_state == "verified_empty":
-                self._v2_set_data_state_banner(
-                    t("status.cloud.current_scope_empty"),
-                    tone="empty",
                 )
             elif not budget_warning_message:
                 self._v2_set_data_state_banner("")
@@ -5514,6 +5560,10 @@ def _display_value(
                 return t("fee_category.notes.leaf_count").format(count=int(count))
             except (TypeError, ValueError):
                 pass
+    if field_key == "led_award_status":
+        message_key = contract_award_status_translation_key(value)
+        if message_key:
+            return t(message_key)
     if field_key == "period_label":
         period_key = str(source.get("period_key") or "")
         if period_key:

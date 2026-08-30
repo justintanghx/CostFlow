@@ -37,6 +37,34 @@ RUNTIME_PRESENTATION_STATES = frozenset(
     {"ready", "verified_empty", "building", "incomplete", "failed"}
 )
 
+_CONTRACT_AWARD_STATUS_TRANSLATION_KEYS = {
+    "中标": "domain.contract.award_status.won",
+    "已中标": "domain.contract.award_status.won",
+    "awarded": "domain.contract.award_status.won",
+    "won": "domain.contract.award_status.won",
+    "在投标中": "domain.contract.award_status.reviewing",
+    "投标中": "domain.contract.award_status.reviewing",
+    "reviewing": "domain.contract.award_status.reviewing",
+    "under review": "domain.contract.award_status.reviewing",
+    "未中标": "domain.contract.award_status.lost",
+    "not awarded": "domain.contract.award_status.lost",
+    "lost": "domain.contract.award_status.lost",
+}
+
+
+def contract_award_status_translation_key(value: Any) -> str:
+    """Return the translation key for a structured contract status enum.
+
+    Arbitrary contract text is deliberately not translated.  Returning an
+    empty key lets callers preserve any business value that is not one of the
+    product-owned status tokens.
+    """
+
+    return _CONTRACT_AWARD_STATUS_TRANSLATION_KEYS.get(
+        str(value or "").strip().casefold(),
+        "",
+    )
+
 COST_CODE_DISPLAY_FIELDS = (
     "cc_code",
     "cc_desc_zh",
@@ -1918,6 +1946,7 @@ __all__ = [
     "RuntimePresentationError",
     "VIEW_PRESENTATION_CONTRACTS",
     "cost_code_display_aliases",
+    "contract_award_status_translation_key",
     "fee_category_display_aliases",
     "missing_presentation_requirements",
     "normalize_runtime_presentation_row",

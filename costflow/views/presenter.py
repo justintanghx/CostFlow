@@ -21,6 +21,9 @@ from difflib import SequenceMatcher
 from typing import TYPE_CHECKING, Dict, List, Optional, Set, Tuple
 
 from costflow.services.i18n import t as _ui_t
+from costflow.services.runtime_presentation import (
+    contract_award_status_translation_key,
+)
 
 from .. import cost_rollup, ui_colors
 from ..amount_classifier import BASIS_MANUAL as _BASIS_MANUAL
@@ -83,6 +86,14 @@ def _download_status_text(status: dict) -> str:
         except (KeyError, ValueError):
             return _ui_t("download.event.unavailable")
     return str(status.get("status") or "")
+
+
+def _award_status_display(value: object) -> str:
+    """Translate the contract status enum without translating business text."""
+
+    raw = str(value or "").strip()
+    message_key = contract_award_status_translation_key(raw)
+    return _ui_t(message_key) if message_key else raw
 
 
 def _tooltip(message_key: str, **params: object) -> dict[str, object]:
@@ -662,7 +673,9 @@ def build_contract_ledger_rows(
             first.cells["led_contracting_method"] = ""
         first.cells["led_contract_amount"] = _fmt_amount(amount) if amount is not None else ""
         try:
-            first.cells["led_award_status"] = str(contract["award_status"] or "")
+            first.cells["led_award_status"] = _award_status_display(
+                contract["award_status"]
+            )
         except (KeyError, IndexError):
             first.cells["led_award_status"] = ""
         first.cells["led_signed_date"] = str(contract["signed_date"] or "")

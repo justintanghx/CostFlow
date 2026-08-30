@@ -36,14 +36,55 @@ def badge_palette_for(col_key: str, text: str):
     if col_key == "op_include_dynamic":  # 是否计入动态
         return _GREEN if parse_in_dynamic_override(t) is True else _GRAY
     if col_key == "led_award_status":  # 合同台账 招标/授标状态
-        if any(k in t for k in ("已签", "签约", "完成", "授标", "中标")):
-            return _GREEN
-        if any(k in t for k in ("招标", "在途", "审核", "进行", "邀请")):
-            return _BLUE
-        if any(k in t for k in ("草拟", "拟", "待", "未")):
-            return _AMBER
-        if any(k in t for k in ("作废", "失败", "终止", "流标", "废标")):
+        folded = t.casefold()
+        if any(
+            k in folded
+            for k in (
+                "作废",
+                "失败",
+                "终止",
+                "流标",
+                "废标",
+                "void",
+                "failed",
+                "terminated",
+                "cancelled",
+            )
+        ):
             return _RED
+        if any(
+            k in folded
+            for k in ("草拟", "拟", "待", "未", "draft", "pending", "not awarded")
+        ):
+            return _AMBER
+        if any(
+            k in folded
+            for k in (
+                "已签",
+                "签约",
+                "完成",
+                "授标",
+                "中标",
+                "awarded",
+                "signed",
+                "completed",
+            )
+        ):
+            return _GREEN
+        if any(
+            k in folded
+            for k in (
+                "招标",
+                "在途",
+                "审核",
+                "进行",
+                "邀请",
+                "under review",
+                "in progress",
+                "invited",
+            )
+        ):
+            return _BLUE
         return _GRAY
     return None
 
