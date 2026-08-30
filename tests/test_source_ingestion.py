@@ -35,7 +35,7 @@ class SourceIngestionTest(unittest.TestCase):
         self.assertEqual(rows[0]["流程编号/时间"], "REQ-A")
         self.assertEqual(rows[0]["流程状态"], "Approved")
 
-    def test_direct_excel_path_is_sent_to_transformer_without_staging(self):
+    def test_speed_workbook_does_not_send_the_whole_file_to_frozen_transformer(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "speed.xlsx")
             wb = Workbook()
@@ -51,11 +51,11 @@ class SourceIngestionTest(unittest.TestCase):
 
             with patch(
                 "costflow.integrations.source_ingestion.legacy_lark_ramp_transformer.analyze_workbook",
-                return_value=[],
             ) as analyze:
-                transform_artifact_to_flow_rows(SOURCE_SPEED_LARK, path)
+                rows = transform_artifact_to_flow_rows(SOURCE_SPEED_LARK, path)
 
-        analyze.assert_called_once_with(path)
+        analyze.assert_not_called()
+        self.assertEqual(rows, [])
 
     def test_speed_workbook_missing_construction_sheets_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -89,6 +89,87 @@ class SourceIngestionTest(unittest.TestCase):
 
         self.assertEqual({row["request_no"] for row in rows}, {"REQ-A", "REQ-B", "REQ-C"})
         self.assertEqual({row["source_key"] for row in rows}, {SOURCE_SPEED_LARK})
+
+    def test_speed_streaming_adapter_matches_frozen_three_sheet_semantics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "speed.xlsx")
+            wb = Workbook()
+            wb.remove(wb.active)
+
+            first = wb.create_sheet("Construction Cost Request")
+            first.append(["Request No.", "Status"] + [f"H{i}" for i in range(3, 130)])
+            first["J1"] = "Payment Company"
+            first["A2"] = "REQ-A"
+            first["B2"] = "Approved"
+            first["J2"] = "Speed"
+            first["K2"] = "Framing work"
+            first["L2"] = "1049 Woodland AVE Menlo Park CA 95025"
+            first["N2"] = 25
+            first["T2"] = 100
+            first["W2"] = "Materials"
+            first["AA2"] = "1 attachment"
+            first["AA2"].hyperlink = "https://example.test/speed-a"
+
+            second = wb.create_sheet("Construction Cost Request（1）")
+            second.append(["Request No.", "Status"] + [f"H{i}" for i in range(3, 130)])
+            second["C1"] = "Cost Code Detail"
+            second["D1"] = "Cost Code Level 3"
+            second["E1"] = "Cost Code Level 2"
+            second["F1"] = "Cost Code Level 1"
+            second["J1"] = "Payment Company"
+            second["A2"] = "REQ-B"
+            second["B2"] = "Approved"
+            second["C2"] = "06-11-0010 Framing Labor"
+            second["J2"] = "Speed"
+            second["K2"] = "Labor"
+            second["L2"] = "1049 Woodland AVE Menlo Park CA 95025"
+            second["P2"] = 50
+            second["W2"] = 200
+            second["AH2"] = "Labor details"
+            second["AL2"] = "2 attachments"
+            second["AL2"].hyperlink = "https://example.test/speed-b"
+
+            third = wb.create_sheet("Construction Cost Request（1）（2）")
+            third.append(["Request No.", "Status"] + [f"H{i}" for i in range(3, 130)])
+            third["C1"] = "Payment Details-Hard Cost Cost Code"
+            third["D1"] = "Cost Code Level 3"
+            third["E1"] = "Cost Code Level 2"
+            third["F1"] = "Cost Code Level 1"
+            third["G1"] = "Payment Details-Cost Code Level 3"
+            third["H1"] = "Payment Details-Cost Code Level 2"
+            third["I1"] = "Payment Details-Cost Code Level 1"
+            third["J1"] = "Payment Company"
+            third["M1"] = "Payment Details-Amount"
+            third["A2"] = "REQ-C"
+            third["B2"] = "Paid"
+            third["C2"] = "07-40-0000 Roofing"
+            third["J2"] = "Speed"
+            third["K2"] = "Roofing"
+            third["M2"] = 300
+            third["S2"] = 75
+            third["Z2"] = 300
+            third["AK2"] = "Roofing details"
+            third["AP2"] = "3 attachments"
+            third["AP2"].hyperlink = "https://example.test/speed-c"
+            third["BH2"] = "1049 Woodland AVE Menlo Park CA 95025"
+            wb.save(path)
+            wb.close()
+
+            expected = legacy_lark_ramp_transformer.analyze_workbook(path)
+            actual, attachments = si.analyze_speed_lark_workbook_streaming(
+                path,
+                compatible_extra_sheets={},
+            )
+
+        self.assertEqual(actual, expected)
+        self.assertEqual(
+            {key: value.get("url") for key, value in attachments.items()},
+            {
+                "REQ-A": "https://example.test/speed-a",
+                "REQ-B": "https://example.test/speed-b",
+                "REQ-C": "https://example.test/speed-c",
+            },
+        )
 
     def test_speed_workbook_imports_compatible_future_sheet(self):
         with tempfile.TemporaryDirectory() as tmp:

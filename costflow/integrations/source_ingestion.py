@@ -11,6 +11,7 @@ import csv
 import hashlib
 import json
 import os
+import posixpath
 import re
 import shutil
 import tempfile
@@ -19,9 +20,12 @@ import zipfile
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
+from itertools import zip_longest
 from typing import Any
+from xml.etree import ElementTree
 
 from openpyxl import Workbook, load_workbook
+from openpyxl.utils.cell import coordinate_to_tuple, get_column_letter
 
 from costflow.constants import SOURCE_PAYMENT_LARK, SOURCE_RAMP, SOURCE_SPEED_LARK
 from costflow.db import Database, open_db
@@ -240,21 +244,16 @@ def transform_artifact_to_flow_rows(
             1
         ].lower() in {".xlsx", ".xlsm"}:
             compatible_extra_sheets = validate_speed_lark_workbook(artifact_path)
-            raw_rows = legacy_lark_ramp_transformer.analyze_workbook(artifact_path)
-            for index, (sheet_name, canonical_sheet_name) in enumerate(
-                compatible_extra_sheets.items(), start=1
-            ):
-                staging_path = os.path.join(tmp, f"speed_extra_{index}.xlsx")
-                copy_sheet_as(
-                    artifact_path,
-                    staging_path,
-                    source_sheet_name=sheet_name,
-                    target_sheet_name=canonical_sheet_name,
-                )
-                raw_rows.extend(
-                    legacy_lark_ramp_transformer.analyze_workbook(staging_path)
-                )
-            return flow_rows_from_legacy_analysis(raw_rows, source_key, artifact_path)
+            raw_rows, attachment_map = analyze_speed_lark_workbook_streaming(
+                artifact_path,
+                compatible_extra_sheets=compatible_extra_sheets,
+            )
+            return flow_rows_from_legacy_analysis(
+                raw_rows,
+                source_key,
+                artifact_path,
+                attachment_map_override=attachment_map,
+            )
         analysis_path = prepare_analysis_input_path(source_key, artifact_path, tmp)
         raw_rows = legacy_lark_ramp_transformer.analyze_workbook(analysis_path)
         return flow_rows_from_legacy_analysis(raw_rows, source_key, artifact_path)
@@ -482,6 +481,447 @@ def speed_lark_sheet_manifest(worksheet) -> dict[str, object]:
     }
 
 
+def analyze_speed_lark_workbook_streaming(
+    path: str,
+    *,
+    compatible_extra_sheets: dict[str, str],
+) -> tuple[list[dict[str, object]], dict[str, dict[str, str]]]:
+    """Run the frozen Speed recognition rules without full-workbook loads.
+
+    The frozen transformer opens a workbook twice in normal mode.  A real Lark
+    "all tables" export has millions of cells, although recognition reads only
+    a small fixed set of columns.  This adapter applies the same frozen helpers
+    to read-only row streams and collects attachment evidence in the same pass.
+    """
+
+    analysis_sheets = [
+        (sheet_name, sheet_name)
+        for sheet_name in SOURCE_TO_EXPECTED_SHEETS[SOURCE_SPEED_LARK]
+    ]
+    analysis_sheets.extend(compatible_extra_sheets.items())
+    hyperlink_targets = _xlsx_hyperlink_targets(path)
+    wb_values = load_workbook(path, read_only=True, data_only=True)
+    wb_formulas = load_workbook(path, read_only=True, data_only=False)
+    raw_rows: list[dict[str, object]] = []
+    attachments: dict[str, dict[str, str]] = {}
+    pending_references: list[tuple[str, object]] = []
+    try:
+        for source_sheet_name, canonical_sheet_name in analysis_sheets:
+            ws_values = wb_values[source_sheet_name]
+            ws_formulas = wb_formulas[source_sheet_name]
+            for worksheet in (ws_values, ws_formulas):
+                try:
+                    worksheet.reset_dimensions()
+                except AttributeError:
+                    pass
+            value_rows = ws_values.iter_rows(values_only=True)
+            formula_rows = ws_formulas.iter_rows(values_only=True)
+            headers = tuple(next(value_rows, ()))
+            next(formula_rows, ())
+            columns = _speed_header_columns(headers)
+            attachment_columns = _attachment_candidate_indexes(
+                [clean_cell(value).casefold() for value in headers],
+                len(headers),
+            )
+            for row_number, (values, formulas) in enumerate(
+                zip_longest(value_rows, formula_rows, fillvalue=()),
+                start=2,
+            ):
+                if not clean_cell(_stream_value(values, 1)):
+                    continue
+                raw_rows.append(
+                    _speed_transform_stream_row(
+                        values,
+                        formulas,
+                        canonical_sheet_name=canonical_sheet_name,
+                        source_sheet_name=source_sheet_name,
+                        row_number=row_number,
+                        columns=columns,
+                        hyperlink_targets=hyperlink_targets,
+                    )
+                )
+                request_no = clean_cell(_stream_value(values, 1))
+                for zero_based_column in attachment_columns:
+                    column = zero_based_column + 1
+                    formula_value = _stream_value(formulas, column)
+                    data_value = _stream_value(values, column)
+                    coordinate = f"{get_column_letter(column)}{row_number}"
+                    found = _attachment_from_stream_values(
+                        formula_value,
+                        data_value,
+                        hyperlink_targets.get((source_sheet_name, coordinate), ""),
+                    )
+                    _merge_attachment(attachments, request_no, found)
+                    if _CELL_REF_RE.search(clean_cell(formula_value)):
+                        pending_references.append((request_no, formula_value))
+    finally:
+        wb_values.close()
+        wb_formulas.close()
+
+    if pending_references:
+        referenced_cells = _load_referenced_attachment_cells(
+            path,
+            formulas=(formula for _request_no, formula in pending_references),
+            hyperlink_targets=hyperlink_targets,
+        )
+        for request_no, formula_value in pending_references:
+            resolved = _resolve_referenced_attachment(
+                formula_value,
+                referenced_cells=referenced_cells,
+                hyperlink_targets=hyperlink_targets,
+            )
+            _merge_attachment(attachments, request_no, resolved)
+    return raw_rows, attachments
+
+
+def _speed_header_columns(headers: tuple[object, ...]) -> dict[str, int | None]:
+    normalized = [clean_cell(value) for value in headers]
+
+    def exact(name: str) -> int | None:
+        for index, value in enumerate(normalized, start=1):
+            if value == name:
+                return index
+        return None
+
+    return {
+        "payment_company": exact("Payment Company"),
+        "cost_code_detail": exact("Cost Code Detail"),
+        "cost_code_level_3": exact("Cost Code Level 3"),
+        "cost_code_level_2": exact("Cost Code Level 2"),
+        "cost_code_level_1": exact("Cost Code Level 1"),
+        "hard_cost_code": exact("Payment Details-Hard Cost Cost Code"),
+        "payment_cost_code_level_3": exact("Payment Details-Cost Code Level 3"),
+        "payment_cost_code_level_2": exact("Payment Details-Cost Code Level 2"),
+        "payment_cost_code_level_1": exact("Payment Details-Cost Code Level 1"),
+        "payment_amount": exact("Payment Details-Amount"),
+    }
+
+
+def _stream_value(row: tuple[object, ...], column: int | None) -> object:
+    if column is None or column < 1 or column > len(row):
+        return ""
+    value = row[column - 1]
+    return "" if value is None else value
+
+
+def _first_nonempty(row: tuple[object, ...], *columns: int | None) -> object:
+    for column in columns:
+        value = _stream_value(row, column)
+        if value not in ("", 0):
+            return value
+    return ""
+
+
+def _first_valid_code(row: tuple[object, ...], *columns: int | None) -> object:
+    for column in columns:
+        value = _stream_value(row, column)
+        if str(value).strip().upper() not in ("", "N/A", "NA"):
+            return value
+    return ""
+
+
+def _speed_transform_stream_row(
+    values: tuple[object, ...],
+    formulas: tuple[object, ...],
+    *,
+    canonical_sheet_name: str,
+    source_sheet_name: str,
+    row_number: int,
+    columns: dict[str, int | None],
+    hyperlink_targets: dict[tuple[str, str], str],
+) -> dict[str, object]:
+    def url(column: int) -> str:
+        coordinate = f"{get_column_letter(column)}{row_number}"
+        target = hyperlink_targets.get((source_sheet_name, coordinate), "")
+        return _clean_external_hyperlink(target) or _extract_attachment_url_from_formula(
+            _stream_value(formulas, column)
+        )
+
+    request_no = _stream_value(values, 1)
+    status = _stream_value(values, 2)
+    payment_company = _stream_value(values, columns["payment_company"])
+    if canonical_sheet_name == "Construction Cost Request":
+        project = _first_nonempty(values, 12, 52)  # L, AZ
+        attachment_url = url(27) or url(26)  # AA, Z
+        attachment_count = _stream_value(values, 27 if url(27) else 26)
+        reason = _stream_value(values, 11)  # K
+        details = str(_stream_value(values, 23)).strip()  # W
+        if details in ("", "N/A", "NA"):
+            details = _stream_value(values, 49)  # AW
+        cost_code = ""
+        amount = _first_nonempty(values, 50, 20)  # AX, T
+        split_amount = _first_nonempty(values, 14, 51)  # N, AY
+        split_basis = ""
+    elif canonical_sheet_name == "Construction Cost Request（1）":
+        project = _first_nonempty(values, 12, 39)  # L, AM
+        attachment_url = url(38) or url(37)  # AL, AK
+        attachment_count = _stream_value(values, 38 if url(38) else 37)
+        reason = _stream_value(values, 11)  # K
+        details = str(_stream_value(values, 34)).strip()  # AH
+        if details in ("", "N/A", "NA"):
+            details = _stream_value(values, 48)  # AV
+        cost_code = _first_valid_code(
+            values,
+            columns["cost_code_detail"],
+            columns["cost_code_level_3"],
+            columns["cost_code_level_2"],
+            columns["cost_code_level_1"],
+        )
+        amount = _first_nonempty(values, 23, 120)  # W, DP
+        split_amount = _first_nonempty(values, 16, 40)  # P, AN
+        split_basis = ""
+    else:
+        project = _first_nonempty(values, 60, 63, 12, 48)  # BH, BK, L, AV
+        attachment_url = url(42) or url(41)  # AP, AO
+        attachment_count = _stream_value(values, 42 if url(42) else 41)
+        reason = _first_nonempty(values, 11, 65)  # K, BM
+        details = _stream_value(values, 37)  # AK
+        details = "" if details == 0 else details
+        cost_code = _first_valid_code(
+            values,
+            columns["hard_cost_code"],
+            columns["cost_code_level_3"],
+            columns["cost_code_level_2"],
+            columns["cost_code_level_1"],
+            columns["payment_cost_code_level_3"],
+            columns["payment_cost_code_level_2"],
+            columns["payment_cost_code_level_1"],
+        )
+        amount = _first_nonempty(values, 26, 94, 78)  # Z, CP, BZ
+        split_amount = _first_nonempty(values, 19, 49, 71)  # S, AW, BS
+        split_basis = _stream_value(values, columns["payment_amount"])
+
+    has_attachment = "有" if attachment_url else "无"
+    recognized_address = legacy_lark_ramp_transformer.get_door_address(project)
+    fallback_address = (
+        legacy_lark_ramp_transformer.get_door(f"{reason} | {details}")
+        if recognized_address == ""
+        else ""
+    )
+    project_address = ""
+    if recognized_address or fallback_address:
+        project_address = (
+            fallback_address
+            if not recognized_address
+            else recognized_address
+            if not fallback_address
+            else f"{recognized_address} | {fallback_address}"
+        )
+    row_data = [
+        request_no,
+        status,
+        project,
+        has_attachment,
+        attachment_url,
+        attachment_count,
+        reason,
+        details,
+        cost_code,
+        payment_company,
+        amount,
+        split_amount,
+        split_basis,
+        recognized_address,
+        fallback_address,
+        project_address,
+    ]
+    return dict(zip(LEGACY_TOTAL_HEADERS, row_data, strict=True))
+
+
+def _xlsx_hyperlink_targets(path: str) -> dict[tuple[str, str], str]:
+    workbook_ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    document_rel_ns = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    package_rel_ns = "http://schemas.openxmlformats.org/package/2006/relationships"
+    targets: dict[tuple[str, str], str] = {}
+    with zipfile.ZipFile(path) as archive:
+        workbook = ElementTree.fromstring(archive.read("xl/workbook.xml"))
+        relationships = ElementTree.fromstring(archive.read("xl/_rels/workbook.xml.rels"))
+        workbook_targets = {
+            rel.get("Id", ""): rel.get("Target", "")
+            for rel in relationships.findall(f"{{{package_rel_ns}}}Relationship")
+        }
+        for sheet in workbook.findall(f".//{{{workbook_ns}}}sheet"):
+            sheet_name = sheet.get("name", "")
+            relationship_id = sheet.get(f"{{{document_rel_ns}}}id", "")
+            relative_target = workbook_targets.get(relationship_id, "")
+            if not relative_target:
+                continue
+            sheet_member = (
+                posixpath.normpath(relative_target.lstrip("/"))
+                if relative_target.startswith("/")
+                else posixpath.normpath(posixpath.join("xl", relative_target))
+            )
+            rels_member = posixpath.join(
+                posixpath.dirname(sheet_member),
+                "_rels",
+                posixpath.basename(sheet_member) + ".rels",
+            )
+            if rels_member not in archive.namelist():
+                continue
+            sheet_relationships = ElementTree.fromstring(archive.read(rels_member))
+            sheet_targets = {
+                rel.get("Id", ""): rel.get("Target", "")
+                for rel in sheet_relationships.findall(
+                    f"{{{package_rel_ns}}}Relationship"
+                )
+                if rel.get("TargetMode") == "External"
+            }
+            if not sheet_targets:
+                continue
+            with archive.open(sheet_member) as sheet_stream:
+                for _event, element in ElementTree.iterparse(sheet_stream, events=("end",)):
+                    if element.tag == f"{{{workbook_ns}}}hyperlink":
+                        target = sheet_targets.get(
+                            element.get(f"{{{document_rel_ns}}}id", ""),
+                            "",
+                        )
+                        if target:
+                            targets[(sheet_name, element.get("ref", ""))] = target
+                    element.clear()
+    return targets
+
+
+def _attachment_from_stream_values(
+    formula_value: object,
+    data_value: object,
+    hyperlink_target: object,
+) -> dict[str, str]:
+    url = _clean_external_hyperlink(hyperlink_target)
+    if not url:
+        url = _extract_attachment_url_from_formula(formula_value)
+    count = _extract_attachment_count(data_value) or _extract_attachment_count(
+        formula_value
+    )
+    if url or count:
+        return {"url": url, "attachment_count": count}
+    return {}
+
+
+def _merge_attachment(
+    target: dict[str, dict[str, str]],
+    request_no: str,
+    found: dict[str, str],
+) -> None:
+    if not request_no or not found:
+        return
+    current = target.setdefault(request_no, {})
+    if found.get("url") and not current.get("url"):
+        current["url"] = found["url"]
+    if found.get("attachment_count") and not current.get("attachment_count"):
+        current["attachment_count"] = found["attachment_count"]
+
+
+def _formula_cell_references(formula: object) -> set[tuple[str, str]]:
+    references: set[tuple[str, str]] = set()
+    for match in _CELL_REF_RE.finditer(clean_cell(formula)):
+        sheet_name = clean_cell(match.group(1) or match.group(2))
+        coordinate = f"{match.group(3)}{match.group(4)}"
+        if sheet_name:
+            references.add((sheet_name, coordinate))
+    return references
+
+
+def _read_referenced_cells(
+    path: str,
+    references: set[tuple[str, str]],
+) -> dict[tuple[str, str], tuple[object, object]]:
+    if not references:
+        return {}
+    by_sheet: dict[str, dict[int, list[tuple[int, str]]]] = {}
+    for sheet_name, coordinate in references:
+        row, column = coordinate_to_tuple(coordinate)
+        by_sheet.setdefault(sheet_name, {}).setdefault(row, []).append(
+            (column, coordinate)
+        )
+    formulas = load_workbook(path, read_only=True, data_only=False)
+    values = load_workbook(path, read_only=True, data_only=True)
+    found: dict[tuple[str, str], tuple[object, object]] = {}
+    try:
+        for sheet_name, rows_to_columns in by_sheet.items():
+            if sheet_name not in formulas.sheetnames:
+                continue
+            ws_formulas = formulas[sheet_name]
+            ws_values = values[sheet_name] if sheet_name in values.sheetnames else None
+            for worksheet in (ws_formulas, ws_values):
+                if worksheet is None:
+                    continue
+                try:
+                    worksheet.reset_dimensions()
+                except AttributeError:
+                    pass
+            formula_rows = ws_formulas.iter_rows(values_only=True)
+            value_rows = ws_values.iter_rows(values_only=True) if ws_values else ()
+            for row_number, (formula_row, value_row) in enumerate(
+                zip_longest(formula_rows, value_rows, fillvalue=()),
+                start=1,
+            ):
+                for column, coordinate in rows_to_columns.get(row_number, ()):
+                    found[(sheet_name, coordinate)] = (
+                        _stream_value(formula_row, column),
+                        _stream_value(value_row, column),
+                    )
+    finally:
+        formulas.close()
+        values.close()
+    return found
+
+
+def _load_referenced_attachment_cells(
+    path: str,
+    *,
+    formulas: Iterable[object],
+    hyperlink_targets: dict[tuple[str, str], str],
+) -> dict[tuple[str, str], tuple[object, object]]:
+    del hyperlink_targets  # included in the resolver; no workbook load is needed here
+    references: set[tuple[str, str]] = set()
+    for formula in formulas:
+        references.update(_formula_cell_references(formula))
+    cells = _read_referenced_cells(path, references)
+    second_level: set[tuple[str, str]] = set()
+    for formula_value, _data_value in cells.values():
+        second_level.update(_formula_cell_references(formula_value))
+    missing = second_level.difference(cells)
+    if missing:
+        cells.update(_read_referenced_cells(path, missing))
+    return cells
+
+
+def _resolve_referenced_attachment(
+    formula: object,
+    *,
+    referenced_cells: dict[tuple[str, str], tuple[object, object]],
+    hyperlink_targets: dict[tuple[str, str], str],
+    depth: int = 0,
+) -> dict[str, str]:
+    merged: dict[str, str] = {}
+    if depth >= 2:
+        return merged
+    for reference in _formula_cell_references(formula):
+        formula_value, data_value = referenced_cells.get(reference, ("", ""))
+        direct = _attachment_from_stream_values(
+            formula_value,
+            data_value,
+            hyperlink_targets.get(reference, ""),
+        )
+        if direct.get("url") and not merged.get("url"):
+            merged["url"] = direct["url"]
+        if direct.get("attachment_count") and not merged.get("attachment_count"):
+            merged["attachment_count"] = direct["attachment_count"]
+        nested = _resolve_referenced_attachment(
+            formula_value,
+            referenced_cells=referenced_cells,
+            hyperlink_targets=hyperlink_targets,
+            depth=depth + 1,
+        )
+        if nested.get("url") and not merged.get("url"):
+            merged["url"] = nested["url"]
+        if nested.get("attachment_count") and not merged.get("attachment_count"):
+            merged["attachment_count"] = nested["attachment_count"]
+        if merged.get("url") and merged.get("attachment_count"):
+            break
+    return merged
+
+
 def normalize_ramp_artifact(path: str, temp_dir: str) -> str:
     ext = os.path.splitext(path)[1].lower()
     if ext == ".zip":
@@ -631,17 +1071,21 @@ def flow_rows_from_legacy_analysis(
     raw_rows: Iterable[dict[str, object]],
     source_key: str,
     artifact_path: str,
+    *,
+    attachment_map_override: dict[str, dict[str, str]] | None = None,
 ) -> list[dict[str, object]]:
     rows = []
     imported_at = time.time()
     # ⑤ Payment 细分：冻结的 transformer 丢掉了源表 Level 列，这里按 Request No.
     # 把 4 个 Payment 细分类型补回去（仅 payment 源）。
     level_map = load_payment_level_map(artifact_path) if source_key == SOURCE_PAYMENT_LARK else {}
-    attachment_map = (
-        load_lark_attachment_map(source_key, artifact_path)
-        if source_key in {SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK}
-        else {}
-    )
+    attachment_map = attachment_map_override
+    if attachment_map is None:
+        attachment_map = (
+            load_lark_attachment_map(source_key, artifact_path)
+            if source_key in {SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK}
+            else {}
+        )
     for source_row, raw in enumerate(raw_rows, start=2):
         cleaned = {header: clean_cell(raw.get(header)) for header in LEGACY_TOTAL_HEADERS}
         if not any(cleaned.values()):
