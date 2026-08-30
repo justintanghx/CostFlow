@@ -487,11 +487,12 @@ class NavigationMixin:
           (它读 filtered_ids), 无流程成本另按 pid 裁(见 _v2_load_payment_view)。
         - 成本汇总: 走专属展示过滤(按类型/经办人/项目维度)。
         - 主数据(项目信息/合同台账/无流程付款): 走 _nav_filter_master_rows + _nav_scope。
-        - 指标分析: 永远全局(组合全景), 即便从级联进入也不缩(owner 2026-06-14/06-17 拍板)。
+        - 指标分析: 云端模式服从级联项目范围；只有明确的全局入口才请求全组织。
+          本地兼容路径仍保留原有全局组合视图，直至该路径退役。
         """
         if self._nav_cloud_authority_active():
             scope_status, project_ids = self._nav_cloud_scope_resolution(scope)
-            if scope is not None and view_mode != "metrics" and not project_ids:
+            if scope is not None and not project_ids:
                 from costflow.services.i18n import t
                 from costflow.views.grid_columns import ViewMode
 
@@ -549,16 +550,12 @@ class NavigationMixin:
                 return
             self._nav_scope = scope
             self._nav_sub_mode = sub_mode
-            if view_mode == "metrics":
-                self._v2_cloud_project_id = "__org__"
-                self._v2_cloud_selected_project_ids = ()
-            else:
-                self._v2_cloud_project_id = (
-                    next(iter(project_ids))
-                    if len(project_ids) == 1
-                    else "__org__"
-                )
-                self._v2_cloud_selected_project_ids = tuple(sorted(project_ids))
+            self._v2_cloud_project_id = (
+                next(iter(project_ids))
+                if len(project_ids) == 1
+                else "__org__"
+            )
+            self._v2_cloud_selected_project_ids = tuple(sorted(project_ids))
             self._v2_on_toolbar_action(f"view.{view_mode}", {})
             self._nav_update_header(view_mode)
             self._nav_animate_content()
