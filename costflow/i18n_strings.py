@@ -972,6 +972,32 @@ WIDGETS: dict[str, dict[str, str]] = {
 
 # 外壳 / 导航(UI 重构 Part1: 顶部菜单栏 + 左侧侧边栏 + 级联)。zh 与外壳代码默认值一致。
 SHELL: dict[str, dict[str, str]] = {
+    # 登录页右侧装饰看板。仅翻译系统文字，不处理业务数据。
+    "login.dashboard.tagline": {
+        "zh": "整理、分析和查看项目成本",
+        "en": "Organize, analyze, and review project costs",
+    },
+    "login.dashboard.card.dynamic": {"zh": "动态成本", "en": "Dynamic Cost"},
+    "login.dashboard.card.monthly_payment": {
+        "zh": "本月付款",
+        "en": "Paid This Month",
+    },
+    "login.dashboard.card.contracts": {"zh": "合同", "en": "Contracts"},
+    "login.dashboard.card.unit_cost": {
+        "zh": "单方成本",
+        "en": "Cost per sq. ft.",
+    },
+    "login.dashboard.card.cost_codes": {"zh": "成本科目", "en": "Cost Codes"},
+    "login.dashboard.delta_month": {
+        "zh": "↑ {delta} 较上月",
+        "en": "↑ {delta} vs last month",
+    },
+    "login.dashboard.contract.signed": {"zh": "已签", "en": "Signed"},
+    "login.dashboard.contract.in_progress": {
+        "zh": "进行中",
+        "en": "In progress",
+    },
+    "login.dashboard.contract.draft": {"zh": "草拟", "en": "Draft"},
     # 顶部菜单栏(top_menu_bar / top_bar)。
     "menu.data": {"zh": "数据", "en": "Data"},
     "menu.auto_update": {"zh": "自动更新数据源", "en": "Auto-update Sources"},

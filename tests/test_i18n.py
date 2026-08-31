@@ -256,6 +256,44 @@ class StringRegistryTest(unittest.TestCase):
 
 
 class ExplicitPresentationKeyTest(unittest.TestCase):
+    def test_login_dashboard_uses_explicit_bilingual_keys(self):
+        from costflow.services.i18n import t_for_language
+        from costflow.views.shell.sim_dashboard_panel import _CARDS
+
+        expected_cards = {
+            "login.dashboard.card.dynamic": ("动态成本", "Dynamic Cost"),
+            "login.dashboard.card.monthly_payment": ("本月付款", "Paid This Month"),
+            "login.dashboard.card.contracts": ("合同", "Contracts"),
+            "login.dashboard.card.unit_cost": ("单方成本", "Cost per sq. ft."),
+            "login.dashboard.card.cost_codes": ("成本科目", "Cost Codes"),
+        }
+        self.assertEqual(tuple(card[0] for card in _CARDS), tuple(expected_cards))
+        for key, (zh, en) in expected_cards.items():
+            self.assertEqual(t_for_language(key, "zh"), zh)
+            self.assertEqual(t_for_language(key, "en"), en)
+
+        expected_labels = {
+            "login.dashboard.tagline": (
+                "整理、分析和查看项目成本",
+                "Organize, analyze, and review project costs",
+            ),
+            "login.dashboard.contract.signed": ("已签", "Signed"),
+            "login.dashboard.contract.in_progress": ("进行中", "In progress"),
+            "login.dashboard.contract.draft": ("草拟", "Draft"),
+        }
+        for key, (zh, en) in expected_labels.items():
+            self.assertEqual(t_for_language(key, "zh"), zh)
+            self.assertEqual(t_for_language(key, "en"), en)
+
+        self.assertEqual(
+            t_for_language("login.dashboard.delta_month", "zh").format(delta="5.6%"),
+            "↑ 5.6% 较上月",
+        )
+        self.assertEqual(
+            t_for_language("login.dashboard.delta_month", "en").format(delta="5.6%"),
+            "↑ 5.6% vs last month",
+        )
+
     def test_metrics_and_budget_system_headers_are_bilingual(self):
         from costflow.services.i18n import t_for_language
 

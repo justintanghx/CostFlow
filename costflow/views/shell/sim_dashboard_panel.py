@@ -26,6 +26,8 @@ from PyQt6.QtGui import (
 )
 from PyQt6.QtWidgets import QWidget
 
+from costflow.services.i18n import add_listener, remove_listener, t
+
 # 深色面板上的配色（黑底 + 绿/白点缀）。
 _BG_TOP = QColor("#0B1220")
 _BG_BOTTOM = QColor("#0A1A12")  # 底部带一点绿黑
@@ -36,13 +38,13 @@ _GREEN_SOFT = QColor(47, 191, 113, 70)
 _WHITE = QColor("#F4F7FB")
 _MUTED = QColor(244, 247, 251, 150)
 
-# 轮播卡片（标题 / 基准值 / 迷你图类型）。值在绘制时随相位轻微流动。
+# 轮播卡片（标题翻译键 / 基准值 / 迷你图类型）。值在绘制时随相位轻微流动。
 _CARDS = (
-    ("动态成本 · Dynamic Cost", 9_212_323, 5400, "$", "spark"),
-    ("本月付款 · Paid This Month", 1_284_500, 2300, "$", "bars"),
-    ("合同台账 · Contracts", 128, 6, "", "progress"),
-    ("单方指标 · $ / sqft", 421, 9, "$", "donut"),
-    ("科目占比 · Cost Codes", 86, 4, "%", "dots"),
+    ("login.dashboard.card.dynamic", 9_212_323, 5400, "$", "spark"),
+    ("login.dashboard.card.monthly_payment", 1_284_500, 2300, "$", "bars"),
+    ("login.dashboard.card.contracts", 128, 6, "", "progress"),
+    ("login.dashboard.card.unit_cost", 421, 9, "$", "donut"),
+    ("login.dashboard.card.cost_codes", 86, 4, "%", "dots"),
 )
 
 # 景深槽位 (dy, scale, opacity, dx)：0=前排(最大最实最低)，往后逐渐缩小/上移/变淡/右移。
@@ -62,12 +64,15 @@ def _lerp(a, b, t: float):
 class SimulatedDashboardPanel(QWidget):
     """整屏登录窗的右半边：仿真数据看板 + 自动轮播卡片（装饰用）。"""
 
-    def __init__(self, parent=None, *, brand: str = "CostFlow_X", tagline: str = ""):
+    def __init__(self, parent=None, *, brand: str = "CostFlow_X"):
         super().__init__(parent)
         self._brand = brand
-        self._tagline = tagline or "全过程成本数据整理分析 · 全视角动态成本展示"
+        self._tagline_key = "login.dashboard.tagline"
         self._phase = 0.0  # 迷你图流动相位
         self._rot = 0.0  # 轮播推进(整数部分=当前前排卡, 小数=过渡进度)
+        self._i18n_listener = self.update
+        self.destroyed.connect(lambda *_: remove_listener(self._i18n_listener))
+        add_listener(self._i18n_listener)
         self.setMinimumWidth(420)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
         self._timer: QTimer | None = None
@@ -115,7 +120,7 @@ class SimulatedDashboardPanel(QWidget):
         p.drawText(
             QRectF(48, 112, min(w - 96, 360), 48),
             int(Qt.AlignmentFlag.AlignLeft | Qt.TextFlag.TextWordWrap),
-            self._tagline,
+            t(self._tagline_key),
         )
 
         self._draw_carousel(p, w, h)
@@ -151,7 +156,7 @@ class SimulatedDashboardPanel(QWidget):
         p.translate(-cx, -cy)
         r = QRectF(base)
         self._draw_card(p, r)
-        title, baseval, amp, prefix, kind = card
+        title_key, baseval, amp, prefix, kind = card
         wobble = math.sin(self._phase) * amp
         val = int(baseval + wobble)
         if prefix == "$":
@@ -161,7 +166,7 @@ class SimulatedDashboardPanel(QWidget):
         else:
             big = f"{val:,}"
         delta = 4.0 + math.sin(self._phase * 0.7) * 1.6
-        self._draw_card_title(p, r, title, big, f"{delta:.1f}%")
+        self._draw_card_title(p, r, t(title_key), big, f"{delta:.1f}%")
         viz = QRectF(r.x() + 18, r.y() + 96, r.width() - 36, 64)
         if kind == "spark":
             self._draw_sparkline(p, viz)
@@ -211,7 +216,7 @@ class SimulatedDashboardPanel(QWidget):
             p.drawText(
                 QRectF(r.x() + 18, r.y() + 66, r.width() - 36, 16),
                 Qt.AlignmentFlag.AlignLeft,
-                f"↑ {delta} 较上月",
+                t("login.dashboard.delta_month").format(delta=delta),
             )
 
     def _draw_sparkline(self, p: QPainter, r: QRectF) -> None:
@@ -259,7 +264,11 @@ class SimulatedDashboardPanel(QWidget):
 
     def _draw_progress(self, p: QPainter, r: QRectF) -> None:
         """三条进度条（合同已签/在途/草拟随相位起伏）。"""
-        labels = ("已签", "在途", "草拟")
+        label_keys = (
+            "login.dashboard.contract.signed",
+            "login.dashboard.contract.in_progress",
+            "login.dashboard.contract.draft",
+        )
         bar_h = 9
         gap = (r.height() - bar_h * 3) / 2
         for i in range(3):
@@ -274,7 +283,11 @@ class SimulatedDashboardPanel(QWidget):
             p.fillPath(fillp, QBrush(_GREEN if i == 0 else _GREEN_SOFT))
             p.setPen(_MUTED)
             p.setFont(QFont("Microsoft YaHei UI", 8))
-            p.drawText(QRectF(r.x(), y - 12, 40, 12), Qt.AlignmentFlag.AlignLeft, labels[i])
+            p.drawText(
+                QRectF(r.x(), y - 12, 60, 12),
+                Qt.AlignmentFlag.AlignLeft,
+                t(label_keys[i]),
+            )
 
     def _draw_donut(self, p: QPainter, r: QRectF) -> None:
         """环形进度（随相位填充）。"""

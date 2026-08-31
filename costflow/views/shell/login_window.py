@@ -61,8 +61,7 @@ class LoginWindow(QDialog):
         h.addWidget(left, 0)
 
         # 右：仿真看板（占满剩余宽度）
-        brand, tagline = _brand_and_tagline()
-        self._panel = SimulatedDashboardPanel(self, brand=brand, tagline=tagline)
+        self._panel = SimulatedDashboardPanel(self, brand=_brand_name())
         h.addWidget(self._panel, 1)
 
     @property
@@ -100,23 +99,13 @@ class LoginWindow(QDialog):
         self.resize(1160, 720)
 
 
-def _brand_and_tagline() -> tuple[str, str]:
-    """品牌名 + 当前语言的标语（取自 about_content；失败给安全默认）。"""
-    brand, tagline = "CostFlow_X", ""
+def _brand_name() -> str:
+    """品牌名取自产品信息；装饰文案由显式翻译键负责。"""
+    brand = "CostFlow_X"
     try:
         from costflow import about_content as ac
 
         brand = getattr(ac, "APP_NAME", brand)
-        zh = getattr(ac, "ZH", {}) or {}
-        en = getattr(ac, "EN", {}) or {}
-        is_en = False
-        try:
-            from costflow.services import i18n
-
-            is_en = bool(i18n.is_english())
-        except Exception:
-            is_en = False
-        tagline = (en.get("tagline") if is_en else zh.get("tagline")) or ""
     except Exception:
         pass
-    return brand, tagline
+    return brand
