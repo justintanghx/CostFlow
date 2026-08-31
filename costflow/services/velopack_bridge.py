@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -83,6 +84,38 @@ class UpdateApplyFailed(VelopackError):
     """应用更新失败 (文件锁 / 路径错 / Update.exe 异常)."""
 
 
+_ASSET_FILE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.nupkg", re.IGNORECASE)
+_SHA256_RE = re.compile(r"[0-9a-f]{64}", re.IGNORECASE)
+
+
+def _validated_asset_file_name(value: object) -> str:
+    file_name = str(value or "").strip()
+    if (
+        len(file_name) > 255
+        or ".." in file_name
+        or _ASSET_FILE_NAME_RE.fullmatch(file_name) is None
+    ):
+        raise ValueError("update asset FileName must be one safe .nupkg basename")
+    return file_name
+
+
+def _validated_asset_size(value: object) -> int:
+    try:
+        size = int(value or 0)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("update asset Size must be a positive integer") from exc
+    if size <= 0:
+        raise ValueError("update asset Size must be a positive integer")
+    return size
+
+
+def _validated_asset_sha256(value: object) -> str:
+    digest = str(value or "").strip().lower()
+    if _SHA256_RE.fullmatch(digest) is None:
+        raise ValueError("update asset SHA256 must be 64 hexadecimal characters")
+    return digest
+
+
 @dataclass
 class VelopackAsset:
     """``releases.win.json`` 里每条 Asset 的 Python 视图."""
@@ -97,14 +130,19 @@ class VelopackAsset:
 
     @classmethod
     def from_dict(cls, d: dict) -> VelopackAsset:
+        package_id = str(d.get("PackageId", "") or "").strip()
+        version = str(d.get("Version", "") or "").strip()
+        asset_type = str(d.get("Type", "") or "").strip()
+        if not package_id or not version or asset_type.lower() not in {"full", "delta"}:
+            raise ValueError("update asset identity is incomplete or unsupported")
         return cls(
-            package_id=d.get("PackageId", ""),
-            version=d.get("Version", ""),
-            asset_type=d.get("Type", ""),
-            file_name=d.get("FileName", ""),
-            size=int(d.get("Size", 0) or 0),
-            sha256=d.get("SHA256", "") or "",
-            sha1=d.get("SHA1", "") or "",
+            package_id=package_id,
+            version=version,
+            asset_type=asset_type,
+            file_name=_validated_asset_file_name(d.get("FileName")),
+            size=_validated_asset_size(d.get("Size")),
+            sha256=_validated_asset_sha256(d.get("SHA256")),
+            sha1=str(d.get("SHA1", "") or "").strip().lower(),
         )
 
 
@@ -247,7 +285,10 @@ def vp_check(
             f"releases.{channel}.json 'Assets' is not a list: {type(assets_raw).__name__}"
         )
 
-    assets = [VelopackAsset.from_dict(a) for a in assets_raw if isinstance(a, dict)]
+    try:
+        assets = [VelopackAsset.from_dict(a) for a in assets_raw if isinstance(a, dict)]
+    except (TypeError, ValueError) as exc:
+        raise UpdateCheckFailed("The update feed contains invalid asset metadata.") from exc
     if not assets:
         return VelopackCheckResult(
             current_version=current_ver,
@@ -440,8 +481,18 @@ def _download_asset_httpx(
 
     import httpx
 
-    asset_url = base_url.rstrip("/") + "/" + asset.file_name
-    dest = os.path.join(output_dir, asset.file_name)
+    try:
+        file_name = _validated_asset_file_name(asset.file_name)
+        expected_size = _validated_asset_size(asset.size)
+        expected_sha256 = _validated_asset_sha256(asset.sha256)
+    except ValueError as exc:
+        raise UpdateDownloadFailed("The update feed contains invalid asset metadata.") from exc
+
+    asset_url = base_url.rstrip("/") + "/" + file_name
+    output_root = os.path.realpath(output_dir)
+    dest = os.path.realpath(os.path.join(output_root, file_name))
+    if os.path.dirname(dest) != output_root:
+        raise UpdateDownloadFailed("The update asset path escapes the download directory.")
     tmp = dest + ".part"
     if os.path.isfile(tmp):
         os.remove(tmp)
@@ -460,28 +511,32 @@ def _download_asset_httpx(
                         on_progress(done, total)
                     except Exception:  # noqa: BLE001 — 进度回调失败不致命
                         pass
-    if asset.sha256 and h.hexdigest().lower() != asset.sha256.lower():
+    if done != expected_size or h.hexdigest().lower() != expected_sha256:
         try:
             os.remove(tmp)
         except OSError:
             pass
-        raise UpdateDownloadFailed(f"SHA256 mismatch for {asset.file_name}")
+        raise UpdateDownloadFailed(f"Size or SHA256 mismatch for {file_name}")
     os.replace(tmp, dest)
     return dest
 
 
 def _asset_sha256_matches(path: str, asset: VelopackAsset | None) -> bool:
-    if not asset or not asset.sha256:
-        return True
+    if not asset:
+        return False
     try:
         import hashlib
 
+        expected_size = _validated_asset_size(asset.size)
+        expected_sha256 = _validated_asset_sha256(asset.sha256)
+        if os.path.getsize(path) != expected_size:
+            return False
         h = hashlib.sha256()
         with open(path, "rb") as fh:
             for chunk in iter(lambda: fh.read(1 << 20), b""):
                 h.update(chunk)
-        return h.hexdigest().lower() == asset.sha256.lower()
-    except OSError:
+        return h.hexdigest().lower() == expected_sha256
+    except (OSError, ValueError):
         return False
 
 
@@ -497,7 +552,7 @@ def vp_download(
 
     ★2026-06-25 增量优化(owner 要求): 优先下 delta 增量包(~5-20MB)而非 full(~237MB)。
     条件 = releases.win.json 里 latest 有 delta 资产 且 本地 packages/ 有当前版本的基线 full。
-    任何一条不满足(无 delta / 无基线 / httpx 失败)→ 回退 ``vpk download http``(下 full, 稳)。
+    任何一条不满足(无 delta / 无基线 / delta 下载失败)→ 下载同一份已验证 feed 的 full。
     delta 包由 Velopack apply 配合 packages/ 里的基线 full 重建(Velopack 核心能力)。
 
     Args:
@@ -512,17 +567,22 @@ def vp_download(
         下好的 nupkg 文件完整路径 (delta 或 full).
 
     Raises:
-        VpkNotFound / UpdateDownloadFailed.
+        UpdateDownloadFailed.
     """
     if not output_dir:
         output_dir = tempfile.mkdtemp(prefix="costflow_velopack_")
     os.makedirs(output_dir, exist_ok=True)
     log_update_phase(f"vp_download START url={url} out={output_dir} prefer_delta={prefer_delta}")
 
+    # 先解析并验证一次 feed。远端 FileName 绝不能未经验证交给本地文件系统或第二个下载器。
+    try:
+        chk = vp_check(url)
+    except UpdateCheckFailed as exc:
+        raise UpdateDownloadFailed("The update feed could not be validated.") from exc
+
     # ★增量路径: 有 delta + 本地有基线 full → httpx 直拉 delta (~5-20MB)。失败即回退 full。
     if prefer_delta:
         try:
-            chk = vp_check(url)
             base = (
                 _find_base_full_for_delta(chk.all_assets, chk.latest_version)
                 if chk.delta_asset
@@ -591,56 +651,10 @@ def vp_download(
         except Exception as e:  # noqa: BLE001 — delta 尝试失败一律回退 full, 不让用户卡死
             log_update_phase(f"vp_download delta attempt failed → full fallback: {e}")
 
-    # 回退/默认: vpk download http (下 full, Velopack CLI 自带校验+重试, 最稳)
-    vpk = vpk_executable()
-
-    # ★2026-06-25 owner 报障黑窗根治: vpk download 是控制台程序, 不加 CREATE_NO_WINDOW
-    # 会弹出黑色 cmd 窗口 (标题 vpk.exe 路径)。这是迁移 Velopack 时漏的 — 老 cmd helper 的
-    # 黑窗修过了, 但 vpk 子进程没隐藏。CREATE_NO_WINDOW 让它在隐藏控制台跑, 全程无窗口。
-    creation_flags = 0
-    if sys.platform == "win32":
-        creation_flags = 0x08000000  # CREATE_NO_WINDOW
-    try:
-        # vpk 1.2.0 不输出结构化进度. 用 capture_output 收日志便于错误诊断.
-        result = subprocess.run(
-            [vpk, "download", "http", "--url", url, "--outputDir", output_dir],
-            check=False,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-            creationflags=creation_flags,
-        )
-    except subprocess.TimeoutExpired as e:
-        raise UpdateDownloadFailed(f"vpk download timed out after {timeout}s") from e
-    except Exception as e:  # noqa: BLE001
-        raise UpdateDownloadFailed(f"Failed to spawn vpk: {e}") from e
-
-    if result.returncode != 0:
-        log_update_phase(f"vp_download FAIL rc={result.returncode}")
-        raise UpdateDownloadFailed(
-            f"vpk download exited {result.returncode}\n"
-            f"stdout: {result.stdout[-500:]}\nstderr: {result.stderr[-500:]}"
-        )
-
-    # 找下好的 nupkg
-    nupkgs = sorted(
-        (os.path.join(output_dir, fn) for fn in os.listdir(output_dir) if fn.endswith(".nupkg")),
-        key=os.path.getmtime,
-        reverse=True,
-    )
-    if not nupkgs:
-        log_update_phase("vp_download FAIL no .nupkg in output")
-        raise UpdateDownloadFailed(
-            f"vpk download succeeded but no .nupkg in {output_dir}\nstdout: {result.stdout[-300:]}"
-        )
-    try:
-        _sz = os.path.getsize(nupkgs[0])
-    except Exception:  # noqa: BLE001
-        _sz = -1
-    log_update_phase(f"vp_download DONE nupkg={os.path.basename(nupkgs[0])} size={_sz}")
-    return nupkgs[0]
+    if not chk.full_asset:
+        raise UpdateDownloadFailed("The validated update feed does not contain a full package.")
+    log_update_phase(f"vp_download direct full asset {chk.full_asset.file_name}")
+    return _download_asset_httpx(url, chk.full_asset, output_dir, on_progress, timeout)
 
 
 # ============================================================================

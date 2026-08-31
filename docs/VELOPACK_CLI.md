@@ -26,8 +26,8 @@ uninstall    卸载
 
 ### 对 Python (CostFlow) 的含义
 
-不能用 SDK (是 C# .NET 库). 但 `vpk` CLI 提供了 `vpk download http` 子命令, 可以从 Python
-spawn 子进程调用。**实测 work**:
+不能用 SDK (是 C# .NET 库). `vpk download http` 可用于开发期 POC，但生产桌面不依赖用户
+安装全局 `vpk`。桌面读取 `releases.win.json` 后，只下载已经验证的精确 asset。
 
 ```bash
 vpk download http --url <COS_URL> --outputDir <local_packages_dir>
@@ -44,12 +44,10 @@ def vp_check(url) -> UpdateInfo:
     return parse_assets(resp.json()["Assets"])
 
 def vp_download(url, output_dir) -> str:
-    """spawn vpk download http, 返回下载下来的 nupkg 路径."""
-    result = subprocess.run(
-        ["vpk", "download", "http", "--url", url, "--outputDir", output_dir],
-        check=True, capture_output=True
-    )
-    return _find_latest_nupkg(output_dir)
+    """下载已验证的 delta/full；FileName 只能是平面 nupkg basename。"""
+    checked = vp_check(url)  # 同时强制 positive Size + 64-hex SHA256
+    asset = choose_delta_or_full(checked)
+    return download_and_verify_exact_asset(url, asset, output_dir)
 
 def vp_apply_and_restart(nupkg_path) -> None:
     """copy 到 install/packages/, spawn Update.exe apply, 然后 os._exit."""
@@ -63,7 +61,8 @@ def vp_apply_and_restart(nupkg_path) -> None:
     os._exit(0)
 ```
 
-**好处**: 不需要任何 .NET 运行时绑定, 全是 subprocess + httpx, Python 友好。
+**好处**: 不需要任何 .NET 运行时绑定；远端路径不能逃逸本地下载目录，下载字节必须同时
+匹配 feed 中的大小和 SHA-256。
 
 ## vpk pack 关键参数
 
@@ -160,11 +159,9 @@ Options:
    自动退, 装完后体验 = "等 30s 才出现 desktop 图标"。
    **mitigation**: app 启动时检测 `--veloapp-install` 参数, 写完 boot.log 立刻 sys.exit(0)。
 
-2. **vpk download CLI 不算 delta**: `vpk download http` 总是下 latest full 而非 delta。要真用差量
-   需 C# SDK 集成 (能比对本地装的版本)。
-   **mitigation 1**: 自己写 HTTP fetch 解析 `releases.win.json`, 对比本地 `sq.version`, 选 delta
-   或 full, 实测 nupkg 是 zip 格式可直接处理。
-   **mitigation 2**: 接受全量下载 (37MB → CostFlow 包 ~250MB), 仍比手糊方案稳得多, 后续再优化。
+2. **vpk download CLI 不算 delta且会重新解释远端 FileName**: 生产桌面不把 feed 再交给
+   `vpk download`。当前实现只接受平面的 `*.nupkg` 文件名、正数 Size 和完整 SHA-256，按本地
+   `sq.version` 选择 delta；无法安全重建 delta 时直接下载同一份已验证 feed 中的 full。
 
 3. **uninstall 卡死**: `Update.exe uninstall --silent` 实测卡 > 30s 不退, 强制 kill 也清不干净。
    POC 阶段绕开走 `Remove-Item -Recurse -Force $env:LOCALAPPDATA\HelloWorld`。

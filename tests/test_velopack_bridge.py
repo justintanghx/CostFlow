@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import subprocess
 from unittest import mock
@@ -13,7 +14,7 @@ from costflow.services import velopack_bridge as vb
 pytestmark = pytest.mark.io
 
 
-def test_vp_download_uses_direct_full_before_vpk_when_no_base(monkeypatch, tmp_path):
+def test_vp_download_uses_direct_full_without_second_feed_reader(monkeypatch, tmp_path):
     fake_vpk = tmp_path / "vpk.exe"
     fake_vpk.write_bytes(b"x")
     monkeypatch.setattr(vb, "vpk_executable", lambda: str(fake_vpk))
@@ -154,7 +155,7 @@ def test_velopack_asset_from_dict():
             "Type": "Delta",
             "FileName": "HelloWorld-0.0.2-delta.nupkg",
             "Size": 57574,
-            "SHA256": "abc123",
+            "SHA256": "a" * 64,
             "SHA1": "def456",
         }
     )
@@ -162,13 +163,45 @@ def test_velopack_asset_from_dict():
     assert a.version == "0.0.2"
     assert a.asset_type == "Delta"
     assert a.size == 57574
-    assert a.sha256 == "abc123"
+    assert a.sha256 == "a" * 64
 
 
 def test_velopack_asset_from_dict_handles_missing_fields():
-    a = vb.VelopackAsset.from_dict({})
-    assert a.package_id == ""
-    assert a.size == 0
+    with pytest.raises(ValueError, match="identity"):
+        vb.VelopackAsset.from_dict({})
+
+
+@pytest.mark.parametrize(
+    "file_name",
+    ["../escaped-full.nupkg", "nested/file.nupkg", r"C:\\outside.nupkg", r"\\\\host\\x.nupkg"],
+)
+def test_velopack_asset_rejects_non_basename_file_names(file_name):
+    with pytest.raises(ValueError, match="basename"):
+        vb.VelopackAsset.from_dict(
+            {
+                "PackageId": "CostFlow",
+                "Version": "2.2.4",
+                "Type": "Full",
+                "FileName": file_name,
+                "Size": 1,
+                "SHA256": "a" * 64,
+            }
+        )
+
+
+@pytest.mark.parametrize("size, sha256", [(0, "a" * 64), (1, ""), (1, "abc123")])
+def test_velopack_asset_requires_size_and_sha256(size, sha256):
+    with pytest.raises(ValueError):
+        vb.VelopackAsset.from_dict(
+            {
+                "PackageId": "CostFlow",
+                "Version": "2.2.4",
+                "Type": "Full",
+                "FileName": "CostFlow-2.2.4-full.nupkg",
+                "Size": size,
+                "SHA256": sha256,
+            }
+        )
 
 
 def test_check_result_preferred_asset_picks_delta_over_full():
@@ -245,6 +278,7 @@ def test_vp_check_parses_releases_json_and_finds_new_version(monkeypatch, tmp_pa
                         "Type": "Full",
                         "FileName": "App-2.0.0-full.nupkg",
                         "Size": 1000,
+                        "SHA256": "a" * 64,
                     },
                     {
                         "PackageId": "App",
@@ -252,6 +286,7 @@ def test_vp_check_parses_releases_json_and_finds_new_version(monkeypatch, tmp_pa
                         "Type": "Delta",
                         "FileName": "App-2.0.0-delta.nupkg",
                         "Size": 50,
+                        "SHA256": "b" * 64,
                     },
                     {
                         "PackageId": "App",
@@ -259,6 +294,7 @@ def test_vp_check_parses_releases_json_and_finds_new_version(monkeypatch, tmp_pa
                         "Type": "Full",
                         "FileName": "App-1.0.0-full.nupkg",
                         "Size": 1000,
+                        "SHA256": "c" * 64,
                     },
                 ]
             }
@@ -293,8 +329,9 @@ def test_vp_check_no_update_when_local_equals_latest(monkeypatch, tmp_path):
                         "PackageId": "App",
                         "Version": "2.0.0",
                         "Type": "Full",
-                        "FileName": "f",
+                        "FileName": "App-2.0.0-full.nupkg",
                         "Size": 1,
+                        "SHA256": "a" * 64,
                     }
                 ]
             }
@@ -344,65 +381,33 @@ def test_vp_check_handles_empty_assets(monkeypatch, tmp_path):
 # ============================================================================
 
 
-def test_vp_download_raises_when_vpk_not_found(monkeypatch):
-    monkeypatch.setenv("USERPROFILE", "/nonexistent")
-    monkeypatch.setattr("shutil.which", lambda _: None)
-    with pytest.raises(vb.VpkNotFound):
-        vb.vp_download("http://srv")
-
-
-def test_vp_download_finds_nupkg_after_success(monkeypatch, tmp_path):
-    fake_vpk = tmp_path / "vpk.exe"
-    fake_vpk.write_bytes(b"fake")
-    monkeypatch.setattr(vb, "vpk_executable", lambda: str(fake_vpk))
-
-    def fake_run(args, **kwargs):
-        out = args[args.index("--outputDir") + 1]
-        # 模拟 vpk 写下 nupkg
-        (os.path.join(out, "App-1.0.0-full.nupkg"))
-        with open(os.path.join(out, "App-1.0.0-full.nupkg"), "wb") as fh:
-            fh.write(b"fake nupkg content")
-        return subprocess.CompletedProcess(args, 0, stdout="ok", stderr="")
-
-    monkeypatch.setattr("subprocess.run", fake_run)
-
-    out_dir = tmp_path / "out"
-    out_dir.mkdir()
-    nupkg = vb.vp_download("http://srv", output_dir=str(out_dir))
-    assert os.path.isfile(nupkg)
-    assert nupkg.endswith(".nupkg")
-
-
-def test_vp_download_raises_when_vpk_nonzero(monkeypatch, tmp_path):
-    fake_vpk = tmp_path / "vpk.exe"
-    fake_vpk.write_bytes(b"fake")
-    monkeypatch.setattr(vb, "vpk_executable", lambda: str(fake_vpk))
-
-    def fake_run(args, **kwargs):
-        return subprocess.CompletedProcess(args, 1, stdout="err", stderr="network bad")
-
-    monkeypatch.setattr("subprocess.run", fake_run)
-
-    with pytest.raises(vb.UpdateDownloadFailed) as exc:
+def test_vp_download_rejects_invalid_feed_without_vpk(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        vb,
+        "vp_check",
+        lambda *a, **k: (_ for _ in ()).throw(vb.UpdateCheckFailed("invalid feed")),
+    )
+    monkeypatch.setattr(
+        vb,
+        "vpk_executable",
+        lambda: (_ for _ in ()).throw(AssertionError("vpk must not read an untrusted feed")),
+    )
+    with pytest.raises(vb.UpdateDownloadFailed, match="validated"):
         vb.vp_download("http://srv", output_dir=str(tmp_path))
-    assert "network bad" in str(exc.value)
 
 
-def test_vp_download_raises_when_no_nupkg_after_success(monkeypatch, tmp_path):
-    """vpk 返 0 但没下任何 nupkg (不该发生但防御一下)."""
-    fake_vpk = tmp_path / "vpk.exe"
-    fake_vpk.write_bytes(b"fake")
-    monkeypatch.setattr(vb, "vpk_executable", lambda: str(fake_vpk))
-
-    def fake_run(args, **kwargs):
-        return subprocess.CompletedProcess(args, 0, stdout="weird", stderr="")
-
-    monkeypatch.setattr("subprocess.run", fake_run)
-
-    out_dir = tmp_path / "out2"
-    out_dir.mkdir()
-    with pytest.raises(vb.UpdateDownloadFailed):
-        vb.vp_download("http://srv", output_dir=str(out_dir))
+def test_direct_download_rejects_invalid_asset_before_network(monkeypatch, tmp_path):
+    asset = vb.VelopackAsset(
+        package_id="CostFlow",
+        version="2.2.4",
+        asset_type="Full",
+        file_name="../escaped-full.nupkg",
+        size=1,
+        sha256="a" * 64,
+    )
+    with pytest.raises(vb.UpdateDownloadFailed, match="invalid asset metadata"):
+        vb._download_asset_httpx("http://srv", asset, str(tmp_path), None, 1.0)
+    assert not (tmp_path.parent / "escaped-full.nupkg").exists()
 
 
 # ============================================================================
@@ -470,13 +475,22 @@ def test_vp_download_delta_reconstructs_full_via_patch(monkeypatch, tmp_path):
         file_name="CostFlow-2.1.17-full.nupkg",
         size=100,
     )
+    reconstructed = b"reconstructed-full"
+    full218 = vb.VelopackAsset(
+        package_id="CostFlow",
+        version="2.1.18",
+        asset_type="Full",
+        file_name="CostFlow-2.1.18-full.nupkg",
+        size=len(reconstructed),
+        sha256=hashlib.sha256(reconstructed).hexdigest(),
+    )
     chk = vb.VelopackCheckResult(
         current_version="2.1.17",
         latest_version="2.1.18",
         available=True,
         delta_asset=delta,
-        full_asset=None,
-        all_assets=[delta, full217],
+        full_asset=full218,
+        all_assets=[delta, full217, full218],
     )
     monkeypatch.setattr(vb, "vp_check", lambda *a, **k: chk)
 
@@ -494,7 +508,7 @@ def test_vp_download_delta_reconstructs_full_via_patch(monkeypatch, tmp_path):
         assert "patch" in args, f"应调 Update.exe patch, 实际 args={args}"
         oidx = args.index("--output")
         with open(args[oidx + 1], "wb") as fh:
-            fh.write(b"reconstructed-full")
+            fh.write(reconstructed)
         return subprocess.CompletedProcess(args, 0, stdout="ok", stderr="")
 
     monkeypatch.setattr("subprocess.run", fake_run)
@@ -509,10 +523,7 @@ def test_vp_download_delta_reconstructs_full_via_patch(monkeypatch, tmp_path):
 
 
 def test_vp_download_falls_back_to_full_when_no_base(monkeypatch, tmp_path):
-    """无 delta 基线(基线 full 不在本地) → 不下 delta, 回退 vpk full(稳)。"""
-    fake_vpk = tmp_path / "vpk.exe"
-    fake_vpk.write_bytes(b"x")
-    monkeypatch.setattr(vb, "vpk_executable", lambda: str(fake_vpk))
+    """无 delta 基线时，使用已验证的 full asset，不让第二个下载器重读 feed。"""
     delta = vb.VelopackAsset(
         package_id="CostFlow", version="2.1.18", asset_type="Delta", file_name="d.nupkg", size=20
     )
@@ -521,23 +532,31 @@ def test_vp_download_falls_back_to_full_when_no_base(monkeypatch, tmp_path):
         latest_version="2.1.18",
         available=True,
         delta_asset=delta,
-        full_asset=None,
+        full_asset=vb.VelopackAsset(
+            package_id="CostFlow",
+            version="2.1.18",
+            asset_type="Full",
+            file_name="CostFlow-2.1.18-full.nupkg",
+            size=4,
+            sha256=hashlib.sha256(b"full").hexdigest(),
+        ),
         all_assets=[delta],
     )
     monkeypatch.setattr(vb, "vp_check", lambda *a, **k: chk)
     monkeypatch.setattr(vb, "_find_base_full_for_delta", lambda assets, latest: None)  # 无基线
 
-    def fake_run(args, **k):
-        odir = args[args.index("--outputDir") + 1]
-        with open(os.path.join(odir, "CostFlow-2.1.18-full.nupkg"), "wb") as fh:
+    def fake_download(base, asset, odir, progress, timeout):
+        assert asset is chk.full_asset
+        path = os.path.join(odir, asset.file_name)
+        with open(path, "wb") as fh:
             fh.write(b"full")
-        return subprocess.CompletedProcess(args, 0, stdout="ok", stderr="")
+        return path
 
-    monkeypatch.setattr("subprocess.run", fake_run)
+    monkeypatch.setattr(vb, "_download_asset_httpx", fake_download)
     out = tmp_path / "o2"
     out.mkdir()
     nupkg = vb.vp_download("http://srv", output_dir=str(out))
-    assert nupkg.endswith("full.nupkg")  # 回退到 full
+    assert nupkg.endswith("full.nupkg")
 
 
 # ============================================================================
