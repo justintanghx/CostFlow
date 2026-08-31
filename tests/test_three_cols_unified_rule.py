@@ -130,14 +130,14 @@ class LevelRollupTest(unittest.TestCase):
         self.assertEqual(out["07-40-0000"], (None, None, None, 36794.83))
         self.assertEqual(out["07-00-0000"], (None, 5255.08, None, 36794.83))
 
-    def test_no_budget_l2_rolls_overrun_to_l1(self):
+    def test_no_budget_l2_does_not_manufacture_l1_overrun(self):
         out = three_cols_by_level(
             {"09-60-0000": 24016.01, "09-00-0000": 24016.01},
             {},
             target_codes=["09-00-0000"],
         )
         self.assertEqual(out["09-60-0000"], (None, None, None, 24016.01))
-        self.assertEqual(out["09-00-0000"][1], 24016.01)
+        self.assertEqual(out["09-00-0000"], (None, None, None, 24016.01))
 
     def test_distinct_l1_categories_preserve_both_overrun_and_surplus(self):
         out = three_cols_by_level(
@@ -171,9 +171,31 @@ class LevelRollupTest(unittest.TestCase):
         self.assertEqual(out["03-32-0000"], (None, None, None, 0.0))
         self.assertEqual(out["03-00-0000"], (None, None, None, 115480.0))
 
-    def test_no_budget_l1_direct_cost_shows_overrun(self):
+    def test_no_budget_l1_direct_cost_has_no_budget_comparison(self):
         out = three_cols_by_level({"09-00-0000": 62.0}, {}, target_codes=["09-00-0000"])
+        self.assertEqual(out["09-00-0000"], (None, None, None, 62.0))
+
+    def test_explicit_zero_l1_budget_can_show_overrun(self):
+        out = three_cols_by_level(
+            {"09-00-0000": 62.0},
+            {"09-00-0000": 0.0},
+            budget_presence_by_code={"09-00-0000": True},
+            target_codes=["09-00-0000"],
+        )
         self.assertEqual(out["09-00-0000"], (None, 62.0, None, 62.0))
+
+    def test_direct_l1_budget_uses_descendant_incurred_when_l2_has_no_budget(self):
+        out = three_cols_by_level(
+            {"09-00-0000": 20.0, "09-60-0000": 20.0},
+            {"09-00-0000": 100.0, "09-60-0000": 0.0},
+            budget_presence_by_code={
+                "09-00-0000": True,
+                "09-60-0000": False,
+            },
+            target_codes=["09-00-0000", "09-60-0000"],
+        )
+        self.assertEqual(out["09-60-0000"], (None, None, None, 20.0))
+        self.assertEqual(out["09-00-0000"], (80.0, None, None, 100.0))
 
     def test_bug1_budget_on_parent_computes_there(self):
         # Bug1: 预算挂二级 07-24-0000 (1000), 花费记三级 07-24-0010 (300) →
@@ -241,9 +263,19 @@ class ThreeStateCascadeTest(unittest.TestCase):
 
 
 class SnapshotTest(unittest.TestCase):
-    def test_snapshot_totals_sum_l2(self):
+    def test_snapshot_totals_sum_l1_once(self):
         # 两二级码: 09-02-0000 在预算内(待发生 700); 09-29-0000 超支(超支 50)。合计 = Σ二级。
         amounts = {
+            "09-00-0000": {
+                "budget": 0.0,
+                "incurred": 0.0,
+                "dynamic": 0.0,
+                "has_budget": False,
+                "desc": "All 09",
+                "unincurred_display": 700.0,
+                "overrun_display": 50.0,
+                "surplus_display": None,
+            },
             "09-02-0000": {
                 "budget": 1000.0,
                 "incurred": 300.0,
@@ -269,7 +301,8 @@ class SnapshotTest(unittest.TestCase):
         self.assertEqual(snap["schema"], SNAPSHOT_SCHEMA)
         by = {c["code"]: c for c in snap["codes"]}
         self.assertEqual(by["09-02-0000"]["unincurred"], 700.0)
-        self.assertEqual(by["09-29-0000"]["overrun"], 50.0)
+        self.assertIsNone(by["09-29-0000"]["overrun"])
+        self.assertEqual(by["09-00-0000"]["overrun"], 50.0)
         self.assertEqual(snap["totals"]["unincurred"], 700.0)
         self.assertEqual(snap["totals"]["overrun"], 50.0)
         self.assertEqual(snap["totals"]["dynamic"], 450.0 + 700.0)  # 已发生 450 + 待发生 700
@@ -289,14 +322,47 @@ class SnapshotTest(unittest.TestCase):
                     "has_budget": True,
                 },
             ],
-            "totals": {"budget": 1000.0, "incurred": 300.0, "dynamic": 1000.0},
+            "totals": {
+                "budget": 1000.0,
+                "incurred": 300.0,
+                "dynamic": 1000.0,
+                "unincurred": 999.0,
+            },
         }
         upgraded = upgrade_snapshot_in_place(legacy)
         self.assertTrue(upgraded.get("schema_upgraded_at_read"))
+        self.assertEqual(upgraded["schema"], SNAPSHOT_SCHEMA)
         by = {c["code"]: c for c in upgraded["codes"]}
-        self.assertEqual(
-            by["09-02-0010"]["unincurred"], 700.0
-        )  # 1000-300 (旧快照 best-effort 回填)
+        self.assertEqual(by["09-00-0000"]["unincurred"], 700.0)
+        self.assertEqual(by["09-02-0000"]["unincurred"], 700.0)
+        self.assertIsNone(by["09-02-0010"]["unincurred"])
+        self.assertEqual(upgraded["totals"]["unincurred"], 700.0)
+        stable = repr(upgraded)
+        self.assertIs(upgrade_snapshot_in_place(upgraded), upgraded)
+        self.assertEqual(repr(upgraded), stable)
+
+    def test_legacy_explicit_zero_budget_builds_l1_overrun_owner(self):
+        legacy = {
+            "schema": 3,
+            "codes": [
+                {
+                    "code": "01-10-0010",
+                    "budget": 0.0,
+                    "incurred": 25.0,
+                    "dynamic": 25.0,
+                    "has_budget": True,
+                }
+            ],
+            "totals": {"budget": 0.0, "incurred": 25.0, "dynamic": 25.0},
+        }
+
+        upgraded = upgrade_snapshot_in_place(legacy)
+        by = {c["code"]: c for c in upgraded["codes"]}
+
+        self.assertEqual(by["01-00-0000"]["overrun"], 25.0)
+        self.assertIsNone(by["01-10-0000"]["overrun"])
+        self.assertIsNone(by["01-10-0010"]["overrun"])
+        self.assertEqual(upgraded["totals"]["overrun"], 25.0)
 
 
 class Real560RegressionTest(unittest.TestCase):

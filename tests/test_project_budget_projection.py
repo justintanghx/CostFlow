@@ -64,6 +64,20 @@ def test_rolled_rows_do_not_double_count_an_existing_own_total() -> None:
     assert code_budget_amount(rows) == 1000.0
 
 
+def test_explicit_zero_own_budget_does_not_fall_back_to_a_rolled_amount() -> None:
+    rows = [
+        {"budget": "0", "is_breakdown": False, "is_rolled": False},
+        {"budget": "600", "is_breakdown": False, "is_rolled": True},
+    ]
+    blank_rows = [
+        {"budget": "", "is_breakdown": False, "is_rolled": False},
+        {"budget": "600", "is_breakdown": False, "is_rolled": True},
+    ]
+
+    assert code_budget_amount(rows) == 0.0
+    assert code_budget_amount(blank_rows) == 600.0
+
+
 def test_outline_child_rows_do_not_double_count_the_same_code_parent_total() -> None:
     version = _version(budget_amount=1000)
     version["summary_row_index"] = -1
@@ -278,7 +292,44 @@ def test_zero_detail_rows_remain_authoritative_over_stale_declared_total() -> No
 
     assert allocation.state == "verified"
     assert allocation.strategy == "detail_bottom_up_zero"
-    assert allocation.amounts == {}
+    assert allocation.amounts == {"01-10-0010": 0.0}
     assert allocation.source_declared_total == 1000.0
     assert allocation.authoritative_total == 0.0
     assert allocation.allocated_total == 0.0
+
+
+def test_explicit_zero_outline_detail_replaces_stale_parent_but_blank_does_not() -> None:
+    def allocation_for(child_budget: str):
+        version = _version(budget_amount=1000)
+        version["summary_row_index"] = -1
+        version["summary_row_manual"] = 0
+        version["snapshot_json"] = {
+            "values": [
+                ["Cost Code", "Item", "Qty", "Unit", "Price", "Budget", "Remark"],
+                ["01-10-0000", "Stale parent", "", "", "", "1000", ""],
+                ["01-10-0010", "Detail", "", "", "", child_budget, ""],
+            ],
+            "outline": [0, 1, 2],
+        }
+        version["recognized_json"] = {
+            "1": {"cost_code": "01-10-0000 Stale parent"},
+            "2": {"cost_code": "01-10-0010 Detail"},
+        }
+        rows_by_code = budget_rows_by_project_and_code(
+            [version], resolve_cost_code=lambda value: value.split()[0]
+        )["P1"]
+        return rows_by_code, reconciled_budget_allocation(
+            rows_by_code,
+            authoritative_total=version["budget_amount"],
+        )
+
+    zero_rows, zero_allocation = allocation_for("0")
+    assert zero_rows["01-10-0000"][0]["is_shadowed_by_outline_detail"] is True
+    assert zero_allocation.amounts == {"01-10-0010": 0.0}
+    assert zero_allocation.authoritative_total == 0.0
+    assert zero_allocation.strategy == "detail_bottom_up_zero"
+
+    blank_rows, blank_allocation = allocation_for("")
+    assert blank_rows["01-10-0000"][0]["is_shadowed_by_outline_detail"] is False
+    assert blank_allocation.amounts == {"01-10-0000": 1000.0}
+    assert blank_allocation.authoritative_total == 1000.0

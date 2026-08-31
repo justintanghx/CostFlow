@@ -482,9 +482,10 @@ class CostSummaryPresenter:
         _has_pending_override = bool(pending_override and not pending_override.get("is_deleted"))
         # owner 2026-06-26 (560 报障): 待发生/超支/结余 = **Σ二级**(level_three, 与科目视角同口径), 取代旧
         # 项目总额 max(0,预算−已发生)——整体超支(已发生>预算)的项目会被夹成 0(560 根因)。level_three=None
-        # (老调用/无逐码数据) 或 用户手改了项目级待发生(override) → 回退旧项目总额口径。
-        _use_l3 = level_three is not None and not _has_pending_override
-        if _use_l3:
+        # (老调用/无逐码数据) → 回退旧项目总额口径。项目级待发生手改只替换待发生，
+        # 不得把一级科目的独立超支/结余重新净额化。
+        _use_l3_pending = level_three is not None and not _has_pending_override
+        if _use_l3_pending:
             default_pending_cost = round(_to_float(level_three[0]), 2)
         else:
             default_pending_cost = round(max(budget_amount - incurred_cost, 0.0), 2)
@@ -497,8 +498,9 @@ class CostSummaryPresenter:
         dynamic_cost = round(incurred_cost + pending_cost, 2)
         dynamic_unit_metric = _metric_or_none(dynamic_cost, area)
         # owner 2026-06-24 规则 3+4: 超支/结余 严格 > 拆两列(数值版便于卡片/状态栏求和)。
-        # 560: 无手改时取 Σ二级(level_three), 与科目视角逐项目一致; 手改/无逐码数据时按项目总额 dynamic vs 预算。
-        if _use_l3:
+        # 560: 只要逐码权威存在，超支/结余始终取独立一级科目结果；
+        # 手改项目级待发生不改变这两个权威值。
+        if level_three is not None:
             budget_overrun = round(_to_float(level_three[1]), 2)
             budget_surplus = round(_to_float(level_three[2]), 2)
         else:
@@ -1360,120 +1362,6 @@ class ProjectMappingService:
 
         invalidate_all_read_model_caches(self.db)
 
-    def _upsert_mapping(
-        self,
-        source_project_token: str,
-        project_id: str,
-        *,
-        state: str,
-        method: str,
-        confidence: float,
-        user_id: str,
-    ) -> None:
-        token = _clean_token(source_project_token)
-        now = str(time.time())
-        flow_count, amount_total = _token_flow_stats(self.db, token)
-        old_row = self.db.fetchone(
-            """
-            SELECT revision FROM cloud_project_mapping
-            WHERE org_id=? AND source_project_token=?
-            """,
-            (self.org_id, token),
-        )
-        base_revision = None if old_row is None else int(old_row["revision"] or 0)
-        # S2 集中写入闸(#50·服务层): 同一映射内容全等重写 → **跳 mirror 写 + 跳 sync enqueue**(去同步 churn)。
-        # 本方法无独立审计(归属变更的审计由调用方记), 故 no-op 时整体早返。业务列 = project_id/mapping_state/
-        # mapping_method/confidence/flow_count/split_amount_total/is_deleted(is_deleted=0 → 软删态因不等而复活;
-        # 派生的 flow_count/split_amount_total 变 → 不等 → 照写, 新统计照传)。
-        from costflow.services import mirror_write
-
-        resulting = {
-            "project_id": project_id,
-            "mapping_state": state,
-            "mapping_method": method,
-            "confidence": confidence,
-            "flow_count": flow_count,
-            "split_amount_total": amount_total,
-            "is_deleted": 0,
-        }
-        skip, chash = mirror_write.evaluate_upsert(
-            self.db,
-            "cloud_project_mapping",
-            "org_id=? AND source_project_token=?",
-            (self.org_id, token),
-            resulting,
-        )
-        if skip:
-            return
-        self.db.execute(
-            """
-            INSERT INTO cloud_project_mapping(
-                org_id, source_project_token, project_id, mapping_state,
-                mapping_method, confidence, flow_count, split_amount_total,
-                created_at, updated_at, is_deleted, deleted_at, content_hash
-            ) VALUES(?,?,?,?,?,?,?,?,?,?,0,NULL,?)
-            ON CONFLICT(org_id, source_project_token) DO UPDATE SET
-                project_id=excluded.project_id,
-                mapping_state=excluded.mapping_state,
-                mapping_method=excluded.mapping_method,
-                confidence=excluded.confidence,
-                flow_count=excluded.flow_count,
-                split_amount_total=excluded.split_amount_total,
-                updated_at=excluded.updated_at,
-                revision=revision + 1,
-                is_deleted=0,
-                deleted_at=NULL,
-                content_hash=excluded.content_hash
-            """,
-            (
-                self.org_id,
-                token,
-                project_id,
-                state,
-                method,
-                confidence,
-                flow_count,
-                amount_total,
-                now,
-                now,
-                chash,
-            ),
-        )
-        self.sync_queue.enqueue(
-            entity_type="project_mapping",
-            entity_key=token,
-            action="upsert",
-            payload={
-                "org_id": self.org_id,
-                "source_project_token": token,
-                "project_id": project_id,
-                "mapping_state": state,
-                "mapping_method": method,
-                "confidence": confidence,
-                "updated_by": user_id,
-                CHANGE_ENVELOPE_PAYLOAD_KEY: self.business_edits.payload(
-                    self.business_edits.mirror_update(
-                        entity_type="project_mapping",
-                        entity_key=token,
-                        primary_key={"org_id": self.org_id, "source_project_token": token},
-                        patch={
-                            "project_id": project_id,
-                            "mapping_state": state,
-                            "mapping_method": method,
-                            "confidence": confidence,
-                        },
-                        actor_user_id=user_id,
-                        action="project_mapping.upsert",
-                        base_revision=base_revision,
-                        source_module=(
-                            "costflow.services.project_views.ProjectMappingService._upsert_mapping"
-                        ),
-                    )
-                ),
-            },
-        )
-
-
 def fixed_columns_for_view(view_key: str) -> tuple[str, ...]:
     if view_key == VIEW_COST_SUMMARY:
         return COST_SUMMARY_FIXED_FIELDS
@@ -1568,22 +1456,21 @@ def _area_type_label(value: Any) -> str:
 
 
 def _project_is_sub_row(row: Mapping[str, Any]) -> bool:
-    """项目是否为「子行」(不参与识别/排列): 显式 raw_json.parent_id 非空, 或按编号约定
-    (Sxxxx-NN, NN≠00) 可派生出父项目。与 master_data_dialog 的子行标记同口径。"""
+    """项目是否为「子行」；展示标记与真实父 UID 均须来自显式元数据。"""
     import json
-
-    from costflow.project_map import derive_parent_id
 
     try:
         raw = json.loads(row.get("raw_json") or "{}")
     except (TypeError, ValueError):
         raw = {}
-    if isinstance(raw, dict) and "parent_id" in raw:
+    if isinstance(raw, dict):
+        raw_flag = raw.get("is_sub_row")
+        if isinstance(raw_flag, bool):
+            return raw_flag
+        if str(raw_flag or "").strip().casefold() in {"1", "true", "yes", "on", "子行"}:
+            return True
         return bool(str(raw.get("parent_id") or "").strip())
-    number = row.get("project_number")
-    if number is None:
-        number = row.get("project_id")
-    return bool(derive_parent_id(str(number or "")))
+    return False
 
 
 def _project_master_rows(
@@ -1621,23 +1508,49 @@ def _profile_by_project(db: Database, org_id: str) -> dict[str, Mapping[str, Any
 
 
 def _budget_totals(db: Database, org_id: str) -> dict[str, float]:
-    """每项目预算总额。★P1 财务单一口径(#5): 生产口径 = 项目预算工作簿**当前版本**的合计行金额
-    (``cloud_project_budget_versions.budget_amount``, is_current=1)——必须与科目视角合计行的预算源
-    (``analysis._v2_budget_grand_total`` → ``ProjectBudgetVersionDAO.current_for_project``)**同表同口径**,
-    否则成本汇总/底部状态栏的「预算」恒 0(历史 bug: 误读了**生产恒空**的 ``cloud_budget_rows``,
-    实测真实库该表 0 行、预算全在工作簿版本表)。没有工作簿版本的项目回退旧 ``cloud_budget_rows``
-    (兼容历史/测试数据), 故两条路并存、生产走工作簿。"""
-    out: dict[str, float] = {
-        str(row["project_id"]): _to_float(row["budget_amount"])
-        for row in db.fetchall(
+    """Return each project's detail-reconciled current workbook budget.
+
+    The imported grand total and parent subtotals are diagnostic values.  When
+    finer entered rows exist, the same bottom-up allocation used by the Cost
+    Code view is the amount authority.  Legacy budget rows remain a fallback
+    only for projects without a current workbook.
+    """
+    from costflow.cost_code import load_cost_codes_from_db
+    from costflow.services.project_budget_projection import (
+        budget_rows_by_project_and_code,
+        reconciled_budget_allocation,
+    )
+
+    versions = list(
+        db.fetchall(
             """
-            SELECT project_id, budget_amount
+            SELECT project_id, budget_amount, summary_row_index,
+                   summary_row_manual, snapshot_json, column_label_map_json,
+                   recognized_json
             FROM cloud_project_budget_versions
             WHERE org_id=? AND is_current=1 AND COALESCE(is_deleted, 0)=0
             """,
             (org_id,),
         )
-    }
+    )
+    cost_codes = load_cost_codes_from_db(db, org_id)
+
+    def _resolve(combined):
+        entry = cost_codes.get(combined)
+        return entry.code if entry is not None else combined
+
+    rows_by_project = budget_rows_by_project_and_code(
+        versions,
+        resolve_cost_code=_resolve,
+    )
+    out: dict[str, float] = {}
+    for version in versions:
+        project_id = str(version["project_id"])
+        allocation = reconciled_budget_allocation(
+            rows_by_project.get(project_id, {}),
+            authoritative_total=version["budget_amount"],
+        )
+        out[project_id] = allocation.authoritative_total
     for row in db.fetchall(
         """
         SELECT project_id, SUM(COALESCE(budget_amount, 0)) AS amount
@@ -1850,8 +1763,8 @@ def _commitment_incurred_by_project(
     与科目视角一致)。返回 ``{project_id: 已发生}``。
     """
     from costflow.cost_rollup import contract_incurred_amount
-    from costflow.db import ContractLedgerDAO, ContractRowOverrideDAO
-    from costflow.services.contract_matching import LeafKey, LedgerContract, match_contracts
+    from costflow.db import ContractRowOverrideDAO
+    from costflow.services.contract_matching import LeafKey, match_contracts
     from costflow.services.off_process_cost import is_off_process_key
 
     # 1) 合同匹配输入 = 全部取数叶子(level∈(0,3)、非他人 parent、未删、**非无流程合成行**), 与
@@ -2004,7 +1917,7 @@ def _budget_own_by_project_code(db: Database, org_id: str, cost_codes) -> dict:
         from costflow.db import ProjectBudgetVersionDAO
         from costflow.services.project_budget_projection import (
             budget_rows_by_project_and_code,
-            code_budget_amount,
+            code_budget_amount_with_presence,
         )
 
         pids = [
@@ -2034,7 +1947,12 @@ def _budget_own_by_project_code(db: Database, org_id: str, cost_codes) -> dict:
 
     out: dict = {}
     for pid, code_rows in rows_by_pid_code.items():
-        out[pid] = {code: code_budget_amount(rows) for code, rows in code_rows.items()}
+        amounts: dict[str, float] = {}
+        for code, rows in code_rows.items():
+            amount, present = code_budget_amount_with_presence(rows)
+            if present:
+                amounts[code] = amount
+        out[pid] = amounts
     return out
 
 
@@ -2058,7 +1976,10 @@ def _proj_level_three(own_inc: dict, own_bud: dict):
     if not own_bud:
         return None
     all_codes = set(own_inc or {}) | set(own_bud or {})
-    leaves = budget_leaf_codes(own_bud or {})
+    leaves = budget_leaf_codes(
+        own_bud or {},
+        declared_codes=(own_bud or {}).keys(),
+    )
     ri = hierarchy_rollup(
         {c: {"i": _to_float((own_inc or {}).get(c, 0.0))} for c in all_codes},
         target_codes=all_codes,
@@ -2070,13 +1991,24 @@ def _proj_level_three(own_inc: dict, own_bud: dict):
         },
         target_codes=all_codes,
     )
+    rp = hierarchy_rollup(
+        {
+            c: {"present": 1.0 if c in leaves else 0.0}
+            for c in all_codes
+        },
+        target_codes=all_codes,
+    )
     rinc = {c: ri.get(c, {}).get("i", 0.0) for c in ri}
     rbud = {c: rb.get(c, {}).get("b", 0.0) for c in rb}
-    three = three_cols_by_level(rinc, rbud, target_codes=set(rinc) | set(rbud))
-    pending, _unused_overrun, _unused_surplus = sum_three_cols(
-        [three[c][:3] for c in three if code_level(c) == 2]
+    three = three_cols_by_level(
+        rinc,
+        rbud,
+        budget_presence_by_code={
+            c: bool(values.get("present")) for c, values in rp.items()
+        },
+        target_codes=set(rinc) | set(rbud),
     )
-    _unused_pending, overrun, surplus = sum_three_cols(
+    pending, overrun, surplus = sum_three_cols(
         [three[c][:3] for c in three if code_level(c) == 1]
     )
     return pending, overrun, surplus

@@ -48,6 +48,8 @@ from business_api.project_rollup_jobs import (
     COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION,
     ProjectRollupResult,
     _apply_p1_cost_code_overrides,
+    _cost_code_index,
+    _legacy_budget_rows_by_project,
     rebuild_project_rollup,
 )
 from business_api.vendor_supplier_jobs import (
@@ -162,7 +164,11 @@ def test_total_only_leaf_override_reconciles_summary_incurred() -> None:
     assert leaf["own_incurred_amount"] == 70.0
     assert leaf["footer_incurred_amount"] == 70.0
     assert enriched.incurred == Decimal("70.0")
-    assert enriched.dynamic == enriched.incurred + enriched.pending
+    assert enriched.pending == Decimal("130.0")
+    assert enriched.dynamic == Decimal("200.0")
+    assert enriched.remaining == Decimal("200.0")
+    assert enriched.overrun == Decimal("0")
+    assert enriched.surplus == Decimal("0")
 
 
 class _CursorContext:
@@ -1226,6 +1232,29 @@ def test_project_rollup_uses_legacy_budget_when_workbook_version_is_missing() ->
     assert values["budget_version_id"] == ""
 
 
+def test_legacy_budget_fallback_distinguishes_blank_from_explicit_zero() -> None:
+    result = _legacy_budget_rows_by_project(
+        [
+            {
+                "project_id": "project-blank",
+                "scope_cost_code": "01-10-0010",
+                "budget_amount": 0,
+                "budget_value_count": 0,
+            },
+            {
+                "project_id": "project-zero",
+                "scope_cost_code": "01-10-0010",
+                "budget_amount": 0,
+                "budget_value_count": 1,
+            },
+        ],
+        _cost_code_index([{"code": "01-10-0010", "level": 3, "sort_index": 1}]),
+    )
+
+    assert "project-blank" not in result
+    assert result == {"project-zero": {"01-10-0010": Decimal("0")}}
+
+
 def test_project_rollup_prefers_current_workbook_budget_over_legacy_rows() -> None:
     cursor = _Cursor(
         fetchones=[None, {"revision": 4}],
@@ -1270,6 +1299,43 @@ def test_project_rollup_uses_zero_budget_without_any_budget_authority_row() -> N
     values = json.loads(row_insert[1][3])
     assert values["summary_budget_amount"] == 0.0
     assert values["budget_version_id"] == ""
+
+
+def test_project_rollup_explicit_zero_detail_replaces_a_stale_parent_budget() -> None:
+    budget = _project_budget_version(budget_amount=1000)
+    budget["snapshot_json"] = {
+        "values": [
+            ["01-10-0000", "1000"],
+            ["01-10-0010", "0"],
+        ],
+        "outline": [1, 2],
+    }
+    budget["recognized_json"] = {
+        "0": {"cost_code": "01-10-0000"},
+        "1": {"cost_code": "01-10-0010"},
+    }
+    cursor = _Cursor(
+        fetchones=[None, {"revision": 4}],
+        fetchalls=_project_rollup_fetchalls(budget_rows=[budget]),
+    )
+
+    asyncio.run(rebuild_project_rollup(cursor, _job("recalculate_project_rollups")))
+
+    row_insert = next(
+        call
+        for call in cursor.calls
+        if "insert into business_project_rollup_snapshot_rows" in call[0].lower()
+        and "values(%s" in call[0].lower()
+    )
+    values = json.loads(row_insert[1][3])
+    assert values["summary_budget_amount"] == 0.0
+    assert values["budget_source_declared_total"] == 1000.0
+    assert values["budget_cost_code_allocation_total"] == 0.0
+    assert values["budget_cost_code_allocation_strategy"] == "detail_bottom_up_zero"
+    assert values["summary_budget_overrun"] == 250.0
+    by_code = {row["cost_code"]: row for row in values["financial_by_cost_code"]}
+    assert by_code["01-10-0010"]["own_budget_amount"] == 0.0
+    assert by_code["01-00-0000"]["budget_overrun"] == 250.0
 
 
 def test_project_rollup_uses_one_p1_fact_set_for_contract_flow_and_off_process() -> None:
@@ -1494,7 +1560,7 @@ def test_project_rollup_applies_cost_code_overrides_with_exact_l1_precedence() -
     assert "coalesce(is_deleted,0)=0" in override_query
 
 
-def test_project_rollup_preserves_blank_pending_override_without_l1_claim() -> None:
+def test_project_rollup_preserves_blank_pending_override_with_l1_footer() -> None:
     budget = _project_budget_version(budget_amount=200)
     budget["snapshot_json"] = {
         "values": [
@@ -1569,11 +1635,12 @@ def test_project_rollup_preserves_blank_pending_override_without_l1_claim() -> N
     assert by_code["01-10-0000"]["footer_pending_amount"] == 0.0
     assert by_code["01-00-0000"]["pending_override_value"] == ""
     assert by_code["01-00-0000"]["pending_amount"] == 90.0
-    assert by_code["01-00-0000"]["pending_footer_owner"] is False
+    assert by_code["01-00-0000"]["pending_footer_owner"] is True
+    assert by_code["01-00-0000"]["footer_pending_amount"] == 90.0
     assert values["summary_pending_cost"] == 90.0
 
 
-def test_project_rollup_restores_blank_incurred_and_uses_l2_pending_owner() -> None:
+def test_project_rollup_restores_blank_incurred_and_rolls_pending_to_l1() -> None:
     budget = _project_budget_version(budget_amount=100)
     budget["snapshot_json"] = {"values": [["01-10-0010", "100"]]}
     budget["recognized_json"] = {"0": {"cost_code": "01-10-0010"}}
@@ -1636,11 +1703,12 @@ def test_project_rollup_restores_blank_incurred_and_uses_l2_pending_owner() -> N
     assert l2["pending_override_value"] == "25"
     assert l2["pending_override_revision"] == 8
     assert l2["pending_amount"] == 25.0
-    assert l2["pending_footer_owner"] is True
-    assert l2["footer_pending_amount"] == 25.0
+    assert l2["pending_footer_owner"] is False
+    assert l2["footer_pending_amount"] == 0.0
     l1 = by_code["01-00-0000"]
     assert l1["pending_amount"] == 25.0
-    assert l1["pending_footer_owner"] is False
+    assert l1["pending_footer_owner"] is True
+    assert l1["footer_pending_amount"] == 25.0
     assert values["summary_incurred_cost"] == 40.0
     assert values["summary_pending_cost"] == 25.0
     assert values["summary_dynamic_cost"] == 65.0
@@ -1693,9 +1761,61 @@ def test_project_rollup_preserves_manual_pending_cost_and_note() -> None:
         override_pending_cost_revision=7,
         override_pending_cost_note_revision=8,
     )
+    budget_version = {
+        **_project_budget_version(budget_amount=200),
+        "snapshot_json": {
+            "values": [
+                ["01-10-0010", "100"],
+                ["02-20-0010", "100"],
+            ],
+        },
+        "recognized_json": {
+            "0": {"cost_code": "01-10-0010"},
+            "1": {"cost_code": "02-20-0010"},
+        },
+    }
     cursor = _Cursor(
         fetchones=[None, {"revision": 4}],
-        fetchalls=_project_rollup_fetchalls(source),
+        fetchalls=[
+            [source],
+            [budget_version],
+            [
+                {
+                    "project_id": "project-1",
+                    "cost_code": "01-10-0010",
+                    "paid_amount": 120,
+                    "row_count": 1,
+                },
+                {
+                    "project_id": "project-1",
+                    "cost_code": "02-20-0010",
+                    "paid_amount": 20,
+                    "row_count": 1,
+                },
+            ],
+            [],
+            [
+                {"code": "01-00-0000", "level": 1, "sort_index": 1},
+                {"code": "01-10-0000", "level": 2, "sort_index": 2},
+                {"code": "01-10-0010", "level": 3, "sort_index": 3},
+                {"code": "02-00-0000", "level": 1, "sort_index": 4},
+                {"code": "02-20-0000", "level": 2, "sort_index": 5},
+                {"code": "02-20-0010", "level": 3, "sort_index": 6},
+            ],
+            [],
+            [
+                {
+                    "project_id": "project-1",
+                    "cost_code": "02-00-0000",
+                    "field_key": "unincurred",
+                    "override_value": "10",
+                    "revision": 9,
+                }
+            ],
+            [],
+            [],
+            [{"project_id": "project-1", "values": {"summary_project_id": "project-1"}}],
+        ],
     )
 
     asyncio.run(rebuild_project_rollup(cursor, _job("recalculate_project_rollups")))
@@ -1709,8 +1829,18 @@ def test_project_rollup_preserves_manual_pending_cost_and_note() -> None:
     values = json.loads(row_insert[1][3])
     assert values["summary_pending_cost"] == 125.5
     assert values["summary_pending_cost_note"] == "User forecast"
-    assert values["summary_dynamic_cost"] == 375.5
+    assert values["summary_dynamic_cost"] == 265.5
     assert values["summary_remaining_payment"] == 125.5
+    assert values["summary_budget_overrun"] == 20.0
+    assert values["summary_budget_surplus"] == 70.0
+    by_code = {row["cost_code"]: row for row in values["financial_by_cost_code"]}
+    assert by_code["01-00-0000"]["budget_overrun"] == 20.0
+    assert by_code["01-00-0000"]["budget_surplus"] is None
+    assert by_code["02-00-0000"]["budget_overrun"] is None
+    assert by_code["02-00-0000"]["budget_surplus"] == 70.0
+    level_one = [row for row in by_code.values() if row["level"] == 1]
+    assert sum(float(row["footer_budget_overrun"] or 0) for row in level_one) == 20.0
+    assert sum(float(row["footer_budget_surplus"] or 0) for row in level_one) == 70.0
     sql = "\n".join(statement.lower() for statement, _params in cursor.calls)
     assert "cloud_project_cost_overrides pending_override" in sql
     assert "cloud_project_cost_overrides pending_note_override" in sql

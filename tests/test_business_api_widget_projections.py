@@ -266,7 +266,7 @@ def test_payment_and_metrics_widgets_are_complete_cloud_payloads() -> None:
 
     assert payment["schema_version"] == "payment_widget.v1"
     assert payment["amounts_by_project"]["p1"]["01-100"]["budget"] == 5000.0
-    assert payment["budget_total_by_project"] == {"p1": 5500.0}
+    assert payment["budget_total_by_project"] == {"p1": 5000.0}
     assert set(payment["timelines_by_granularity"]) == {
         "month",
         "week",
@@ -1098,7 +1098,12 @@ def test_payment_p1_amounts_are_sparse_without_losing_dictionary_or_contract_sem
         if "from cloud_cost_code_dict" in normalized:
             return [
                 {"code": "01-100", "description": "Concrete", "desc_zh": "混凝土"},
-                {"code": "02-100", "description": "Steel", "desc_zh": "钢材"},
+                {"code": "02-00-0000", "description": "Steel", "desc_zh": "钢材"},
+                {
+                    "code": "02-10-0010",
+                    "description": "Steel detail",
+                    "desc_zh": "钢材明细",
+                },
             ]
         if "from cloud_project_master" in normalized:
             return [{"project_id": "p1", "project_name": "Alpha"}]
@@ -1121,6 +1126,17 @@ def test_payment_p1_amounts_are_sparse_without_losing_dictionary_or_contract_sem
                                 "budget_overrun": 0,
                                 "budget_surplus": 0,
                                 "dynamic_amount": 100,
+                            },
+                            {
+                                "cost_code": "02-00-0000",
+                                "own_budget_amount": 0,
+                                "has_own_budget": True,
+                                "own_incurred_amount": 25,
+                                "own_contract_amount": 0,
+                                "pending_amount": 0,
+                                "budget_overrun": 25,
+                                "budget_surplus": 0,
+                                "dynamic_amount": 25,
                             }
                         ],
                     },
@@ -1132,9 +1148,13 @@ def test_payment_p1_amounts_are_sparse_without_losing_dictionary_or_contract_sem
 
     payment = payment_widget_payload(fetchall, org_id="local", project_ids=("p1",))
 
-    assert payment["all_codes"] == ["01-100", "02-100"]
-    assert set(payment["amounts_by_project"]["p1"]) == {"01-100"}
+    assert payment["all_codes"] == ["01-100", "02-00-0000", "02-10-0010"]
+    assert set(payment["amounts_by_project"]["p1"]) == {"01-100", "02-00-0000"}
     assert payment["amounts_by_project"]["p1"]["01-100"]["fee_category"] == "分包商费用"
+    explicit_zero = payment["amounts_by_project"]["p1"]["02-00-0000"]
+    assert explicit_zero["budget"] == 0
+    assert explicit_zero["incurred"] == 25
+    assert explicit_zero["has_budget"] is True
     assert not any("contract_ids_json" in query for query in calls)
 
 

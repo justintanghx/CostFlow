@@ -55,6 +55,23 @@ class SubjectAmountsByCodeTest(unittest.TestCase):
         self.assertFalse(row["has_budget"])
         self.assertEqual(row["desc"], "钢筋")
 
+        blank = subject_amounts_by_code(
+            flat=[],
+            cost_codes=idx,
+            contracts_by_row={},
+            project_budgets_by_code={},
+            budgets={("*", "01-11-0010"): {"budget": ""}},
+        )
+        explicit_zero = subject_amounts_by_code(
+            flat=[],
+            cost_codes=idx,
+            contracts_by_row={},
+            project_budgets_by_code={},
+            budgets={("*", "01-11-0010"): {"budget": 0}},
+        )
+        self.assertFalse(blank["01-11-0010"]["has_budget"])
+        self.assertTrue(explicit_zero["01-11-0010"]["has_budget"])
+
     def test_empty_parent_excluded(self):
         # 一级码 01-00-0000 有三级子但本身无 own 数据/预算 → 不灌空父级。
         idx = CostCodeIndex(
@@ -108,8 +125,9 @@ class SubjectAmountsParentInclusionTest(unittest.TestCase):
         )
         self.assertIn("06-11-0000", out)
         self.assertEqual(out["06-11-0000"]["incurred"], 100.0)
-        self.assertIn("06-00-0000", out)  # L1 汇总二级动态成本，用于预算超支展示
-        self.assertEqual(out["06-00-0000"]["overrun_display"], 100.0)
+        self.assertIn("06-00-0000", out)  # L1 仍显示下级动态成本
+        self.assertEqual(out["06-00-0000"]["dynamic_display"], 100.0)
+        self.assertIsNone(out["06-00-0000"]["overrun_display"])
 
     def test_budget_deduped_parent_subtotal_zero(self):
         # 二级段小计预算 600(下有三级 400)→ 父级 budget 去重置 0; 三级保留 400; 合计 400 非 1000。
@@ -127,6 +145,25 @@ class SubjectAmountsParentInclusionTest(unittest.TestCase):
         self.assertEqual(out["06-11-0010"]["budget"], 400.0)
         total_budget = sum(v["budget"] for v in out.values())
         self.assertEqual(total_budget, 400.0)  # 不双计小计
+
+    def test_cleared_pending_override_is_not_recomputed(self):
+        r = _rec(52, "100", "06-11-0000")
+        out = subject_amounts_by_code(
+            flat=_flat(self.eng, [r]),
+            cost_codes=self.idx,
+            contracts_by_row={},
+            project_budgets_by_code={"06-11-0000": [{"budget": "400"}]},
+            budgets={},
+            analysis_overrides={
+                "cc-06-11-0000": {"subject_unincurred_dynamic_cost": ""}
+            },
+        )
+
+        row = out["06-11-0000"]
+        self.assertEqual(row["unincurred"], 0.0)
+        self.assertIsNone(row["unincurred_display"])
+        self.assertEqual(row["dynamic"], 100.0)
+        self.assertEqual(row["dynamic_display"], 100.0)
 
 
 if __name__ == "__main__":

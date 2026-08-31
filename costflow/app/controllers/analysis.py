@@ -6098,63 +6098,53 @@ class AnalysisMixin:
             print(f"_v2_load_project_budgets_by_code warning: {e}")
         return dict(out)
 
-    def _v2_budget_grand_total(self, project_ids) -> float:
-        """各项目当前预算版本的「合计行金额」(``budget_amount`` = Excel 合计行/权威总额)之和。
-
-        owner 2026-06-13「求和身份证」: 科目视角预算合计直接锚定此值, 不靠逐码累加凑——归并到上级码
-        的非标预算(Basement 等)会被叶子去重丢、或尾部加价(61 Irving Contingency)在分部层级之外,
-        任何逐码求和都凑不出 Excel 总额; 唯有预算表自己的合计行金额是权威。"""
+    def _v2_budget_authoritative_totals(self, project_ids) -> dict:
+        """Return detail-reconciled current budget totals by project."""
+        pids = [str(value) for value in (project_ids or [])]
+        out = {pid: 0.0 for pid in pids}
         if self._costflow_db is None:
-            return 0.0
-        total = 0.0
+            return out
         try:
             from costflow.db import ProjectBudgetVersionDAO
+            from costflow.services.project_budget_projection import (
+                budget_rows_by_project_and_code,
+                reconciled_budget_allocation,
+            )
 
             dao = ProjectBudgetVersionDAO(self._costflow_db)
-            # 修#9.2: 一次批量取当前版本(替代逐 pid current_for_project 的 N+1);
-            # 按 project_ids 原顺序累加, float 求和顺序不变 → 与逐条逐字节相同。
-            ver_by_pid = dao.current_for_projects("local", [str(p) for p in (project_ids or [])])
-            for pid in project_ids or []:
-                ver = ver_by_pid.get(str(pid))
-                if ver is None:
-                    continue
-                try:
-                    total += float(ver["budget_amount"] or 0.0)
-                except (TypeError, ValueError, KeyError):
-                    pass
+            versions_by_pid = dao.current_for_projects("local", pids)
+            versions = [versions_by_pid[pid] for pid in pids if pid in versions_by_pid]
+            idx = getattr(self, "_costflow_cost_codes", None)
+
+            def _resolve(combined):
+                if idx is None:
+                    return combined
+                entry = idx.get(combined)
+                return entry.code if entry is not None else combined
+
+            rows_by_project = budget_rows_by_project_and_code(
+                versions,
+                resolve_cost_code=_resolve,
+            )
+            for pid, version in versions_by_pid.items():
+                project_id = str(pid)
+                allocation = reconciled_budget_allocation(
+                    rows_by_project.get(project_id, {}),
+                    authoritative_total=version["budget_amount"],
+                )
+                out[project_id] = allocation.authoritative_total
         except Exception as e:  # noqa: BLE001 — 取数失败不应中断渲染
-            print(f"_v2_budget_grand_total warning: {e}")
-        return round(total, 2)
+            print(f"_v2_budget_authoritative_totals warning: {e}")
+        return out
+
+    def _v2_budget_grand_total(self, project_ids) -> float:
+        """Return the sum of current budgets after detail reconciliation."""
+        totals = self._v2_budget_authoritative_totals(project_ids)
+        return round(sum(totals.values()), 2)
 
     def _v2_budget_total_by_project(self, project_ids) -> dict:
-        """各项目「合计行金额」(``budget_amount``)逐项目返回 ``{project_id: round(amount, 2)}``。
-
-        修#9.4: 付款视角原先逐 pid 调 ``_v2_budget_grand_total({pid})``(N 次 current_for_project);
-        这里一次批量取当前版本。每项目值 = ``round(float(budget_amount or 0), 2)``, 与
-        ``_v2_budget_grand_total`` 单项目调用**逐字节相同**(单 pid 求和即该值)。无当前版本 / 取数失败
-        的项目记 ``0.0``(与老逐 pid 的 ``continue`` / 异常吞掉返回 0.0 一致)。"""
-        pids = [str(p) for p in (project_ids or [])]
-        if self._costflow_db is None:
-            return {pid: 0.0 for pid in pids}
-        try:
-            from costflow.db import ProjectBudgetVersionDAO
-
-            dao = ProjectBudgetVersionDAO(self._costflow_db)
-            ver_by_pid = dao.current_for_projects("local", pids)
-        except Exception as e:  # noqa: BLE001 — 取数失败不应中断渲染
-            print(f"_v2_budget_total_by_project warning: {e}")
-            ver_by_pid = {}
-        out: dict = {}
-        for pid in pids:
-            ver = ver_by_pid.get(pid)
-            if ver is None:
-                out[pid] = 0.0
-                continue
-            try:
-                out[pid] = round(float(ver["budget_amount"] or 0.0), 2)
-            except (TypeError, ValueError, KeyError):
-                out[pid] = 0.0
-        return out
+        """Return detail-reconciled current budget totals by project."""
+        return self._v2_budget_authoritative_totals(project_ids)
 
     def _v2_valid_cost_codes(self) -> set:
         try:

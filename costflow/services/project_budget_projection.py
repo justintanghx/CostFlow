@@ -71,6 +71,26 @@ def _cell(values: Sequence[Sequence[Any]], indexes: Mapping[str, int], row: int,
     return cells[column] if 0 <= column < len(cells) else ""
 
 
+def budget_value_present(value: Any) -> bool:
+    """Return whether a workbook cell explicitly contains a budget value.
+
+    Blank and missing cells have different authority from an entered zero: a
+    zero-valued detail is still a real detail and must replace stale parent or
+    workbook totals.
+    """
+
+    return value is not None and not (
+        isinstance(value, str) and not value.strip()
+    )
+
+
+def _row_budget_value_present(row: Mapping[str, Any]) -> bool:
+    marker = row.get("budget_value_present")
+    if marker is not None:
+        return bool(marker)
+    return budget_value_present(row.get("budget"))
+
+
 def _outline_shadowed_budget_rows(
     values: Sequence[Sequence[Any]],
     outline: Sequence[Any],
@@ -117,13 +137,13 @@ def _outline_shadowed_budget_rows(
                 break
             if child_level == parent_level + 1:
                 child_row = values[child_index]
-                child_amount = amount_value(
+                child_budget = (
                     child_row[indexes["budget"]]
                     if indexes.get("budget") is not None
                     and indexes["budget"] < len(child_row)
-                    else 0
+                    else None
                 )
-                if abs(child_amount) > 1e-9:
+                if budget_value_present(child_budget):
                     immediate_count += 1
         # User authority: detail wins even when a workbook subtotal disagrees.
         # Once an amount-bearing immediate child exists, the parent is display
@@ -263,7 +283,8 @@ def budget_rows_by_project_and_code(
                     "quantity": _cell(values, indexes, row_index, "quantity"),
                     "unit": str(_cell(values, indexes, row_index, "unit") or ""),
                     "unit_price": _cell(values, indexes, row_index, "unit_price"),
-                    "budget": _cell(values, indexes, row_index, "budget"),
+                    "budget": budget_value,
+                    "budget_value_present": budget_value_present(budget_value),
                     "remark": str(_cell(values, indexes, row_index, "remark") or ""),
                     "project_id": project_id,
                     "is_breakdown": not bool(raw_code),
@@ -326,7 +347,11 @@ def budget_contribution_rows(rows: Iterable[Mapping[str, Any]]) -> list[Mapping[
             amount_value(row.get("budget")) for row in breakdowns
         )
         tolerance = max(0.01, abs(anchor_amount) * 1e-6)
-        if breakdowns and abs(anchor_amount - breakdown_amount) <= tolerance:
+        if (
+            breakdowns
+            and _row_budget_value_present(anchor)
+            and abs(anchor_amount - breakdown_amount) <= tolerance
+        ):
             # A number of production workbooks keep an amount-bearing coded
             # subtotal directly above its uncoded detail lines. Quantity or
             # unit-price cells may also be populated on that subtotal, so
@@ -341,7 +366,9 @@ def budget_contribution_rows(rows: Iterable[Mapping[str, Any]]) -> list[Mapping[
         if has_quantity_or_price:
             contributions.append(anchor)
             contributions.extend(breakdowns)
-        elif anchor_amount:
+        elif anchor_amount or (
+            not breakdowns and _row_budget_value_present(anchor)
+        ):
             contributions.append(anchor)
         else:
             contributions.extend(breakdowns)
@@ -360,25 +387,35 @@ def code_budget_contribution_rows(
     ]
     own = [row for row in visible_rows if not row.get("is_rolled")]
     own_contributions = budget_contribution_rows(own)
-    own_amount = round(
-        sum(amount_value(row.get("budget")) for row in own_contributions), 2
+    own_has_budget_value = any(
+        _row_budget_value_present(row) for row in own_contributions
     )
-    if abs(own_amount) > 1e-9 or len(own) == len(visible_rows):
+    if own_has_budget_value or len(own) == len(visible_rows):
         return own_contributions
     return budget_contribution_rows(
         [row for row in visible_rows if row.get("is_rolled")]
     )
 
 
+def code_budget_amount_with_presence(
+    rows: Sequence[Mapping[str, Any]],
+) -> tuple[float, bool]:
+    """Return one code's amount and whether that amount was explicitly entered."""
+
+    contributions = code_budget_contribution_rows(rows)
+    return (
+        round(
+            sum(amount_value(row.get("budget")) for row in contributions),
+            2,
+        ),
+        any(_row_budget_value_present(row) for row in contributions),
+    )
+
+
 def code_budget_amount(rows: Sequence[Mapping[str, Any]]) -> float:
     """Return one recognized code's own workbook budget amount."""
-    return round(
-        sum(
-            amount_value(row.get("budget"))
-            for row in code_budget_contribution_rows(rows)
-        ),
-        2,
-    )
+
+    return code_budget_amount_with_presence(rows)[0]
 
 
 def reconciled_budget_allocation(
@@ -400,16 +437,18 @@ def reconciled_budget_allocation(
     declared_total = round(amount_value(authoritative_total), 2)
 
     def leaf_total(amounts: Mapping[str, float]) -> float:
-        leaves = budget_leaf_codes(dict(amounts))
+        leaves = budget_leaf_codes(
+            dict(amounts),
+            declared_codes=amounts.keys(),
+        )
         return round(sum(float(amounts[code]) for code in leaves), 2)
 
-    default_amounts = {
-        str(code): code_budget_amount(list(rows))
-        for code, rows in rows_by_code.items()
-    }
-    default_amounts = {
-        code: amount for code, amount in default_amounts.items() if abs(amount) > 1e-9
-    }
+    default_amounts: dict[str, float] = {}
+    for code, rows in rows_by_code.items():
+        amount, present = code_budget_amount_with_presence(list(rows))
+        if not present:
+            continue
+        default_amounts[str(code)] = amount
     default_total = leaf_total(default_amounts)
     if default_amounts:
         return BudgetAllocationResult(
@@ -417,34 +456,22 @@ def reconciled_budget_allocation(
             source_declared_total=declared_total,
             authoritative_total=default_total,
             allocated_total=default_total,
-            strategy="detail_bottom_up",
+            strategy=(
+                "detail_bottom_up"
+                if any(abs(amount) > 1e-9 for amount in default_amounts.values())
+                else "detail_bottom_up_zero"
+            ),
             state="verified",
         )
 
-    recognized_detail_rows = [
-        (str(code), row)
-        for code, rows in rows_by_code.items()
-        for row in rows
-        if not bool(row.get("is_breakdown"))
-    ]
-    if not recognized_detail_rows:
-        return BudgetAllocationResult(
-            amounts={},
-            source_declared_total=declared_total,
-            authoritative_total=declared_total,
-            allocated_total=0.0,
-            strategy="project_total_only",
-            state="verified_total_only",
-        )
-
-    # Recognized detail rows can legitimately all be zero. Their bottom-up
-    # total is still authoritative and must not be replaced by a stale workbook
-    # summary merely because every amount is zero.
+    # A recognized code with a blank budget cell is not an entered zero.  With
+    # no explicit detail value, retain the workbook total at the project
+    # boundary instead of fabricating a zero allocation.
     return BudgetAllocationResult(
         amounts={},
         source_declared_total=declared_total,
-        authoritative_total=0.0,
+        authoritative_total=declared_total,
         allocated_total=0.0,
-        strategy="detail_bottom_up_zero",
-        state="verified",
+        strategy="project_total_only",
+        state="verified_total_only",
     )

@@ -14,6 +14,19 @@ def _amounts():
     # owner 2026-06-26 (560 报障): display 三列 = subject_amounts_by_code 的层级口径(二级算·三级空)。
     # 二级 06-11-0000 在预算内(待发生 40); 二级 33-70-0000 超支(超支 20); 一级 99-00-0000 无预算。
     return {
+        "06-00-0000": {
+            "budget": 0.0,
+            "budget_display": 100.0,
+            "incurred": 0.0,
+            "unincurred_display": 40.0,
+            "overrun_display": None,
+            "surplus_display": None,
+            "dynamic": 0.0,
+            "dynamic_display": 100.0,
+            "has_budget": False,
+            "has_budget_display": True,
+            "desc": "06 汇总",
+        },
         "06-11-0000": {
             "budget": 100.0,
             "incurred": 60.0,
@@ -36,6 +49,19 @@ def _amounts():
             "has_budget": True,
             "desc": "电气",  # 动态70 > 预算50 → 超支 20
         },
+        "33-00-0000": {
+            "budget": 0.0,
+            "budget_display": 50.0,
+            "incurred": 0.0,
+            "unincurred_display": None,
+            "overrun_display": 20.0,
+            "surplus_display": None,
+            "dynamic": 0.0,
+            "dynamic_display": 70.0,
+            "has_budget": False,
+            "has_budget_display": True,
+            "desc": "33 汇总",
+        },
         "99-00-0000": {
             "budget": 0.0,
             "incurred": 30.0,
@@ -57,9 +83,7 @@ class BuildCostSnapshotTest(unittest.TestCase):
             author="alice@x.com",
             captured_at="1700000000",
         )
-        self.assertEqual(
-            snap["schema"], 3
-        )  # owner 2026-06-24 大改造 v2→v3 (加 unincurred/overrun/surplus)
+        self.assertEqual(snap["schema"], 4)
         self.assertEqual(snap["project_id"], "P1")
         self.assertEqual(snap["project_name"], "560 Madrone")
         self.assertEqual(snap["author"], "alice@x.com")
@@ -67,7 +91,8 @@ class BuildCostSnapshotTest(unittest.TestCase):
         self.assertEqual(snap["project_info"]["building_area"], 2000)  # 项目信息冻结
         # codes 升序稳定
         self.assertEqual(
-            [c["code"] for c in snap["codes"]], ["06-11-0000", "33-70-0000", "99-00-0000"]
+            [c["code"] for c in snap["codes"]],
+            ["06-00-0000", "06-11-0000", "33-00-0000", "33-70-0000", "99-00-0000"],
         )
         # owner 2026-06-26 (560 报障): 合计 = Σ二级(层级口径)。预算 150、已发生 160 不变;
         # 待发生 = 40(06-11-0000 二级); 超支 = 20(33-70-0000); 动态 = 已发生 160 + 待发生 40 = 200。
@@ -99,17 +124,37 @@ class SnapshotOverrunTest(unittest.TestCase):
     def test_overrun_only_budgeted_codes_sorted(self):
         snap = build_cost_snapshot("P1", "x", _amounts())
         over = snapshot_overrun_rows(snap)
-        # 仅 33-70-0000 超支(70>50); 钢筋 100==100 不算超; 无预算项不预警
-        self.assertEqual([r["code"] for r in over], ["33-70-0000"])
+        # 超支只由一级科目拥有；明细行不重复预警。
+        self.assertEqual([r["code"] for r in over], ["33-00-0000"])
         self.assertEqual(over[0]["overrun"], 20.0)
 
     def test_multiple_overruns_sorted_desc(self):
         amounts = {
-            "A": {"budget": 100.0, "dynamic": 130.0, "has_budget": True, "desc": "a"},
-            "B": {"budget": 100.0, "dynamic": 250.0, "has_budget": True, "desc": "b"},
+            "01-00-0000": {
+                "budget": 100.0,
+                "budget_display": 100.0,
+                "dynamic": 130.0,
+                "dynamic_display": 130.0,
+                "has_budget": True,
+                "has_budget_display": True,
+                "overrun_display": 30.0,
+                "desc": "a",
+            },
+            "02-00-0000": {
+                "budget": 100.0,
+                "budget_display": 100.0,
+                "dynamic": 250.0,
+                "dynamic_display": 250.0,
+                "has_budget": True,
+                "has_budget_display": True,
+                "overrun_display": 150.0,
+                "desc": "b",
+            },
         }
         over = snapshot_overrun_rows(build_cost_snapshot("P1", "x", amounts))
-        self.assertEqual([r["code"] for r in over], ["B", "A"])  # 超支额降序
+        self.assertEqual(
+            [r["code"] for r in over], ["02-00-0000", "01-00-0000"]
+        )
         self.assertEqual(over[0]["overrun"], 150.0)
         self.assertEqual(over[1]["overrun"], 30.0)
 
@@ -117,7 +162,13 @@ class SnapshotOverrunTest(unittest.TestCase):
 class CompareSnapshotsTest(unittest.TestCase):
     def _snap(self, dyn_map):
         amounts = {
-            c: {"budget": 0.0, "dynamic": v, "has_budget": True, "desc": c}
+            c: {
+                "budget": 0.0,
+                "incurred": v,
+                "dynamic": v,
+                "has_budget": True,
+                "desc": c,
+            }
             for c, v in dyn_map.items()
         }
         return build_cost_snapshot("P1", "x", amounts)
@@ -155,8 +206,7 @@ class CompareSnapshotsTest(unittest.TestCase):
 
 
 class PatchSnapshotBudgetTest(unittest.TestCase):
-    """后评估独立选预算版本: 用所选版本逐码预算覆盖快照预算; 逐码 own 动态不变,
-    合计动态按科目视角逐级口径随新预算重算(e0a9982 起, 已发生 + max(0,预算−已发生))。"""
+    """后评估独立选预算版本：冻结已发生，按新预算重算待发生、动态和一级偏差。"""
 
     def test_budget_replaced_dynamic_kept(self):
         snap = build_cost_snapshot("P1", "x", _amounts())  # 预算 100/50/0, 动态 100/70/30
@@ -183,18 +233,20 @@ class PatchSnapshotBudgetTest(unittest.TestCase):
         }
         patched = patch_snapshot_budget(snap, budget_amounts)
         by = {c["code"]: c for c in patched["codes"]}
-        # 预算按所选版本; 动态/已发生仍取快照。
+        # 预算按所选版本；已发生冻结，待发生和动态按新预算重新计算。
         self.assertEqual(by["06-11-0000"]["budget"], 999.0)
-        self.assertEqual(by["06-11-0000"]["dynamic"], 100.0)  # 动态不变
+        self.assertEqual(by["06-11-0000"]["dynamic"], 999.0)
         self.assertEqual(by["33-70-0000"]["budget"], 0.0)
         self.assertEqual(by["33-70-0000"]["dynamic"], 70.0)
-        # 预算独有码(快照没有)也并入, 动态=0。
+        # 预算独有码(快照没有)也并入，并补齐一级/二级展示行。
         self.assertEqual(by["07-21-0020"]["budget"], 200.0)
-        self.assertEqual(by["07-21-0020"]["dynamic"], 0.0)
-        # totals: 预算=999+0+0+200=1199; owner 2026-06-24 大改造: 动态 = Σ codes own 动态 (退役 e0a9982 逐级口径)
-        # = 100+70+30+0 = 200(快照 dynamic 跨码原样保留, 不再 max 锚预算)
+        self.assertEqual(by["07-21-0020"]["dynamic"], 200.0)
+        self.assertEqual(by["07-00-0000"]["unincurred"], 200.0)
+        # totals: 已发生冻结为160；新预算带来 06待发生939 + 07待发生200。
         self.assertEqual(patched["totals"]["budget"], 1199.0)
-        self.assertEqual(patched["totals"]["dynamic"], 200.0)
+        self.assertEqual(patched["totals"]["incurred"], 160.0)
+        self.assertEqual(patched["totals"]["unincurred"], 1139.0)
+        self.assertEqual(patched["totals"]["dynamic"], 1299.0)
         # 原快照不被改(返回新 dict)。
         self.assertEqual(snap["totals"]["budget"], 150.0)
 
@@ -202,8 +254,8 @@ class PatchSnapshotBudgetTest(unittest.TestCase):
         snap = build_cost_snapshot("P1", "x", _amounts())
         patched = patch_snapshot_budget(snap, {})
         self.assertEqual(patched["totals"]["budget"], 0.0)  # 所选版本无预算 → 预算清零
-        # 动态 = Σ codes own (退役 e0a9982 逐级口径): 100+70+30 = 200 (与原快照 totals.dynamic 一致, 因 patch 不动 dynamic)
-        self.assertEqual(patched["totals"]["dynamic"], 200.0)
+        self.assertEqual(patched["totals"]["unincurred"], 0.0)
+        self.assertEqual(patched["totals"]["dynamic"], 160.0)
 
 
 if __name__ == "__main__":

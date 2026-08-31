@@ -580,18 +580,22 @@ def _financial_fact(
     overrun: float | None,
     surplus: float | None,
     row_count: int,
+    has_own_budget: bool | None = None,
+    has_budget: bool | None = None,
 ) -> dict[str, Any]:
-    footer_pending = pending if level == 2 and pending is not None else 0.0
+    footer_pending = pending if level == 1 and pending is not None else 0.0
     footer_overrun = overrun if level == 1 and overrun is not None else 0.0
     footer_surplus = surplus if level == 1 and surplus is not None else 0.0
     return {
         "cost_code": cost_code,
         "level": level,
         "own_budget_amount": own_budget,
+        "has_own_budget": bool(own_budget) if has_own_budget is None else has_own_budget,
         "own_incurred_amount": own_incurred,
         "own_paid_amount": own_paid,
         "own_contract_amount": 0.0,
         "budget_amount": budget,
+        "has_budget": bool(budget) if has_budget is None else has_budget,
         "incurred_amount": incurred,
         "paid_amount": paid,
         "contract_amount": 0.0,
@@ -605,6 +609,7 @@ def _financial_fact(
         "footer_budget_overrun": footer_overrun,
         "footer_budget_surplus": footer_surplus,
         "footer_dynamic_amount": own_incurred + footer_pending,
+        "pending_footer_owner": level == 1,
     }
 
 
@@ -1704,6 +1709,113 @@ def test_empty_flow_scope_uses_project_rollup_facts_instead_of_publishing_blank_
     )
     assert len(dictionary_only["rows"]) == len(runner.cost_code_rows)
     assert all(row["values"]["flow_count"] == 0 for row in dictionary_only["rows"])
+
+
+def test_fee_category_keeps_explicit_zero_budget_presence() -> None:
+    rows = analysis_projections._build_empty_flow_fee_category_rows(
+        {
+            "entries": {
+                "01-00-0000": {
+                    "description": "Framing Labor",
+                    "desc_zh": "框架人工",
+                }
+            },
+            "cost_code_rows": [
+                {
+                    "code": "01-00-0000",
+                    "description": "Framing Labor",
+                    "desc_zh": "框架人工",
+                }
+            ],
+            "facts": {
+                "01-00-0000": {
+                    "cost_code": "01-00-0000",
+                    "level": 1,
+                    "has_own_budget": True,
+                    "own_budget_amount": 0,
+                    "own_incurred_amount": 25,
+                    "own_paid_amount": 0,
+                    "own_contract_amount": 0,
+                    "budget_overrun": 25,
+                    "budget_surplus": None,
+                    "row_count": 1,
+                }
+            },
+        }
+    )
+
+    header = next(row["values"] for row in rows if row["values"]["row_kind"] == "header")
+    assert header["fee_incurred_dynamic_cost"] == "25.00"
+    assert header["fee_budget_overrun"] == "25.00"
+    assert header["fee_budget_surplus"] == ""
+
+
+def test_fee_category_uses_l2_pending_and_l1_variance_owners() -> None:
+    entries = {
+        "01-00-0000": {"description": "Framing Labor", "level": 1},
+        "03-00-0000": {"description": "Concrete", "level": 1},
+        "03-10-0000": {"description": "Concrete Labor", "level": 2},
+        "06-00-0000": {"description": "Framing Material", "level": 1},
+    }
+    facts = {
+        "01-00-0000": {
+            "cost_code": "01-00-0000",
+            "level": 1,
+            "has_own_budget": True,
+            "own_budget_amount": 100,
+            "own_incurred_amount": 150,
+            "budget_overrun": 50,
+            "budget_surplus": None,
+            "pending_amount": None,
+            "row_count": 1,
+        },
+        "03-00-0000": {
+            "cost_code": "03-00-0000",
+            "level": 1,
+            "pending_amount": 300,
+            "budget_overrun": None,
+            "budget_surplus": None,
+        },
+        "03-10-0000": {
+            "cost_code": "03-10-0000",
+            "level": 2,
+            "has_own_budget": True,
+            "own_budget_amount": 400,
+            "own_incurred_amount": 100,
+            "pending_amount": 300,
+            "budget_overrun": None,
+            "budget_surplus": None,
+            "row_count": 1,
+        },
+        "06-00-0000": {
+            "cost_code": "06-00-0000",
+            "level": 1,
+            "has_own_budget": True,
+            "own_budget_amount": 100,
+            "own_incurred_amount": 50,
+            "pending_amount": 0,
+            "budget_overrun": None,
+            "budget_surplus": 50,
+            "row_count": 1,
+        },
+    }
+    rows = analysis_projections._build_empty_flow_fee_category_rows(
+        {
+            "entries": entries,
+            "cost_code_rows": [
+                {"code": code, **entry} for code, entry in entries.items()
+            ],
+            "facts": facts,
+        }
+    )
+    headers = [row["values"] for row in rows if row["values"]["row_kind"] == "header"]
+
+    def total(field: str) -> float:
+        return round(sum(float(row[field] or 0) for row in headers), 2)
+
+    assert total("fee_unincurred_dynamic_cost") == 300.0
+    assert total("fee_budget_overrun") == 50.0
+    assert total("fee_budget_surplus") == 50.0
 
 
 def test_uncategorized_cost_code_keeps_legacy_display_and_adds_semantic_identity() -> None:

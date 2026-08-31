@@ -730,6 +730,75 @@ def test_runtime_snapshot_honors_repeated_explicit_project_subset() -> None:
     assert "unknown project" in str(rejected.json()).casefold()
 
 
+def test_cost_summary_hides_rows_without_changing_the_scope_financial_contract() -> None:
+    from business_api.financial_consistency import build_financial_contract
+
+    class HiddenRowProvider(_Provider):
+        def __init__(self) -> None:
+            self.financial_requests: list[tuple[tuple[str, ...], str]] = []
+
+        def project_master(self) -> list[dict]:
+            return [
+                {"project_uid": "p1", "project_name": "Alpha", "revision": 7},
+                {"project_uid": "p-hidden", "project_name": "Hidden", "revision": 7},
+            ]
+
+        def cost_summary(self, *, user: UserContext, project_ids: tuple[str, ...]) -> dict:
+            del user
+            assert project_ids == ("p1", "p-hidden")
+            return {
+                "source_complete": True,
+                "rows": [
+                    {
+                        "row_key": "p1",
+                        "project_id": "p1",
+                        "project_name": "Alpha",
+                        "revision": 7,
+                        "project_revision": 19,
+                    }
+                ],
+                "project_ids": list(project_ids),
+                "projection_revision": "cost_summary:19",
+            }
+
+        def financial_summary(self, *, project_ids: tuple[str, ...], scope_key: str) -> dict:
+            self.financial_requests.append((project_ids, scope_key))
+            return build_financial_contract(
+                [
+                    {
+                        "project_id": project_id,
+                        "output_revision": 19,
+                        "values": {"summary_project_id": project_id},
+                    }
+                    for project_id in ("p1", "p-hidden")
+                ],
+                scope_key=scope_key,
+            )
+
+    provider = HiddenRowProvider()
+    client = _client(
+        InMemoryChangeEventStore(),
+        provider=provider,
+        auth_backend=_MultiProjectAuth(),
+    )
+    response = client.get(
+        "/runtime/snapshots",
+        params={"scope_key": "__org__", "view_key": "cost_summary"},
+        headers=_headers(),
+    )
+
+    assert response.status_code == 200
+    payload = response.json()["payload"]
+    assert [row["values"]["project_id"] for row in payload["rows"]] == ["p1"]
+    assert provider.financial_requests == [((), "__org__")]
+    contract = payload["presentation"]["metadata"]["financial_contract"]
+    assert contract["scope"] == {
+        "scope_key": "__org__",
+        "project_ids": ["p-hidden", "p1"],
+    }
+    assert contract["project_count"] == 2
+
+
 def test_runtime_business_hash_is_stable_across_user_preferences() -> None:
     from business_api.runtime_snapshots import normalize_runtime_snapshot
     from costflow.services.cloud_runtime import canonical_snapshot_content_hash

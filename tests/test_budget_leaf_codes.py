@@ -40,6 +40,18 @@ class BudgetLeafCodesTest(unittest.TestCase):
         # 09-02-0010 预算 0 不算下级 → 09-02-0000 有下级(0020) → 跳过; 留 0020。
         self.assertEqual(budget_leaf_codes(b), {"09-02-0020"})
 
+    def test_declared_zero_detail_replaces_stale_parent(self):
+        b = {"01-10-0000": 1000.0, "01-10-0010": 0.0}
+
+        self.assertEqual(
+            budget_leaf_codes(b, declared_codes=b.keys()),
+            {"01-10-0010"},
+        )
+        self.assertEqual(
+            budget_leaf_codes(b, declared_codes={"01-10-0000"}),
+            {"01-10-0000"},
+        )
+
     def test_total_no_double_count(self):
         # 不变量: 按 budget_leaf_codes 求和 == 各最细明细之和(权威总额), 不含小计行。
         b = {

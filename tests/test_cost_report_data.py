@@ -22,19 +22,71 @@ from costflow.services.cost_snapshot import build_cost_snapshot
 
 def _snap():
     amounts = {
+        "06-00-0000": {
+            "budget": 0.0,
+            "budget_display": 180.0,
+            "incurred": 0.0,
+            "dynamic": 0.0,
+            "dynamic_display": 180.0,
+            "unincurred_display": 100.0,
+            "overrun_display": None,
+            "surplus_display": None,
+            "has_budget": False,
+            "has_budget_display": True,
+            "desc": "Framing",
+        },
+        "06-11-0000": {
+            "budget": 0.0,
+            "budget_display": 100.0,
+            "incurred": 0.0,
+            "dynamic": 0.0,
+            "dynamic_display": 100.0,
+            "unincurred_display": 40.0,
+            "overrun_display": None,
+            "surplus_display": None,
+            "has_budget": False,
+            "has_budget_display": True,
+            "desc": "Framing Labor",
+        },
         "06-11-0010": {
             "budget": 100.0,
-            "incurred": 0.0,
-            "dynamic": 130.0,
+            "incurred": 60.0,
+            "dynamic": 100.0,
             "has_budget": True,
             "desc": "Framing Labor",
         },
+        "06-12-0000": {
+            "budget": 0.0,
+            "budget_display": 80.0,
+            "incurred": 0.0,
+            "dynamic": 0.0,
+            "dynamic_display": 80.0,
+            "unincurred_display": 60.0,
+            "overrun_display": None,
+            "surplus_display": None,
+            "has_budget": False,
+            "has_budget_display": True,
+            "desc": "Framing Material",
+        },
         "06-12-0020": {
             "budget": 80.0,
-            "incurred": 0.0,
-            "dynamic": 50.0,
+            "incurred": 20.0,
+            "dynamic": 80.0,
             "has_budget": True,
             "desc": "Framing Material",
+        },
+        "33-00-0000": {
+            "budget": 0.0,
+            "budget_display": 50.0,
+            "incurred": 0.0,
+            "dynamic": 0.0,
+            "dynamic_display": 90.0,
+            "unincurred_display": None,
+            "overrun_display": 40.0,
+            "surplus_display": None,
+            "has_budget": False,
+            "has_budget_display": True,
+            "desc": "Electrical",
         },
         "33-70-0000": {
             "budget": 50.0,
@@ -92,24 +144,34 @@ class FeeCategoryAggTest(unittest.TestCase):
 
     def test_fallback_no_subcontractor_without_contract_info(self):
         # 旧快照无 fee_category → 按码/描述分类; 不据 incurred 判分包商(incurred 含无合同付款)。
-        # 动态=科目视角逐级口径: 每类「已发生 + max(0,类预算−类已发生)」。_snap: 人工/材料 incurred=0、预算
-        # 100/80 → 动态=预算(全待发生)=100/80; 其他 incurred=90>预算50 → 动态=90。非各码动态之和。
+        # 费用类别使用快照冻结的 own dynamic；父级 display 行 own dynamic 为 0，不重复计数。
         agg = aggregate_by_fee_category(_snap())  # _snap codes 无 fee_category
-        self.assertEqual(agg["人工费"], 100.0)  # 06-11-0010 labor: 0 + max(0,100−0)
-        self.assertEqual(agg["材料费"], 80.0)  # 06-12-0020 material: 0 + max(0,80−0)
-        self.assertEqual(agg["其他费用"], 90.0)  # 33-70-0000: 90 + max(0,50−90)=90
+        self.assertEqual(agg["人工费"], 100.0)
+        self.assertEqual(agg["材料费"], 80.0)
+        self.assertEqual(agg["其他费用"], 90.0)
         self.assertEqual(agg["分包商费用"], 0.0)  # 无合同信息 → 不误判分包商
 
 
 class SubjectViewCaliberTest(unittest.TestCase):
-    """owner 2026-06-26 (560 报障): 报告全程改「二级算·一级汇总二级」(cost_rollup.three_cols_by_level)。
-    snapshot.totals + total_dynamic + aggregate_by_l1 一律 = Σ二级 / 一级汇总二级 (与科目视角合计一致);
-    aggregate_by_fee_category 仍按**费用类别聚合单元**(类预算 vs 类已发生)算 —— 费用类别跨二级边界,
-    不能按二级汇总, 故其总额与按二级汇总的 L1/合计 因分组不同而可能不等 (owner 接受的分组不可加性)。"""
+    """报告、快照与科目视角共享冻结金额；一级是待发生/超支/结余的唯一汇总所有者。"""
 
     def _snap_mixed(self):
         # 两个二级码同属人工费; 06-11-0000 在预算内(待发生 800, 动态=预算 1000); 06-12-0000 超支(动态 500)。
         amounts = {
+            "06-00-0000": {
+                "budget": 0.0,
+                "budget_display": 1100.0,
+                "incurred": 0.0,
+                "dynamic": 0.0,
+                "dynamic_display": 1500.0,
+                "unincurred_display": 800.0,
+                "overrun_display": 400.0,
+                "surplus_display": None,
+                "has_budget": False,
+                "has_budget_display": True,
+                "desc": "labor",
+                "fee_category": "人工费",
+            },
             "06-11-0000": {
                 "budget": 1000.0,
                 "incurred": 200.0,
@@ -126,7 +188,7 @@ class SubjectViewCaliberTest(unittest.TestCase):
                 "incurred": 500.0,
                 "dynamic": 500.0,
                 "unincurred_display": None,
-                "overrun_display": 400.0,
+                "overrun_display": None,
                 "surplus_display": None,
                 "has_budget": True,
                 "desc": "b",
@@ -135,8 +197,8 @@ class SubjectViewCaliberTest(unittest.TestCase):
         }
         return build_cost_snapshot("P", "x", amounts)
 
-    def test_snapshot_totals_dynamic_is_sum_of_l2(self):
-        # owner 2026-06-26: 合计 = 已发生 + Σ二级待发生 = 700 + 800 = 1500; 待发生 800、超支 400。
+    def test_snapshot_totals_use_l1_owner_once(self):
+        # 合计 = 已发生 + 一级待发生 = 700 + 800 = 1500；超支只在一级拥有。
         snap = self._snap_mixed()
         self.assertEqual(snap["totals"]["incurred"], 700.0)
         self.assertEqual(snap["totals"]["unincurred"], 800.0)
@@ -148,17 +210,16 @@ class SubjectViewCaliberTest(unittest.TestCase):
         snap = self._snap_mixed()
         self.assertEqual(total_dynamic(snap["totals"]), 1500.0)
 
-    def test_l1_dynamic_is_sum_of_l2(self):
-        # 一级 06-00-0000 = Σ二级: 已发生 700, 动态 = 700 + 800 = 1500。
+    def test_l1_dynamic_uses_rolled_incurred_and_pending(self):
+        # 一级 06-00-0000: 已发生 700，动态 = 700 + 待发生800 = 1500。
         agg = aggregate_by_l1(self._snap_mixed())
         self.assertEqual(agg["06-00-0000"]["incurred"], 700.0)
         self.assertEqual(agg["06-00-0000"]["dynamic"], 1500.0)
 
     def test_fee_category_is_category_caliber(self):
-        # 费用类别按类聚合(类已发生 700 + max(0, 类预算 1100 − 700)) = 1100; 与按二级汇总的 L1(1500)
-        # 因分组不同而不等(owner 接受的分组不可加性)。
+        # 费用类别求和冻结的 own dynamic；一级 display 行 own dynamic 为 0，不重复计数。
         agg = aggregate_by_fee_category(self._snap_mixed())
-        self.assertEqual(agg["人工费"], 1100.0)
+        self.assertEqual(agg["人工费"], 1500.0)
 
 
 class LargeDeviationTest(unittest.TestCase):
@@ -252,18 +313,23 @@ class FB6DataLayerTest(unittest.TestCase):
 
     def test_code_hierarchy_three_levels(self):
         rows = code_hierarchy_rows(_snap(), {"06-00-0000": "框架"}, area=2.0)
-        levels = [r["level"] for r in rows]
-        # 06: L1 + (06-11 L2 + 06-11-0010 L3) + (06-12 L2 + 06-12-0020 L3); 33: L1 + L2 + L3
-        self.assertIn(1, levels)
-        self.assertIn(2, levels)
-        self.assertIn(3, levels)
+        self.assertEqual(
+            [(r["level"], r["code"]) for r in rows],
+            [
+                (1, "06-00-0000"),
+                (2, "06-11-0000"),
+                (3, "06-11-0010"),
+                (2, "06-12-0000"),
+                (3, "06-12-0020"),
+                (1, "33-00-0000"),
+                (2, "33-70-0000"),
+            ],
+        )
         l1_06 = next(r for r in rows if r["code"] == "06-00-0000" and r["level"] == 1)
         self.assertEqual(l1_06["budget"], 180.0)  # 子叶求和
         self.assertEqual(l1_06["desc"], "框架")
         self.assertTrue(l1_06["analysis"])  # 总结分析非空
-        # L3 叶子 06-11-0010 在 06-11-0000 之后
-        codes = [r["code"] for r in rows]
-        self.assertIn("06-11-0010", codes)
+        self.assertEqual(len({(r["level"], r["code"]) for r in rows}), len(rows))
 
 
 if __name__ == "__main__":

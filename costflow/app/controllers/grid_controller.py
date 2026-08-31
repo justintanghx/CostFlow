@@ -1698,7 +1698,11 @@ class GridMixin:
 
             def _load(r):
                 try:
-                    return json.loads(r["snapshot_json"] or "{}")
+                    from costflow.services.cost_snapshot import upgrade_snapshot_in_place
+
+                    return upgrade_snapshot_in_place(
+                        json.loads(r["snapshot_json"] or "{}")
+                    )
                 except (ValueError, TypeError):
                     return {}
 
@@ -1802,15 +1806,23 @@ class GridMixin:
                 return (0, str(value or ""))
 
         def _snapshot(row):
+            from copy import deepcopy
+
+            from costflow.services.cost_snapshot import upgrade_snapshot_in_place
+
             value = row.get("snapshot_json")
             if isinstance(value, dict):
-                return dict(value)
+                return upgrade_snapshot_in_place(deepcopy(value))
             if isinstance(value, str) and value.strip():
                 try:
                     parsed = json.loads(value)
                 except json.JSONDecodeError:
                     return {}
-                return dict(parsed) if isinstance(parsed, dict) else {}
+                return (
+                    upgrade_snapshot_in_place(dict(parsed))
+                    if isinstance(parsed, dict)
+                    else {}
+                )
             return {}
 
         projects = []
@@ -2008,7 +2020,11 @@ class GridMixin:
         if row is None:
             return
         try:
-            snap = json.loads(row["snapshot_json"] or "{}")
+            from costflow.services.cost_snapshot import upgrade_snapshot_in_place
+
+            snap = upgrade_snapshot_in_place(
+                json.loads(row["snapshot_json"] or "{}")
+            )
         except (ValueError, TypeError):
             snap = {}
         pid = str(row["project_id"] or "")
@@ -2031,7 +2047,9 @@ class GridMixin:
         previous = None
         if prev_row is not None:
             try:
-                previous = json.loads(prev_row["snapshot_json"] or "{}")
+                previous = upgrade_snapshot_in_place(
+                    json.loads(prev_row["snapshot_json"] or "{}")
+                )
             except (ValueError, TypeError):
                 previous = None
         history = [

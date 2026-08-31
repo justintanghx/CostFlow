@@ -96,20 +96,43 @@ class PaymentRowsTest(unittest.TestCase):
         self.assertEqual(total.cells["pay_paid"], "350.00")  # 300 + 50
 
     def test_pay_overrun_and_surplus_strict_greater_split(self):
-        # owner 2026-06-26 (560 报障): 超支/结余 取**层级口径**(二级算·一级汇总), 逐码直接显示; 合计 = Σ二级。
-        # amounts_by_code 由科目视角传 dynamic_display/overrun_display/surplus_display(单一数据源)。
+        # 超支/结余各自计算且只在一级科目拥有汇总值；二级行不重复承载。
         amounts = {
-            "06-11-0000": {  # 二级, 超支
+            "06-00-0000": {  # 一级, 超支
+                "budget": 0.0,
+                "budget_display": 1000.0,
+                "incurred": 0.0,
+                "dynamic": 0.0,
+                "dynamic_display": 1200.0,
+                "has_budget_display": True,
+                "desc": "粗木",
+                "unincurred_display": None,
+                "overrun_display": 200.0,  # 1200 > 1000
+                "surplus_display": None,
+            },
+            "06-11-0000": {
                 "budget": 1000.0,
                 "incurred": 1200.0,
                 "dynamic": 1200.0,
                 "dynamic_display": 1200.0,
                 "desc": "粗木",
                 "unincurred_display": None,
-                "overrun_display": 200.0,  # 1200 > 1000
+                "overrun_display": None,
                 "surplus_display": None,
             },
-            "33-70-0000": {  # 二级, 结余
+            "33-00-0000": {  # 一级, 结余
+                "budget": 0.0,
+                "budget_display": 500.0,
+                "incurred": 0.0,
+                "dynamic": 0.0,
+                "dynamic_display": 300.0,
+                "has_budget_display": True,
+                "desc": "电",
+                "unincurred_display": 0.0,
+                "overrun_display": None,
+                "surplus_display": 200.0,  # 500 > 300
+            },
+            "33-70-0000": {
                 "budget": 500.0,
                 "incurred": 300.0,
                 "dynamic": 300.0,
@@ -117,16 +140,16 @@ class PaymentRowsTest(unittest.TestCase):
                 "desc": "电",
                 "unincurred_display": 200.0,
                 "overrun_display": None,
-                "surplus_display": 200.0,  # 500 > 300
+                "surplus_display": None,
             },
         }
         rows = build_payment_rows(self._timeline(), amounts_by_code=amounts)
         by = self._by_token(rows)
-        self.assertEqual(by["06-11-0000"].cells["pay_overrun"], "200.00")
-        self.assertEqual(by["06-11-0000"].cells["pay_surplus"], "")  # 严格 > 结余 None
-        self.assertEqual(by["33-70-0000"].cells["pay_overrun"], "")  # 严格 > 超支 None
-        self.assertEqual(by["33-70-0000"].cells["pay_surplus"], "200.00")
-        # 合计 = Σ二级: 超支 200, 结余 200 (分别在两个二级上)
+        self.assertEqual(by["06-00-0000"].cells["pay_overrun"], "200.00")
+        self.assertEqual(by["06-11-0000"].cells["pay_overrun"], "")
+        self.assertEqual(by["33-00-0000"].cells["pay_surplus"], "200.00")
+        self.assertEqual(by["33-70-0000"].cells["pay_surplus"], "")
+        self.assertEqual(by["合计"].cells["pay_dynamic"], "1,500.00")
         self.assertEqual(by["合计"].cells["pay_overrun"], "200.00")
         self.assertEqual(by["合计"].cells["pay_surplus"], "200.00")
 

@@ -41,7 +41,6 @@ from .change_events import (
 )
 from .config import Settings
 from .file_imports import ORG_ID, SOURCE_IMPORT_TYPES, apply_business_file_import
-from .financial_consistency import build_financial_contract
 from .impact import ImpactGraph
 from .import_lifecycle import PostgresImportLifecycleStore
 from .models import (
@@ -1226,32 +1225,21 @@ async def _runtime_complete_snapshot_payload(
         merged["project_ids"] = list(project_ids)
     else:
         merged["project_id"] = scope_key
-    if clean_view == "cost_summary":
-        financial = build_financial_contract(
-            (
-                {
-                    "project_id": str(row.get("row_key") or ""),
-                    "values": dict(row.get("values") or {}),
-                    "output_revision": int(row.get("project_revision") or 0),
-                }
-                for row in merged.get("rows") or ()
-                if isinstance(row, dict)
-            ),
+    # Every view carries the same scope-wide financial contract.  A row can be
+    # hidden from Cost Summary presentation without disappearing from the
+    # financial authority used by the other views.
+    financial = await run_in_threadpool(
+        lambda: provider.financial_summary(
+            project_ids=() if implicit_org_scope else project_ids,
             scope_key=scope_key,
         )
-    else:
-        financial = await run_in_threadpool(
-            lambda: provider.financial_summary(
-                project_ids=() if implicit_org_scope else project_ids,
-                scope_key=scope_key,
-            )
-        )
+    )
     merged = attach_financial_contract(
         merged,
         financial,
         scope_key=scope_key,
         project_ids=project_ids,
-        allow_financial_project_subset=(implicit_org_scope or clean_view == "cost_summary"),
+        allow_financial_project_subset=implicit_org_scope,
     )
     if preferences is None:
         preference_reader = getattr(provider, "user_column_preferences", None)

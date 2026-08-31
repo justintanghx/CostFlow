@@ -218,14 +218,13 @@ def build_payment_rows(
         _tot_incurred = sum(
             float((_a or {}).get("incurred") or 0.0) for _a in (amounts_by_code or {}).values()
         )
-        # owner 2026-06-26 (560 报障): 合计 = Σ 二级(层级口径), 取 amounts_by_code 的 display 字段, 只累加
-        # 二级码(一级已是 Σ 二级 → 不重复加) + 被手改的一级(其下二级已清空, 由一级承载)。None-aware。
+        # The L1 display tuple is the single owner for pending, overrun and
+        # surplus.  Pending is already the L2 sum or a direct-L1 calculation.
         _tot_un = _tot_ovr = _tot_sur = 0.0
         _tot_un_has = _tot_ovr_has = _tot_sur_has = False
         for _c, _ai in (amounts_by_code or {}).items():
             _lvl = code_level(_c)
-            _is_l1_ov = _lvl == 1 and _ai.get("override") not in (None, "")
-            if _lvl != 2 and not _is_l1_ov:
+            if _lvl != 1:
                 continue
             _u, _o, _s = (
                 _ai.get("unincurred_display"),

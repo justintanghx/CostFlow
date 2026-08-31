@@ -336,6 +336,7 @@ def _budget_amounts(
     from costflow.services.project_budget_projection import (
         budget_rows_by_project_and_code,
         code_budget_amount,
+        reconciled_budget_allocation,
     )
 
     out: dict[str, dict[str, dict[str, Any]]] = {project_id: {} for project_id in project_ids}
@@ -371,7 +372,11 @@ def _budget_amounts(
     for version in versions:
         project_id = _text(version.get("project_id"))
         if project_id:
-            totals[project_id] = _float(version.get("budget_amount"))
+            allocation = reconciled_budget_allocation(
+                by_project.get(project_id, {}),
+                authoritative_total=version.get("budget_amount"),
+            )
+            totals[project_id] = allocation.authoritative_total
     for project_id, rows_by_code in by_project.items():
         for code, rows in rows_by_code.items():
             out.setdefault(project_id, {})[code] = {
@@ -454,16 +459,22 @@ def _p1_financial_amounts(
                     "budget_surplus",
                 )
             )
+            has_level_value = has_level_value or bool(fact.get("has_own_budget"))
             if code in parent_codes and not has_level_value:
                 continue
             pending_override = fact.get("pending_override_value")
             budget = _float(fact.get("own_budget_amount"))
+            has_own_budget = (
+                bool(fact.get("has_own_budget"))
+                if "has_own_budget" in fact
+                else bool(budget)
+            )
             incurred = _float(fact.get("own_incurred_amount"))
             unincurred = (
                 _float(pending_override)
                 if pending_override not in (None, "")
                 else max(0.0, round(budget - incurred, 2))
-                if budget
+                if has_own_budget
                 else 0.0
             )
             description = _text(dictionaries.get(code, {}).get("description"))
@@ -477,7 +488,7 @@ def _p1_financial_amounts(
                 "dynamic_display": _float(fact.get("dynamic_amount")),
                 "override": (None if pending_override in (None, "") else str(pending_override)),
                 "dynamic": round(incurred + unincurred, 2),
-                "has_budget": bool(budget),
+                "has_budget": has_own_budget,
                 "desc": description,
                 "fee_category": classify_fee_category(
                     code,

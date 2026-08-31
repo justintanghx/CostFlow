@@ -225,7 +225,11 @@ def hierarchy_rollup(
     return rolled
 
 
-def budget_leaf_codes(budget_by_code: Dict[str, float]) -> Set[str]:
+def budget_leaf_codes(
+    budget_by_code: Dict[str, float],
+    *,
+    declared_codes: Iterable[str] | None = None,
+) -> Set[str]:
     """返回「应计入预算合计的码」——每条预算只在其**最细层级**算一次, 防小计行与明细行预算翻倍。
 
     owner 2026-06-12: 各项目预算编制标准不一(预算可能只挂在叶子、或挂在父级独立一笔、或父级是
@@ -235,7 +239,11 @@ def budget_leaf_codes(budget_by_code: Dict[str, float]) -> Set[str]:
     例: {09-02-0000:150, 09-02-0010:100, 09-02-0020:50} → {09-02-0010, 09-02-0020}(父级被当小计跳过);
     {09-05-0000:150}(无下级预算) → {09-05-0000}(独立, 计入)。**预算不参与层级求和(owner), 本函数
     只服务于「合计/分类汇总」时的去重, 不改各码并排展示的 own 预算。** 纯函数。"""
-    coded = {str(c) for c, b in (budget_by_code or {}).items() if to_float(b)}
+    coded = (
+        {str(code) for code in declared_codes if str(code)}
+        if declared_codes is not None
+        else {str(c) for c, b in (budget_by_code or {}).items() if to_float(b)}
+    )
     out: Set[str] = set()
     for code in coded:
         anc_is_self = code  # 若存在 d!=code 且 code 是 d 的祖先(d 是 code 的下级)且 d 有预算 → 跳过
@@ -368,7 +376,7 @@ def _overrun_surplus_from_dynamic(
     *,
     has_budget: bool,
 ) -> Tuple[Optional[float], Optional[float]]:
-    if not has_budget and not dynamic:
+    if not has_budget:
         return (None, None)
     overrun = round(dynamic - budget, 2) if dynamic > budget else None
     surplus = round(budget - dynamic, 2) if budget > dynamic else None
@@ -379,6 +387,7 @@ def three_cols_by_level(
     rolled_incurred_by_code: Dict[str, float],
     rolled_budget_by_code: Dict[str, float],
     *,
+    budget_presence_by_code: Optional[Dict[str, object]] = None,
     unincurred_override_by_code: Optional[Dict[str, object]] = None,
     target_codes: Optional[Iterable[str]] = None,
 ) -> Dict[str, Tuple[Optional[float], Optional[float], Optional[float], float]]:
@@ -403,13 +412,18 @@ def three_cols_by_level(
           (honor「预算直接写父级行则父级行运算」)。
 
     返回 ``{code: (待发生, 超支, 结余, 动态)}``: 前三 ``Optional[float]``(None=空白); **动态恒为浮点**。
-    ``unincurred_override_by_code`` = 用户手改待发生(键 = 去 ``cc-`` 前缀后的码; 空串/None 视为无)。
+    ``budget_presence_by_code`` preserves the difference between an explicit
+    zero budget and a missing budget.  When omitted, legacy callers keep the
+    old non-zero inference until they can provide the authoritative presence
+    map. ``unincurred_override_by_code`` = 用户手改待发生(键 = 去 ``cc-`` 前缀后的码; 空串/None 视为无)。
     ``target_codes`` 让无数据的父级码也出现(科目视角显小计行)。纯函数, 无 Qt 依赖。
     """
     un_ov = unincurred_override_by_code or {}
+    budget_presence = budget_presence_by_code
     codes: Set[str] = (
         set(rolled_incurred_by_code)
         | set(rolled_budget_by_code)
+        | set(budget_presence or {})
         | set(un_ov)
         | set(target_codes or ())
     )
@@ -421,6 +435,11 @@ def three_cols_by_level(
 
     def _bud(c: str) -> float:
         return to_float(rolled_budget_by_code.get(c, 0.0))
+
+    def _has_budget(c: str) -> bool:
+        if budget_presence is None:
+            return bool(_bud(c))
+        return bool(budget_presence.get(c, False))
 
     l1_override = {c for c in codes if code_level(c) == 1 and un_ov.get(c) not in (None, "")}
 
@@ -436,8 +455,14 @@ def three_cols_by_level(
             l2_three[c] = (None, None, None)  # 父级一级被手改 → 二级三列清空(三态)
             continue
         b = _bud(c)
-        l2_three[c] = compute_three_cols(_inc(c), b, un_ov.get(c), has_budget=True)
-        if l1 is not None:
+        has_budget = _has_budget(c)
+        l2_three[c] = compute_three_cols(
+            _inc(c),
+            b,
+            un_ov.get(c),
+            has_budget=has_budget,
+        )
+        if l1 is not None and (has_budget or c in un_ov):
             l1_children.setdefault(l1, []).append(c)
 
     # ② 逐码出结果。
@@ -451,19 +476,33 @@ def three_cols_by_level(
         elif lvl == 1:
             b = _bud(c)
             if c in l1_override:
-                un, over, sur = compute_three_cols(inc, b, un_ov.get(c), has_budget=bool(b))
+                un, over, sur = compute_three_cols(
+                    inc,
+                    b,
+                    un_ov.get(c),
+                    has_budget=_has_budget(c),
+                )
             else:
                 kids = l1_children.get(c, [])
-                if not kids and not b and inc:
-                    un, over, sur = compute_three_cols(inc, b, None, has_budget=True)
-                    out[c] = (un, over, sur, round(inc + (un if un is not None else 0.0), 2))
-                    continue
-                if not kids and b:  # Bug1 兜底: 预算直接写一级且无参与二级
-                    un, over, sur = compute_three_cols(inc, b, None, has_budget=True)
+                if not kids:
+                    # Direct L1 authority (including explicit zero) compares
+                    # the rolled L1 incurred amount against that L1 budget.
+                    # With no budget authority, the row remains unbudgeted and
+                    # must not manufacture overrun/surplus from incurred data.
+                    un, over, sur = compute_three_cols(
+                        inc,
+                        b,
+                        None,
+                        has_budget=_has_budget(c),
+                    )
                 else:
                     un, _child_over, _child_sur = sum_three_cols(l2_three[k] for k in kids)
                     dyn = round(inc + (un if un is not None else 0.0), 2)
-                    over, sur = _overrun_surplus_from_dynamic(b, dyn, has_budget=bool(b))
+                    over, sur = _overrun_surplus_from_dynamic(
+                        b,
+                        dyn,
+                        has_budget=_has_budget(c),
+                    )
                     out[c] = (un, over, sur, dyn)
                     continue
         else:  # 三级 / 非标准码

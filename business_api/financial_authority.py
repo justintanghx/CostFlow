@@ -250,12 +250,15 @@ def calculate_p1_project_financial_facts(
         if str(code)
     }
     project_budget = _money(budget_amount)
-    has_canonical_budget = any(own_budget.values())
+    # Mapping membership carries the distinction between an explicit zero
+    # budget and no cost-code allocation at all.
+    has_canonical_budget = bool(own_budget)
     total_only_budget = bool(project_budget) and not has_canonical_budget
 
     all_codes = set(own_budget) | set(own_incurred) | set(own_paid) | set(own_contract)
     budget_leaves = budget_leaf_codes(
-        {code: float(value) for code, value in own_budget.items()}
+        {code: float(value) for code, value in own_budget.items()},
+        declared_codes=own_budget.keys(),
     )
     rolled_incurred = hierarchy_rollup(
         {
@@ -271,6 +274,13 @@ def calculate_p1_project_financial_facts(
                     float(own_budget.get(code, ZERO)) if code in budget_leaves else 0.0
                 )
             }
+            for code in all_codes
+        },
+        target_codes=all_codes,
+    )
+    rolled_budget_presence = hierarchy_rollup(
+        {
+            code: {"present": 1.0 if code in budget_leaves else 0.0}
             for code in all_codes
         },
         target_codes=all_codes,
@@ -294,6 +304,10 @@ def calculate_p1_project_financial_facts(
         code: values.get("budget", 0.0)
         for code, values in rolled_budget.items()
     }
+    budget_presence_values = {
+        code: bool(values.get("present", 0.0))
+        for code, values in rolled_budget_presence.items()
+    }
     paid_values = {
         code: values.get("paid", 0.0)
         for code, values in rolled_paid.items()
@@ -305,6 +319,7 @@ def calculate_p1_project_financial_facts(
     level_values = three_cols_by_level(
         incurred_values,
         budget_values,
+        budget_presence_by_code=budget_presence_values,
         target_codes=all_codes,
     )
     pending_raw, overrun_raw, surplus_raw = sum_three_cols(
@@ -349,10 +364,12 @@ def calculate_p1_project_financial_facts(
             "own_budget_amount": float(
                 _money(own_budget.get(code, ZERO) if code in budget_leaves else ZERO)
             ),
+            "has_own_budget": code in budget_leaves,
             "own_incurred_amount": float(_money(own_incurred.get(code, ZERO))),
             "own_paid_amount": float(_money(own_paid.get(code, ZERO))),
             "own_contract_amount": float(_money(own_contract.get(code, ZERO))),
             "budget_amount": float(_money(budget_values.get(code))),
+            "has_budget": bool(rolled_budget_presence.get(code, {}).get("present", 0.0)),
             "incurred_amount": float(_money(incurred_values.get(code))),
             "paid_amount": float(_money(paid_values.get(code))),
             "contract_amount": float(_money(contract_values.get(code))),

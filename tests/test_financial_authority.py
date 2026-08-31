@@ -262,6 +262,26 @@ def test_p1_keeps_a_total_only_workbook_budget_at_the_project_boundary() -> None
     assert facts.cost_codes[0]["budget_surplus"] is None
 
 
+def test_p1_treats_an_explicit_zero_cost_code_budget_as_canonical() -> None:
+    facts = calculate_p1_project_financial_facts(
+        budget_amount=Decimal("0"),
+        budget_by_code={"01-10-0010": Decimal("0")},
+        incurred_by_code={"01-10-0010": Decimal("25")},
+        paid_by_code={"01-10-0010": Decimal("25")},
+    )
+
+    assert facts.budget == Decimal("0")
+    assert facts.pending == Decimal("0")
+    assert facts.dynamic == Decimal("25")
+    assert facts.overrun == Decimal("25")
+    assert facts.surplus == Decimal("0")
+    by_code = {row["cost_code"]: row for row in facts.cost_codes}
+    assert by_code["01-10-0010"]["own_budget_amount"] == 0.0
+    assert by_code["01-10-0010"]["has_own_budget"] is True
+    assert by_code["01-10-0010"]["has_budget"] is True
+    assert by_code["01-00-0000"]["has_budget"] is True
+
+
 def test_p1_cost_code_facts_separate_own_values_from_hierarchy_rollups() -> None:
     facts = calculate_p1_project_financial_facts(
         budget_amount=Decimal("100"),

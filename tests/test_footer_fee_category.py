@@ -149,18 +149,54 @@ class FeeCategoryFooterReconcileTest(unittest.TestCase):
         footer = self._footer()
         self.assertEqual(_amt(footer.cells["fee_incurred_dynamic_cost"]), 100.0)
         self.assertEqual(_amt(footer.cells["fee_budget_amount"]), 400.0)
-        # 父级待发生空白(无 own 预算), 叶子待发生 400(预算 400 - 已发生 0 严格 >) → Σ = 400
-        self.assertEqual(_amt(footer.cells["fee_unincurred_dynamic_cost"]), 400.0)
-        # 动态 = Σ (父级 100 + 叶子 400) = 500
-        self.assertEqual(_amt(footer.cells["fee_dynamic_cost"]), 500.0)
+        # 层级口径: L2 已发生 100 抵减其 L3 明细预算 400，待发生 = 300。
+        self.assertEqual(_amt(footer.cells["fee_unincurred_dynamic_cost"]), 300.0)
+        self.assertEqual(_amt(footer.cells["fee_dynamic_cost"]), 400.0)
 
     def test_budget_anchored_to_grand_total_keeps_excel_total(self):
         # 预算列仍锚 Excel 合计 (owner 第6条「求和身份证」保留)。其它 fee_* 列依 row 自然求和。
         footer = self._footer(budget_grand_total=1000.0)
         self.assertEqual(_amt(footer.cells["fee_budget_amount"]), 1000.0)
-        # 待发生/动态 仍按 Σ 叶子, 与预算锚解耦 (owner 默许合计动态 != 预算总额)
-        self.assertEqual(_amt(footer.cells["fee_unincurred_dynamic_cost"]), 400.0)
-        self.assertEqual(_amt(footer.cells["fee_dynamic_cost"]), 500.0)
+        # 待发生/动态仍按层级事实，与显示用预算锚解耦。
+        self.assertEqual(_amt(footer.cells["fee_unincurred_dynamic_cost"]), 300.0)
+        self.assertEqual(_amt(footer.cells["fee_dynamic_cost"]), 400.0)
+
+    def test_l1_overrun_and_surplus_remain_separate(self):
+        idx = CostCodeIndex(
+            [
+                CostCodeEntry("01-00-0000", "Framing Labor", level=1),
+                CostCodeEntry("06-00-0000", "Framing Material", level=1),
+            ]
+        )
+        recs = [
+            _rec(71, "150", "01-00-0000"),
+            _rec(72, "50", "06-00-0000"),
+        ]
+        engine = SplitEngine(_proj(), idx)
+        for rec in recs:
+            engine.auto_split(rec)
+        rows = build_rows(
+            recs,
+            engine,
+            idx,
+            view_mode=ViewMode.FEE_CATEGORY,
+            project_resolver=ProjectResolver(_proj()),
+            project_budgets_by_code={
+                "01-00-0000": [{"budget": "100"}],
+                "06-00-0000": [{"budget": "100"}],
+            },
+            analysis_overrides={
+                "cc-06-00-0000": {"subject_unincurred_dynamic_cost": "0"}
+            },
+        )
+        footer = build_footer_row(
+            rows,
+            visible_columns(ViewMode.FEE_CATEGORY),
+            ViewMode.FEE_CATEGORY,
+        )
+
+        self.assertEqual(_amt(footer.cells["fee_budget_overrun"]), 50.0)
+        self.assertEqual(_amt(footer.cells["fee_budget_surplus"]), 50.0)
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from datetime import datetime
 
 from ..cost_logic import FEE_CATEGORIES, classify_fee_category
@@ -48,21 +49,19 @@ def _level_three_cols(snapshot: dict) -> dict:
     (cost_rollup.three_cols_by_level: 二级算·一级汇总二级·三级空)。返回 ``{code: (待发生, 超支, 结余,
     动态)}``(None=空白)。owner 2026-06-26 (560 报障): 报告全程改用此口径, 不再各级 max(0,预算−已发生)
     自算(旧法一级≠Σ二级、与科目视角对不上)。own 预算已按 budget_leaf 去重, 卷起即各级显示预算。"""
-    from costflow.cost_rollup import hierarchy_rollup, three_cols_by_level
+    from costflow.services.cost_snapshot import upgrade_snapshot_in_place
 
-    codes = (snapshot or {}).get("codes", []) or []
-    own_inc = {str(c.get("code")): _f(c.get("incurred")) for c in codes if c.get("code")}
-    own_bud = {str(c.get("code")): _f(c.get("budget")) for c in codes if c.get("code")}
-    all_codes = set(own_inc) | set(own_bud)
-    rolled_inc = hierarchy_rollup(
-        {c: {"i": own_inc.get(c, 0.0)} for c in all_codes}, target_codes=all_codes
-    )
-    rolled_bud = hierarchy_rollup(
-        {c: {"b": own_bud.get(c, 0.0)} for c in all_codes}, target_codes=all_codes
-    )
-    ri = {c: rolled_inc.get(c, {}).get("i", 0.0) for c in rolled_inc}
-    rb = {c: rolled_bud.get(c, {}).get("b", 0.0) for c in rolled_bud}
-    return three_cols_by_level(ri, rb, target_codes=set(ri) | set(rb))
+    normalized = upgrade_snapshot_in_place(deepcopy(snapshot or {}))
+    return {
+        str(c.get("code")): (
+            c.get("unincurred"),
+            c.get("overrun"),
+            c.get("surplus"),
+            _f(c.get("dynamic_display", c.get("dynamic"))),
+        )
+        for c in normalized.get("codes", []) or []
+        if c.get("code")
+    }
 
 
 def level_dynamic(incurred, budget) -> float:
@@ -179,22 +178,34 @@ def code_hierarchy_rows(
     每行 ``{level(1/2/3), code, desc, budget, budget_per_area, dynamic, dynamic_per_area,
     deviation, reason, analysis}``。L1/L2 行金额 = 其下叶子求和; L3 = 叶子本身。按码升序。
     """
-    desc_by_code = desc_by_code or {}
-    leaves = list((snapshot or {}).get("codes", []) or [])
-    # owner 2026-06-26 (560 报障): 三列+动态全取层级口径(二级算·一级汇总二级·三级空), 与科目视角同源。
-    three = _level_three_cols(snapshot)
-    # 分组: L1 -> L2 -> [leaf]
-    tree: dict = {}
-    for c in leaves:
-        code = str(c.get("code") or "")
-        l1 = l1_of(code)
-        l2 = l2_of(code)
-        if not l1:
-            continue
-        tree.setdefault(l1, {}).setdefault(l2, []).append(c)
+    from costflow.cost_rollup import code_level
+    from costflow.services.cost_snapshot import upgrade_snapshot_in_place
 
-    def _row(level, code, desc, b):
-        # owner 2026-06-26: 动态/超支/结余 取 three_cols_by_level(三级行 超支/结余空白; 一级=Σ二级)。
+    desc_by_code = desc_by_code or {}
+    normalized = upgrade_snapshot_in_place(deepcopy(snapshot or {}))
+    by_code = {
+        str(item.get("code") or ""): item
+        for item in normalized.get("codes", []) or []
+        if str(item.get("code") or "")
+    }
+    three = _level_three_cols(normalized)
+    tree: dict[str, dict[str, list[str]]] = {}
+    for code in sorted(by_code):
+        level = code_level(code)
+        if level == 1:
+            tree.setdefault(code, {})
+        elif level == 2:
+            tree.setdefault(l1_of(code), {}).setdefault(code, [])
+        elif level == 3:
+            tree.setdefault(l1_of(code), {}).setdefault(l2_of(code), []).append(code)
+
+    def _row(level, code, desc):
+        source = by_code.get(code, {})
+        b = _f(
+            source.get("budget")
+            if level == 3
+            else source.get("budget_display", source.get("budget"))
+        )
         un, overrun, surplus, d = three.get(code, (None, None, None, 0.0))
         return {
             "level": level,
@@ -213,17 +224,11 @@ def code_hierarchy_rows(
 
     out: list = []
     for l1 in sorted(tree):
-        leaves1 = [c for l2 in tree[l1].values() for c in l2]
-        l1_b = sum(_f(c.get("budget")) for c in leaves1)
-        out.append(_row(1, l1, desc_by_code.get(l1, "") or l1, l1_b))
+        out.append(_row(1, l1, desc_by_code.get(l1, "") or by_code.get(l1, {}).get("desc") or l1))
         for l2 in sorted(tree[l1]):
-            leaves2 = tree[l1][l2]
-            l2_b = sum(_f(c.get("budget")) for c in leaves2)
-            out.append(_row(2, l2, desc_by_code.get(l2, "") or l2, l2_b))
-            for c in sorted(leaves2, key=lambda x: str(x.get("code") or "")):
-                out.append(
-                    _row(3, str(c.get("code") or ""), str(c.get("desc") or ""), _f(c.get("budget")))
-                )
+            out.append(_row(2, l2, desc_by_code.get(l2, "") or by_code.get(l2, {}).get("desc") or l2))
+            for code in sorted(tree[l1][l2]):
+                out.append(_row(3, code, str(by_code.get(code, {}).get("desc") or "")))
     return out
 
 
@@ -260,16 +265,13 @@ def aggregate_by_fee_category(snapshot: dict) -> dict:
     判分包商/否则按码判人工材料其他, 与费用类别视角同口径)。旧快照无 fee_category 时退回按码/描述
     分类(此时不据 incurred 判分包商——incurred 含无合同付款, 据它判会把直付码误判分包商)。
     """
-    inc = {cat: 0.0 for cat in FEE_CATEGORIES}
-    bud = {cat: 0.0 for cat in FEE_CATEGORIES}
+    dynamic = {cat: 0.0 for cat in FEE_CATEGORIES}
     for c in (snapshot or {}).get("codes", []) or []:
         cat = str(c.get("fee_category") or "") or classify_fee_category(
             str(c.get("code") or ""), str(c.get("desc") or ""), 0.0
         )
-        inc[cat] = inc.get(cat, 0.0) + _f(c.get("incurred"))
-        bud[cat] = bud.get(cat, 0.0) + _f(c.get("budget"))
-    # 动态 = 每类「该类已发生 + max(0,该类预算−该类已发生)」(科目视角逐级口径), 非各码动态之和。
-    return {k: level_dynamic(inc[k], bud.get(k, 0.0)) for k in inc}
+        dynamic[cat] = dynamic.get(cat, 0.0) + _f(c.get("dynamic"))
+    return {category: round(amount, 2) for category, amount in dynamic.items()}
 
 
 def large_deviation_rows(snapshot: dict, top_n: int = 10) -> list:
