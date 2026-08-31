@@ -11,6 +11,7 @@ from costflow.cost_code import CostCodeEntry, CostCodeIndex
 from costflow.dynamic_cost import INCLUDE_IN_DYNAMIC_COL
 from costflow.project_map import Project, ProjectIndex, ProjectResolver
 from costflow.schema import Record
+from costflow.services.runtime_presentation import flow_display_aliases
 from costflow.split_engine import SplitEngine
 from costflow.views.grid_columns import ViewMode, visible_columns
 from costflow.views.presenter import build_footer_row, build_rows, set_contract_match_context
@@ -80,6 +81,28 @@ class IncludeInDynamicViewsTest(unittest.TestCase):
         flags = sorted(r.cells.get("include_in_dynamic", "") for r in details)
         # owner 2026-06-24: 不计入显「否」(不再留空) → 一条「否」+ 一条「是」。
         self.assertEqual(flags, ["否", "是"])
+
+    def test_cloud_flow_uses_effective_rule_when_no_override_is_stored(self):
+        rejected = flow_display_aliases(
+            {
+                "row_kind": "detail",
+                "flow_type": "Speed Lark",
+                "flow_status": "",
+                "status": "Rejected",
+                "include_in_dynamic": "",
+            }
+        )
+        approved = flow_display_aliases(
+            {
+                "row_kind": "detail",
+                "flow_type": "Speed Lark",
+                "flow_status": "Approved",
+                "include_in_dynamic": "",
+            }
+        )
+
+        self.assertEqual(rejected["include_in_dynamic"], "no")
+        self.assertEqual(approved["include_in_dynamic"], "yes")
 
 
 if __name__ == "__main__":

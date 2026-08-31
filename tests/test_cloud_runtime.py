@@ -1650,6 +1650,112 @@ def test_http_runtime_fetches_matching_flow_manifest_and_page(tmp_path):
     ]
 
 
+@pytest.mark.parametrize(
+    ("contract_version", "visible_no"),
+    [
+        ("costflow.view_presentation.v2", "no"),
+        ("costflow.view_presentation.v1", "否"),
+    ],
+)
+def test_rejected_flow_yes_override_sse_stays_visible_as_no_without_full_reload(
+    tmp_path,
+    contract_version,
+    visible_no,
+):
+    from costflow.services.cloud_runtime import (
+        ChangeEvent,
+        HttpCloudRuntime,
+        VerifiedSnapshotStore,
+        canonical_flow_content_hash,
+    )
+
+    scope = _scope()
+    payload = _ui_payload(
+        [
+            {
+                "id": "flow-1",
+                "record_id": 7,
+                "flow_type": "Speed Lark",
+                "flow_status": "Rejected",
+                "include_in_dynamic": visible_no,
+                "_source_include_in_dynamic": "",
+            }
+        ]
+    )
+    from costflow.services.runtime_presentation import presentation_contract_payload
+
+    payload["presentation_contract_version"] = contract_version
+    payload["presentation"]["contract"] = presentation_contract_payload(
+        "flow", contract_version
+    )
+    full_hash = canonical_flow_content_hash(payload["rows"])
+    payload["paging"] = {
+        "cursor": "",
+        "next_cursor": "",
+        "has_more": False,
+        "page_count": 1,
+        "total_count": 1,
+        "base_total_count": 1,
+        "logical_hash": full_hash,
+        "base_logical_hash": full_hash,
+        "query_hash": "",
+        "full_content_hash": full_hash,
+        "result_content_hash": full_hash,
+    }
+    initial = _manifest("flow:r1", payload, 1, scope=scope)
+    footer = dict(initial.authoritative_footer)
+    adapter = _Adapter([initial], [_envelope(initial, payload)])
+    runtime = HttpCloudRuntime(
+        adapter,
+        cache=VerifiedSnapshotStore(tmp_path / "flow-sse.sqlite", protector=_Protector()),
+    )
+    runtime.load_authoritative_snapshot(scope)
+    invalidation_version = runtime._mark_scope_invalidated(scope)
+    event = ChangeEvent(
+        sequence=2,
+        scope=scope,
+        revision="flow:r2",
+        content_hash="flow-payload-r2",
+        event_type="mutation",
+        entity_type="cell_state",
+        entity_id="7:include_in_dynamic",
+        field_key="include_in_dynamic",
+        payload={
+            "record_id": 7,
+            "column": "include_in_dynamic",
+            "value": "yes",
+            "revision": 2,
+            "_snapshot_manifest": {
+                "scope_key": scope.project_id,
+                "view_key": scope.view_key,
+                "revision": "flow:r2",
+                "content_hash": "flow-payload-r2",
+                "event_sequence": 2,
+                "state": "ready",
+                "presentation_contract_version": initial.presentation_contract_version,
+                "missing_requirements": [],
+                "total_count": 1,
+                "full_content_hash": full_hash,
+                "logical_hash": full_hash,
+                "authoritative_footer": footer,
+            },
+        },
+    )
+
+    updated = runtime._try_apply_complete_flow_event(
+        scope,
+        event,
+        invalidation_version=invalidation_version,
+    )
+
+    assert updated is not None
+    values = updated.payload["rows"][0]["values"]
+    assert values["include_in_dynamic"] == visible_no
+    assert values["_source_include_in_dynamic"] == "yes"
+    assert updated.payload["incremental_verified"] is True
+    assert adapter.manifest_calls == 1
+
+
 def test_verified_snapshot_store_roundtrips_a_verified_empty_flow_page(tmp_path):
     from costflow.services.cloud_runtime import VerifiedSnapshotStore
 

@@ -22,7 +22,7 @@ from costflow.constants import (
     split_row_type_key,
 )
 from costflow.cost_logic import area_type_legacy_label
-from costflow.dynamic_cost import parse_in_dynamic_override
+from costflow.dynamic_cost import effective_in_dynamic
 from costflow.services.link_opening import normalize_authoritative_url
 from costflow.services.off_process_cost import normalised_in_dynamic
 from costflow.text_utils import attachment_present, parse_int
@@ -1315,6 +1315,22 @@ def flow_display_aliases(
     return {field: aliases[field] for field in COST_CODE_DISPLAY_FIELDS[17:]}
 
 
+def _effective_in_dynamic_token(values: Mapping[str, Any]) -> str:
+    override = values.get(
+        "_source_include_in_dynamic",
+        values.get("include_in_dynamic"),
+    )
+    return (
+        "yes"
+        if effective_in_dynamic(
+            values.get("flow_type"),
+            values.get("flow_status") or values.get("status"),
+            override,
+        )
+        else "no"
+    )
+
+
 def _legacy_yes_no(value: Any) -> str:
     if value is None or not str(value).strip():
         return ""
@@ -1478,14 +1494,7 @@ def cost_code_display_aliases(
                 _text(values.get("flow_project") or values.get("desc_project")),
             )
             aliases["flow_detail"] = "\n".join(item for item in detail_parts if item)
-            aliases["include_in_dynamic"] = (
-                "no"
-                if parse_in_dynamic_override(
-                    values.get("_source_include_in_dynamic", values.get("include_in_dynamic"))
-                )
-                is False
-                else "yes"
-            )
+            aliases["include_in_dynamic"] = _effective_in_dynamic_token(values)
             attachment_hint = values.get("has_attachment")
             if not attachment_hint and _text(values.get("_source_attachment")):
                 attachment_hint = True
@@ -1546,9 +1555,7 @@ def cost_code_display_aliases(
         "flow_amount": values.get("flow_amount", ""),
         "split_amount": values.get("split_amount", ""),
         "include_in_dynamic": (
-            "no"
-            if is_detail and parse_in_dynamic_override(values.get("include_in_dynamic")) is False
-            else "yes"
+            _effective_in_dynamic_token(values)
             if is_detail
             else values.get("include_in_dynamic", "")
         ),
@@ -1603,7 +1610,7 @@ def _legacy_cost_code_display_aliases(values: Mapping[str, Any]) -> dict[str, An
             if detail_parts:
                 aliases["flow_detail"] = "\n".join(detail_parts)
             aliases["include_in_dynamic"] = normalised_in_dynamic(
-                values.get("_source_include_in_dynamic", values.get("include_in_dynamic"))
+                _effective_in_dynamic_token(values)
             )
             attachment_hint = values.get("has_attachment")
             if not attachment_hint and _text(values.get("_source_attachment")):
@@ -1683,7 +1690,7 @@ def _legacy_cost_code_display_aliases(values: Mapping[str, Any]) -> dict[str, An
         "flow_amount": values.get("flow_amount", ""),
         "split_amount": values.get("split_amount", ""),
         "include_in_dynamic": (
-            normalised_in_dynamic(values.get("include_in_dynamic"))
+            normalised_in_dynamic(_effective_in_dynamic_token(values))
             if is_detail
             else values.get("include_in_dynamic", "")
         ),

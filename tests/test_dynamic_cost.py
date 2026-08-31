@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import costflow.dynamic_cost as dynamic_cost
 from costflow.dynamic_cost import (
     default_in_dynamic,
     display_flag,
@@ -78,11 +77,13 @@ def test_d5_rejected_recalled_hard_exclude_even_with_yes_override():
     assert effective_in_dynamic("Speed Request1", "Approved", "是") is True
 
 
-def test_d5_flag_off_restores_old_respect_override(monkeypatch):
-    """flag 关 → 回到旧口径: 尊重用户覆盖, Recalled+"是" 又计入(供回退/对照)。"""
+def test_d5_hard_exclude_cannot_be_weakened_by_a_runtime_flag(monkeypatch):
+    """The released server and desktop must share one immutable financial rule."""
+    import costflow.dynamic_cost as dynamic_cost
+
     monkeypatch.setattr(dynamic_cost, "REJECTED_HARD_EXCLUDE", False)
-    assert dynamic_cost.is_hard_excluded("Speed Request1", "Rejected") is False
-    assert dynamic_cost.effective_in_dynamic("Speed Request1", "Recalled", "是") is True
+    assert dynamic_cost.is_hard_excluded("Speed Request1", "Rejected") is True
+    assert dynamic_cost.effective_in_dynamic("Speed Request1", "Recalled", "是") is False
 
 
 def test_display_flag():

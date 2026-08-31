@@ -1813,7 +1813,8 @@ class PostgresReadModelProvider:
                        coalesce(manual.warning_flags, '') as warning_flags,
                        leaf.is_user_modified, leaf.source_batch_id, leaf.output_revision,
                        coalesce(manual.revision, leaf.output_revision, 0) as row_revision,
-                       coalesce(cell.value, '') as include_in_dynamic,
+                       {_flow_effective_in_dynamic_value_sql()} as include_in_dynamic,
+                       coalesce(cell.value, '') as _source_include_in_dynamic,
                        coalesce(cell.revision, 0) as cell_state_revision,
                        coalesce(override.contract_ids_json,
                                 attribution.contract_ids_json, '[]') as contract_ids_json,
@@ -3590,6 +3591,7 @@ def _flow_detail(row: Mapping[str, Any]) -> dict[str, Any]:
         "output_revision": _int(row.get("output_revision")),
         "row_revision": _int(row.get("row_revision")),
         "include_in_dynamic": _text(row.get("include_in_dynamic")),
+        "_source_include_in_dynamic": _text(row.get("_source_include_in_dynamic")),
         "cell_state_revision": _int(row.get("cell_state_revision")),
         "contract_ids": _json_value(row.get("contract_ids_json")),
         "contract_override_revision": _int(row.get("contract_override_revision")),
@@ -4132,10 +4134,7 @@ def _flow_query_cell_sql(
             + "::double precision"
         )
     if key == "include_in_dynamic":
-        return (
-            "case when lower(btrim(coalesce(cell.value, ''))) "
-            "in ('否','no','false','0') then 'no' else 'yes' end"
-        )
+        return _flow_effective_in_dynamic_value_sql()
     if key == "project_name":
         return "coalesce(leaf.project_name, '')"
     if key == "recognized_project_name":
@@ -4180,6 +4179,10 @@ def _flow_query_cell_sql(
     if key == "download_info":
         return "'0 / —'"
     raise InvalidReadModelCursor(f"flow query column is unsupported: {key}")
+
+
+def _flow_effective_in_dynamic_value_sql() -> str:
+    return f"case when {p1_effective_in_dynamic_sql()} then 'yes' else 'no' end"
 
 
 def _flow_canonical_row_sql(

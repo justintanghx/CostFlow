@@ -1174,7 +1174,10 @@ class FilterDropdownEditor(QFrame):
         self._list.itemClicked.connect(self._on_item_click)
         self._search.returnPressed.connect(self._accept_first_visible)
         self._clear_btn.clicked.connect(self._clear)
-        self._search.setFocus()  # 打开即聚焦搜索框, 可直接输入过滤
+        # Qt installs the delegate editor after ``createEditor`` returns.
+        # Focusing synchronously here can re-enter ``createEditor`` through the
+        # application event guard and recurse until the process stack overflows.
+        QTimer.singleShot(0, self._search.setFocus)
 
     # ---- public API (delegate 调用) ----------------------------------------
     def set_value(self, value: str) -> None:
@@ -1338,7 +1341,9 @@ class MultiFilterDropdownEditor(QFrame):
         # 点击行切换 checkbox (like CheckListWidget)
         self._list.pressed.connect(self._on_item_pressed)
         self._clear_btn.clicked.connect(self._clear)
-        self._search.setFocus()
+        # The delegate has not installed this editor in the view yet.  A
+        # synchronous focus dispatch can re-enter createEditor recursively.
+        QTimer.singleShot(0, self._search.setFocus)
 
     # ---- public API --------------------------------------------------------
     def set_value(self, value: str) -> None:

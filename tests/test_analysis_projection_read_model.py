@@ -430,6 +430,24 @@ def test_cost_code_v1_wire_keeps_released_display_while_v2_uses_semantics() -> N
     assert current["attachment"] == "yes"
     assert current["split_row_type"] == "split.row_type.project"
 
+    for status, override, legacy_flag, current_flag in (
+        ("Rejected", "", "否", "no"),
+        ("Rejected", "yes", "否", "no"),
+        ("Approved", "no", "否", "no"),
+        ("Approved", "", "是", "yes"),
+    ):
+        compatible_values = {
+            **values,
+            "flow_type": "Speed Lark",
+            "flow_status": status,
+            "_source_include_in_dynamic": override,
+        }
+        assert cost_code_display_aliases(
+            compatible_values,
+            presentation_contract_version=LEGACY_PRESENTATION_CONTRACT_VERSION,
+        )["include_in_dynamic"] == legacy_flag
+        assert cost_code_display_aliases(compatible_values)["include_in_dynamic"] == current_flag
+
     legacy_snapshot = normalize_runtime_snapshot(
         "flow",
         {

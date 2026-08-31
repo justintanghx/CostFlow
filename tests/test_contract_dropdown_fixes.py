@@ -9,6 +9,7 @@
 
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication, QStyleOptionViewItem
@@ -42,6 +43,13 @@ class SelectedFirstTest(unittest.TestCase):
 
 
 class FilterDropdownEditorTest(unittest.TestCase):
+    def test_search_focus_is_deferred_until_qt_installs_the_editor(self):
+        with patch("costflow.views.grid.QTimer.singleShot") as defer_focus:
+            ed = FilterDropdownEditor(["甲", "乙"], "甲")
+        self.addCleanup(ed.deleteLater)
+
+        defer_focus.assert_called_once_with(0, ed._search.setFocus)
+
     def test_has_clear_button_and_summary_shows_current(self):
         ed = FilterDropdownEditor(["甲", "乙", "丙"], "乙")
         self.addCleanup(ed.deleteLater)
@@ -155,6 +163,13 @@ def test_system_dropdown_provider_uses_explicit_bilingual_keys_and_stable_values
 
 
 class MultiFilterDropdownEditorTest(unittest.TestCase):
+    def test_search_focus_is_deferred_until_qt_installs_the_editor(self):
+        with patch("costflow.views.grid.QTimer.singleShot") as defer_focus:
+            ed = MultiFilterDropdownEditor(["A", "B"], "A")
+        self.addCleanup(ed.deleteLater)
+
+        defer_focus.assert_called_once_with(0, ed._search.setFocus)
+
     def test_summary_live_and_clear_unchecks_all(self):
         ed = MultiFilterDropdownEditor(["A", "B", "C"], "A | C")
         self.addCleanup(ed.deleteLater)

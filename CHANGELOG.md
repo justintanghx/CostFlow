@@ -21,6 +21,12 @@
 - Keep Speed's streaming parser byte-for-byte aligned with the frozen three-sheet
   transformer when attachment counts exist without hyperlinks, including the
   primary/fallback column rule and zero-valued detail normalization.
+- Keep every project Workflow row visible, including rows whose effective
+  "Include in Dynamic Cost" value is No. Rejected/Recalled rows remain a fixed
+  financial exclusion, while raw user overrides stay editable and SSE updates
+  no longer force an unnecessary full view download.
+- Defer dropdown search focus until Qt has installed the cell editor, preventing
+  recursive editor creation and the resulting Windows stack-overflow crash.
 - Keep the Metrics view on its established organization-wide scope in both local
   and cloud navigation; scoped navigation may supply display context but cannot
   silently change the Metrics data contract.

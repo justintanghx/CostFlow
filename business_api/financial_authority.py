@@ -19,8 +19,8 @@ P1_DYNAMIC_FLOW_TYPES = frozenset(
 )
 P1_DYNAMIC_STATUSES = frozenset({"Approved", "Under Review", "Ramp"})
 P1_HARD_EXCLUDE_STATUSES = frozenset({"Rejected", "Recalled"})
-_TRUE_OVERRIDES = frozenset({"是", "yes", "true", "1"})
-_FALSE_OVERRIDES = frozenset({"否", "no", "false", "0"})
+_TRUE_OVERRIDES = frozenset({"是", "yes", "true", "1", "y", "on"})
+_FALSE_OVERRIDES = frozenset({"否", "no", "false", "0", "n", "off"})
 
 
 class FinancialAuthorityError(RuntimeError):
@@ -160,8 +160,9 @@ def p1_effective_in_dynamic_sql(
     override = f"lower(btrim(coalesce({cell_alias}.value,'')))"
     return (
         f"{status} not in ('Rejected','Recalled') and ("
-        f"{override} in ('yes','true','1','是') or ("
-        f"{override} not in ('yes','true','1','是','no','false','0','否') "
+        f"{override} in ('yes','true','1','y','on','是') or ("
+        f"{override} not in "
+        "('yes','true','1','y','on','是','no','false','0','n','off','否') "
         f"and {flow_type} in "
         "('Speed Lark','Ramp','Payment - Project Expense (Hard Cost)') "
         f"and {status} in ('Approved','Under Review','Ramp')))"

@@ -9,7 +9,10 @@ from fastapi.testclient import TestClient
 from business_api import create_app
 from business_api.config import Settings
 from business_api.models import TokenResponse, UserContext
-from business_api.postgres_read_models import PostgresReadModelProvider
+from business_api.postgres_read_models import (
+    PostgresReadModelProvider,
+    _flow_effective_in_dynamic_value_sql,
+)
 
 
 class _Auth:
@@ -64,6 +67,10 @@ class _ProjectionRunner:
                 "split_amount": 20,
                 "source_batch_id": "batch-7",
                 "output_revision": 7,
+                "flow_type": "Speed Lark",
+                "flow_status": "Rejected",
+                "include_in_dynamic": "no",
+                "_source_include_in_dynamic": "",
             },
             {
                 "recognized_project_id": "project-1",
@@ -222,6 +229,14 @@ def _headers(token: str) -> dict[str, str]:
     }
 
 
+def test_flow_projection_uses_the_financial_authority_for_visible_yes_no() -> None:
+    sql = " ".join(_flow_effective_in_dynamic_value_sql().casefold().split())
+
+    assert "not in ('rejected','recalled')" in sql
+    assert "then 'yes' else 'no' end" in sql
+    assert all(token in sql for token in ("'y'", "'on'", "'n'", "'off'"))
+
+
 def test_flow_projection_empty_filter_reads_all_non_hidden_projects() -> None:
     runner = _ProjectionRunner()
     client = _client(runner)
@@ -248,6 +263,11 @@ def test_flow_projection_empty_filter_reads_all_non_hidden_projects() -> None:
     assert {row["recognized_project_id"] for row in cross_project.json()["payload"]["details"]} == {
         "project-1"
     }
+    first_rows = {
+        row["record_key"]: row["include_in_dynamic"]
+        for row in first.json()["payload"]["details"]
+    }
+    assert first_rows["r-2"] == "no"
 
 
 def test_flow_projection_uses_keyset_cursor_and_stable_revision_hash() -> None:

@@ -24,11 +24,13 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol
 
+from costflow.dynamic_cost import effective_in_dynamic
 from costflow.paths import state_dir
 
 from .business_api_read_cache import DpapiPayloadProtector, PayloadProtector
 from .off_process_cost import normalised_in_dynamic
 from .runtime_presentation import (
+    LEGACY_PRESENTATION_CONTRACT_VERSION,
     PRESENTATION_CONTRACT_VERSION,
     RUNTIME_PRESENTATION_STATES,
     SUPPORTED_PRESENTATION_CONTRACT_VERSIONS,
@@ -1653,13 +1655,28 @@ class HttpCloudRuntime:
             positions = list(inventory["record_positions"].get(record_id) or ())
             if not positions:
                 return None
-            normalized_value = normalised_in_dynamic(authoritative.get("value"))
+            raw_override = str(authoritative.get("value") or "").strip()
             revision = int(authoritative.get("revision") or event.revision or 0)
             replacement_lines: dict[int, bytes] = {}
             for position in positions:
                 row = dict(source_rows[position])
                 values = dict(row.get("values") or {})
-                values["include_in_dynamic"] = normalized_value
+                values["_source_include_in_dynamic"] = raw_override
+                effective_token = (
+                    "yes"
+                    if effective_in_dynamic(
+                        values.get("flow_type"),
+                        values.get("flow_status") or values.get("status"),
+                        raw_override,
+                    )
+                    else "no"
+                )
+                values["include_in_dynamic"] = (
+                    normalised_in_dynamic(effective_token)
+                    if manifest.presentation_contract_version
+                    == LEGACY_PRESENTATION_CONTRACT_VERSION
+                    else effective_token
+                )
                 values["cell_state_revision"] = revision
                 row["values"] = values
                 field_revisions = dict(row.get("field_revisions") or {})
