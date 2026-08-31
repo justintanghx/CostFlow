@@ -1515,6 +1515,48 @@ def test_non_cloud_project_mapping_client_keeps_legacy_reference_seam(
     assert window._v2_project_mapping_business_api_client() is None
 
 
+def test_project_mapping_picker_saves_hidden_uid_not_display_number(
+    loaded_window,
+    monkeypatch,
+):
+    from PyQt6.QtWidgets import QInputDialog
+
+    from costflow.project_map import Project, ProjectIndex
+
+    window = loaded_window
+    row = SimpleNamespace(
+        row_id="unconfirmed-project-row",
+        raw_cells={"raw_tokens": ["Raw Project Token"]},
+        cells={"summary_project_name": "Raw Project Token"},
+    )
+    window._costflow_projects = ProjectIndex(
+        [
+            Project(
+                project_id="hidden-project-uid",
+                project_number="DISPLAY-9",
+                name="Project Name",
+            )
+        ]
+    )
+    monkeypatch.setattr(window, "_v2_grid_row_by_id", lambda _row_id: row)
+    monkeypatch.setattr(
+        QInputDialog,
+        "getItem",
+        staticmethod(lambda *_args, **_kwargs: ("DISPLAY-9  Project Name", True)),
+    )
+    saved: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        window,
+        "_v2_save_project_alias",
+        lambda raw_token, project_uid: saved.append((raw_token, project_uid)),
+    )
+    monkeypatch.setattr(window, "_v2_refresh_grid", lambda: None)
+
+    window._v2_adjust_project_mapping(row.row_id)
+
+    assert saved == [("Raw Project Token", "hidden-project-uid")]
+
+
 def test_cloud_project_mapping_editor_uses_one_verified_batch_and_zero_sqlite_reads(
     loaded_window,
     monkeypatch,
