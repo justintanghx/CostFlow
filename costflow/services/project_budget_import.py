@@ -323,45 +323,39 @@ class ProjectBudgetImportService:
                 method="manual_confirmed_project",
                 score=1.0,
             )
-        if self.project_resolver is not None:
-            matches = self.project_resolver.resolve_text(sheet_name)
-            confirmed = [
-                match for match in matches if match.project_id and match.state != "ambiguous"
-            ]
-            if confirmed:
-                best = max(confirmed, key=lambda item: item.score)
-                return BudgetProjectMatch(
-                    sheet_name,
-                    project_id=best.project_id,
-                    project_name=best.project_name,
-                    state=best.state,
-                    method=best.method,
-                    score=best.score,
-                )
-            if matches:
-                best = max(matches, key=lambda item: item.score)
-                return BudgetProjectMatch(
-                    sheet_name,
-                    project_id=best.project_id,
-                    project_name=best.project_name,
-                    state=best.state,
-                    method=best.method,
-                    score=best.score,
-                )
-        row = self.db.fetchone(
+        # Budget ownership is a financial authority decision.  Do not reuse the
+        # suggestion resolver here: its historical ``exact_name`` method also
+        # covers unique substrings.  Only a unique normalized full name in the
+        # active project master may select a project automatically.
+        normalized_sheet = " ".join(str(sheet_name or "").casefold().split())
+        rows = self.db.fetchall(
             """
             SELECT project_id, project_name FROM cloud_project_master
-            WHERE org_id=? AND (project_id=? OR project_name=?) AND is_deleted=0
+            WHERE org_id=? AND is_deleted=0
             """,
-            (self.org_id, sheet_name, sheet_name),
+            (self.org_id,),
         )
-        if row:
+        matches = [
+            row
+            for row in rows
+            if " ".join(str(row["project_name"] or "").casefold().split())
+            == normalized_sheet
+        ]
+        if len(matches) > 1:
+            return BudgetProjectMatch(
+                sheet_name,
+                state="ambiguous",
+                method="sheet_exact_name",
+                score=1.0,
+            )
+        if matches:
+            row = matches[0]
             return BudgetProjectMatch(
                 sheet_name,
                 project_id=row["project_id"],
                 project_name=row["project_name"] or "",
                 state="confirmed",
-                method="sheet_exact",
+                method="sheet_exact_name",
                 score=1.0,
             )
         return BudgetProjectMatch(sheet_name, state="unmatched", method="none", score=0.0)

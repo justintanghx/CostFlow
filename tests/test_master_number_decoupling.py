@@ -1,3 +1,5 @@
+from openpyxl import Workbook
+
 from costflow.db import MasterDataMirrorDAO, SyncQueueDAO, open_db
 from costflow.master_data_sync import (
     LOCAL_ORG_ID,
@@ -5,7 +7,7 @@ from costflow.master_data_sync import (
     load_projects_from_db,
     load_vendors_from_db,
 )
-from costflow.project_map import ProjectIndex, VendorIndex, make_project, make_vendor
+from costflow.project_map import ProjectIndex, VendorIndex, load_projects, make_project, make_vendor
 from costflow.schema import record_id_for_key
 from costflow.services.indicator_views import area_unit_rates_for_project
 from costflow.services.payment_timeline import aggregate_monthly_payments
@@ -190,6 +192,49 @@ def test_replace_projects_keeps_hidden_uid_for_same_name_number_change(tmp_path)
     db.close()
 
 
+def test_project_workbook_number_is_not_loaded_as_hidden_uid(tmp_path):
+    path = tmp_path / "projects.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Project"
+    sheet.append(["Project ID", "Project Name"])
+    sheet.append(["S0062", "560 Madrone Ave"])
+    workbook.save(path)
+
+    projects = load_projects(str(path), "").all
+
+    assert len(projects) == 1
+    assert projects[0].project_id == ""
+    assert projects[0].project_number == "S0062"
+    assert projects[0].name == "560 Madrone Ave"
+
+
+def test_project_upsert_generates_opaque_uid_and_preserves_parent_metadata(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    dao = MasterDataMirrorDAO(db)
+    generated = dao.upsert_project(
+        LOCAL_ORG_ID,
+        "",
+        "560 Madrone Ave",
+        parent_id="parent-hidden-uid",
+        project_number="S0062",
+    )
+    assert generated.startswith("project-")
+    assert generated != "S0062"
+
+    dao.upsert_project(
+        LOCAL_ORG_ID,
+        generated,
+        "560 Madrone Ave",
+        project_number="S0999",
+    )
+    row = dao.list_projects(LOCAL_ORG_ID)[0]
+    assert row["project_id"] == generated
+    assert row["project_number"] == "S0999"
+    assert '"parent_id": "parent-hidden-uid"' in row["raw_json"]
+    db.close()
+
+
 def test_project_number_token_stays_unmatched_but_project_name_still_resolves(tmp_path):
     db = open_db(str(tmp_path / "t.db"))
     dao = MasterDataMirrorDAO(db)
@@ -286,7 +331,7 @@ def test_vendor_number_edit_keeps_existing_recognized_vendor_id(loaded_window, m
     assert record.derived["recognized_vendor_name"] == "Acme Co"
 
 
-def test_project_parent_derivation_uses_project_number_but_manual_parent_wins(tmp_path):
+def test_project_number_never_derives_parent_but_explicit_parent_wins(tmp_path):
     db = open_db(str(tmp_path / "t.db"))
     dao = MasterDataMirrorDAO(db)
     dao.upsert_project(
@@ -302,12 +347,13 @@ def test_project_parent_derivation_uses_project_number_but_manual_parent_wins(tm
         project_number="S9000-01",
     )
 
-    derived_child = next(
+    top_level_child = next(
         project
         for project in load_projects_from_db(db).all
         if project.project_id == "project-child-uid"
     )
-    assert derived_child.parent_id == "S9000-00"
+    assert top_level_child.parent_id is None
+    assert top_level_child.is_parent
 
     dao.upsert_project(
         LOCAL_ORG_ID,

@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import asdict
 from types import SimpleNamespace
@@ -30,6 +31,32 @@ def _enter_recovery_mode(window) -> None:
     from costflow.services.business_api_read_models import SETTING_BUSINESS_API_READ_MODELS
 
     SettingsDAO(window._costflow_db).set(SETTING_BUSINESS_API_READ_MODELS, "0")
+
+
+def test_project_add_uses_opaque_uid_and_keeps_user_number_as_metadata(
+    loaded_window, monkeypatch
+):
+    from PyQt6.QtWidgets import QInputDialog
+
+    window = loaded_window
+    answers = iter([("S0062", True), ("560 Madrone Ave", True)])
+    monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *_a, **_k: next(answers)))
+    monkeypatch.setattr(window, "_v2_cloud_authority_active", lambda: True)
+    submitted = []
+    monkeypatch.setattr(
+        window,
+        "_v2_submit_authoritative_action",
+        lambda **kwargs: submitted.append(kwargs),
+    )
+
+    assert window._v2_business_api_add_project() is True
+    assert len(submitted) == 1
+    mutation = submitted[0]
+    assert re.fullmatch(r"project-[0-9a-f]{32}", mutation["entity_id"])
+    assert mutation["entity_id"] != "S0062"
+    assert mutation["payload"]["project_id"] == mutation["entity_id"]
+    assert mutation["payload"]["project_number"] == "S0062"
+    assert mutation["payload"]["new_value"] == "560 Madrone Ave"
 
 
 def _enter_verified_online_authority(window, monkeypatch) -> None:
@@ -225,7 +252,7 @@ def test_project_master_rename_and_subrow_persist(loaded_window):
     names = {r["project_name"] for r in dao.list_projects(LOCAL_ORG_ID)}
     assert "新名字" in names
 
-    # 标记为子行 → 写入 parent override → load_projects_from_db 该项目 is_parent=False。
+    # 标记为子行只写展示元数据，不制造项目编号推导出来的业务父级。
     try:
         set_language("en")
         model = window._v2_dyn_grid.grid_model()
@@ -245,7 +272,13 @@ def test_project_master_rename_and_subrow_persist(loaded_window):
         set_language("zh")
     idx = load_projects_from_db(window._costflow_db)
     proj = next(p for p in idx.all if p.project_id == "S0500")
-    assert proj.is_parent is False
+    assert proj.is_parent is True
+    stored = next(
+        row for row in dao.list_projects(LOCAL_ORG_ID) if row["project_id"] == "S0500"
+    )
+    payload = json.loads(stored["raw_json"])
+    assert payload["is_sub_row"] is True
+    assert "parent_id" not in payload
 
 
 def test_project_number_edit_only_updates_display_field(loaded_window, monkeypatch):

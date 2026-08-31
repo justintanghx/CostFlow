@@ -384,8 +384,13 @@ async def apply_project_master_mutation(
             project_id=project_id,
             project_number=number,
             project_name=str(existing.get("project_name") or ""),
-            parent_id=(_derive_parent_id(number) or "__child__") if _is_sub_row(value) else "",
+            is_sub_row=_is_sub_row(value),
         )
+        if (
+            not str(raw.get("parent_id") or "").strip()
+            or raw.get("parent_id") == "__child__"
+        ):
+            raw.pop("parent_id", None)
         await cur.execute(
             """update cloud_project_master set raw_json=%s::jsonb, updated_at=now(),
             revision=revision+1, is_deleted=0, deleted_at=null where org_id=%s and project_id=%s""",
@@ -2389,21 +2394,21 @@ async def _reject_duplicate_master_value(
 ) -> None:
     if not value:
         return
-    await cur.execute(
-        f"select 1 from {table} where org_id=%s and {id_column}<>%s and {value_column}=%s and coalesce(is_deleted,0)=0",
-        (ORG_ID, entity_id, value),
-    )
+    if value_column in {"project_name", "vendor_name"}:
+        normalized = " ".join(str(value or "").casefold().split())
+        await cur.execute(
+            f"select 1 from {table} where org_id=%s and {id_column}<>%s "
+            f"and lower(regexp_replace(trim({value_column}), '\\s+', ' ', 'g'))=%s "
+            "and coalesce(is_deleted,0)=0",
+            (ORG_ID, entity_id, normalized),
+        )
+    else:
+        await cur.execute(
+            f"select 1 from {table} where org_id=%s and {id_column}<>%s and {value_column}=%s and coalesce(is_deleted,0)=0",
+            (ORG_ID, entity_id, value),
+        )
     if await cur.fetchone() is not None:
         raise MutationRejected(409, code, f"{value_column} already exists")
-
-
-def _derive_parent_id(project_number: str) -> str:
-    import re
-
-    matched = re.match(r"^([A-Za-z0-9]+)-(\d+)$", str(project_number or "").strip())
-    if matched and int(matched.group(2)) != 0:
-        return f"{matched.group(1)}-00"
-    return ""
 
 
 def _is_sub_row(value: Any) -> bool:

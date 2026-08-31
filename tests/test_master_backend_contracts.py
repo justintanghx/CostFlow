@@ -128,7 +128,35 @@ def test_sqlite_api_master_contract_create_subrow_delete_stale_and_idempotent(tm
     row = open_db(db_path).fetchone(
         "select raw_json from cloud_project_master where org_id='local' and project_id='project-new'"
     )
-    assert json.loads(row["raw_json"])["parent_id"] == "__child__"
+    subrow_payload = json.loads(row["raw_json"])
+    assert subrow_payload["is_sub_row"] is True
+    assert "parent_id" not in subrow_payload
+
+    db = open_db(db_path)
+    db.execute(
+        "update cloud_project_master set raw_json=? where org_id='local' and project_id='project-new'",
+        (
+            json.dumps(
+                {
+                    "project_id": "project-new",
+                    "project_number": "DISPLAY-9",
+                    "project_name": "New project",
+                    "parent_id": "parent-hidden-uid",
+                    "is_sub_row": True,
+                }
+            ),
+        ),
+    )
+    from costflow.db import MasterDataMirrorDAO
+
+    MasterDataMirrorDAO(db).set_project_sub_row("local", "project-new", False)
+    preserved = json.loads(
+        db.fetchone(
+            "select raw_json from cloud_project_master where org_id='local' and project_id='project-new'"
+        )["raw_json"]
+    )
+    assert preserved["is_sub_row"] is False
+    assert preserved["parent_id"] == "parent-hidden-uid"
 
     denied = client.post(
         "/mutations",
@@ -256,7 +284,34 @@ def test_postgres_typed_master_contract_create_subrow_delete_and_authoritative_r
             admin,
         )
     )
-    assert json.loads(subrow_cursor.calls[-1][1][0])["parent_id"] == "S0069-00"
+    subrow_payload = json.loads(subrow_cursor.calls[-1][1][0])
+    assert subrow_payload["is_sub_row"] is True
+    assert "parent_id" not in subrow_payload
+
+    existing_parent_cursor = _Cursor(
+        {
+            "project_id": "project-new",
+            "project_number": "DISPLAY-9",
+            "project_name": "New project",
+            "raw_json": {"parent_id": "parent-hidden-uid", "is_sub_row": True},
+            "is_deleted": 0,
+        }
+    )
+    asyncio.run(
+        apply_typed_mutation(
+            existing_parent_cursor,
+            _typed_body(
+                "upsert",
+                "project_master",
+                "project-new",
+                {"field_key": "project_info_is_sub_row", "new_value": False},
+            ),
+            admin,
+        )
+    )
+    preserved_parent_payload = json.loads(existing_parent_cursor.calls[-1][1][0])
+    assert preserved_parent_payload["is_sub_row"] is False
+    assert preserved_parent_payload["parent_id"] == "parent-hidden-uid"
 
     delete_project = _typed_body(
         "delete", "project_master", "project-new", {"project_id": "project-new"}
@@ -293,7 +348,7 @@ def test_postgres_typed_master_contract_enforces_scope_and_uniqueness() -> None:
         "upsert",
         "project_master",
         "project-new",
-        {"field_key": "project_info_project_name", "new_value": "Duplicate"},
+        {"field_key": "project_info_project_name", "new_value": "  DUPLICATE  NAME "},
     )
     denied_cursor = _Cursor()
     with pytest.raises(HTTPException) as denied:
@@ -326,6 +381,9 @@ def test_postgres_typed_master_contract_enforces_scope_and_uniqueness() -> None:
         call[0].lower().startswith("insert into cloud_project_master")
         for call in duplicate_cursor.calls
     )
+    duplicate_sql, duplicate_params = duplicate_cursor.calls[1]
+    assert "regexp_replace" in duplicate_sql.casefold()
+    assert duplicate_params[-1] == "duplicate name"
 
 
 def test_master_delete_is_typed_impacted_and_migration_grants_insert() -> None:

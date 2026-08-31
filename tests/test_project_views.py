@@ -653,6 +653,11 @@ class ProjectViewsTest(unittest.TestCase):
         )
         self.db.execute(
             "INSERT INTO cloud_project_master(org_id, project_id, project_name, raw_json, "
+            "created_at, updated_at) VALUES('local', 'SUBROW-X', '显式子行', ?, ?, ?)",
+            (json.dumps({"is_sub_row": True}), now, now),
+        )
+        self.db.execute(
+            "INSERT INTO cloud_project_master(org_id, project_id, project_name, raw_json, "
             "created_at, updated_at) VALUES('local', 'CHILD-X', '显式parent子行', ?, ?, ?)",
             (json.dumps({"parent_id": "P1"}), now, now),
         )
@@ -660,12 +665,14 @@ class ProjectViewsTest(unittest.TestCase):
         # 全部行(含子行)都列出。
         self.assertIn("S0100-00", rows)
         self.assertIn("S0100-01", rows)
+        self.assertIn("SUBROW-X", rows)
         self.assertIn("CHILD-X", rows)
         self.assertIn("P1", rows)
-        # 「是否为子行」: 顶层留空, 子行标「子行」。
-        self.assertEqual(rows["S0100-00"].values["is_sub_row"], "")  # NN=00 → 顶层
-        self.assertEqual(rows["S0100-01"].values["is_sub_row"], "子行")  # 编号派生子行
-        self.assertEqual(rows["CHILD-X"].values["is_sub_row"], "子行")  # 显式 parent
+        # 「是否为子行」只读取显式呈现/层级元数据；编号格式不参与推导。
+        self.assertEqual(rows["S0100-00"].values["is_sub_row"], "")
+        self.assertEqual(rows["S0100-01"].values["is_sub_row"], "")
+        self.assertEqual(rows["SUBROW-X"].values["is_sub_row"], "子行")
+        self.assertEqual(rows["CHILD-X"].values["is_sub_row"], "子行")
 
 
 class ProjLevelThreeTest(unittest.TestCase):

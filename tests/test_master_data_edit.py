@@ -1,22 +1,14 @@
 """主数据编辑纯逻辑 (costflow.services.master_data_edit)。
 
 原 master_data_dialog 弹窗已删(功能搬入项目信息/供应商视角内联编辑);
-这里测仍复用的纯函数: 编号唯一 / **名称唯一(强阻)** / 子行派生 / save-diff / Excel 导入封装。
+这里测仍复用的纯函数: 编号唯一 / **名称唯一(强阻)** / save-diff / Excel 导入封装。
 """
 
 from costflow.services.master_data_edit import (
     compute_master_save_plan,
-    derive_parent_id,
     name_conflict,
     validate_rows,
 )
-
-
-def test_derive_parent_id():
-    assert derive_parent_id("S0069-01") == "S0069-00"
-    assert derive_parent_id("S0069-00") == ""
-    assert derive_parent_id("924 Magnolia") == ""
-    assert derive_parent_id("") == ""
 
 
 def test_validate_rows_flags_empty_and_duplicate_ids():

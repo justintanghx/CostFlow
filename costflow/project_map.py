@@ -12,7 +12,8 @@ Resolution pipeline for an arbitrary text token (item 5):
         c) Door-number-only fuzzy: if token is digits ⇒ match against leading
            number in each Name; uniqueness required, else ambiguous.
         d) Street-token fuzzy: rapidfuzz ``WRatio`` ≥ 75 wins.
-    3. Collapse Sxxxx-NN children into Sxxxx-00 parent ("母项目 rule").
+    3. Multiple name candidates remain ambiguous; project numbers never choose
+       a project or rewrite the matched identity.
     4. Unmatched tokens recorded so the filter panel can show them.
 
 `rapidfuzz` is preferred; if not installed we fall back to
@@ -31,7 +32,8 @@ from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 import pandas as pd
 
 try:
-    from rapidfuzz import fuzz, process as _rf_process
+    from rapidfuzz import fuzz
+    from rapidfuzz import process as _rf_process
 
     _HAS_RAPIDFUZZ = True
 except ImportError:  # pragma: no cover - fallback
@@ -44,7 +46,6 @@ PROJECT_SHEET_NAME = "Project"
 VENDOR_SHEET_NAME = "Vendor"
 MASTER_DATA_FILENAME = "Master Data in Speed Sage.xlsx"
 ID_PARENT_SUFFIX = "-00"
-ID_CHILD_PATTERN = re.compile(r"^(S\d{4})-(\d{2})$", re.IGNORECASE)
 
 # Street-type tokens normalized to a single canonical suffix for matching.
 _STREET_SUFFIX_MAP = {
@@ -96,8 +97,8 @@ class Project:
     name: str
     door_number: str = ""  # leading numeric token in Name
     street_tokens: List[str] = field(default_factory=list)
-    is_parent: bool = True  # S0069-00 is parent; S0069-01 is child
-    parent_id: Optional[str] = None  # for children, the parent project_id
+    is_parent: bool = True  # False only when an explicit parent_id is stored
+    parent_id: Optional[str] = None  # explicit hidden parent UID for children
     project_number: str = ""  # display-only number; recognition uses name
 
     @property
@@ -109,8 +110,8 @@ class Project:
 @dataclass
 class ProjectMatch:
     token: str  # original input token
-    matched: Optional[Project]  # best parent project (after collapse)
-    raw_match: Optional[Project] = None  # the actual matched project (may be child)
+    matched: Optional[Project]  # exact project selected by name authority
+    raw_match: Optional[Project] = None  # same project before presentation
     method: str = ""  # exact_name / door / fuzzy / none
     score: float = 0.0
     ambiguous: List[Project] = field(default_factory=list)
@@ -308,37 +309,6 @@ def _doors_compatible_multi(input_str: str, project: "Project") -> bool:
     return input_door in project_doors
 
 
-def _project_base_id(project_id: str) -> str:
-    """The family base of a project id: ``S0069-03`` / ``S0069-00`` / ``S0069`` all
-    → ``S0069`` (split on the first ``-``)."""
-    pid = str(project_id or "").strip()
-    return pid.split("-", 1)[0] if "-" in pid else pid
-
-
-def _project_structure_number(project: "Project") -> str:
-    return str(getattr(project, "project_number", "") or getattr(project, "project_id", "") or "")
-
-
-def _collapse_family(projects):
-    """When several door#/name candidates belong to ONE project family (a parent
-    plus its ``-NN`` 子项目/分лот), return the canonical PARENT — 子项目不作为识别
-    范围，只识别父项目 (owner 2026-06-06)，避免把"一个有子项目的项目"误标多义。
-    Returns ``None`` when candidates span ≥2 families (genuinely 多义)."""
-    items = list(projects)
-    if not items:
-        return None
-    bases = {_project_base_id(_project_structure_number(p)) for p in items}
-    if len(bases) != 1:
-        return None  # 真·多义：不同项目共号
-    base = next(iter(bases))
-    exact = [p for p in items if _project_structure_number(p).strip() == base]
-    if exact:
-        return exact[0]
-    parents = [p for p in items if getattr(p, "is_parent", False)]
-    pool = parents or items
-    return min(pool, key=lambda p: len(_project_structure_number(p)))
-
-
 class ProjectIndex:
     """Search structure over the Project sheet."""
 
@@ -359,25 +329,9 @@ class ProjectIndex:
         for project in self.all:
             if project.name:
                 self.by_name_lower_all.setdefault(project.name.lower(), []).append(project)
-        self.parent_by_base: Dict[str, Project] = {}
-        base_groups: Dict[str, List[Project]] = {}
-        for p in self.all:
-            structure_number = _project_structure_number(p)
-            m = ID_CHILD_PATTERN.match(structure_number or "")
-            base = m.group(1).upper() if m else (structure_number or "").upper()
-            if base:
-                base_groups.setdefault(base, []).append(p)
-        for base, items in base_groups.items():
-            plain = next((p for p in items if _project_structure_number(p).upper() == base), None)
-            parent00 = next(
-                (p for p in items if _project_structure_number(p).upper() == f"{base}-00"), None
-            )
-            self.parent_by_base[base] = plain or parent00 or items[0]
-        # Door-number -> list of parent projects sharing that leading number.
+        # Door-number -> every project name sharing that leading number.
         self.by_door: Dict[str, List[Project]] = {}
         for p in self.all:
-            if not p.is_parent:
-                continue
             doors = {
                 _door_number(core) for core in expanded_address_cores(p.name) if _door_number(core)
             }
@@ -385,31 +339,21 @@ class ProjectIndex:
                 doors.add(p.door_number.lower())
             for door in doors:
                 self.by_door.setdefault(door, []).append(p)
-        # Map child -> parent for collapse rule
+        # Explicit hierarchy is presentation metadata only.  It may never
+        # rewrite the project selected by name recognition.
         self.child_to_parent: Dict[str, Project] = {}
         for p in self.all:
-            structure_number = _project_structure_number(p)
-            m = ID_CHILD_PATTERN.match(structure_number or "")
-            if m and m.group(1).upper() in self.parent_by_base:
-                self.child_to_parent[p.project_id.upper()] = self.parent_by_base[m.group(1).upper()]
-            elif p.parent_id and p.parent_id.upper() in self.by_id:
+            if p.parent_id and p.parent_id.upper() in self.by_id:
                 self.child_to_parent[p.project_id.upper()] = self.by_id[p.parent_id.upper()]
-            elif p.parent_id and p.parent_id.upper() in self.by_number:
-                self.child_to_parent[p.project_id.upper()] = self.by_number[p.parent_id.upper()]
         # Cache the fuzzy choice list once (full label + normalized street core).
         self._fuzzy_choices: List[Tuple[str, Project]] = [
-            (
-                f"{p.project_id} {p.name}".lower()
-                if self.legacy_fuzzy_identity_labels
-                else p.name.lower(),
-                p,
-            )
+            (p.name.lower(), p)
             for p in self.all
-            if p.is_parent
+            if p.name
         ]
         self._fuzzy_choice_labels = [choice for choice, _project in self._fuzzy_choices]
         self._norm_core_choices: List[Tuple[str, Project]] = [
-            (core, p) for p in self.all if p.is_parent for core in expanded_address_cores(p.name)
+            (core, p) for p in self.all if p.name for core in expanded_address_cores(p.name)
         ]
         self._norm_core_choice_labels = [choice for choice, _project in self._norm_core_choices]
         self._prefix_core_choices: List[Tuple[str, Project]] = [
@@ -439,12 +383,9 @@ class ProjectIndex:
         if low in self.by_name_lower:
             exact_name_hits = self.by_name_lower_all.get(low, [])
             if len(exact_name_hits) > 1:
-                family = _collapse_family(exact_name_hits)
-                if family is None:
-                    match = ProjectMatch(token=token, matched=None, method="exact_name", score=1.0)
-                    match.ambiguous = exact_name_hits
-                    return match
-                return self._wrap(token, family, "exact_name", 1.0)
+                match = ProjectMatch(token=token, matched=None, method="exact_name", score=1.0)
+                match.ambiguous = exact_name_hits
+                return match
             return self._wrap(token, self.by_name_lower[low], "exact_name", 1.0)
         door_token = re.fullmatch(r"\d+[A-Za-z]?", token) is not None
         substring_hits = [] if door_token else [p for p in self.all if low in p.name.lower()]
@@ -456,9 +397,6 @@ class ProjectIndex:
         if len(substring_hits) == 1:
             return self._wrap(token, substring_hits[0], "exact_name", 0.95)
         if len(substring_hits) > 1:
-            fam = _collapse_family(substring_hits)
-            if fam is not None:
-                return self._wrap(token, fam, "exact_name", 0.9)
             match = ProjectMatch(token=token, matched=None, method="exact_name", score=0.9)
             match.ambiguous = substring_hits
             return match
@@ -471,9 +409,6 @@ class ProjectIndex:
             if len(candidates) == 1:
                 return self._wrap(token, candidates[0], "door", 0.95)
             if len(candidates) > 1:
-                fam = _collapse_family(candidates)
-                if fam is not None:
-                    return self._wrap(token, fam, "door", 0.92)
                 m = ProjectMatch(token=token, matched=None, method="door")
                 m.ambiguous = candidates
                 return m
@@ -483,9 +418,6 @@ class ProjectIndex:
         if len(norm_hits) == 1:
             return self._wrap(token, norm_hits[0], "norm_core", 0.92)
         if len(norm_hits) > 1:
-            fam = _collapse_family(norm_hits)
-            if fam is not None:
-                return self._wrap(token, fam, "norm_core", 0.9)
             match = ProjectMatch(token=token, matched=None, method="norm_core", score=0.88)
             match.ambiguous = norm_hits
             return match
@@ -493,9 +425,6 @@ class ProjectIndex:
         if len(prefix_hits) == 1:
             return self._wrap(token, prefix_hits[0], "prefix_core", 0.86)
         if len(prefix_hits) > 1:
-            fam = _collapse_family(prefix_hits)
-            if fam is not None:
-                return self._wrap(token, fam, "prefix_core", 0.86)
             m = ProjectMatch(token=token, matched=None, method="prefix_core", score=0.86)
             m.ambiguous = prefix_hits
             return m
@@ -512,9 +441,6 @@ class ProjectIndex:
             if len(candidates) == 1:
                 return self._wrap(token, candidates[0], "fuzzy", score / 100.0)
             if len(candidates) > 1:
-                family = _collapse_family(candidates)
-                if family is not None:
-                    return self._wrap(token, family, "fuzzy", score / 100.0)
                 ambiguous = ProjectMatch(
                     token=token,
                     matched=None,
@@ -642,11 +568,9 @@ class ProjectIndex:
         return None
 
     def _wrap(self, token: str, project: Project, method: str, score: float) -> ProjectMatch:
-        # Collapse to parent if applicable.
-        parent = self.child_to_parent.get(project.project_id.upper(), project)
         return ProjectMatch(
             token=token,
-            matched=parent,
+            matched=project,
             raw_match=project,
             method=method,
             score=score,
@@ -666,12 +590,13 @@ class ProjectIndex:
         seen: Set[str] = set()
         out: List[Project] = []
         for p in self.all:
-            rep = self.child_to_parent.get((p.project_id or "").upper(), p)
-            key = (rep.project_id or rep.name).casefold()
+            if not p.is_parent:
+                continue
+            key = (p.project_id or p.name).casefold()
             if key in seen:
                 continue
             seen.add(key)
-            out.append(rep)
+            out.append(p)
         return out
 
 
@@ -1103,15 +1028,6 @@ def _project_workbook_path(excel_path: str, script_dir: Optional[str] = None) ->
     return excel_path
 
 
-def derive_parent_id(project_id: str) -> str:
-    """The parent id implied by the id convention (``Sxxxx-NN``, NN≠00 →
-    ``Sxxxx-00``); empty string for a top-level / unrecognised id."""
-    m = ID_CHILD_PATTERN.match(str(project_id or "").strip())
-    if m and int(m.group(2)) != 0:
-        return f"{m.group(1)}-00"
-    return ""
-
-
 def make_project(
     project_id: str,
     name: str,
@@ -1120,17 +1036,19 @@ def make_project(
     project_number: Optional[str] = None,
 ) -> Project:
     """Build a ``Project`` from a raw id + name (deriving door_number / street
-    tokens / parent-child).
+    tokens / explicit parent-child metadata).
 
     Single source of truth for the xlsx loader and the DB loader so an in-DB and
     an in-xlsx project match identically. ``parent_id`` controls the parent:
-      * ``None`` → derive from the id convention (``Sxxxx-NN`` → ``Sxxxx-00``);
-      * ``""`` → explicit top-level (no parent);
-      * other → explicit parent id (the in-app 父子项目编辑 override, item 0b)."""
+      * ``None`` or ``""`` → top-level (no parent);
+      * other → explicit hidden parent UID.
+
+    ``project_number`` is display-only and never derives identity or hierarchy.
+    """
     pid = str(project_id or "").strip()
     number = str(pid if project_number is None else project_number or "").strip()
     nm = str(name or "").strip()
-    eff_parent = derive_parent_id(number) if parent_id is None else str(parent_id or "").strip()
+    eff_parent = str(parent_id or "").strip()
     eff_parent = eff_parent or None
     return Project(
         project_id=pid,
@@ -1151,7 +1069,12 @@ def make_vendor(vendor_id: str, name: str, *, vendor_number: Optional[str] = Non
 
 
 def load_projects(excel_path: str, script_dir: Optional[str] = None) -> ProjectIndex:
-    """Read the Project sheet from Master Data, falling back to workbook sheet."""
+    """Read project names and display numbers from the Project sheet.
+
+    Excel project numbers are business metadata, not hidden entity identifiers.
+    The import boundary resolves an existing UID by unique project name or
+    generates a new opaque UID after validation.
+    """
     source_path = _project_workbook_path(excel_path, script_dir)
     if not os.path.isfile(source_path):
         return ProjectIndex([])
@@ -1164,18 +1087,32 @@ def load_projects(excel_path: str, script_dir: Optional[str] = None) -> ProjectI
     if df.empty:
         return ProjectIndex([])
 
-    col_id = _resolve_column(df, ["Project ID", "ProjectID", "ID", "项目编号"])
+    col_number = _resolve_column(
+        df,
+        [
+            "Project Number",
+            "Project No.",
+            "Project No",
+            "Project ID",
+            "ProjectID",
+            "ID",
+            "项目编号",
+            "编号",
+        ],
+    )
     col_name = _resolve_column(df, ["Name", "Project Name", "项目名称", "名称"])
-    if col_id is None or col_name is None:
+    if col_name is None:
         return ProjectIndex([])
 
     projects: List[Project] = []
     for _, row in df.iterrows():
-        pid = str(row.get(col_id, "") or "").strip()
-        name = str(row.get(col_name, "") or "").strip()
-        if not pid and not name:
+        raw_number = row.get(col_number, "") if col_number is not None else ""
+        raw_name = row.get(col_name, "")
+        number = "" if pd.isna(raw_number) else str(raw_number or "").strip()
+        name = "" if pd.isna(raw_name) else str(raw_name or "").strip()
+        if not name:
             continue
-        projects.append(make_project(pid, name, project_number=pid))
+        projects.append(make_project("", name, project_number=number))
 
     return ProjectIndex(projects)
 

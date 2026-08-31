@@ -132,10 +132,21 @@ class BusinessApiProjectRepositoryAdapter:
         )
         return self._authoritative_project(project_uid)
 
-    def create_project(self, *, project_uid: str, project_name: str) -> ProjectIdentity:
-        project_uid = str(project_uid or "").strip()
-        if not project_uid:
-            raise ValueError("project_uid is required")
+    def create_project(
+        self,
+        *,
+        project_name: str,
+        project_number: str = "",
+        project_uid: str = "",
+    ) -> ProjectIdentity:
+        """Create a project with an opaque UID and display-only project number.
+
+        ``project_uid`` remains an optional compatibility seam for typed internal
+        callers. User-entered project numbers are never promoted to identity.
+        """
+
+        project_uid = str(project_uid or "").strip() or f"project-{uuid.uuid4().hex}"
+        project_number = str(project_number or "").strip()
         self._client().commit_mutation(
             {
                 "operation": "upsert",
@@ -144,6 +155,7 @@ class BusinessApiProjectRepositoryAdapter:
                 "base_revision": 0,
                 "payload": {
                     "project_id": project_uid,
+                    "project_number": project_number,
                     "field_key": "project_info_project_name",
                     "new_value": str(project_name or "").strip(),
                     "source_window": "project_info",
@@ -1333,7 +1345,7 @@ def _project_identity(row: Mapping[str, Any]) -> ProjectIdentity:
     project_name = str(row.get("project_name") or row.get("name") or "")
     project_number = str(row.get("project_number") or project_uid).strip()
     explicit_parent_uid = str(row.get("explicit_parent_uid") or "").strip() or None
-    is_sub_row = bool(explicit_parent_uid)
+    is_sub_row = bool(row.get("is_sub_row")) or bool(explicit_parent_uid)
     return ProjectIdentity(
         project_uid=project_uid,
         project_number=project_number,

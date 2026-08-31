@@ -109,6 +109,53 @@ class FilterDropdownEditorTest(unittest.TestCase):
             ("project-1", "project_info_area_type", "building_area", "living_area")
         ]
 
+    def test_typed_multi_choice_emits_project_names_not_display_numbers(self):
+        choices = [
+            GridChoice("DISPLAY-1  Alpha Project", "Alpha Project"),
+            GridChoice("DISPLAY-2  Beta Project", "Beta Project"),
+        ]
+        grid = Grid(dropdown_provider=lambda _key, _row: choices)
+        self.addCleanup(grid.deleteLater)
+        row = GridRow(
+            row_id="flow-1",
+            record_id=1,
+            level=1,
+            cells={"recognized_project_name": "DISPLAY-1  Alpha Project"},
+            raw_cells={"recognized_project_name": "Alpha Project"},
+            semantic_edit_values={"recognized_project_name": "Alpha Project"},
+            editable_override={"recognized_project_name"},
+        )
+        grid.apply_state(rows=[row], mode=ViewMode.FLOW)
+        model = grid.grid_model()
+        column = next(
+            index
+            for index, item in enumerate(model.columns())
+            if item.key == "recognized_project_name"
+        )
+        index = model.index(0, column)
+        delegate = GridDelegate(lambda _key, _row: choices, grid)
+        editor = delegate.createEditor(grid, QStyleOptionViewItem(), index)
+        self.addCleanup(editor.deleteLater)
+        assert isinstance(editor, MultiFilterDropdownEditor)
+        editor.set_value("DISPLAY-1  Alpha Project | DISPLAY-2  Beta Project")
+        emitted = []
+        grid.cellEdited.connect(lambda *args: emitted.append(args))
+
+        delegate.setModelData(editor, model, index)
+
+        assert model.data(index, Qt.ItemDataRole.DisplayRole) == (
+            "DISPLAY-1  Alpha Project | DISPLAY-2  Beta Project"
+        )
+        assert model.data(index, model.SEMANTIC_EDIT_ROLE) == "Alpha Project | Beta Project"
+        assert emitted == [
+            (
+                "flow-1",
+                "recognized_project_name",
+                "Alpha Project",
+                "Alpha Project | Beta Project",
+            )
+        ]
+
     def test_plain_business_text_that_matches_a_system_label_is_not_canonicalized(self):
         grid = Grid()
         self.addCleanup(grid.deleteLater)

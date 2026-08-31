@@ -5088,9 +5088,11 @@ class GridMixin:
             return
         raw_tokens = list(row.raw_cells.get("raw_tokens") or [])
         raw_token = raw_tokens[0] if raw_tokens else row.cells.get("summary_project_name", "")
+        option_projects = []
         options = []
         if self._costflow_projects is not None:
-            options = [p.display for p in self._costflow_projects.parent_projects()]
+            option_projects = list(self._costflow_projects.parent_projects())
+            options = [project.display for project in option_projects]
         if not options:
             QMessageBox.information(self, _ui_t("ui.chrome.project_mapping"), _ui_t("ui.chrome.no_available_projects_in_project_table"))
             return
@@ -5104,7 +5106,11 @@ class GridMixin:
         )
         if not ok or not choice:
             return
-        project_id = choice.split()[0].strip()
+        try:
+            project_id = option_projects[options.index(choice)].project_id
+        except (ValueError, IndexError):
+            return
+        project_id = str(project_id or "").strip()
         if not project_id:
             return
         if hasattr(

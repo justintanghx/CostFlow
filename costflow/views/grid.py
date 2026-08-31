@@ -1569,14 +1569,16 @@ class GridDelegate(QStyledItemDelegate):
                 semantic_current = str(
                     index.model().data(index, GridModel.SEMANTIC_EDIT_ROLE) or ""
                 )
-                current = next(
-                    (
-                        choice.label
-                        for choice in typed_choices.values()
-                        if choice.semantic_value == semantic_current
-                    ),
-                    current,
-                )
+                labels_by_semantic = {
+                    choice.semantic_value: choice.label for choice in typed_choices.values()
+                }
+                semantic_tokens = [
+                    token.strip() for token in semantic_current.split("|") if token.strip()
+                ]
+                if semantic_tokens:
+                    current = " | ".join(
+                        labels_by_semantic.get(token, token) for token in semantic_tokens
+                    )
             want_multi = getattr(col, "multi_select", False)
             # 两层: 按行层级选单/多选下拉。
             #  识别项目名称: 无需拆分行(0)/流程行(1) 多选(可重构), 拆分科目行(3叶子) 单选(改本行项目)。
@@ -1588,7 +1590,10 @@ class GridDelegate(QStyledItemDelegate):
             elif col.key in ("sw_cost_code", "recognized_cost_code"):
                 want_multi = _lvl in (0, 2, 3)
             if want_multi:
-                return MultiFilterDropdownEditor(options, current, parent)
+                ed = MultiFilterDropdownEditor(options, current, parent)
+                ed._grid_choices = typed_choices
+                ed._grid_choice_mode = bool(typed_choices)
+                return ed
             ed = FilterDropdownEditor(options, current, parent)
             ed._grid_choices = typed_choices
             ed._grid_choice_mode = bool(typed_choices)
@@ -1611,6 +1616,19 @@ class GridDelegate(QStyledItemDelegate):
             return
         if isinstance(editor, (FilterDropdownEditor, MultiFilterDropdownEditor)):
             value = str(index.model().data(index, Qt.ItemDataRole.EditRole) or "")
+            choices = getattr(editor, "_grid_choices", {})
+            if choices:
+                semantic_value = str(index.model().data(index, GridModel.SEMANTIC_EDIT_ROLE) or "")
+                labels_by_semantic = {
+                    choice.semantic_value: choice.label for choice in choices.values()
+                }
+                semantic_tokens = [
+                    token.strip() for token in semantic_value.split("|") if token.strip()
+                ]
+                if semantic_tokens:
+                    value = " | ".join(
+                        labels_by_semantic.get(token, token) for token in semantic_tokens
+                    )
             editor.set_value(value)
             return
         if isinstance(editor, QComboBox):
@@ -1626,8 +1644,12 @@ class GridDelegate(QStyledItemDelegate):
         if isinstance(editor, (FilterDropdownEditor, MultiFilterDropdownEditor)):
             text = editor.currentText()
             choices = getattr(editor, "_grid_choices", {})
-            if text in choices:
-                value = choices[text]
+            if choices and text:
+                labels = [token.strip() for token in text.split("|") if token.strip()]
+                semantic_values = [
+                    choices[label].semantic_value if label in choices else label for label in labels
+                ]
+                value = GridChoice(text, " | ".join(semantic_values))
             elif getattr(editor, "_grid_choice_mode", False) and not text:
                 value = GridChoice("", "")
             else:

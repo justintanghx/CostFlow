@@ -45,7 +45,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from .constants import (
     CLOUD_AUTHORITY_DEVICE_SETTING_ALLOWLIST,
@@ -3725,8 +3725,8 @@ class MasterDataMirrorDAO:
         with self.db.transaction() as conn:
             existing_rows = conn.execute(
                 """
-                SELECT project_id, project_name, created_at, updated_at, revision,
-                       COALESCE(is_deleted,0) AS is_deleted
+                SELECT project_id, project_number, project_name, created_at, updated_at, revision,
+                       raw_json, COALESCE(is_deleted,0) AS is_deleted
                 FROM cloud_project_master
                 WHERE org_id=?
                 """,
@@ -3740,50 +3740,64 @@ class MasterDataMirrorDAO:
                 if int(r["is_deleted"] or 0) == 0
             }
             existing_by_id = {str(r["project_id"]): r for r in existing_rows}
-            existing_by_name: Dict[str, sqlite3.Row] = {}
+            existing_name_groups: Dict[str, list[sqlite3.Row]] = {}
             for row in existing_rows:
                 key = _normalize_master_name(row["project_name"])
                 if not key:
                     continue
-                current = existing_by_name.get(key)
-                if current is None:
-                    existing_by_name[key] = row
-                    continue
-                current_deleted = int(current["is_deleted"] or 0)
-                row_deleted = int(row["is_deleted"] or 0)
-                if row_deleted < current_deleted or (
-                    row_deleted == current_deleted
-                    and int(row["revision"] or 0) > int(current["revision"] or 0)
-                ):
-                    existing_by_name[key] = row
+                existing_name_groups.setdefault(key, []).append(row)
+            existing_by_name: Dict[str, sqlite3.Row] = {}
+            for key, matches in existing_name_groups.items():
+                if len(matches) > 1:
+                    raise ValueError(f"project_name_ambiguous:{key}")
+                existing_by_name[key] = matches[0]
 
             prepared: list = []  # [(pid, project_number, project_name, raw_json)]
             seen_targets: set = set()
+            seen_names: set = set()
             for item in staged:
                 name_key = _normalize_master_name(item["project_name"])
+                if name_key in seen_names:
+                    raise ValueError(f"project_name_duplicate_in_import:{name_key}")
+                seen_names.add(name_key)
                 matched = existing_by_name.get(name_key) if name_key else None
-                target_id = (
-                    str(matched["project_id"])
-                    if matched is not None
-                    else item["incoming_id"]
-                    if item["incoming_id"] in existing_by_id
-                    else item["incoming_id"]
-                ).strip()
-                if not target_id or target_id in seen_targets:
-                    continue
+                target_id = str(matched["project_id"]).strip() if matched is not None else ""
+                if not target_id and item["incoming_id"] in existing_by_id:
+                    target_id = item["incoming_id"]
+                if not target_id:
+                    # Non-empty IDs at this DAO boundary are already typed UIDs.
+                    # External workbooks are stripped to project_number by the
+                    # loader before they reach this method.
+                    target_id = item["incoming_id"] or f"project-{uuid.uuid4().hex}"
+                if target_id in seen_targets:
+                    raise ValueError(f"project_name_duplicate_in_import:{name_key}")
                 seen_targets.add(target_id)
-                raw = {
+                raw: Dict[str, Any] = {}
+                matched_row = existing_by_id.get(target_id)
+                if matched_row is not None:
+                    try:
+                        decoded = json.loads(matched_row["raw_json"] or "{}")
+                        if isinstance(decoded, dict):
+                            raw.update(decoded)
+                    except (TypeError, ValueError):
+                        pass
+                project_number = item["project_number"] or (
+                    str(matched["project_number"] or "").strip()
+                    if matched is not None
+                    else ""
+                )
+                raw.update({
                     "project_id": target_id,
-                    "project_number": item["project_number"],
+                    "project_number": project_number,
                     "project_name": item["project_name"],
                     "door_number": item["door_number"],
-                    "is_parent": item["is_parent"],
-                    "parent_id": item["parent_id"],
-                }
+                })
+                if item["parent_id"] is not None:
+                    raw["parent_id"] = str(item["parent_id"] or "").strip()
                 prepared.append(
                     (
                         target_id,
-                        item["project_number"],
+                        project_number,
                         item["project_name"],
                         json.dumps(raw, ensure_ascii=False, sort_keys=True),
                     )
@@ -4050,7 +4064,7 @@ class MasterDataMirrorDAO:
         *,
         project_number: Optional[str] = None,
         source: str = "manual",
-    ) -> None:
+    ) -> str:
         # source: 'manual'(默认,管理界面手动新增/修改) 或 'import'(从 Excel 导入)。
         # 来源标记供 ④自动重识别 与 ⑤导入不覆盖手动行 使用 (第二批 base)。
         # ★硬化 A3「导入不盖 NOW」: ON CONFLICT 末尾的 WHERE 让「内容没变」的 upsert 变成真·空操作
@@ -4058,25 +4072,43 @@ class MasterDataMirrorDAO:
         # 在 LWW 下越过别人较新的云端修改(owner 最担心的「陈旧导入悄悄覆盖」)。同理见 upsert_vendor /
         # CostCodeDictDAO.upsert。注: IS NOT 是 SQLite 的 null 安全不等比较。
         now = str(time.time())
-        pid = str(project_id or "").strip()
+        pid = str(project_id or "").strip() or f"project-{uuid.uuid4().hex}"
         name = str(project_name or "").strip()
         existing_number = None
+        existing_payload: Dict[str, Any] = {}
         existing = self.db.fetchone(
-            "SELECT project_number FROM cloud_project_master WHERE org_id=? AND project_id=?",
+            "SELECT project_number, raw_json FROM cloud_project_master "
+            "WHERE org_id=? AND project_id=?",
             (org_id, pid),
         )
         if existing is not None:
             existing_number = existing["project_number"]
+            try:
+                decoded = json.loads(existing["raw_json"] or "{}")
+                if isinstance(decoded, dict):
+                    existing_payload = decoded
+            except (TypeError, ValueError):
+                pass
         number = (
             str(project_number or "").strip()
             if project_number is not None
             else str(existing_number if existing_number is not None else pid).strip()
         )
-        payload = {"project_id": pid, "project_number": number, "project_name": name}
-        # parent_id: None → derive from project_number convention on read; a string (incl. "")
-        # → explicit 父子项目 override stored here (item 0b 父子项目完整编辑).
+        payload = dict(existing_payload)
+        payload.update(
+            {
+                "project_id": pid,
+                "project_number": number,
+                "project_name": name,
+            }
+        )
+        # parent_id is an explicit hidden parent UID. Project numbers never derive hierarchy.
         if parent_id is not None:
-            payload["parent_id"] = str(parent_id).strip()
+            explicit_parent = str(parent_id or "").strip()
+            if explicit_parent:
+                payload["parent_id"] = explicit_parent
+            else:
+                payload.pop("parent_id", None)
         raw = json.dumps(payload, ensure_ascii=False, sort_keys=True)
         with self.db.transaction() as conn:
             conn.execute(
@@ -4100,6 +4132,47 @@ class MasterDataMirrorDAO:
                    OR COALESCE(cloud_project_master.is_deleted, 0) <> 0
                 """,
                 (org_id, pid, number, name, raw, source, now, now),
+            )
+        return pid
+
+    def set_project_sub_row(self, org_id: str, project_id: str, is_sub_row: bool) -> None:
+        """Persist presentation hierarchy without inventing a business parent UID."""
+        now = str(time.time())
+        pid = str(project_id or "").strip()
+        with self.db.transaction() as conn:
+            row = conn.execute(
+                "SELECT project_number, project_name, raw_json FROM cloud_project_master "
+                "WHERE org_id=? AND project_id=?",
+                (org_id, pid),
+            ).fetchone()
+            if row is None:
+                return
+            try:
+                payload = json.loads(row["raw_json"] or "{}")
+                if not isinstance(payload, dict):
+                    payload = {}
+            except (TypeError, ValueError):
+                payload = {}
+            payload.update(
+                project_id=pid,
+                project_number=str(row["project_number"] or pid).strip(),
+                project_name=str(row["project_name"] or ""),
+                is_sub_row=bool(is_sub_row),
+            )
+            if (
+                not str(payload.get("parent_id") or "").strip()
+                or payload.get("parent_id") == "__child__"
+            ):
+                payload.pop("parent_id", None)
+            raw = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+            conn.execute(
+                """
+                UPDATE cloud_project_master
+                SET raw_json=?, updated_at=?, revision=revision+1,
+                    is_deleted=0, deleted_at=NULL
+                WHERE org_id=? AND project_id=?
+                """,
+                (raw, now, org_id, pid),
             )
 
     def update_project_number(self, org_id: str, project_id: str, project_number: str) -> None:

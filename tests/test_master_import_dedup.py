@@ -84,6 +84,61 @@ class MasterImportDedupTest(unittest.TestCase):
         self.assertEqual(res.vendors_added, 1)
         self.assertEqual(res.vendors_updated, 1)
 
+    def test_project_renumber_reuses_name_uid_and_new_project_gets_opaque_uid(self):
+        first = ProjectIndex(
+            [Project(project_id="", name="100 Main St", project_number="S0001")]
+        )
+        self._import(first, self._vendors([]))
+        first_row = self.dao.list_projects(LOCAL_ORG_ID)[0]
+        hidden_uid = first_row["project_id"]
+        self.assertTrue(hidden_uid.startswith("project-"))
+        self.assertNotEqual(hidden_uid, "S0001")
+
+        second = ProjectIndex(
+            [Project(project_id="S9999", name="  100   MAIN st ", project_number="S9999")]
+        )
+        result = self._import(second, self._vendors([]))
+        row = self.dao.list_projects(LOCAL_ORG_ID)[0]
+        self.assertEqual(result.projects_added, 0)
+        self.assertEqual(result.projects_updated, 1)
+        self.assertEqual(row["project_id"], hidden_uid)
+        self.assertEqual(row["project_number"], "S9999")
+
+    def test_duplicate_project_names_in_one_file_fail_closed(self):
+        projects = ProjectIndex(
+            [
+                Project(project_id="S1", name="Duplicate Name"),
+                Project(project_id="S2", name=" duplicate   name "),
+            ]
+        )
+        with self.assertRaisesRegex(ValueError, "project_name_duplicate_in_import"):
+            self._import(projects, self._vendors([]))
+        self.assertEqual(self.dao.list_projects(LOCAL_ORG_ID), [])
+
+    def test_soft_deleted_project_is_revived_with_same_uid_and_keeps_missing_number(self):
+        self._import(
+            ProjectIndex(
+                [Project(project_id="", name="100 Main St", project_number="S0001")]
+            ),
+            self._vendors([]),
+        )
+        original = self.dao.list_projects(LOCAL_ORG_ID)[0]
+        hidden_uid = str(original["project_id"])
+        self.dao.soft_delete_project(LOCAL_ORG_ID, hidden_uid)
+
+        result = self._import(
+            ProjectIndex(
+                [Project(project_id="", name=" 100   MAIN st ", project_number="")]
+            ),
+            self._vendors([]),
+        )
+
+        self.assertEqual(result.projects_added, 0)
+        self.assertEqual(result.projects_updated, 1)
+        revived = self.dao.list_projects(LOCAL_ORG_ID)[0]
+        self.assertEqual(revived["project_id"], hidden_uid)
+        self.assertEqual(revived["project_number"], "S0001")
+
 
 if __name__ == "__main__":
     unittest.main()

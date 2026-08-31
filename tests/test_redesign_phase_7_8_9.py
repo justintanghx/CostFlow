@@ -302,6 +302,24 @@ class RedesignPhase789Test(unittest.TestCase):
         self.assertEqual(single_preview.sheets[0].project.project_id, "P2")
         self.assertEqual(single_preview.sheets[0].project.method, "manual_confirmed_project")
 
+    def test_budget_sheet_matches_unique_name_not_number_or_hidden_uid(self):
+        self.db.execute(
+            "UPDATE cloud_project_master SET project_number='S0062' WHERE project_id='P1'"
+        )
+        service = ProjectBudgetImportService(self.db, None)
+        frame = pd.DataFrame([["Cost Code", "Budget"], ["01-00-0010", 10]])
+
+        assert service.preview_sheet("Project One", frame).project.project_id == "P1"
+        assert service.preview_sheet("Project", frame).project.state == "unmatched"
+        assert service.preview_sheet("S0062", frame).project.state == "unmatched"
+        assert service.preview_sheet("P1", frame).project.state == "unmatched"
+
+        self.db.execute(
+            "INSERT INTO cloud_project_master(org_id,project_id,project_name,created_at,updated_at) "
+            "VALUES('local','P1-duplicate',' project   one ','1','1')"
+        )
+        assert service.preview_sheet("Project One", frame).project.state == "ambiguous"
+
     def test_analysis_flow_groupings(self):
         self.seed_flow_data()
         presenter = UnifiedAnalysisPresenter(self.db, self.cost_codes())

@@ -993,7 +993,7 @@ class EditingMixin:
         try:
             from costflow.db import MasterDataMirrorDAO
             from costflow.master_data_sync import LOCAL_ORG_ID
-            from costflow.services.master_data_edit import derive_parent_id, name_conflict
+            from costflow.services.master_data_edit import name_conflict
             from costflow.services.project_views import (
                 PROFILE_EDITABLE_FIELDS,
                 ProjectProfileService,
@@ -1011,11 +1011,7 @@ class EditingMixin:
                 QMessageBox.warning(self, _ui_t("ui.chrome.project_info"), _ui_t("ui.controller.editing.v2_save_project_info_draft_field.message_2").format(project_name=project_name))
                 self._v2_refresh_grid()
                 return
-            parent = (
-                derive_parent_id(project_number) or "__child__"
-                if str(draft.get("is_sub_row") or "").strip() == "子行"
-                else ""
-            )
+            is_sub_row = str(draft.get("is_sub_row") or "").strip() == "子行"
             if not project_id:
                 project_id = f"project-{uuid.uuid4().hex}"
                 draft["project_id"] = project_id
@@ -1023,9 +1019,10 @@ class EditingMixin:
                 LOCAL_ORG_ID,
                 project_id,
                 project_name,
-                parent,
+                None,
                 project_number=project_number,
             )
+            dao.set_project_sub_row(LOCAL_ORG_ID, project_id, is_sub_row)
             profile = ProjectProfileService(self._costflow_db)
             for key, val in list(draft.items()):
                 if (
@@ -1212,7 +1209,7 @@ class EditingMixin:
 
         from costflow.db import MasterDataMirrorDAO
         from costflow.master_data_sync import LOCAL_ORG_ID
-        from costflow.services.master_data_edit import derive_parent_id, name_conflict
+        from costflow.services.master_data_edit import name_conflict
 
         dao = MasterDataMirrorDAO(self._costflow_db)
         rows = list(dao.list_projects(LOCAL_ORG_ID))
@@ -1247,8 +1244,7 @@ class EditingMixin:
                 dao.upsert_project(LOCAL_ORG_ID, project_id, new_name, explicit_parent)
             elif col_key == "project_info_is_sub_row":
                 is_child = str(new or "").strip() == "子行"
-                parent = (derive_parent_id(cur_number) or "__child__") if is_child else ""
-                dao.upsert_project(LOCAL_ORG_ID, project_id, cur_name, parent)
+                dao.set_project_sub_row(LOCAL_ORG_ID, project_id, is_child)
             elif col_key == "project_info_project_id":
                 new_number = str(new or "").strip()
                 if new_number == cur_number:

@@ -19,7 +19,6 @@ from typing import Any
 
 from costflow.db import open_db
 from costflow.master_data_sync import LOCAL_ORG_ID
-from costflow.services.master_data_edit import derive_parent_id
 from costflow.services.project_views import (
     FIELD_OVERRIDE_PENDING_COST,
     FIELD_OVERRIDE_PENDING_COST_NOTE,
@@ -2511,11 +2510,15 @@ class SQLiteBusinessRepository:
         project_number = str(row["project_number"] or project_uid).strip()
         project_name = str(row["project_name"] or "")
         payload = _json_dict(row["raw_json"])
-        parent_id = (derive_parent_id(project_number) or "__child__") if is_sub_row else ""
         payload["project_id"] = str(project_uid or "").strip()
         payload["project_number"] = project_number
         payload["project_name"] = project_name
-        payload["parent_id"] = parent_id
+        payload["is_sub_row"] = bool(is_sub_row)
+        if (
+            not str(payload.get("parent_id") or "").strip()
+            or payload.get("parent_id") == "__child__"
+        ):
+            payload.pop("parent_id", None)
         self.db.execute(
             """
             UPDATE cloud_project_master

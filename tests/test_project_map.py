@@ -45,7 +45,7 @@ class ProjectFamilyCollapseTest(unittest.TestCase):
             {"uuid-a", "uuid-b"},
         )
 
-    def test_exact_duplicate_name_within_one_project_family_collapses_to_parent(self):
+    def test_exact_duplicate_name_within_one_number_family_is_ambiguous(self):
         parent = Project("uuid-parent", "Shared Site", is_parent=True, project_number="S0143")
         child = Project(
             "uuid-child",
@@ -57,8 +57,11 @@ class ProjectFamilyCollapseTest(unittest.TestCase):
 
         match = ProjectIndex([parent, child]).resolve_one("Shared Site")
 
-        self.assertIs(match.matched, parent)
-        self.assertFalse(match.ambiguous)
+        self.assertIsNone(match.matched)
+        self.assertEqual(
+            {project.project_id for project in match.ambiguous},
+            {"uuid-parent", "uuid-child"},
+        )
 
     def test_normalized_hits_keep_2_1_27_master_order_without_exact_preemption(self):
         projects = [
@@ -116,8 +119,8 @@ class ProjectFamilyCollapseTest(unittest.TestCase):
             {"uuid-a", "uuid-b-child"},
         )
 
-    def test_parent_with_children_collapses_to_parent_not_ambiguous(self):
-        # 同门牌号的 父 + -00 + 子项目 → 视为一个项目家族，识别到父项目(不标多义)。
+    def test_same_door_number_family_stays_ambiguous(self):
+        # 项目编号仅用于显示；同门牌号的多条项目仍须由项目名称消歧。
         idx = ProjectIndex(
             [
                 Project("S0069", "20860 McClellan Rd", door_number="20860", is_parent=True),
@@ -131,9 +134,11 @@ class ProjectFamilyCollapseTest(unittest.TestCase):
             ]
         )
         m = idx.resolve_one("20860")
-        self.assertIsNotNone(m.matched)
-        self.assertEqual(m.matched.project_id, "S0069")
-        self.assertFalse(m.ambiguous)
+        self.assertIsNone(m.matched)
+        self.assertEqual(
+            {project.project_id for project in m.ambiguous},
+            {"S0069", "S0069-00", "S0069-01", "S0069-02"},
+        )
 
     def test_different_projects_same_door_stay_ambiguous(self):
         idx = ProjectIndex(

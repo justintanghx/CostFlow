@@ -1003,7 +1003,7 @@ def test_postgres_read_model_provider_reads_cloud_master_and_source_rows() -> No
     assert source_rows["has_more"] is True
 
 
-def test_postgres_project_master_exposes_derived_parent_for_sub_rows() -> None:
+def test_postgres_project_master_does_not_derive_parent_from_project_number() -> None:
     from business_api.postgres_read_models import PostgresReadModelProvider
 
     provider = PostgresReadModelProvider(
@@ -1019,7 +1019,9 @@ def test_postgres_project_master_exposes_derived_parent_for_sub_rows() -> None:
         ],
     )
 
-    assert provider.project_master()[0]["explicit_parent_uid"] == "S0069-00"
+    row = provider.project_master()[0]
+    assert row["explicit_parent_uid"] == ""
+    assert row["is_sub_row"] is False
 
 
 def test_flow_detail_exposes_projection_parents_as_groups() -> None:
@@ -1116,21 +1118,28 @@ def test_flow_authoritative_footer_sums_the_cent_values_published_to_the_grid() 
     assert totals == {"flow_amount": 0.01, "split_amount": 0.02}
 
 
-def test_postgres_project_info_uses_exact_2_2_0_leading_zero_subrow_convention() -> None:
+def test_postgres_project_info_uses_only_explicit_subrow_metadata() -> None:
     from business_api.postgres_read_models import _project_is_sub_row
 
     assert _project_is_sub_row(
         {
             "project_id": "S0069-01",
             "project_number": "S0069-01",
-            "project_raw_json": {},
+            "project_raw_json": {"is_sub_row": True},
         }
     )
     assert not _project_is_sub_row(
         {
-            "project_id": "S0069-00",
-            "project_number": "S0069-00",
+            "project_id": "S0069-01",
+            "project_number": "S0069-01",
             "project_raw_json": {},
+        }
+    )
+    assert _project_is_sub_row(
+        {
+            "project_id": "project-child",
+            "project_number": "DISPLAY-ONLY",
+            "project_raw_json": {"parent_id": "project-parent"},
         }
     )
 

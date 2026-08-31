@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import uuid
 from dataclasses import dataclass
 from typing import Dict, Iterable, List, Mapping, Optional
 
@@ -25,8 +26,41 @@ from .project_map import (
 )
 from .schema import Record
 
-
 LOCAL_ORG_ID = "local"
+
+
+def _normalized_project_name(value: object) -> str:
+    return " ".join(str(value or "").casefold().split())
+
+
+def _unique_projects_by_name(rows: Iterable[object]) -> Dict[str, object]:
+    by_name: Dict[str, object] = {}
+    for row in rows:
+        try:
+            name = row["project_name"]
+        except (KeyError, IndexError, TypeError):
+            name = getattr(row, "name", "")
+        key = _normalized_project_name(name)
+        if not key:
+            continue
+        if key in by_name:
+            raise ValueError(f"project_name_ambiguous:{key}")
+        by_name[key] = row
+    return by_name
+
+
+def _validated_incoming_projects(project_index) -> list[tuple[str, object]]:
+    incoming: list[tuple[str, object]] = []
+    seen: set[str] = set()
+    for project in getattr(project_index, "all", []):
+        key = _normalized_project_name(getattr(project, "name", ""))
+        if not key:
+            raise ValueError("project_name_required")
+        if key in seen:
+            raise ValueError(f"project_name_duplicate_in_import:{key}")
+        seen.add(key)
+        incoming.append((key, project))
+    return incoming
 
 
 def load_projects_from_db(db: Database, org_id: str = LOCAL_ORG_ID) -> ProjectIndex:
@@ -149,15 +183,45 @@ def preview_master_import(
                     deleted += 1
         return added, changed, deleted
 
-    p_add, p_chg, p_del = _scan(
-        list(dao.list_projects(org_id)),
-        project_index,
-        "project_id",
-        "name",
-        "project_id",
-        "project_name",
-        "项目",
-    )
+    existing_projects = list(dao.list_projects(org_id, include_deleted=True))
+    projects_by_name = _unique_projects_by_name(existing_projects)
+    incoming_projects = _validated_incoming_projects(project_index)
+    incoming_names = {key for key, _project in incoming_projects}
+    p_add = p_chg = 0
+    for key, project in incoming_projects:
+        existing = projects_by_name.get(key)
+        if existing is None:
+            p_add += 1
+            continue
+        if _is_manual(existing):
+            continue
+        old_name = str(existing["project_name"] or "").strip()
+        old_number = str(existing["project_number"] or "").strip()
+        new_name = str(getattr(project, "name", "") or "").strip()
+        new_number = (
+            str(getattr(project, "project_number", "") or "").strip()
+            or old_number
+        )
+        if old_name != new_name or old_number != new_number:
+            p_chg += 1
+            if len(samples) < 50:
+                samples.append(
+                    (
+                        "项目",
+                        str(existing["project_id"]),
+                        f"{old_number} {old_name}".strip(),
+                        f"{new_number} {new_name}".strip(),
+                    )
+                )
+    p_del = 0
+    if mode == "replace":
+        for row in existing_projects:
+            if int(row["is_deleted"] or 0) != 0:
+                continue
+            if _is_manual(row):
+                continue
+            if _normalized_project_name(row["project_name"]) not in incoming_names:
+                p_del += 1
     v_add, v_chg, v_del = _scan(
         list(dao.list_vendors(org_id)),
         vendor_index,
@@ -204,27 +268,38 @@ def import_master_indexes(
         except (KeyError, IndexError, TypeError):
             return False
 
-    existing_p = list(dao.list_projects(org_id))
-    manual_p = {str(r["project_id"]).strip() for r in existing_p if _is_manual(r)}
-    known_p = {str(r["project_id"]).strip() for r in existing_p}  # 库里已存在的 id → 判新增/更新
+    existing_p = list(dao.list_projects(org_id, include_deleted=True))
+    projects_by_name = _unique_projects_by_name(existing_p)
+    validated_projects = _validated_incoming_projects(project_index)
     p_added = 0
     p_updated = 0
-    incoming_p = set()
-    for p in getattr(project_index, "all", []):
-        pid = str(p.project_id).strip()
+    incoming_p: set[str] = set()
+    for name_key, p in validated_projects:
+        existing = projects_by_name.get(name_key)
+        pid = str(existing["project_id"]).strip() if existing is not None else ""
+        if not pid:
+            pid = f"project-{uuid.uuid4().hex}"
         incoming_p.add(pid)
-        if pid in manual_p:
-            continue  # 手动行 → 不覆盖
-        if pid in known_p:
+        if existing is not None and _is_manual(existing):
+            if int(existing["is_deleted"] or 0) == 0:
+                continue  # 活跃手动行 → 不覆盖
+            raise ValueError("project_name_manual_deleted_requires_restore")
+        if existing is not None:
             p_updated += 1
         else:
             p_added += 1
-            known_p.add(pid)  # 同一文件内重复 id, 后续算更新, 不重复计新增
         dao.upsert_project(
             org_id,
-            p.project_id,
+            pid,
             p.name,
-            project_number=getattr(p, "project_number", None),
+            project_number=(
+                str(getattr(p, "project_number", "") or "").strip()
+                or (
+                    str(existing["project_number"] or "").strip()
+                    if existing is not None
+                    else ""
+                )
+            ),
             source="import",
         )
     p_up = p_added + p_updated
@@ -232,7 +307,7 @@ def import_master_indexes(
     if mode == "replace":
         for row in existing_p:
             pid = str(row["project_id"]).strip()
-            if pid in incoming_p or _is_manual(row):
+            if int(row["is_deleted"] or 0) != 0 or pid in incoming_p or _is_manual(row):
                 continue  # 文件里有 或 手动行 → 不软删
             dao.soft_delete_project(org_id, row["project_id"])
             p_del += 1

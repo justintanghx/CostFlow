@@ -15,7 +15,7 @@ from typing import Any
 from ..db import AuditLogDAO, ConflictLogDAO, Database, MasterDataMirrorDAO, SyncQueueDAO
 from ..master_data_sync import LOCAL_ORG_ID
 from . import conflict_resolution
-from .master_data_edit import ProjectMasterRecord, derive_parent_id
+from .master_data_edit import ProjectMasterRecord
 from .permissions import ACTION_EDIT_BUSINESS, PermissionService
 from .ports import (
     AuditEvent,
@@ -60,7 +60,7 @@ def _project_identity(row) -> ProjectIdentity:
         project_number=record.project_number,
         project_name=record.project_name,
         explicit_parent_uid=record.explicit_parent,
-        is_sub_row=bool(record.explicit_parent or derive_parent_id(record.project_number)),
+        is_sub_row=record.is_sub_row,
     )
 
 
@@ -132,9 +132,8 @@ class SQLiteProjectRepositoryAdapter(ProjectReadPort, ProjectMutationPort):
     def set_project_sub_row(self, *, project_uid: str, is_sub_row: bool) -> ProjectIdentity:
         start = time.perf_counter()
         try:
-            current = self._require(project_uid)
-            parent = (derive_parent_id(current.project_number) or "__child__") if is_sub_row else ""
-            self.dao.upsert_project(self.org_id, current.project_uid, current.project_name, parent)
+            self._require(project_uid)
+            self.dao.set_project_sub_row(self.org_id, project_uid, is_sub_row)
             return self._require(project_uid)
         finally:
             _emit_perf("repository.project.write", start=start, operation="set_project_sub_row")

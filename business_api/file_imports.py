@@ -389,8 +389,16 @@ def _parse_table_rows(
 
 
 PROJECT_MASTER_ALIASES = {
-    "project_id": ("project id", "project_id", "项目编号", "项目id"),
-    "project_number": ("project number", "project_number", "项目编号", "编号"),
+    "project_id": ("project uid", "project_uid", "项目uid"),
+    "project_number": (
+        "project number",
+        "project_number",
+        "project id",
+        "project_id",
+        "项目编号",
+        "项目id",
+        "编号",
+    ),
     "project_name": ("project name", "project", "项目名称", "项目"),
 }
 
@@ -614,12 +622,12 @@ async def apply_business_file_import(
                 await lock_cost_code_dictionary(cur)
             project_ids: list[str] = []
             request_scope: dict[str, Any] = {}
+            rows_imported = await _apply_rows(cur, parsed, user=user)
             if parsed.import_type == "project_master":
                 project_ids, request_scope = await _project_master_import_job_scope(
                     cur,
                     parsed.rows,
                 )
-            rows_imported = await _apply_rows(cur, parsed, user=user)
             await cur.execute(
                 """
                 update business_revisions
@@ -821,42 +829,39 @@ async def _project_master_import_job_scope(
     cur: Any,
     rows: list[dict[str, Any]],
 ) -> tuple[list[str], dict[str, Any]]:
-    """Freeze source rows affected by old or imported project identities."""
+    """Freeze affected records after names have resolved to authoritative UIDs."""
 
-    project_ids = sorted(
-        {
-            project_id
-            for row in rows
-            if (
-                project_id := _text(row.get("project_id"))
-                or _normalized_id(row.get("project_name") or row.get("project_id"))
-            )
-        }
-    )
-    if not project_ids:
+    names = {
+        " ".join(_text(row.get("project_name")).casefold().split())
+        for row in rows
+        if _text(row.get("project_name"))
+    }
+    if not names:
         return [], {"source_records": []}
 
     await cur.execute(
         """select project_id,project_name
         from cloud_project_master
-        where org_id=%s and project_id=any(%s::text[])
+        where org_id=%s and coalesce(is_deleted,0)=0
         order by project_id""",
-        (ORG_ID, project_ids),
+        (ORG_ID,),
     )
-    # Project names are the sole business identity used to decide which source
-    # records must be re-recognised.  ``project_number`` is display/master-data
-    # structure only; treating it as a source token would reintroduce the same
-    # cross-project matching path that the authoritative resolver rejects.
-    tokens = {
-        _text(row.get("project_name")).casefold()
-        for row in await cur.fetchall()
-        if _text(row.get("project_name"))
-    }
-    tokens.update(
-        _text(row.get("project_name")).casefold()
-        for row in rows
-        if _text(row.get("project_name"))
+    master_rows = [dict(row) for row in await cur.fetchall()]
+    matched_rows = [
+        row
+        for row in master_rows
+        if " ".join(_text(row.get("project_name")).casefold().split()) in names
+    ]
+    by_name: dict[str, list[dict[str, Any]]] = {}
+    for row in matched_rows:
+        key = " ".join(_text(row.get("project_name")).casefold().split())
+        by_name.setdefault(key, []).append(row)
+    if any(len(matches) > 1 for matches in by_name.values()):
+        raise ValueError("project_name_ambiguous")
+    project_ids = sorted(
+        _text(row.get("project_id")) for row in matched_rows if _text(row.get("project_id"))
     )
+    tokens = sorted(names)
     await cur.execute(
         """select distinct affected.source_key,affected.record_key
         from (
@@ -875,10 +880,10 @@ async def _project_master_import_job_scope(
           ]) candidate(value)
           cross join lateral regexp_split_to_table(candidate.value, '\\|') token(value)
           where source.org_id=%s and coalesce(source.is_deleted,0)=0
-            and lower(trim(token.value))=any(%s::text[])
+            and lower(regexp_replace(trim(token.value), '\\s+', ' ', 'g'))=any(%s::text[])
         ) affected
         order by affected.source_key,affected.record_key""",
-        (ORG_ID, project_ids, ORG_ID, sorted(tokens)),
+        (ORG_ID, project_ids, ORG_ID, tokens),
     )
     records = [dict(row) for row in await cur.fetchall()]
     if records:
@@ -987,14 +992,65 @@ async def _resolve_vendor_id(cur: Any, value: Any) -> str:
 async def _apply_project_master(cur: Any, rows: list[dict[str, Any]]) -> int:
     if any(not _text(row.get("project_name")) for row in rows):
         raise ValueError("project_name_required")
+    normalized_names = [
+        " ".join(_text(row.get("project_name")).casefold().split()) for row in rows
+    ]
+    if len(normalized_names) != len(set(normalized_names)):
+        raise ValueError("project_name_duplicate_in_import")
+
+    await cur.execute(
+        """select project_id,project_number,project_name,raw_json,source,revision,is_deleted
+        from cloud_project_master
+        where org_id=%s
+        for update""",
+        (ORG_ID,),
+    )
+    existing_by_name: dict[str, list[dict[str, Any]]] = {}
+    for existing_row in await cur.fetchall():
+        existing = dict(existing_row)
+        key = " ".join(_text(existing.get("project_name")).casefold().split())
+        if key:
+            existing_by_name.setdefault(key, []).append(existing)
+    if any(len(existing_by_name.get(key, [])) > 1 for key in normalized_names):
+        raise ValueError("project_name_ambiguous")
+
     count = 0
     now = _now()
-    for row in rows:
+    for row, name_key in zip(rows, normalized_names, strict=True):
         name = _text(row.get("project_name"))
-        project_id = _text(row.get("project_id")) or _normalized_id(name)
-        if not project_id:
-            raise ValueError("project_identity_invalid")
-        number = _text(row.get("project_number") or row.get("project_id") or project_id)
+        matches = existing_by_name.get(name_key, [])
+        existing = matches[0] if matches else {}
+        if _text(existing.get("source")) == "manual":
+            if int(existing.get("is_deleted") or 0) != 0:
+                raise ValueError("project_name_manual_deleted_requires_restore")
+            # Active manual master data remains authoritative.  Its UID can be
+            # used by the rest of this import, but the file must not overwrite
+            # the user's number, spelling or metadata.
+            continue
+        project_id = _text(existing.get("project_id")) or f"project-{uuid.uuid4().hex}"
+        number = (
+            _text(row.get("project_number") or row.get("project_id"))
+            or _text(existing.get("project_number"))
+        )
+        raw = existing.get("raw_json") or {}
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw or "{}")
+            except (TypeError, ValueError):
+                raw = {}
+        raw = dict(raw) if isinstance(raw, dict) else {}
+        raw.update(
+            {
+                key: value
+                for key, value in row.items()
+                if key not in {"project_id", "project_number", "project_name"}
+            }
+        )
+        raw.update(
+            project_id=project_id,
+            project_number=number,
+            project_name=name,
+        )
         await cur.execute(
             """
             insert into cloud_project_master(
@@ -1013,7 +1069,7 @@ async def _apply_project_master(cur: Any, rows: list[dict[str, Any]]) -> int:
                 deleted_at = null
             returning revision
             """,
-            (ORG_ID, project_id, number, name, _json(row), now, now),
+            (ORG_ID, project_id, number, name, _json(raw), now, now),
         )
         revision_row = await cur.fetchone()
         revision = int(revision_row["revision"]) if revision_row else 1
@@ -1034,6 +1090,15 @@ async def _apply_project_master(cur: Any, rows: list[dict[str, Any]]) -> int:
             (f"project_master:{project_id}", revision, project_id),
         )
         count += 1
+        existing_by_name[name_key] = [
+            {
+                "project_id": project_id,
+                "project_number": number,
+                "project_name": name,
+                "raw_json": raw,
+                "revision": revision,
+            }
+        ]
     return count
 
 

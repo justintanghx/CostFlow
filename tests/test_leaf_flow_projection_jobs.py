@@ -1723,7 +1723,7 @@ def test_cloud_project_exact_name_adapter_rejects_cross_family_duplicates() -> N
     assert recognition_index.resolve_one("LOT 1").ambiguous
 
 
-def test_cloud_project_recognition_adapter_collapses_same_family_duplicate_name() -> None:
+def test_cloud_project_recognition_adapter_rejects_same_number_family_duplicate_name() -> None:
     project_rows = [
         {
             "project_id": "project-parent",
@@ -1742,9 +1742,11 @@ def test_cloud_project_recognition_adapter_collapses_same_family_duplicate_name(
     project_index, identities = _project_recognition_authority_from_rows(project_rows)
     match = project_index.resolve_one("Shared Site")
 
-    assert match.matched is not None
-    assert identities[match.matched.project_id]["project_id"] == "project-parent"
-    assert not match.ambiguous
+    assert match.matched is None
+    assert match.ambiguous
+    assert {
+        identities[project.project_id]["project_id"] for project in match.ambiguous
+    } == {"project-parent", "project-child"}
 
 
 def test_cloud_project_recognition_uses_2_1_27_name_labels_and_returns_stable_ids() -> None:

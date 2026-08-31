@@ -557,6 +557,7 @@ class PostgresReadModelProvider:
                 "project_number": _text(row.get("project_number") or row.get("project_uid")),
                 "project_name": _text(row.get("project_name")),
                 "explicit_parent_uid": _project_parent_uid(row),
+                "is_sub_row": _project_is_sub_row(row),
                 "revision": _int(row.get("revision")),
             }
             for row in rows
@@ -3452,21 +3453,20 @@ def _summary_values(
 
 def _project_is_sub_row(row: Mapping[str, Any]) -> bool:
     raw = _json_dict(row.get("project_raw_json"))
-    if "parent_id" in raw:
-        return bool(_text(raw.get("parent_id")))
-    from costflow.project_map import derive_parent_id
-
-    number = _text(row.get("project_number") or row.get("project_id"))
-    return bool(derive_parent_id(number))
+    raw_flag = raw.get("is_sub_row")
+    if isinstance(raw_flag, bool):
+        return raw_flag
+    if _text(raw_flag).casefold() in {"1", "true", "yes", "on", "子行"}:
+        return True
+    return bool(_project_parent_uid(row)) or _text(raw.get("parent_id")) == "__child__"
 
 
 def _project_parent_uid(row: Mapping[str, Any]) -> str:
     raw = _json_dict(row.get("project_raw_json"))
-    if "parent_id" in raw:
-        return _text(raw.get("parent_id"))
-    from costflow.project_map import derive_parent_id
-
-    return _text(derive_parent_id(_text(row.get("project_number") or row.get("project_id"))))
+    parent_uid = _text(raw.get("parent_id"))
+    if parent_uid and parent_uid != "__child__":
+        return parent_uid
+    return ""
 
 
 def _effective_show_in_cost_summary(row: Mapping[str, Any]) -> str:

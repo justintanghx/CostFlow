@@ -2460,17 +2460,13 @@ class AnalysisMixin:
         dao = MasterDataMirrorDAO(self._costflow_db)
         title = _ui_t("ui.controller.analysis.v2_master_add_row.title")
         rows = list(dao.list_projects(LOCAL_ORG_ID))
-        existing_ids = {str(r["project_id"]) for r in rows}
         existing_names = [str(r["project_name"] or "") for r in rows]
-        new_id, ok = QInputDialog.getText(self, title, _ui_t("ui.controller.analysis.v2_master_add_row.prompt"))
+        project_number, ok = QInputDialog.getText(self, title, _ui_t("ui.controller.analysis.v2_master_add_row.prompt"))
         if not ok:
             return
-        new_id = str(new_id or "").strip()
-        if not new_id:
+        project_number = str(project_number or "").strip()
+        if not project_number:
             QMessageBox.warning(self, title, _ui_t("master.project.add.id_required"))
-            return
-        if new_id in existing_ids:
-            QMessageBox.warning(self, title, _ui_t("ui.controller.analysis.v2_master_add_row.message").format(project_id=new_id))
             return
         new_name, ok = QInputDialog.getText(self, title, _ui_t("ui.controller.analysis.v2_master_add_row.prompt_2"))
         if not ok:
@@ -2480,7 +2476,13 @@ class AnalysisMixin:
             QMessageBox.warning(self, title, _ui_t("ui.controller.analysis.v2_master_add_row.message_2").format(project_name=new_name))
             return
         try:
-            dao.upsert_project(LOCAL_ORG_ID, new_id, new_name, "")  # 默认顶层(非子行)
+            new_id = dao.upsert_project(
+                LOCAL_ORG_ID,
+                "",
+                new_name,
+                "",
+                project_number=project_number,
+            )
         except Exception as e:
             QMessageBox.warning(self, title, _ui_error_message('ui.controller.analysis.v2_master_add_row.message_3', e, context='analysis._v2_master_add_row'))
             return
@@ -2597,15 +2599,15 @@ class AnalysisMixin:
             from costflow.services.i18n import t
 
             title = t("master.project.add.title")
-            project_id, accepted = QInputDialog.getText(
+            project_number, accepted = QInputDialog.getText(
                 self,
                 title,
                 t("master.project.add.id_prompt"),
             )
             if not accepted:
                 return True
-            project_id = str(project_id or "").strip()
-            if not project_id:
+            project_number = str(project_number or "").strip()
+            if not project_number:
                 QMessageBox.warning(self, title, t("master.project.add.id_required"))
                 return True
             project_name, accepted = QInputDialog.getText(
@@ -2615,6 +2617,7 @@ class AnalysisMixin:
             )
             if not accepted:
                 return True
+            project_id = f"project-{uuid.uuid4().hex}"
             self._v2_submit_authoritative_action(
                 operation="upsert",
                 entity_type="project_master",
@@ -2622,7 +2625,7 @@ class AnalysisMixin:
                 create=True,
                 payload={
                     "project_id": project_id,
-                    "project_number": project_id,
+                    "project_number": project_number,
                     "field_key": "project_info_project_name",
                     "new_value": str(project_name or "").strip(),
                     "source_window": "project_info",
@@ -2637,7 +2640,7 @@ class AnalysisMixin:
 
             if not business_api_read_models_enabled(self._costflow_db):
                 return False
-            project_id, accepted = QInputDialog.getText(self, _ui_t('project.add.title'), _ui_t('project.add.project_id.prompt'))
+            project_number, accepted = QInputDialog.getText(self, _ui_t('project.add.title'), _ui_t('project.add.project_id.prompt'))
             if not accepted:
                 return True
             project_name, accepted = QInputDialog.getText(self, _ui_t('project.add.title'), _ui_t('project.add.project_name.prompt'))
@@ -2645,7 +2648,7 @@ class AnalysisMixin:
                 return True
             BusinessApiProjectRepositoryAdapter(
                 self._costflow_db, getattr(self, "_costflow_cloud", None)
-            ).create_project(project_uid=project_id, project_name=project_name)
+            ).create_project(project_number=project_number, project_name=project_name)
             self._v2_after_master_data_changed()
             return True
         except Exception as exc:

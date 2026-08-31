@@ -12,7 +12,6 @@ owner 数据模型(2026-06-07): 一切识别/汇总关联的核心是「名称�
 from __future__ import annotations
 
 import json
-import re
 import uuid
 from dataclasses import dataclass, field
 from typing import Iterable, List, Literal, Optional, Sequence, Tuple
@@ -20,22 +19,9 @@ from typing import Iterable, List, Literal, Optional, Sequence, Tuple
 from ..db import Database, MasterDataMirrorDAO
 from ..master_data_sync import LOCAL_ORG_ID
 
-# Sxxxx-NN, NN != 00 → child of Sxxxx-00 (mirrors project_map id convention).
-_ID_CHILD = re.compile(r"^([A-Za-z0-9]+)-(\d+)$")
-
-
-def derive_parent_id(project_id: str) -> str:
-    """The parent project id implied by a child id (``S0069-01`` → ``S0069-00``);
-    empty string for a parent / unrecognised id."""
-    m = _ID_CHILD.match(str(project_id or "").strip())
-    if m and int(m.group(2)) != 0:
-        return f"{m.group(1)}-00"
-    return ""
-
 
 def row_parent_id(row) -> str:
-    """Effective parent id for a ``cloud_project_master`` row: the explicit
-    override stored in ``raw_json`` if present, else derived from the id."""
+    """Return only the explicitly stored hidden parent UID for a project."""
     try:
         raw = row["raw_json"]
     except (KeyError, IndexError, TypeError):
@@ -47,17 +33,7 @@ def row_parent_id(row) -> str:
                 return str(data.get("parent_id") or "")
         except (ValueError, TypeError):
             pass
-    try:
-        number = row["project_number"]
-    except (KeyError, IndexError, TypeError):
-        try:
-            number = row["project_id"]
-        except (KeyError, IndexError, TypeError):
-            return ""
-    try:
-        return derive_parent_id(str(number or ""))
-    except (KeyError, IndexError, TypeError):
-        return ""
+    return ""
 
 
 @dataclass
@@ -72,11 +48,13 @@ class ProjectMasterRecord:
     project_number: str
     project_name: str
     explicit_parent: Optional[str] = None
+    is_sub_row: bool = False
 
     @classmethod
     def from_row(cls, row) -> "ProjectMasterRecord":
         project_id = str(row["project_id"] or "").strip()
         explicit_parent: Optional[str] = None
+        is_sub_row = False
         raw = row["raw_json"] if row is not None else None
         if raw:
             try:
@@ -84,7 +62,18 @@ class ProjectMasterRecord:
             except (TypeError, ValueError):
                 payload = {}
             if isinstance(payload, dict) and "parent_id" in payload:
-                explicit_parent = str(payload.get("parent_id") or "")
+                candidate_parent = str(payload.get("parent_id") or "")
+                explicit_parent = (
+                    None if candidate_parent in {"", "__child__"} else candidate_parent
+                )
+            if isinstance(payload, dict):
+                raw_flag = payload.get("is_sub_row")
+                is_sub_row = (
+                    raw_flag is True
+                    or str(raw_flag or "").strip().casefold() in {"1", "true", "yes", "on", "子行"}
+                    or bool(explicit_parent)
+                    or str(payload.get("parent_id") or "") == "__child__"
+                )
         return cls(
             project_id=project_id,
             project_number=(
@@ -92,6 +81,7 @@ class ProjectMasterRecord:
             ),
             project_name=str(row["project_name"] or ""),
             explicit_parent=explicit_parent,
+            is_sub_row=is_sub_row,
         )
 
 
@@ -196,8 +186,7 @@ class MasterDataEditService:
             )
         if request.col_key == "project_info_is_sub_row":
             is_child = value == "子行"
-            parent = (derive_parent_id(current.project_number) or "__child__") if is_child else ""
-            self.dao.upsert_project(self.org_id, current.project_id, current.project_name, parent)
+            self.dao.set_project_sub_row(self.org_id, current.project_id, is_child)
             return MasterDataEditResult(
                 entity_type="project_master",
                 entity_id=current.project_id,

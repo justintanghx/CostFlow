@@ -47,8 +47,14 @@ class MasterDataDbLoadTest(unittest.TestCase):
                 Project("S2000-00", "9 Oak Avenue", door_number="9", is_parent=True),
                 Project("S3000-00", "9 Oak Street", door_number="9", is_parent=True),
                 Project("S4000-00", "924 Magnolia Dr", door_number="924", is_parent=True),
-                # child id (NN != 00) → parent-child reconstructed from id pattern
-                Project("S1000-01", "2 Lowery Drive Unit B", door_number="2", is_parent=False),
+                # Hierarchy is explicit hidden metadata; the project number is display-only.
+                Project(
+                    "S1000-01",
+                    "2 Lowery Drive Unit B",
+                    door_number="2",
+                    is_parent=False,
+                    parent_id="S1000-00",
+                ),
             ],
         )
         dao.replace_vendors(
@@ -62,14 +68,14 @@ class MasterDataDbLoadTest(unittest.TestCase):
         self.assertEqual(len(idx.all), 5)
         # unique door# resolves; duplicate door# (9) is ambiguous
         self.assertEqual(idx.resolve_one("924 Magnolia Dr").matched.project_id, "S4000-00")
-        self.assertEqual(idx.resolve_one("2").matched.project_id, "S1000-00")
+        self.assertTrue(idx.resolve_one("2").ambiguous)
         self.assertTrue(idx.resolve_one("9").ambiguous)
-        # parent-child reconstructed from id pattern (S1000-01 → child)
+        # parent-child is restored only from explicit hidden parent metadata.
         child = next(p for p in idx.all if p.project_id == "S1000-01")
         self.assertFalse(child.is_parent)
         self.assertEqual(child.parent_id, "S1000-00")
 
-    def test_project_number_drives_structure_while_uid_stays_hidden(self):
+    def test_project_number_is_display_only_while_uid_stays_hidden(self):
         dao = MasterDataMirrorDAO(self.db)
         dao.upsert_project(
             LOCAL_ORG_ID, "project-parent-uid", "2 Lowery Drive", project_number="S9000-00"
@@ -81,10 +87,10 @@ class MasterDataDbLoadTest(unittest.TestCase):
         idx = load_projects_from_db(self.db)
         child = next(p for p in idx.all if p.project_id == "project-child-uid")
         self.assertEqual(child.project_number, "S9000-01")
-        self.assertEqual(child.parent_id, "S9000-00")
-        self.assertFalse(child.is_parent)
+        self.assertIsNone(child.parent_id)
+        self.assertTrue(child.is_parent)
         match = idx.resolve_one("2 Lowery Drive Unit B")
-        self.assertEqual(match.matched.project_id, "project-parent-uid")
+        self.assertEqual(match.matched.project_id, "project-child-uid")
 
     def test_vendors_loaded_from_db(self):
         self._seed()
@@ -106,7 +112,7 @@ class MasterDataDbLoadTest(unittest.TestCase):
         projects, vendors = resolve_master_indexes(self.db, "/no/such/file.xlsx", "/no/such/dir")
         self.assertEqual(len(projects.all), 5)
         self.assertEqual(len(vendors.all), 2)
-        self.assertEqual(projects.resolve_one("2").matched.project_id, "S1000-00")
+        self.assertTrue(projects.resolve_one("2").ambiguous)
 
     def test_resolve_master_indexes_empty_db_no_xlsx_is_safe(self):
         # DB 空 + 找不到 xlsx → 返回空索引，不崩溃，也不写 DB。
@@ -237,7 +243,8 @@ class MasterDataCrudTest(unittest.TestCase):
         self.assertEqual(rows[0]["vendor_name"], "Build Partners LLC")
 
     def test_import_merge_updates_import_rows_keeps_others(self):
-        # ⑤ S1 来自上次导入(import) → merge 会更新; KEEP 是手动新增 → merge 本就不删。
+        # Project names are the business identity. Reusing a display number with
+        # a different name creates a different project and never renames S1.
         from costflow.master_data_sync import import_master_indexes
         from costflow.project_map import ProjectIndex, VendorIndex
 
@@ -245,15 +252,16 @@ class MasterDataCrudTest(unittest.TestCase):
         self.dao.upsert_project(LOCAL_ORG_ID, "KEEP", "in-app only")  # manual
         pidx = ProjectIndex([Project("S1", "new name"), Project("S2", "924 Magnolia Dr")])
         res = import_master_indexes(self.dao, LOCAL_ORG_ID, pidx, VendorIndex([]), mode="merge")
-        self.assertEqual(res.projects_upserted, 2)  # S1 更新 + S2 新增
+        self.assertEqual(res.projects_upserted, 2)
         self.assertEqual(res.projects_deleted, 0)
         by_id = {r["project_id"]: r["project_name"] for r in self.dao.list_projects(LOCAL_ORG_ID)}
-        self.assertEqual(by_id["S1"], "new name")  # import 行被更新
-        self.assertEqual(by_id["S2"], "924 Magnolia Dr")  # added
+        self.assertEqual(by_id["S1"], "old name")
+        generated = {pid: name for pid, name in by_id.items() if pid.startswith("project-")}
+        self.assertEqual(set(generated.values()), {"new name", "924 Magnolia Dr"})
         self.assertIn("KEEP", by_id)  # merge does NOT remove in-app rows
 
     def test_import_does_not_overwrite_manual_row(self):
-        # ⑤ 完全保护: Excel 里有同编号的手动行 → 不覆盖名字、来源仍是 manual。
+        # ⑤ 完全保护: 相同编号不是身份。手动项目保留，另一个名称成为新项目。
         from costflow.master_data_sync import import_master_indexes
         from costflow.project_map import ProjectIndex, Vendor, VendorIndex
 
@@ -262,15 +270,16 @@ class MasterDataCrudTest(unittest.TestCase):
         pidx = ProjectIndex([Project("S1", "excel 名字")])
         vidx = VendorIndex([Vendor("V1", "excel 供应商")])
         import_master_indexes(self.dao, LOCAL_ORG_ID, pidx, vidx, mode="replace")
-        prow = self.dao.list_projects(LOCAL_ORG_ID)[0]
+        projects = {row["project_name"]: row for row in self.dao.list_projects(LOCAL_ORG_ID)}
         vrow = self.dao.list_vendors(LOCAL_ORG_ID)[0]
-        self.assertEqual(prow["project_name"], "我的手填名字")  # 未被覆盖
-        self.assertEqual(prow["source"], "manual")
+        self.assertEqual(projects["我的手填名字"]["source"], "manual")
+        self.assertEqual(projects["excel 名字"]["source"], "import")
+        self.assertTrue(projects["excel 名字"]["project_id"].startswith("project-"))
         self.assertEqual(vrow["vendor_name"], "我的手填供应商")
         self.assertEqual(vrow["source"], "manual")
 
     def test_explicit_parent_override_persists_and_loads(self):
-        # 显式指定父项目(覆盖按编号自动推导) → 存 raw_json → 加载时生效。
+        # 显式指定隐藏父 UID → 存 raw_json → 加载时生效。
         self.dao.upsert_project(LOCAL_ORG_ID, "100", "Child House", parent_id="S0069-00")
         idx = load_projects_from_db(self.db)
         p = next(x for x in idx.all if x.project_id == "100")
@@ -283,12 +292,13 @@ class MasterDataCrudTest(unittest.TestCase):
         self.assertIsNone(p.parent_id)
         self.assertTrue(p.is_parent)
 
-    def test_no_override_falls_back_to_id_convention(self):
-        # 不传 parent_id → 按编号约定推导 (S1000-01 → 子, 父 S1000-00)。
+    def test_no_parent_override_stays_top_level_regardless_of_project_number(self):
+        # 不传 parent_id → 顶层；编号后缀不得建立父子关系。
         self.dao.upsert_project(LOCAL_ORG_ID, "S1000-01", "Unit B")
         idx = load_projects_from_db(self.db)
         p = next(x for x in idx.all if x.project_id == "S1000-01")
-        self.assertEqual(p.parent_id, "S1000-00")
+        self.assertIsNone(p.parent_id)
+        self.assertTrue(p.is_parent)
 
     def test_recognize_vendors_if_missing_fills_then_noops(self):
         from costflow.db import FlowTransactionDAO, SettingsDAO

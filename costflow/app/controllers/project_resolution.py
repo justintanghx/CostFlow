@@ -248,17 +248,24 @@ class ProjectResolutionMixin:
                 return []
             if key == "projects":
                 # 项目1.5: 把 ProjectIndex 项目（"Project Number  Name"）和用户自建项目
-                # 合并展示。编号只是显示前缀；解析/筛选仍以项目名称为业务身份。
+                # 合并展示。编号只是显示前缀；编辑值必须是项目名称，不能把显示编号写回业务字段。
+                from costflow.views.grid import GridChoice
+
                 base = []
                 if self._costflow_projects is not None:
-                    base = list(self._costflow_projects.dropdown_options())
+                    base = [
+                        GridChoice(project.display, project.name)
+                        for project in self._costflow_projects.parent_projects()
+                        if project.name
+                    ]
                 customs = self._load_custom_projects()
                 if customs:
-                    seen = set(base)
+                    seen = {choice.semantic_value.casefold() for choice in base}
                     for name in customs:
-                        if name and name not in seen:
-                            base.append(name)
-                            seen.add(name)
+                        normalized = str(name or "").strip()
+                        if normalized and normalized.casefold() not in seen:
+                            base.append(GridChoice(normalized, normalized))
+                            seen.add(normalized.casefold())
                 return base
             if key == "vendors":
                 # 识别收款单位下拉(②): 标准供应商库名称 + 用户自建。

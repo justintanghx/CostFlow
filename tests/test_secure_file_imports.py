@@ -1459,3 +1459,170 @@ def test_project_master_apply_rejects_missing_name_before_any_write() -> None:
         )
 
     assert cursor.calls == []
+
+
+def test_project_master_apply_reuses_name_uid_and_generates_opaque_uid_for_new_name() -> None:
+    from business_api.file_imports import _apply_project_master
+
+    class Cursor:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, object]] = []
+
+        async def execute(self, sql, params=None) -> None:
+            self.calls.append((str(sql), params))
+
+        async def fetchall(self):
+            return [
+                {
+                    "project_id": "hidden-uid",
+                    "project_number": "S0062",
+                    "project_name": "560 Madrone Ave",
+                    "raw_json": {"parent_id": "parent-hidden-uid"},
+                    "revision": 3,
+                }
+            ]
+
+        async def fetchone(self):
+            return {"revision": 4}
+
+    cursor = Cursor()
+    imported = asyncio.run(
+        _apply_project_master(
+            cursor,
+            [
+                {
+                    "project_id": "S0999",
+                    "project_number": "S0999",
+                    "project_name": "  560   MADRONE ave ",
+                },
+                {
+                    "project_id": "NEW-17",
+                    "project_number": "NEW-17",
+                    "project_name": "700 New Project Rd",
+                },
+            ],
+        )
+    )
+
+    inserts = [
+        params
+        for sql, params in cursor.calls
+        if "insert into cloud_project_master" in " ".join(sql.casefold().split())
+    ]
+    assert imported == 2
+    assert inserts[0][1] == "hidden-uid"
+    assert inserts[0][2] == "S0999"
+    assert "parent-hidden-uid" in inserts[0][4]
+    assert str(inserts[1][1]).startswith("project-")
+    assert inserts[1][1] != "NEW-17"
+    assert inserts[1][2] == "NEW-17"
+
+
+def test_project_master_apply_fails_closed_on_existing_duplicate_names() -> None:
+    from business_api.file_imports import _apply_project_master
+
+    class Cursor:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, object]] = []
+
+        async def execute(self, sql, params=None) -> None:
+            self.calls.append((str(sql), params))
+
+        async def fetchall(self):
+            return [
+                {"project_id": "uid-1", "project_name": "Duplicate Name"},
+                {"project_id": "uid-2", "project_name": " duplicate  name "},
+            ]
+
+    cursor = Cursor()
+    with pytest.raises(ValueError, match="project_name_ambiguous"):
+        asyncio.run(
+            _apply_project_master(
+                cursor,
+                [{"project_number": "S1", "project_name": "Duplicate Name"}],
+            )
+        )
+    assert not any("insert into cloud_project_master" in sql.casefold() for sql, _ in cursor.calls)
+
+
+def test_project_master_apply_revives_unique_deleted_name_and_keeps_missing_number() -> None:
+    from business_api.file_imports import _apply_project_master
+
+    class Cursor:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, object]] = []
+
+        async def execute(self, sql, params=None) -> None:
+            self.calls.append((str(sql), params))
+
+        async def fetchall(self):
+            return [
+                {
+                    "project_id": "hidden-uid",
+                    "project_number": "S0062",
+                    "project_name": "560 Madrone Ave",
+                    "raw_json": {},
+                    "source": "file_import",
+                    "revision": 3,
+                    "is_deleted": 1,
+                }
+            ]
+
+        async def fetchone(self):
+            return {"revision": 4}
+
+    cursor = Cursor()
+    imported = asyncio.run(
+        _apply_project_master(
+            cursor,
+            [{"project_name": " 560   MADRONE ave ", "project_number": ""}],
+        )
+    )
+    inserts = [
+        params
+        for sql, params in cursor.calls
+        if "insert into cloud_project_master" in " ".join(sql.casefold().split())
+    ]
+    assert imported == 1
+    assert inserts[0][1] == "hidden-uid"
+    assert inserts[0][2] == "S0062"
+
+
+@pytest.mark.parametrize("is_deleted", [0, 1])
+def test_project_master_apply_never_overwrites_manual_project(is_deleted: int) -> None:
+    from business_api.file_imports import _apply_project_master
+
+    class Cursor:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, object]] = []
+
+        async def execute(self, sql, params=None) -> None:
+            self.calls.append((str(sql), params))
+
+        async def fetchall(self):
+            return [
+                {
+                    "project_id": "manual-uid",
+                    "project_number": "MAN-1",
+                    "project_name": "Manual Project",
+                    "raw_json": {},
+                    "source": "manual",
+                    "revision": 3,
+                    "is_deleted": is_deleted,
+                }
+            ]
+
+    cursor = Cursor()
+    operation = _apply_project_master(
+        cursor,
+        [{"project_name": "Manual Project", "project_number": "FILE-9"}],
+    )
+    if is_deleted:
+        with pytest.raises(ValueError, match="manual_deleted_requires_restore"):
+            asyncio.run(operation)
+    else:
+        assert asyncio.run(operation) == 0
+    assert not any(
+        "insert into cloud_project_master" in sql.casefold()
+        for sql, _params in cursor.calls
+    )
