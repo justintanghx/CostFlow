@@ -18,6 +18,12 @@
   download, upload, parse, exactly-once confirmation, projection, and database
   readback. Speed exports select all data tables and reject duplicate or
   unrecognized sheets instead of silently losing data.
+- Keep Speed's streaming parser byte-for-byte aligned with the frozen three-sheet
+  transformer when attachment counts exist without hyperlinks, including the
+  primary/fallback column rule and zero-valued detail normalization.
+- Keep the Metrics view on its established organization-wide scope in both local
+  and cloud navigation; scoped navigation may supply display context but cannot
+  silently change the Metrics data contract.
 - Keep Ramp website acquisition explicitly deferred while its external login is
   unavailable; signed-client Construction/Other manual imports remain required
   and are not described as website-capture success.
@@ -26,7 +32,7 @@
 
 - Require the real-PostgreSQL lane in the retained candidate Gate and execute
   all production server entrypoints in a production-equivalent shadow before
-  deployment.
+  deployment. Any owner-stopped final Gate remains explicitly not GREEN.
 - Publish 2.2.4 as immutable new assets; do not replace the public 2.2.3 tag,
   feed payloads, release, or historical evidence.
 

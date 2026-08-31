@@ -642,24 +642,36 @@ def _speed_transform_stream_row(
     payment_company = _stream_value(values, columns["payment_company"])
     if canonical_sheet_name == "Construction Cost Request":
         project = _first_nonempty(values, 12, 52)  # L, AZ
-        attachment_url = url(27) or url(26)  # AA, Z
-        attachment_count = _stream_value(values, 27 if url(27) else 26)
+        primary_attachment_url = url(27)  # AA
+        fallback_attachment_url = url(26)  # Z
+        attachment_url = primary_attachment_url or fallback_attachment_url
+        attachment_count = _stream_value(
+            values,
+            27 if primary_attachment_url or not fallback_attachment_url else 26,
+        )
         reason = _stream_value(values, 11)  # K
         details = str(_stream_value(values, 23)).strip()  # W
         if details in ("", "N/A", "NA"):
             details = _stream_value(values, 49)  # AW
+        details = "" if details == 0 else details
         cost_code = ""
         amount = _first_nonempty(values, 50, 20)  # AX, T
         split_amount = _first_nonempty(values, 14, 51)  # N, AY
         split_basis = ""
     elif canonical_sheet_name == "Construction Cost Request（1）":
         project = _first_nonempty(values, 12, 39)  # L, AM
-        attachment_url = url(38) or url(37)  # AL, AK
-        attachment_count = _stream_value(values, 38 if url(38) else 37)
+        primary_attachment_url = url(38)  # AL
+        fallback_attachment_url = url(37)  # AK
+        attachment_url = primary_attachment_url or fallback_attachment_url
+        attachment_count = _stream_value(
+            values,
+            38 if primary_attachment_url or not fallback_attachment_url else 37,
+        )
         reason = _stream_value(values, 11)  # K
         details = str(_stream_value(values, 34)).strip()  # AH
         if details in ("", "N/A", "NA"):
             details = _stream_value(values, 48)  # AV
+        details = "" if details == 0 else details
         cost_code = _first_valid_code(
             values,
             columns["cost_code_detail"],
@@ -672,8 +684,13 @@ def _speed_transform_stream_row(
         split_basis = ""
     else:
         project = _first_nonempty(values, 60, 63, 12, 48)  # BH, BK, L, AV
-        attachment_url = url(42) or url(41)  # AP, AO
-        attachment_count = _stream_value(values, 42 if url(42) else 41)
+        primary_attachment_url = url(42)  # AP
+        fallback_attachment_url = url(41)  # AO
+        attachment_url = primary_attachment_url or fallback_attachment_url
+        attachment_count = _stream_value(
+            values,
+            42 if primary_attachment_url or not fallback_attachment_url else 41,
+        )
         reason = _first_nonempty(values, 11, 65)  # K, BM
         details = _stream_value(values, 37)  # AK
         details = "" if details == 0 else details

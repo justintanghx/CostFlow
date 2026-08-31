@@ -109,6 +109,11 @@ class SourceIngestionTest(unittest.TestCase):
             first["W2"] = "Materials"
             first["AA2"] = "1 attachment"
             first["AA2"].hyperlink = "https://example.test/speed-a"
+            first["A3"] = "REQ-A-NOURL"
+            first["B3"] = "Approved"
+            first["AA3"] = "4 attachments"
+            first["Z3"] = "wrong fallback count"
+            first["AW3"] = 0
 
             second = wb.create_sheet("Construction Cost Request（1）")
             second.append(["Request No.", "Status"] + [f"H{i}" for i in range(3, 130)])
@@ -128,6 +133,11 @@ class SourceIngestionTest(unittest.TestCase):
             second["AH2"] = "Labor details"
             second["AL2"] = "2 attachments"
             second["AL2"].hyperlink = "https://example.test/speed-b"
+            second["A3"] = "REQ-B-NOURL"
+            second["B3"] = "Approved"
+            second["AL3"] = "5 attachments"
+            second["AK3"] = "wrong fallback count"
+            second["AV3"] = 0
 
             third = wb.create_sheet("Construction Cost Request（1）（2）")
             third.append(["Request No.", "Status"] + [f"H{i}" for i in range(3, 130)])
@@ -152,6 +162,10 @@ class SourceIngestionTest(unittest.TestCase):
             third["AP2"] = "3 attachments"
             third["AP2"].hyperlink = "https://example.test/speed-c"
             third["BH2"] = "1049 Woodland AVE Menlo Park CA 95025"
+            third["A3"] = "REQ-C-NOURL"
+            third["B3"] = "Paid"
+            third["AP3"] = "6 attachments"
+            third["AO3"] = "wrong fallback count"
             wb.save(path)
             wb.close()
 
@@ -166,8 +180,11 @@ class SourceIngestionTest(unittest.TestCase):
             {key: value.get("url") for key, value in attachments.items()},
             {
                 "REQ-A": "https://example.test/speed-a",
+                "REQ-A-NOURL": None,
                 "REQ-B": "https://example.test/speed-b",
+                "REQ-B-NOURL": None,
                 "REQ-C": "https://example.test/speed-c",
+                "REQ-C-NOURL": None,
             },
         )
 

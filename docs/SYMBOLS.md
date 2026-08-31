@@ -1938,17 +1938,17 @@ _导航控制器（大改造 Part1 Phase3 起）。._
 | method | `NavigationMixin._nav_position_overlays `(private)`` | 450 |  |
 | method | `NavigationMixin.resizeEvent` | 470 | 窗口尺寸变化时, 让动态成本级联浮层跟随重定位(高度与第一侧边栏一致)。 |
 | method | `NavigationMixin._nav_apply_scoped `(private)`` | 482 | 按选定范围(scope)展示某视角(动态成本级联)。Phase5: 各视角按其口径真正接范围。 |
-| method | `NavigationMixin._nav_apply_summary_scope `(private)`` | 620 | 成本汇总按范围展示: scope_type → _v2_apply_summary_display_filter 对应维度。 |
-| method | `NavigationMixin._nav_filter_master_rows `(private)`` | 644 | 主数据视角(项目信息/合同台账/无流程付款)按当前范围(_nav_scope)缩小行。 |
-| method | `NavigationMixin._nav_filter_cloud_authoritative_rows `(private)`` | 692 | Return a verified server-scoped snapshot without legacy row filtering. |
-| method | `NavigationMixin._nav_on_sidebar_collapsed `(private)`` | 697 | 侧边栏收/展导致数据区宽度变化 → 让 Grid 冻结列几何重新核对（防错位）。 |
-| method | `NavigationMixin._nav_apply `(private)`` | 707 | 选范围 + 选视角 → 驱动既有刷新。全局直达项(scope=None)走这里。 |
-| method | `NavigationMixin._nav_update_header `(private)`` | 749 | 根据当前视角设置卡片式数据区的页眉标题 + 副标题(随范围补充)。 |
-| method | `NavigationMixin._nav_scope_display_values `(private)`` | 779 | Resolve project scope identities to user-facing authoritative names. |
-| method | `NavigationMixin._nav_animate_content `(private)`` | 821 | 视角切换时给中央内容区一个快速淡入 —— 高级感的「切换动画」。 |
-| method | `NavigationMixin._nav_clear_scope_filter `(private)`` | 851 | 全局(scope=None): 清掉所有范围过滤, 让按记录的视角显全量(全公司)。 |
-| method | `NavigationMixin._nav_nudge_grid_reconcile `(private)`` | 873 |  |
-| method | `NavigationMixin._v2_toggle_legacy_panels `(private)`` | 881 | 开关旧功能面板(项目+数据源 / 组合筛选 / 批量下载)。 |
+| method | `NavigationMixin._nav_apply_summary_scope `(private)`` | 628 | 成本汇总按范围展示: scope_type → _v2_apply_summary_display_filter 对应维度。 |
+| method | `NavigationMixin._nav_filter_master_rows `(private)`` | 652 | 主数据视角(项目信息/合同台账/无流程付款)按当前范围(_nav_scope)缩小行。 |
+| method | `NavigationMixin._nav_filter_cloud_authoritative_rows `(private)`` | 700 | Return a verified server-scoped snapshot without legacy row filtering. |
+| method | `NavigationMixin._nav_on_sidebar_collapsed `(private)`` | 705 | 侧边栏收/展导致数据区宽度变化 → 让 Grid 冻结列几何重新核对（防错位）。 |
+| method | `NavigationMixin._nav_apply `(private)`` | 715 | 选范围 + 选视角 → 驱动既有刷新。全局直达项(scope=None)走这里。 |
+| method | `NavigationMixin._nav_update_header `(private)`` | 757 | 根据当前视角设置卡片式数据区的页眉标题 + 副标题(随范围补充)。 |
+| method | `NavigationMixin._nav_scope_display_values `(private)`` | 787 | Resolve project scope identities to user-facing authoritative names. |
+| method | `NavigationMixin._nav_animate_content `(private)`` | 829 | 视角切换时给中央内容区一个快速淡入 —— 高级感的「切换动画」。 |
+| method | `NavigationMixin._nav_clear_scope_filter `(private)`` | 859 | 全局(scope=None): 清掉所有范围过滤, 让按记录的视角显全量(全公司)。 |
+| method | `NavigationMixin._nav_nudge_grid_reconcile `(private)`` | 881 |  |
+| method | `NavigationMixin._v2_toggle_legacy_panels `(private)`` | 889 | 开关旧功能面板(项目+数据源 / 组合筛选 / 批量下载)。 |
 
 ### `costflow/app/controllers/persistence.py`
 
@@ -2425,42 +2425,42 @@ _Prepare source artifacts for cloud import.._
 | function | `_first_nonempty `(private)`` | 607 |  |
 | function | `_first_valid_code `(private)`` | 615 |  |
 | function | `_speed_transform_stream_row `(private)`` | 623 |  |
-| function | `_xlsx_hyperlink_targets `(private)`` | 731 |  |
-| function | `_attachment_from_stream_values `(private)`` | 784 |  |
-| function | `_merge_attachment `(private)`` | 800 |  |
-| function | `_formula_cell_references `(private)`` | 814 |  |
-| function | `_read_referenced_cells `(private)`` | 824 |  |
-| function | `_load_referenced_attachment_cells `(private)`` | 869 |  |
-| function | `_resolve_referenced_attachment `(private)`` | 889 |  |
-| function | `normalize_ramp_artifact` | 925 |  |
-| function | `extract_ramp_table_from_zip` | 938 |  |
-| function | `copy_selected_sheets` | 961 |  |
-| function | `copy_sheet_as` | 982 |  |
-| function | `write_single_sheet_workbook` | 1001 |  |
-| function | `copy_sheet_values` | 1026 |  |
-| function | `read_legacy_total_output` | 1037 |  |
-| function | `flow_rows_from_legacy_analysis` | 1070 |  |
-| function | `load_payment_level_map` | 1139 | 读 payment 源表的「Request No.」+「Level」两列，返回 {request_no: 细分flow_type}。 |
-| function | `_extract_attachment_url_from_formula `(private)`` | 1193 |  |
-| function | `_extract_attachment_count `(private)`` | 1206 |  |
-| function | `normalize_attachment_count` | 1219 |  |
-| function | `normalize_attachment_fields` | 1224 |  |
-| function | `_clean_external_hyperlink `(private)`` | 1231 |  |
-| function | `_referenced_cells `(private)`` | 1238 |  |
-| function | `_attachment_from_cell `(private)`` | 1261 |  |
-| function | `_attachment_candidate_indexes `(private)`` | 1295 |  |
-| function | `_request_no_index `(private)`` | 1306 |  |
-| function | `load_lark_attachment_map` | 1314 | Backfill Speed/Payment attachment URLs and counts from source cells. |
-| function | `load_payment_attachment_map` | 1379 | Backward-compatible wrapper for older tests/import paths. |
-| function | `resolve_lark_attachment_for_request` | 1384 | Resolve one Speed/Payment attachment from the original source workbook. |
-| function | `drop_prefix_phantom_projects` | 1397 | Remove a phantom ``"D STREET"`` project token from a transformer-produced |
-| function | `flow_row_from_legacy_total` | 1437 |  |
-| function | `ensure_unique_record_keys` | 1464 |  |
-| function | `classify_flow_type` | 1482 |  |
-| function | `build_record_key` | 1499 |  |
-| function | `read_csv_rows` | 1522 |  |
-| function | `looks_like_csv_file` | 1533 |  |
-| function | `clean_cell` | 1545 |  |
+| function | `_xlsx_hyperlink_targets `(private)`` | 748 |  |
+| function | `_attachment_from_stream_values `(private)`` | 801 |  |
+| function | `_merge_attachment `(private)`` | 817 |  |
+| function | `_formula_cell_references `(private)`` | 831 |  |
+| function | `_read_referenced_cells `(private)`` | 841 |  |
+| function | `_load_referenced_attachment_cells `(private)`` | 886 |  |
+| function | `_resolve_referenced_attachment `(private)`` | 906 |  |
+| function | `normalize_ramp_artifact` | 942 |  |
+| function | `extract_ramp_table_from_zip` | 955 |  |
+| function | `copy_selected_sheets` | 978 |  |
+| function | `copy_sheet_as` | 999 |  |
+| function | `write_single_sheet_workbook` | 1018 |  |
+| function | `copy_sheet_values` | 1043 |  |
+| function | `read_legacy_total_output` | 1054 |  |
+| function | `flow_rows_from_legacy_analysis` | 1087 |  |
+| function | `load_payment_level_map` | 1156 | 读 payment 源表的「Request No.」+「Level」两列，返回 {request_no: 细分flow_type}。 |
+| function | `_extract_attachment_url_from_formula `(private)`` | 1210 |  |
+| function | `_extract_attachment_count `(private)`` | 1223 |  |
+| function | `normalize_attachment_count` | 1236 |  |
+| function | `normalize_attachment_fields` | 1241 |  |
+| function | `_clean_external_hyperlink `(private)`` | 1248 |  |
+| function | `_referenced_cells `(private)`` | 1255 |  |
+| function | `_attachment_from_cell `(private)`` | 1278 |  |
+| function | `_attachment_candidate_indexes `(private)`` | 1312 |  |
+| function | `_request_no_index `(private)`` | 1323 |  |
+| function | `load_lark_attachment_map` | 1331 | Backfill Speed/Payment attachment URLs and counts from source cells. |
+| function | `load_payment_attachment_map` | 1396 | Backward-compatible wrapper for older tests/import paths. |
+| function | `resolve_lark_attachment_for_request` | 1401 | Resolve one Speed/Payment attachment from the original source workbook. |
+| function | `drop_prefix_phantom_projects` | 1414 | Remove a phantom ``"D STREET"`` project token from a transformer-produced |
+| function | `flow_row_from_legacy_total` | 1454 |  |
+| function | `ensure_unique_record_keys` | 1481 |  |
+| function | `classify_flow_type` | 1499 |  |
+| function | `build_record_key` | 1516 |  |
+| function | `read_csv_rows` | 1539 |  |
+| function | `looks_like_csv_file` | 1550 |  |
+| function | `clean_cell` | 1562 |  |
 
 ## Cluster: `costflow/workers` {#cluster-costflow-workers}
 

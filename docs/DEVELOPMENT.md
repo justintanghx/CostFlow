@@ -2415,14 +2415,14 @@ documentation validation, JUnit, and a real exit code. Retired 2.2.2 formal
 schema, exact-41, evaluator, P/T, and checkpoint tests remain Git history but do
 not participate in this Gate.
 
-The 2.2.3 `release.ps1 -ReleasePhase Build` branch accepts only an exact-H GREEN
+The 2.2.3+ `release.ps1 -ReleasePhase Build` branch accepts only an exact-H GREEN
 `costflow.quality_gate.v2`, a frozen source archive, a new repository-external
-workspace, the 2.2.2 full-package delta baseline, and a CurrentUser certificate
-thumbprint. It removes inherited PFX-password state, creates signed local bytes
-only, verifies every asset hash and signer, and writes one componentized build
-manifest. Upload, feed publication, minimum-version promotion, main/tag, and
-GitHub Release are later explicitly authorized transactions; a build never
-performs them implicitly.
+workspace, the independently hash-bound previous-release full-package delta
+baseline, and a CurrentUser certificate thumbprint. It removes inherited
+PFX-password state, creates signed local bytes only, verifies every asset hash
+and signer, and writes one componentized build manifest. Upload, feed
+publication, minimum-version promotion, main/tag, and GitHub Release are later
+explicitly authorized transactions; a build never performs them implicitly.
 
 ```bash
 # install
@@ -2546,7 +2546,7 @@ Every controlled entry still requires a clean workspace, source archive, Full
 Setup and one signed no-cache asset set. Before the first production write,
 deployment verifies identity/size/hash/reference/readback for
 the production database, service source/image, environment, Compose, Kong,
-feed and firewall backups. It then applies ordered migrations 042 and 043,
+feed and firewall backups. It then applies ordered migrations 042 through 044,
 reads back their ledger, generated expressions and index definitions, upgrades
 legacy vendor match keys with Python casefold while the old writer is quiesced,
 and proves complete current resolution coverage before accepting the running

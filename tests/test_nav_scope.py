@@ -405,15 +405,15 @@ class CloudNavAuthorityTest(unittest.TestCase):
         self.assertNotIn("set_confirmed_names", [call[0] for call in stub.calls])
         self.assertNotIn("apply_filters", [call[0] for call in stub.calls])
 
-    def test_cloud_scoped_metrics_uses_selected_project_instead_of_org_snapshot(self):
+    def test_cloud_scoped_metrics_keeps_global_contract(self):
         stub = _CloudNavStub()
         snapshot = self._catalog_snapshot("rev-4")
         stub._nav_accept_cloud_catalog(self._catalog_rows(), snapshot)
 
         stub._nav_apply_scoped(Scope("project_id", "P2"), "metrics")
 
-        self.assertEqual(stub._v2_cloud_project_id, "P2")
-        self.assertEqual(stub._v2_cloud_selected_project_ids, ("P2",))
+        self.assertEqual(stub._v2_cloud_project_id, "__org__")
+        self.assertEqual(stub._v2_cloud_selected_project_ids, ())
         self.assertIn(("toolbar", "view.metrics"), stub.calls)
 
     def test_unknown_cloud_project_scope_fails_closed_without_loading_org_data(self):
