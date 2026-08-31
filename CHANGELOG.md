@@ -35,10 +35,10 @@
   deployment. Any owner-stopped final Gate remains explicitly not GREEN.
 - Publish 2.2.4 as immutable new assets; do not replace the public 2.2.3 tag,
   feed payloads, release, or historical evidence.
-- Reject update-feed assets unless their file name is a flat safe nupkg
-  basename and their positive size and SHA-256 are present. The desktop
-  downloads only the already validated asset and never lets a second tool
-  reinterpret an untrusted feed path.
+- Reject update-feed assets unless each entry is an object with a flat safe
+  nupkg basename, a semantic version, a positive JSON integer size, and a
+  complete SHA-256. The desktop downloads only the already validated asset and
+  never lets a second tool reinterpret an untrusted feed path or output name.
 
 ## 2.2.3
 

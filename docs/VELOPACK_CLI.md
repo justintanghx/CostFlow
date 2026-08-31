@@ -45,7 +45,7 @@ def vp_check(url) -> UpdateInfo:
 
 def vp_download(url, output_dir) -> str:
     """下载已验证的 delta/full；FileName 只能是平面 nupkg basename。"""
-    checked = vp_check(url)  # 同时强制 positive Size + 64-hex SHA256
+    checked = vp_check(url)  # 每项均为 object，并强制 SemVer / integer Size / 64-hex SHA256
     asset = choose_delta_or_full(checked)
     return download_and_verify_exact_asset(url, asset, output_dir)
 
@@ -61,8 +61,8 @@ def vp_apply_and_restart(nupkg_path) -> None:
     os._exit(0)
 ```
 
-**好处**: 不需要任何 .NET 运行时绑定；远端路径不能逃逸本地下载目录，下载字节必须同时
-匹配 feed 中的大小和 SHA-256。
+**好处**: 不需要任何 .NET 运行时绑定；远端文件名和版本不能逃逸本地下载目录，下载字节
+必须同时匹配 feed 中的大小和 SHA-256。
 
 ## vpk pack 关键参数
 
@@ -160,8 +160,9 @@ Options:
    **mitigation**: app 启动时检测 `--veloapp-install` 参数, 写完 boot.log 立刻 sys.exit(0)。
 
 2. **vpk download CLI 不算 delta且会重新解释远端 FileName**: 生产桌面不把 feed 再交给
-   `vpk download`。当前实现只接受平面的 `*.nupkg` 文件名、正数 Size 和完整 SHA-256，按本地
-   `sq.version` 选择 delta；无法安全重建 delta 时直接下载同一份已验证 feed 中的 full。
+   `vpk download`。当前实现只接受对象形式的资产、平面的 `*.nupkg` 文件名、SemVer、正整数
+   Size 和完整 SHA-256，按本地 `sq.version` 选择 delta；无法安全重建 delta 时直接下载同一份
+   已验证 feed 中的 full。
 
 3. **uninstall 卡死**: `Update.exe uninstall --silent` 实测卡 > 30s 不退, 强制 kill 也清不干净。
    POC 阶段绕开走 `Remove-Item -Recurse -Force $env:LOCALAPPDATA\HelloWorld`。

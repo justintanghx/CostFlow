@@ -86,6 +86,11 @@ class UpdateApplyFailed(VelopackError):
 
 _ASSET_FILE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.nupkg", re.IGNORECASE)
 _SHA256_RE = re.compile(r"[0-9a-f]{64}", re.IGNORECASE)
+_ASSET_VERSION_RE = re.compile(
+    r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
+    r"(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
+    r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
+)
 
 
 def _validated_asset_file_name(value: object) -> str:
@@ -100,13 +105,16 @@ def _validated_asset_file_name(value: object) -> str:
 
 
 def _validated_asset_size(value: object) -> int:
-    try:
-        size = int(value or 0)
-    except (TypeError, ValueError) as exc:
-        raise ValueError("update asset Size must be a positive integer") from exc
-    if size <= 0:
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
         raise ValueError("update asset Size must be a positive integer")
-    return size
+    return value
+
+
+def _validated_asset_version(value: object) -> str:
+    version = str(value or "").strip()
+    if _ASSET_VERSION_RE.fullmatch(version) is None:
+        raise ValueError("update asset Version must be a valid semantic version")
+    return version
 
 
 def _validated_asset_sha256(value: object) -> str:
@@ -131,10 +139,11 @@ class VelopackAsset:
     @classmethod
     def from_dict(cls, d: dict) -> VelopackAsset:
         package_id = str(d.get("PackageId", "") or "").strip()
-        version = str(d.get("Version", "") or "").strip()
+        raw_version = str(d.get("Version", "") or "").strip()
         asset_type = str(d.get("Type", "") or "").strip()
-        if not package_id or not version or asset_type.lower() not in {"full", "delta"}:
+        if not package_id or not raw_version or asset_type.lower() not in {"full", "delta"}:
             raise ValueError("update asset identity is incomplete or unsupported")
+        version = _validated_asset_version(raw_version)
         return cls(
             package_id=package_id,
             version=version,
@@ -286,7 +295,9 @@ def vp_check(
         )
 
     try:
-        assets = [VelopackAsset.from_dict(a) for a in assets_raw if isinstance(a, dict)]
+        if any(not isinstance(asset, dict) for asset in assets_raw):
+            raise ValueError("every update asset must be an object")
+        assets = [VelopackAsset.from_dict(a) for a in assets_raw]
     except (TypeError, ValueError) as exc:
         raise UpdateCheckFailed("The update feed contains invalid asset metadata.") from exc
     if not assets:
@@ -599,7 +610,8 @@ def vp_download(
                 # 先把"基线 full + delta"重建成新 full(逐文件 zsdiff + shasum 校验), 再 apply 那个 **full**。
                 root = velopack_install_root()
                 update_exe = os.path.join(root, "Update.exe") if root else ""
-                recon_full = os.path.join(output_dir, f"CostFlow-{chk.latest_version}-full.nupkg")
+                safe_version = _validated_asset_version(chk.latest_version)
+                recon_full = os.path.join(output_dir, f"CostFlow-{safe_version}-full.nupkg")
                 log_update_phase(
                     f"vp_download delta got {os.path.basename(delta_path)}; "
                     f"patch base={base_ver} → reconstruct full"

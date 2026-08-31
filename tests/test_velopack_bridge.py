@@ -189,7 +189,17 @@ def test_velopack_asset_rejects_non_basename_file_names(file_name):
         )
 
 
-@pytest.mark.parametrize("size, sha256", [(0, "a" * 64), (1, ""), (1, "abc123")])
+@pytest.mark.parametrize(
+    "size, sha256",
+    [
+        (0, "a" * 64),
+        (True, "a" * 64),
+        (1.5, "a" * 64),
+        ("1", "a" * 64),
+        (1, ""),
+        (1, "abc123"),
+    ],
+)
 def test_velopack_asset_requires_size_and_sha256(size, sha256):
     with pytest.raises(ValueError):
         vb.VelopackAsset.from_dict(
@@ -200,6 +210,21 @@ def test_velopack_asset_requires_size_and_sha256(size, sha256):
                 "FileName": "CostFlow-2.2.4-full.nupkg",
                 "Size": size,
                 "SHA256": sha256,
+            }
+        )
+
+
+@pytest.mark.parametrize("version", ["../2.2.4", r"2.2.4\\..\\outside", "2.2", "latest"])
+def test_velopack_asset_rejects_unsafe_or_non_semantic_versions(version):
+    with pytest.raises(ValueError, match="semantic version"):
+        vb.VelopackAsset.from_dict(
+            {
+                "PackageId": "CostFlow",
+                "Version": version,
+                "Type": "Full",
+                "FileName": "CostFlow-2.2.4-full.nupkg",
+                "Size": 1,
+                "SHA256": "a" * 64,
             }
         )
 
@@ -342,6 +367,20 @@ def test_vp_check_no_update_when_local_equals_latest(monkeypatch, tmp_path):
 
     result = vb.vp_check("http://srv")
     assert result.available is False
+
+
+def test_vp_check_rejects_non_object_assets(monkeypatch, tmp_path):
+    _setup_velopack_env(monkeypatch, tmp_path, "1.0.0")
+
+    response = mock.MagicMock()
+    response.raise_for_status.return_value = None
+    response.json.return_value = {"Assets": ["not-an-asset"]}
+    fake_httpx = mock.MagicMock()
+    fake_httpx.get.return_value = response
+    monkeypatch.setitem(__import__("sys").modules, "httpx", fake_httpx)
+
+    with pytest.raises(vb.UpdateCheckFailed, match="invalid asset metadata"):
+        vb.vp_check("http://srv")
 
 
 def test_vp_check_raises_on_http_error(monkeypatch, tmp_path):
