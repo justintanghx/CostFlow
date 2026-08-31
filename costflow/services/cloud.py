@@ -30,8 +30,9 @@ import logging
 import ssl
 import threading
 import time
+import uuid
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 from urllib.parse import quote
 
@@ -304,6 +305,7 @@ class CloudClient:
         self._business_access_token = ""
         self._business_refresh_token = ""
         self._session_ready = False
+        self._active_login_attempt_id = ""
         self._configured = False
         self._load_config()
 
@@ -508,20 +510,121 @@ class CloudClient:
         )
         return context
 
-    def _set_supabase_auth_context(self, context: _AuthContext) -> None:
+    def _establish_supabase_auth_context(
+        self,
+        context: _AuthContext,
+        *,
+        attempt_id: str,
+    ) -> _AuthContext:
+        """Hydrate and verify the SDK session before publishing login success.
+
+        Business, Admin and MFA operations must use one authenticated token pair.
+        Treating SDK hydration as optional lets the Business heartbeat succeed while
+        direct MFA calls have no session, which closes the login window before the
+        user can enter the application.
+        """
         if not context.refresh_token or context.access_token.count(".") != 2:
-            return
+            raise CloudSessionReadyError(
+                "authentication session material was incomplete",
+                code="session_backend_unavailable",
+        )
         try:
-            self._ensure_client().auth.set_session(
+            self._require_active_login_attempt(attempt_id)
+            sdk_client = self._ensure_client()
+            # A newer attempt may replace the shared SDK client while the old
+            # attempt is obtaining it.  Recheck before mutating the captured
+            # client.  If supersession happens after this check, the newer
+            # reservation discards the captured client, so old tokens still
+            # cannot be written into the newer attempt's client.
+            self._require_active_login_attempt(attempt_id)
+            auth = sdk_client.auth
+            auth.set_session(
                 context.access_token,
                 context.refresh_token,
             )
-        except Exception:
-            pass
+            session_response = auth.get_session()
+            if hasattr(session_response, "session"):
+                session = getattr(session_response, "session", None)
+            else:
+                session = session_response
+            access_token = str(getattr(session, "access_token", "") or "").strip()
+            refresh_token = str(getattr(session, "refresh_token", "") or "").strip()
+            session_user = getattr(session, "user", None)
+            session_user_id = str(getattr(session_user, "id", "") or "").strip()
+            if not session_user_id:
+                session_user_id = self._jwt_subject(access_token)
+            if (
+                session is None
+                or not access_token
+                or not refresh_token
+                or session_user_id != context.user_id
+            ):
+                raise ValueError("SDK authentication session did not match the login identity")
+            self._require_active_login_attempt(attempt_id)
+        except CloudSessionReadyError:
+            raise
+        except Exception as exc:
+            raise CloudSessionReadyError(
+                "authentication session initialization failed",
+                code="session_backend_unavailable",
+            ) from exc
+        return replace(
+            context,
+            access_token=access_token,
+            refresh_token=refresh_token,
+        )
 
-    def _publish_business_auth_context(self, context: _AuthContext) -> None:
+    def reserve_login_attempt(self, attempt_id: str) -> None:
+        """Make one login attempt the sole owner of this process' auth state."""
+        clean_attempt_id = str(attempt_id or "").strip()
+        if not clean_attempt_id:
+            raise ValueError("login attempt ID is required")
+        with self._auth_lock:
+            self.clear_live_session(revoke_remote=False)
+            self._active_login_attempt_id = clean_attempt_id
+
+    def _require_active_login_attempt(self, attempt_id: str) -> None:
+        with self._auth_lock:
+            is_active = self._active_login_attempt_id == attempt_id
+        if not is_active:
+            raise CloudSessionReadyError(
+                "login attempt was cancelled or superseded",
+                code="login_cancelled",
+            )
+
+    def _discard_login_attempt(self, attempt_id: str) -> bool:
+        """Clear local auth only when the exact originating attempt still owns it."""
+        with self._auth_lock:
+            if self._active_login_attempt_id != attempt_id:
+                return False
+            self.clear_live_session(revoke_remote=False)
+            return True
+
+    def cancel_login_attempt(self, attempt_id: str) -> bool:
+        """Cancel one UI login attempt without touching a newer attempt or other device."""
+        return self._discard_login_attempt(str(attempt_id or "").strip())
+
+    def complete_login_attempt(self, attempt_id: str) -> bool:
+        """Release attempt ownership after the worker has finished post-login checks."""
+        with self._auth_lock:
+            if self._active_login_attempt_id != str(attempt_id or "").strip():
+                return False
+            self._active_login_attempt_id = ""
+            return True
+
+    def _publish_business_auth_context(
+        self,
+        context: _AuthContext,
+        *,
+        attempt_id: str,
+    ) -> None:
         """Atomically expose a session only after heartbeat/scope verification."""
         with self._auth_lock:
+            if self._active_login_attempt_id != attempt_id:
+                raise CloudSessionReadyError(
+                    "login attempt was cancelled or superseded",
+                    code="login_cancelled",
+                )
             self._business_access_token = context.access_token
             self._business_refresh_token = context.refresh_token
             self._user_id = context.user_id
@@ -536,6 +639,30 @@ class CloudClient:
                 "password_policy_version": context.password_policy_version,
             }
             self._session_ready = True
+
+    def _persist_and_publish_login_attempt(
+        self,
+        context: _AuthContext,
+        *,
+        attempt_id: str,
+        remember: bool,
+        remember_password: bool,
+        password: str,
+    ) -> None:
+        """Atomically bind remembered settings and live identity to one attempt."""
+        with self._auth_lock:
+            if self._active_login_attempt_id != attempt_id:
+                raise CloudSessionReadyError(
+                    "login attempt was cancelled or superseded",
+                    code="login_cancelled",
+                )
+            self._persist_business_auth_settings(
+                context,
+                remember=remember,
+                remember_password=remember_password,
+                password=password,
+            )
+            self._publish_business_auth_context(context, attempt_id=attempt_id)
 
     @staticmethod
     def _jwt_subject(access_token: str) -> str:
@@ -719,21 +846,42 @@ class CloudClient:
     ) -> None:
         """Commit remembered identity only after the online login contract succeeds."""
         protected_password = _protect_secret(password) if remember_password else ""
-        self._save_setting(CONFIG_KEYS["user_id"], context.user_id)
-        self._save_setting(CONFIG_KEYS["user_email"], context.email)
-        self._save_setting(
-            CONFIG_KEYS["force_password_change"],
-            "1" if context.force_password_change else "0",
-        )
-        self._save_setting(CONFIG_KEYS["last_online_auth_ts"], str(time.time()))
-        self._save_setting(CONFIG_KEYS["username"], context.username)
-        self._save_setting(CONFIG_KEYS["remember"], "1" if (remember or remember_password) else "0")
-        if remember_password:
-            self._save_setting(CONFIG_KEYS["password_enc"], protected_password)
-            self._save_setting(CONFIG_KEYS["remember_pw"], "1")
-        else:
-            self._save_setting(CONFIG_KEYS["password_enc"], "")
-            self._save_setting(CONFIG_KEYS["remember_pw"], "0")
+        settings = [
+            (CONFIG_KEYS["user_id"], context.user_id),
+            (CONFIG_KEYS["user_email"], context.email),
+            (
+                CONFIG_KEYS["force_password_change"],
+                "1" if context.force_password_change else "0",
+            ),
+            (CONFIG_KEYS["last_online_auth_ts"], str(time.time())),
+            (CONFIG_KEYS["username"], context.username),
+            (
+                CONFIG_KEYS["remember"],
+                "1" if (remember or remember_password) else "0",
+            ),
+            (CONFIG_KEYS["password_enc"], protected_password if remember_password else ""),
+            (CONFIG_KEYS["remember_pw"], "1" if remember_password else "0"),
+        ]
+        guarded_snapshot = None
+        if self.db.cloud_authority_guard_active:
+            guarded_snapshot = [
+                (key, self.db.cloud_authority_setting_value(key)) for key, _value in settings
+            ]
+        # SettingsDAO.set uses the shared connection in autocommit mode.  Keep
+        # this logically single credential record in one explicit transaction
+        # so a late disk/write failure cannot retain only part of the identity.
+        try:
+            with self.db.transaction():
+                for key, value in settings:
+                    self._save_setting(key, value)
+        except Exception:
+            # Temporary trigger callbacks update the guarded in-memory cache as
+            # rows are attempted. SQLite rolls back the table; restore the exact
+            # pre-transaction cache values as the matching in-process rollback.
+            if guarded_snapshot is not None:
+                for key, value in guarded_snapshot:
+                    self.db._cloud_authority_update_setting_cache(key, value)
+            raise
 
     def _business_api_auth_login(self, username: str, password: str) -> dict[str, Any]:
         from .business_api_client import build_business_api_client
@@ -803,6 +951,7 @@ class CloudClient:
         *,
         remember: bool = True,
         remember_password: bool = False,
+        login_attempt_id: str | None = None,
     ) -> dict[str, Any]:
         """Authenticate, register this launch, then publish the login as ready.
 
@@ -816,32 +965,53 @@ class CloudClient:
                 "username and password are required",
                 code="credentials_required",
             )
-        self.clear_live_session()
-        payload = self._business_api_auth_login(clean_username, password)
+        worker_owned_attempt = bool(str(login_attempt_id or "").strip())
+        attempt_id = str(login_attempt_id or uuid.uuid4().hex).strip()
+        if worker_owned_attempt:
+            self._require_active_login_attempt(attempt_id)
+        else:
+            self.reserve_login_attempt(attempt_id)
+        try:
+            payload = self._business_api_auth_login(clean_username, password)
+        except Exception:
+            self._discard_login_attempt(attempt_id)
+            raise
+        self._require_active_login_attempt(attempt_id)
         auth_context = self._business_auth_context_from_payload(
             payload, username=clean_username
         )
         if auth_context is None:
+            self._discard_login_attempt(attempt_id)
             raise CloudSessionReadyError(
                 "authentication response was incomplete",
                 code="authentication_failed",
             )
         try:
+            auth_context = self._establish_supabase_auth_context(
+                auth_context,
+                attempt_id=attempt_id,
+            )
+        except Exception:
+            self._discard_login_attempt(attempt_id)
+            raise
+        self._require_active_login_attempt(attempt_id)
+        try:
             heartbeat = self.session_heartbeat(auth_context=auth_context)
         except CloudSessionReadyError:
-            self.clear_live_session()
+            self._discard_login_attempt(attempt_id)
             raise
         except Exception as exc:
             diagnostics_id = str(getattr(exc, "diagnostics_id", "") or "")
-            self.clear_live_session()
+            self._discard_login_attempt(attempt_id)
             raise CloudSessionReadyError(
                 "active session registration failed",
                 code=str(getattr(exc, "code", "session_registration_failed") or ""),
                 diagnostics_id=diagnostics_id,
             ) from exc
+        self._require_active_login_attempt(attempt_id)
         if heartbeat.get("active") is not True:
             diagnostics_id = str(heartbeat.get("diagnostics_id") or "")
-            self.clear_live_session()
+            self._discard_login_attempt(attempt_id)
             raise CloudSessionReadyError(
                 "server did not confirm an active session",
                 code="session_not_active",
@@ -850,29 +1020,33 @@ class CloudClient:
         try:
             self._validate_session_scope(heartbeat, auth_context=auth_context)
         except CloudSessionReadyError:
-            self.clear_live_session()
+            self._discard_login_attempt(attempt_id)
             raise
         try:
-            self._persist_business_auth_settings(
+            self._persist_and_publish_login_attempt(
                 auth_context,
+                attempt_id=attempt_id,
                 remember=remember,
                 remember_password=remember_password,
                 password=password,
             )
+        except CloudSessionReadyError:
+            self._discard_login_attempt(attempt_id)
+            raise
         except SecretProtectionError as exc:
-            self.clear_live_session()
+            self._discard_login_attempt(attempt_id)
             raise CloudSessionReadyError(
                 "secure credential persistence failed",
                 code="credential_protection_failed",
             ) from exc
         except Exception as exc:
-            self.clear_live_session()
+            self._discard_login_attempt(attempt_id)
             raise CloudSessionReadyError(
                 "remembered identity persistence failed",
                 code="identity_persistence_failed",
             ) from exc
-        self._set_supabase_auth_context(auth_context)
-        self._publish_business_auth_context(auth_context)
+        if not worker_owned_attempt:
+            self.complete_login_attempt(attempt_id)
         return dict(heartbeat)
 
     def ensure_active_session(self, *, force: bool = False) -> dict[str, Any]:
@@ -912,7 +1086,7 @@ class CloudClient:
         try:
             self._validate_session_scope(heartbeat, auth_context=auth_context)
         except CloudSessionReadyError:
-            self.clear_live_session()
+            self.clear_live_session(revoke_remote=False)
             raise
         with self._auth_lock:
             self._session_ready = True
@@ -949,6 +1123,7 @@ class CloudClient:
             self._business_access_token = ""
             self._business_refresh_token = ""
             self._session_ready = False
+            self._active_login_attempt_id = ""
             self._user_id = None
             self._user_email = None
             self._username = None
@@ -962,19 +1137,21 @@ class CloudClient:
         self._save_setting(CONFIG_KEYS["password_enc"], "")
         self._save_setting(CONFIG_KEYS["force_password_change"], "0")
 
-    def clear_live_session(self, *, revoke_remote: bool = True) -> None:
+    def clear_live_session(self, *, revoke_remote: bool = False) -> None:
         """Drop live auth state immediately, optionally revoking it remotely.
 
         Local identity and scope are cleared before any network operation so a
         lost server session can make the desktop fail closed without waiting
-        for a remote sign-out timeout.  Explicit logout keeps remote revocation
-        enabled; heartbeat-loss handling disables it because the server already
-        rejected the session.
+        for a remote sign-out timeout.  Automatic startup/session-loss paths
+        must never revoke refresh tokens on the user's other devices.  Explicit
+        user logout uses :meth:`logout`; callers that intentionally revoke the
+        Supabase session must opt in here.
         """
         with self._auth_lock:
             self._business_access_token = ""
             self._business_refresh_token = ""
             self._session_ready = False
+            self._active_login_attempt_id = ""
             self._user_id = None
             self._user_email = None
             self._username = None
@@ -988,6 +1165,7 @@ class CloudClient:
                 self._client.auth.sign_out()
             except Exception:
                 pass
+        self._discard_supabase_client()
 
     def restore_user_from_settings(self) -> str | None:
         """Return remembered prefill identity without publishing a live login.
@@ -1153,8 +1331,54 @@ class CloudClient:
 
     # ---- self-service MFA (Phase 9S admin TOTP baseline) ----
     def _mfa_api(self):
+        if not self.is_session_ready:
+            raise CloudSessionReadyError(
+                "authentication session is unavailable",
+                code="session_backend_unavailable",
+            )
+        self._synchronize_supabase_session()
         c = self._ensure_client()
-        mfa = getattr(getattr(c, "auth", None), "mfa", None)
+        auth = getattr(c, "auth", None)
+        try:
+            session_response = auth.get_session() if auth is not None else None
+        except Exception as exc:
+            raise CloudSessionReadyError(
+                "authentication session is unavailable",
+                code="session_backend_unavailable",
+            ) from exc
+        if session_response is None:
+            raise CloudSessionReadyError(
+                "authentication session is unavailable",
+                code="session_backend_unavailable",
+            )
+        if hasattr(session_response, "session"):
+            session = getattr(session_response, "session", None)
+        else:
+            session = session_response
+        if session is None:
+            raise CloudSessionReadyError(
+                "authentication session is unavailable",
+                code="session_backend_unavailable",
+            )
+        session_user = getattr(session, "user", None)
+        session_user_id = str(getattr(session_user, "id", "") or "").strip()
+        session_access_token = str(
+            getattr(session, "access_token", "") or ""
+        ).strip()
+        if not session_user_id:
+            session_user_id = self._jwt_subject(session_access_token)
+        with self._auth_lock:
+            expected_user_id = str(self._user_id or "").strip()
+        if (
+            not expected_user_id
+            or not session_access_token
+            or session_user_id != expected_user_id
+        ):
+            raise CloudSessionReadyError(
+                "authentication session identity does not match the active login",
+                code="session_backend_unavailable",
+            )
+        mfa = getattr(auth, "mfa", None)
         if mfa is None:
             raise RuntimeError("当前服务器未启用 TOTP 多因素认证，无法完成管理员安全基线。")
         return mfa

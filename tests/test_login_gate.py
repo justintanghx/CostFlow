@@ -238,7 +238,7 @@ def test_username_to_email_mapping():
 
 def _patch_business_api_login(client, seen=None, **overrides):
     payload = {
-        "access_token": "token-1",
+        "access_token": "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1aWQtMSJ9.login",
         "refresh_token": "refresh-1",
         "user_id": "uid-1",
         "email": "zhangsan@costflow.local",
@@ -257,6 +257,29 @@ def _patch_business_api_login(client, seen=None, **overrides):
         return dict(payload)
 
     client._business_api_auth_login = fake_login
+    session = types.SimpleNamespace(
+        access_token=payload["access_token"],
+        refresh_token=payload["refresh_token"],
+        user=types.SimpleNamespace(id=payload["user_id"]),
+    )
+
+    class _Auth:
+        def set_session(self, access_token, refresh_token):
+            assert access_token == payload["access_token"]
+            assert refresh_token == payload["refresh_token"]
+            return types.SimpleNamespace(session=session)
+
+        def get_session(self):
+            return session
+
+    sdk = types.SimpleNamespace(auth=_Auth())
+
+    def ensure_client():
+        if client._client is None:
+            client._client = sdk
+        return client._client
+
+    client._ensure_client = ensure_client
     client.session_heartbeat = lambda *, auth_context: {
         "ok": True,
         "active": True,
@@ -285,7 +308,7 @@ def test_login_with_username_maps_and_remembers(tmp_path):
     ok = client.login_with_username("ZhangSan", "secret", remember=True)
     assert ok is True
     assert seen == {"username": "ZhangSan", "password": "secret"}
-    assert client._access_token() == "token-1"
+    assert client._access_token() == "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1aWQtMSJ9.login"
     assert client.is_logged_in
     assert client.current_username() == "ZhangSan"
 
@@ -371,6 +394,10 @@ def test_admin_mfa_enrollment_required_only_for_admin_without_verified_totp(tmp_
     client._user_role = "super_admin"
     client._client = types.SimpleNamespace(
         auth=types.SimpleNamespace(
+            get_session=lambda: types.SimpleNamespace(
+                access_token="token",
+                user=types.SimpleNamespace(id="admin-1"),
+            ),
             mfa=types.SimpleNamespace(
                 list_factors=lambda: types.SimpleNamespace(
                     all=[
@@ -417,6 +444,9 @@ def test_mfa_prepare_totp_enrollment_replaces_unverified_factor(tmp_path):
     db = open_db(str(tmp_path / "t.db"))
     client = CloudClient(db)
     client.configure("http://example.invalid", "anon-key")
+    client._session_ready = True
+    client._user_id = "admin-1"
+    client._business_access_token = "token"
     seen = {"unenroll": []}
 
     class _Mfa:
@@ -447,7 +477,15 @@ def test_mfa_prepare_totp_enrollment_replaces_unverified_factor(tmp_path):
                 ),
             )
 
-    client._client = types.SimpleNamespace(auth=types.SimpleNamespace(mfa=_Mfa()))
+    client._client = types.SimpleNamespace(
+        auth=types.SimpleNamespace(
+            get_session=lambda: types.SimpleNamespace(
+                access_token="token",
+                user=types.SimpleNamespace(id="admin-1"),
+            ),
+            mfa=_Mfa(),
+        )
+    )
 
     payload = client.mfa_prepare_totp_enrollment()
 
@@ -484,7 +522,15 @@ def test_mfa_verify_totp_code_updates_live_user_state(tmp_path):
                 user=_User(),
             )
 
-    client._client = types.SimpleNamespace(auth=types.SimpleNamespace(mfa=_Mfa()))
+    client._client = types.SimpleNamespace(
+        auth=types.SimpleNamespace(
+            get_session=lambda: types.SimpleNamespace(
+                access_token="old-token",
+                user=types.SimpleNamespace(id="admin-1"),
+            ),
+            mfa=_Mfa(),
+        )
+    )
 
     rsp = client.mfa_verify_totp_code("factor-1", "123 456")
 
@@ -755,7 +801,8 @@ def test_run_login_gate_blocks_when_session_context_rejects_identity(qapp, monke
         def current_role(self):
             return "editor"
 
-        def clear_live_session(self):
+        def clear_live_session(self, *, revoke_remote=False):
+            assert revoke_remote is False
             self.clear_count += 1
 
     class _RejectingSession:
@@ -893,7 +940,8 @@ def test_login_gate_rejects_programmatic_offline_entry(qapp, monkeypatch):
         def offline_relogin_readonly_reason(self):
             return "已超过 7 天未在线重新登录，本次离线进入仅允许只读。"
 
-        def clear_live_session(self):
+        def clear_live_session(self, *, revoke_remote=False):
+            assert revoke_remote is False
             self.clear_count += 1
 
     class _Window:
@@ -999,7 +1047,8 @@ def test_login_gate_fails_closed_when_cloud_authority_controller_is_missing(qapp
         def current_username(self):
             return "justin"
 
-        def clear_live_session(self):
+        def clear_live_session(self, *, revoke_remote=False):
+            assert revoke_remote is False
             self.clear_count += 1
 
     class _Window:
@@ -1124,7 +1173,8 @@ def test_run_login_gate_requires_password_change_before_session_apply(qapp, monk
         def current_username(self):
             return "justin"
 
-        def clear_live_session(self):
+        def clear_live_session(self, *, revoke_remote=False):
+            assert revoke_remote is False
             applied.append(("cleared", "", False))
 
     class _Window:
@@ -1261,8 +1311,9 @@ def test_run_login_gate_returns_false_when_admin_mfa_cancelled(qapp, monkeypatch
         def current_username(self):
             return "admin"
 
-        def clear_live_session(self):
+        def clear_live_session(self, *, revoke_remote=False):
             cleared["count"] += 1
+            cleared["revoke_remote"] = revoke_remote
 
     class _Window:
         _costflow_cloud = _Cloud()
@@ -1303,6 +1354,7 @@ def test_run_login_gate_returns_false_when_admin_mfa_cancelled(qapp, monkeypatch
 
     assert gate_mod.run_login_gate(_Window()) is False
     assert cleared["count"] == 1
+    assert cleared["revoke_remote"] is False
     assert applied == []
 
 
@@ -1328,8 +1380,9 @@ def test_run_login_gate_returns_false_when_forced_password_change_cancelled(qapp
         def current_username(self):
             return "justin"
 
-        def clear_live_session(self):
+        def clear_live_session(self, *, revoke_remote=False):
             cleared["count"] += 1
+            cleared["revoke_remote"] = revoke_remote
 
     class _Window:
         _costflow_cloud = _Cloud()
@@ -1366,6 +1419,7 @@ def test_run_login_gate_returns_false_when_forced_password_change_cancelled(qapp
 
     assert gate_mod.run_login_gate(_Window()) is False
     assert cleared["count"] == 1
+    assert cleared["revoke_remote"] is False
     assert applied == []
 
 

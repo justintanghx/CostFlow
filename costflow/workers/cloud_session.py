@@ -31,16 +31,48 @@ class CloudSessionLoginWorker(QThread):
         self._password = str(password or "")
         self._remember = bool(remember)
         self._remember_password = bool(remember_password)
+        self._attempt_id = uuid.uuid4().hex
+        self._cancelled = False
+        reserve = getattr(self._client, "reserve_login_attempt", None)
+        if callable(reserve):
+            reserve(self._attempt_id)
+
+    def cancel_attempt(self) -> None:
+        """Cancel only this worker's login ownership in the shared client."""
+        # QThread does not retain an interruption request made before start().
+        # Keep an explicit latch so a detached not-yet-started worker cannot
+        # later emit a misleading failure or touch a newer login attempt.
+        self._cancelled = True
+        self.requestInterruption()
+        self._discard_attempt()
+
+    def _discard_attempt(self) -> None:
+        cancel = getattr(self._client, "cancel_login_attempt", None)
+        if callable(cancel):
+            cancel(self._attempt_id)
+
+    def complete_attempt(self) -> bool:
+        """Commit ownership only from the UI thread's finished handler."""
+        complete = getattr(self._client, "complete_login_attempt", None)
+        if callable(complete):
+            return bool(complete(self._attempt_id))
+        return True
 
     def run(self) -> None:
+        if self._cancelled:
+            self._password = ""
+            self._discard_attempt()
+            return
         try:
             result = self._client.login_and_establish_session(
                 self._username,
                 self._password,
                 remember=self._remember,
                 remember_password=self._remember_password,
+                login_attempt_id=self._attempt_id,
             )
-            if self.isInterruptionRequested():
+            if self._cancelled or self.isInterruptionRequested():
+                self.cancel_attempt()
                 return
             ready = dict(result or {})
             if ready.get("active") is not True:
@@ -90,7 +122,8 @@ class CloudSessionLoginWorker(QThread):
                 }
             )
         except Exception as exc:  # noqa: BLE001 - stable failure identity is marshalled to UI
-            if self.isInterruptionRequested():
+            self._discard_attempt()
+            if self._cancelled or self.isInterruptionRequested():
                 return
             code = str(getattr(exc, "code", "") or "login_failed").strip()
             diagnostics_id = str(
@@ -104,5 +137,7 @@ class CloudSessionLoginWorker(QThread):
             return
         finally:
             self._password = ""
-        if not self.isInterruptionRequested():
-            self.ready.emit(ready)
+        if self._cancelled or self.isInterruptionRequested():
+            self.cancel_attempt()
+            return
+        self.ready.emit(ready)

@@ -2,6 +2,52 @@ from __future__ import annotations
 
 import threading
 import time
+from types import SimpleNamespace
+
+import pytest
+
+_LOGIN_ACCESS_TOKEN = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1MSJ9.login"
+_LOGIN_REFRESH_TOKEN = "refresh-1"
+
+
+def _attach_login_sdk(
+    client,
+    *,
+    session_user_id="u1",
+    access_token=_LOGIN_ACCESS_TOKEN,
+    refresh_token=_LOGIN_REFRESH_TOKEN,
+    set_session_error=None,
+):
+    class _Auth:
+        def __init__(self):
+            self.session = None
+            self.sign_out_calls = []
+
+        def set_session(self, access, refresh):
+            if set_session_error is not None:
+                raise set_session_error
+            self.session = SimpleNamespace(
+                access_token=access_token or access,
+                refresh_token=refresh_token or refresh,
+                user=SimpleNamespace(id=session_user_id),
+            )
+            return SimpleNamespace(session=self.session)
+
+        def get_session(self):
+            return self.session
+
+        def sign_out(self):
+            self.sign_out_calls.append(True)
+
+    sdk = SimpleNamespace(auth=_Auth())
+
+    def ensure_client():
+        if client._client is None:
+            client._client = sdk
+        return client._client
+
+    client._ensure_client = ensure_client
+    return sdk
 
 
 def _server_ready():
@@ -31,6 +77,7 @@ def test_login_form_authenticates_and_establishes_active_session_off_ui_thread(q
     ui_thread = threading.get_ident()
     calls = []
     mfa_calls = []
+    completed_attempts = []
 
     class _Client:
         is_configured = True
@@ -45,6 +92,10 @@ def test_login_form_authenticates_and_establishes_active_session_off_ui_thread(q
             calls.append((threading.get_ident(), username, password, options))
             time.sleep(0.05)
             return _server_ready()
+
+        def complete_login_attempt(self, attempt_id):
+            completed_attempts.append(attempt_id)
+            return True
 
         def current_user_id(self):
             return "u1"
@@ -64,7 +115,10 @@ def test_login_form_authenticates_and_establishes_active_session_off_ui_thread(q
 
     form = LoginForm(_Client())
     submitted = []
-    form.submitted.connect(lambda: submitted.append(True))
+    worker_at_submit = []
+    form.submitted.connect(
+        lambda: (submitted.append(True), worker_at_submit.append(form._login_worker))
+    )
     try:
         form.edt_username.setText("justin")
         form.edt_password.setText("Secret1!")
@@ -75,6 +129,8 @@ def test_login_form_authenticates_and_establishes_active_session_off_ui_thread(q
         assert form.login_progress.isHidden() is False
         assert submitted == []
         assert _wait(qapp, lambda: bool(submitted))
+        assert worker_at_submit == [None]
+        assert completed_attempts == [calls[0][3]["login_attempt_id"]]
         assert calls[0][0] != ui_thread
         assert mfa_calls == [calls[0][0]]
         assert form.session_result == {
@@ -213,6 +269,72 @@ def test_login_form_rejects_active_heartbeat_without_authoritative_identity(qapp
         form.close()
 
 
+def test_login_worker_clears_exact_attempt_when_mfa_readiness_fails(qapp, monkeypatch):
+    from costflow.services.cloud import CloudSessionReadyError
+    from costflow.views.cloud_login_dialog import LoginForm
+
+    monkeypatch.setattr(
+        "costflow.workers.cloud_session.log_exception",
+        lambda _exc, context="": "error.log",
+    )
+    cancelled = []
+
+    class _Client:
+        is_configured = True
+
+        def remembered_user(self):
+            return None
+
+        def remembered_password(self):
+            return None
+
+        def login_and_establish_session(self, username, password, **options):
+            self.attempt_id = options["login_attempt_id"]
+            self.session_ready = True
+            return _server_ready()
+
+        def current_user_id(self):
+            return "u1"
+
+        def current_role(self):
+            return "editor"
+
+        def current_org_id(self):
+            return "org1"
+
+        def current_project_ids(self):
+            return ("p1", "p2")
+
+        def current_user_needs_admin_mfa_enrollment(self):
+            raise CloudSessionReadyError(
+                "SDK session missing",
+                code="session_backend_unavailable",
+            )
+
+        def cancel_login_attempt(self, attempt_id):
+            cancelled.append(attempt_id)
+            if attempt_id == getattr(self, "attempt_id", ""):
+                self.session_ready = False
+                return True
+            return False
+
+    client = _Client()
+    form = LoginForm(client)
+    submitted = []
+    form.submitted.connect(lambda: submitted.append(True))
+    try:
+        form.edt_username.setText("justin")
+        form.edt_password.setText("Secret1!")
+        form._on_login()
+
+        assert _wait(qapp, lambda: form.btn_login.isEnabled())
+        assert submitted == []
+        assert client.session_ready is False
+        assert cancelled == [client.attempt_id]
+    finally:
+        form.close()
+
+
 def test_login_form_ignores_repeat_submit_while_worker_is_in_flight(qapp):
     from PyQt6.QtCore import QThread
 
@@ -280,6 +402,7 @@ def test_closing_login_form_cancels_worker_callbacks_without_stale_submit(qapp):
 
     started = threading.Event()
     release = threading.Event()
+    cancellations = []
 
     class _Client:
         is_configured = True
@@ -291,9 +414,20 @@ def test_closing_login_form_cancels_worker_callbacks_without_stale_submit(qapp):
             return None
 
         def login_and_establish_session(self, username, password, **options):
+            self.attempt_id = options["login_attempt_id"]
+            self.active_attempt_id = self.attempt_id
+            self.session_ready = True
             started.set()
             release.wait(1)
             return _server_ready()
+
+        def cancel_login_attempt(self, attempt_id):
+            cancellations.append(attempt_id)
+            if attempt_id != getattr(self, "active_attempt_id", ""):
+                return False
+            self.active_attempt_id = ""
+            self.session_ready = False
+            return True
 
         def current_user_id(self):
             return "u1"
@@ -310,7 +444,8 @@ def test_closing_login_form_cancels_worker_callbacks_without_stale_submit(qapp):
         def current_user_needs_admin_mfa_enrollment(self):
             return False
 
-    form = LoginForm(_Client())
+    client = _Client()
+    form = LoginForm(client)
     submitted = []
     form.submitted.connect(lambda: submitted.append(True))
     form.edt_username.setText("justin")
@@ -322,6 +457,10 @@ def test_closing_login_form_cancels_worker_callbacks_without_stale_submit(qapp):
     close_started = time.perf_counter()
     form.close()
     assert time.perf_counter() - close_started < 0.15
+    assert cancellations == [client.attempt_id]
+    assert client.session_ready is False
+    client.active_attempt_id = "new-attempt"
+    client.session_ready = True
     release.set()
 
     def _worker_stopped():
@@ -332,6 +471,8 @@ def test_closing_login_form_cancels_worker_callbacks_without_stale_submit(qapp):
 
     assert _wait(qapp, _worker_stopped)
     assert submitted == []
+    assert client.active_attempt_id == "new-attempt"
+    assert client.session_ready is True
 
 
 def test_cloud_client_only_becomes_session_ready_after_explicit_active_heartbeat(tmp_path):
@@ -341,9 +482,15 @@ def test_cloud_client_only_becomes_session_ready_after_explicit_active_heartbeat
     db = open_db(str(tmp_path / "cloud.db"))
     client = CloudClient(db)
     client.configure("https://api.costflowx.com", "anon")
+    rotated_access_token = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1MSJ9.rotated"
+    _attach_login_sdk(
+        client,
+        access_token=rotated_access_token,
+        refresh_token="refresh-rotated",
+    )
     client._business_api_auth_login = lambda _u, _p: {
-        "access_token": "token-1",
-        "refresh_token": "",
+        "access_token": _LOGIN_ACCESS_TOKEN,
+        "refresh_token": _LOGIN_REFRESH_TOKEN,
         "user_id": "u1",
         "email": "justin@costflow.local",
         "role": "editor",
@@ -353,7 +500,8 @@ def test_cloud_client_only_becomes_session_ready_after_explicit_active_heartbeat
     observed = []
 
     def heartbeat(*, auth_context):
-        assert auth_context.access_token == "token-1"
+        assert auth_context.access_token == rotated_access_token
+        assert auth_context.refresh_token == "refresh-rotated"
         observed.append(client.is_session_ready)
         return _server_ready()
 
@@ -363,8 +511,362 @@ def test_cloud_client_only_becomes_session_ready_after_explicit_active_heartbeat
         assert observed == [False]
         assert result["active"] is True
         assert client.is_session_ready is True
+        assert client._business_access_token == rotated_access_token
+        assert client._business_refresh_token == "refresh-rotated"
         assert client.current_org_id() == "org1"
         assert client.current_project_ids() == ("p1", "p2")
+    finally:
+        db.close()
+
+
+@pytest.mark.parametrize(
+    ("refresh_token", "set_session_error", "session_user_id"),
+    [
+        (_LOGIN_REFRESH_TOKEN, RuntimeError("sdk unavailable"), "u1"),
+        ("", None, "u1"),
+        (_LOGIN_REFRESH_TOKEN, None, "u2"),
+    ],
+)
+def test_cloud_client_never_publishes_login_without_matching_sdk_session(
+    tmp_path,
+    refresh_token,
+    set_session_error,
+    session_user_id,
+):
+    import pytest
+
+    from costflow.db import open_db
+    from costflow.services.cloud import CloudClient, CloudSessionReadyError
+
+    db = open_db(str(tmp_path / "cloud.db"))
+    client = CloudClient(db)
+    client.configure("https://api.costflowx.com", "anon")
+    sdk = _attach_login_sdk(
+        client,
+        session_user_id=session_user_id,
+        set_session_error=set_session_error,
+    )
+    client._business_api_auth_login = lambda _u, _p: {
+        "access_token": _LOGIN_ACCESS_TOKEN,
+        "refresh_token": refresh_token,
+        "user_id": "u1",
+        "email": "justin@costflow.local",
+        "role": "editor",
+        "org_id": "org1",
+        "project_ids": ["p1", "p2"],
+    }
+    heartbeat_calls = []
+    client.session_heartbeat = lambda *, auth_context: heartbeat_calls.append(auth_context)
+    try:
+        with pytest.raises(CloudSessionReadyError) as exc_info:
+            client.login_and_establish_session("justin", "Secret1!")
+        assert exc_info.value.code == "session_backend_unavailable"
+        assert heartbeat_calls == []
+        assert client.is_session_ready is False
+        assert client.is_logged_in is False
+        assert sdk.auth.sign_out_calls == []
+    finally:
+        db.close()
+
+
+def test_cancelled_unstarted_login_worker_cannot_touch_newer_attempt(qapp, tmp_path):
+    from costflow.db import open_db
+    from costflow.services.cloud import CloudClient
+    from costflow.workers.cloud_session import CloudSessionLoginWorker
+
+    db = open_db(str(tmp_path / "cloud.db"))
+    client = CloudClient(db)
+    client.configure("https://api.costflowx.com", "anon")
+    auth_calls = []
+    client._business_api_auth_login = lambda _u, _p: auth_calls.append(True)
+    worker = CloudSessionLoginWorker(
+        client,
+        "justin",
+        "Secret1!",
+        remember=True,
+        remember_password=False,
+    )
+    old_attempt_id = worker._attempt_id
+    ready_events = []
+    failed_events = []
+    worker.ready.connect(lambda payload: ready_events.append(payload))
+    worker.failed.connect(lambda code, diagnostics_id: failed_events.append((code, diagnostics_id)))
+    try:
+        assert client._active_login_attempt_id == old_attempt_id
+        worker.cancel_attempt()
+
+        client.reserve_login_attempt("new-attempt")
+        new_sdk = SimpleNamespace(marker="new-sdk")
+        client._client = new_sdk
+        client._business_access_token = "new-access"
+        client._business_refresh_token = "new-refresh"
+        client._session_ready = True
+        client._user_id = "u2"
+        client._user_role = "editor"
+        client._org_id = "org2"
+
+        worker.run()
+
+        assert auth_calls == []
+        assert client._active_login_attempt_id == "new-attempt"
+        assert client._client is new_sdk
+        assert client._business_access_token == "new-access"
+        assert client.current_user_id() == "u2"
+        assert client.current_org_id() == "org2"
+        assert client.is_session_ready is True
+        assert ready_events == []
+        assert failed_events == []
+    finally:
+        worker.deleteLater()
+        qapp.processEvents()
+        db.close()
+
+
+def test_superseded_login_cannot_hydrate_newer_attempt_sdk_client(tmp_path):
+    from costflow.db import open_db
+    from costflow.services.cloud import CloudClient, CloudSessionReadyError
+
+    ensure_started = threading.Event()
+    release_ensure = threading.Event()
+
+    class _RecordingAuth:
+        def __init__(self):
+            self.session = None
+            self.set_session_calls = []
+
+        def set_session(self, access, refresh):
+            self.set_session_calls.append((access, refresh))
+            self.session = SimpleNamespace(
+                access_token=_LOGIN_ACCESS_TOKEN,
+                refresh_token=_LOGIN_REFRESH_TOKEN,
+                user=SimpleNamespace(id="u1"),
+            )
+
+        def get_session(self):
+            return self.session
+
+    db = open_db(str(tmp_path / "cloud.db"))
+    client = CloudClient(db)
+    client.configure("https://api.costflowx.com", "anon")
+    client.reserve_login_attempt("old-attempt")
+    old_sdk = SimpleNamespace(auth=_RecordingAuth())
+    new_sdk = SimpleNamespace(auth=_RecordingAuth())
+    client._client = old_sdk
+
+    def delayed_ensure_client():
+        ensure_started.set()
+        assert release_ensure.wait(2)
+        return client._client
+
+    client._ensure_client = delayed_ensure_client
+    client._business_api_auth_login = lambda _u, _p: {
+        "access_token": _LOGIN_ACCESS_TOKEN,
+        "refresh_token": _LOGIN_REFRESH_TOKEN,
+        "user_id": "u1",
+        "email": "justin@costflow.local",
+        "role": "editor",
+        "org_id": "org1",
+        "project_ids": ["p1", "p2"],
+    }
+    heartbeat_calls = []
+    client.session_heartbeat = lambda *, auth_context: heartbeat_calls.append(auth_context)
+    failures = []
+
+    def hydrate_old_attempt():
+        try:
+            client.login_and_establish_session(
+                "justin",
+                "Secret1!",
+                login_attempt_id="old-attempt",
+            )
+        except Exception as exc:  # pragma: no cover - asserted through failures
+            failures.append(exc)
+
+    thread = threading.Thread(target=hydrate_old_attempt)
+    thread.start()
+    try:
+        assert ensure_started.wait(1)
+        client.reserve_login_attempt("new-attempt")
+        client._client = new_sdk
+        release_ensure.set()
+        thread.join(2)
+
+        assert not thread.is_alive()
+        assert len(failures) == 1
+        assert isinstance(failures[0], CloudSessionReadyError)
+        assert failures[0].code == "login_cancelled"
+        assert heartbeat_calls == []
+        assert client._active_login_attempt_id == "new-attempt"
+        assert client._client is new_sdk
+        assert new_sdk.auth.set_session_calls == []
+    finally:
+        release_ensure.set()
+        thread.join(2)
+        db.close()
+
+
+def test_remembered_settings_and_session_publish_are_exact_attempt_atomic(tmp_path):
+    from costflow.db import open_db
+    from costflow.services.cloud import CloudClient, _AuthContext
+
+    db = open_db(str(tmp_path / "cloud.db"))
+    client = CloudClient(db)
+    client.reserve_login_attempt("old-attempt")
+    context = _AuthContext(
+        access_token=_LOGIN_ACCESS_TOKEN,
+        refresh_token=_LOGIN_REFRESH_TOKEN,
+        user_id="u1",
+        email="justin@costflow.local",
+        username="justin",
+        role="editor",
+        org_id="org1",
+        project_ids=("p1", "p2"),
+        force_password_change=False,
+        password_policy_version="1",
+    )
+    first_save_started = threading.Event()
+    release_save = threading.Event()
+    saved = []
+
+    def save_setting(key, value):
+        saved.append((key, value))
+        if len(saved) == 1:
+            first_save_started.set()
+            assert release_save.wait(2)
+
+    client._save_setting = save_setting
+    publish_failures = []
+    reserve_completed = []
+
+    def publish_old_attempt():
+        try:
+            client._persist_and_publish_login_attempt(
+                context,
+                attempt_id="old-attempt",
+                remember=True,
+                remember_password=False,
+                password="Secret1!",
+            )
+        except Exception as exc:  # pragma: no cover - asserted through failures
+            publish_failures.append(exc)
+
+    def reserve_new_attempt():
+        client.reserve_login_attempt("new-attempt")
+        reserve_completed.append(True)
+
+    publish_thread = threading.Thread(target=publish_old_attempt)
+    reserve_thread = threading.Thread(target=reserve_new_attempt)
+    publish_thread.start()
+    try:
+        assert first_save_started.wait(1)
+        reserve_thread.start()
+        time.sleep(0.05)
+        assert reserve_completed == []
+
+        release_save.set()
+        publish_thread.join(2)
+        reserve_thread.join(2)
+
+        assert publish_failures == []
+        assert reserve_completed == [True]
+        assert saved
+        assert client._active_login_attempt_id == "new-attempt"
+        assert client.is_session_ready is False
+        assert client.is_logged_in is False
+    finally:
+        release_save.set()
+        publish_thread.join(2)
+        if reserve_thread.is_alive():
+            reserve_thread.join(2)
+        db.close()
+
+
+def test_remembered_identity_settings_roll_back_after_late_write_failure(tmp_path):
+    import sqlite3
+
+    from costflow.db import open_db
+    from costflow.services.cloud import CONFIG_KEYS, CloudClient, _AuthContext
+
+    db = open_db(str(tmp_path / "cloud.db"))
+    client = CloudClient(db)
+    db.enable_cloud_authority_write_guard()
+    context = _AuthContext(
+        access_token=_LOGIN_ACCESS_TOKEN,
+        refresh_token=_LOGIN_REFRESH_TOKEN,
+        user_id="u1",
+        email="justin@costflow.local",
+        username="justin",
+        role="editor",
+        org_id="org1",
+        project_ids=("p1",),
+        force_password_change=False,
+        password_policy_version="1",
+    )
+    original_save = client._save_setting
+    writes = []
+
+    def fail_after_write(key, value):
+        original_save(key, value)
+        writes.append(key)
+        if len(writes) == 4:
+            raise OSError("simulated late settings write failure")
+
+    client._save_setting = fail_after_write
+    try:
+        with pytest.raises(OSError, match="late settings write failure"):
+            client._persist_business_auth_settings(
+                context,
+                remember=True,
+                remember_password=False,
+                password="Secret1!",
+            )
+
+        with sqlite3.connect(db.path) as verification_connection:
+            persisted = {
+                row[0]
+                for row in verification_connection.execute(
+                    "SELECT key FROM settings WHERE key IN (?, ?, ?, ?)",
+                    (
+                        CONFIG_KEYS["user_id"],
+                        CONFIG_KEYS["user_email"],
+                        CONFIG_KEYS["username"],
+                        CONFIG_KEYS["last_online_auth_ts"],
+                    ),
+                )
+            }
+        assert writes
+        assert persisted == set()
+        assert client._setting(CONFIG_KEYS["user_id"]) is None
+        assert client._setting(CONFIG_KEYS["user_email"]) is None
+        assert client._setting(CONFIG_KEYS["username"]) is None
+        assert client._setting(CONFIG_KEYS["last_online_auth_ts"]) is None
+    finally:
+        db.close()
+
+
+def test_mfa_factor_lookup_does_not_treat_missing_sdk_session_as_no_factors(tmp_path):
+    import pytest
+
+    from costflow.db import open_db
+    from costflow.services.cloud import CloudClient, CloudSessionReadyError
+
+    db = open_db(str(tmp_path / "cloud.db"))
+    client = CloudClient(db)
+    client.configure("https://api.costflowx.com", "anon")
+    client._session_ready = True
+    client._user_id = "u1"
+    client._business_access_token = _LOGIN_ACCESS_TOKEN
+    client._business_refresh_token = _LOGIN_REFRESH_TOKEN
+    client._client = SimpleNamespace(
+        auth=SimpleNamespace(
+            get_session=lambda: SimpleNamespace(session=None),
+            mfa=SimpleNamespace(list_factors=lambda: SimpleNamespace(all=[])),
+        )
+    )
+    try:
+        with pytest.raises(CloudSessionReadyError) as exc_info:
+            client.mfa_list_factors()
+        assert exc_info.value.code == "session_backend_unavailable"
     finally:
         db.close()
 
@@ -654,9 +1156,10 @@ def test_cloud_client_hides_auth_identity_until_heartbeat_and_scope_are_ready(tm
     db = open_db(str(tmp_path / "cloud.db"))
     client = CloudClient(db)
     client.configure("https://api.costflowx.com", "anon")
+    _attach_login_sdk(client)
     client._business_api_auth_login = lambda _u, _p: {
-        "access_token": "token-1",
-        "refresh_token": "",
+        "access_token": _LOGIN_ACCESS_TOKEN,
+        "refresh_token": _LOGIN_REFRESH_TOKEN,
         "user_id": "u1",
         "email": "justin@costflow.local",
         "role": "editor",
@@ -669,7 +1172,7 @@ def test_cloud_client_hides_auth_identity_until_heartbeat_and_scope_are_ready(tm
     failures = []
 
     def heartbeat(*, auth_context):
-        assert auth_context.access_token == "token-1"
+        assert auth_context.access_token == _LOGIN_ACCESS_TOKEN
         assert auth_context.user_id == "u1"
         heartbeat_started.set()
         release_heartbeat.wait()
@@ -721,7 +1224,7 @@ def test_cloud_client_hides_auth_identity_until_heartbeat_and_scope_are_ready(tm
         assert completed and completed[0]["active"] is True
         assert client.is_logged_in is True
         assert client.is_session_ready is True
-        assert client._access_token() == "token-1"
+        assert client._access_token() == _LOGIN_ACCESS_TOKEN
         assert client.current_user_id() == "u1"
         assert client.current_org_id() == "org1"
         assert client.current_project_ids() == ("p1", "p2")
@@ -742,9 +1245,10 @@ def test_cloud_client_rejects_login_and_heartbeat_scope_mismatch(tmp_path):
     db = open_db(str(tmp_path / "cloud.db"))
     client = CloudClient(db)
     client.configure("https://api.costflowx.com", "anon")
+    _attach_login_sdk(client)
     client._business_api_auth_login = lambda _u, _p: {
-        "access_token": "token-1",
-        "refresh_token": "refresh-1",
+        "access_token": _LOGIN_ACCESS_TOKEN,
+        "refresh_token": _LOGIN_REFRESH_TOKEN,
         "user_id": "u1",
         "email": "justin@costflow.local",
         "role": "editor",
@@ -779,9 +1283,10 @@ def test_cloud_client_rejects_login_and_heartbeat_user_mismatch(tmp_path):
     db = open_db(str(tmp_path / "cloud.db"))
     client = CloudClient(db)
     client.configure("https://api.costflowx.com", "anon")
+    _attach_login_sdk(client)
     client._business_api_auth_login = lambda _u, _p: {
-        "access_token": "token-1",
-        "refresh_token": "refresh-1",
+        "access_token": _LOGIN_ACCESS_TOKEN,
+        "refresh_token": _LOGIN_REFRESH_TOKEN,
         "user_id": "u1",
         "email": "justin@costflow.local",
         "role": "editor",
@@ -816,9 +1321,10 @@ def test_cloud_client_rejects_heartbeat_without_explicit_active_and_clears_live_
     db = open_db(str(tmp_path / "cloud.db"))
     client = CloudClient(db)
     client.configure("https://api.costflowx.com", "anon")
+    _attach_login_sdk(client)
     client._business_api_auth_login = lambda _u, _p: {
-        "access_token": "token-1",
-        "refresh_token": "refresh-1",
+        "access_token": _LOGIN_ACCESS_TOKEN,
+        "refresh_token": _LOGIN_REFRESH_TOKEN,
         "user_id": "u1",
         "email": "justin@costflow.local",
         "role": "editor",
@@ -879,6 +1385,7 @@ def test_clear_live_session_can_fail_closed_without_remote_sign_out(tmp_path):
         assert client._project_ids == ()
         assert client._user_force_password_change is False
         assert client._user_metadata == {}
+        assert client._client is None
     finally:
         db.close()
 
@@ -936,9 +1443,10 @@ def test_cloud_client_hides_published_identity_when_session_revalidation_loses_a
     db = open_db(str(tmp_path / "cloud.db"))
     client = CloudClient(db)
     client.configure("https://api.costflowx.com", "anon")
+    _attach_login_sdk(client)
     client._business_api_auth_login = lambda _u, _p: {
-        "access_token": "token-1",
-        "refresh_token": "",
+        "access_token": _LOGIN_ACCESS_TOKEN,
+        "refresh_token": _LOGIN_REFRESH_TOKEN,
         "user_id": "u1",
         "email": "justin@costflow.local",
         "role": "editor",

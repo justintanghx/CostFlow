@@ -945,10 +945,9 @@ class CloudAuthorityMixin:
         try:
             cloud.clear_live_session(revoke_remote=False)
         except TypeError:
-            try:
-                cloud.clear_live_session()
-            except Exception:
-                pass
+            # A legacy/test double without the local-only parameter must not be
+            # allowed to fall back to a potentially global sign-out.
+            pass
         except Exception:
             pass
         code = str(getattr(exc, "code", "") or "session_lost").strip()

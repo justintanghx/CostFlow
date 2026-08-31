@@ -78,6 +78,9 @@ def _release_detached_login_worker(worker) -> None:
 
 def _cancel_login_worker(owner) -> None:
     """Detach a closing login surface from its exact originating worker."""
+    for flag_name in ("_accept_after_worker_finished", "_submit_after_worker_finished"):
+        if hasattr(owner, flag_name):
+            setattr(owner, flag_name, False)
     worker = getattr(owner, "_login_worker", None)
     if worker is None:
         return
@@ -89,7 +92,11 @@ def _cancel_login_worker(owner) -> None:
         worker.finished.connect(
             lambda worker=worker: _release_detached_login_worker(worker)
         )
-        worker.requestInterruption()
+        cancel_attempt = getattr(worker, "cancel_attempt", None)
+        if callable(cancel_attempt):
+            cancel_attempt()
+        else:
+            worker.requestInterruption()
         worker.quit()
         stopped = not worker.isRunning()
     except RuntimeError:
@@ -107,6 +114,7 @@ class CloudLoginDialog(QDialog):
         self.setMinimumWidth(420)
         self._client = client  # may be None
         self._login_worker = None
+        self._accept_after_worker_finished = False
         self.session_result: dict[str, object] | None = None
         self._build_ui()
         self._restore_config()
@@ -200,6 +208,7 @@ class CloudLoginDialog(QDialog):
 
         from costflow.workers.cloud_session import CloudSessionLoginWorker
 
+        self._accept_after_worker_finished = False
         self.btns.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)
         worker = CloudSessionLoginWorker(
             self._client,
@@ -231,8 +240,7 @@ class CloudLoginDialog(QDialog):
             return
         self.session_result = dict(result)
         self.btns.button(QDialogButtonBox.StandardButton.Ok).setEnabled(True)
-        QMessageBox.information(self, _ui_t("ui.chrome.login_successful"), _ui_t("ui.chrome.cloud_account_logged_in"))
-        self.accept()
+        self._accept_after_worker_finished = True
 
     def _legacy_login_failed(self, worker, reason_code: str, diagnostics_id: str) -> None:
         if worker is not self._login_worker:
@@ -247,8 +255,24 @@ class CloudLoginDialog(QDialog):
     def _login_worker_finished(self, worker) -> None:
         if worker is not self._login_worker:
             return
+        should_accept = self._accept_after_worker_finished
+        self._accept_after_worker_finished = False
+        if should_accept:
+            complete_attempt = getattr(worker, "complete_attempt", None)
+            if callable(complete_attempt):
+                should_accept = bool(complete_attempt())
         self._login_worker = None
-        worker.deleteLater()
+        try:
+            worker.deleteLater()
+        except RuntimeError:
+            pass
+        if should_accept:
+            QMessageBox.information(
+                self,
+                _ui_t("ui.chrome.login_successful"),
+                _ui_t("ui.chrome.cloud_account_logged_in"),
+            )
+            self.accept()
 
     def reject(self) -> None:
         _cancel_login_worker(self)
@@ -305,6 +329,7 @@ class LoginForm(QWidget):
         super().__init__(parent)
         self._client = client
         self._login_worker = None
+        self._submit_after_worker_finished = False
         self.session_result: dict[str, object] | None = None
         self.offline_login = False  # compatibility flag; full-cloud login never sets it
         self.setObjectName("Gate")
@@ -503,6 +528,7 @@ class LoginForm(QWidget):
         if not username or not pwd:
             self._error(_ui_t("login.credentials_required.message"))
             return
+        self._submit_after_worker_finished = False
         self._set_login_busy(True)
         remember_pw = self.chk_remember_pw.isChecked()
         from costflow.workers.cloud_session import CloudSessionLoginWorker
@@ -536,7 +562,6 @@ class LoginForm(QWidget):
     def _login_ready(self, worker, result: object, username: str) -> None:
         if worker is not self._login_worker:
             return
-        self._set_login_busy(False)
         if not isinstance(result, dict) or result.get("active") is not True:
             self._login_failed(worker, "session_not_active", "")
             return
@@ -564,19 +589,32 @@ class LoginForm(QWidget):
             )
         except Exception:
             pass
-        self.submitted.emit()
+        self._submit_after_worker_finished = True
 
     def _login_failed(self, worker, reason_code: str, diagnostics_id: str) -> None:
         if worker is not self._login_worker:
             return
+        self._submit_after_worker_finished = False
         self._set_login_busy(False)
         self._error(_login_failure_message(reason_code, diagnostics_id))
 
     def _login_worker_finished(self, worker) -> None:
         if worker is not self._login_worker:
             return
+        should_submit = self._submit_after_worker_finished
+        self._submit_after_worker_finished = False
+        if should_submit:
+            complete_attempt = getattr(worker, "complete_attempt", None)
+            if callable(complete_attempt):
+                should_submit = bool(complete_attempt())
         self._login_worker = None
-        worker.deleteLater()
+        try:
+            worker.deleteLater()
+        except RuntimeError:
+            pass
+        self._set_login_busy(False)
+        if should_submit:
+            self.submitted.emit()
 
     def cancel_login(self) -> None:
         _cancel_login_worker(self)
@@ -763,7 +801,7 @@ def run_login_gate(window, *, login_parent="use_window") -> bool:
     if getattr(dlg, "offline_login", False):
         clear_live_session = getattr(cloud, "clear_live_session", None)
         if callable(clear_live_session):
-            clear_live_session()
+            clear_live_session(revoke_remote=False)
         _apply_session_readonly_reason(
             window,
             "online_session_required",
@@ -773,7 +811,7 @@ def run_login_gate(window, *, login_parent="use_window") -> bool:
     if not isinstance(login_result, dict) or login_result.get("active") is not True:
         clear_live_session = getattr(cloud, "clear_live_session", None)
         if callable(clear_live_session):
-            clear_live_session()
+            clear_live_session(revoke_remote=False)
         _apply_session_readonly_reason(
             window,
             "online_session_required",
@@ -793,7 +831,7 @@ def run_login_gate(window, *, login_parent="use_window") -> bool:
     ):
         clear_live_session = getattr(cloud, "clear_live_session", None)
         if callable(clear_live_session):
-            clear_live_session()
+            clear_live_session(revoke_remote=False)
         _apply_session_readonly_reason(
             window,
             "authoritative_identity_missing",
@@ -805,7 +843,7 @@ def run_login_gate(window, *, login_parent="use_window") -> bool:
         if ChangePasswordDialog(cloud, parent=window).exec() != QDialog.DialogCode.Accepted:
             clear_live_session = getattr(cloud, "clear_live_session", None)
             if callable(clear_live_session):
-                clear_live_session()
+                clear_live_session(revoke_remote=False)
             _apply_session_readonly_reason(
                 window,
                 "online_session_required",
@@ -817,7 +855,7 @@ def run_login_gate(window, *, login_parent="use_window") -> bool:
         if AdminMfaEnrollmentDialog(cloud, parent=window).exec() != QDialog.DialogCode.Accepted:
             clear_live_session = getattr(cloud, "clear_live_session", None)
             if callable(clear_live_session):
-                clear_live_session()
+                clear_live_session(revoke_remote=False)
             _apply_session_readonly_reason(
                 window,
                 "online_session_required",
@@ -834,7 +872,7 @@ def run_login_gate(window, *, login_parent="use_window") -> bool:
     except Exception as exc:
         clear_live_session = getattr(cloud, "clear_live_session", None)
         if callable(clear_live_session):
-            clear_live_session()
+            clear_live_session(revoke_remote=False)
         _apply_session_readonly_reason(
             window,
             "desktop_identity_apply_failed",
@@ -854,7 +892,7 @@ def run_login_gate(window, *, login_parent="use_window") -> bool:
     except Exception as exc:
         clear_live_session = getattr(cloud, "clear_live_session", None)
         if callable(clear_live_session):
-            clear_live_session()
+            clear_live_session(revoke_remote=False)
         reset_local = getattr(getattr(window, "session", None), "reset_local", None)
         if callable(reset_local):
             reset_local()
