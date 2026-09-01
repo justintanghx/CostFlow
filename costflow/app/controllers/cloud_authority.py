@@ -969,8 +969,13 @@ class CloudAuthorityMixin:
             except RuntimeError:
                 pass
 
-    def _v2_stop_presence(self) -> None:
-        """Stop heartbeats and end the active session best-effort."""
+    def _v2_stop_presence(self, *, wait_for_server: bool = True) -> None:
+        """Stop heartbeats and end the active session best-effort.
+
+        A confirmed window close must never wait on the Admin endpoint from the
+        Qt UI thread.  Explicit logout keeps the synchronous behavior so the
+        session is revoked before local credentials are cleared.
+        """
         timer = getattr(self, "_v2_presence_timer", None)
         if timer is not None:
             try:
@@ -980,10 +985,28 @@ class CloudAuthorityMixin:
             self._v2_presence_timer = None
         cloud = getattr(self, "_costflow_cloud", None)
         if cloud is not None and cloud.is_logged_in:
-            try:
-                cloud.session_end()
-            except Exception:
-                pass
+            def end_session() -> None:
+                try:
+                    cloud.session_end()
+                except Exception as exc:  # noqa: BLE001 - best-effort presence cleanup
+                    log_exception(
+                        exc,
+                        context="cloud_authority.stop_presence.session_end",
+                    )
+
+            if wait_for_server:
+                end_session()
+            else:
+                import threading
+
+                # One tracked attempt is enough. closeEvent may re-enter after
+                # its workers drain; starting another request would delay exit
+                # and could leave duplicate audit noise.
+                if getattr(self, "_v2_presence_end_thread", None) is not None:
+                    return
+                thread = threading.Thread(target=end_session, daemon=True)
+                self._v2_presence_end_thread = thread
+                thread.start()
 
     def _v2_cloud_scope_for_mode(self, mode: ViewMode | str):
         factory = self.__dict__.get("_v2_cloud_scope_factory")

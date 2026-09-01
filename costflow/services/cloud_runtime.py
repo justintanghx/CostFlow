@@ -1290,6 +1290,13 @@ class HttpCloudRuntime:
         self._flow_delta_bases: dict[str, SnapshotManifest] = {}
         self._flow_delta_rows: dict[str, dict[str, dict[str, Any]]] = {}
 
+    def close(self) -> None:
+        """Interrupt in-flight transport work during final application shutdown."""
+
+        close = getattr(self._adapter, "close", None)
+        if callable(close):
+            close()
+
     def _mark_scope_invalidated(self, scope: CloudScope) -> int:
         """Invalidate every dependent view before the next publication."""
 

@@ -1594,10 +1594,25 @@ class CloudClient:
             },
         )
 
-    def admin_reset_password(self, user_id: str, new_password: str) -> dict:
-        """Set a new password for another user (admin only)."""
+    def admin_reset_password(
+        self,
+        user_id: str,
+        new_password: str,
+        *,
+        access_token: str | None = None,
+    ) -> dict:
+        """Set another user's password with the caller's current or supplied JWT.
+
+        Password reset requires a recent AAL2 token.  The UI step-up path passes
+        that exact token explicitly so a concurrent session refresh cannot
+        replace it with the older AAL1 login token between verification and the
+        privileged write.
+        """
         return self._admin_request(
-            "POST", f"/admin/users/{user_id}/password", {"new_password": new_password}
+            "POST",
+            f"/admin/users/{user_id}/password",
+            {"new_password": new_password},
+            access_token=access_token,
         )
 
     def admin_set_role(self, user_id: str, role: str) -> dict:

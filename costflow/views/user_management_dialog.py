@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import time
 
-from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QGuiApplication
+from PyQt6.QtCore import QRegularExpression, Qt
+from PyQt6.QtGui import QGuiApplication, QRegularExpressionValidator
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -321,6 +321,17 @@ class _PasswordDialog(QDialog):
         self.edt_confirm = QLineEdit(self)
         self.edt_confirm.setEchoMode(QLineEdit.EchoMode.Password)
         form.addRow(t("dlg.user_mgmt.field.confirm_new_password"), self.edt_confirm)
+
+        self.edt_totp = QLineEdit(self)
+        self.edt_totp.setMaxLength(6)
+        self.edt_totp.setValidator(
+            QRegularExpressionValidator(
+                QRegularExpression(r"[0-9]{0,6}"),
+                self.edt_totp,
+            )
+        )
+        self.edt_totp.setPlaceholderText(t("dlg.user_mgmt.placeholder.mfa_code"))
+        form.addRow(t("dlg.user_mgmt.field.mfa_code"), self.edt_totp)
         outer.addLayout(form)
 
         self.lbl_error = QLabel("", self)
@@ -349,10 +360,31 @@ class _PasswordDialog(QDialog):
             self.lbl_error.setText(t("dlg.user_mgmt.password.err_mismatch"))
             self.lbl_error.setVisible(True)
             return
+        totp_code = self.totp_code()
+        if len(totp_code) != 6 or not totp_code.isascii() or not totp_code.isdigit():
+            self.lbl_error.setText(t("dlg.user_mgmt.password.err_mfa_required"))
+            self.lbl_error.setVisible(True)
+            return
         self.accept()
 
     def password(self) -> str:
         return self.edt_new.text()
+
+    def totp_code(self) -> str:
+        return self.edt_totp.text()
+
+    def clear_secrets(self) -> None:
+        self.edt_new.clear()
+        self.edt_confirm.clear()
+        self.edt_totp.clear()
+
+    def reject(self) -> None:
+        self.clear_secrets()
+        super().reject()
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self.clear_secrets()
+        super().closeEvent(event)
 
 
 class _ApproveRequestDialog(QDialog):
@@ -1048,9 +1080,13 @@ class UserManagementDialog(QDialog):
 
     def __init__(self, client, parent=None, *, gateway_client=None):
         super().__init__(parent)
+        from costflow.workers.business_api_read_worker import ReadGenerationGuard
+
         self._client = client
         self._gateway = gateway_client
         self._rows: list[dict] = []
+        self._reset_worker_guard = ReadGenerationGuard()
+        self._reset_worker = None
         self.setWindowTitle(t("dlg.user_mgmt.title"))
         self.setMinimumSize(680, 420)
         self._build_ui()
@@ -1182,25 +1218,156 @@ class UserManagementDialog(QDialog):
 
     def _on_reset_password(self) -> None:
         row = self._selected()
-        if not row:
+        if not row or self._reset_worker is not None:
             return
         dlg = _PasswordDialog(row.get("username") or "", self)
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
+        new_password = ""
+        totp_code = ""
         try:
-            self._client.admin_reset_password(row["user_id"], dlg.password())
-        except Exception as exc:
-            QMessageBox.warning(
-                self,
-                t("dlg.user_mgmt.password.title"),
-                _ui_error_message('dlg.user_mgmt.reset_failed', exc, context='user_management_dialog._on_reset_password'),
+            if dlg.exec() != QDialog.DialogCode.Accepted:
+                return
+            new_password = dlg.password()
+            totp_code = dlg.totp_code()
+            self._start_admin_password_reset(row, new_password, totp_code)
+        finally:
+            dlg.clear_secrets()
+            dlg.deleteLater()
+            new_password = ""
+            totp_code = ""
+
+    def _set_admin_password_reset_running(self, running: bool) -> None:
+        enabled = not bool(running)
+        for button in (
+            self.btn_new,
+            self.btn_reset,
+            self.btn_edit,
+            self.btn_active,
+            self.btn_perms,
+            self.btn_ai_quota,
+            self.btn_requests,
+            self.btn_refresh,
+        ):
+            button.setEnabled(enabled)
+        self.table.setEnabled(enabled)
+        if running:
+            self.lbl_status.setText(t("dlg.user_mgmt.password.resetting"))
+
+    def _start_admin_password_reset(
+        self,
+        row: dict,
+        new_password: str,
+        totp_code: str,
+    ) -> None:
+        from costflow.workers.permission_profile_worker import (
+            AdminPasswordResetWorker,
+        )
+
+        self._set_admin_password_reset_running(True)
+        generation = self._reset_worker_guard.begin()
+        client = self._client
+        expected_identity = _permission_session_identity(client)
+        worker = AdminPasswordResetWorker(
+            generation=generation,
+            guard=self._reset_worker_guard,
+            expected_session_identity=expected_identity,
+            current_session_identity=lambda client=client: _permission_session_identity(client),
+            client=client,
+            user_id=str(row.get("user_id") or ""),
+            new_password=new_password,
+            totp_code=totp_code,
+            missing_factor_message=t("dlg.user_mgmt.password.err_mfa_not_configured"),
+            missing_token_message=t("dlg.user_mgmt.password.err_mfa_token_missing"),
+            parent=self,
+        )
+        self._reset_worker = worker
+        worker.completed.connect(
+            lambda worker_generation, result, worker=worker: self._admin_password_reset_completed(
+                worker,
+                worker_generation,
+                result,
             )
+        )
+        worker.failed.connect(
+            lambda worker_generation, error, worker=worker: self._admin_password_reset_failed(
+                worker,
+                worker_generation,
+                error,
+            )
+        )
+        worker.invalidated.connect(
+            lambda worker_generation, worker=worker: self._admin_password_reset_invalidated(
+                worker,
+                worker_generation,
+            )
+        )
+        worker.finished.connect(
+            lambda worker=worker: self._admin_password_reset_finished(worker)
+        )
+        worker.start()
+
+    def _admin_password_reset_completed(
+        self,
+        worker,
+        generation: int,
+        _result: object,
+    ) -> None:
+        if worker is not self._reset_worker or not self._reset_worker_guard.is_current(
+            generation
+        ):
             return
+        self.lbl_status.setText(t("dlg.user_mgmt.reset_success"))
         QMessageBox.information(
             self,
             t("dlg.user_mgmt.password.title"),
             t("dlg.user_mgmt.reset_success"),
         )
+
+    def _admin_password_reset_failed(self, worker, generation: int, error: object) -> None:
+        if worker is not self._reset_worker or not self._reset_worker_guard.is_current(
+            generation
+        ):
+            return
+        message = _ui_error_message(
+            "dlg.user_mgmt.reset_failed",
+            error,
+            context="user_management_dialog._admin_password_reset_failed",
+        )
+        self.lbl_status.setText(message)
+        QMessageBox.warning(self, t("dlg.user_mgmt.password.title"), message)
+
+    def _admin_password_reset_invalidated(self, worker, generation: int) -> None:
+        if worker is not self._reset_worker or not self._reset_worker_guard.is_current(
+            generation
+        ):
+            return
+        message = t("dlg.user_mgmt.password.err_session_changed")
+        self.lbl_status.setText(message)
+        QMessageBox.warning(self, t("dlg.user_mgmt.password.title"), message)
+
+    def _admin_password_reset_finished(self, worker) -> None:
+        worker.clear_secrets()
+        if worker is not self._reset_worker:
+            return
+        self._reset_worker = None
+        worker.deleteLater()
+        self._set_admin_password_reset_running(False)
+
+    def _cancel_admin_password_reset(self) -> None:
+        self._reset_worker_guard.begin()
+        worker = self._reset_worker
+        self._reset_worker = None
+        if worker is None:
+            return
+        worker.clear_secrets()
+        _detach_permission_worker(worker)
+
+    def reject(self) -> None:
+        self._cancel_admin_password_reset()
+        super().reject()
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self._cancel_admin_password_reset()
+        super().closeEvent(event)
 
     def _on_edit_user(self) -> None:
         row = self._selected()

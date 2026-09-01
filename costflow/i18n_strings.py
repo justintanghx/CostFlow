@@ -2774,6 +2774,26 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "zh": "两次输入的新密码不一致。",
         "en": "The new passwords do not match.",
     },
+    "dlg.user_mgmt.password.err_mfa_required": {
+        "zh": "请输入当前 6 位动态验证码。",
+        "en": "Enter the current 6-digit authenticator code.",
+    },
+    "dlg.user_mgmt.password.err_mfa_not_configured": {
+        "zh": "当前管理员账号没有可用的动态验证器，请先完成 MFA 设置。",
+        "en": "This administrator account has no verified authenticator. Set up MFA first.",
+    },
+    "dlg.user_mgmt.password.err_mfa_token_missing": {
+        "zh": "动态验证未返回可用的安全令牌，请重新登录后再试。",
+        "en": "Authenticator verification did not return a usable security token. Sign in again and retry.",
+    },
+    "dlg.user_mgmt.password.err_session_changed": {
+        "zh": "管理员会话已变化，无法确认重置结果。请重新登录后再谨慎重试。",
+        "en": "The administrator session changed, so the reset result cannot be confirmed. Sign in again before retrying.",
+    },
+    "dlg.user_mgmt.password.resetting": {
+        "zh": "正在验证管理员身份并重置密码…",
+        "en": "Verifying the administrator and resetting the password…",
+    },
     "dlg.user_mgmt.reset_failed": {
         "zh": "重置密码失败：{error}",
         "en": "Password reset failed: {error}",
@@ -2789,6 +2809,7 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "zh": "确认新密码:",
         "en": "Confirm New Password:",
     },
+    "dlg.user_mgmt.field.mfa_code": {"zh": "动态验证码:", "en": "Authenticator Code:"},
     "dlg.user_mgmt.placeholder.username": {
         "zh": "用户名（登录用，英文 / 数字）",
         "en": "Username (letters / numbers for login)",
@@ -2804,6 +2825,10 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
     "dlg.user_mgmt.placeholder.new_password_short": {
         "zh": "新密码，至少 8 位且需满足强密码要求",
         "en": "New password, at least 8 characters and strong",
+    },
+    "dlg.user_mgmt.placeholder.mfa_code": {
+        "zh": "输入当前 6 位动态验证码",
+        "en": "Enter the current 6-digit code",
     },
     "dlg.user_mgmt.no_local_db": {
         "zh": "本地数据库不可用，无法配置个性化权限。",
@@ -4270,6 +4295,10 @@ DYNAMIC_UI_TEMPLATES: dict[str, dict[str, str]] = {
     "login.identity_persistence_failed.message": {
         "zh": "登录成功，但无法安全保存账号状态；登录已停止。",
         "en": "Sign-in succeeded, but the account state could not be stored safely. Sign-in was stopped.",
+    },
+    "login.temporarily_locked.message": {
+        "zh": "登录尝试过多，账号或网络已暂时锁定。请稍后再试，不要连续点击登录。",
+        "en": "Too many sign-in attempts temporarily locked this account or network. Wait before trying again; do not repeatedly click Log In.",
     },
     "login.generic_failed.message": {
         "zh": "登录未完成，请重试。",

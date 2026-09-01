@@ -131,6 +131,219 @@ def test_real_window_identity_binds_actual_costflow_class_and_source(real_main_w
     assert len(identity["source_sha256"]) == 64
 
 
+@pytest.mark.timeout(20)
+@pytest.mark.skipif(os.name != "nt", reason="Windows named-mutex terminal")
+def test_close_with_blocked_cloud_http_exits_and_releases_single_instance_guard(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A confirmed close must end Qt and release the real single-instance mutex."""
+
+    import sys
+    import textwrap
+
+    from costflow.services import single_instance as single_instance_module
+
+    app_id = f"CostFlow.ExitCanary.{uuid.uuid4().hex}"
+    pid_path = tmp_path / "single-instance.pid"
+    child_root = tmp_path / "child-root"
+    child_root.mkdir()
+    monkeypatch.setattr(
+        single_instance_module,
+        "_pid_path",
+        lambda _app_id: str(pid_path),
+    )
+    child_code = textwrap.dedent(
+        r"""
+        import json
+        import socket
+        import sys
+        import threading
+
+        from PyQt6.QtCore import QTimer
+        from PyQt6.QtWidgets import QApplication
+
+        from costflow.app.main_window import MainWindow
+        from costflow.services import single_instance as single_instance_module
+        from costflow.services.cloud_runtime import (
+            CloudScope,
+            HttpCloudRuntime,
+            HttpxCloudRuntimeAdapter,
+            SessionReady,
+        )
+        from costflow.workers.cloud_runtime_worker import CloudSnapshotWorker
+
+        app_id = sys.argv[1]
+        pid_path = sys.argv[2]
+        child_root = sys.argv[3]
+        single_instance_module._pid_path = lambda _app_id: pid_path
+
+        app = QApplication([])
+        app.setQuitOnLastWindowClosed(True)
+        guard = single_instance_module.SingleInstanceGuard(app_id)
+        assert guard.try_acquire()
+        app._costflow_single_instance = guard
+
+        MainWindow.script_dir = lambda self: child_root
+        window = MainWindow()
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        port = listener.getsockname()[1]
+        request_started = threading.Event()
+        release_server = threading.Event()
+
+        def blocked_server() -> None:
+            connection = None
+            try:
+                connection, _address = listener.accept()
+                connection.settimeout(0.2)
+                request = b""
+                while b"\r\n\r\n" not in request:
+                    try:
+                        chunk = connection.recv(4096)
+                    except socket.timeout:
+                        continue
+                    if not chunk:
+                        return
+                    request += chunk
+                request_started.set()
+                release_server.wait(10)
+            finally:
+                if connection is not None:
+                    try:
+                        connection.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+                    connection.close()
+                listener.close()
+
+        server_thread = threading.Thread(
+            target=blocked_server,
+            name="costflow-exit-canary-server",
+            daemon=True,
+        )
+        server_thread.start()
+        adapter = HttpxCloudRuntimeAdapter(
+            base_url=f"http://127.0.0.1:{port}",
+            token_provider=lambda: "test-token",
+            session_id_provider=lambda: "test-session",
+            session_registrar=lambda: SessionReady("user", "session", True),
+            timeout_seconds=30.0,
+        )
+        runtime = HttpCloudRuntime(adapter)
+        scope = CloudScope("user", "org", "project", "flow")
+
+        class BlockingSnapshotState:
+            def load(self, runtime, scope, *, generation):
+                del generation
+                return runtime._adapter.fetch_snapshot_manifest(scope)
+
+        worker = CloudSnapshotWorker(
+            state=BlockingSnapshotState(),
+            runtime=runtime,
+            scope=scope,
+            generation=1,
+        )
+        window._v2_cloud_runtime = runtime
+        window._v2_cloud_workers = [worker]
+        window.show()
+        worker.start()
+        assert request_started.wait(3)
+        print("COSTFLOW_EXIT_CANARY_READY", flush=True)
+
+        QTimer.singleShot(0, window.close)
+        QTimer.singleShot(3000, lambda: app.exit(72))
+        app_rc = app.exec()
+        terminal = {
+            "app_rc": int(app_rc),
+            "worker_running": bool(worker.isRunning()),
+            "window_visible": bool(window.isVisible()),
+            "close_retry_scheduled": bool(
+                getattr(window, "_v2_close_retry_scheduled", False)
+            ),
+        }
+        print(
+            "COSTFLOW_EXIT_CANARY_TERMINAL "
+            + json.dumps(terminal, sort_keys=True),
+            flush=True,
+        )
+        release_server.set()
+        worker.wait(3000)
+        server_thread.join(2)
+        raise SystemExit(app_rc)
+        """
+    )
+    env = os.environ.copy()
+    env["QT_QPA_PLATFORM"] = "offscreen"
+    env["PYTEST_CURRENT_TEST"] = "blocked-http-exit-canary"
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            child_code,
+            app_id,
+            str(pid_path),
+            str(child_root),
+        ],
+        cwd=ROOT,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        bufsize=1,
+    )
+    try:
+        assert process.stdout is not None
+        ready_line = process.stdout.readline().strip()
+        assert ready_line == "COSTFLOW_EXIT_CANARY_READY"
+
+        live_probe = single_instance_module.SingleInstanceGuard(app_id)
+        try:
+            assert live_probe.try_acquire() is False
+        finally:
+            live_probe.release()
+
+        try:
+            stdout_tail, stderr_text = process.communicate(timeout=12)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            stdout_tail, stderr_text = process.communicate(timeout=5)
+            pytest.fail(
+                "close did not terminate the child process\n"
+                f"stdout={stdout_tail!r}\nstderr={stderr_text!r}"
+            )
+
+        terminal_lines = [
+            line.removeprefix("COSTFLOW_EXIT_CANARY_TERMINAL ")
+            for line in stdout_tail.splitlines()
+            if line.startswith("COSTFLOW_EXIT_CANARY_TERMINAL ")
+        ]
+        assert len(terminal_lines) == 1
+        terminal = json.loads(terminal_lines[0])
+        assert process.returncode == 0, (
+            f"close required watchdog or crashed: rc={process.returncode}; "
+            f"terminal={terminal}; stderr={stderr_text!r}"
+        )
+        assert terminal == {
+            "app_rc": 0,
+            "worker_running": False,
+            "window_visible": False,
+            "close_retry_scheduled": False,
+        }
+
+        post_exit_probe = single_instance_module.SingleInstanceGuard(app_id)
+        try:
+            assert post_exit_probe.try_acquire() is True
+        finally:
+            post_exit_probe.release()
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.communicate(timeout=5)
+
+
 def test_old_reference_startup_runs_real_launcher_data_sequence(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

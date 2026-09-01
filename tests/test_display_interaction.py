@@ -141,14 +141,23 @@ def test_closeevent_waits_for_blocked_cloud_worker_before_destroying_window(
         def isRunning(self) -> bool:
             return self.running
 
+    class _Runtime:
+        def __init__(self) -> None:
+            self.close_calls = 0
+
+        def close(self) -> None:
+            self.close_calls += 1
+
     callbacks = []
     close_calls = []
     worker = _BlockedCloudWorker()
     manual_import_worker = _BlockedCloudWorker()
     business_import_worker = _BlockedCloudWorker()
+    runtime = _Runtime()
     main_window._v2_cloud_workers = [worker]
     main_window._manual_source_import_worker = manual_import_worker
     main_window._v2_business_import_worker = business_import_worker
+    main_window._v2_cloud_runtime = runtime
     monkeypatch.setattr(
         main_window_module.QTimer,
         "singleShot",
@@ -166,7 +175,7 @@ def test_closeevent_waits_for_blocked_cloud_worker_before_destroying_window(
         business_import_worker,
     ):
         assert active_worker.cancelled
-        assert active_worker.wait_calls == [3000]
+        assert active_worker.wait_calls == [0]
     retry_callbacks = [
         callback
         for callback in callbacks
@@ -174,6 +183,7 @@ def test_closeevent_waits_for_blocked_cloud_worker_before_destroying_window(
     ]
     assert len(retry_callbacks) == 1
     assert close_calls == []
+    assert runtime.close_calls == 1
 
     worker.running = False
     manual_import_worker.running = False
@@ -182,6 +192,79 @@ def test_closeevent_waits_for_blocked_cloud_worker_before_destroying_window(
 
     assert close_calls == [True]
     assert main_window._v2_close_pending_workers == ()
+
+
+def test_close_retry_never_force_terminates_a_pending_write_worker():
+    """A mutation/import worker must reach its own terminal before Qt teardown."""
+
+    from types import SimpleNamespace
+
+    from costflow.app.main_window import MainWindow
+
+    class _WriteWorker:
+        def terminate(self):
+            pytest.fail("close retry must never terminate a write worker")
+
+    calls = []
+    worker = _WriteWorker()
+    window = SimpleNamespace(
+        _v2_close_retry_scheduled=True,
+        _v2_close_pending_workers=(worker,),
+        _v2_close_cloud_runtime_transport=lambda: calls.append("transport"),
+        _v2_stop_running_qthreads_for_close=lambda *, wait_ms=0: False,
+        _v2_schedule_close_after_workers_stop=lambda: calls.append("retry"),
+        close=lambda: pytest.fail("a running worker must prevent Qt teardown"),
+    )
+
+    MainWindow._v2_retry_close_after_workers_stop(window)
+
+    assert window._v2_close_retry_scheduled is False
+    assert window._v2_close_pending_workers == (worker,)
+    assert calls == ["transport", "retry"]
+
+
+def test_close_retry_callback_retries_sanitized_transport_failure(
+    main_window, monkeypatch
+):
+    class _Runtime:
+        def __init__(self) -> None:
+            self.close_calls = 0
+
+        def close(self) -> None:
+            self.close_calls += 1
+            if self.close_calls == 1:
+                raise RuntimeError("sensitive-request-detail")
+
+    runtime = _Runtime()
+    messages = []
+    retry_schedules = []
+    main_window._v2_cloud_runtime = runtime
+    main_window._v2_log_update_apply_shutdown = messages.append
+    monkeypatch.setattr(
+        main_window,
+        "_v2_stop_running_qthreads_for_close",
+        lambda *, wait_ms=0: False,
+    )
+    monkeypatch.setattr(
+        main_window,
+        "_v2_schedule_close_after_workers_stop",
+        lambda: retry_schedules.append(True),
+    )
+
+    main_window._v2_close_cloud_runtime_transport()
+
+    assert runtime.close_calls == 1
+    assert not getattr(main_window, "_v2_cloud_transport_closed_for_exit", False)
+    assert messages == ["close cloud_transport_failed RuntimeError"]
+    assert "sensitive-request-detail" not in messages[0]
+
+    main_window._v2_close_retry_scheduled = True
+    main_window._v2_retry_close_after_workers_stop()
+
+    assert runtime.close_calls == 2
+    assert main_window._v2_cloud_transport_closed_for_exit is True
+    assert main_window._v2_close_retry_scheduled is False
+    assert retry_schedules == [True]
 
 
 @pytest.mark.parametrize(

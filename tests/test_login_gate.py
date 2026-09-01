@@ -730,6 +730,27 @@ def test_login_rejected_uses_specific_bilingual_credentials_message():
         set_language(original)
 
 
+def test_login_lockout_tells_the_user_to_wait_in_both_languages():
+    from costflow.services.i18n import current_language, set_language
+    from costflow.views.cloud_login_dialog import _login_failure_message
+
+    original = current_language()
+    try:
+        set_language("zh")
+        zh = _login_failure_message("login_temporarily_locked", "diag-lockout")
+        assert "暂时锁定" in zh
+        assert "不要连续点击登录" in zh
+        assert "diag-lockout" in zh
+
+        set_language("en")
+        en = _login_failure_message("login_temporarily_locked", "diag-lockout")
+        assert "temporarily locked" in en
+        assert "do not repeatedly click Log In" in en
+        assert "diag-lockout" in en
+    finally:
+        set_language(original)
+
+
 def test_login_form_has_no_phase9a_registration_entry(qapp):
     from costflow.views.cloud_login_dialog import LoginForm
 
@@ -1977,6 +1998,58 @@ def test_presence_heartbeat_preserves_verified_state_when_auth_backend_unavailab
     assert window._v2_cloud_snapshot is _Window._v2_cloud_snapshot
     assert window._v2_cloud_flow_next_cursor == "cursor-201"
     assert window._v2_verified_snapshot_store is _Window._v2_verified_snapshot_store
+
+
+def test_stop_presence_can_end_session_without_blocking_the_ui_thread(monkeypatch):
+    import threading
+
+    from costflow.app.controllers.cloud_authority import CloudAuthorityMixin
+
+    events = []
+    started_targets = []
+
+    class _Timer:
+        def stop(self):
+            events.append("timer_stopped")
+
+    class _Cloud:
+        is_logged_in = True
+
+        def session_end(self):
+            events.append("session_ended")
+
+    class _Thread:
+        def __init__(self, *, target, daemon):
+            assert daemon is True
+            self._target = target
+
+        def start(self):
+            events.append("thread_started")
+            started_targets.append(self._target)
+
+        def is_alive(self):
+            return False
+
+    class _Window:
+        _v2_presence_timer = _Timer()
+        _costflow_cloud = _Cloud()
+
+    monkeypatch.setattr(threading, "Thread", _Thread)
+    window = _Window()
+
+    CloudAuthorityMixin._v2_stop_presence(window, wait_for_server=False)
+
+    assert events == ["timer_stopped", "thread_started"]
+    assert window._v2_presence_timer is None
+    assert len(started_targets) == 1
+
+    CloudAuthorityMixin._v2_stop_presence(window, wait_for_server=False)
+
+    assert events == ["timer_stopped", "thread_started"]
+
+    started_targets[0]()
+
+    assert events == ["timer_stopped", "thread_started", "session_ended"]
 
 
 def test_presence_heartbeat_reregisters_session_unknown_once(monkeypatch):

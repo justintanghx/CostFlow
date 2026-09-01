@@ -1024,10 +1024,34 @@ class MainWindow(
 
     def _v2_retry_close_after_workers_stop(self) -> None:
         self._v2_close_retry_scheduled = False
-        if self._v2_stop_running_qthreads_for_close(wait_ms=0):
+        # The first close attempt may fail transiently. Retry the transport before
+        # polling workers so an HTTP call blocked inside one of them can wake up
+        # and reach its own terminal without force-terminating the thread.
+        self._v2_close_cloud_runtime_transport()
+        workers_stopped = self._v2_stop_running_qthreads_for_close(wait_ms=0)
+        if workers_stopped:
             self.close()
             return
         self._v2_schedule_close_after_workers_stop()
+
+    def _v2_close_cloud_runtime_transport(self) -> None:
+        """Close the final cloud transport once so blocked HTTP workers wake up."""
+
+        if bool(getattr(self, "_v2_cloud_transport_closed_for_exit", False)):
+            return
+        runtime = self.__dict__.get("_v2_cloud_runtime")
+        close = getattr(runtime, "close", None)
+        if not callable(close):
+            self._v2_cloud_transport_closed_for_exit = True
+            return
+        try:
+            close()
+        except Exception as exc:  # noqa: BLE001 - final shutdown is best-effort
+            self._v2_log_update_apply_shutdown(
+                f"close cloud_transport_failed {type(exc).__name__}"
+            )
+            return
+        self._v2_cloud_transport_closed_for_exit = True
 
     def _v2_start_forced_update(self, info) -> None:
         """模态下载+换码(强制更新路径)。成功→推同步+退出让助手换码重启; 失败→退回只读(兜底)。"""
@@ -1458,7 +1482,9 @@ class MainWindow(
             event.ignore()
             return
         try:
-            self._v2_stop_presence()  # mark this session offline (best-effort)
+            self._v2_stop_presence(
+                wait_for_server=False
+            )  # mark this session offline without blocking the Qt UI thread
         except Exception:
             pass
         # Stop the compatibility sync driver before local runtime cleanup. Cloud-authority
@@ -1496,7 +1522,9 @@ class MainWindow(
         # 随进程销毁(Qt 告警)+ 让出它持有的库连接, 好让下面 WAL TRUNCATE 更可能成功。重拆是派生缓存,
         # 中断只留半成品(版本号未记 → 下次启动按指纹失配自动重拆自愈), 不丢任何源数据。
         try:
-            if not self._v2_stop_running_qthreads_for_close():
+            workers_stopped = self._v2_stop_running_qthreads_for_close(wait_ms=0)
+            self._v2_close_cloud_runtime_transport()
+            if not workers_stopped:
                 self._v2_schedule_close_after_workers_stop()
                 event.ignore()
                 return

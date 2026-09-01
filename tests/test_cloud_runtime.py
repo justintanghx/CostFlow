@@ -35,6 +35,100 @@ def test_httpx_cloud_runtime_ignores_machine_proxy_environment(monkeypatch):
     assert captured["trust_env"] is False
 
 
+def test_http_cloud_runtime_close_interrupts_its_transport():
+    from costflow.services.cloud_runtime import HttpCloudRuntime
+
+    class _Adapter:
+        def __init__(self) -> None:
+            self.closed = 0
+
+        def close(self) -> None:
+            self.closed += 1
+
+    adapter = _Adapter()
+    runtime = HttpCloudRuntime(adapter)
+
+    runtime.close()
+
+    assert adapter.closed == 1
+
+
+def test_http_cloud_runtime_close_unblocks_real_qthread_request():
+    """Closing the runtime must wake a QThread blocked in first-party HTTP."""
+
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from PyQt6.QtCore import QThread
+
+    from costflow.services.cloud_runtime import (
+        HttpCloudRuntime,
+        HttpxCloudRuntimeAdapter,
+        SessionReady,
+    )
+
+    accepted = threading.Event()
+    release = threading.Event()
+
+    class _BlockedHandler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802 - stdlib HTTP hook
+            accepted.set()
+            release.wait(8.0)
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b"{}")
+            except OSError:
+                # Closing the client is expected to tear down this socket.
+                pass
+
+        def log_message(self, *_args) -> None:
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _BlockedHandler)
+    server.daemon_threads = True
+    server_thread = threading.Thread(target=server.serve_forever, daemon=True)
+    server_thread.start()
+    adapter = HttpxCloudRuntimeAdapter(
+        base_url=f"http://127.0.0.1:{server.server_address[1]}",
+        token_provider=lambda: "test-token",
+        session_id_provider=lambda: "test-session",
+        session_registrar=lambda: SessionReady("user", "session", True),
+        timeout_seconds=30.0,
+    )
+    runtime = HttpCloudRuntime(adapter)
+
+    class _BlockedRequestWorker(QThread):
+        def __init__(self) -> None:
+            super().__init__()
+            self.error_code = ""
+
+        def run(self) -> None:
+            try:
+                adapter._request("GET", "/blocked")
+            except Exception as exc:  # noqa: BLE001 - capture worker terminal
+                self.error_code = str(getattr(exc, "code", "") or "")
+
+    worker = _BlockedRequestWorker()
+    request_entered = False
+    finished_after_close = False
+    try:
+        worker.start()
+        request_entered = accepted.wait(2.0)
+        if request_entered:
+            runtime.close()
+            finished_after_close = bool(worker.wait(3000))
+    finally:
+        release.set()
+        worker.wait(5000)
+        server.shutdown()
+        server.server_close()
+
+    assert request_entered
+    assert finished_after_close
+    assert worker.error_code == "transport_unavailable"
+
+
 def test_http_adapter_treats_token_refresh_outage_as_transient_without_sending_request():
     from costflow.services.cloud_runtime import (
         CloudRuntimeError,

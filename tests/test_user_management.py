@@ -152,9 +152,10 @@ def test_admin_reset_and_role_and_active_paths(tmp_path, monkeypatch):
     client, db = _client_with_token(tmp_path)
 
     _patch_httpx(monkeypatch, _FakeResp(200, {"ok": True}))
-    client.admin_reset_password("u9", "newpass")
+    client.admin_reset_password("u9", "newpass", access_token="aal2-token")
     assert _FakeHttpx.last["url"].endswith("/admin/users/u9/password")
     assert _FakeHttpx.last["json"] == {"new_password": "newpass"}
+    assert _FakeHttpx.last["headers"]["Authorization"] == "Bearer aal2-token"
 
     client.admin_set_role("u9", "admin")
     assert _FakeHttpx.last["url"].endswith("/admin/users/u9/role")
@@ -500,8 +501,39 @@ def test_user_management_password_dialogs_enforce_strong_policy(qapp):
         reset._validate()
         assert reset.result() != QDialog.DialogCode.Accepted
         assert reset.lbl_error.text()
+
+        reset.edt_new.setText("NewPass1!")
+        reset.edt_confirm.setText("NewPass1!")
+        reset._validate()
+        assert reset.result() != QDialog.DialogCode.Accepted
+        assert "6" in reset.lbl_error.text()
+
+        for invalid_code in ("123 456", "abc123456", "１２３４５６"):
+            reset.edt_totp.setText(invalid_code)
+            reset._validate()
+            assert reset.result() != QDialog.DialogCode.Accepted
+            assert "6" in reset.lbl_error.text()
+
+        reset.edt_totp.setText("123456")
+        reset._validate()
+        assert reset.result() == QDialog.DialogCode.Accepted
+        assert reset.totp_code() == "123456"
+        reset.clear_secrets()
+        assert reset.password() == ""
+        assert reset.totp_code() == ""
     finally:
         reset.close()
+
+    reset_cancel = _PasswordDialog("justin")
+    try:
+        reset_cancel.edt_new.setText("NewPass1!")
+        reset_cancel.edt_confirm.setText("NewPass1!")
+        reset_cancel.edt_totp.setText("123456")
+        reset_cancel.reject()
+        assert reset_cancel.password() == ""
+        assert reset_cancel.totp_code() == ""
+    finally:
+        reset_cancel.close()
 
     approve = _ApproveRequestDialog("justin")
     try:
@@ -510,6 +542,176 @@ def test_user_management_password_dialogs_enforce_strong_policy(qapp):
         assert approve.result() == QDialog.DialogCode.Accepted
     finally:
         approve.close()
+
+
+def test_password_reset_worker_binds_aal2_token_and_clears_secrets(qapp):
+    from costflow.workers.business_api_read_worker import ReadGenerationGuard
+    from costflow.workers.permission_profile_worker import AdminPasswordResetWorker
+
+    events = []
+
+    class _Client:
+        def mfa_verified_totp_factor_id(self):
+            events.append("factor")
+            return "factor-1"
+
+        def mfa_verify_totp_code(self, factor_id, code):
+            events.append(("verify", factor_id, code))
+            return {"access_token": "aal2-token"}
+
+        def admin_reset_password(self, user_id, new_password, *, access_token=None):
+            events.append(("reset", user_id, new_password, access_token))
+            return {"ok": True}
+
+    guard = ReadGenerationGuard()
+    generation = guard.begin()
+    identity = ("client", "admin", "session", True)
+    worker = AdminPasswordResetWorker(
+        generation=generation,
+        guard=guard,
+        expected_session_identity=identity,
+        current_session_identity=lambda: identity,
+        client=_Client(),
+        user_id="target-id",
+        new_password="NewPass1!",
+        totp_code="123456",
+    )
+    completed = []
+    failed = []
+    worker.completed.connect(lambda worker_generation, result: completed.append((worker_generation, result)))
+    worker.failed.connect(lambda worker_generation, error: failed.append((worker_generation, error)))
+
+    worker.run()
+
+    assert events == [
+        "factor",
+        ("verify", "factor-1", "123456"),
+        ("reset", "target-id", "NewPass1!", "aal2-token"),
+    ]
+    assert completed == [(generation, {"ok": True})]
+    assert failed == []
+    assert worker._new_password == ""
+    assert worker._totp_code == ""
+
+
+def test_admin_password_reset_runs_in_real_qthread_and_detaches_on_ui_thread(
+    qapp, qtbot, monkeypatch
+):
+    import threading
+
+    from PyQt6 import sip
+    from PyQt6.QtWidgets import QMessageBox
+
+    from costflow.views.user_management_dialog import UserManagementDialog
+
+    main_thread_id = threading.get_ident()
+    calls = []
+
+    class _Client:
+        current_user_id = "admin-id"
+        session_id = "session-id"
+        is_session_ready = True
+
+        def admin_list_users(self):
+            return []
+
+        def mfa_verified_totp_factor_id(self):
+            calls.append(("factor", threading.get_ident()))
+            return "factor-1"
+
+        def mfa_verify_totp_code(self, factor_id, code):
+            calls.append(("verify", threading.get_ident(), factor_id, code))
+            return {"access_token": "aal2-token"}
+
+        def admin_reset_password(self, user_id, new_password, *, access_token=None):
+            calls.append(
+                (
+                    "reset",
+                    threading.get_ident(),
+                    user_id,
+                    new_password,
+                    access_token,
+                )
+            )
+            return {"ok": True}
+
+    information_threads = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "information",
+        lambda *_args, **_kwargs: information_threads.append(threading.get_ident()),
+    )
+    window = UserManagementDialog(_Client())
+    qtbot.addWidget(window)
+
+    window._start_admin_password_reset(
+        {"user_id": "target-id", "username": "target-user"},
+        "NewPass1!",
+        "123456",
+    )
+    worker = window._reset_worker
+    assert worker is not None
+    assert not window.btn_reset.isEnabled()
+
+    qtbot.waitUntil(lambda: window._reset_worker is None, timeout=5_000)
+
+    worker_thread_ids = {entry[1] for entry in calls}
+    assert worker_thread_ids and main_thread_id not in worker_thread_ids
+    assert information_threads == [main_thread_id]
+    assert sip.isdeleted(worker)
+    assert window.btn_reset.isEnabled()
+
+
+def test_reset_password_dialog_clears_inputs_before_starting_worker(qapp, monkeypatch):
+    from types import SimpleNamespace
+
+    from PyQt6.QtWidgets import QDialog
+
+    from costflow.views import user_management_dialog as module
+
+    events = []
+
+    class _Dialog:
+        def __init__(self, username, parent):
+            assert username == "target-user"
+            assert parent is window
+
+        def exec(self):
+            return QDialog.DialogCode.Accepted
+
+        def password(self):
+            return "NewPass1!"
+
+        def totp_code(self):
+            return "123456"
+
+        def clear_secrets(self):
+            events.append("cleared")
+
+        def deleteLater(self):
+            events.append("deleted")
+
+    window = SimpleNamespace(
+        _reset_worker=None,
+        _selected=lambda: {"user_id": "target-id", "username": "target-user"},
+        _start_admin_password_reset=lambda row, password, totp_code: events.append(
+            ("started", dict(row), password, totp_code)
+        ),
+    )
+    monkeypatch.setattr(module, "_PasswordDialog", _Dialog)
+
+    module.UserManagementDialog._on_reset_password(window)
+
+    assert events == [
+        (
+            "started",
+            {"user_id": "target-id", "username": "target-user"},
+            "NewPass1!",
+            "123456",
+        ),
+        "cleared",
+        "deleted",
+    ]
 
 
 # --- online sessions / device tracking (Phase 3) ---------------------------

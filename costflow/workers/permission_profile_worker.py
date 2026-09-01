@@ -159,3 +159,82 @@ class PermissionProfileSaveWorker(_PermissionProfileWorker):
             self._report_invalidated()
             return
         self.completed.emit(self._generation, result)
+
+
+class AdminPasswordResetWorker(_PermissionProfileWorker):
+    """Perform one AAL2 step-up and password reset away from the Qt event loop."""
+
+    completed = pyqtSignal(int, object)
+
+    def __init__(
+        self,
+        *,
+        generation: int,
+        guard: ReadGenerationGuard,
+        expected_session_identity: SessionIdentity,
+        current_session_identity: SessionIdentityReader,
+        client,
+        user_id: str,
+        new_password: str,
+        totp_code: str,
+        missing_factor_message: str = "No verified authenticator is available.",
+        missing_token_message: str = "MFA verification did not return an AAL2 token.",
+        parent=None,
+    ) -> None:
+        super().__init__(
+            generation=generation,
+            guard=guard,
+            expected_session_identity=expected_session_identity,
+            current_session_identity=current_session_identity,
+            parent=parent,
+        )
+        self._client = client
+        self._user_id = str(user_id or "")
+        self._new_password = str(new_password or "")
+        self._totp_code = str(totp_code or "")
+        self._missing_factor_message = str(missing_factor_message)
+        self._missing_token_message = str(missing_token_message)
+
+    def clear_secrets(self) -> None:
+        self._new_password = ""
+        self._totp_code = ""
+
+    def run(self) -> None:
+        new_password = self._new_password
+        totp_code = self._totp_code
+        access_token = ""
+        try:
+            if not self._may_publish():
+                self._report_invalidated()
+                return
+            factor_id = str(self._client.mfa_verified_totp_factor_id() or "")
+            if not factor_id:
+                raise RuntimeError(self._missing_factor_message)
+            if not self._may_publish():
+                self._report_invalidated()
+                return
+            tokens = self._client.mfa_verify_totp_code(factor_id, totp_code)
+            if isinstance(tokens, dict):
+                access_token = str(tokens.get("access_token") or "").strip()
+            if not access_token:
+                raise RuntimeError(self._missing_token_message)
+            if not self._may_publish():
+                self._report_invalidated()
+                return
+            result = self._client.admin_reset_password(
+                self._user_id,
+                new_password,
+                access_token=access_token,
+            )
+        except Exception as exc:  # noqa: BLE001 - UI must surface reset failures
+            self._report_failure(exc)
+            return
+        finally:
+            self.clear_secrets()
+            new_password = ""
+            totp_code = ""
+            access_token = ""
+        if not self._may_publish():
+            self._report_invalidated()
+            return
+        self.completed.emit(self._generation, result)
