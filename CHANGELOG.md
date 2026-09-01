@@ -1,5 +1,27 @@
 # CostFlow_X 版本演进
 
+## 2.2.5
+
+### Reliability and administration
+
+- Preserve each desktop client's real network identity through the trusted
+  production proxy path so one user's failed sign-ins cannot lock out every
+  client behind the proxy.
+- Close the Windows client without blocking the interface, safely finish active
+  workers, release the single-instance lock, and allow the application to open
+  normally after a forced or interrupted shutdown.
+- Keep administrator password resets behind the existing server-enforced AAL2
+  policy and guide the administrator through a TOTP step-up instead of weakening
+  the Admin API or modifying another user's credentials silently.
+
+### Deployment safety
+
+- Preserve the trusted-proxy configuration in every maintained Business API
+  deploy and rollback path, with readback that binds the live Kong identity and
+  effective server configuration.
+- Publish 2.2.5 as new immutable assets. The public 2.2.4 tag, packages, update
+  feed entries, and historical evidence remain unchanged.
+
 ## 2.2.4
 
 ### Product recovery closeout
