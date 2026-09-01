@@ -752,13 +752,12 @@ class GridMixin:
         nav_scope = getattr(self, "_nav_scope", None)
         scope_ids = None
         if nav_scope is not None and hasattr(self, "_nav_resolve_project_ids"):
-            scope_ids = self._nav_resolve_project_ids(nav_scope) or None
-            if scope_ids:
-                opc_rows = [r for r in opc_rows if str(r["pid"]) in scope_ids]
+            scope_ids = set(self._nav_resolve_project_ids(nav_scope))
+            opc_rows = [r for r in opc_rows if str(r["pid"]) in scope_ids]
         timelines = aggregate_monthly_payments(
             db,
-            project_ids=set(scope_ids) if scope_ids else None,
-            record_keys=record_keys or None,
+            project_ids=scope_ids,
+            record_keys=record_keys,
             granularity=granularity,
             off_process_rows=opc_rows,
             flow_rows=recs,
@@ -1100,7 +1099,7 @@ class GridMixin:
         # 漏给后续读取; 用 result + 全量承诺重置, 不重新匹配)。
         # ★Owner 2026-06-24: 还原同款带全量 dicts_by_code(经 _v2_scoped_contract_maps 跨项目去重)。
         if result is not None:
-            _, _, _scope_dicts_global = self._v2_scoped_contract_maps(result, set())
+            _, _, _scope_dicts_global = self._v2_scoped_contract_maps(result, None)
             _presenter.set_contract_match_context(
                 result.contract_names_by_code,
                 result.ambiguous_row_ids,
@@ -1447,9 +1446,8 @@ class GridMixin:
         # Phase5b: 成本报告按动态成本级联范围只列范围内项目的历次拍照(全局=全部)。
         nav_scope = getattr(self, "_nav_scope", None)
         if nav_scope is not None and hasattr(self, "_nav_resolve_project_ids"):
-            scope_ids = self._nav_resolve_project_ids(nav_scope)
-            if scope_ids:
-                rows = [r for r in rows if str(r["project_id"] or "") in scope_ids]
+            scope_ids = set(self._nav_resolve_project_ids(nav_scope))
+            rows = [r for r in rows if str(r["project_id"] or "") in scope_ids]
         snaps = [
             {
                 "id": str(r["id"]),
@@ -2993,7 +2991,10 @@ class GridMixin:
                         if nav_scope is not None and hasattr(self, "_nav_resolve_project_ids")
                         else None
                     )
-                    wb.set_project_scope(scope_pids or None)
+                    # Scope is tri-state: ``None`` is an explicit organization
+                    # view, while an empty set is a verified empty project
+                    # range.  Never widen that empty range back to all budgets.
+                    wb.set_project_scope(scope_pids)
                 stack.setCurrentWidget(wb)
                 try:
                     wb.reload()
@@ -3404,10 +3405,8 @@ class GridMixin:
                     )
                 self._v2_apply_cost_summary_ui_permissions(rows)
                 if getattr(self, "_v2_export_in_progress", False):
-                    # 导出按所选项目 scope 成本汇总: filters.project_ids 只 scope 已确认行, 未确认散名行
-                    # (每个跨全部项目的未匹配 token 各一行)不受 scope → 单项目导出会泄漏「很多非该项目」行。
-                    # 复用侧栏白名单闸按所选项目名剔除(导出时 pf 已 set_confirmed_names([name]))。仅导出生效,
-                    # 屏显逐字节不变。
+                    # 导出再用侧栏项目白名单做防御性过滤；presenter 已在有范围时
+                    # 排除无法证明归属的未确认行，屏显和导出保持同一范围合同。
                     rows = self._v2_filter_cost_summary_rows(rows)
                 self._v2_base_grid_rows = list(rows)
                 rows = self._v2_apply_header_filters_to_rows(rows)

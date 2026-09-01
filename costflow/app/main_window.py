@@ -2960,9 +2960,9 @@ class MainWindow(
             )
             return {rid: all_out[rid] for rid in visible_ids if rid in all_out}
         # 无 records 限定(全量) → 用全局聚合。
-        # ★Owner 2026-06-24: 全量分支同款带 dicts_by_code(由 _v2_scoped_contract_maps 空 inscope 分支
+        # ★Owner 2026-06-24: 全量分支同款带 dicts_by_code(由 _v2_scoped_contract_maps 的 None 全局分支
         # 跨项目按 contract_id 去重合并; 不直接用 result.dicts_by_project_code 因为它键是 (proj,code))。
-        _, _, _scope_dicts_global = self._v2_scoped_contract_maps(result, set())
+        _, _, _scope_dicts_global = self._v2_scoped_contract_maps(result, None)
         _presenter.set_contract_match_context(
             result.contract_names_by_code,
             result.ambiguous_row_ids,
@@ -3030,14 +3030,14 @@ class MainWindow(
         """本批5: 把合同匹配结果的「按(项目,码)」聚合, 收敛成当前在册项目的「按码」聚合。
 
         ``inscope_projects`` = 归一化(strip+casefold)的项目名集合(取自可见叶子的 recognized
-        project)。返回 (names_by_code, amount_by_code, dicts_by_code), 只含这些项目的合同。空集合(无可
-        识别项目)时回退全局, 避免误清空。
+        project)。返回 (names_by_code, amount_by_code, dicts_by_code), 只含这些项目的合同。
+        ``None`` 才表示显式全局；空集合表示当前项目范围已验证为空，必须返回空映射，不能退回全库。
 
         ★Owner 2026-06-24 加 dicts_by_code: presenter Branch B 显无流程合同 metadata 用; 全局
         ContractMatchResult.dicts_by_project_code 在此按 inscope_projects 收敛, 同合同(name)只一份。"""
         from collections import defaultdict
 
-        if not inscope_projects:
+        if inscope_projects is None:
             # 全局: dicts_by_code 由 dicts_by_project_code 跨项目去重(按 contract_id) 合并。
             dicts: dict = defaultdict(list)
             seen: dict = defaultdict(set)
@@ -3749,10 +3749,10 @@ class MainWindow(
             pass
         return rows
 
-    def _v2_record_ids_matching_scope(self, scope) -> set[int]:
+    def _v2_record_ids_matching_scope(self, scope) -> set[int] | None:
         db = getattr(self, "_costflow_db", None)
         if db is None:
-            return set()
+            return None
         from costflow.recovery.runtime_mode import local_flow_recovery_explicitly_enabled
 
         if local_flow_recovery_explicitly_enabled(db):
@@ -3761,8 +3761,13 @@ class MainWindow(
             try:
                 return record_ids_matching_scope(self, scope)
             except Exception as exc:
-                print(f"_v2_record_ids_matching_scope recovery warning: {exc}")
-                return set()
+                from costflow.services.error_guard import record_error_diagnostic
+
+                self._v2_last_scope_diagnostics_id = record_error_diagnostic(
+                    exc,
+                    context="main_window._v2_record_ids_matching_scope.recovery",
+                )
+                return None
         try:
             from costflow.schema import record_id_for_key
             from costflow.services.scoped_views import ScopedViewService
@@ -3772,18 +3777,47 @@ class MainWindow(
                 return set()
             rows, _state = self._v2_cloud_projection_rows_for_runtime()
             if rows is None:
-                return set()
+                return None
             out: set[int] = set()
             for row in rows:
-                if str(row.get("recognized_project_id") or "") not in project_ids:
+                is_leaf = row.get("is_leaf")
+                if is_leaf is not None and str(is_leaf).strip().casefold() in {
+                    "0",
+                    "false",
+                    "no",
+                    "off",
+                }:
+                    continue
+                if is_leaf is None and str(row.get("is_group") or "").strip().casefold() in {
+                    "1",
+                    "true",
+                    "yes",
+                    "on",
+                }:
+                    continue
+                projected_project_id = str(row.get("recognized_project_id") or "").strip()
+                leaf_project_id = self._v2_resolve_project_id_for_token(
+                    str(
+                        row.get("recognized_project_name")
+                        or row.get("project_name")
+                        or ""
+                    ),
+                    project_ids,
+                )
+                if projected_project_id not in project_ids and not leaf_project_id:
                     continue
                 rid = record_id_for_key(str(row["record_key"] or ""))
                 if rid > 0:
                     out.add(rid)
             return out
         except Exception as e:
-            print(f"_v2_record_ids_matching_scope warning: {e}")
-            return set()
+            from costflow.services.error_guard import record_error_diagnostic
+
+            self._v2_last_scope_diagnostics_id = record_error_diagnostic(
+                e,
+                context="main_window._v2_record_ids_matching_scope",
+            )
+            return None
 
     def _v2_resolve_project_id_for_token(self, token: str, project_ids: set[str]) -> str:
         text = str(token or "").strip()
@@ -3882,9 +3916,15 @@ class MainWindow(
             from costflow.recovery.runtime_mode import local_flow_recovery_explicitly_enabled
 
             if not local_flow_recovery_explicitly_enabled(db):
-                self._v2_scoped_workbench_record_ids = (
+                matched_ids = (
                     self._v2_record_ids_matching_scope(scope) if scope is not None else set()
                 )
+                self._v2_scoped_workbench_scope_state = (
+                    "unavailable"
+                    if matched_ids is None
+                    else ("verified_empty" if not matched_ids else "ready")
+                )
+                self._v2_scoped_workbench_record_ids = set(matched_ids or ())
                 return
         records = getattr(self, "_costflow_records", None) or []
         engine = getattr(self, "_costflow_split_engine", None)
@@ -3894,16 +3934,20 @@ class MainWindow(
         scope_record_ids: set[int] = set()
         project_id_by_record: dict[int, str] = {}
         if scope is not None:
-            scope_record_ids = self._v2_record_ids_matching_scope(scope)
+            matched_ids = self._v2_record_ids_matching_scope(scope)
+            if matched_ids is None:
+                self._v2_scoped_workbench_scope_state = "unavailable"
+                return
+            scope_record_ids = matched_ids
             engine_ids, project_id_by_record = self._v2_record_ids_from_engine_for_scope(
                 scope,
                 engine,
             )
             scope_record_ids |= engine_ids
 
-        target_ids = sorted(scope_record_ids) if scope_record_ids else None
+        target_ids = None if scope is None else sorted(scope_record_ids)
         if records and hasattr(self, "_v2_ensure_splits_for_records"):
-            if scope_record_ids:
+            if scope is not None:
                 scoped_records = [rec for rec in records if int(rec.record_id) in scope_record_ids]
             else:
                 scoped_records = list(records)
@@ -3922,7 +3966,11 @@ class MainWindow(
         excel_path = getattr(self, "_costflow_excel_path", None) or getattr(self, "excel_path", "")
         try:
             if cache is not None and excel_path:
-                persist_target = target_ids or list(engine.rows_by_record.keys())
+                persist_target = (
+                    list(engine.rows_by_record.keys())
+                    if target_ids is None
+                    else target_ids
+                )
                 if persist_target:
                     cache.update_for_records(excel_path, engine, persist_target)
                 return
@@ -4765,9 +4813,9 @@ class MainWindow(
         scope_ids = None
         if scope is not None:
             try:
-                scope_ids = self._nav_resolve_project_ids(scope) or None
+                scope_ids = set(self._nav_resolve_project_ids(scope))
             except Exception:
-                scope_ids = None
+                return None
         try:
             from costflow.services.business_api_read_models import (
                 load_cost_summary_view_for_desktop,

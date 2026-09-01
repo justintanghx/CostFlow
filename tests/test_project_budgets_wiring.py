@@ -199,3 +199,30 @@ def test_contract_inscope_excludes_hidden_leaves():
     w._v2_scoped_contract_maps = fake_scoped
     w._v2_build_contracts_by_row(eng, [SimpleNamespace(record_id=1)], hide_split_row_ids={"r2"})
     assert captured["inscope"] == {"850 villa ave"}  # 别项目 61 irving 不在册
+
+
+def test_contract_scope_distinguishes_verified_empty_from_explicit_global():
+    from costflow.app.main_window import MainWindow
+
+    w = MainWindow.__new__(MainWindow)
+    result = SimpleNamespace(
+        contract_names_by_code={"01-10-0000": ["Global Contract"]},
+        incurred_by_code={"01-10-0000": 125.0},
+        incurred_by_project_code={("project one", "01-10-0000"): 125.0},
+        names_by_project_code={("project one", "01-10-0000"): ["Global Contract"]},
+        dicts_by_project_code={
+            ("project one", "01-10-0000"): [
+                {"contract_id": "contract-1", "contract_name": "Global Contract"}
+            ]
+        },
+    )
+
+    assert w._v2_scoped_contract_maps(result, set()) == ({}, {}, {})
+    names, amounts, contracts = w._v2_scoped_contract_maps(result, None)
+    assert names == result.contract_names_by_code
+    assert amounts == result.incurred_by_code
+    assert contracts == {
+        "01-10-0000": [
+            {"contract_id": "contract-1", "contract_name": "Global Contract"}
+        ]
+    }

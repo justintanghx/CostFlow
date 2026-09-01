@@ -251,17 +251,39 @@ class NavigationMixin:
 
     def _nav_resolve_project_ids(self, scope) -> set:
         if self._nav_cloud_authority_active():
-            _status, project_ids = self._nav_cloud_scope_resolution(scope)
+            status, project_ids = self._nav_cloud_scope_resolution(scope)
+            self._nav_last_scope_resolution_status = status
             return project_ids
         db = getattr(self, "_costflow_db", None)
         if db is None or scope is None:
+            self._nav_last_scope_resolution_status = "unavailable"
             return set()
         try:
             from costflow.services.scoped_views import ScopedViewService
 
-            return ScopedViewService(db).project_ids_for_scope(scope)
+            project_ids = ScopedViewService(db).project_ids_for_scope(scope)
+            self._nav_last_scope_resolution_status = (
+                "resolved" if project_ids else "verified_empty"
+            )
+            return project_ids
         except Exception as e:  # noqa: BLE001
-            print(f"_nav_resolve_project_ids warning: {e}")
+            from costflow.services.error_guard import record_error_diagnostic
+            from costflow.services.i18n import t
+
+            diagnostics_id = record_error_diagnostic(
+                e,
+                context="navigation._nav_resolve_project_ids",
+            )
+            self._nav_last_scope_resolution_status = "failed"
+            self._nav_last_scope_diagnostics_id = diagnostics_id
+            hint = getattr(self, "lbl_table_hint", None)
+            if hint is not None:
+                hint.setText(
+                    t("dlg.scoped.authority.load_failed").format(
+                        diagnostics_id=diagnostics_id
+                    )
+                )
+                hint.setStyleSheet("color: #b3261e; font-weight: bold;")
             return set()
 
     def _nav_cloud_scope_resolution(self, scope) -> tuple[str, set[str]]:
@@ -664,7 +686,7 @@ class NavigationMixin:
             return rows
         ids = self._nav_resolve_project_ids(scope)
         if not ids:
-            return [] if self._nav_cloud_authority_active() else rows
+            return []
         names = self._nav_project_names()
         scope_names = (
             {names[i] for i in ids if names.get(i)}

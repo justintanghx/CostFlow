@@ -176,7 +176,7 @@ def test_unavailable_cloud_runtime_is_visible_read_only_without_local_fallback(
     monkeypatch.setattr(window, "restore_after_refresh", lambda: None)
 
     assert window._r13_all_flow_keys() == set()
-    assert window._v2_record_ids_matching_scope(Scope("project_id", "P-CLOUD")) == set()
+    assert window._v2_record_ids_matching_scope(Scope("project_id", "P-CLOUD")) is None
     window.finish_combined_refresh_if_ready()
 
     assert attempts == []

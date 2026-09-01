@@ -14,3 +14,33 @@ def test_switch_to_payment_view_shows_widget(loaded_window):
     # 切回流程视角应正常切回单 Grid
     win._v2_on_view_mode_changed(ViewMode.FLOW)
     assert win._v2_center_stack.currentWidget() is win._v2_dyn_grid
+
+
+def test_payment_view_preserves_verified_empty_scope(loaded_window, monkeypatch):
+    from costflow.services import payment_timeline
+
+    win = loaded_window
+    captured = {}
+
+    def _aggregate(*args, **kwargs):
+        captured.update(kwargs)
+        return {}
+
+    monkeypatch.setattr(payment_timeline, "aggregate_monthly_payments", _aggregate)
+    win._nav_scope = object()
+    win._nav_resolve_project_ids = lambda scope: set()
+    win._v2_off_process_rows = lambda: [
+        {
+            "project_id": "P1",
+            "cost_code": "01-10-0000",
+            "amount": 10,
+            "pay_date": "20260901",
+            "include_in_dynamic": "是",
+        }
+    ]
+
+    win._v2_load_payment_view(records=[])
+
+    assert captured["project_ids"] == set()
+    assert captured["record_keys"] == set()
+    assert captured["off_process_rows"] == []

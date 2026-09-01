@@ -816,7 +816,8 @@ def persist_engine_splits(
     """Write in-memory split rows to SQLite for scoped presenters and cost summary."""
     if not _local_recovery_enabled(db):
         return 0
-    ids = list(dict.fromkeys(int(rid) for rid in (record_ids or engine.rows_by_record.keys())))
+    source_ids = engine.rows_by_record.keys() if record_ids is None else record_ids
+    ids = list(dict.fromkeys(int(rid) for rid in source_ids))
     dao = SplitRowDAO(db)
     rows_written = 0
     for record_id in ids:

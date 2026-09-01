@@ -337,14 +337,12 @@ class CostSummaryPresenter:
         contract_ids = _signed_contract_ids(self.db, self.org_id)
         overrides = _cost_overrides(self.db, self.org_id)
         contract_row_ids = _legacy_contract_row_ids(self.db)
-        scoped_record_ids = None
-        if filters.project_ids:
-            scoped_record_ids = _record_ids_for_projects(self.flow_projection_rows, filters.project_ids)
+        # 不用 flow 级项目先裁 record：同一流程可有分属多项目的叶子，且旧/离线
+        # 数据可能只有 split_rows。先完成叶子归属，再由 filters.matches 精确过滤项目行。
         assignments = _leaf_split_assignments(
             self.db,
             self.org_id,
             project_ids,
-            record_ids=scoped_record_ids,
             flow_rows=self.flow_projection_rows,
         )
         # owner 2026-06-07: 成本汇总只统计「是否计入动态=是」的取数叶子(按流程类型+状态算默认,
@@ -425,7 +423,10 @@ class CostSummaryPresenter:
                     )
                 )
 
-        if include_unconfirmed:
+        # 未确认 token 没有可证明的项目/类型/负责人归属；在任一范围下追加它们会把
+        # 全库散名行泄漏进当前项目。只有显式全局视图才可显示未确认行。
+        has_scope_filter = bool(filters.project_ids or filters.project_types or filters.cost_owners)
+        if include_unconfirmed and not has_scope_filter:
             for token, token_assignments in sorted(
                 unconfirmed.items(), key=lambda item: item[0].casefold()
             ):
@@ -1672,19 +1673,6 @@ def _cost_summary_cache_key(
     )
 
 
-def _record_ids_for_projects(
-    flow_rows: Iterable[Mapping[str, Any]], project_ids: frozenset[str]
-) -> set[int]:
-    out: set[int] = set()
-    for row in flow_rows:
-        if str(row.get("recognized_project_id") or row.get("project_id") or "") not in project_ids:
-            continue
-        rid = record_id_for_key(str(row.get("record_key") or row.get("row_key") or ""))
-        if rid > 0:
-            out.add(rid)
-    return out
-
-
 def _leaf_split_assignments(
     db: Database,
     org_id: str,
@@ -1693,7 +1681,17 @@ def _leaf_split_assignments(
     record_ids: set[int] | None = None,
     flow_rows: Iterable[Mapping[str, Any]] = (),
 ) -> list[LeafSplitAssignment]:
-    if record_ids:
+    scoped_flow_rows = list(flow_rows)
+    if record_ids is not None:
+        scoped_flow_rows = [
+            row
+            for row in scoped_flow_rows
+            if record_id_for_key(str(row.get("record_key") or row.get("row_key") or ""))
+            in record_ids
+        ]
+    if record_ids is not None and not record_ids:
+        split_rows = []
+    elif record_ids is not None:
         placeholders = ",".join("?" for _ in record_ids)
         split_rows = db.fetchall(
             f"""
@@ -1711,7 +1709,7 @@ def _leaf_split_assignments(
             "ORDER BY record_id ASC, sort_order ASC"
         )
     parent_ids = {str(row["parent_row_id"]) for row in split_rows if row["parent_row_id"]}
-    flow_by_record_id = _flow_rows_by_record_id(flow_rows)
+    flow_by_record_id = _flow_rows_by_record_id(scoped_flow_rows)
     mappings = _project_mappings(db, org_id)
     projects_by_name = _projects_by_name(db, org_id)
     out: list[LeafSplitAssignment] = []
@@ -1722,7 +1720,7 @@ def _leaf_split_assignments(
         flow = flow_by_record_id.get(int(row["record_id"] or 0), {})
         assignment = _assign_leaf_split(row, flow, mappings, project_ids, projects_by_name)
         out.append(assignment)
-    out.extend(_flow_unconfirmed_without_split_rows(flow_rows, split_rows, project_ids))
+    out.extend(_flow_unconfirmed_without_split_rows(scoped_flow_rows, split_rows, project_ids))
     return out
 
 

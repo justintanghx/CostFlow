@@ -164,6 +164,44 @@ def test_scope_cost_totals_prefers_business_api_cached_view_when_flag_enabled(
     assert win._v2_scope_cost_totals() == (140.0, 35.0, 105.0, 140.0)
 
 
+def test_scope_cost_totals_verified_empty_scope_does_not_fall_back_to_all_projects(
+    main_window, monkeypatch
+):
+    from costflow.db import SettingsDAO
+    from costflow.services import business_api_read_models as read_models
+    from costflow.services.project_views import PresentedRow, PresentedView
+
+    win = main_window
+    SettingsDAO(win._costflow_db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    win._nav_scope = object()
+    win._nav_resolve_project_ids = lambda scope: set()
+    api_view = PresentedView(
+        view_key="cost_summary",
+        rows=(
+            PresentedRow(
+                row_key="P1",
+                section="confirmed",
+                values={
+                    "summary_budget_amount": 100.0,
+                    "summary_incurred_cost": 25.0,
+                    "summary_pending_cost": 75.0,
+                },
+            ),
+        ),
+    )
+    monkeypatch.setattr(
+        read_models,
+        "load_cost_summary_view_for_desktop",
+        lambda *args, **kwargs: read_models.ReadModelViewResult(
+            view=api_view,
+            source="api_cache",
+            snapshot_version="cost_summary:verified-empty-scope",
+        ),
+    )
+
+    assert win._v2_scope_cost_totals() == (0.0, 0.0, 0.0, 0.0)
+
+
 def test_cost_code_summary_bar_is_english_in_english_mode(main_window):
     from costflow.views.grid import GridRow
     from costflow.views.grid_columns import ViewMode

@@ -119,6 +119,36 @@ class _CloudNavStub(_NavStub):
         return True
 
 
+def test_local_scope_resolution_failure_is_visible_and_fails_closed(monkeypatch):
+    from costflow.services import error_guard
+    from costflow.services.scoped_views import ScopedViewService
+
+    class _LocalStub(NavigationMixin):
+        _costflow_db = object()
+        lbl_table_hint = _HeaderLabel()
+
+        def _nav_cloud_authority_active(self):
+            return False
+
+    monkeypatch.setattr(
+        ScopedViewService,
+        "project_ids_for_scope",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("resolver failed")),
+    )
+    monkeypatch.setattr(
+        error_guard,
+        "record_error_diagnostic",
+        lambda *_args, **_kwargs: "scope-diagnostic",
+    )
+    stub = _LocalStub()
+
+    assert stub._nav_resolve_project_ids(Scope("project_id", "P1")) == set()
+    assert stub._nav_last_scope_resolution_status == "failed"
+    assert stub._nav_last_scope_diagnostics_id == "scope-diagnostic"
+    assert "scope-diagnostic" in stub.lbl_table_hint.value
+    assert "#b3261e" in stub.lbl_table_hint.style
+
+
 class _HeaderLabel:
     def __init__(self):
         self.value = ""
@@ -581,13 +611,13 @@ class NavFilterMasterRowsTest(unittest.TestCase):
         out = stub._nav_filter_master_rows(rows, "contract_ledger")
         self.assertEqual(len(out), 2)
 
-    def test_empty_scope_does_not_blank_everything(self):
-        """范围解析不出项目(空) → 不过滤(显全量胜过显空白)。"""
+    def test_empty_scope_fails_closed_instead_of_showing_the_whole_database(self):
+        """范围解析为已验证空集时显式空态，不能把全库误当当前项目。"""
         stub = _NavStub(scope_ids=set(), names={})
         stub._nav_scope = Scope("project_type", "未知")
         rows = [_pinfo_row("P1"), _pinfo_row("P2")]
         out = stub._nav_filter_master_rows(rows, "project_info")
-        self.assertEqual(len(out), 2)
+        self.assertEqual(out, [])
 
 
 class NavClearScopeTest(unittest.TestCase):
@@ -714,6 +744,11 @@ def test_budget_workbook_scope_filters_tabs(qapp, tmp_path):
         wb.tabs.setCurrentIndex(1)
         wb._go_summary()
         assert wb.tabs.currentIndex() == 1
+        # 已验证空范围不得被解释为全局，两个项目标签都必须消失。
+        wb.set_project_scope(set())
+        wb.reload()
+        assert wb._scope_pids == set()
+        assert wb.tabs.count() == 1
         # 切回全局: 汇总标签 + 按钮恢复, 「汇总」可正常跳转。
         wb.set_project_scope(None)
         wb.reload()
@@ -724,6 +759,50 @@ def test_budget_workbook_scope_filters_tabs(qapp, tmp_path):
         wb.deleteLater()
     finally:
         db.close()
+
+
+def test_budget_refresh_preserves_verified_empty_project_scope():
+    from costflow.app.controllers.grid_controller import GridMixin
+    from costflow.views.grid_columns import ViewMode
+
+    class _Workbook:
+        def __init__(self):
+            self.scopes = []
+
+        def set_project_scope(self, scope):
+            self.scopes.append(scope)
+
+        def reload(self):
+            return None
+
+    class _Stack:
+        def setCurrentWidget(self, _widget):
+            return None
+
+    class _Window(GridMixin):
+        _v2_dyn_grid = object()
+        _v2_metric_strip = None
+        _v2_view_mode = ViewMode.PROJECT_BUDGET
+        _v2_center_stack = _Stack()
+        _v2_budget_workbook = _Workbook()
+        _nav_scope = object()
+
+        def _v2_cloud_authority_active(self):
+            return False
+
+        def _v2_uses_cloud_analysis_projection(self):
+            return False
+
+        def _v2_uses_cloud_flow_projection(self):
+            return False
+
+        def _nav_resolve_project_ids(self, _scope):
+            return set()
+
+    window = _Window()
+    window._v2_refresh_grid()
+
+    assert window._v2_budget_workbook.scopes == [set()]
 
 
 # --------------------------------------------------------------------------

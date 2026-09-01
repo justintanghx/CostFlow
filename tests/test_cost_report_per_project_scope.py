@@ -41,6 +41,7 @@ class _FakeWin(GridMixin):
         self._costflow_split_engine = engine
         self._costflow_cost_codes = cost_codes
         self._ci = ci
+        self.scopes = []
 
     def _v2_inject_off_process(self, records):
         return records
@@ -68,6 +69,7 @@ class _FakeWin(GridMixin):
 
     def _v2_scoped_contract_maps(self, result, inscope):
         # ★Owner 2026-06-24 加 dicts_by_code 第三返回(科目视角合同范围列 metadata 补漏)。
+        self.scopes.append(inscope)
         return {}, {}, {}
 
     def _v2_commitment_by_code(self, scope):
@@ -121,6 +123,12 @@ def test_per_project_commitment_not_cross_contaminated(qapp):
     # 双保险: 没有任何项目拿到全局 10000(= 串数据的特征值)。
     assert out["A1"][_CODE]["incurred"] != 10000.0
     assert out["B1"][_CODE]["incurred"] != 10000.0
+    # 每项目临时收窄后，必须用 None 显式恢复全局上下文；空集现在代表已验证空范围。
+    assert win.scopes == [
+        {"924 magnolia dr"},
+        {"560 madrone ave"},
+        None,
+    ]
 
 
 def test_report_path_excludes_deny_flows(qapp):

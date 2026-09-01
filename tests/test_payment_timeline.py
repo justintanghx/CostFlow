@@ -152,6 +152,18 @@ class PaymentTimelineAggTest(unittest.TestCase):
             aggregate_monthly_payments(self.db, project_ids={"PX"}, flow_rows=self.flow_rows), {}
         )
 
+    def test_verified_empty_project_and_record_scope_returns_no_payments(self):
+        self._seed()
+        self.assertEqual(
+            aggregate_monthly_payments(
+                self.db,
+                project_ids=set(),
+                record_keys=set(),
+                flow_rows=self.flow_rows,
+            ),
+            {},
+        )
+
     def test_project_number_change_does_not_change_payment_owner_key(self):
         self.db.execute(
             "UPDATE cloud_project_master SET project_number='S0999' "

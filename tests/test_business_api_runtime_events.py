@@ -799,6 +799,17 @@ def test_cost_summary_hides_rows_without_changing_the_scope_financial_contract()
     assert contract["project_count"] == 2
 
 
+def test_runtime_snapshot_rejects_blank_scope_instead_of_widening_to_org() -> None:
+    response = _client(InMemoryChangeEventStore()).get(
+        "/runtime/snapshots",
+        params={"scope_key": "", "view_key": "flow"},
+        headers=_headers(),
+    )
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "invalid_runtime_scope"
+
+
 def test_runtime_business_hash_is_stable_across_user_preferences() -> None:
     from business_api.runtime_snapshots import normalize_runtime_snapshot
     from costflow.services.cloud_runtime import canonical_snapshot_content_hash

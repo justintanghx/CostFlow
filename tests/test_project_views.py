@@ -156,6 +156,7 @@ class ProjectViewsTest(unittest.TestCase):
                 },
             ],
         )
+
         # 让所有流程「计入动态」(默认按流程类型+状态算)。这些用例测的是聚合/识别逻辑, 不测动态过滤,
         # 故把流程类型/状态设为合格组合, 使成本汇总照常统计全部叶子 (owner 2026-06-07)。
         self.db.execute("UPDATE flow_transactions SET flow_type='Speed Lark', status='Approved'")
@@ -209,6 +210,117 @@ class ProjectViewsTest(unittest.TestCase):
         )
         self.db.execute("INSERT INTO contract_rows(contract_id, row_id) VALUES('LC1', '2-L2-1')")
 
+    def test_verified_empty_record_scope_does_not_reintroduce_global_flow_rows(self):
+        from costflow.services import project_views
+
+        assignments = project_views._leaf_split_assignments(
+            self.db,
+            "local",
+            {"P1"},
+            record_ids=set(),
+            flow_rows=(
+                {
+                    "record_key": "outside-scope",
+                    "recognized_project_id": "P1",
+                    "recognized_project_name": "Project One",
+                    "recognized_project_state": "unmatched",
+                },
+            ),
+        )
+
+        self.assertEqual(assignments, [])
+
+    def test_multi_project_flow_keeps_leaf_owned_by_selected_project(self):
+        FlowTransactionDAO(self.db).replace_source(
+            "speed_lark",
+            [
+                {
+                    "record_key": "multi-project-flow",
+                    "source_key": "speed_lark",
+                    "source_row": 1,
+                    "flow_type": "Speed Lark",
+                    "status": "Approved",
+                    "recognized_project_id": "P1",
+                    "recognized_project_name": "Project One",
+                    "recognized_project_state": "confirmed",
+                    "recognized_project_method": "exact_name",
+                    "imported_at": 1,
+                    "updated_at": 1,
+                }
+            ],
+        )
+        record_id = record_id_for_key("multi-project-flow")
+        for row_id, project_id, project_name, amount in (
+            ("multi-P1", "P1", "Project One", 100.0),
+            ("multi-P2", "P2", "Project Two", 200.0),
+        ):
+            self.db.execute(
+                """
+                INSERT INTO split_rows(
+                    row_id, record_id, record_key, level, sort_order,
+                    recognized_project_id, recognized_project_name,
+                    recognized_project_state,
+                    split_amount, updated_at
+                ) VALUES(?,?,?,3,0,?,?,?,?,1)
+                """,
+                (
+                    row_id,
+                    record_id,
+                    "multi-project-flow",
+                    project_id,
+                    project_name,
+                    "confirmed",
+                    amount,
+                ),
+            )
+
+        view = CostSummaryPresenter(self.db).build_view(
+            filters=CostSummaryFilter(project_ids=frozenset({"P2"})),
+            include_unconfirmed=False,
+        )
+
+        self.assertEqual([row.row_key for row in view.confirmed_rows], ["P2"])
+        self.assertEqual(view.confirmed_rows[0].values["summary_paid_amount"], 200.0)
+
+    def test_project_filter_uses_leaf_ownership_when_flow_projection_is_absent(self):
+        from costflow.db import SettingsDAO
+
+        SettingsDAO(self.db).set("cloud.business_api_read_models", "1")
+        for row_id, project_id, project_name, amount in (
+            ("leaf-only-P1", "P1", "Project One", 125.0),
+            ("leaf-only-P2", "P2", "Project Two", 275.0),
+        ):
+            record_key = f"record-{row_id}"
+            self.db.execute(
+                """
+                INSERT INTO split_rows(
+                    row_id, record_id, record_key, level, sort_order,
+                    recognized_project_id, recognized_project_name,
+                    recognized_project_state,
+                    split_amount, updated_at
+                ) VALUES(?,?,?,3,0,?,?,?,?,1)
+                """,
+                (
+                    row_id,
+                    record_id_for_key(record_key),
+                    record_key,
+                    project_id,
+                    project_name,
+                    "confirmed",
+                    amount,
+                ),
+            )
+
+        presenter = CostSummaryPresenter(self.db, flow_projection_rows=())
+        self.assertEqual(presenter.flow_projection_rows, ())
+        view = presenter.build_view(
+            filters=CostSummaryFilter(project_ids=frozenset({"P1"})),
+            include_unconfirmed=False,
+        )
+
+        self.assertEqual([row.row_key for row in view.confirmed_rows], ["P1"])
+        self.assertEqual(view.confirmed_rows[0].values["summary_paid_amount"], 125.0)
+
     def cost_summary_row(self, project_id):
         view = CostSummaryPresenter(self.db).build_view()
         return next(
@@ -230,6 +342,17 @@ class ProjectViewsTest(unittest.TestCase):
         ]
         self.assertTrue(unconf_with)  # 默认(全局)含散名行
         self.assertFalse(unconf_without)  # 类型/经办人筛选场景关掉 → 无散名行
+
+    def test_project_scope_never_appends_global_unconfirmed_token_rows(self):
+        self.seed_cost_summary_data()
+
+        view = CostSummaryPresenter(self.db).build_view(
+            filters=CostSummaryFilter(project_ids=frozenset({"P1"})),
+            include_unconfirmed=True,
+        )
+
+        self.assertEqual([row.row_key for row in view.confirmed_rows], ["P1"])
+        self.assertEqual(view.unconfirmed_rows, ())
 
     def test_budget_from_project_workbook_version_over_legacy_table(self):
         # ★P1 财务单一口径(#5): 生产预算取自项目预算工作簿**当前版本**

@@ -778,8 +778,16 @@ def _default_session_checker(
 
 def _require_runtime_scope_access(scope_key: str, user: UserContext) -> str:
     del user
-    scope = normalize_scope_key(scope_key)
-    return scope
+    clean_scope = str(scope_key or "").strip()
+    if not clean_scope:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "invalid_runtime_scope",
+                "message": "scope_key must be __org__ or a project UID",
+            },
+        )
+    return normalize_scope_key(clean_scope)
 
 
 async def _runtime_snapshot_payload(

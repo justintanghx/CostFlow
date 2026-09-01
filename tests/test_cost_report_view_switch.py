@@ -72,6 +72,28 @@ def test_current_author_nonempty(loaded_window):
     assert win._v2_current_author()  # 非空(getpass 兜底)
 
 
+def test_cost_report_verified_empty_scope_does_not_show_all_snapshots(
+    loaded_window, monkeypatch
+):
+    from costflow.db import CostSnapshotDAO
+
+    win = loaded_window
+    CostSnapshotDAO(win._costflow_db).create_snapshot(
+        "local",
+        project_id="P1",
+        snapshot_json="{}",
+        total_budget=100.0,
+        total_dynamic=100.0,
+    )
+    monkeypatch.setattr(win, "_v2_cloud_authority_active", lambda: False)
+    win._nav_scope = object()
+    win._nav_resolve_project_ids = lambda scope: set()
+
+    win._v2_load_cost_report_view()
+
+    assert win._v2_cost_report_widget._all_snapshots == []
+
+
 def test_build_cost_report_multi_project_merge(loaded_window):
     """D-M2e: _v2_build_cost_report 合并多项目, 每项目取最新快照=本次/次新=上次。"""
     import json

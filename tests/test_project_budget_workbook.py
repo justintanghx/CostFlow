@@ -1357,10 +1357,21 @@ def test_summary_widget_reload_populates(qapp, db, monkeypatch):
             view=api_view, source="api_live", snapshot_version="project_info:budget-reload"
         ),
     )
-    w = BudgetSummaryWidget(window=types.SimpleNamespace(_costflow_db=db, _costflow_cloud=object()))
+    workbook = types.SimpleNamespace(_scope_pids=set())
+    w = BudgetSummaryWidget(
+        window=types.SimpleNamespace(_costflow_db=db, _costflow_cloud=object()),
+        workbook=workbook,
+    )
     try:
+        assert w.src.rowCount() == 0
+        assert w.proxy.rowCount() == 0
+        workbook._scope_pids = {"P1"}
+        w.reload()
         assert w.src.rowCount() == 1
         assert w.proxy.rowCount() == 1  # no filter → all rows visible
+        workbook._scope_pids = None
+        w.reload()
+        assert w.src.rowCount() == 1
     finally:
         w.deleteLater()
 

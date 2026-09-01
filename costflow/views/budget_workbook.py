@@ -100,8 +100,8 @@ class ProjectBudgetWorkbookWidget(QWidget):
         self.tabs.tabBar().customContextMenuRequested.connect(self._on_tab_menu)
         layout.addWidget(self.tabs, 1)
 
-        # UI 重构 Part1·Phase5b: 动态成本级联范围。None=全局(显全部项目标签);
-        # set 一个 project_id 集 → reload 只显范围内项目的预算标签。
+        # UI 重构 Part1·Phase5b: 动态成本级联范围。None=显式全局(显全部项目标签);
+        # set 一个 project_id 集 → reload 只显范围内项目的预算标签，空 set=已验证空范围。
         self._scope_pids = None
         self._authoritative_payload = None
         self._authoritative_actions: dict[str, dict] = {}
@@ -114,8 +114,11 @@ class ProjectBudgetWorkbookWidget(QWidget):
             self.reload()
 
     def set_project_scope(self, pids) -> None:
-        """设置动态成本级联范围(只显这些项目的预算标签); None/空 → 全局显全部。"""
-        self._scope_pids = set(pids) if pids else None
+        """设置动态成本级联范围。
+
+        ``None`` 表示显式全局；空集合表示范围解析成功但没有项目。
+        """
+        self._scope_pids = None if pids is None else set(pids)
 
     # ---- data access ----
     def _db(self):
@@ -1094,6 +1097,13 @@ class BudgetSummaryWidget(QWidget):
         for grow in rows:
             cells = grow.cells
             pid = str(cells.get("project_info_project_id") or "")
+            scope_pids = (
+                getattr(self._workbook, "_scope_pids", None)
+                if self._workbook is not None
+                else None
+            )
+            if scope_pids is not None and pid not in scope_pids:
+                continue
             row_items = []
             for c, key in enumerate(self._CELL_KEYS):
                 text = str(cells.get(key) or "")
