@@ -71,6 +71,39 @@ def test_last_row_reachable_above_footer(qapp):
     assert rect.bottom() <= vp_h + 1
 
 
+def test_freezing_from_last_visible_column_keeps_a_scrollable_pane(qapp):
+    """The freeze split must never consume every visible data column.
+
+    With no scrollable column left, the painted frozen strip and Qt's native
+    scroll ranges fight each other.  The footer then grows the vertical range
+    after Qt has already clamped the current value, leaving the final detail
+    row below the viewport.  Selecting the last column therefore freezes up to
+    the penultimate visible column and keeps one real pane on the right.
+    """
+
+    grid = _make_grid_with_footer(qapp, rows=60, width=620, height=240)
+    visible = grid._visible_logical_columns()
+    assert len(visible) > 1
+    grid.setCurrentIndex(grid.model().index(0, visible[-1]))
+
+    frozen = grid.freeze_at_current()
+    qapp.processEvents()
+
+    assert frozen == len(visible) - 1
+    assert len(grid._frozen_logical_columns()) < len(visible)
+
+    vbar = grid.verticalScrollBar()
+    vbar.setValue(vbar.maximum())
+    qapp.processEvents()
+    qapp.processEvents()
+    last = grid.model().rowCount() - 1
+    rect = grid.visualRect(grid.model().index(last, 0))
+    vp_h = grid.viewport().geometry().height()
+    assert vbar.value() == vbar.maximum()
+    assert 0 <= rect.top()
+    assert rect.bottom() <= vp_h + 1
+
+
 def test_footer_aligns_with_viewport_columns(qapp):
     grid = _make_grid_with_footer(qapp)
     fg = grid._footer_view.geometry()

@@ -262,6 +262,11 @@ class GroupedHeader(QHeaderView):
 
         # ---- 第一行(group band): 按 top-group 合并跨度, 每段只画一次类别名 + 折叠图标。
         painter.setFont(_bold_font(base_font, self._zoomed_pt(11)))  # R5: 类别名加大加粗(Excel 式)
+        frozen_group_ids = {
+            self._top_group_id(column)
+            for column in self._frozen_cols
+            if 0 <= column < n
+        }
         idx = 0
         while idx < n:
             gid = self._top_group_id(idx)
@@ -277,7 +282,10 @@ class GroupedHeader(QHeaderView):
             painter.fillRect(run_rect, top_bg)
             painter.setPen(QPen(QColor("#B0BEC5")))
             painter.drawRect(run_rect.adjusted(0, 0, -1, -1))
-            if top:
+            # A group that touches the frozen strip is presented by the fixed
+            # repaint below.  Painting its label/icon here as well makes a
+            # group crossing the split look like two separate groups.
+            if top and gid not in frozen_group_ids:
                 painter.setPen(top_fg)
                 icon_rect = self._group_icon_rect(run_rect)
                 label_rect = run_rect.adjusted(icon_rect.width() + 6, 0, -4, 0)
@@ -2900,6 +2908,8 @@ class Grid(QTableView):
         if getattr(self, "_footer_view", None) is None:
             super().updateGeometries()
             return
+        vertical_bar = self.verticalScrollBar()
+        was_at_bottom = vertical_bar.maximum() > 0 and vertical_bar.value() == vertical_bar.maximum()
         self._in_update_geometries = True
         try:
             super().updateGeometries()
@@ -2910,6 +2920,8 @@ class Grid(QTableView):
                 # 预留带边缘。改用按像素滚动并把范围补足这段高度, 保证最后一行能
                 # 完整滚到合计行之上(D10 不遮挡最后一行)。
                 self._compensate_vertical_range()
+                if was_at_bottom:
+                    vertical_bar.setValue(vertical_bar.maximum())
         finally:
             self._in_update_geometries = False
         self._rebuild_frozen_scroll_plan()
@@ -2974,7 +2986,7 @@ class Grid(QTableView):
             self.setColumnHidden(i, False)
             self._frozen_view.setColumnHidden(i, False)
         if frozen_count is not None:
-            self._frozen_count = max(0, min(int(frozen_count), total))
+            self._frozen_count = max(0, min(int(frozen_count), max(total - 1, 0)))
         self.set_footer_row(footer)  # 条7: 钉住的底部合计浮层(自愈对齐, 不滚到底也可见)
         self._apply_column_widths()
         self._apply_spans()
@@ -3022,7 +3034,10 @@ class Grid(QTableView):
         target_frozen_count = (
             self._frozen_count if frozen_count is None else int(frozen_count)
         )
-        target_frozen_count = max(0, min(target_frozen_count, len(target_columns)))
+        target_frozen_count = max(
+            0,
+            min(target_frozen_count, max(len(target_columns) - 1, 0)),
+        )
         target_keys = [column.key for column in target_columns]
         current_keys = [column.key for column in self._model._cols]
         footer_keys = [column.key for column in self._footer_model._cols]
@@ -3244,8 +3259,8 @@ class Grid(QTableView):
 
         单控件原地绘制(owner 2026-06-20): 不再有第二个 overlay 表格——冻结列在 paintEvent 里以固定 x
         重画。本方法只更新冻结数 + 表头冻结列 + 触发重绘, 无几何同步, 故再无「白裂缝」。"""
-        total = len(self._model.columns())
-        n = max(0, min(n, total))
+        visible_count = len(self._visible_logical_columns())
+        n = max(0, min(int(n), max(visible_count - 1, 0)))
         self._frozen_count = n
         if n > 0:
             # A horizontal offset from the pre-freeze/pre-view layout leaves

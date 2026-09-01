@@ -236,6 +236,67 @@ class FrozenHeaderBandOrderTest(unittest.TestCase):
         # 此场景应是 成本科目 / 预算 / 动态成本 三条。
         self.assertEqual(labels, ["成本科目", "预算", "动态成本"], labels)
 
+    def test_group_crossing_freeze_boundary_has_one_label_and_icon(self):
+        """A logical group split by the freeze divider is still one header.
+
+        The base header paints the full group and the frozen repaint paints its
+        left sub-run.  Both used to emit the same label and +/- icon, producing
+        the duplicated ``项目信息`` band visible in Cost Summary after freezing
+        Project Name.  Background and border may be split, but presentation
+        ownership is singular across both paint passes.
+        """
+
+        from collections import Counter
+
+        from costflow.views.grid import Grid, GridRow
+        from costflow.views.grid_columns import ViewMode, visible_columns
+
+        columns = visible_columns(ViewMode.COST_SUMMARY)
+        row = GridRow(row_id="summary-1", record_id=-1, level=0)
+        for column in columns:
+            row.cells[column.key] = column.key
+        grid = Grid()
+        self.addCleanup(grid.deleteLater)
+        grid.apply_state(rows=[row], mode=ViewMode.COST_SUMMARY)
+        grid.resize(900, 220)
+        grid.set_frozen_count(2)
+        _app.processEvents()
+
+        header = grid._header
+        labels = []
+        icon_calls = []
+        original_draw = header._draw_label
+        original_icon = header._draw_group_toggle_icon
+
+        def draw_spy(painter, rect, text, **kwargs):
+            key = str(kwargs.get("translation_key") or "")
+            if key.startswith("grid.group."):
+                labels.append(key)
+            return original_draw(painter, rect, text, **kwargs)
+
+        def icon_spy(painter, rect, collapsed, fg):
+            icon_calls.append((rect.x(), rect.y()))
+            return original_icon(painter, rect, collapsed, fg)
+
+        header._draw_label = draw_spy  # type: ignore[assignment]
+        header._draw_group_toggle_icon = icon_spy  # type: ignore[assignment]
+        try:
+            header.grab()
+        finally:
+            header._draw_label = original_draw  # type: ignore[assignment]
+            header._draw_group_toggle_icon = original_icon  # type: ignore[assignment]
+
+        logical_groups = []
+        for column in columns:
+            group_id = header._top_group_id(columns.index(column))
+            if not logical_groups or logical_groups[-1] != group_id:
+                logical_groups.append(group_id)
+        label_counts = Counter(labels)
+        project_group = f"grid.group.{logical_groups[0]}"
+        self.assertEqual(label_counts[project_group], 1, labels)
+        self.assertEqual(len(labels), len(logical_groups), labels)
+        self.assertEqual(len(icon_calls), len(logical_groups), icon_calls)
+
 
 class HorizontalScrollHeaderRefreshTest(unittest.TestCase):
     """★横向拖拽冻结表头错乱根治(owner 2026-06-24): Qt `QHeaderView::setOffset` 横滚用
