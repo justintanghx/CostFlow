@@ -136,6 +136,17 @@ class CornerControlGridTest(unittest.TestCase):
         cols = self.g._model.columns()
         self.assertFalse(any(self.g.isColumnHidden(i) for i in range(len(cols))))
 
+    def test_column_level_keeps_one_visible_column_scrollable(self):
+        visible = self.g._visible_logical_columns()
+        self.g.set_frozen_count(len(visible) - 1)
+
+        self.g.apply_column_level(1)
+
+        visible = self.g._visible_logical_columns()
+        self.assertGreater(len(visible), 1)
+        self.assertEqual(self.g.frozen_count(), len(visible) - 1)
+        self.assertLess(len(self.g._frozen_logical_columns()), len(visible))
+
     def test_collapse_to_level_hides_deeper_rows(self):
         self.g.collapse_to_level(2)
         self.assertFalse(self.g.isRowHidden(0))  # L1

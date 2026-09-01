@@ -2628,6 +2628,11 @@ class Grid(QTableView):
             hide = keys is not None and c.key not in keys
             self.setColumnHidden(i, hide)
             self._footer_view.setColumnHidden(i, hide)
+        visible_count = len(self._visible_logical_columns())
+        self._frozen_count = max(
+            0,
+            min(self._frozen_count, max(visible_count - 1, 0)),
+        )
         # 冻结 overlay 的列可见性完全由 _sync_frozen_view 据「最左 N 可见列」管理(不在此直接动它,
         # 否则会与冻结逻辑打架——旧 bug: overlay 冒出中间列)。
         self._update_corner_geometry()
