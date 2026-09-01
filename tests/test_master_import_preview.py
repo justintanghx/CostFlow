@@ -31,8 +31,8 @@ def _incoming():
     projects = ProjectIndex(
         [
             make_project("S1", "Alpha"),  # 不变
-            make_project("S2", "Beta2"),  # 改名 → 覆盖
-            make_project("S3", "GammaX"),  # 手动行 → 跳过(不算)
+            make_project("S2-renumbered", "Beta"),  # 同名改编号 → 覆盖展示编号
+            make_project("S3-renumbered", "Gamma"),  # 手动行 → 跳过(不算)
             make_project("S4", "Delta"),  # 新增 → 不算覆盖
         ]
     )

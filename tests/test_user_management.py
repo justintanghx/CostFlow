@@ -653,7 +653,10 @@ def test_admin_password_reset_runs_in_real_qthread_and_detaches_on_ui_thread(
     assert worker is not None
     assert not window.btn_reset.isEnabled()
 
-    qtbot.waitUntil(lambda: window._reset_worker is None, timeout=5_000)
+    qtbot.waitUntil(
+        lambda: window._reset_worker is None and sip.isdeleted(worker),
+        timeout=5_000,
+    )
 
     worker_thread_ids = {entry[1] for entry in calls}
     assert worker_thread_ids and main_thread_id not in worker_thread_ids

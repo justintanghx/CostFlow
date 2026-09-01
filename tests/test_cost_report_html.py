@@ -319,22 +319,22 @@ def test_snapshot_summary_supports_explicit_english_language():
 def test_dynamic_report_supports_explicit_english_language():
     set_language("zh")
     try:
+        project = _proj(
+            "项目A",
+            {
+                "06-11-0010": {
+                    "budget": 100.0,
+                    "dynamic": 130.0,
+                    "has_budget": True,
+                    "desc": "电气",
+                }
+            },
+        )
+        project["desc_by_l1"] = {"06-00-0000": "电气"}
         report = {
             "generated_by": "bob@x.com",
             "generated_at": "2024-06-11 14:30",
-            "projects": [
-                _proj(
-                    "项目A",
-                    {
-                        "06-11-0010": {
-                            "budget": 100.0,
-                            "dynamic": 130.0,
-                            "has_budget": True,
-                            "desc": "电气",
-                        }
-                    },
-                )
-            ],
+            "projects": [project],
         }
         html = render_dynamic_report_html(report, language="en")
     finally:

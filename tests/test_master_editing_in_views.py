@@ -433,7 +433,7 @@ def test_project_toolbar_add_uses_authoritative_api_without_local_side_effects(
             authoritative.append(
                 {
                     "project_uid": payload["entity_id"],
-                    "project_number": payload["entity_id"],
+                    "project_number": payload["payload"]["project_number"],
                     "project_name": payload["payload"]["new_value"],
                     "explicit_parent_uid": "",
                     "revision": 1,
@@ -460,11 +460,17 @@ def test_project_toolbar_add_uses_authoritative_api_without_local_side_effects(
 
     window._v2_on_toolbar_action("master.add_row", {})
 
-    assert [(row["project_uid"], row["project_name"]) for row in authoritative] == [
-        ("P-NEW", "New Project")
-    ]
+    assert len(authoritative) == 1
+    row = authoritative[0]
+    assert re.fullmatch(r"project-[0-9a-f]{32}", row["project_uid"])
+    assert row["project_uid"] != "P-NEW"
+    assert row["project_number"] == "P-NEW"
+    assert row["project_name"] == "New Project"
     assert commits[0]["entity_type"] == "project_master"
     assert commits[0]["base_revision"] == 0
+    assert commits[0]["entity_id"] == row["project_uid"]
+    assert commits[0]["payload"]["project_id"] == row["project_uid"]
+    assert commits[0]["payload"]["project_number"] == "P-NEW"
     assert [dict(row) for row in MasterDataMirrorDAO(db).list_projects("local")] == local_before
     assert repaints == [True]
 

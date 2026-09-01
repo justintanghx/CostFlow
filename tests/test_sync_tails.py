@@ -9,6 +9,8 @@
 
 from types import SimpleNamespace
 
+import pytest
+
 from costflow.db import (
     ContractLedgerDAO,
     MasterDataMirrorDAO,
@@ -68,16 +70,13 @@ def test_replace_projects_tombstones_removed_and_keeps_revision_monotonic(tmp_pa
     db.close()
 
 
-def test_replace_projects_duplicate_id_does_not_crash(tmp_path):
+def test_replace_projects_duplicate_name_fails_closed(tmp_path):
     db = open_db(str(tmp_path / "t.db"))
     dao = MasterDataMirrorDAO(db)
-    # 同一 project_id 出现两次 → 不崩(跳过重复), 留一行。
-    dao.replace_projects("local", [_proj("D1"), _proj("D1")])
-    rows = db.fetchall(
-        "SELECT project_id FROM cloud_project_master "
-        "WHERE org_id='local' AND COALESCE(is_deleted,0)=0"
-    )
-    assert [r["project_id"] for r in rows] == ["D1"]
+    # 项目名称是业务身份；同名输入必须整批失败，不能按编号悄悄合并。
+    with pytest.raises(ValueError, match="project_name_duplicate_in_import"):
+        dao.replace_projects("local", [_proj("D1"), _proj("D1")])
+    assert dao.list_projects("local", include_deleted=True) == []
     db.close()
 
 

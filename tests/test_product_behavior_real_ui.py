@@ -4243,6 +4243,8 @@ def test_import_fixture_resolves_manifest_and_file_from_runtime_root(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
+    runtime_root = tmp_path / "runtime-root"
+    runtime_root.mkdir()
     fixture_dir = tmp_path / "bound-fixtures"
     fixture_dir.mkdir()
     fixture = fixture_dir / "source.xlsx"
@@ -4261,10 +4263,20 @@ def test_import_fixture_resolves_manifest_and_file_from_runtime_root(
             ]
         },
     )
-    relative_manifest = scenario.resolve().relative_to(ROOT.resolve(), walk_up=True)
+    relative_manifest = scenario.resolve().relative_to(
+        runtime_root.resolve(), walk_up=True
+    )
     monkeypatch.setenv(
         "COSTFLOW_PRODUCT_BEHAVIOR_IMPORT_SCENARIO",
         str(relative_manifest),
+    )
+    # Window identity has dedicated coverage above. Keep this path-resolution
+    # contract independent of which Windows drive pytest selected for tmp_path.
+    identity = harness._real_window_identity(real_main_window, runtime_root=ROOT)
+    monkeypatch.setattr(
+        harness,
+        "_real_window_identity",
+        lambda _window, *, runtime_root: dict(identity),
     )
     context = harness.HarnessContext(
         kind="current",
@@ -4274,7 +4286,7 @@ def test_import_fixture_resolves_manifest_and_file_from_runtime_root(
         profile_root=tmp_path,
         contract={"required_imports": ["source_speed_lark"]},
         entry_inventory={},
-        runtime_root=ROOT,
+        runtime_root=runtime_root,
         runtime_binding=_git_binding(),
     )
     probe = harness._TrackedCostFlowProbe(
