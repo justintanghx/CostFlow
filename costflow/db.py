@@ -3740,13 +3740,13 @@ class MasterDataMirrorDAO:
                 if int(r["is_deleted"] or 0) == 0
             }
             existing_by_id = {str(r["project_id"]): r for r in existing_rows}
-            existing_name_groups: Dict[str, list[sqlite3.Row]] = {}
+            existing_name_groups: dict[str, list[sqlite3.Row]] = {}
             for row in existing_rows:
                 key = _normalize_master_name(row["project_name"])
                 if not key:
                     continue
                 existing_name_groups.setdefault(key, []).append(row)
-            existing_by_name: Dict[str, sqlite3.Row] = {}
+            existing_by_name: dict[str, sqlite3.Row] = {}
             for key, matches in existing_name_groups.items():
                 if len(matches) > 1:
                     raise ValueError(f"project_name_ambiguous:{key}")
@@ -3772,7 +3772,7 @@ class MasterDataMirrorDAO:
                 if target_id in seen_targets:
                     raise ValueError(f"project_name_duplicate_in_import:{name_key}")
                 seen_targets.add(target_id)
-                raw: Dict[str, Any] = {}
+                raw: dict[str, Any] = {}
                 matched_row = existing_by_id.get(target_id)
                 if matched_row is not None:
                     try:
@@ -4075,7 +4075,7 @@ class MasterDataMirrorDAO:
         pid = str(project_id or "").strip() or f"project-{uuid.uuid4().hex}"
         name = str(project_name or "").strip()
         existing_number = None
-        existing_payload: Dict[str, Any] = {}
+        existing_payload: dict[str, Any] = {}
         existing = self.db.fetchone(
             "SELECT project_number, raw_json FROM cloud_project_master "
             "WHERE org_id=? AND project_id=?",

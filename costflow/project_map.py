@@ -98,7 +98,7 @@ class Project:
     door_number: str = ""  # leading numeric token in Name
     street_tokens: List[str] = field(default_factory=list)
     is_parent: bool = True  # False only when an explicit parent_id is stored
-    parent_id: Optional[str] = None  # explicit hidden parent UID for children
+    parent_id: str | None = None  # explicit hidden parent UID for children
     project_number: str = ""  # display-only number; recognition uses name
 
     @property
@@ -110,8 +110,8 @@ class Project:
 @dataclass
 class ProjectMatch:
     token: str  # original input token
-    matched: Optional[Project]  # exact project selected by name authority
-    raw_match: Optional[Project] = None  # same project before presentation
+    matched: Project | None  # exact project selected by name authority
+    raw_match: Project | None = None  # same project before presentation
     method: str = ""  # exact_name / door / fuzzy / none
     score: float = 0.0
     ambiguous: List[Project] = field(default_factory=list)

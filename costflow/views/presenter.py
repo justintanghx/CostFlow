@@ -3670,7 +3670,7 @@ def _build_fee_category_view(
     # compute_three_cols(类别为聚合单元, 同一公式)。预算/已发生仍按 own 求和(各码不重叠)。
     _fee_own_inc: Dict[str, float] = {}
     _fee_own_bud: Dict[str, float] = {}
-    _fee_category_by_code: Dict[str, str] = {}
+    _fee_category_by_code: dict[str, str] = {}
     seen_codes: Set[str] = set()
     for code in iter_order:
         if code in seen_codes:
@@ -3777,7 +3777,7 @@ def _build_fee_category_view(
         for code, value in _fee_un_overrides.items()
         if cost_rollup.code_level(code) == 1 and str(value).strip() != ""
     }
-    _fee_l2_participants: Dict[str, Set[str]] = {}
+    _fee_l2_participants: dict[str, set[str]] = {}
     for code in _fee_three:
         if cost_rollup.code_level(code) != 2:
             continue

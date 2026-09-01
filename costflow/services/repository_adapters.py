@@ -6,9 +6,9 @@ must traverse the typed cloud API and PostgreSQL authority.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 import time
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 

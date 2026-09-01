@@ -33,8 +33,8 @@ def _normalized_project_name(value: object) -> str:
     return " ".join(str(value or "").casefold().split())
 
 
-def _unique_projects_by_name(rows: Iterable[object]) -> Dict[str, object]:
-    by_name: Dict[str, object] = {}
+def _unique_projects_by_name(rows: Iterable[object]) -> dict[str, object]:
+    by_name: dict[str, object] = {}
     for row in rows:
         try:
             name = row["project_name"]

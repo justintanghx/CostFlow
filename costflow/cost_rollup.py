@@ -226,10 +226,10 @@ def hierarchy_rollup(
 
 
 def budget_leaf_codes(
-    budget_by_code: Dict[str, float],
+    budget_by_code: dict[str, float],
     *,
     declared_codes: Iterable[str] | None = None,
-) -> Set[str]:
+) -> set[str]:
     """返回「应计入预算合计的码」——每条预算只在其**最细层级**算一次, 防小计行与明细行预算翻倍。
 
     owner 2026-06-12: 各项目预算编制标准不一(预算可能只挂在叶子、或挂在父级独立一笔、或父级是
@@ -387,7 +387,7 @@ def three_cols_by_level(
     rolled_incurred_by_code: Dict[str, float],
     rolled_budget_by_code: Dict[str, float],
     *,
-    budget_presence_by_code: Optional[Dict[str, object]] = None,
+    budget_presence_by_code: dict[str, object] | None = None,
     unincurred_override_by_code: Optional[Dict[str, object]] = None,
     target_codes: Optional[Iterable[str]] = None,
 ) -> Dict[str, Tuple[Optional[float], Optional[float], Optional[float], float]]:
