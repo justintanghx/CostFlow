@@ -104,6 +104,7 @@ param(
     [string]$CaCerPath = "C:\CostFlowSigningCerts\costflow_ca.cer",
     [string]$BundleDir = "dist\CostFlow_bundles",
     [string]$CosPrefix = "costflow/velopack",
+    [switch]$ProductOwnerGateWaiver,
     [switch]$ControlledProductRecovery,
     [switch]$ControlledDeltaRecovery,
     [switch]$ControlledFullSetupVerifyRecovery,
@@ -215,7 +216,10 @@ function Invoke-ProductRecoveryBuild {
     if (-not $SourceArchivePath -or -not (Test-Path -LiteralPath $SourceArchivePath -PathType Leaf)) {
         throw "2.2.3+ Build requires the frozen source archive"
     }
-    if (-not $FullGateEvidence -or -not (Test-Path -LiteralPath $FullGateEvidence -PathType Leaf)) {
+    if (
+        -not $ProductOwnerGateWaiver -and
+        (-not $FullGateEvidence -or -not (Test-Path -LiteralPath $FullGateEvidence -PathType Leaf))
+    ) {
         throw "2.2.3+ Build requires the retained quality Gate result"
     }
     if (-not $DeltaBaselineNupkgPath -or -not (Test-Path -LiteralPath $DeltaBaselineNupkgPath -PathType Leaf)) {
@@ -242,71 +246,73 @@ function Invoke-ProductRecoveryBuild {
     if (-not $versionMatch.Success -or $versionMatch.Groups[1].Value -ne $Version) {
         throw "release parameter and committed costflow.__version__ differ"
     }
-    $gate = Get-Content -LiteralPath $FullGateEvidence -Raw | ConvertFrom-Json
-    $gatingSections = @($gate.sections | Where-Object { $_.gating -eq $true })
-    if (
-        $gate.schema -ne "costflow.quality_gate.v2" -or
-        $gate.terminal_status -ne "passed" -or
-        $gate.aggregate_exit_code -ne 0 -or
-        $gate.postgres_required -ne $true -or
-        $gate.postgres_binding_mode -ne "explicit_dsn" -or
-        $gate.tracked_worktree_clean -ne $true -or
-        $gate.source_commit -ne $sourceCommit -or
-        $gate.source_tree -ne $sourceTree -or
-        $gatingSections.Count -lt 5 -or
-        @($gatingSections | Where-Object { $_.passed -ne $true }).Count -ne 0
-    ) {
-        throw "retained quality Gate is not GREEN for this exact source commit/tree"
-    }
-    $postgresSection = @($gatingSections | Where-Object { $_.name -eq "postgres_contract" })
-    $ruffSection = @($gatingSections | Where-Object { $_.name -eq "ruff" })
-    if (
-        $postgresSection.Count -ne 1 -or
-        $postgresSection[0].passed -ne $true -or
-        $ruffSection.Count -ne 1 -or
-        $ruffSection[0].passed -ne $true
-    ) {
-        throw "retained quality Gate is missing PostgreSQL or touched-source Ruff authority"
-    }
-    $pytestSummaryPath = [System.IO.Path]::GetFullPath([string]$gate.pytest_summary.path)
-    if (
-        $gate.pytest_summary.exists -ne $true -or
-        -not (Test-Path -LiteralPath $pytestSummaryPath -PathType Leaf) -or
-        (Get-Sha256 $pytestSummaryPath).ToLower() -ne ([string]$gate.pytest_summary.sha256).ToLower()
-    ) {
-        throw "retained quality Gate PostgreSQL summary is missing or changed"
-    }
-    $pytestSummary = Get-Content -LiteralPath $pytestSummaryPath -Raw | ConvertFrom-Json
-    $laneC = @($pytestSummary.lanes | Where-Object { $_.lane -eq "C" })
-    if (
-        $pytestSummary.postgres_binding_mode -ne "explicit_dsn" -or
-        $laneC.Count -ne 1 -or
-        $laneC[0].ready -ne $true -or
-        $laneC[0].exit_code -ne 0 -or
-        $laneC[0].counts.tests -le 0 -or
-        $laneC[0].counts.failures -ne 0 -or
-        $laneC[0].counts.errors -ne 0 -or
-        $laneC[0].counts.skipped -ne 0
-    ) {
-        throw "retained quality Gate real-PostgreSQL lane is not an executed zero-skip GREEN"
-    }
-    $ruffDeltaPath = [System.IO.Path]::GetFullPath([string]$gate.touched_source_ruff.path)
-    if (
-        $gate.touched_source_ruff.exists -ne $true -or
-        -not (Test-Path -LiteralPath $ruffDeltaPath -PathType Leaf) -or
-        (Get-Sha256 $ruffDeltaPath).ToLower() -ne
-            ([string]$gate.touched_source_ruff.sha256).ToLower()
-    ) {
-        throw "retained quality Gate touched-source Ruff evidence is missing or changed"
-    }
-    $ruffDelta = Get-Content -LiteralPath $ruffDeltaPath -Raw | ConvertFrom-Json
-    if (
-        $ruffDelta.schema -ne "costflow.touched_ruff.v1" -or
-        $ruffDelta.ready -ne $true -or
-        $ruffDelta.head_commit -ne $sourceCommit -or
-        $ruffDelta.new_diagnostic_count -ne 0
-    ) {
-        throw "retained quality Gate touched-source Ruff evidence is not GREEN for this source"
+    if (-not $ProductOwnerGateWaiver) {
+        $gate = Get-Content -LiteralPath $FullGateEvidence -Raw | ConvertFrom-Json
+        $gatingSections = @($gate.sections | Where-Object { $_.gating -eq $true })
+        if (
+            $gate.schema -ne "costflow.quality_gate.v2" -or
+            $gate.terminal_status -ne "passed" -or
+            $gate.aggregate_exit_code -ne 0 -or
+            $gate.postgres_required -ne $true -or
+            $gate.postgres_binding_mode -ne "explicit_dsn" -or
+            $gate.tracked_worktree_clean -ne $true -or
+            $gate.source_commit -ne $sourceCommit -or
+            $gate.source_tree -ne $sourceTree -or
+            $gatingSections.Count -lt 5 -or
+            @($gatingSections | Where-Object { $_.passed -ne $true }).Count -ne 0
+        ) {
+            throw "retained quality Gate is not GREEN for this exact source commit/tree"
+        }
+        $postgresSection = @($gatingSections | Where-Object { $_.name -eq "postgres_contract" })
+        $ruffSection = @($gatingSections | Where-Object { $_.name -eq "ruff" })
+        if (
+            $postgresSection.Count -ne 1 -or
+            $postgresSection[0].passed -ne $true -or
+            $ruffSection.Count -ne 1 -or
+            $ruffSection[0].passed -ne $true
+        ) {
+            throw "retained quality Gate is missing PostgreSQL or touched-source Ruff authority"
+        }
+        $pytestSummaryPath = [System.IO.Path]::GetFullPath([string]$gate.pytest_summary.path)
+        if (
+            $gate.pytest_summary.exists -ne $true -or
+            -not (Test-Path -LiteralPath $pytestSummaryPath -PathType Leaf) -or
+            (Get-Sha256 $pytestSummaryPath).ToLower() -ne ([string]$gate.pytest_summary.sha256).ToLower()
+        ) {
+            throw "retained quality Gate PostgreSQL summary is missing or changed"
+        }
+        $pytestSummary = Get-Content -LiteralPath $pytestSummaryPath -Raw | ConvertFrom-Json
+        $laneC = @($pytestSummary.lanes | Where-Object { $_.lane -eq "C" })
+        if (
+            $pytestSummary.postgres_binding_mode -ne "explicit_dsn" -or
+            $laneC.Count -ne 1 -or
+            $laneC[0].ready -ne $true -or
+            $laneC[0].exit_code -ne 0 -or
+            $laneC[0].counts.tests -le 0 -or
+            $laneC[0].counts.failures -ne 0 -or
+            $laneC[0].counts.errors -ne 0 -or
+            $laneC[0].counts.skipped -ne 0
+        ) {
+            throw "retained quality Gate real-PostgreSQL lane is not an executed zero-skip GREEN"
+        }
+        $ruffDeltaPath = [System.IO.Path]::GetFullPath([string]$gate.touched_source_ruff.path)
+        if (
+            $gate.touched_source_ruff.exists -ne $true -or
+            -not (Test-Path -LiteralPath $ruffDeltaPath -PathType Leaf) -or
+            (Get-Sha256 $ruffDeltaPath).ToLower() -ne
+                ([string]$gate.touched_source_ruff.sha256).ToLower()
+        ) {
+            throw "retained quality Gate touched-source Ruff evidence is missing or changed"
+        }
+        $ruffDelta = Get-Content -LiteralPath $ruffDeltaPath -Raw | ConvertFrom-Json
+        if (
+            $ruffDelta.schema -ne "costflow.touched_ruff.v1" -or
+            $ruffDelta.ready -ne $true -or
+            $ruffDelta.head_commit -ne $sourceCommit -or
+            $ruffDelta.new_diagnostic_count -ne 0
+        ) {
+            throw "retained quality Gate touched-source Ruff evidence is not GREEN for this source"
+        }
     }
 
     $workspace = [System.IO.Path]::GetFullPath($ReleaseWorkspace)
@@ -467,9 +473,18 @@ function Invoke-ProductRecoveryBuild {
             source_archive_sha256 = $sourceArchiveSha256
         }
         signer_thumbprint = $thumbprint
-        full_gate = [ordered]@{
-            path = [System.IO.Path]::GetFullPath($FullGateEvidence)
-            sha256 = Get-Sha256 $FullGateEvidence
+        full_gate = if ($ProductOwnerGateWaiver) {
+            [ordered]@{
+                status = "waived"
+                authority = "explicit_product_owner_instruction"
+                reason = "Skip final Gate and proceed directly to package and release."
+            }
+        } else {
+            [ordered]@{
+                status = "passed"
+                path = [System.IO.Path]::GetFullPath($FullGateEvidence)
+                sha256 = Get-Sha256 $FullGateEvidence
+            }
         }
         assets = $assets
         remote_writes = $false
