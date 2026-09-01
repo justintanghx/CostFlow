@@ -43,6 +43,7 @@ BUSINESS_API_LOGIN_LOCKOUT_SECONDS=900
 BUSINESS_API_LOGIN_LOCKOUT_ESCALATION_SECONDS=3600
 BUSINESS_API_LOGIN_LOCKOUT_ESCALATION_AFTER_LOCKS=2
 BUSINESS_API_LOGIN_FAILURE_WINDOW_SECONDS=900
+BUSINESS_API_TRUSTED_PROXY_IPS=172.18.0.3
 ```
 
 `BUSINESS_API_ENABLE_DOCS=1` is for local debugging only. Production and
@@ -53,6 +54,17 @@ Login lockout is intentionally temporary. A username or source IP is locked for
 15 minutes after 5 failures in the default window; repeated lockouts escalate to
 1 hour. The API returns generic login failures so backend details, stack traces,
 paths, and keys are not exposed to callers.
+
+Production trusts forwarded client addresses only when the Business API's
+direct peer is the exact Kong container address `172.18.0.3`. The public Nginx
+ingress must overwrite, rather than append to, `X-Forwarded-For` with
+`$remote_addr`; the maintained directives are in
+`nginx-forwarded-client-ip.snippet.conf`. Every deploy or Business API recreate
+must first validate the enabled `costflowx.conf`, its Nginx syntax, and prove that
+`172.18.0.3` is Kong on the active Compose network, then read back the exact
+`BUSINESS_API_TRUSTED_PROXY_IPS=172.18.0.3` value from the running Business API
+container. A rollback must preserve and reverify the same invariant; restoring
+an older environment or Compose file must not silently remove it.
 
 ## 2.2.2 cloud runtime authority
 

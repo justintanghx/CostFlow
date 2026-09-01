@@ -36,7 +36,18 @@ ROOT = Path(__file__).resolve().parents[1]
 COMPOSE_SNIPPET = ROOT / "business_api" / "docker-compose.snippet.yml"
 KONG_SNIPPET = ROOT / "business_api" / "kong-route.snippet.yml"
 LOCAL_BUSINESS_API_DIR = ROOT / "business_api"
+NGINX_FORWARDING_SNIPPET = (
+    ROOT / "business_api" / "nginx-forwarded-client-ip.snippet.conf"
+)
 REMOTE_ENV_FILE = ".env"
+PRODUCTION_TRUSTED_PROXY_IP = "172.18.0.3"
+PRODUCTION_NGINX_SITE_PATH = "/etc/nginx/sites-enabled/costflowx.conf"
+TRUSTED_PROXY_ROLLBACK_OVERLAY = (
+    "services:\n"
+    "  business_api:\n"
+    "    environment:\n"
+    f'      BUSINESS_API_TRUSTED_PROXY_IPS: "{PRODUCTION_TRUSTED_PROXY_IP}"\n'
+)
 BUSINESS_API_ENV_DEFAULTS = {
     "MIN_CLIENT_VERSION": "2.2.1",
     "BUSINESS_API_ENABLE_DOCS": "0",
@@ -44,6 +55,7 @@ BUSINESS_API_ENV_DEFAULTS = {
     "BUSINESS_API_LOGIN_FAILURE_LIMIT": "5",
     "BUSINESS_API_LOGIN_LOCKOUT_SECONDS": "900",
     "BUSINESS_API_LOGIN_LOCKOUT_ESCALATION_SECONDS": "3600",
+    "BUSINESS_API_TRUSTED_PROXY_IPS": PRODUCTION_TRUSTED_PROXY_IP,
     "DIAGNOSTICS_RETENTION_DAYS": "180",
     "AUDIT_RETENTION_DAYS": "3650",
 }
@@ -409,6 +421,56 @@ def _docker_cmd(cmd: str) -> str:
     return f"(docker {cmd} 2>/dev/null || sudo -n docker {cmd})"
 
 
+def _trusted_proxy_topology_command(compose_command: str) -> str:
+    """Fail closed unless ingress and Compose preserve client-IP authority."""
+
+    expected = shlex.quote(PRODUCTION_TRUSTED_PROXY_IP)
+    compose_proxy_check = shlex.quote(
+        "import json,sys;"
+        "services=json.load(sys.stdin).get('services') or {};"
+        "service=services.get('business_api') or {};"
+        "environment=service.get('environment') or {};"
+        "value=(environment.get('BUSINESS_API_TRUSTED_PROXY_IPS') "
+        "if isinstance(environment,dict) else None);"
+        "raise SystemExit(0 if value==sys.argv[1] else 1)"
+    )
+    compose_config = _docker_cmd(f"{compose_command} config --format json")
+    kong_id = _docker_cmd(f"{compose_command} ps -q kong")
+    inspect_ips = _docker_cmd(
+        "inspect --format "
+        + shlex.quote("{{range .NetworkSettings.Networks}}{{println .IPAddress}}{{end}}")
+        + ' "$kong_id"'
+    )
+    nginx_path = shlex.quote(PRODUCTION_NGINX_SITE_PATH)
+    exact_xff = shlex.quote(
+        r"^[[:space:]]*proxy_set_header[[:space:]]+X-Forwarded-For"
+        r"[[:space:]]+\$remote_addr;[[:space:]]*$"
+    )
+    any_xff = shlex.quote(
+        r"^[[:space:]]*proxy_set_header[[:space:]]+X-Forwarded-For"
+        r"[[:space:]]+[^;]+;[[:space:]]*$"
+    )
+    appended_xff = shlex.quote(
+        r"^[[:space:]]*proxy_set_header[[:space:]]+X-Forwarded-For"
+        r"[[:space:]]+\$proxy_add_x_forwarded_for;[[:space:]]*$"
+    )
+    return (
+        "(set -eu; "
+        f"test -f {nginx_path}; "
+        f"all_xff_count=$(grep -Ec {any_xff} {nginx_path} || true); "
+        "test \"$all_xff_count\" -gt 0; "
+        f"exact_xff_count=$(grep -Ec {exact_xff} {nginx_path} || true); "
+        "test \"$exact_xff_count\" -eq \"$all_xff_count\"; "
+        f"appended_xff_count=$(grep -Ec {appended_xff} {nginx_path} || true); "
+        "test \"$appended_xff_count\" -eq 0; "
+        "(sudo -n nginx -t >/dev/null 2>&1 || nginx -t >/dev/null 2>&1); "
+        f"{compose_config} | python3 -c {compose_proxy_check} {expected}; "
+        f"kong_id=$( {kong_id} ); test -n \"$kong_id\"; "
+        f"{inspect_ips} | grep -Fx {expected} >/dev/null; "
+        "printf 'trusted-proxy-ready\\n')"
+    )
+
+
 def _remote_path(values: dict[str, str], relative: str) -> str:
     server_dir = (values.get("PHASE9_SERVER_SUPABASE_DIR") or "").strip().rstrip("/")
     if not server_dir:
@@ -578,10 +640,15 @@ def promote_min_client_floor(
         raise RuntimeError(
             f"remote MIN_CLIENT_VERSION must be 2.2.1 before one-time promotion, got {before!r}"
         )
-    promoted_env = _upsert_env_lines(original_env, {"MIN_CLIENT_VERSION": "2.2.2"})
+    promoted_env = _upsert_env_lines(
+        original_env,
+        {
+            "MIN_CLIENT_VERSION": "2.2.2",
+            "BUSINESS_API_TRUSTED_PROXY_IPS": PRODUCTION_TRUSTED_PROXY_IP,
+        },
+    )
     feed_sha = _sha256_file(feed_promotion_readback_path.resolve())
     backup_path = f"{env_path}.min-client-2.2.1-{feed_sha[:12]}.bak"
-    copy_remote(values, env_path, backup_path)
     command_receipts: list[dict[str, Any]] = []
 
     def remote(stage: str, command: str, *, timeout: int = 180) -> str:
@@ -605,6 +672,12 @@ def promote_min_client_floor(
 
     compose = f"compose -f {shlex.quote(compose_file)}"
     prefix = f"cd {shlex.quote(server_dir)} && "
+    if remote(
+        "min-client:trusted-proxy-preflight",
+        prefix + _trusted_proxy_topology_command(compose),
+    ) != "trusted-proxy-ready":
+        raise RuntimeError("trusted proxy topology preflight did not reach ready")
+    copy_remote(values, env_path, backup_path)
     restart = (
         f"{prefix}{_docker_cmd(f'{compose} up -d --no-deps --force-recreate business_api')}"
     )
@@ -622,15 +695,30 @@ def promote_min_client_floor(
                 f"{_docker_cmd(f'{compose} exec -T business_api printenv MIN_CLIENT_VERSION')}"
             ),
         )
+        trusted_proxy_readback = remote(
+            "min-client:trusted-proxy-readback",
+            (
+                f"{prefix}"
+                f"{_docker_cmd(f'{compose} exec -T business_api printenv BUSINESS_API_TRUSTED_PROXY_IPS')}"
+            ),
+        )
+        trusted_proxy_postcheck = remote(
+            "min-client:trusted-proxy-postcheck",
+            prefix + _trusted_proxy_topology_command(compose),
+        )
         api_readback = public_readback(business_api_base_url)
         if {
             "remote_env": env_readback,
             "container": container_readback,
             "business_api": api_readback,
+            "trusted_proxy": trusted_proxy_readback,
+            "trusted_proxy_postcheck": trusted_proxy_postcheck,
         } != {
             "remote_env": "2.2.2",
             "container": "2.2.2",
             "business_api": "2.2.2",
+            "trusted_proxy": PRODUCTION_TRUSTED_PROXY_IP,
+            "trusted_proxy_postcheck": "trusted-proxy-ready",
         }:
             raise RuntimeError("MIN_CLIENT_VERSION readback mismatch after restart")
     except Exception:
@@ -644,6 +732,27 @@ def promote_min_client_floor(
                 remote("min-client:rollback-restart", restart, timeout=600)
             except Exception:  # noqa: BLE001
                 rollback_errors.append("service_restart_failed")
+            try:
+                rollback_proxy = remote(
+                    "min-client:rollback-trusted-proxy-readback",
+                    (
+                        f"{prefix}"
+                        f"{_docker_cmd(f'{compose} exec -T business_api printenv BUSINESS_API_TRUSTED_PROXY_IPS')}"
+                    ),
+                )
+                if rollback_proxy != PRODUCTION_TRUSTED_PROXY_IP:
+                    rollback_errors.append("trusted_proxy_restore_failed")
+            except Exception:  # noqa: BLE001
+                rollback_errors.append("trusted_proxy_restore_failed")
+            try:
+                rollback_boundary = remote(
+                    "min-client:rollback-trusted-proxy-postcheck",
+                    prefix + _trusted_proxy_topology_command(compose),
+                )
+                if rollback_boundary != "trusted-proxy-ready":
+                    rollback_errors.append("trusted_proxy_boundary_restore_failed")
+            except Exception:  # noqa: BLE001
+                rollback_errors.append("trusted_proxy_boundary_restore_failed")
             if rollback_errors:
                 raise RuntimeError(
                     "MIN_CLIENT_VERSION promotion failed and rollback was incomplete: "
@@ -669,6 +778,7 @@ def promote_min_client_floor(
             "requested": "2.2.2",
             "remote_env_readback": "2.2.2",
             "business_api_readback": "2.2.2",
+            "trusted_proxy_verified": True,
             "changed_after_feed_readback": True,
             "service_restart_readback": True,
         },
@@ -735,17 +845,61 @@ def _inject_before_marker(text: str, snippet: str, *, marker: str) -> str:
 def _compose_patched(text: str) -> str:
     snippet = COMPOSE_SNIPPET.read_text(encoding="utf-8").rstrip() + "\n"
     if "  business_api:" in text:
-        marker = (
-            "      BUSINESS_API_LOGIN_LOCKOUT_ESCALATION_SECONDS: "
-            '"${BUSINESS_API_LOGIN_LOCKOUT_ESCALATION_SECONDS:-3600}"'
+        start = text.index("  business_api:")
+        next_service = re.search(r"(?m)^  [A-Za-z0-9_.-]+:\s*$", text[start + 1 :])
+        end = start + 1 + next_service.start() if next_service else len(text)
+        block = text[start:end]
+        original_block = block
+        required_environment = (
+            (
+                "BUSINESS_API_TRUSTED_PROXY_IPS",
+                '"${BUSINESS_API_TRUSTED_PROXY_IPS:-172.18.0.3}"',
+            ),
+            (
+                "DIAGNOSTICS_RETENTION_DAYS",
+                '"${DIAGNOSTICS_RETENTION_DAYS:-180}"',
+            ),
+            (
+                "AUDIT_RETENTION_DAYS",
+                '"${AUDIT_RETENTION_DAYS:-3650}"',
+            ),
         )
-        additions = (
-            '\n      DIAGNOSTICS_RETENTION_DAYS: "${DIAGNOSTICS_RETENTION_DAYS:-180}"'
-            '\n      AUDIT_RETENTION_DAYS: "${AUDIT_RETENTION_DAYS:-3650}"'
-        )
-        if "DIAGNOSTICS_RETENTION_DAYS:" not in text and marker in text:
-            text = text.replace(marker, marker + additions, 1)
-        return text
+        additions: list[str] = []
+        for key, rendered in required_environment:
+            expected_line = f"      {key}: {rendered}"
+            matches = list(
+                re.finditer(rf"(?m)^      {re.escape(key)}:\s*.*$", block)
+            )
+            if len(matches) > 1:
+                raise RuntimeError(
+                    f"business_api compose has duplicate environment key: {key}"
+                )
+            if not matches:
+                additions.append(expected_line)
+                continue
+            if key != "BUSINESS_API_TRUSTED_PROXY_IPS":
+                continue
+            match = matches[0]
+            block = block[: match.start()] + expected_line + block[match.end() :]
+        if not additions and block == original_block:
+            return text
+        environment_marker = "    environment:\n"
+        if additions and environment_marker in block:
+            block = block.replace(
+                environment_marker,
+                environment_marker + "\n".join(additions) + "\n",
+                1,
+            )
+        elif additions:
+            header_end = block.find("\n") + 1
+            block = (
+                block[:header_end]
+                + environment_marker
+                + "\n".join(additions)
+                + "\n"
+                + block[header_end:]
+            )
+        return text[:start] + block + text[end:]
     return _inject_before_marker(text, snippet, marker="\n  studio:")
 
 
@@ -1010,6 +1164,16 @@ def _rollback_payload(
     source_archive = str(preserved["source_archive"])
     source_sha256 = str(preserved["source_sha256"])
     failed_source = f"{server_dir}/.costflow-rollback/business_api.failed-{preserved['timestamp']}"
+    trusted_proxy_overlay = (
+        f"{preserved['root']}/trusted-proxy-security.override.yml"
+    )
+    trusted_proxy_overlay_bytes = TRUSTED_PROXY_ROLLBACK_OVERLAY.encode("utf-8")
+    trusted_proxy_overlay_sha256 = hashlib.sha256(
+        trusted_proxy_overlay_bytes
+    ).hexdigest()
+    trusted_proxy_overlay_base64 = base64.b64encode(
+        trusted_proxy_overlay_bytes
+    ).decode("ascii")
     restore_remote_shell = (
         "set -eu; "
         f"test -f {shlex.quote(source_archive)}; "
@@ -1024,13 +1188,35 @@ def _rollback_payload(
         f"cp {shlex.quote(str(preserved['compose_backup']))} "
         f"{shlex.quote(str(plan['compose_path']))}; "
         f"cp {shlex.quote(str(preserved['kong_backup']))} "
-        f"{shlex.quote(str(plan['kong_path']))}"
+        f"{shlex.quote(str(plan['kong_path']))}; "
+        f"test ! -e {shlex.quote(trusted_proxy_overlay)}; "
+        f"printf %s {shlex.quote(trusted_proxy_overlay_base64)} | base64 -d > "
+        f"{shlex.quote(trusted_proxy_overlay)}; "
+        f"test \"$(sha256sum {shlex.quote(trusted_proxy_overlay)} | "
+        f"awk '{{print $1}}')\" = {shlex.quote(trusted_proxy_overlay_sha256)}"
     )
     compose_file = Path(str(plan["compose_path"])).name
-    restart_remote_shell = (
-        f"cd {shlex.quote(server_dir)} && "
-        f"{_docker_cmd(f'compose -f {shlex.quote(compose_file)} up -d --build business_api diagnostics_retention')} "
-        f"&& {_docker_cmd(f'compose -f {shlex.quote(compose_file)} restart kong')}"
+    rollback_compose = (
+        f"compose -f {shlex.quote(compose_file)} "
+        f"-f {shlex.quote(trusted_proxy_overlay)}"
+    )
+    proxy_boundary_check = _trusted_proxy_topology_command(rollback_compose)
+    restart_remote_shell = " && ".join(
+        (
+            "set -eu",
+            f"cd {shlex.quote(server_dir)}",
+            proxy_boundary_check,
+            _docker_cmd(
+                f"{rollback_compose} up -d --build "
+                "business_api diagnostics_retention"
+            ),
+            _docker_cmd(f"{rollback_compose} restart kong"),
+            proxy_boundary_check,
+            (
+                f"test \"$( {_docker_cmd(f'{rollback_compose} exec -T business_api printenv BUSINESS_API_TRUSTED_PROXY_IPS')} )\" "
+                f"= {shlex.quote(PRODUCTION_TRUSTED_PROXY_IP)}"
+            ),
+        )
     )
     migration_contracts = _migration_contracts()
     return {
@@ -1049,6 +1235,11 @@ def _rollback_payload(
             "env": str(preserved["env_backup"]),
             "compose": str(preserved["compose_backup"]),
             "kong": str(preserved["kong_backup"]),
+        },
+        "trusted_proxy_security_overlay": {
+            "remote_path": trusted_proxy_overlay,
+            "sha256": trusted_proxy_overlay_sha256,
+            "expected_kong_ip": PRODUCTION_TRUSTED_PROXY_IP,
         },
         "database_migrations": {
             "ordered_versions": [
@@ -1236,10 +1427,26 @@ def _parse_deployed_services(stdout: str) -> dict[str, dict[str, Any]]:
         image_id = str(payload.get("Image") or "").strip()
         if not container_id or not image_id:
             raise RuntimeError(f"deployed service readback is incomplete: {service}")
+        trusted_proxy_verified = False
+        if service == "business_api":
+            env_rows = config.get("Env") if isinstance(config, dict) else None
+            trusted_proxy_rows = [
+                str(row)
+                for row in (env_rows if isinstance(env_rows, list) else [])
+                if str(row).startswith("BUSINESS_API_TRUSTED_PROXY_IPS=")
+            ]
+            if trusted_proxy_rows != [
+                f"BUSINESS_API_TRUSTED_PROXY_IPS={PRODUCTION_TRUSTED_PROXY_IP}"
+            ]:
+                raise RuntimeError(
+                    "business_api trusted proxy environment readback is not exact"
+                )
+            trusted_proxy_verified = True
         services[service] = {
             "running": True,
             "container_id_sha256": _text_sha256(container_id),
             "image_id": image_id,
+            "trusted_proxy_verified": trusted_proxy_verified,
         }
     if set(services) != expected:
         raise RuntimeError("container readback did not cover both deployed services")
@@ -1675,6 +1882,13 @@ def _deploy_build_restart_readback(
     required_services = {"business_api", "diagnostics_retention"}
     if not required_services.issubset(configured_services):
         raise RuntimeError("compose config does not contain both required services")
+    trusted_proxy_terminal = run_remote(
+        "verify:trusted-proxy-topology",
+        remote_prefix + _trusted_proxy_topology_command(compose_command),
+        timeout=120,
+    ).strip()
+    if trusted_proxy_terminal != "trusted-proxy-ready":
+        raise RuntimeError("trusted proxy topology preflight did not reach ready")
 
     migration_contracts = _migration_contracts()
     run_remote(
@@ -1740,6 +1954,13 @@ def _deploy_build_restart_readback(
         ),
         timeout=600,
     )
+    trusted_proxy_post_terminal = run_remote(
+        "readback:trusted-proxy-topology",
+        remote_prefix + _trusted_proxy_topology_command(compose_command),
+        timeout=120,
+    ).strip()
+    if trusted_proxy_post_terminal != "trusted-proxy-ready":
+        raise RuntimeError("trusted proxy topology postcheck did not reach ready")
     post_restart_upgrade = _parse_vendor_match_key_upgrade(
         run_remote(
             "readback:vendor-match-keys",
@@ -1762,7 +1983,7 @@ def _deploy_build_restart_readback(
     docker_inspect = _docker_cmd("inspect --format '{{json .}}' $ids")
     inspect_command = (
         f"cd {shlex.quote(server_dir)} && "
-        f"ids=$({_docker_cmd(f'{compose_command} ps -q business_api diagnostics_retention')}); "
+        f"ids=$( {_docker_cmd(f'{compose_command} ps -q business_api diagnostics_retention')} ); "
         'test -n "$ids" && '
         f"{docker_inspect}"
     )
@@ -1778,6 +1999,11 @@ def _deploy_build_restart_readback(
                 "verify:compose",
                 "pass",
                 "compose contains business_api and diagnostics_retention",
+            ),
+            _step(
+                "verify:trusted-proxy-topology",
+                "pass",
+                "business_api trusts only the verified Kong proxy address",
             ),
             _step(
                 "migration:apply-042-044",
@@ -1806,6 +2032,11 @@ def _deploy_build_restart_readback(
                 "business services replaced and Kong restarted",
             ),
             _step(
+                "readback:trusted-proxy-topology",
+                "pass",
+                "ingress, Kong and business_api preserve client-IP authority",
+            ),
+            _step(
                 "readback:vendor-match-keys",
                 "pass",
                 "post-restart full match-key verification is exact",
@@ -1825,6 +2056,7 @@ def _deploy_build_restart_readback(
             "release_source": remote_binding,
             "release_source_path": binding_path,
             "services": services,
+            "trusted_proxy_verified": True,
             "migration": migration_readback,
             "vendor_match_key_upgrade": {
                 "before_restart": pre_restart_upgrade,

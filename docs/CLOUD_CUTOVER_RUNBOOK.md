@@ -198,6 +198,18 @@ performs Compose build and service replacement, restarts Kong, and reads back
 the migration ledger, schema identity, both required running services and their
 image identities.
 
+Production client-IP handling is a deployment invariant. Nginx must overwrite
+`X-Forwarded-For` with `$remote_addr`; the Business API may trust forwarded
+addresses only from the exact Kong container IP `172.18.0.3`. The maintained
+header directives are in
+`business_api/nginx-forwarded-client-ip.snippet.conf`. Before any deploy,
+Business API recreate, or minimum-client-floor recreate, the runner validates
+the enabled `costflowx.conf` and Nginx syntax, then must prove
+that `172.18.0.3` belongs to Kong on the active Compose network. After the
+recreate it must read back the exact running-container environment value
+`BUSINESS_API_TRUSTED_PROXY_IPS=172.18.0.3`. A missing or different identity is
+a blocking failure, not a warning.
+
 The production smoke runner probes these four public entries through one
 system-CA, hostname-verifying context:
 
@@ -306,13 +318,19 @@ must record:
   public ingress rule and leaves container networking unchanged;
 - exact database rollback, application source/config restore, container
   restart, and public-domain smoke commands;
+- a trusted-proxy-preserving restore/restart path that keeps
+  `BUSINESS_API_TRUSTED_PROXY_IPS=172.18.0.3`, reproves the Kong container
+  identity, and reads the exact value back from the restored Business API;
 - the exact public 8443 reopen and reopened-state verification operations.
 
 The prior business_api source archive SHA-256 is checked again by the recorded
 restore command. The recorded restore/restart/smoke command set is evidence,
 not an automatic rollback: an operator must execute it in the deployment
 record's stated order and retain the resulting database rollback and smoke
-artifacts.
+artifacts. Rollback is not complete if Nginx no longer overwrites
+`X-Forwarded-For` with `$remote_addr`, if `172.18.0.3` is not the active Kong
+container, or if the restored Business API does not read back the exact trusted
+proxy environment value.
 
 ## Rollback Direction
 

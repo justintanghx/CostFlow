@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shlex
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -248,6 +249,10 @@ services:
     assert patched.index("  admin_service:") < patched.index("  business_api:")
     assert patched.index("  business_api:") < patched.index("  studio:")
     assert patched.count("  business_api:\n") == 1
+    assert (
+        'BUSINESS_API_TRUSTED_PROXY_IPS: "${BUSINESS_API_TRUSTED_PROXY_IPS:-172.18.0.3}"'
+        in patched
+    )
 
 
 def test_compose_patch_updates_existing_business_api_retention_env():
@@ -263,7 +268,30 @@ services:
     assert "  business_api:\n" in patched
     assert 'DIAGNOSTICS_RETENTION_DAYS: "${DIAGNOSTICS_RETENTION_DAYS:-180}"' in patched
     assert 'AUDIT_RETENTION_DAYS: "${AUDIT_RETENTION_DAYS:-3650}"' in patched
+    assert (
+        'BUSINESS_API_TRUSTED_PROXY_IPS: "${BUSINESS_API_TRUSTED_PROXY_IPS:-172.18.0.3}"'
+        in patched
+    )
     assert patched.count("  business_api:\n") == 1
+    assert _compose_patched(patched) == patched
+
+
+def test_compose_patch_normalizes_existing_wrong_business_api_proxy_value():
+    original = """
+services:
+  business_api:
+    environment:
+      BUSINESS_API_TRUSTED_PROXY_IPS: "172.18.0.30"
+""".lstrip()
+
+    patched = _compose_patched(original)
+
+    assert 'BUSINESS_API_TRUSTED_PROXY_IPS: "172.18.0.30"' not in patched
+    assert (
+        'BUSINESS_API_TRUSTED_PROXY_IPS: "${BUSINESS_API_TRUSTED_PROXY_IPS:-172.18.0.3}"'
+        in patched
+    )
+    assert _compose_patched(patched) == patched
 
 
 def test_kong_patch_inserts_business_api_before_open_auth_routes():
@@ -368,8 +396,101 @@ def test_deploy_env_updates_pick_prod_dsn_and_defaults():
     assert updates["BUSINESS_DB_DSN"] == "postgresql://prod"
     assert updates["MIN_CLIENT_VERSION"] == "2.2.1"
     assert updates["BUSINESS_API_ENABLE_DOCS"] == "0"
+    assert updates["BUSINESS_API_TRUSTED_PROXY_IPS"] == "172.18.0.3"
     assert updates["DIAGNOSTICS_RETENTION_DAYS"] == "180"
     assert updates["AUDIT_RETENTION_DAYS"] == "3650"
+
+
+def test_trusted_proxy_boundary_is_a_fail_closed_ingress_and_kong_subshell():
+    command = deploy._trusted_proxy_topology_command(
+        "compose -f docker-compose.yml"
+    )
+    snippet = deploy.NGINX_FORWARDING_SNIPPET.read_text(encoding="utf-8")
+
+    assert command.startswith("(set -eu; ")
+    assert command.endswith(")")
+    assert deploy.PRODUCTION_NGINX_SITE_PATH in command
+    assert "nginx -t" in command
+    assert 'test "$all_xff_count" -gt 0' in command
+    assert 'test "$exact_xff_count" -eq "$all_xff_count"' in command
+    assert "proxy_add_x_forwarded_for" in command
+    assert "remote_addr" in command
+    assert "config --format json" in command
+    assert "services.get" in command
+    assert "business_api" in command
+    assert "python3 -c" in command
+    assert "trusted-proxy-ready" in command
+    assert "proxy_set_header X-Forwarded-For $remote_addr;" in snippet
+    assert "proxy_add_x_forwarded_for" not in snippet
+
+
+def test_trusted_proxy_boundary_executes_with_real_bash_command_substitution(
+    tmp_path, monkeypatch
+):
+    token = hashlib.sha256(str(tmp_path).encode("utf-8")).hexdigest()[:12]
+    nginx_path = f"/tmp/costflow-proxy-boundary-{token}.conf"
+    monkeypatch.setattr(deploy, "PRODUCTION_NGINX_SITE_PATH", nginx_path)
+    command = deploy._trusted_proxy_topology_command(
+        "compose -f docker-compose.yml"
+    )
+    script = f"""
+set -eu
+trap 'rm -f {nginx_path}' EXIT
+printf '%s\n' 'proxy_set_header X-Forwarded-For $remote_addr;' > {nginx_path}
+nginx() {{ return 0; }}
+sudo() {{ test "$1" = "-n"; shift; "$@"; }}
+docker() {{
+    if [ "$1" = "compose" ] && [ "$4" = "config" ]; then
+        test "$5" = "--format"
+        test "$6" = "json"
+        if [ "$PROXY_MODE" = "ready" ]; then
+            printf '%s\n' '{{"services":{{"business_api":{{"environment":{{"BUSINESS_API_TRUSTED_PROXY_IPS":"172.18.0.3"}}}}}}}}'
+        else
+            printf '%s\n' '{{"services":{{"business_api":{{"environment":{{"BUSINESS_API_TRUSTED_PROXY_IPS":"172.18.0.30"}}}},"other":{{"environment":{{"BUSINESS_API_TRUSTED_PROXY_IPS":"172.18.0.3"}}}}}}}}'
+        fi
+        return 0
+    fi
+    if [ "$1" = "compose" ] && [ "$4" = "ps" ]; then
+        test "$5" = "-q"
+        test "$6" = "kong"
+        printf '%s\n' 'kong-container'
+        return 0
+    fi
+    if [ "$1" = "inspect" ]; then
+        test "$4" = "kong-container"
+        printf '%s\n' '172.18.0.3'
+        return 0
+    fi
+    return 97
+}}
+PROXY_MODE=ready
+{command}
+PROXY_MODE=wrong
+export PROXY_MODE
+export -f nginx sudo docker
+if bash -c {shlex.quote(command)}; then
+    exit 88
+fi
+"""
+    shell_command = (
+        ["wsl.exe", "-e", "bash", "-c", script]
+        if sys.platform == "win32"
+        else ["bash", "-c", script]
+    )
+    try:
+        completed = subprocess.run(
+            shell_command,
+            check=False,
+            capture_output=True,
+            timeout=30,
+        )
+    except FileNotFoundError:
+        pytest.skip("bash is unavailable for the real shell boundary check")
+
+    stderr = completed.stderr.decode("utf-8", errors="replace")
+    stdout = completed.stdout.decode("utf-8", errors="replace")
+    assert completed.returncode == 0, stderr
+    assert stdout.strip() == "trusted-proxy-ready"
 
 
 def test_deploy_env_updates_skip_blank_business_db_dsn():
@@ -549,8 +670,20 @@ def test_min_client_floor_apply_changes_only_after_feed_and_reads_back(
         remote_state["env"] = text
 
     def run_ssh(_values, command, *, timeout):
-        events.append("restart" if "force-recreate" in command else "container-readback")
-        stdout = "2.2.2\n" if "printenv MIN_CLIENT_VERSION" in command else ""
+        if "trusted-proxy-ready" in command:
+            events.append("proxy-preflight")
+            stdout = "trusted-proxy-ready\n"
+        elif "force-recreate" in command:
+            events.append("restart")
+            stdout = ""
+        elif "printenv MIN_CLIENT_VERSION" in command:
+            events.append("container-readback")
+            stdout = "2.2.2\n"
+        elif "printenv BUSINESS_API_TRUSTED_PROXY_IPS" in command:
+            events.append("proxy-readback")
+            stdout = "172.18.0.3\n"
+        else:
+            stdout = ""
         return subprocess.CompletedProcess([], 0, stdout=stdout, stderr="")
 
     report = deploy.promote_min_client_floor(
@@ -569,7 +702,7 @@ def test_min_client_floor_apply_changes_only_after_feed_and_reads_back(
         public_readback=lambda _url: "2.2.2",
     )
 
-    assert events[:3] == ["read-env", "backup-env", "upload-env"]
+    assert events[:4] == ["read-env", "proxy-preflight", "backup-env", "upload-env"]
     assert report["schema"] == "costflow.min_client_floor_promotion.v1"
     assert report["ready"] is True
     assert report["binding"] == binding
@@ -578,6 +711,7 @@ def test_min_client_floor_apply_changes_only_after_feed_and_reads_back(
         "requested": "2.2.2",
         "remote_env_readback": "2.2.2",
         "business_api_readback": "2.2.2",
+        "trusted_proxy_verified": True,
         "changed_after_feed_readback": True,
         "service_restart_readback": True,
     }
@@ -615,9 +749,18 @@ def test_min_client_floor_failure_restores_prior_environment(
 
     def run_ssh(_values, command, *, timeout):
         nonlocal restarts
+        if "trusted-proxy-ready" in command:
+            return subprocess.CompletedProcess(
+                [], 0, stdout="trusted-proxy-ready\n", stderr=""
+            )
         if "force-recreate" in command:
             restarts += 1
-        stdout = "2.2.2\n" if "printenv MIN_CLIENT_VERSION" in command else ""
+        if "printenv MIN_CLIENT_VERSION" in command:
+            stdout = "2.2.2\n"
+        elif "printenv BUSINESS_API_TRUSTED_PROXY_IPS" in command:
+            stdout = "172.18.0.3\n"
+        else:
+            stdout = ""
         return subprocess.CompletedProcess([], 0, stdout=stdout, stderr="")
 
     with pytest.raises(RuntimeError, match="readback mismatch"):
@@ -733,6 +876,8 @@ def test_deploy_build_restart_and_readback_are_all_required(
         commands.append(command)
         if "config --services" in command:
             stdout = "business_api\ndiagnostics_retention\nkong\n"
+        elif "trusted-proxy-ready" in command:
+            stdout = "trusted-proxy-ready\n"
         elif "select migration_version" in command:
             stdout = _migration_ledger_stdout()
         elif "information_schema.columns" in command:
@@ -754,7 +899,10 @@ def test_deploy_build_restart_and_readback_are_all_required(
                             "Config": {
                                 "Labels": {
                                     "com.docker.compose.service": "business_api",
-                                }
+                                },
+                                "Env": [
+                                    "BUSINESS_API_TRUSTED_PROXY_IPS=172.18.0.3"
+                                ],
                             },
                             "State": {"Running": True},
                         }
@@ -787,12 +935,14 @@ def test_deploy_build_restart_and_readback_are_all_required(
 
     assert [step.name for step in steps] == [
         "verify:compose",
+        "verify:trusted-proxy-topology",
         "migration:apply-042-044",
         "migration:readback",
         "deploy:build",
         "deploy:quiesce-business-api",
         "upgrade:vendor-match-keys",
         "deploy:restart",
+        "readback:trusted-proxy-topology",
         "readback:vendor-match-keys",
         "readback:release-binding",
         "readback:containers",
@@ -807,6 +957,12 @@ def test_deploy_build_restart_and_readback_are_all_required(
     assert readback["vendor_match_key_upgrade"]["before_restart"]["updated_count"] == 2
     assert set(readback["services"]) == {"business_api", "diagnostics_retention"}
     assert all(item["running"] is True for item in readback["services"].values())
+    assert readback["trusted_proxy_verified"] is True
+    assert readback["services"]["business_api"]["trusted_proxy_verified"] is True
+    assert (
+        readback["services"]["diagnostics_retention"]["trusted_proxy_verified"]
+        is False
+    )
 
 
 def test_migration_readback_rejects_missing_044_ledger() -> None:
@@ -860,6 +1016,10 @@ def test_deploy_failure_reports_stage_and_hashes_without_remote_output(
                 0,
                 stdout="business_api\ndiagnostics_retention\n",
                 stderr="",
+            )
+        if "trusted-proxy-ready" in command:
+            return subprocess.CompletedProcess(
+                ["ssh"], 0, stdout="trusted-proxy-ready\n", stderr=""
             )
         if "select migration_version" in command:
             return subprocess.CompletedProcess(
@@ -1083,6 +1243,31 @@ def test_apply_preserves_hash_bound_source_and_exact_rollback_commands(
     )
     assert "business_api" in rollback["commands"]["restore_remote_shell"]
     assert "docker compose" in rollback["commands"]["restart_remote_shell"]
+    assert rollback["trusted_proxy_security_overlay"]["expected_kong_ip"] == "172.18.0.3"
+    assert len(rollback["trusted_proxy_security_overlay"]["sha256"]) == 64
+    assert "trusted-proxy-security.override.yml" in rollback["commands"][
+        "restore_remote_shell"
+    ]
+    assert rollback["commands"]["restart_remote_shell"].count(" -f ") >= 2
+    assert "trusted-proxy-ready" in rollback["commands"]["restart_remote_shell"]
+    assert (
+        "printenv BUSINESS_API_TRUSTED_PROXY_IPS"
+        in rollback["commands"]["restart_remote_shell"]
+    )
+    restart_command = rollback["commands"]["restart_remote_shell"]
+    first_preflight = restart_command.index("test -f /etc/nginx/sites-enabled")
+    service_start = restart_command.index(" up -d --build business_api")
+    kong_restart = restart_command.index(" restart kong")
+    second_postcheck = restart_command.index(
+        "test -f /etc/nginx/sites-enabled",
+        first_preflight + 1,
+    )
+    live_env_readback = restart_command.index(
+        "printenv BUSINESS_API_TRUSTED_PROXY_IPS"
+    )
+    assert restart_command.startswith("set -eu && ")
+    assert first_preflight < service_start < kong_restart < second_postcheck
+    assert second_postcheck < live_env_readback
     assert "phase9_business_api_smoke.py" in " ".join(rollback["commands"]["smoke_local"])
     assert deployment_readback["release_source"] == release_binding
     assert (
