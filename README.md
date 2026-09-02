@@ -42,7 +42,7 @@ python -m costflow
 
 `CostFlow.py` 会先做依赖自举（首次运行自动 `pip install` 缺失的依赖并安装 Playwright 浏览器内核），随后交给 `costflow.app.main_window` 启动界面。
 
-> 完整的开发文档（功能、架构、数据分析逻辑、界面逻辑、测试逻辑、AI 上手指南，以及自动生成的模块清单与符号索引）见 [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) 与 [`docs/SYMBOLS.md`](docs/SYMBOLS.md)。任何 AI 或开发者修改代码都必须遵循 [`AGENTS.md`](AGENTS.md) 的维护约定（含编码行为准则与 CodeGraph/MCP 配置）。
+> 完整开发说明与符号索引见 [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) 和 [`docs/SYMBOLS.md`](docs/SYMBOLS.md)。任何 AI 或开发者修改代码都必须遵循 [`AGENTS.md`](AGENTS.md)；磁盘清理、备份权威与换机规则见 [`docs/STORAGE_LIFECYCLE_RUNBOOK.md`](docs/STORAGE_LIFECYCLE_RUNBOOK.md)。
 
 ## 开发
 
@@ -89,10 +89,10 @@ costflow/                    应用代码包
   __main__.py                python -m costflow 入口
 tests/                       pytest 测试套件（含 conftest fixtures）
 scripts/                     check.ps1（质量门）/ gen_docs.py（文档生成）/ audit_code.py
-docs/                        DEVELOPMENT.md（完整开发文档）/ SYMBOLS.md（符号索引，自动生成）
+docs/                        DEVELOPMENT.md（开发文档）/ SYMBOLS.md（自动索引）/ STORAGE_LIFECYCLE_RUNBOOK.md（存储与换机）
 inputs/                      用户提供的参考/手动源文件（不入库）：Master Data / Scope / 线上导出文件 ...
 data/                        程序生成的运行时数据（不入库）：costflow.db / chrome_profile / logs / downloads / backups / state
-AGENTS.md                    跨 AI 的维护约定（工作流、编码行为、CodeGraph/MCP；每次改代码必读）
+AGENTS.md                    精简维护契约（边界、安全、验证、资源生命周期；每次改代码必读）
 ```
 
 详见 [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) 第 6 节“文件布局”。

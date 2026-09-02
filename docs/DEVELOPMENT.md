@@ -8,7 +8,7 @@
 | --- | --- |
 | **Audience** | Contributors, reviewers, AI agents and automated tools |
 | **Language** | English primary; bilingual UI terms in [§10.5 Glossary](#105-glossary) |
-| **Companion docs** | [`AGENTS.md`](../AGENTS.md), [`docs/SYMBOLS.md`](SYMBOLS.md), [`docs/ui_redesign/README.md`](ui_redesign/README.md) |
+| **Companion docs** | [`AGENTS.md`](../AGENTS.md), [`STORAGE_LIFECYCLE_RUNBOOK.md`](STORAGE_LIFECYCLE_RUNBOOK.md), [`docs/SYMBOLS.md`](SYMBOLS.md), [`docs/ui_redesign/README.md`](ui_redesign/README.md) |
 | **Regeneration** | `python scripts/gen_docs.py` updates §8 and [`SYMBOLS.md`](SYMBOLS.md) |
 | **Verification** | `python scripts/gen_docs.py --check` (also in `check.ps1`, pre-commit, CI) |
 | **Verified against** | Device-private/migration SQLite `SCHEMA_VERSION=34`; PostgreSQL application ledger through migration 043; module counts from §8 autogen block |
@@ -39,6 +39,7 @@ Table of contents
 3. §2 feature row for the area you are changing
 4. [`docs/SYMBOLS.md`](SYMBOLS.md) — locate classes and functions by name
 5. Matching `docs/ui_redesign/*.md` before changing fields, formulas or roles
+6. [`STORAGE_LIFECYCLE_RUNBOOK.md`](STORAGE_LIFECYCLE_RUNBOOK.md) before cleanup, deployment storage work, or changing development machines
 **Where to put new code** (from [`AGENTS.md`](../AGENTS.md) §1):
 ```mermaid
 flowchart TD
@@ -54,17 +55,10 @@ flowchart TD
   q5 -- yes --> controllers["costflow/app/controllers/ mixin"]
   q5 -- no --> mw["costflow/app/main_window.py widget wiring ONLY"]
 ```
-**CodeGraph** (optional, see [`AGENTS.md`](../AGENTS.md) §7): prefer MCP tools
-(`codegraph_context`, `codegraph_search`, `codegraph_trace`, `codegraph_impact`)
-for call-chain and impact questions before broad file scans. Run `codegraph sync`
-after structural refactors. The `.codegraph/` directory may exist only on local
-machines.
 **Detached worktree handoff rule:** if a handoff window opens in a detached
 worktree, check `git status --short --branch`, `git log -1 --oneline --decorate
-HEAD`, and `git rev-list --left-right --count HEAD...main` before doing any
-analysis. When the worktree is clean and simply behind local `main`, refresh
-with `git checkout --detach main` first. If it is dirty, ahead, or diverged,
-stop and report the blocker instead of guessing.
+HEAD`, and the approved base before doing any analysis. Do not refresh or switch
+automatically; if identity differs, stop and report it instead of guessing.
 **Key entry points**
 | Task | Start file | Key symbols |
 | --- | --- | --- |
@@ -1967,7 +1961,7 @@ The repository also retains narrower lanes for faster local feedback.
   flags for audit work; `scripts/profile-tests.ps1` profiles selected slow test
   files with per-file wall time and per-case duration output.
 ### Bug-fix acceptance discipline
-`AGENTS.md` §6.1 is binding for every bug fix. In short:
+`AGENTS.md` §2–§3 are binding for every bug fix. In short:
 1. Always turn the bug into exact user-path acceptance criteria before coding.
 2. When a bug is reached through a button, right-click menu, dropdown, dialog,
    table edit, import/export, download or sync entry point, tests or validation
@@ -1982,7 +1976,7 @@ The repository also retains narrower lanes for faster local feedback.
 5. If authority, overwrite, permission, sync/import precedence or visible UI
    behavior has more than one plausible reading, ask before coding.
 ### Collect-all and evidence state gates
-`AGENTS.md` §6.2 binds release-evidence work. A production function name followed
+`AGENTS.md` §3 and §6 bind release-evidence work. A production function name followed
 by a test-only early-return branch is not real-path coverage. The observed
 FULL-CLOUD first-exit risks are verified directly at the shipping loops: all 14
 views, 10 jobs and 11 imports remain visited after early, middle and late
@@ -2602,12 +2596,11 @@ for navigation. In short:
    add feature logic to the `CostFlow.py` launcher.
 2. Add/update tests for the change (see [§9 coverage matrix](#9-testing-logic)).
 3. Run `python scripts/gen_docs.py` (updates §8 and [`SYMBOLS.md`](SYMBOLS.md))
-   and update narrative sections when [`AGENTS.md` §3.1](../AGENTS.md#31-narrative-docs-trigger-based)
-   triggers apply (not every refactor needs a narrative edit).
+   after the final `costflow/` shape is stable, and update narrative sections
+   when [`AGENTS.md` §4](../AGENTS.md#4-documentation-and-quality-gate) applies.
 4. Run `powershell -File scripts/check.ps1`; if it fails, fix and re-run until
    green.
-5. Report what changed, the test result, and include the **Documentation** block
-   from [`AGENTS.md` §5](../AGENTS.md#5-report-back) (autogen status + narrative
-   updates or N/A with reason).
-Also follow [`AGENTS.md`](../AGENTS.md) §6 (coding behavior) and §7
-(CodeGraph/MCP, optional).
+5. Report what changed, tests, documentation impact, exact Git identity, and
+   remaining debt as required by [`AGENTS.md` §7](../AGENTS.md#7-completion-report).
+For cleanup, backup authority, server storage, or machine replacement, also
+follow [`STORAGE_LIFECYCLE_RUNBOOK.md`](STORAGE_LIFECYCLE_RUNBOOK.md).

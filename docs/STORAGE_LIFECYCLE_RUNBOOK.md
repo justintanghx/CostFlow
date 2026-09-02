@@ -1,0 +1,123 @@
+# Storage lifecycle and replaceable-machine runbook
+
+This runbook keeps CostFlow maintainable without treating a developer computer
+as permanent infrastructure. It defines authority, retention, read-only audit,
+cleanup approval, deployment preflight, and recovery after changing machines.
+
+## 1. Authority map
+
+| Asset | Authority | Local C/D role |
+|---|---|---|
+| Source and task branches | GitHub | disposable checkout/worktree |
+| Released installers | GitHub Release and the existing release object store | download cache |
+| Production database | Tencent Cloud managed database and its configured automatic backup/point-in-time recovery | optional restore cache |
+| Secondary database export | the already-operated OneDrive/server path, when its latest run is verified | no SLA |
+| Production runtime | immutable deployed image plus one identified rollback | no local authority |
+| Recovery credentials | separately controlled secret/offline stores | never committed or made unique to C/D |
+
+Do not add a parallel repository-owned backup service merely to duplicate cloud
+provider retention, incremental backup, or point-in-time recovery. Repository
+code may inspect existing evidence; provider policy and credentials stay outside
+Git.
+
+## 2. Everyday development
+
+- Use one primary checkout and no more than four active task worktrees.
+- Start work from an explicit GitHub commit or branch and record the task/worktree
+  mapping when more than one worktree exists.
+- Commit and push completed work before a planned shutdown or an overnight pause.
+- Never depend on an uncommitted C/D copy for future bug fixes or feature work.
+- Retire a merged or abandoned worktree within 24 hours after its task is
+  archived. Keep the Git branch unless branch deletion is separately approved.
+- Ordinary build/test output may be removed after 7 days. Raw release evidence
+  may be removed after the successor release is accepted, within 30 days.
+
+## 3. Read-only inventory
+
+`scripts/storage_lifecycle_audit.py` creates an approval manifest and never
+deletes anything. Each candidate must be passed as a literal path below a
+literal allowed parent.
+
+Example for CostFlow worktrees:
+
+```powershell
+python scripts/storage_lifecycle_audit.py `
+  --scope gate-l `
+  --allowed-parent 'C:\Users\name\.codex\worktrees' `
+  --authority-repository 'C:\path\to\CostFlow' `
+  --candidate 'C:\Users\name\.codex\worktrees\exact-id' `
+  --json-out 'C:\safe-output\gate-l.json'
+```
+
+`gate-l` uses a live `git ls-remote` readback of GitHub `origin/main`. It records
+HEAD, branch/detached state, tracked changes, untracked and ignored files,
+authority reachability, size, and incomplete evidence. `gate-f` measures
+explicit non-repository candidates without following symlinks or junctions.
+
+A manifest is not deletion authority. `UNKNOWN`, dirty, untracked, ignored,
+detached, cross-repository, stale-authority, or unreadable candidates require
+individual review.
+
+## 4. Exact cleanup procedure
+
+1. Freeze new builds, worktrees, image imports, deployments, and manual backup
+   deletion for the affected scope.
+2. Capture current disk usage and an exact candidate manifest.
+3. Separate CostFlow worktrees/builds/releases from unrelated machine data.
+4. Verify released installer bytes against GitHub Release/object-store SHA-256
+   before removing duplicate local copies.
+5. For a worktree, review task mapping, HEAD, branch, GitHub reachability, dirty,
+   untracked, ignored, and link/reparse-point evidence.
+6. Approve a literal list. Rebind path, type, size/mtime and manifest identity
+   immediately before deletion; stop on drift.
+7. Use the owning tool where available (`git worktree remove`, Docker/WSL/VM
+   manager, Storage Sense/DISM). Do not delete their backing images directly.
+8. Recheck Git, application health, disk space, and retained current/rollback
+   identities after cleanup.
+
+Never use broad `git clean`, `reset --hard`, `docker system prune -a`, wildcard
+recursive deletion, or manual deletion of WinSxS, Installer, System Volume
+Information, WSL VHDX, Docker disks, or VM disks.
+
+## 5. Server steady state
+
+- Production runs prebuilt hash-bound images; it must not build images.
+- Retain the running image set and one verified rollback only.
+- Keep Docker logs bounded (for example, 10 MB × 3 per container) and keep the
+  existing journald cap.
+- Treat Tencent Cloud automatic backup/retention and point-in-time recovery as
+  the primary database mechanism. Review its console policy and restore window
+  independently of this host.
+- Treat existing server/OneDrive exports as secondary evidence, not a reason to
+  accumulate duplicate archives indefinitely on the 40 GB system disk.
+- A deployment must stop if root free space is below 15 GiB, projected
+  post-deploy free space is below 12 GiB, accepted backup evidence is stale, or
+  current/rollback image identity is incomplete.
+- Prefer provider-side recovery or an isolated temporary environment for restore
+  exercises; the developer computer need not be online.
+
+## 6. Backup evidence accepted by deployment
+
+The deploy entry may inspect, but must not manufacture, backup completion. A
+freshness check should use an existing completed provider/export record or a
+complete readable dump and reject partial/temp files. Recommended operating
+bounds are: latest accepted hourly evidence no older than 2 hours and latest
+accepted daily/secondary evidence no older than 26 hours.
+
+Failure to read the evidence is failure of the preflight. It does not authorize
+creating another backup framework, weakening the gate, or deleting historical
+files.
+
+## 7. Replacing the development computer
+
+1. Recover repository access through the separately managed credential process.
+2. Clone the GitHub repository into a fresh directory.
+3. Check out the intended task branch or `main`; never reconstruct work from an
+   old disk image unless GitHub lacks an explicitly identified commit.
+4. Install documented dependencies and run an import/smoke check.
+5. Download release or restore assets only when needed and verify their hashes.
+6. Keep restored database material in an isolated temporary location and remove
+   it through a separately reviewed exact cleanup.
+
+Success means all ordinary development and production recovery can proceed while
+the former C/D disks are offline.
