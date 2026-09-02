@@ -10,15 +10,17 @@ cleanup approval, deployment preflight, and recovery after changing machines.
 |---|---|---|
 | Source and task branches | GitHub | disposable checkout/worktree |
 | Released installers | GitHub Release and the existing release object store | download cache |
-| Production database | Tencent Cloud managed database and its configured automatic backup/point-in-time recovery | optional restore cache |
+| Production database | live production PostgreSQL; recovery authority is the provider backup proven to target that exact instance, otherwise the existing verified export | optional restore cache |
 | Secondary database export | the already-operated OneDrive/server path, when its latest run is verified | no SLA |
 | Production runtime | immutable deployed image plus one identified rollback | no local authority |
 | Recovery credentials | separately controlled secret/offline stores | never committed or made unique to C/D |
 
 Do not add a parallel repository-owned backup service merely to duplicate cloud
-provider retention, incremental backup, or point-in-time recovery. Repository
-code may inspect existing evidence; provider policy and credentials stay outside
-Git.
+provider retention, incremental backup, or point-in-time recovery. First verify
+the provider console's target identity: a managed-database policy does not by
+itself cover PostgreSQL running inside a server Docker container, and a server
+snapshot is a different recovery layer. Repository code may inspect existing
+evidence; provider policy and credentials stay outside Git.
 
 ## 2. Everyday development
 
@@ -86,8 +88,9 @@ Information, WSL VHDX, Docker disks, or VM disks.
 - Keep Docker logs bounded (for example, 10 MB × 3 per container) and keep the
   existing journald cap.
 - Treat Tencent Cloud automatic backup/retention and point-in-time recovery as
-  the primary database mechanism. Review its console policy and restore window
-  independently of this host.
+  primary only after the console proves it targets the exact production
+  PostgreSQL instance. Otherwise retain the already-operated export path until
+  equivalent coverage and restore are verified.
 - Treat existing server/OneDrive exports as secondary evidence, not a reason to
   accumulate duplicate archives indefinitely on the 40 GB system disk.
 - A deployment must stop if root free space is below 15 GiB, projected

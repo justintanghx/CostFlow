@@ -91,8 +91,9 @@ rollback, update, or user-entry assertions merely to make a gate pass.
 - `scripts/storage_lifecycle_audit.py` is inventory-only. Cleanup always requires
   a literal, reviewed manifest; never add a broad delete or prune mode.
 - C/D storage is cache, not backup. Existing provider-managed Tencent Cloud
-  backups and the already-operated server/OneDrive path remain external
-  controls; do not create a second repository-owned backup stack.
+  backups that are verified to cover the production database, plus the
+  already-operated server/OneDrive path, remain external controls; do not
+  create a second repository-owned backup stack.
 
 ## 6. Release and production
 
