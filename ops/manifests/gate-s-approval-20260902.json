@@ -1,0 +1,129 @@
+{
+  "schema": "costflow.gate_s_approval.v1",
+  "captured_at": "2026-09-02T05:01:36+08:00",
+  "server_alias": "costflow-prod",
+  "approval_status": "AWAITING_EXPLICIT_USER_APPROVAL",
+  "prohibition": [
+    "No docker system prune -a",
+    "No wildcard or broad recursive deletion",
+    "No backup deletion before dual-cloud qualification and independent restores",
+    "Any identity, reference, path, size, mtime or manifest drift invalidates approval"
+  ],
+  "authority": {
+    "current": {
+      "commit": "52787d370749b27f65c535173f35ffafb93f527f",
+      "tree": "d8d751c63165936adb53423e6a55e422ae3eeb1c"
+    },
+    "rollback": {
+      "commit": "9c638341caee4b95d48572324772b83854edd373",
+      "tree": "e587445bfbef7d507ab7916008dbffb16607377f"
+    }
+  },
+  "deletion_freeze": {
+    "active": true,
+    "scripts": [
+      {
+        "path": "/opt/costflow/backup.sh",
+        "frozen_sha256": "0da83a945616cab050286e3cda91e1752a84102b305ef1085dfb98178519bbf6",
+        "pre_freeze_copy": "/opt/costflow/backup.sh.pre-storage-freeze-20260902.bak",
+        "pre_freeze_sha256": "7179397b59b911f952ae9778702883b566b4d895ebe41c7b3d3580ebeaa86e26"
+      },
+      {
+        "path": "/home/ubuntu/cf-backup.sh",
+        "frozen_sha256": "8e1eadfd613f12f0d43299c72a36deced1469b2957979f9b67bd4e9ce561e1e5",
+        "pre_freeze_copy": "/home/ubuntu/cf-backup.sh.pre-storage-freeze-20260902.bak",
+        "pre_freeze_sha256": "37eda903f70a53bce9a5a31c7d98e07f6450be616a9aca10e687b7394a2aa6a5"
+      },
+      {
+        "path": "/opt/costflow/onedrive-upload.sh",
+        "frozen_sha256": "d66e751d40074f8744c6fda2f272c6cb690c5da1bccaa399b5fefa4dc5ea0e98",
+        "pre_freeze_copy": "/opt/costflow/onedrive-upload.sh.pre-storage-freeze-20260902.bak",
+        "pre_freeze_sha256": "acbf592a3e2837db836f31fb9594d59b9458b78bffe374122d4fecb36368c0f0"
+      }
+    ]
+  },
+  "stages": {
+    "image_space_recovery": {
+      "status": "READY_FOR_USER_DECISION",
+      "manifest_path": "ops/manifests/gate-s-images-20260902.json",
+      "manifest_file_sha256": "214601443152dd693407794f13a21c09ee374ea00d556fc8571c7d506e91eb17",
+      "candidate_full_id_list_sha256": "6ee1f7d9901ab81b0e67afceff31c33fbba6e52a34812a0dc11f58fdf59b27e2",
+      "candidate_count": 55,
+      "retained_count": 17,
+      "estimated_reclaim_bytes": {
+        "conservative_min": 4500000000,
+        "conservative_max": 5200000000
+      },
+      "execution": "After fresh identity/reference drift check, invoke docker image rm separately for each exact full candidate ID. Stop on first mismatch or failure.",
+      "recovery": "Images are reproducible from immutable source/release identities; current, rollback and every container-referenced image are excluded."
+    },
+    "old_deployment_directories": {
+      "status": "BLOCKED_UNTIL_DUAL_CLOUD_AND_RESTORE_GREEN_AND_USER_APPROVAL",
+      "candidate_count": 10,
+      "total_bytes": 2031249276,
+      "rows_sha256": "a0e1e9d69c15ab54dc75bb0af5ab67b793e844f529cd7116d0e1b5bc6b397318",
+      "rows": [
+        [
+          "/home/ubuntu/costflow-223-2a06e056-20260816-01",
+          633718890
+        ],
+        [
+          "/home/ubuntu/costflow-223-backup-b62bad55-20260816-01",
+          15756372
+        ],
+        [
+          "/home/ubuntu/costflow-223-e0c17da5-20260817-01",
+          159732256
+        ],
+        [
+          "/home/ubuntu/costflow-224-059802ba-20260819-01",
+          159775299
+        ],
+        [
+          "/home/ubuntu/costflow-224-5d5bafd9-20260822-01",
+          159807317
+        ],
+        [
+          "/home/ubuntu/costflow-224-9ec32f25-20260831-01",
+          76479561
+        ],
+        [
+          "/home/ubuntu/costflow-224-a67f6ebb-20260821-01",
+          159790461
+        ],
+        [
+          "/home/ubuntu/costflow-224-afbecc7c-20260818-01",
+          165339701
+        ],
+        [
+          "/home/ubuntu/costflow-224-f31fe5bd-20260818-01",
+          159770744
+        ],
+        [
+          "/home/ubuntu/costflow-phase9-117d16b6d74d4679b5eb140bf1a75b9b",
+          341078675
+        ]
+      ],
+      "retained_directories": [
+        "/home/ubuntu/costflow-224-52787d37-20260901-01",
+        "/home/ubuntu/costflow-224-9c638341-20260831-01",
+        "/home/ubuntu/costflow-224-efd4a659-20260826-01"
+      ]
+    },
+    "historical_backups": {
+      "status": "BLOCKED_UNTIL_DUAL_CLOUD_AND_RESTORE_GREEN_AND_USER_APPROVAL",
+      "manifest_path": "ops/manifests/gate-s-backup-candidates-20260902.json",
+      "manifest_file_sha256": "8758c80320e2414183f5036acfc937a6515dba6efe283e3c1af9cdbc9bc277e7",
+      "candidate_count": 372,
+      "total_bytes": 8008202693,
+      "prerequisites": [
+        "two consecutive hourly COS uploads GREEN",
+        "one daily database+globals upload to COS and OneDrive GREEN",
+        "both clouds list immutable objects and ciphertext hashes read back",
+        "independent isolated PostgreSQL restore from COS GREEN",
+        "independent isolated PostgreSQL restore from OneDrive GREEN",
+        "old cron disabled only after new root systemd chain is GREEN"
+      ]
+    }
+  }
+}

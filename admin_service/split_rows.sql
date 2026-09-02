@@ -1,6 +1,6 @@
--- 拆分行（用户手动改过的）云端镜像表 — 全量上云 Part 2 (v28)。在服务器 db 容器以 postgres 跑一次。幂等可重跑。
--- 首次跑出现 NOTICE does-not-exist-skipping = 正常。
---   sudo docker exec -i supabase-db psql -U postgres -d postgres -f - < admin_service/split_rows.sql
+-- 拆分行云端镜像表 — 全量上云 Part 2 (v28) 历史迁移定义。
+-- 生产环境禁止手工执行；仅允许受控迁移事务应用。首次在隔离环境验证时
+-- 出现 NOTICE does-not-exist-skipping 属正常现象。
 --
 -- 说明: 本地表名就叫 split_rows, 通用同步引擎本地/远端同名 → 服务器表也叫 split_rows。
 -- 它**只会收到用户手动改过的行**(is_user_modified=1; 客户端只把这些入队)。自动拆分行不上云(各机由

@@ -42,7 +42,7 @@ python -m costflow
 
 `CostFlow.py` 会先做依赖自举（首次运行自动 `pip install` 缺失的依赖并安装 Playwright 浏览器内核），随后交给 `costflow.app.main_window` 启动界面。
 
-> 完整的开发文档（功能、架构、数据分析逻辑、界面逻辑、测试逻辑、AI 上手指南，以及自动生成的模块清单与符号索引）见 [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) 与 [`docs/SYMBOLS.md`](docs/SYMBOLS.md)。任何 AI 或开发者修改代码都必须遵循 [`AGENTS.md`](AGENTS.md) 的维护约定（含编码行为准则与 CodeGraph/MCP 配置）。
+> 完整的开发文档（功能、架构、数据分析逻辑、界面逻辑、测试逻辑、AI 上手指南，以及自动生成的模块清单与符号索引）见 [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) 与 [`docs/SYMBOLS.md`](docs/SYMBOLS.md)。任何 AI 或开发者修改代码都必须遵循 [`AGENTS.md`](AGENTS.md)；备份、磁盘清理、工作树退役和换机恢复遵循 [`docs/STORAGE_LIFECYCLE_RUNBOOK.md`](docs/STORAGE_LIFECYCLE_RUNBOOK.md)。
 
 ## 开发
 
@@ -73,6 +73,15 @@ Push 到 GitHub 时，[`.github/workflows/ci.yml`](.github/workflows/ci.yml) 会
 
 测试默认以无头模式运行（`QT_QPA_PLATFORM=offscreen`，在 `tests/conftest.py` 中设置），并对 Playwright / 网络 / xlwings / keyring 做 mock，因此不会真正打开浏览器或访问网络。
 
+## 生产运维边界
+
+生产服务器不构建 CostFlow 镜像。部署只接受预先导入且以完整 Docker
+image ID 绑定的不可变镜像引用，并以 Compose `--no-build` 启动；磁盘、
+双云备份新鲜度/哈希、外部告警、签名恢复演练及 current/rollback 身份必须先
+通过 `costflow.production_storage_gate.v4`。安装备份运行时、生成门禁证据和
+执行部署的完整输入及停止条件见
+[`docs/STORAGE_LIFECYCLE_RUNBOOK.md`](docs/STORAGE_LIFECYCLE_RUNBOOK.md)。
+
 ## 目录结构
 
 ```
@@ -89,10 +98,10 @@ costflow/                    应用代码包
   __main__.py                python -m costflow 入口
 tests/                       pytest 测试套件（含 conftest fixtures）
 scripts/                     check.ps1（质量门）/ gen_docs.py（文档生成）/ audit_code.py
-docs/                        DEVELOPMENT.md（完整开发文档）/ SYMBOLS.md（符号索引，自动生成）
+docs/                        DEVELOPMENT.md / SYMBOLS.md / STORAGE_LIFECYCLE_RUNBOOK.md
 inputs/                      用户提供的参考/手动源文件（不入库）：Master Data / Scope / 线上导出文件 ...
 data/                        程序生成的运行时数据（不入库）：costflow.db / chrome_profile / logs / downloads / backups / state
-AGENTS.md                    跨 AI 的维护约定（工作流、编码行为、CodeGraph/MCP；每次改代码必读）
+AGENTS.md                    跨 AI 的身份安全、实现、验证、资源生命周期与发布契约
 ```
 
 详见 [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) 第 6 节“文件布局”。

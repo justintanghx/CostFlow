@@ -104,11 +104,7 @@ def gen_dao(spec: dict) -> str:
             f"raw_json=CASE WHEN excluded.raw_json IS NOT NULL THEN excluded.raw_json ELSE {table}.raw_json END",
         ]
     )
-    values = (
-        ["kid", "org_id"]
-        + biz
-        + ["now", "now", "1", "0"]
-    )
+    values = ["kid", "org_id"] + biz + ["now", "now", "1", "0"]
     biz_set_args = ", ".join(biz)
     return f'''class {pas}DAO:
     """{spec["zh"]} 主数据 (scaffold 生成)。与其它 cloud_* 主数据同构:
@@ -188,15 +184,17 @@ def gen_permission(spec: dict) -> str:
 def gen_server_sql(spec: dict) -> str:
     table, key = spec["table"], spec.get("key", "id")
     lines = [
-        f"-- {spec['zh']} 云端镜像表 (scaffold 生成) — 在服务器 db 容器以 postgres 跑一次。幂等可重跑。",
-        "--   sudo docker exec -i supabase-db psql -U postgres -d postgres -f - < "
-        f"admin_service/{table}.sql",
+        f"-- {spec['zh']} 云端镜像表 (scaffold 生成) — 受控迁移输入，幂等可重跑。",
+        "-- 禁止在生产 shell/SQL 编辑器手工执行；先演练并通过备份、回滚与存储门禁。",
         "",
         f"create table if not exists public.{table} (",
     ]
     cols = _all_columns(spec)
-    pg = {"TEXT": "text", "INTEGER NOT NULL DEFAULT 1": "integer not null default 1",
-          "INTEGER NOT NULL DEFAULT 0": "integer not null default 0"}
+    pg = {
+        "TEXT": "text",
+        "INTEGER NOT NULL DEFAULT 1": "integer not null default 1",
+        "INTEGER NOT NULL DEFAULT 0": "integer not null default 0",
+    }
     for i, (cname, ctype) in enumerate(cols):
         pgtype = pg.get(ctype, "text")
         pk = " primary key" if cname == key else ""
@@ -247,7 +245,7 @@ def gen_checklist(spec: dict) -> str:
     name, table = spec["name"], spec["table"]
     return (
         f"# ⑧ 界面(脚手架不自动生成, 看你这表怎么展示) —— 照现有主数据视角:\n"
-        f"#   • costflow/views/grid_columns.py: ViewMode 加一项 {name.upper()} = \"{name}\";\n"
+        f'#   • costflow/views/grid_columns.py: ViewMode 加一项 {name.upper()} = "{name}";\n'
         f"#     加 GridGroup + 各 GridColumn(visible_modes={{ViewMode.{name.upper()}}})。\n"
         f"#   • costflow/app/controllers/editing.py: _v2_save_{name}_field(...) 内联编辑保存(调 ⑦)。\n"
         f"#   • 主数据工具条按钮文案/导入入口(照 worker_roster/contract_ledger)。\n"
@@ -309,7 +307,9 @@ def main(argv: list[str]) -> int:
         spec = json.loads(Path(argv[1]).read_text(encoding="utf-8"))
         write_sql = True
     else:
-        print("（无 spec 参数 → 打印 DEMO「设备表」示范；不写文件。真用时: python scripts/scaffold_table.py spec.json）\n")
+        print(
+            "（无 spec 参数 → 打印 DEMO「设备表」示范；不写文件。真用时: python scripts/scaffold_table.py spec.json）\n"
+        )
         spec = _DEMO_SPEC
         write_sql = False
     spec = normalize_spec(spec)
@@ -320,7 +320,7 @@ def main(argv: list[str]) -> int:
     if write_sql:
         out = Path("admin_service") / f"{spec['table']}.sql"
         out.write_text(arts["server_sql"] + "\n", encoding="utf-8")
-        print(f"\n✅ 服务器 SQL 已写到 {out}（在服务器 OrcaTerm 跑一次）。")
+        print(f"\n✅ 受控迁移 SQL 已写到 {out}（禁止在生产中手工执行）。")
     return 0
 
 

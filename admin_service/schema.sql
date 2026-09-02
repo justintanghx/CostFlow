@@ -1,7 +1,6 @@
--- CostFlow 注册申请表 (account requests) — run once on the server during deploy.
---
--- Where: Supabase Studio → SQL Editor (or `psql`), paste & run. PostgREST reloads
--- its schema automatically after this.
+-- CostFlow 注册申请表 (account requests) 受控迁移源。
+-- 生产环境禁止粘贴或手工执行；只能由通过 storage gate、备份及 rollback
+-- 检查的迁移事务应用。PostgREST schema reload 由该事务负责并回读。
 --
 -- Security: RLS is ON with NO policies, so PostgREST refuses anon/user access to
 -- this table entirely. Only the master key (service_role, which bypasses RLS)

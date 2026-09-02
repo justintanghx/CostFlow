@@ -1,6 +1,6 @@
--- 云端 AI 造价分析结果 镜像表 (P3b, schema v29)。在服务器 db 容器以 postgres 跑一次。幂等可重跑。
--- 首次跑出现 NOTICE does-not-exist-skipping = 正常。
---   sudo docker exec -i supabase-db psql -U postgres -d postgres -f - < admin_service/cloud_ai_cost_analysis.sql
+-- 云端 AI 造价分析结果镜像表 (P3b, schema v29) 历史迁移定义。
+-- 生产环境禁止手工执行；仅允许受控迁移事务应用。首次在隔离环境验证时
+-- 出现 NOTICE does-not-exist-skipping 属正常现象。
 --
 -- 说明: 本地表名就叫 ai_cost_analysis(无 cloud_ 前缀, 与 split_rows 一样, 通用同步引擎本地/远端同名),
 -- 故服务器表也叫 ai_cost_analysis。「AI 分析流程造价」对一条流程(record_id)产出一份拆分建议 + 造价建议

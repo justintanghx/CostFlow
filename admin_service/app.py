@@ -23,7 +23,7 @@ What it does NOT do
 No business data, no SQL, no cloud_* tables — purely user lifecycle on GoTrue.
 Data sync arrives in a later phase through its own path.
 
-Deploy: see ``README.md`` in this folder (one short OrcaTerm session).
+Deploy: see ``README.md`` in this folder and use its gated, image-only workflow.
 """
 
 from __future__ import annotations
@@ -866,9 +866,7 @@ def _session_exceeded_absolute_age(login_at: object, *, now=None) -> bool:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=UTC)
     current = now or _utcnow()
-    return current - parsed.astimezone(UTC) > timedelta(
-        seconds=SESSION_MAX_ABSOLUTE_AGE_SECONDS
-    )
+    return current - parsed.astimezone(UTC) > timedelta(seconds=SESSION_MAX_ABSOLUTE_AGE_SECONDS)
 
 
 async def require_user(authorization: str | None = Header(default=None)) -> dict:

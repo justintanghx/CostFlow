@@ -1,7 +1,6 @@
--- CostFlow — 合同台账「预览链接 / 下载链接」两列 (server-side ALTER)
---
--- Where: OrcaTerm → `sudo docker exec -i supabase-db psql -U postgres -d postgres -f -`
---        (或把本文件内容粘进 Supabase Studio → SQL Editor)。幂等, 可重跑。
+-- CostFlow — 合同台账「预览链接 / 下载链接」两列历史迁移定义。
+-- 生产环境禁止手工执行；仅允许受控迁移事务应用。SQL 保留用于迁移源审计
+-- 与隔离环境验证。
 --
 -- 配套客户端: db.py `_ensure_contract_ledger_link_columns`(守卫式 ALTER 本地 SQLite,
 --   不升 SCHEMA_VERSION)+ `upsert_contract` 有值更新/空白保留 (commit 4283ead / 1371deb)。

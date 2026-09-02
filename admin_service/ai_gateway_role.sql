@@ -1,8 +1,6 @@
--- CostFlow AI 网关 —— 受限数据库角色 + 专属 schema (在服务器 db 容器内以 postgres 跑一次)。
---
--- Where: OrcaTerm →
---   sudo docker exec -i supabase-db psql -U postgres -d postgres -f - < admin_service/ai_gateway_role.sql
---   (或粘进 Supabase Studio → SQL Editor)。幂等, 可重跑。
+-- CostFlow AI 网关 —— 受限数据库角色 + 专属 schema 历史迁移定义。
+-- 生产环境禁止手工执行本文件；只能由通过 storage gate、备份及 rollback
+-- 检查的受控迁移事务应用。SQL 保留用于迁移源审计与隔离环境验证。
 --
 -- 作用: 给 AI 网关(ai_gateway/, 见 clever-hermann 窗口该目录 README)一个**只能碰自己那一小块**的
 --       数据库身份: 角色 ai_gw 只拥有 ai_gateway schema(放它的用量表 + 缓存表), **碰不到 public 里

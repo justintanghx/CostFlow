@@ -1,0 +1,1084 @@
+{
+  "schema": "costflow.gate_s_docker_images.v1",
+  "collected_at_utc": "2026-09-01T21:34:43Z",
+  "collection_mode": "read_only",
+  "server_identity": {
+    "ssh_alias": "costflow-prod",
+    "hostname_redacted": true,
+    "root_block_device": "/dev/vda2",
+    "root_filesystem": "ext4",
+    "docker_server_version": "26.1.3"
+  },
+  "authority": {
+    "current": {
+      "commit": "52787d370749b27f65c535173f35ffafb93f527f",
+      "tree": "d8d751c63165936adb53423e6a55e422ae3eeb1c",
+      "components": {
+        "business_api": "sha256:1a284452b1502c4a84b4fd25ff198f67d8eef9c950469653e03bf1f182852ea3",
+        "admin_service": "sha256:4cc3fb204163194b9c8466bc458b44b2e35f91d996fa02ffacebb3be55c3e0f1",
+        "ai_gateway": "sha256:bd30c9a1f7e0d39ad3a899eb694f763cbf283c414af61416d3e4c20570217f64"
+      }
+    },
+    "rollback": {
+      "commit": "9c638341caee4b95d48572324772b83854edd373",
+      "tree": "e587445bfbef7d507ab7916008dbffb16607377f",
+      "components": {
+        "business_api": "sha256:2237c12315f96a718997952e5c0f67e24e7ca08a7fb724b35c265f2accdfd003",
+        "admin_service": "sha256:9dccc0f3774f2559a36b0a4d9627e19e60cb12fc3ef77b8f9a313bffce3ce85b",
+        "ai_gateway": "sha256:ff1fa8fe191dae70ebdb1ca8c543da17e172c545b26f7d5e6d523895e8c378d7"
+      }
+    },
+    "policy": "retain every image referenced by any running or stopped container, plus the exact three rollback component images"
+  },
+  "snapshot": {
+    "root_total_bytes": 42156257280,
+    "root_used_bytes": 38885138432,
+    "root_available_bytes": 1429344256,
+    "root_used_percent": 97,
+    "unique_image_count": 72,
+    "container_count": 16,
+    "running_container_count": 10,
+    "container_referenced_unique_image_count": 14,
+    "retained_image_count": 17,
+    "candidate_image_count": 55,
+    "docker_images_virtual_size_display": "12.89GB",
+    "docker_all_unused_reclaimable_display": "5.528GB (42%)",
+    "docker_build_cache_reclaimable_display": "44.08MB",
+    "candidate_virtual_size_sum_bytes": 13197278374,
+    "retained_virtual_size_sum_bytes": 8560910843,
+    "reclaim_estimate": {
+      "exact_bytes_known": false,
+      "reason": "Docker image virtual sizes share layers; summing image sizes overcounts and docker system df includes the retained rollback images.",
+      "conservative_min_bytes": 4500000000,
+      "conservative_max_bytes": 5200000000,
+      "docker_all_unused_upper_bound_decimal_bytes": 5528000000
+    }
+  },
+  "sha256_rules": {
+    "encoding": "UTF-8",
+    "line_endings": "LF",
+    "ordering": "ascending full image id",
+    "payload": "one full sha256:<64-hex> image id per line, including one final LF",
+    "retained_ids_sha256": "d62a09b6a5d0c6afad2b5716ae600274d324896ebc7577d8cc3492c8e5e9f655",
+    "candidate_ids_sha256": "6ee1f7d9901ab81b0e67afceff31c33fbba6e52a34812a0dc11f58fdf59b27e2"
+  },
+  "drift_fields": {
+    "revalidate_immediately_before_any_delete": [
+      "server_identity.ssh_alias",
+      "server_identity.root_block_device",
+      "server_identity.docker_server_version",
+      "snapshot.unique_image_count",
+      "snapshot.container_count",
+      "all container_bindings image_id values",
+      "authority.current commit/tree/component image ids",
+      "authority.rollback commit/tree/component image ids",
+      "sha256_rules.retained_ids_sha256",
+      "sha256_rules.candidate_ids_sha256"
+    ],
+    "approval_invalid_if_changed": true,
+    "delete_command_policy": "Only the exact full IDs in candidates may be submitted after explicit Gate-S approval; never use prune, tags, prefixes, wildcards, or a recomputed broad set."
+  },
+  "container_bindings": [
+    {
+      "container_name": "ai-gateway",
+      "image_id": "sha256:bd30c9a1f7e0d39ad3a899eb694f763cbf283c414af61416d3e4c20570217f64",
+      "image_ref": "costflow-ai-gateway:224-final-52787d37",
+      "state": "running"
+    },
+    {
+      "container_name": "costflow-admin",
+      "image_id": "sha256:4cc3fb204163194b9c8466bc458b44b2e35f91d996fa02ffacebb3be55c3e0f1",
+      "image_ref": "costflow-admin-api:224-final-52787d37",
+      "state": "running"
+    },
+    {
+      "container_name": "costflow-business-api",
+      "image_id": "sha256:1a284452b1502c4a84b4fd25ff198f67d8eef9c950469653e03bf1f182852ea3",
+      "image_ref": "costflow-business-api:224-final-52787d37",
+      "state": "running"
+    },
+    {
+      "container_name": "costflow-diagnostics-retention",
+      "image_id": "sha256:1a284452b1502c4a84b4fd25ff198f67d8eef9c950469653e03bf1f182852ea3",
+      "image_ref": "costflow-business-api:224-final-52787d37",
+      "state": "running"
+    },
+    {
+      "container_name": "costflow-projection-job-executor",
+      "image_id": "sha256:1a284452b1502c4a84b4fd25ff198f67d8eef9c950469653e03bf1f182852ea3",
+      "image_ref": "costflow-business-api:224-final-52787d37",
+      "state": "running"
+    },
+    {
+      "container_name": "realtime-dev.supabase-realtime",
+      "image_id": "sha256:b324edaec7978952740d27a6b20825991781257b0d4adf12ab48bf22b907ae93",
+      "image_ref": "supabase/realtime:v2.102.3",
+      "state": "exited"
+    },
+    {
+      "container_name": "supabase-auth",
+      "image_id": "sha256:369913f15697d0b2f41fd556ce39f6f979512649f40c2e2e1abf4ed03b5591e7",
+      "image_ref": "supabase/gotrue:v2.189.0",
+      "state": "running"
+    },
+    {
+      "container_name": "supabase-db",
+      "image_id": "sha256:8613ba8eab946dff6674a2db6aab75b80aa101da39035fe20f62b0c7591ab35d",
+      "image_ref": "supabase/postgres:15.8.1.085",
+      "state": "running"
+    },
+    {
+      "container_name": "supabase-edge-functions",
+      "image_id": "sha256:028f109b27ebee0dcd03a242a6ab7d759fff782c2876d5aff2c8a1b596e5e0b4",
+      "image_ref": "supabase/edge-runtime:v1.74.0",
+      "state": "exited"
+    },
+    {
+      "container_name": "supabase-imgproxy",
+      "image_id": "sha256:6dbdd833f9e1ddd46cf590329eeba80dbf01b1de744c5c4dee08cf8762b4cb5c",
+      "image_ref": "darthsim/imgproxy:v3.30.1",
+      "state": "exited"
+    },
+    {
+      "container_name": "supabase-kong",
+      "image_id": "sha256:d2ccf3dc8b789c7afd999c1290e119a19a3ade5512586a6b1a83b2f0c4c6e62a",
+      "image_ref": "kong/kong:3.9.1",
+      "state": "running"
+    },
+    {
+      "container_name": "supabase-meta",
+      "image_id": "sha256:c496f84f24947250e706f03aca4af956a099d8f7e5521279f47e4077964d339a",
+      "image_ref": "supabase/postgres-meta:v0.96.6",
+      "state": "exited"
+    },
+    {
+      "container_name": "supabase-pooler",
+      "image_id": "sha256:992c366444f204bd97d05abbb0cc62d0c60bbe702dfeb2175e95cd2e46756b25",
+      "image_ref": "supabase/supavisor:2.9.5",
+      "state": "running"
+    },
+    {
+      "container_name": "supabase-rest",
+      "image_id": "sha256:f4cf0696ca63f31ea41adfe8f49fd2977ea8708a6153c218180713d64669586d",
+      "image_ref": "postgrest/postgrest:v14.12",
+      "state": "running"
+    },
+    {
+      "container_name": "supabase-storage",
+      "image_id": "sha256:824f1024ddf46ed4c906ba9394f7a998ee2a627aac9b1c6fbdd7f6ec39b900c4",
+      "image_ref": "supabase/storage-api:v1.60.4",
+      "state": "exited"
+    },
+    {
+      "container_name": "supabase-studio",
+      "image_id": "sha256:d740304091208577d7126b9bc39ee387a8d8f88cd31920f6d41c216dfeb5c852",
+      "image_ref": "supabase/studio:2026.06.03-sha-0bca601",
+      "state": "exited"
+    }
+  ],
+  "retained": [
+    {
+      "id": "sha256:028f109b27ebee0dcd03a242a6ab7d759fff782c2876d5aff2c8a1b596e5e0b4",
+      "repo_tags": [
+        "supabase/edge-runtime:v1.74.0"
+      ],
+      "created": "2026-04-30T01:00:48.91363008Z",
+      "virtual_size_bytes": 712146660,
+      "classification": "retain",
+      "reasons": [
+        "referenced_by_existing_container"
+      ]
+    },
+    {
+      "id": "sha256:1a284452b1502c4a84b4fd25ff198f67d8eef9c950469653e03bf1f182852ea3",
+      "repo_tags": [
+        "costflow-business-api:224-final-52787d37"
+      ],
+      "created": "2026-09-01T02:22:12.440551763Z",
+      "virtual_size_bytes": 345026643,
+      "classification": "retain",
+      "reasons": [
+        "referenced_by_existing_container",
+        "current_business_api"
+      ]
+    },
+    {
+      "id": "sha256:2237c12315f96a718997952e5c0f67e24e7ca08a7fb724b35c265f2accdfd003",
+      "repo_tags": [
+        "costflow-business-api:224-final-9c638341"
+      ],
+      "created": "2026-08-31T11:54:11.314557431+08:00",
+      "virtual_size_bytes": 346035635,
+      "classification": "retain",
+      "reasons": [
+        "rollback_business_api"
+      ]
+    },
+    {
+      "id": "sha256:369913f15697d0b2f41fd556ce39f6f979512649f40c2e2e1abf4ed03b5591e7",
+      "repo_tags": [
+        "supabase/gotrue:v2.189.0"
+      ],
+      "created": "2026-04-28T14:26:20.962170622Z",
+      "virtual_size_bytes": 53600913,
+      "classification": "retain",
+      "reasons": [
+        "referenced_by_existing_container"
+      ]
+    },
+    {
+      "id": "sha256:4cc3fb204163194b9c8466bc458b44b2e35f91d996fa02ffacebb3be55c3e0f1",
+      "repo_tags": [
+        "costflow-admin-api:224-final-52787d37"
+      ],
+      "created": "2026-09-01T02:23:32.902268655Z",
+      "virtual_size_bytes": 175404550,
+      "classification": "retain",
+      "reasons": [
+        "referenced_by_existing_container",
+        "current_admin_service"
+      ]
+    },
+    {
+      "id": "sha256:6dbdd833f9e1ddd46cf590329eeba80dbf01b1de744c5c4dee08cf8762b4cb5c",
+      "repo_tags": [
+        "darthsim/imgproxy:v3.30.1"
+      ],
+      "created": "2025-10-10T17:47:58.37998241Z",
+      "virtual_size_bytes": 223445011,
+      "classification": "retain",
+      "reasons": [
+        "referenced_by_existing_container"
+      ]
+    },
+    {
+      "id": "sha256:824f1024ddf46ed4c906ba9394f7a998ee2a627aac9b1c6fbdd7f6ec39b900c4",
+      "repo_tags": [
+        "supabase/storage-api:v1.60.4"
+      ],
+      "created": "2026-06-01T08:20:01.413180062Z",
+      "virtual_size_bytes": 861717246,
+      "classification": "retain",
+      "reasons": [
+        "referenced_by_existing_container"
+      ]
+    },
+    {
+      "id": "sha256:8613ba8eab946dff6674a2db6aab75b80aa101da39035fe20f62b0c7591ab35d",
+      "repo_tags": [
+        "supabase/postgres:15.8.1.085"
+      ],
+      "created": "2025-05-05T14:33:13.382378253Z",
+      "virtual_size_bytes": 1960280369,
+      "classification": "retain",
+      "reasons": [
+        "referenced_by_existing_container"
+      ]
+    },
+    {
+      "id": "sha256:992c366444f204bd97d05abbb0cc62d0c60bbe702dfeb2175e95cd2e46756b25",
+      "repo_tags": [
+        "supabase/supavisor:2.9.5"
+      ],
+      "created": "2026-05-26T21:06:36.584063044Z",
+      "virtual_size_bytes": 1056640029,
+      "classification": "retain",
+      "reasons": [
+        "referenced_by_existing_container"
+      ]
+    },
+    {
+      "id": "sha256:9dccc0f3774f2559a36b0a4d9627e19e60cb12fc3ef77b8f9a313bffce3ce85b",
+      "repo_tags": [
+        "costflow-admin-api:224-final-9c638341"
+      ],
+      "created": "2026-08-31T11:54:11.818672216+08:00",
+      "virtual_size_bytes": 167180880,
+      "classification": "retain",
+      "reasons": [
+        "rollback_admin_service"
+      ]
+    },
+    {
+      "id": "sha256:b324edaec7978952740d27a6b20825991781257b0d4adf12ab48bf22b907ae93",
+      "repo_tags": [
+        "supabase/realtime:v2.102.3"
+      ],
+      "created": "2026-06-02T02:03:42.626988739Z",
+      "virtual_size_bytes": 348341338,
+      "classification": "retain",
+      "reasons": [
+        "referenced_by_existing_container"
+      ]
+    },
+    {
+      "id": "sha256:bd30c9a1f7e0d39ad3a899eb694f763cbf283c414af61416d3e4c20570217f64",
+      "repo_tags": [
+        "costflow-ai-gateway:224-final-52787d37"
+      ],
+      "created": "2026-09-01T02:26:11.56181567Z",
+      "virtual_size_bytes": 190037749,
+      "classification": "retain",
+      "reasons": [
+        "referenced_by_existing_container",
+        "current_ai_gateway"
+      ]
+    },
+    {
+      "id": "sha256:c496f84f24947250e706f03aca4af956a099d8f7e5521279f47e4077964d339a",
+      "repo_tags": [
+        "supabase/postgres-meta:v0.96.6"
+      ],
+      "created": "2026-05-13T15:28:03.983484607Z",
+      "virtual_size_bytes": 353401518,
+      "classification": "retain",
+      "reasons": [
+        "referenced_by_existing_container"
+      ]
+    },
+    {
+      "id": "sha256:d2ccf3dc8b789c7afd999c1290e119a19a3ade5512586a6b1a83b2f0c4c6e62a",
+      "repo_tags": [
+        "kong/kong:3.9.1"
+      ],
+      "created": "2025-06-04T09:39:45.534532245Z",
+      "virtual_size_bytes": 359802995,
+      "classification": "retain",
+      "reasons": [
+        "referenced_by_existing_container"
+      ]
+    },
+    {
+      "id": "sha256:d740304091208577d7126b9bc39ee387a8d8f88cd31920f6d41c216dfeb5c852",
+      "repo_tags": [
+        "supabase/studio:2026.06.03-sha-0bca601"
+      ],
+      "created": "2026-06-03T09:08:57.320849852Z",
+      "virtual_size_bytes": 1204928625,
+      "classification": "retain",
+      "reasons": [
+        "referenced_by_existing_container"
+      ]
+    },
+    {
+      "id": "sha256:f4cf0696ca63f31ea41adfe8f49fd2977ea8708a6153c218180713d64669586d",
+      "repo_tags": [
+        "postgrest/postgrest:v14.12"
+      ],
+      "created": "2025-07-10T07:36:53Z",
+      "virtual_size_bytes": 21045456,
+      "classification": "retain",
+      "reasons": [
+        "referenced_by_existing_container"
+      ]
+    },
+    {
+      "id": "sha256:ff1fa8fe191dae70ebdb1ca8c543da17e172c545b26f7d5e6d523895e8c378d7",
+      "repo_tags": [
+        "costflow-ai-gateway:224-final-9c638341"
+      ],
+      "created": "2026-08-31T11:54:12.307614892+08:00",
+      "virtual_size_bytes": 181875226,
+      "classification": "retain",
+      "reasons": [
+        "rollback_ai_gateway"
+      ]
+    }
+  ],
+  "candidates": [
+    {
+      "id": "sha256:09373f669012ed078e65512d948b8f21d9bbc9cd01a9da8960b5b625e1f28413",
+      "repo_tags": [
+        "costflow-ai-gateway:224-final-f31fe5bd"
+      ],
+      "created": "2026-08-18T14:20:09.019765515Z",
+      "virtual_size_bytes": 181827943,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:0bbdc0e3e7d18ffb86d5fccd720e243f8dfb0c376cf2a94041bd82d69bad06de",
+      "repo_tags": [
+        "costflow-ai-gateway:224-final-5d5bafd9"
+      ],
+      "created": "2026-08-21T05:49:35.070519331Z",
+      "virtual_size_bytes": 181827943,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:0da9329cbccd23ac39e79ed64c6a89a1bf1ac35dfc35d26be56da2d4690d317e",
+      "repo_tags": [
+        "costflow-business-api:224-final-9ec32f25"
+      ],
+      "created": "2026-08-31T10:07:27.466904556+08:00",
+      "virtual_size_bytes": 336818534,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:1836e7b5f682be4717517413ccad27dc6a4fc08c39cf1aa04453ea57bcbda4ac",
+      "repo_tags": [
+        "costflow-business-api:224-final-e4c0fc00"
+      ],
+      "created": "2026-08-23T09:12:31.246042312Z",
+      "virtual_size_bytes": 336557884,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:2040a5e378806a1444961a51084c57b6dfa7d2d367e09f77ce6e10b70d890f0a",
+      "repo_tags": [],
+      "created": "2026-06-16T07:08:09.837824196+08:00",
+      "virtual_size_bytes": 181443163,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:21897d45bdd44fcdfb92b73adf4daab4bbf7c5a63285a5b0c3f03151edb54a21",
+      "repo_tags": [
+        "costflow-admin-api:224-final-9ec32f25"
+      ],
+      "created": "2026-08-31T10:07:45.850952999+08:00",
+      "virtual_size_bytes": 167192327,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:2229fe48c3f4974cb18937b70320da4ee5c849d2c3f19ff19c31f0daafba205c",
+      "repo_tags": [],
+      "created": "2026-08-11T09:28:41.882566823+08:00",
+      "virtual_size_bytes": 367306213,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:228a81e8fc5b9e128d7bc7301e5d796f7ed338952e18b37411271b4877650925",
+      "repo_tags": [
+        "costflow-ai-gateway:phase9-prewrite-9eb9172a"
+      ],
+      "created": "2026-08-14T02:41:27.952324831Z",
+      "virtual_size_bytes": 181807777,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:26af6c43cabe89cd7f8cfe0fb0f75041334b1aaedbab1b95d1c08b4c0722c9dd",
+      "repo_tags": [
+        "supabase-ai-gateway:latest"
+      ],
+      "created": "2026-06-25T02:49:46.833467803+08:00",
+      "virtual_size_bytes": 181471058,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:3403df38419b70685f716a73a5e2ea24b29f72e2629cc3f4ac992e84af7575b5",
+      "repo_tags": [],
+      "created": "2026-07-07T07:11:31.914091586+08:00",
+      "virtual_size_bytes": 170578658,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:3abe9ba61dd752f46c0981ed45b08740e83d10dabe2cae0c30ecfd4de5a363f9",
+      "repo_tags": [
+        "costflow-admin-api:224-final-afbecc7c"
+      ],
+      "created": "2026-08-18T04:38:38.420196503Z",
+      "virtual_size_bytes": 167119351,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:49aa761826a53a2040b0990cd35c17c49c89c73024b92573eff5e3725e8a6486",
+      "repo_tags": [
+        "costflow-admin-api:224-final-a67f6ebb"
+      ],
+      "created": "2026-08-21T05:46:28.718737218Z",
+      "virtual_size_bytes": 167136173,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:4d303cad77355e7e78a60ee603efbb9995debbf1e6a2e7c77fc10624b6bcd363",
+      "repo_tags": [],
+      "created": "2026-07-08T08:17:55.845314768+08:00",
+      "virtual_size_bytes": 166767696,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:511929124ead9d2291a3fb055fdf1c8d3a9312aa1c28318e83eca8eb963376a1",
+      "repo_tags": [
+        "costflow-admin-base:51192912",
+        "supabase-admin_service:latest"
+      ],
+      "created": "2026-08-11T01:31:49.176714598+08:00",
+      "virtual_size_bytes": 166780275,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:58d6bea0fde0a82fcb80f690c4d5497a91d08b635102b908d2656afab0b10845",
+      "repo_tags": [
+        "costflow-admin-api:223-2a06e056"
+      ],
+      "created": "2026-08-15T17:46:57.065078265Z",
+      "virtual_size_bytes": 167116007,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:5f6256c7f21c930df597fa614181a7804332a115485d5bddee994a69f4d8a0d4",
+      "repo_tags": [],
+      "created": "2026-06-14T22:35:31.540283259+08:00",
+      "virtual_size_bytes": 166640642,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:6cbe30a099e80217d987f4c3c4c00d54b2657005dfc0014a977d340db8b45940",
+      "repo_tags": [
+        "costflow-admin-api:phase8-rc-final-9eb9172a"
+      ],
+      "created": "2026-08-13T13:49:34.639656743Z",
+      "virtual_size_bytes": 167090270,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:73f1524e6dc90bc0e5da5c8dffb66d6e846b9d62b6305c09cfe1838e98483972",
+      "repo_tags": [
+        "costflow-ai-gateway:224-final-e4c0fc00"
+      ],
+      "created": "2026-08-21T05:49:35.070519331Z",
+      "virtual_size_bytes": 181827943,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:7b2f02853060e9397319451a5cd027361ed6600b3f42b52aa4ba5161cb6d9098",
+      "repo_tags": [
+        "costflow-ai-gateway:224-final-059802ba"
+      ],
+      "created": "2026-08-18T23:35:08.744343541Z",
+      "virtual_size_bytes": 181827943,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:88f13dab889fdf2c8cdbf185bcc9460ada76d517abef1fbff0e12a4d3b72a1cf",
+      "repo_tags": [
+        "costflow-admin-api:phase9-e37651ad"
+      ],
+      "created": "2026-08-14T05:20:11.193519188Z",
+      "virtual_size_bytes": 167108279,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:8f610f7647f216e0d6fad5fa806ec8d8790d730c01c171c634150c2b9dca81ea",
+      "repo_tags": [
+        "costflow-ai-gateway:223-2a06e056"
+      ],
+      "created": "2026-08-16T01:44:03.878478701Z",
+      "virtual_size_bytes": 1220963088,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:92372c5a3e33f84dfb870eff6458f87b18e8998ff5fb3de11d52aaf8b2cbe385",
+      "repo_tags": [
+        "costflow-ai-gateway:224-final-a67f6ebb"
+      ],
+      "created": "2026-08-21T05:49:35.070519331Z",
+      "virtual_size_bytes": 181827943,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:93d6232ca6b00386e8be7b7386ace1dba0dccb427690fa72ece834ce70b0f7e5",
+      "repo_tags": [
+        "costflow-business-api:rollback-pre-f353"
+      ],
+      "created": "2026-07-08T18:32:13.541581418+08:00",
+      "virtual_size_bytes": 170836258,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:954f1fbc27f3b89df7fd86c1ed4cec48da68c4a0a8c50fab54134a1d59322388",
+      "repo_tags": [
+        "costflow-admin-api:223-e0c17da5"
+      ],
+      "created": "2026-08-15T17:46:57.065078265Z",
+      "virtual_size_bytes": 167116007,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:96636b619f5da230058c4d885f6c14adee3f400ef6e800e07c7760bbe3f0b52e",
+      "repo_tags": [
+        "costflow-business-base:96636b61",
+        "supabase-business_api:latest"
+      ],
+      "created": "2026-08-11T01:54:05.481744084+08:00",
+      "virtual_size_bytes": 336406265,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:96d4f4fab0518167ff2767e70b9fa2bcf80480fea53b2e24d1a9ada580f1dc71",
+      "repo_tags": [],
+      "created": "2026-06-16T20:04:35.111308933+08:00",
+      "virtual_size_bytes": 181463933,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:9cbfea842643d1cf45df5d841ac78e8cc1a8bfbcc36934a9d31fdc964fcc5917",
+      "repo_tags": [
+        "python:3.12-slim"
+      ],
+      "created": "2026-06-24T02:10:24.522489311Z",
+      "virtual_size_bytes": 119203225,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:9ea7107ad1580ff4957f377cff2782294516698fa790a77b9009d589ab7739f1",
+      "repo_tags": [],
+      "created": "2026-06-15T00:03:46.125402941+08:00",
+      "virtual_size_bytes": 166646376,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:a0b736b9ce75e00a8f809574ff789b4e8d00b66bee350454dd0432c961c7db67",
+      "repo_tags": [
+        "costflow-business-api:phase8-rc-final-9eb9172a"
+      ],
+      "created": "2026-08-13T13:46:17.773441299Z",
+      "virtual_size_bytes": 335890010,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:a7d5ee3f2de968d20ed9c38edea491576647e5ff55fd80d12271ce7feaa51413",
+      "repo_tags": [
+        "costflow-admin-api:224-final-059802ba"
+      ],
+      "created": "2026-08-18T23:34:24.116746691Z",
+      "virtual_size_bytes": 167136173,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:a802993e0a6a78f5cdadc40eef3375a5fccd0affcfc65d3e7187aa4eb99faa12",
+      "repo_tags": [
+        "costflow-business-api:224-final-afbecc7c"
+      ],
+      "created": "2026-08-18T04:35:57.679229801Z",
+      "virtual_size_bytes": 336399937,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:aab783a51648fc424c5ff7c0ab74f452debb92886d764cda375c05ec0802f550",
+      "repo_tags": [
+        "costflow-ai-gateway:223-e0c17da5"
+      ],
+      "created": "2026-08-16T02:49:00.171265013Z",
+      "virtual_size_bytes": 181807777,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:aef422db2427043680420ad3629861d750c70f88ec1898668f6b8006d85ba703",
+      "repo_tags": [
+        "costflow-ai-gateway:224-final-afbecc7c"
+      ],
+      "created": "2026-08-18T04:40:41.80177977Z",
+      "virtual_size_bytes": 181811121,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:afef1663c0944f2234f080d0dcca3e70a34f0dc0c9ac0c268beadc686ab7a282",
+      "repo_tags": [
+        "costflow-business-api:224-final-059802ba"
+      ],
+      "created": "2026-08-18T23:33:29.70085083Z",
+      "virtual_size_bytes": 336438341,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:b7e228855a02b064e468efe19b2751bde4d0b7932c5094295568949e06e44f42",
+      "repo_tags": [
+        "costflow-business-api:223-e0c17da5"
+      ],
+      "created": "2026-08-17T11:12:35.902883205Z",
+      "virtual_size_bytes": 336367667,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:b91b7ec2d34c38a0b045b4e4fbcbf680b04c398f4476c779a3925d596b893779",
+      "repo_tags": [],
+      "created": "2026-07-07T07:13:46.839308399+08:00",
+      "virtual_size_bytes": 170578477,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:bae8dbc28680b0ba2ea7228bf3d36a12b6c2135257902d7eaac3cb936f93f2fe",
+      "repo_tags": [
+        "costflow-admin:phase8-project-scope-b0b202ff"
+      ],
+      "created": "2026-08-11T08:25:13.636181713+08:00",
+      "virtual_size_bytes": 166815134,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:bb687a21f042241d3d997afaaf973fc081dced3eecb8e1796f5684c394fbc1c2",
+      "repo_tags": [
+        "costflow-ai-gateway:phase9-e37651ad"
+      ],
+      "created": "2026-08-14T02:41:27.952324831Z",
+      "virtual_size_bytes": 181807777,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:bbcdce0ba65c66f9ffa4aeab72db86aaeb5e53e5175f274f73b7f3ad058a6f7f",
+      "repo_tags": [
+        "costflow-business-api:224-final-a67f6ebb"
+      ],
+      "created": "2026-08-21T11:23:20.867775364Z",
+      "virtual_size_bytes": 336507050,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:be08c5ece315be9f80a1bba64cac882e91dcdadc2114dd0b832ec050aca01cbd",
+      "repo_tags": [
+        "costflow-ai-gateway:223-2a06e056-ai-r2"
+      ],
+      "created": "2026-08-16T02:49:00.171265013Z",
+      "virtual_size_bytes": 181807777,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:bfd7242760956258bc47ad4dbc8e3bc061ad83862d9785f4fd0937d24453183a",
+      "repo_tags": [
+        "costflow-admin-api:224-final-f31fe5bd"
+      ],
+      "created": "2026-08-18T14:17:46.790041288Z",
+      "virtual_size_bytes": 167136173,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:c6346d9b8e780ee8862890a53ef49f3ed049639acb643c80d2e8bcdbf377317d",
+      "repo_tags": [],
+      "created": "2026-07-07T07:16:29.955508158+08:00",
+      "virtual_size_bytes": 170579118,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:c7edc3e1867bdd1df40f0a8041eb19b5de18cc31bbea85176eda9af4bd1b2c14",
+      "repo_tags": [
+        "costflow-business-api:224-final-f31fe5bd"
+      ],
+      "created": "2026-08-18T14:15:35.430251616Z",
+      "virtual_size_bytes": 336416655,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:cab9076670f933a4c3642b3884ef2da4a76a56058f2cb7c1ad46be212869d2c3",
+      "repo_tags": [
+        "costflow-business-current:d78957d6"
+      ],
+      "created": "2026-08-11T09:37:55.707450598+08:00",
+      "virtual_size_bytes": 367329281,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:cba5f9a72c87a9e842188e7ea15ccd78c1888dd69da573b7cda2881a4cc40f4b",
+      "repo_tags": [
+        "costflow-business:phase8-project-scope-b0b202ff"
+      ],
+      "created": "2026-08-11T08:36:36.328619284+08:00",
+      "virtual_size_bytes": 336485155,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:ce2e8a1bd5f68040568d8eb05b34a0cae276bc869f196e21479286bf59aa57d2",
+      "repo_tags": [
+        "costflow-business-api:224-final-5d5bafd9"
+      ],
+      "created": "2026-08-22T00:23:05.060516761Z",
+      "virtual_size_bytes": 336510745,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:d2010316088dda130ff4b2e963696d73d57ca1619b08b191737b9acf28c44870",
+      "repo_tags": [
+        "costflow-business-api:223-2a06e056"
+      ],
+      "created": "2026-08-15T23:55:43.890580396Z",
+      "virtual_size_bytes": 335983205,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:d65ef197c448f1047876354bd97204ceea2961cf6b20f20e9b6a40881d916e5e",
+      "repo_tags": [],
+      "created": "2026-07-07T08:21:16.214643412+08:00",
+      "virtual_size_bytes": 170644250,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:e521b58f70db2e1c0049b96700b79e3e8438b9fdb6ac774c36f7609e43a9539f",
+      "repo_tags": [
+        "costflow-business-api:phase8-auth-base-e521b58f",
+        "costflow-business-api:phase8-auth-rollback-e521b58f"
+      ],
+      "created": "2026-07-13T15:44:41.467516992+08:00",
+      "virtual_size_bytes": 336197564,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:e77d53266698edde3baf030acbc29c50520af7e23d5679c0f23081da45d5fb74",
+      "repo_tags": [
+        "costflow-admin:phase8-auth-rollback-e77d5326"
+      ],
+      "created": "2026-07-08T22:44:15.464804202+08:00",
+      "virtual_size_bytes": 166778976,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:eac9cf1c95df7b2ab964ea815882c6eb8b95ec39e5cb3f30c207564702fc9efb",
+      "repo_tags": [
+        "costflow-admin-api:224-final-5d5bafd9"
+      ],
+      "created": "2026-08-21T05:46:28.718737218Z",
+      "virtual_size_bytes": 167136173,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:f576af3a8b6a8831dd81982071ee28efa2ac591a5a3712a02e72c4ba8e998fc9",
+      "repo_tags": [],
+      "created": "2026-07-07T07:28:46.101956161+08:00",
+      "virtual_size_bytes": 170586247,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:f769b9d6729336c4d624dcae6833e5f6cd543ae2054a832cc4f383da62438670",
+      "repo_tags": [
+        "costflow-business-api:phase9-e37651ad"
+      ],
+      "created": "2026-08-14T05:19:14.692750571Z",
+      "virtual_size_bytes": 357640468,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:fa63aa929a4a8e7dc7a6df06790f74331bd895c73a60c20ae31e4f9f3ca34f28",
+      "repo_tags": [
+        "costflow-admin-api:224-final-e4c0fc00"
+      ],
+      "created": "2026-08-21T05:46:28.718737218Z",
+      "virtual_size_bytes": 167136173,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    },
+    {
+      "id": "sha256:feb0b198e1c19ba44a22af390d73164f85cfa39ba5f78a7654489286f8109c23",
+      "repo_tags": [],
+      "created": "2026-06-14T23:09:33.525319385+08:00",
+      "virtual_size_bytes": 166641776,
+      "classification": "candidate",
+      "reasons": [
+        "not_referenced_by_any_existing_container",
+        "not_bound_to_current_or_rollback"
+      ]
+    }
+  ]
+}

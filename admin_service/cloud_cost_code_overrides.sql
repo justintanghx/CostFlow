@@ -1,6 +1,6 @@
--- 科目码级覆盖 云端镜像表 (owner 2026-06-24 「待发生/超支/结余」大改造)
--- 在服务器 db 容器以 postgres 跑一次。幂等可重跑。
---   sudo docker exec -i supabase-db psql -U postgres -d postgres -f - < admin_service/cloud_cost_code_overrides.sql
+-- 科目码级覆盖云端镜像表历史迁移定义。
+-- 生产环境禁止手工执行；仅允许通过 storage gate、备份和 rollback 检查的
+-- 受控迁移事务应用。SQL 保留用于迁移源审计与隔离环境验证。
 --
 -- 替代旧的 settings.analysis_overrides JSON blob (按 cc-{code} 索引, 无 project_id, 跨项目串错)。
 -- 每行 = (项目 × 科目码 × 字段) 的用户手改值。field_key ∈ {'unincurred','incurred','unincurred_remark'};

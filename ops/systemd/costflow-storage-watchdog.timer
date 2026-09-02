@@ -1,0 +1,11 @@
+[Unit]
+Description=Run CostFlow storage and recovery watchdog every 15 minutes
+
+[Timer]
+OnCalendar=*:0/15
+Persistent=true
+AccuracySec=1m
+Unit=costflow-storage-watchdog.service
+
+[Install]
+WantedBy=timers.target

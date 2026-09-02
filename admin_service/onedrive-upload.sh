@@ -2,7 +2,8 @@
 # CostFlow 异地备份上传 (硬化 D · off-site) — 每天把本机备份镜像到 OneDrive。
 #
 # 配合 backup.sh(本机每小时 pg_dump): 本脚本每天把 /opt/costflow/backups 上传到 OneDrive,
-# 防服务器/腾讯账号整个丢。用 `copy`(只增不删, 安全)+ 按龄清理(只删旧的, 不用 sync 防误删全量)。
+# 防服务器/腾讯账号整个丢。这个兼容脚本只允许 `copy`，不再承担任何保留期删除；
+# 新双云链 GREEN 后必须停用旧 cron。过期对象只能由 backup_retention.py 的批准清单处理。
 #
 # === 一次性配置(在服务器, owner 浏览器授权; 已于 2026-06-15 完成) ===
 #   sudo apt-get install -y rclone   # 或装最新版(老版 OneDrive client_id 可能失效)
@@ -26,7 +27,4 @@ CFG="${RCLONE_CONFIG:-/home/ubuntu/.config/rclone/rclone.conf}"
 REMOTE="${COSTFLOW_ONEDRIVE_REMOTE:-onedrive:CostFlowBackups}"
 
 rclone --config "$CFG" copy /opt/costflow/backups "$REMOTE" --stats-one-line
-# 远端按龄清理(只删旧的, 安全; 不用 sync 防本地异常时误删整个异地备份)。
-rclone --config "$CFG" delete "$REMOTE/hourly" --min-age 30d 2>/dev/null || true
-rclone --config "$CFG" delete "$REMOTE/daily"  --min-age 180d 2>/dev/null || true
 echo "$(date '+%F %T') onedrive upload done"

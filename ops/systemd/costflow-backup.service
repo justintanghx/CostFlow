@@ -1,0 +1,25 @@
+[Unit]
+Description=CostFlow encrypted dual-cloud backup
+Wants=network-online.target
+After=network-online.target docker.service
+OnFailure=costflow-backup-alert@%n
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+EnvironmentFile=/etc/costflow/backup.env
+ExecStart=/opt/costflow/backup.sh scheduled
+TimeoutStartSec=50min
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+PrivateTmp=true
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+
+[Install]
+WantedBy=multi-user.target

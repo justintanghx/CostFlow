@@ -1,0 +1,84 @@
+{
+  "schema": "costflow.gate_l_audit_index.v1",
+  "generated_at": "2026-09-02T09:09:54.9339178+08:00",
+  "mode": "read-only",
+  "authority_ref": "origin/main",
+  "live_authority_commit": "6e6e2a519c6ccb5b02eb5c99f772d1beee98ae60",
+  "authority_repository_identity": "justintanghx/costflow",
+  "approval_required": true,
+  "destructive_actions_performed": false,
+  "summary": {
+    "candidates": 249,
+    "total_bytes": 55053774547,
+    "high_risk": 238,
+    "low_risk": 5,
+    "unknown_risk": 6,
+    "evidence_errors": 6,
+    "low_risk_is_not_delete_authority": true
+  },
+  "manifests": [
+    {
+      "file": "ops/manifests/gate-l-v2-c-tmp-20260902.json",
+      "sha256": "85505cea9defedf17b38049cd0f308b17f0aa8720a62331f828975de7ea43081",
+      "candidates": 6,
+      "total_bytes": 2815613206,
+      "evidence_complete": true,
+      "error_count": 0,
+      "risk": {"high": 5, "low": 1, "unknown": 0}
+    },
+    {
+      "file": "ops/manifests/gate-l-v2-claude-worktrees-20260902.json",
+      "sha256": "e41038851b1cd1337a023a992cf955ba50158765d1b28f351ba4d54f54e4fb88",
+      "candidates": 34,
+      "total_bytes": 8801175422,
+      "evidence_complete": true,
+      "error_count": 0,
+      "risk": {"high": 34, "low": 0, "unknown": 0}
+    },
+    {
+      "file": "ops/manifests/gate-l-v2-code-project-clones-20260902.json",
+      "sha256": "8994bf8a9030f80ea04624ce9563d08f0b9d7609731349cc0a6bc9ae91105989",
+      "candidates": 3,
+      "total_bytes": 2717369834,
+      "evidence_complete": true,
+      "error_count": 0,
+      "risk": {"high": 3, "low": 0, "unknown": 0}
+    },
+    {
+      "file": "ops/manifests/gate-l-v2-codex-worktrees-20260902.json",
+      "sha256": "5f0cf96f0299ac26126ee4b030ae32b4243045a77e92b9ca1db1552b3d265382",
+      "candidates": 188,
+      "total_bytes": 40239704786,
+      "evidence_complete": false,
+      "error_count": 4,
+      "risk": {"high": 180, "low": 4, "unknown": 4}
+    },
+    {
+      "file": "ops/manifests/gate-l-v2-d-task-temp-20260902.json",
+      "sha256": "7e43290b4c46119c856e30667e8787eb8e71150dfb16ce5887aa87db69e79673",
+      "candidates": 4,
+      "total_bytes": 268199628,
+      "evidence_complete": true,
+      "error_count": 0,
+      "risk": {"high": 4, "low": 0, "unknown": 0}
+    },
+    {
+      "file": "ops/manifests/gate-l-v2-local-temp-20260902.json",
+      "sha256": "d67d9b4f989f128ac355a51fd7cb68043c5edea377dd9f8af152cc37c20bf114",
+      "candidates": 2,
+      "total_bytes": 0,
+      "evidence_complete": false,
+      "error_count": 2,
+      "risk": {"high": 0, "low": 0, "unknown": 2}
+    },
+    {
+      "file": "ops/manifests/gate-l-v2-release-cache-20260902.json",
+      "sha256": "0a5ef0a7615a6f8dfcb8a968cd322379871972e541c932ee737959292b9021a8",
+      "candidates": 12,
+      "total_bytes": 211711671,
+      "evidence_complete": true,
+      "error_count": 0,
+      "risk": {"high": 12, "low": 0, "unknown": 0}
+    }
+  ]
+}

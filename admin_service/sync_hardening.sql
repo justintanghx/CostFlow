@@ -1,7 +1,6 @@
--- CostFlow 同步硬护栏 (sync hardening) — 在服务器 db 容器内以 postgres 跑一次。
---
--- Where: OrcaTerm → `sudo docker exec -i supabase-db psql -U postgres -d postgres -f -`
---        (或把本文件内容粘进 Supabase Studio → SQL Editor)。幂等, 可重跑。
+-- CostFlow 同步硬护栏 (sync hardening) 历史迁移定义。
+-- 生产环境禁止手工执行；仅允许受控迁移事务应用。SQL 保留用于迁移源审计
+-- 与隔离环境验证。
 --
 -- 配套客户端硬化见分支提交 B4/B5/B6/A3/A4 与 memory costflow-sync-correctness-audit。
 -- 本文件随服务器侧逐块加固增长; 每块标注对应硬化编号。

@@ -1,5 +1,5 @@
--- 无流程成本 云端镜像表 (scaffold 生成) — 在服务器 db 容器以 postgres 跑一次。幂等可重跑。
---   sudo docker exec -i supabase-db psql -U postgres -d postgres -f - < admin_service/cloud_off_process_cost.sql
+-- 无流程成本云端镜像表历史迁移定义（scaffold 生成）。
+-- 生产环境禁止手工执行；仅允许受控迁移事务应用。
 
 create table if not exists public.cloud_off_process_cost (
     id             text primary key,

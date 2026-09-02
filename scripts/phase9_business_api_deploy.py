@@ -27,8 +27,12 @@ from pathlib import Path
 from typing import Any
 
 from phase9_prepare_env import DEFAULT_ENV_PATH, _parse_env
+from production_storage_gate import (
+    load_restore_trust_policy_bytes,
+    validate_production_storage_gate,
+)
 from release_promotion_manifest import (
-    _normalized_release_binding,
+    RELEASE_BINDING_FIELDS,
     load_promotion_manifest,
 )
 
@@ -36,18 +40,10 @@ ROOT = Path(__file__).resolve().parents[1]
 COMPOSE_SNIPPET = ROOT / "business_api" / "docker-compose.snippet.yml"
 KONG_SNIPPET = ROOT / "business_api" / "kong-route.snippet.yml"
 LOCAL_BUSINESS_API_DIR = ROOT / "business_api"
-NGINX_FORWARDING_SNIPPET = (
-    ROOT / "business_api" / "nginx-forwarded-client-ip.snippet.conf"
-)
+NGINX_FORWARDING_SNIPPET = ROOT / "business_api" / "nginx-forwarded-client-ip.snippet.conf"
 REMOTE_ENV_FILE = ".env"
 PRODUCTION_TRUSTED_PROXY_IP = "172.18.0.3"
 PRODUCTION_NGINX_SITE_PATH = "/etc/nginx/sites-enabled/costflowx.conf"
-TRUSTED_PROXY_ROLLBACK_OVERLAY = (
-    "services:\n"
-    "  business_api:\n"
-    "    environment:\n"
-    f'      BUSINESS_API_TRUSTED_PROXY_IPS: "{PRODUCTION_TRUSTED_PROXY_IP}"\n'
-)
 BUSINESS_API_ENV_DEFAULTS = {
     "MIN_CLIENT_VERSION": "2.2.1",
     "BUSINESS_API_ENABLE_DOCS": "0",
@@ -99,7 +95,11 @@ _SENSITIVE_OPERATION_TOKENS = (
     "private_key=",
     "access_key=",
 )
-_RELEASE_BINDING_REMOTE_NAME = ".costflow-release-source.json"
+_IMAGE_ID_PATTERN = re.compile(r"sha256:[0-9a-f]{64}")
+_IMMUTABLE_IMAGE_REFERENCE_PATTERN = re.compile(
+    r"(?:[^@\s]+@)?sha256:[0-9a-f]{64}",
+    re.IGNORECASE,
+)
 
 
 @dataclass
@@ -143,6 +143,26 @@ def _clean_git_oid(value: object, *, field: str) -> str:
     if len(clean) != 40 or any(char not in "0123456789abcdef" for char in clean):
         raise ValueError(f"{field} must be a 40-character Git object id")
     return clean
+
+
+def _clean_image_id(value: object, *, field: str) -> str:
+    clean = str(value or "").strip().lower()
+    if not _IMAGE_ID_PATTERN.fullmatch(clean):
+        raise ValueError(f"{field} must be a full sha256 Docker image id")
+    return clean
+
+
+def _immutable_business_image_reference(values: Mapping[str, str]) -> str:
+    reference = str(values.get("PHASE9_COSTFLOW_BUSINESS_IMAGE") or "").strip()
+    if not reference:
+        raise RuntimeError(
+            "prebuilt PHASE9_COSTFLOW_BUSINESS_IMAGE is missing; refusing production deploy"
+        )
+    if not _IMMUTABLE_IMAGE_REFERENCE_PATTERN.fullmatch(reference):
+        raise RuntimeError(
+            "PHASE9_COSTFLOW_BUSINESS_IMAGE must be an immutable sha256 image reference"
+        )
+    return reference
 
 
 def _git_output(args: list[str]) -> str:
@@ -195,7 +215,7 @@ def _validate_release_source_binding(
         scenario = json.loads(business_scenario.resolve().read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise ValueError(f"BUSINESS scenario is unreadable: {exc}") from exc
-    binding = _normalized_release_binding(
+    binding = _normalized_deployment_release_binding(
         scenario.get("release_identity") if isinstance(scenario, dict) else None,
         label="deployment BUSINESS scenario release_identity",
         require_archive_file=True,
@@ -458,14 +478,14 @@ def _trusted_proxy_topology_command(compose_command: str) -> str:
         "(set -eu; "
         f"test -f {nginx_path}; "
         f"all_xff_count=$(grep -Ec {any_xff} {nginx_path} || true); "
-        "test \"$all_xff_count\" -gt 0; "
+        'test "$all_xff_count" -gt 0; '
         f"exact_xff_count=$(grep -Ec {exact_xff} {nginx_path} || true); "
-        "test \"$exact_xff_count\" -eq \"$all_xff_count\"; "
+        'test "$exact_xff_count" -eq "$all_xff_count"; '
         f"appended_xff_count=$(grep -Ec {appended_xff} {nginx_path} || true); "
-        "test \"$appended_xff_count\" -eq 0; "
+        'test "$appended_xff_count" -eq 0; '
         "(sudo -n nginx -t >/dev/null 2>&1 || nginx -t >/dev/null 2>&1); "
         f"{compose_config} | python3 -c {compose_proxy_check} {expected}; "
-        f"kong_id=$( {kong_id} ); test -n \"$kong_id\"; "
+        f'kong_id=$( {kong_id} ); test -n "$kong_id"; '
         f"{inspect_ips} | grep -Fx {expected} >/dev/null; "
         "printf 'trusted-proxy-ready\\n')"
     )
@@ -499,6 +519,33 @@ def _copy_remote_file(values: dict[str, str], source: str, dest: str) -> None:
         raise RuntimeError(
             (completed.stderr or completed.stdout or "").strip() or f"cannot copy {source}"
         )
+
+
+def _preserve_remote_file(values: dict[str, str], source: str, dest: str) -> dict[str, Any]:
+    quoted_source = shlex.quote(source)
+    quoted_dest = shlex.quote(dest)
+    command = (
+        "set -eu; umask 077; "
+        f"test -f {quoted_source}; test ! -e {quoted_dest}; "
+        f"cp {quoted_source} {quoted_dest}; chmod 0600 {quoted_dest}; "
+        f"size=\"$(wc -c < {quoted_dest} | tr -d '[:space:]')\"; "
+        f"sha=\"$(sha256sum {quoted_dest} | awk '{{print $1}}')\"; "
+        'printf \'%s %s\\n\' "$size" "$sha"'
+    )
+    completed = _ssh(values, command, timeout=60)
+    if completed.returncode != 0:
+        raise RuntimeError(
+            (completed.stderr or completed.stdout or "").strip()
+            or f"cannot preserve remote configuration file: {source}"
+        )
+    parts = (completed.stdout or "").strip().split()
+    if len(parts) != 2 or not parts[0].isdigit():
+        raise RuntimeError(f"remote configuration identity is incomplete: {source}")
+    return {
+        "path": dest,
+        "size": int(parts[0]),
+        "sha256": _clean_sha256(parts[1], field=f"remote configuration {source}"),
+    }
 
 
 def _upload_text(values: dict[str, str], text: str, remote_path: str) -> None:
@@ -608,6 +655,8 @@ def promote_min_client_floor(
     feed_promotion_readback_path: Path,
     operator_identity: str,
     business_api_base_url: str,
+    production_storage_gate: dict[str, Any],
+    expected_business_image_id: str,
     read_remote: Callable[[dict[str, str], str], str] = _read_remote_text,
     copy_remote: Callable[[dict[str, str], str, str], None] = _copy_remote_file,
     upload_remote: Callable[[dict[str, str], str, str], None] = _upload_text,
@@ -625,6 +674,16 @@ def promote_min_client_floor(
     operator = str(operator_identity or "").strip()
     if not operator:
         raise ValueError("MIN_CLIENT_VERSION promotion requires operator identity")
+    business_image_id = _clean_image_id(
+        expected_business_image_id,
+        field="expected business image",
+    )
+    if business_image_id not in set(production_storage_gate["images"]["current"]):
+        raise ValueError("expected business image is not in the approved current image set")
+    _require_service_image_bindings(
+        production_storage_gate,
+        dict.fromkeys(_MANAGED_PRODUCTION_SERVICES, business_image_id),
+    )
     prepared, feed_receipt = _load_feed_promotion_binding(
         prepared_manifest_path=prepared_manifest_path,
         feed_promotion_readback_path=feed_promotion_readback_path,
@@ -672,14 +731,20 @@ def promote_min_client_floor(
 
     compose = f"compose -f {shlex.quote(compose_file)}"
     prefix = f"cd {shlex.quote(server_dir)} && "
-    if remote(
-        "min-client:trusted-proxy-preflight",
-        prefix + _trusted_proxy_topology_command(compose),
-    ) != "trusted-proxy-ready":
+    if (
+        remote(
+            "min-client:trusted-proxy-preflight",
+            prefix + _trusted_proxy_topology_command(compose),
+        )
+        != "trusted-proxy-ready"
+    ):
         raise RuntimeError("trusted proxy topology preflight did not reach ready")
     copy_remote(values, env_path, backup_path)
-    restart = (
-        f"{prefix}{_docker_cmd(f'{compose} up -d --no-deps --force-recreate business_api')}"
+    restart = f"{prefix}{_docker_cmd(f'{compose} up -d --no-deps --no-build --pull never --force-recreate business_api')}"
+    compose_ps = _docker_cmd(f"{compose} ps -q business_api")
+    docker_image_inspect = _docker_cmd("inspect --format '{{.Image}}' \"$cid\"")
+    image_readback_command = (
+        f'{prefix}cid="$( {compose_ps} )"; test -n "$cid"; {docker_image_inspect}'
     )
     changed = False
     try:
@@ -706,6 +771,10 @@ def promote_min_client_floor(
             "min-client:trusted-proxy-postcheck",
             prefix + _trusted_proxy_topology_command(compose),
         )
+        image_readback = _clean_image_id(
+            remote("min-client:image-readback", image_readback_command),
+            field="MIN_CLIENT_VERSION business_api image readback",
+        )
         api_readback = public_readback(business_api_base_url)
         if {
             "remote_env": env_readback,
@@ -721,6 +790,10 @@ def promote_min_client_floor(
             "trusted_proxy_postcheck": "trusted-proxy-ready",
         }:
             raise RuntimeError("MIN_CLIENT_VERSION readback mismatch after restart")
+        if image_readback != business_image_id:
+            raise RuntimeError(
+                "MIN_CLIENT_VERSION restart did not preserve the approved business image"
+            )
     except Exception:
         if changed:
             rollback_errors: list[str] = []
@@ -753,6 +826,15 @@ def promote_min_client_floor(
                     rollback_errors.append("trusted_proxy_boundary_restore_failed")
             except Exception:  # noqa: BLE001
                 rollback_errors.append("trusted_proxy_boundary_restore_failed")
+            try:
+                rollback_image = _clean_image_id(
+                    remote("min-client:rollback-image-readback", image_readback_command),
+                    field="MIN_CLIENT_VERSION rollback image readback",
+                )
+                if rollback_image != business_image_id:
+                    rollback_errors.append("business_image_restore_failed")
+            except Exception:  # noqa: BLE001
+                rollback_errors.append("business_image_restore_failed")
             if rollback_errors:
                 raise RuntimeError(
                     "MIN_CLIENT_VERSION promotion failed and rollback was incomplete: "
@@ -783,48 +865,13 @@ def promote_min_client_floor(
             "service_restart_readback": True,
         },
         "container_env_readback": "2.2.2",
+        "business_image_id": business_image_id,
         "rollback": {
             "remote_backup_path": backup_path,
             "prior_env_sha256": _text_sha256(original_env),
         },
         "command_receipts": command_receipts,
     }
-
-
-def _sync_business_api_dir(values: dict[str, str]) -> None:
-    server_dir = (values.get("PHASE9_SERVER_SUPABASE_DIR") or "").strip().rstrip("/")
-    if not server_dir:
-        raise RuntimeError("PHASE9_SERVER_SUPABASE_DIR is missing")
-    tar_cmd = [
-        "tar",
-        "-C",
-        str(ROOT),
-        "-czf",
-        "-",
-        "business_api",
-    ]
-    ssh_cmd = [*_ssh_base(values), f"cd {shlex.quote(server_dir)} && tar -xzf -"]
-    tar_proc = subprocess.Popen(tar_cmd, stdout=subprocess.PIPE)
-    try:
-        ssh_proc = subprocess.run(
-            ssh_cmd,
-            check=False,
-            stdin=tar_proc.stdout,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=180,
-        )
-    finally:
-        if tar_proc.stdout is not None:
-            tar_proc.stdout.close()
-        tar_proc.wait(timeout=60)
-    if ssh_proc.returncode != 0:
-        raise RuntimeError(
-            (ssh_proc.stderr or ssh_proc.stdout or "").strip()
-            or "cannot sync business_api directory"
-        )
 
 
 def _inject_before_marker(text: str, snippet: str, *, marker: str) -> str:
@@ -842,65 +889,136 @@ def _inject_before_marker(text: str, snippet: str, *, marker: str) -> str:
     return prefix + body + text[index:]
 
 
-def _compose_patched(text: str) -> str:
-    snippet = COMPOSE_SNIPPET.read_text(encoding="utf-8").rstrip() + "\n"
-    if "  business_api:" in text:
-        start = text.index("  business_api:")
-        next_service = re.search(r"(?m)^  [A-Za-z0-9_.-]+:\s*$", text[start + 1 :])
-        end = start + 1 + next_service.start() if next_service else len(text)
-        block = text[start:end]
-        original_block = block
-        required_environment = (
-            (
-                "BUSINESS_API_TRUSTED_PROXY_IPS",
-                '"${BUSINESS_API_TRUSTED_PROXY_IPS:-172.18.0.3}"',
-            ),
-            (
-                "DIAGNOSTICS_RETENTION_DAYS",
-                '"${DIAGNOSTICS_RETENTION_DAYS:-180}"',
-            ),
-            (
-                "AUDIT_RETENTION_DAYS",
-                '"${AUDIT_RETENTION_DAYS:-3650}"',
-            ),
-        )
-        additions: list[str] = []
-        for key, rendered in required_environment:
-            expected_line = f"      {key}: {rendered}"
-            matches = list(
-                re.finditer(rf"(?m)^      {re.escape(key)}:\s*.*$", block)
-            )
-            if len(matches) > 1:
-                raise RuntimeError(
-                    f"business_api compose has duplicate environment key: {key}"
-                )
-            if not matches:
-                additions.append(expected_line)
+_MANAGED_PRODUCTION_SERVICES = (
+    "business_api",
+    "projection_job_executor",
+    "diagnostics_retention",
+)
+_PREBUILT_IMAGE_LINE = (
+    '    image: "${COSTFLOW_BUSINESS_IMAGE:?COSTFLOW_BUSINESS_IMAGE is required}"\n'
+)
+_ROTATED_LOGGING_BLOCK = (
+    '    logging:\n      driver: json-file\n      options: {max-size: "10m", max-file: "3"}\n'
+)
+
+
+def _compose_service_span(text: str, service: str) -> tuple[int, int] | None:
+    match = re.search(rf"(?m)^  {re.escape(service)}:\s*$", text)
+    if not match:
+        return None
+    next_service = re.search(r"(?m)^  [A-Za-z0-9_.-]+:\s*$", text[match.end() :])
+    end = match.end() + next_service.start() if next_service else len(text)
+    return match.start(), end
+
+
+def _without_service_key(block: str, key: str) -> str:
+    lines = block.splitlines(keepends=True)
+    output: list[str] = []
+    index = 0
+    marker = f"    {key}:"
+    while index < len(lines):
+        line = lines[index]
+        if not line.startswith(marker):
+            output.append(line)
+            index += 1
+            continue
+        index += 1
+        while index < len(lines):
+            candidate = lines[index]
+            if re.match(r"^    [A-Za-z0-9_.-]+:\s*", candidate):
+                break
+            if candidate.startswith("      ") or not candidate.strip():
+                index += 1
                 continue
-            if key != "BUSINESS_API_TRUSTED_PROXY_IPS":
-                continue
+            break
+    return "".join(output)
+
+
+def _prebuilt_service_block(block: str) -> str:
+    block = _without_service_key(block, "build")
+    block = _without_service_key(block, "logging")
+    image_matches = list(re.finditer(r"(?m)^    image:\s*.*$", block))
+    if len(image_matches) > 1:
+        raise RuntimeError("managed compose service has duplicate image keys")
+    if image_matches:
+        match = image_matches[0]
+        block = block[: match.start()] + _PREBUILT_IMAGE_LINE.rstrip("\n") + block[match.end() :]
+    else:
+        header_end = block.find("\n") + 1
+        block = block[:header_end] + _PREBUILT_IMAGE_LINE + block[header_end:]
+    return block.rstrip() + "\n" + _ROTATED_LOGGING_BLOCK + "\n"
+
+
+def _business_environment_block(block: str) -> str:
+    required_environment = (
+        (
+            "BUSINESS_API_TRUSTED_PROXY_IPS",
+            '"${BUSINESS_API_TRUSTED_PROXY_IPS:-172.18.0.3}"',
+        ),
+        (
+            "DIAGNOSTICS_RETENTION_DAYS",
+            '"${DIAGNOSTICS_RETENTION_DAYS:-180}"',
+        ),
+        (
+            "AUDIT_RETENTION_DAYS",
+            '"${AUDIT_RETENTION_DAYS:-3650}"',
+        ),
+    )
+    additions: list[str] = []
+    for key, rendered in required_environment:
+        expected_line = f"      {key}: {rendered}"
+        matches = list(re.finditer(rf"(?m)^      {re.escape(key)}:\s*.*$", block))
+        if len(matches) > 1:
+            raise RuntimeError(f"business_api compose has duplicate environment key: {key}")
+        if not matches:
+            additions.append(expected_line)
+            continue
+        if key == "BUSINESS_API_TRUSTED_PROXY_IPS":
             match = matches[0]
             block = block[: match.start()] + expected_line + block[match.end() :]
-        if not additions and block == original_block:
-            return text
-        environment_marker = "    environment:\n"
-        if additions and environment_marker in block:
-            block = block.replace(
-                environment_marker,
-                environment_marker + "\n".join(additions) + "\n",
-                1,
-            )
-        elif additions:
-            header_end = block.find("\n") + 1
-            block = (
-                block[:header_end]
-                + environment_marker
-                + "\n".join(additions)
-                + "\n"
-                + block[header_end:]
-            )
-        return text[:start] + block + text[end:]
-    return _inject_before_marker(text, snippet, marker="\n  studio:")
+    environment_marker = "    environment:\n"
+    if additions and environment_marker in block:
+        block = block.replace(
+            environment_marker,
+            environment_marker + "\n".join(additions) + "\n",
+            1,
+        )
+    elif additions:
+        header_end = block.find("\n") + 1
+        block = (
+            block[:header_end]
+            + environment_marker
+            + "\n".join(additions)
+            + "\n"
+            + block[header_end:]
+        )
+    return block
+
+
+def _compose_patched(text: str) -> str:
+    snippet = COMPOSE_SNIPPET.read_text(encoding="utf-8").rstrip() + "\n"
+    if _compose_service_span(text, "business_api") is None:
+        return _inject_before_marker(text, snippet, marker="\n  studio:")
+
+    patched = text
+    for service in _MANAGED_PRODUCTION_SERVICES:
+        span = _compose_service_span(patched, service)
+        if span is None:
+            snippet_span = _compose_service_span(snippet, service)
+            if snippet_span is None:
+                raise RuntimeError(f"compose snippet is missing managed service: {service}")
+            service_block = snippet[snippet_span[0] : snippet_span[1]]
+            service_block = _prebuilt_service_block(service_block)
+            if service == "business_api":
+                service_block = _business_environment_block(service_block)
+            patched = _inject_before_marker(patched, service_block, marker="\n  studio:")
+            continue
+        start, end = span
+        block = _prebuilt_service_block(patched[start:end])
+        if service == "business_api":
+            block = _business_environment_block(block)
+        patched = patched[:start] + block + patched[end:]
+    return patched
 
 
 def _kong_patched(text: str) -> str:
@@ -967,6 +1085,9 @@ def _deploy_env_updates(values: dict[str, str], *, target: str) -> dict[str, str
     updates: dict[str, str] = {}
     if dsn:
         updates["BUSINESS_DB_DSN"] = dsn
+    image = (values.get("PHASE9_COSTFLOW_BUSINESS_IMAGE") or "").strip()
+    if image:
+        updates["COSTFLOW_BUSINESS_IMAGE"] = image
     updates.update(BUSINESS_API_ENV_DEFAULTS)
     return updates
 
@@ -990,6 +1111,8 @@ def _ensure_apply_inputs(values: dict[str, str], *, target: str) -> None:
     dsn = _target_dsn(values, target=target)
     if not dsn:
         raise RuntimeError(f"{target} DB DSN is missing; refusing to apply deploy changes")
+    if target == "prod":
+        _immutable_business_image_reference(values)
 
 
 def _required_apply_value(value: object, *, option: str) -> str:
@@ -997,6 +1120,99 @@ def _required_apply_value(value: object, *, option: str) -> str:
     if not clean:
         raise SystemExit(f"{option} is required with --apply")
     return clean
+
+
+def _normalized_deployment_release_binding(
+    raw: object,
+    *,
+    label: str,
+    require_archive_file: bool = False,
+) -> dict[str, str]:
+    payload = raw if isinstance(raw, Mapping) else {}
+    binding = {field: str(payload.get(field) or "").strip() for field in RELEASE_BINDING_FIELDS}
+    version = binding["release_version"]
+    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){2}(?:[-+][0-9A-Za-z.-]+)?", version):
+        raise ValueError(f"{label}.release_version is invalid")
+    binding["commit"] = _clean_git_oid(binding["commit"], field=f"{label}.commit")
+    binding["tree"] = _clean_git_oid(binding["tree"], field=f"{label}.tree")
+    if not binding["source_archive_path"]:
+        raise ValueError(f"{label}.source_archive_path is missing")
+    for field in RELEASE_BINDING_FIELDS[4:]:
+        binding[field] = _clean_sha256(binding[field], field=f"{label}.{field}")
+    if require_archive_file:
+        archive = Path(binding["source_archive_path"]).resolve()
+        if not archive.is_file():
+            raise ValueError(f"{label} frozen source archive is missing: {archive}")
+        try:
+            archive.relative_to(ROOT.resolve())
+        except ValueError:
+            pass
+        else:
+            raise ValueError(f"{label} frozen source archive must be outside the repository")
+        if _sha256_file(archive) != binding["source_archive_sha256"]:
+            raise ValueError(f"{label} frozen source archive SHA-256 mismatch")
+        binding["source_archive_path"] = str(archive)
+    return binding
+
+
+def _deployment_image_ids(
+    cli_values: list[str],
+    *,
+    env_value: str,
+    option: str,
+) -> set[str]:
+    values = [*cli_values]
+    values.extend(part.strip() for part in env_value.split(",") if part.strip())
+    normalized = {_clean_image_id(value, field=option) for value in values if value.strip()}
+    if not normalized:
+        raise SystemExit(f"{option} is required with --apply")
+    return normalized
+
+
+def _deployment_business_image_id(
+    cli_value: object,
+    *,
+    env_value: object,
+) -> str:
+    selected = str(cli_value or "").strip() or str(env_value or "").strip()
+    if not selected:
+        raise SystemExit("--expected-business-image-id is required with --apply")
+    return _clean_image_id(selected, field="expected business image")
+
+
+def _verify_prebuilt_business_image(
+    values: dict[str, str],
+    *,
+    image_reference: str,
+    expected_image_id: str,
+) -> dict[str, str]:
+    """Read back the exact preloaded image before the first remote mutation."""
+
+    reference = _immutable_business_image_reference(
+        {"PHASE9_COSTFLOW_BUSINESS_IMAGE": image_reference}
+    )
+    expected = _clean_image_id(expected_image_id, field="expected business image")
+    inspect = _docker_cmd("image inspect --format '{{.Id}}' " + shlex.quote(reference))
+    completed = _ssh(values, f"set -eu; {inspect}", timeout=120)
+    stdout = completed.stdout or ""
+    stderr = completed.stderr or ""
+    if completed.returncode != 0:
+        raise RuntimeError(
+            "prebuilt business image readback failed; "
+            f"rc={completed.returncode}; stdout_sha256={_text_sha256(stdout)}; "
+            f"stderr_sha256={_text_sha256(stderr)}"
+        )
+    rows = [row.strip().lower() for row in stdout.splitlines() if row.strip()]
+    if len(rows) != 1:
+        raise RuntimeError("prebuilt business image readback must return exactly one image id")
+    actual = _clean_image_id(rows[0], field="prebuilt business image readback")
+    if actual != expected:
+        raise RuntimeError("prebuilt business image id does not match the approved current image")
+    return {
+        "reference": reference,
+        "reference_sha256": _text_sha256(reference),
+        "image_id": actual,
+    }
 
 
 def _validate_apply_rollback_inputs(
@@ -1034,7 +1250,7 @@ def _load_production_prewrite_backup(
         raise ValueError("production pre-write backup evidence is unreadable") from exc
     if not isinstance(payload, dict):
         raise ValueError("production pre-write backup evidence must be an object")
-    binding = _normalized_release_binding(
+    binding = _normalized_deployment_release_binding(
         payload.get("binding"),
         label="production pre-write backup binding",
         require_archive_file=True,
@@ -1089,7 +1305,7 @@ def _load_production_prewrite_backup(
         raise ValueError("production pre-write backup captured_at is invalid") from exc
     if (
         payload.get("schema") != PRODUCTION_PREWRITE_BACKUP_SCHEMA
-        or payload.get("release_version") != "2.2.2"
+        or payload.get("release_version") != binding["release_version"]
         or payload.get("ready") is not True
         or captured_at.tzinfo is None
     ):
@@ -1104,6 +1320,89 @@ def _load_production_prewrite_backup(
     }
 
 
+def _load_production_storage_gate(
+    path: Path | None,
+    *,
+    expected_current_image_ids: set[str],
+    expected_rollback_image_ids: set[str],
+    restore_trust_policy: Path | None,
+    expected_cloud_authority_evidence_sha256: str,
+    expected_gpg_recipient_fingerprint: str,
+    expected_cloud_authority_signer_fingerprint: str,
+    expected_alert_receipt_signer_fingerprint: str,
+    expected_production_storage_evidence_sha256: str,
+    now: datetime,
+) -> dict[str, Any]:
+    if path is None:
+        raise SystemExit("--production-storage-evidence is required with --apply")
+    resolved = path.expanduser().resolve()
+    try:
+        gate_raw = resolved.read_bytes()
+    except OSError as exc:
+        raise ValueError("production storage gate evidence is unreadable") from exc
+    approved_gate_sha256 = _clean_sha256(
+        expected_production_storage_evidence_sha256,
+        field="expected production storage evidence",
+    )
+    actual_gate_sha256 = hashlib.sha256(gate_raw).hexdigest()
+    if actual_gate_sha256 != approved_gate_sha256:
+        raise ValueError("production storage gate bytes do not match the approved SHA-256")
+    try:
+        payload = json.loads(gate_raw.decode("utf-8"))
+    except (UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError("production storage gate evidence is unreadable") from exc
+    if restore_trust_policy is None:
+        raise SystemExit("--restore-trust-policy is required with --apply")
+    policy_path = restore_trust_policy.expanduser().resolve()
+    try:
+        policy_raw = policy_path.read_bytes()
+    except OSError as exc:
+        raise ValueError(f"restore trust policy is missing: {policy_path}") from exc
+    policy = load_restore_trust_policy_bytes(policy_raw, source_path=str(policy_path))
+    normalized = validate_production_storage_gate(
+        payload,
+        expected_current_image_ids=expected_current_image_ids,
+        expected_rollback_image_ids=expected_rollback_image_ids,
+        restore_trust_policy=policy,
+        expected_cloud_authority_evidence_sha256=_clean_sha256(
+            expected_cloud_authority_evidence_sha256,
+            field="expected cloud authority evidence",
+        ),
+        expected_gpg_recipient_fingerprint=expected_gpg_recipient_fingerprint,
+        expected_cloud_authority_signer_fingerprint=(expected_cloud_authority_signer_fingerprint),
+        expected_alert_receipt_signer_fingerprint=(expected_alert_receipt_signer_fingerprint),
+        now=now,
+    )
+    return {
+        **normalized,
+        "path": str(resolved),
+        "size": len(gate_raw),
+        "sha256": actual_gate_sha256,
+        "restore_trust_policy_path": str(policy_path),
+        "restore_trust_policy_size": len(policy_raw),
+        "restore_trust_policy_sha256": policy["sha256"],
+    }
+
+
+def _require_service_image_bindings(
+    storage_gate: dict[str, Any],
+    expected: dict[str, str],
+) -> None:
+    """Require the operator-approved gate to bind each named service image."""
+
+    service_bindings = storage_gate.get("service_image_bindings", {})
+    wrong_bindings = {
+        service: service_bindings.get(service)
+        for service, image_id in expected.items()
+        if service_bindings.get(service) != image_id
+    }
+    if wrong_bindings:
+        services = ", ".join(sorted(wrong_bindings))
+        raise ValueError(
+            f"production storage gate does not bind the expected image for services: {services}"
+        )
+
+
 def _preserve_remote_rollback_bundle(
     values: dict[str, str],
     plan: dict[str, Any],
@@ -1112,139 +1411,484 @@ def _preserve_remote_rollback_bundle(
 ) -> dict[str, Any]:
     server_dir = str(plan["server_dir"]).rstrip("/")
     timestamp = generated_at.strftime("%Y%m%dT%H%M%SZ")
-    root = f"{server_dir}/.costflow-rollback/business-api-{timestamp}"
-    source_archive = f"{root}/business_api.before.tar.gz"
+    parent = f"{server_dir}/.costflow-rollback"
+    root = f"{parent}/business-api-{timestamp}"
     env_backup = f"{root}/env.before"
     compose_backup = f"{root}/compose.before"
     kong_backup = f"{root}/kong.before"
-    protected_paths = [source_archive, env_backup, compose_backup, kong_backup]
-    ensure_absent = " && ".join(f"test ! -e {shlex.quote(path)}" for path in protected_paths)
-    archive_command = (
+    prepare_command = (
         "set -eu; umask 077; "
-        f"mkdir -p {shlex.quote(root)}; {ensure_absent}; "
-        f"test -d {shlex.quote(f'{server_dir}/business_api')}; "
-        f"tar -C {shlex.quote(server_dir)} -czf {shlex.quote(source_archive)} "
-        "business_api; "
-        f"sha256sum {shlex.quote(source_archive)}"
+        f"if test ! -d {shlex.quote(parent)}; then mkdir -m 0700 {shlex.quote(parent)}; fi; "
+        f"test ! -e {shlex.quote(root)}; mkdir -m 0700 {shlex.quote(root)}"
     )
-    completed = _ssh(values, archive_command, timeout=180)
+    completed = _ssh(values, prepare_command, timeout=60)
     if completed.returncode != 0:
         raise RuntimeError(
             (completed.stderr or completed.stdout or "").strip()
-            or "cannot preserve prior business_api source"
+            or "cannot create immutable rollback configuration directory"
         )
-    source_sha256 = _clean_sha256(
-        (completed.stdout or "").strip().split()[0] if completed.stdout else "",
-        field="prior business_api source archive",
-    )
-    _copy_remote_file(values, str(plan["env_path"]), env_backup)
-    _copy_remote_file(values, str(plan["compose_path"]), compose_backup)
-    _copy_remote_file(values, str(plan["kong_path"]), kong_backup)
+    configuration = {
+        "env": _preserve_remote_file(values, str(plan["env_path"]), env_backup),
+        "compose": _preserve_remote_file(
+            values,
+            str(plan["compose_path"]),
+            compose_backup,
+        ),
+        "kong": _preserve_remote_file(values, str(plan["kong_path"]), kong_backup),
+    }
     return {
         "root": root,
-        "source_archive": source_archive,
-        "source_sha256": source_sha256,
-        "env_backup": env_backup,
-        "compose_backup": compose_backup,
-        "kong_backup": kong_backup,
-        "timestamp": timestamp,
+        "configuration": configuration,
     }
+
+
+def _parse_prior_compose_runtime(
+    *,
+    compose_config_stdout: str,
+    container_inspect_stdout: str,
+    approved_current_image_ids: set[str],
+    approved_rollback_image_ids: set[str],
+) -> dict[str, Any]:
+    """Bind rollback to the exact pre-deploy Compose/runtime identity."""
+
+    try:
+        compose_config = json.loads(compose_config_stdout)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("pre-deploy compose config is not valid JSON") from exc
+    if not isinstance(compose_config, dict):
+        raise RuntimeError("pre-deploy compose config must be a JSON object")
+    raw_services = compose_config.get("services")
+    if not isinstance(raw_services, dict) or not raw_services:
+        raise RuntimeError("pre-deploy compose config has no services")
+    configured_services = sorted(str(service).strip() for service in raw_services)
+    if any(not re.fullmatch(r"[A-Za-z0-9_.-]+", service) for service in configured_services):
+        raise RuntimeError("pre-deploy compose config contains an invalid service name")
+    if not {"business_api", "kong"}.issubset(configured_services):
+        raise RuntimeError("pre-deploy rollback requires configured business_api and kong services")
+
+    approved = {
+        _clean_image_id(value, field="approved rollback/current image")
+        for value in approved_current_image_ids | approved_rollback_image_ids
+    }
+    if not approved:
+        raise RuntimeError("approved rollback/current image set is empty")
+
+    containers: list[dict[str, Any]] = []
+    projects: set[str] = set()
+    managed_counts: dict[str, int] = {}
+    for line in container_inspect_stdout.splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError("pre-deploy container inspection is not valid JSON") from exc
+        if not isinstance(row, dict):
+            raise RuntimeError("pre-deploy container inspection entry must be an object")
+        config = row.get("Config")
+        labels = config.get("Labels") if isinstance(config, dict) else None
+        if not isinstance(labels, dict):
+            raise RuntimeError("pre-deploy container is missing Compose labels")
+        service = str(labels.get("com.docker.compose.service") or "").strip()
+        project = str(labels.get("com.docker.compose.project") or "").strip()
+        if service not in configured_services or not project:
+            raise RuntimeError("pre-deploy container is outside the configured Compose identity")
+        image_id = _clean_image_id(row.get("Image"), field=f"pre-deploy {service} image")
+        if image_id not in approved:
+            raise RuntimeError(
+                f"pre-deploy service image is not in the approved rollback/current set: {service}"
+            )
+        state = row.get("State")
+        if not isinstance(state, dict) or not isinstance(state.get("Running"), bool):
+            raise RuntimeError(f"pre-deploy service running state is incomplete: {service}")
+        container_id = str(row.get("Id") or "").strip()
+        if not container_id:
+            raise RuntimeError(f"pre-deploy service container identity is incomplete: {service}")
+        projects.add(project)
+        if service in _MANAGED_PRODUCTION_SERVICES:
+            managed_counts[service] = managed_counts.get(service, 0) + 1
+            if managed_counts[service] > 1:
+                raise RuntimeError(
+                    f"pre-deploy managed service has ambiguous multiple containers: {service}"
+                )
+        containers.append(
+            {
+                "service": service,
+                "image_id": image_id,
+                "running": state["Running"],
+                "container_id_sha256": _text_sha256(container_id),
+            }
+        )
+    if not containers or len(projects) != 1:
+        raise RuntimeError("pre-deploy Compose project identity is missing or ambiguous")
+    required_runtime = {
+        str(row["service"]): bool(row["running"])
+        for row in containers
+        if str(row["service"]) in {"business_api", "kong"}
+    }
+    if required_runtime != {"business_api": True, "kong": True}:
+        raise RuntimeError("pre-deploy rollback requires running business_api and kong containers")
+    containers.sort(
+        key=lambda item: (
+            str(item["service"]),
+            str(item["image_id"]),
+            bool(item["running"]),
+            str(item["container_id_sha256"]),
+        )
+    )
+    return {
+        "project": next(iter(projects)),
+        "configured_services": configured_services,
+        "containers": containers,
+    }
+
+
+def _capture_prior_compose_runtime(
+    values: dict[str, str],
+    plan: dict[str, Any],
+    *,
+    approved_current_image_ids: set[str],
+    approved_rollback_image_ids: set[str],
+) -> dict[str, Any]:
+    server_dir = str(plan["server_dir"]).rstrip("/")
+    compose_file = Path(str(plan["compose_path"])).name
+    compose = f"compose -f {shlex.quote(compose_file)}"
+    prefix = f"cd {shlex.quote(server_dir)} && "
+    config_result = _ssh(
+        values,
+        prefix + _docker_cmd(f"{compose} config --format json"),
+        timeout=120,
+    )
+    if config_result.returncode != 0:
+        raise RuntimeError("cannot read pre-deploy Compose service identity")
+    inspect_command = (
+        f"{prefix}ids=$( {_docker_cmd(f'{compose} ps -aq')} ); "
+        'test -n "$ids" && ' + _docker_cmd("inspect --format '{{json .}}' $ids")
+    )
+    inspect_result = _ssh(values, inspect_command, timeout=120)
+    if inspect_result.returncode != 0:
+        raise RuntimeError("cannot read pre-deploy Compose container identity")
+    return _parse_prior_compose_runtime(
+        compose_config_stdout=config_result.stdout or "",
+        container_inspect_stdout=inspect_result.stdout or "",
+        approved_current_image_ids=approved_current_image_ids,
+        approved_rollback_image_ids=approved_rollback_image_ids,
+    )
+
+
+def _validate_rollback_runtime_readback(
+    *,
+    compose_config_stdout: str,
+    container_inspect_stdout: str,
+    expected_runtime: Mapping[str, Any],
+) -> None:
+    try:
+        config = json.loads(compose_config_stdout)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("rollback Compose config readback is not valid JSON") from exc
+    services = config.get("services") if isinstance(config, dict) else None
+    actual_services = sorted(str(value) for value in services) if isinstance(services, dict) else []
+    expected_services = sorted(str(value) for value in expected_runtime["configured_services"])
+    if actual_services != expected_services:
+        raise RuntimeError("rollback Compose service set does not match the pre-deploy snapshot")
+
+    project = str(expected_runtime["project"])
+    actual_states: list[dict[str, Any]] = []
+    for line in container_inspect_stdout.splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError("rollback container readback is not valid JSON") from exc
+        if not isinstance(row, dict):
+            raise RuntimeError("rollback container readback entry must be an object")
+        config_row = row.get("Config")
+        labels = config_row.get("Labels") if isinstance(config_row, dict) else None
+        if not isinstance(labels, dict) or labels.get("com.docker.compose.project") != project:
+            raise RuntimeError("rollback container project identity does not match")
+        service = str(labels.get("com.docker.compose.service") or "").strip()
+        image_id = _clean_image_id(row.get("Image"), field=f"rollback {service} image")
+        state = row.get("State")
+        if not isinstance(state, dict) or not isinstance(state.get("Running"), bool):
+            raise RuntimeError(f"rollback service running state is incomplete: {service}")
+        actual_states.append(
+            {
+                "service": service,
+                "image_id": image_id,
+                "running": state["Running"],
+            }
+        )
+    expected_states = [
+        {
+            "service": str(row["service"]),
+            "image_id": str(row["image_id"]),
+            "running": bool(row["running"]),
+        }
+        for row in expected_runtime["containers"]
+    ]
+    actual_states.sort(key=lambda row: (row["service"], row["image_id"], row["running"]))
+    expected_states.sort(key=lambda row: (row["service"], row["image_id"], row["running"]))
+    if actual_states != expected_states:
+        raise RuntimeError(
+            "rollback container service/image/running readback does not match pre-deploy snapshot"
+        )
+
+
+def _rollback_runtime_commands(
+    *,
+    rollback_compose: str,
+    prior_runtime: Mapping[str, Any],
+) -> tuple[str, ...]:
+    project = str(prior_runtime["project"])
+    configured_services = [str(value) for value in prior_runtime["configured_services"]]
+    containers = [dict(value) for value in prior_runtime["containers"]]
+    expected_states = sorted(
+        (
+            {
+                "service": str(row["service"]),
+                "image_id": str(row["image_id"]),
+                "running": bool(row["running"]),
+            }
+            for row in containers
+        ),
+        key=lambda row: (row["service"], row["image_id"], row["running"]),
+    )
+    old_managed = sorted(
+        {
+            str(row["service"])
+            for row in containers
+            if str(row["service"]) in _MANAGED_PRODUCTION_SERVICES
+        }
+    )
+    old_stopped = sorted(
+        {
+            str(row["service"])
+            for row in containers
+            if str(row["service"]) in _MANAGED_PRODUCTION_SERVICES and not bool(row["running"])
+        }
+    )
+    services_to_remove = sorted(set(_MANAGED_PRODUCTION_SERVICES) - set(old_managed))
+    preloaded_image_ids = sorted({str(row["image_id"]) for row in containers})
+    if not preloaded_image_ids:
+        raise RuntimeError("rollback runtime has no approved preloaded images")
+
+    expected_services_b64 = base64.b64encode(
+        json.dumps(configured_services, separators=(",", ":")).encode("utf-8")
+    ).decode("ascii")
+    expected_states_b64 = base64.b64encode(
+        json.dumps(expected_states, separators=(",", ":")).encode("utf-8")
+    ).decode("ascii")
+    config_verifier = shlex.quote(
+        "import base64,json,sys;"
+        "expected=json.loads(base64.b64decode(sys.argv[1]));"
+        "services=(json.load(sys.stdin).get('services') or {});"
+        "actual=sorted(str(value) for value in services);"
+        "raise SystemExit(0 if actual==expected else 1)"
+    )
+    runtime_verifier = shlex.quote(
+        "import base64,json,sys\n"
+        "expected=json.loads(base64.b64decode(sys.argv[1]))\n"
+        "project=sys.argv[2]\n"
+        "actual=[]\n"
+        "for line in sys.stdin:\n"
+        "    if not line.strip(): continue\n"
+        "    row=json.loads(line)\n"
+        "    labels=(row.get('Config') or {}).get('Labels') or {}\n"
+        "    if str(labels.get('com.docker.compose.project') or '') != project:\n"
+        "        raise SystemExit(1)\n"
+        "    state=row.get('State') or {}\n"
+        "    if not isinstance(state.get('Running'),bool): raise SystemExit(1)\n"
+        "    actual.append({'service':str(labels.get('com.docker.compose.service') or ''),"
+        "'image_id':str(row.get('Image') or '').lower(),"
+        "'running':state['Running']})\n"
+        "actual.sort(key=lambda row:(row['service'],row['image_id'],row['running']))\n"
+        "raise SystemExit(0 if actual==expected else 1)"
+    )
+    commands: list[str] = [
+        (
+            f"{_docker_cmd(f'{rollback_compose} config --format json')} | "
+            f"python3 -c {config_verifier} {shlex.quote(expected_services_b64)}"
+        ),
+        _docker_cmd(
+            "image inspect "
+            + " ".join(shlex.quote(image_id) for image_id in preloaded_image_ids)
+            + " >/dev/null"
+        ),
+    ]
+    for service in services_to_remove:
+        list_ids = _docker_cmd(
+            "ps -aq "
+            f"--filter label=com.docker.compose.project={shlex.quote(project)} "
+            f"--filter label=com.docker.compose.service={shlex.quote(service)}"
+        )
+        remove_ids = _docker_cmd("rm -f $ids")
+        commands.append(f'ids=$( {list_ids} ); test -z "$ids" || {remove_ids}')
+    if old_managed:
+        service_args = " ".join(shlex.quote(service) for service in old_managed)
+        commands.append(
+            _docker_cmd(
+                f"{rollback_compose} up -d --no-deps --no-build --pull never {service_args}"
+            )
+        )
+    if old_stopped:
+        stopped_args = " ".join(shlex.quote(service) for service in old_stopped)
+        commands.append(_docker_cmd(f"{rollback_compose} stop {stopped_args}"))
+    project_ids = _docker_cmd(f"{rollback_compose} ps -aq")
+    inspect = _docker_cmd("inspect --format '{{json .}}' $ids")
+    commands.append(
+        f'ids=$( {project_ids} ); test -n "$ids" && {inspect} | '
+        f"python3 -c {runtime_verifier} {shlex.quote(expected_states_b64)} "
+        f"{shlex.quote(project)}"
+    )
+    commands.append("printf '%s\\n' rollback-runtime-ready")
+    return tuple(commands)
+
+
+def _rollback_image_overlay(prior_runtime: Mapping[str, Any]) -> str:
+    managed_images: dict[str, str] = {}
+    for raw in prior_runtime["containers"]:
+        row = dict(raw)
+        service = str(row["service"])
+        if service not in _MANAGED_PRODUCTION_SERVICES:
+            continue
+        if service in managed_images:
+            raise RuntimeError(f"rollback image identity is ambiguous: {service}")
+        managed_images[service] = _clean_image_id(
+            row["image_id"],
+            field=f"rollback {service} image",
+        )
+    if "business_api" not in managed_images:
+        raise RuntimeError("rollback runtime is missing the business_api image")
+
+    lines = ["services:"]
+    for service in sorted(managed_images):
+        lines.extend((f"  {service}:", f'    image: "{managed_images[service]}"'))
+        if service == "business_api":
+            lines.extend(
+                (
+                    "    environment:",
+                    f'      BUSINESS_API_TRUSTED_PROXY_IPS: "{PRODUCTION_TRUSTED_PROXY_IP}"',
+                )
+            )
+    return "\n".join(lines) + "\n"
 
 
 def _rollback_payload(
     *,
     plan: dict[str, Any],
+    release_version: str,
     cutover_run_id: str,
     operator_identity: str,
     reopen: dict[str, Any],
     preserved: dict[str, Any],
+    prior_runtime: dict[str, Any],
+    release_source_binding: Mapping[str, Any],
     generated_at: datetime,
 ) -> dict[str, Any]:
     server_dir = str(plan["server_dir"]).rstrip("/")
-    source_archive = str(preserved["source_archive"])
-    source_sha256 = str(preserved["source_sha256"])
-    failed_source = f"{server_dir}/.costflow-rollback/business_api.failed-{preserved['timestamp']}"
-    trusted_proxy_overlay = (
-        f"{preserved['root']}/trusted-proxy-security.override.yml"
+    configuration = {name: dict(value) for name, value in dict(preserved["configuration"]).items()}
+    if set(configuration) != {"env", "compose", "kong"}:
+        raise RuntimeError("rollback configuration identity is incomplete")
+    trusted_proxy_overlay = f"{preserved['root']}/trusted-proxy-security.override.yml"
+    trusted_proxy_overlay_bytes = _rollback_image_overlay(prior_runtime).encode("utf-8")
+    trusted_proxy_overlay_sha256 = hashlib.sha256(trusted_proxy_overlay_bytes).hexdigest()
+    trusted_proxy_overlay_base64 = base64.b64encode(trusted_proxy_overlay_bytes).decode("ascii")
+    restore_commands = ["set -eu"]
+    targets = {
+        "env": str(plan["env_path"]),
+        "compose": str(plan["compose_path"]),
+        "kong": str(plan["kong_path"]),
+    }
+    for name in ("env", "compose", "kong"):
+        identity = configuration[name]
+        source = shlex.quote(str(identity.get("path") or ""))
+        target = shlex.quote(targets[name])
+        try:
+            size = int(identity["size"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise RuntimeError(f"rollback {name} size identity is invalid") from exc
+        if size < 0:
+            raise RuntimeError(f"rollback {name} size identity is invalid")
+        sha256 = _clean_sha256(identity.get("sha256"), field=f"rollback {name}")
+        size_value = shlex.quote(str(size))
+        sha_value = shlex.quote(sha256)
+        restore_commands.extend(
+            (
+                f"test -f {source}",
+                f"test \"$(wc -c < {source} | tr -d '[:space:]')\" = {size_value}",
+                f"test \"$(sha256sum {source} | awk '{{print $1}}')\" = {sha_value}",
+                f"cp {source} {target}",
+                f"test \"$(wc -c < {target} | tr -d '[:space:]')\" = {size_value}",
+                f"test \"$(sha256sum {target} | awk '{{print $1}}')\" = {sha_value}",
+            )
+        )
+    restore_commands.extend(
+        (
+            f"test ! -e {shlex.quote(trusted_proxy_overlay)}",
+            f"printf %s {shlex.quote(trusted_proxy_overlay_base64)} | base64 -d > "
+            f"{shlex.quote(trusted_proxy_overlay)}",
+            f'test "$(sha256sum {shlex.quote(trusted_proxy_overlay)} | '
+            f"awk '{{print $1}}')\" = {shlex.quote(trusted_proxy_overlay_sha256)}",
+        )
     )
-    trusted_proxy_overlay_bytes = TRUSTED_PROXY_ROLLBACK_OVERLAY.encode("utf-8")
-    trusted_proxy_overlay_sha256 = hashlib.sha256(
-        trusted_proxy_overlay_bytes
-    ).hexdigest()
-    trusted_proxy_overlay_base64 = base64.b64encode(
-        trusted_proxy_overlay_bytes
-    ).decode("ascii")
-    restore_remote_shell = (
-        "set -eu; "
-        f"test -f {shlex.quote(source_archive)}; "
-        f"test \"$(sha256sum {shlex.quote(source_archive)} | awk '{{print $1}}')\" = "
-        f"{shlex.quote(source_sha256)}; "
-        f"test ! -e {shlex.quote(failed_source)}; "
-        f"if test -e {shlex.quote(f'{server_dir}/business_api')}; then "
-        f"mv {shlex.quote(f'{server_dir}/business_api')} {shlex.quote(failed_source)}; fi; "
-        f"tar -C {shlex.quote(server_dir)} -xzf {shlex.quote(source_archive)}; "
-        f"cp {shlex.quote(str(preserved['env_backup']))} "
-        f"{shlex.quote(str(plan['env_path']))}; "
-        f"cp {shlex.quote(str(preserved['compose_backup']))} "
-        f"{shlex.quote(str(plan['compose_path']))}; "
-        f"cp {shlex.quote(str(preserved['kong_backup']))} "
-        f"{shlex.quote(str(plan['kong_path']))}; "
-        f"test ! -e {shlex.quote(trusted_proxy_overlay)}; "
-        f"printf %s {shlex.quote(trusted_proxy_overlay_base64)} | base64 -d > "
-        f"{shlex.quote(trusted_proxy_overlay)}; "
-        f"test \"$(sha256sum {shlex.quote(trusted_proxy_overlay)} | "
-        f"awk '{{print $1}}')\" = {shlex.quote(trusted_proxy_overlay_sha256)}"
-    )
+    restore_remote_shell = "; ".join(restore_commands)
     compose_file = Path(str(plan["compose_path"])).name
     rollback_compose = (
-        f"compose -f {shlex.quote(compose_file)} "
-        f"-f {shlex.quote(trusted_proxy_overlay)}"
+        f"compose -f {shlex.quote(compose_file)} -f {shlex.quote(trusted_proxy_overlay)}"
     )
     proxy_boundary_check = _trusted_proxy_topology_command(rollback_compose)
+    runtime_commands = _rollback_runtime_commands(
+        rollback_compose=rollback_compose,
+        prior_runtime=prior_runtime,
+    )
     restart_remote_shell = " && ".join(
         (
             "set -eu",
             f"cd {shlex.quote(server_dir)}",
             proxy_boundary_check,
-            _docker_cmd(
-                f"{rollback_compose} up -d --build "
-                "business_api diagnostics_retention"
-            ),
+            *runtime_commands[:-2],
             _docker_cmd(f"{rollback_compose} restart kong"),
             proxy_boundary_check,
             (
-                f"test \"$( {_docker_cmd(f'{rollback_compose} exec -T business_api printenv BUSINESS_API_TRUSTED_PROXY_IPS')} )\" "
+                f'test "$( {_docker_cmd(f"{rollback_compose} exec -T business_api printenv BUSINESS_API_TRUSTED_PROXY_IPS")} )" '
                 f"= {shlex.quote(PRODUCTION_TRUSTED_PROXY_IP)}"
             ),
+            *runtime_commands[-2:],
         )
     )
     migration_contracts = _migration_contracts()
     return {
         "schema": ROLLBACK_SCHEMA,
-        "release_version": "2.2.2",
+        "release_version": release_version,
         "generated_at": generated_at.isoformat(),
         "ready": True,
         "cutover_run_id": cutover_run_id,
         "operator_identity": operator_identity,
         "prior_business_api": {
-            "kind": "source_archive",
-            "remote_path": source_archive,
-            "sha256": source_sha256,
+            "kind": "approved_preloaded_images",
+            "image_ids": sorted(
+                {
+                    str(row["image_id"])
+                    for row in prior_runtime["containers"]
+                    if str(row["service"]) in _MANAGED_PRODUCTION_SERVICES
+                }
+            ),
+            "source_directory_required": False,
         },
-        "prior_remote_configuration": {
-            "env": str(preserved["env_backup"]),
-            "compose": str(preserved["compose_backup"]),
-            "kong": str(preserved["kong_backup"]),
+        "release_source_evidence": {
+            "scope": "local_only",
+            "binding": dict(release_source_binding),
         },
+        "prior_remote_configuration": configuration,
+        "prior_compose_runtime": prior_runtime,
         "trusted_proxy_security_overlay": {
             "remote_path": trusted_proxy_overlay,
             "sha256": trusted_proxy_overlay_sha256,
             "expected_kong_ip": PRODUCTION_TRUSTED_PROXY_IP,
         },
         "database_migrations": {
-            "ordered_versions": [
-                contract["version"] for contract in migration_contracts
-            ],
+            "ordered_versions": [contract["version"] for contract in migration_contracts],
             "contracts": [
                 {
                     "version": contract["version"],
@@ -1389,17 +2033,20 @@ def build_plan(values: dict[str, str], *, target: str) -> dict[str, Any]:
     }
 
 
-def _remote_release_binding_path(plan: dict[str, Any]) -> str:
-    server_dir = str(plan["server_dir"]).rstrip("/")
-    return f"{server_dir}/business_api/{_RELEASE_BINDING_REMOTE_NAME}"
-
-
 def _text_sha256(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
-def _parse_deployed_services(stdout: str) -> dict[str, dict[str, Any]]:
-    expected = {"business_api", "diagnostics_retention"}
+def _parse_deployed_services(
+    stdout: str,
+    *,
+    expected_image_id: str,
+) -> dict[str, dict[str, Any]]:
+    expected = set(_MANAGED_PRODUCTION_SERVICES)
+    approved_image_id = _clean_image_id(
+        expected_image_id,
+        field="approved deployed business image",
+    )
     services: dict[str, dict[str, Any]] = {}
     for line in stdout.splitlines():
         if not line.strip():
@@ -1424,9 +2071,16 @@ def _parse_deployed_services(stdout: str) -> dict[str, dict[str, Any]]:
         if not running:
             raise RuntimeError(f"deployed service is not running: {service}")
         container_id = str(payload.get("Id") or "").strip()
-        image_id = str(payload.get("Image") or "").strip()
+        image_id = _clean_image_id(
+            payload.get("Image"),
+            field=f"deployed {service} image",
+        )
         if not container_id or not image_id:
             raise RuntimeError(f"deployed service readback is incomplete: {service}")
+        if image_id != approved_image_id:
+            raise RuntimeError(
+                f"deployed service image does not match approved current image: {service}"
+            )
         trusted_proxy_verified = False
         if service == "business_api":
             env_rows = config.get("Env") if isinstance(config, dict) else None
@@ -1438,9 +2092,7 @@ def _parse_deployed_services(stdout: str) -> dict[str, dict[str, Any]]:
             if trusted_proxy_rows != [
                 f"BUSINESS_API_TRUSTED_PROXY_IPS={PRODUCTION_TRUSTED_PROXY_IP}"
             ]:
-                raise RuntimeError(
-                    "business_api trusted proxy environment readback is not exact"
-                )
+                raise RuntimeError("business_api trusted proxy environment readback is not exact")
             trusted_proxy_verified = True
         services[service] = {
             "running": True,
@@ -1449,8 +2101,29 @@ def _parse_deployed_services(stdout: str) -> dict[str, dict[str, Any]]:
             "trusted_proxy_verified": trusted_proxy_verified,
         }
     if set(services) != expected:
-        raise RuntimeError("container readback did not cover both deployed services")
+        raise RuntimeError("container readback did not cover all managed production services")
     return services
+
+
+def _managed_compose_image_references(stdout: str) -> dict[str, str]:
+    try:
+        payload = json.loads(stdout)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("managed Compose image configuration is not valid JSON") from exc
+    services = payload.get("services") if isinstance(payload, dict) else None
+    if not isinstance(services, dict):
+        raise RuntimeError("managed Compose image configuration has no services")
+
+    references: dict[str, str] = {}
+    for service in _MANAGED_PRODUCTION_SERVICES:
+        config = services.get(service)
+        reference = str(config.get("image") or "").strip() if isinstance(config, dict) else ""
+        if not _IMMUTABLE_IMAGE_REFERENCE_PATTERN.fullmatch(reference):
+            raise RuntimeError(
+                f"managed Compose service does not resolve to an immutable image: {service}"
+            )
+        references[service] = reference
+    return references
 
 
 def _migration_contracts() -> tuple[dict[str, str], ...]:
@@ -1504,11 +2177,7 @@ $costflow$;
 """.strip(),
             ]
         )
-    transaction = (
-        "begin;\n"
-        + "\n".join(migration_sql)
-        + "\ncommit;\n"
-    )
+    transaction = "begin;\n" + "\n".join(migration_sql) + "\ncommit;\n"
     encoded = base64.b64encode(transaction.encode("utf-8")).decode("ascii")
     return (
         "set -eu; "
@@ -1556,8 +2225,7 @@ _MIGRATION_SCHEMA_TOKENS = {
 }
 _MIGRATION_043_GENERATED_EXPRESSIONS = {
     "contract_match_code": (
-        "COALESCE(NULLIF(btrim(recognized_cost_code), ''::text), "
-        "btrim(cost_code), ''::text)"
+        "COALESCE(NULLIF(btrim(recognized_cost_code), ''::text), btrim(cost_code), ''::text)"
     ),
     "contract_match_section_code": (
         "CASE WHEN array_length(string_to_array(COALESCE(NULLIF("
@@ -1635,9 +2303,7 @@ def _parse_migration_readback(
     contracts: tuple[dict[str, str], ...],
 ) -> dict[str, Any]:
     observed_ledger = [
-        line.strip().split("|")
-        for line in ledger_stdout.splitlines()
-        if line.strip()
+        line.strip().split("|") for line in ledger_stdout.splitlines() if line.strip()
     ]
     expected_ledger = [
         [contract["version"], contract["filename"], contract["ledger_sha256"]]
@@ -1669,21 +2335,17 @@ def _parse_migration_readback(
     except json.JSONDecodeError as exc:
         raise RuntimeError("migration 043 SQL definition readback is invalid") from exc
     normalized_generated = {
-        str(key): _normalize_pg_definition(value)
-        for key, value in generated_definitions.items()
+        str(key): _normalize_pg_definition(value) for key, value in generated_definitions.items()
     }
     normalized_indexes = {
-        str(key): _normalize_pg_definition(value)
-        for key, value in index_definitions.items()
+        str(key): _normalize_pg_definition(value) for key, value in index_definitions.items()
     }
     if normalized_generated != _MIGRATION_043_GENERATED_EXPRESSIONS:
         raise RuntimeError("migration 043 generated expression identity mismatch")
     if normalized_indexes != _MIGRATION_043_INDEX_DEFINITIONS:
         raise RuntimeError("migration 043 index definition identity mismatch")
     observed = {
-        line
-        for line in schema_lines
-        if not line.startswith((generated_prefix, indexes_prefix))
+        line for line in schema_lines if not line.startswith((generated_prefix, indexes_prefix))
     }
     if observed != expected_schema_tokens:
         raise RuntimeError("ordered migration schema identity readback mismatch")
@@ -1698,9 +2360,7 @@ def _parse_migration_readback(
                 "schema_identity_sha256": _canonical_sha256(
                     sorted(_MIGRATION_SCHEMA_TOKENS[contract["version"]])
                 ),
-                "schema_identity_count": len(
-                    _MIGRATION_SCHEMA_TOKENS[contract["version"]]
-                ),
+                "schema_identity_count": len(_MIGRATION_SCHEMA_TOKENS[contract["version"]]),
             }
             for contract in contracts
         ],
@@ -1837,10 +2497,10 @@ def _deploy_build_restart_readback(
     plan: dict[str, Any],
     *,
     release_source_binding: dict[str, Any],
+    expected_business_image_id: str,
 ) -> tuple[list[StepResult], dict[str, Any]]:
     server_dir = str(plan["server_dir"]).rstrip("/")
     compose_file = Path(str(plan["compose_path"])).name
-    binding_path = _remote_release_binding_path(plan)
     command_receipts: list[dict[str, Any]] = []
 
     def run_remote(
@@ -1879,9 +2539,9 @@ def _deploy_build_restart_readback(
         timeout=120,
     )
     configured_services = {line.strip() for line in services_stdout.splitlines() if line.strip()}
-    required_services = {"business_api", "diagnostics_retention"}
+    required_services = set(_MANAGED_PRODUCTION_SERVICES)
     if not required_services.issubset(configured_services):
-        raise RuntimeError("compose config does not contain both required services")
+        raise RuntimeError("compose config does not contain all managed production services")
     trusted_proxy_terminal = run_remote(
         "verify:trusted-proxy-topology",
         remote_prefix + _trusted_proxy_topology_command(compose_command),
@@ -1889,6 +2549,49 @@ def _deploy_build_restart_readback(
     ).strip()
     if trusted_proxy_terminal != "trusted-proxy-ready":
         raise RuntimeError("trusted proxy topology preflight did not reach ready")
+
+    managed_config_stdout = run_remote(
+        "verify:managed-image-bindings",
+        f"{remote_prefix}{_docker_cmd(f'{compose_command} config --format json')}",
+        timeout=120,
+    )
+    managed_references = _managed_compose_image_references(managed_config_stdout)
+    approved_business_image_id = _clean_image_id(
+        expected_business_image_id,
+        field="approved current business image",
+    )
+    resolved_references: dict[str, str] = {}
+    for index, reference in enumerate(sorted(set(managed_references.values())), start=1):
+        image_id_stdout = run_remote(
+            f"verify:managed-image-id-{index}",
+            _docker_cmd("image inspect --format '{{.Id}}' " + shlex.quote(reference)),
+            timeout=120,
+        )
+        rows = [row.strip() for row in image_id_stdout.splitlines() if row.strip()]
+        if len(rows) != 1:
+            raise RuntimeError("managed Compose image ID readback is incomplete")
+        resolved_references[reference] = _clean_image_id(
+            rows[0],
+            field="managed Compose image readback",
+        )
+    for service, reference in managed_references.items():
+        if resolved_references[reference] != approved_business_image_id:
+            raise RuntimeError(
+                f"managed Compose service does not resolve to the approved current image: {service}"
+            )
+
+    image_list_command = _docker_cmd(f"{compose_command} config --images")
+    image_inspect_command = _docker_cmd("image inspect $images")
+    run_remote(
+        "deploy:verify-images",
+        (
+            f"{remote_prefix}"
+            f'images="$( {image_list_command} | sort -u )"; '
+            'test -n "$images"; '
+            f"{image_inspect_command} >/dev/null"
+        ),
+        timeout=300,
+    )
 
     migration_contracts = _migration_contracts()
     run_remote(
@@ -1900,8 +2603,7 @@ def _deploy_build_restart_readback(
         "migration:ledger-readback",
         (
             "docker exec supabase-db psql -X -At -v ON_ERROR_STOP=1 "
-            "-U postgres -d postgres -c "
-            + shlex.quote(_migration_ledger_readback_sql())
+            "-U postgres -d postgres -c " + shlex.quote(_migration_ledger_readback_sql())
         ),
         timeout=60,
     )
@@ -1909,8 +2611,7 @@ def _deploy_build_restart_readback(
         "migration:schema-readback",
         (
             "docker exec supabase-db psql -X -At -v ON_ERROR_STOP=1 "
-            "-U postgres -d postgres -c "
-            + shlex.quote(_migration_schema_readback_sql())
+            "-U postgres -d postgres -c " + shlex.quote(_migration_schema_readback_sql())
         ),
         timeout=60,
     )
@@ -1921,20 +2622,12 @@ def _deploy_build_restart_readback(
     )
 
     run_remote(
-        "deploy:build",
-        (
-            f"{remote_prefix}"
-            f"{_docker_cmd(f'{compose_command} build --pull business_api diagnostics_retention')}"
-        ),
-        timeout=1800,
-    )
-    run_remote(
         "deploy:quiesce-business-api",
         f"{remote_prefix}{_docker_cmd(f'{compose_command} stop business_api')}",
         timeout=300,
     )
     upgrade_compose_command = (
-        f"{compose_command} run --rm --no-deps business_api "
+        f"{compose_command} run --rm --no-deps --no-build --pull never business_api "
         "python -m business_api.vendor_match_key_upgrade"
     )
     upgrade_command = f"{remote_prefix}{_docker_cmd(upgrade_compose_command)}"
@@ -1949,7 +2642,7 @@ def _deploy_build_restart_readback(
         "deploy:restart",
         (
             f"{remote_prefix}"
-            f"{_docker_cmd(f'{compose_command} up -d --no-deps business_api diagnostics_retention')}"
+            f"{_docker_cmd(f'{compose_command} up -d --no-deps --no-build --pull never business_api projection_job_executor diagnostics_retention')}"
             f" && {_docker_cmd(f'{compose_command} restart kong')}"
         ),
         timeout=600,
@@ -1968,22 +2661,10 @@ def _deploy_build_restart_readback(
             timeout=600,
         )
     )
-    binding_stdout = run_remote(
-        "readback:release-binding",
-        f"cat {shlex.quote(binding_path)}",
-        timeout=60,
-    )
-    try:
-        remote_binding = json.loads(binding_stdout)
-    except json.JSONDecodeError as exc:
-        raise RuntimeError("remote release-source binding is not valid JSON") from exc
-    if remote_binding != release_source_binding:
-        raise RuntimeError("remote release-source binding does not match exact release H")
-
     docker_inspect = _docker_cmd("inspect --format '{{json .}}' $ids")
     inspect_command = (
         f"cd {shlex.quote(server_dir)} && "
-        f"ids=$( {_docker_cmd(f'{compose_command} ps -q business_api diagnostics_retention')} ); "
+        f"ids=$( {_docker_cmd(f'{compose_command} ps -q business_api projection_job_executor diagnostics_retention')} ); "
         'test -n "$ids" && '
         f"{docker_inspect}"
     )
@@ -1992,18 +2673,31 @@ def _deploy_build_restart_readback(
         inspect_command,
         timeout=120,
     )
-    services = _parse_deployed_services(inspect_stdout)
+    services = _parse_deployed_services(
+        inspect_stdout,
+        expected_image_id=expected_business_image_id,
+    )
     return (
         [
             _step(
                 "verify:compose",
                 "pass",
-                "compose contains business_api and diagnostics_retention",
+                "compose contains all managed production services",
             ),
             _step(
                 "verify:trusted-proxy-topology",
                 "pass",
                 "business_api trusts only the verified Kong proxy address",
+            ),
+            _step(
+                "verify:managed-image-bindings",
+                "pass",
+                "all managed Compose services resolve to the approved current image",
+            ),
+            _step(
+                "deploy:verify-images",
+                "pass",
+                "all compose images already exist on the production host",
             ),
             _step(
                 "migration:apply-042-044",
@@ -2015,7 +2709,6 @@ def _deploy_build_restart_readback(
                 "pass",
                 "ordered migration ledger and schema identity match 042 through 044",
             ),
-            _step("deploy:build", "pass", "fresh service images built with --pull"),
             _step(
                 "deploy:quiesce-business-api",
                 "pass",
@@ -2042,19 +2735,19 @@ def _deploy_build_restart_readback(
                 "post-restart full match-key verification is exact",
             ),
             _step(
-                "readback:release-binding",
+                "evidence:local-release-source",
                 "pass",
-                "remote source binding matches exact release H/tree/archive",
+                "exact H/tree/source archive retained only in local deployment evidence",
             ),
             _step(
                 "readback:containers",
                 "pass",
-                "both deployed services are running with image readback",
+                "all managed services run the exact approved current image",
             ),
         ],
         {
-            "release_source": remote_binding,
-            "release_source_path": binding_path,
+            "release_source": dict(release_source_binding),
+            "release_source_scope": "local_only",
             "services": services,
             "trusted_proxy_verified": True,
             "migration": migration_readback,
@@ -2075,6 +2768,16 @@ def apply_plan(
     operator_identity: str,
     public_8443_reopen_evidence: Path,
     production_backup_evidence: Path,
+    production_storage_evidence: Path,
+    restore_trust_policy: Path,
+    expected_cloud_authority_evidence_sha256: str,
+    expected_gpg_recipient_fingerprint: str,
+    expected_cloud_authority_signer_fingerprint: str,
+    expected_alert_receipt_signer_fingerprint: str,
+    expected_production_storage_evidence_sha256: str,
+    expected_current_image_ids: set[str],
+    expected_rollback_image_ids: set[str],
+    expected_business_image_id: str,
     rollback_evidence_out: Path,
     release_source_binding: dict[str, Any],
     generated_at: datetime | None = None,
@@ -2097,6 +2800,60 @@ def apply_plan(
     if created_at.tzinfo is None:
         raise ValueError("generated_at must include a timezone")
     created_at = created_at.astimezone(UTC)
+    storage_gate = _load_production_storage_gate(
+        production_storage_evidence,
+        expected_current_image_ids=expected_current_image_ids,
+        expected_rollback_image_ids=expected_rollback_image_ids,
+        restore_trust_policy=restore_trust_policy,
+        expected_cloud_authority_evidence_sha256=(expected_cloud_authority_evidence_sha256),
+        expected_gpg_recipient_fingerprint=expected_gpg_recipient_fingerprint,
+        expected_cloud_authority_signer_fingerprint=(expected_cloud_authority_signer_fingerprint),
+        expected_alert_receipt_signer_fingerprint=(expected_alert_receipt_signer_fingerprint),
+        expected_production_storage_evidence_sha256=(expected_production_storage_evidence_sha256),
+        now=created_at,
+    )
+    business_image_id = _clean_image_id(
+        expected_business_image_id,
+        field="expected business image",
+    )
+    if business_image_id not in set(storage_gate["images"]["current"]):
+        raise ValueError("expected business image is not in the approved current image set")
+    _require_service_image_bindings(
+        storage_gate,
+        dict.fromkeys(_MANAGED_PRODUCTION_SERVICES, business_image_id),
+    )
+    results.append(
+        _step(
+            "verify:production-storage-gate",
+            "pass",
+            "disk, dual-cloud freshness/hash and current/rollback images are ready",
+        )
+    )
+    business_image = _verify_prebuilt_business_image(
+        values,
+        image_reference=_immutable_business_image_reference(values),
+        expected_image_id=business_image_id,
+    )
+    results.append(
+        _step(
+            "verify:prebuilt-business-image",
+            "pass",
+            "preloaded immutable reference resolves to the approved current image id",
+        )
+    )
+    prior_runtime = _capture_prior_compose_runtime(
+        values,
+        plan,
+        approved_current_image_ids=set(storage_gate["images"]["current"]),
+        approved_rollback_image_ids=set(storage_gate["images"]["rollback"]),
+    )
+    results.append(
+        _step(
+            "verify:prior-compose-runtime",
+            "pass",
+            "pre-deploy services, container states and image ids are rollback-bound",
+        )
+    )
     preserved = _preserve_remote_rollback_bundle(
         values,
         plan,
@@ -2104,10 +2861,13 @@ def apply_plan(
     )
     rollback = _rollback_payload(
         plan=plan,
+        release_version=release_source_binding["release_version"],
         cutover_run_id=run_id,
         operator_identity=operator,
         reopen=reopen,
         preserved=preserved,
+        prior_runtime=prior_runtime,
+        release_source_binding=release_source_binding,
         generated_at=created_at,
     )
     _write_immutable_json(rollback_path, rollback)
@@ -2119,25 +2879,11 @@ def apply_plan(
         )
     )
 
-    _sync_business_api_dir(values)
-    results.append(_step("sync:business_api", "pass", "business_api directory synced to server"))
-    binding_path = _remote_release_binding_path(plan)
-    _upload_text(
-        values,
-        json.dumps(
-            release_source_binding,
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-        )
-        + "\n",
-        binding_path,
-    )
     results.append(
         _step(
-            "sync:release-binding",
+            "retain:local-release-source",
             "pass",
-            "exact H/tree/source-archive binding uploaded with application source",
+            "exact H/tree/source archive retained locally; no application source sent",
         )
     )
 
@@ -2147,7 +2893,7 @@ def apply_plan(
             _step(
                 "patch:env",
                 "pass",
-                f"updated remote env; rollback copy {preserved['env_backup']}",
+                f"updated remote env; rollback copy {preserved['configuration']['env']['path']}",
             )
         )
     else:
@@ -2161,7 +2907,7 @@ def apply_plan(
             _step(
                 "patch:compose",
                 "pass",
-                f"updated compose; rollback copy {preserved['compose_backup']}",
+                f"updated compose; rollback copy {preserved['configuration']['compose']['path']}",
             )
         )
     else:
@@ -2175,7 +2921,7 @@ def apply_plan(
             _step(
                 "patch:kong",
                 "pass",
-                f"updated kong route; rollback copy {preserved['kong_backup']}",
+                f"updated kong route; rollback copy {preserved['configuration']['kong']['path']}",
             )
         )
     else:
@@ -2185,8 +2931,11 @@ def apply_plan(
         values,
         plan,
         release_source_binding=release_source_binding,
+        expected_business_image_id=business_image_id,
     )
+    deployment_readback["business_image"] = business_image
     deployment_readback["production_prewrite_backup"] = production_backup
+    deployment_readback["production_storage_gate"] = storage_gate
     results.extend(deploy_steps)
     return results, rollback, deployment_readback
 
@@ -2201,6 +2950,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--operator-identity", default="")
     parser.add_argument("--public-8443-reopen-evidence", type=Path, default=None)
     parser.add_argument("--production-backup-evidence", type=Path, default=None)
+    parser.add_argument("--production-storage-evidence", type=Path, default=None)
+    parser.add_argument("--restore-trust-policy", type=Path, default=None)
+    parser.add_argument("--expected-cloud-authority-evidence-sha256", default="")
+    parser.add_argument("--expected-gpg-recipient-fingerprint", default="")
+    parser.add_argument("--expected-cloud-authority-signer-fingerprint", default="")
+    parser.add_argument("--expected-alert-receipt-signer-fingerprint", default="")
+    parser.add_argument("--expected-production-storage-evidence-sha256", default="")
+    parser.add_argument("--expected-current-image-id", action="append", default=[])
+    parser.add_argument("--expected-rollback-image-id", action="append", default=[])
+    parser.add_argument("--expected-business-image-id", default="")
     parser.add_argument("--rollback-evidence-out", type=Path, default=None)
     parser.add_argument("--expected-commit", default="")
     parser.add_argument("--expected-tree", default="")
@@ -2258,9 +3017,65 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if not args.i_understand_min_client_floor:
             raise SystemExit(
-                "MIN_CLIENT_VERSION production promotion requires "
-                "--i-understand-min-client-floor"
+                "MIN_CLIENT_VERSION production promotion requires --i-understand-min-client-floor"
             )
+        current_image_ids = _deployment_image_ids(
+            args.expected_current_image_id,
+            env_value=values.get("PHASE9_EXPECTED_CURRENT_IMAGE_IDS", ""),
+            option="--expected-current-image-id",
+        )
+        rollback_image_ids = _deployment_image_ids(
+            args.expected_rollback_image_id,
+            env_value=values.get("PHASE9_EXPECTED_ROLLBACK_IMAGE_IDS", ""),
+            option="--expected-rollback-image-id",
+        )
+        business_image_id = _deployment_business_image_id(
+            args.expected_business_image_id,
+            env_value=values.get("PHASE9_EXPECTED_BUSINESS_IMAGE_ID", ""),
+        )
+        restore_trust_policy = args.restore_trust_policy or (
+            Path(values["PHASE9_RESTORE_TRUST_POLICY"])
+            if values.get("PHASE9_RESTORE_TRUST_POLICY")
+            else None
+        )
+        if restore_trust_policy is None:
+            raise SystemExit("--restore-trust-policy is required with production promotion")
+        storage_gate = _load_production_storage_gate(
+            args.production_storage_evidence,
+            expected_current_image_ids=current_image_ids,
+            expected_rollback_image_ids=rollback_image_ids,
+            restore_trust_policy=restore_trust_policy,
+            expected_cloud_authority_evidence_sha256=_required_apply_value(
+                args.expected_cloud_authority_evidence_sha256
+                or values.get("PHASE9_EXPECTED_CLOUD_AUTHORITY_EVIDENCE_SHA256", ""),
+                option="--expected-cloud-authority-evidence-sha256",
+            ),
+            expected_gpg_recipient_fingerprint=_required_apply_value(
+                args.expected_gpg_recipient_fingerprint
+                or values.get("PHASE9_EXPECTED_GPG_RECIPIENT_FINGERPRINT", ""),
+                option="--expected-gpg-recipient-fingerprint",
+            ),
+            expected_cloud_authority_signer_fingerprint=_required_apply_value(
+                args.expected_cloud_authority_signer_fingerprint
+                or values.get("PHASE9_EXPECTED_CLOUD_AUTHORITY_SIGNER_FINGERPRINT", ""),
+                option="--expected-cloud-authority-signer-fingerprint",
+            ),
+            expected_alert_receipt_signer_fingerprint=_required_apply_value(
+                args.expected_alert_receipt_signer_fingerprint
+                or values.get("PHASE9_EXPECTED_ALERT_RECEIPT_SIGNER_FINGERPRINT", ""),
+                option="--expected-alert-receipt-signer-fingerprint",
+            ),
+            expected_production_storage_evidence_sha256=_required_apply_value(
+                args.expected_production_storage_evidence_sha256
+                or values.get("PHASE9_EXPECTED_PRODUCTION_STORAGE_EVIDENCE_SHA256", ""),
+                option="--expected-production-storage-evidence-sha256",
+            ),
+            now=datetime.now(UTC),
+        )
+        _require_service_image_bindings(
+            storage_gate,
+            dict.fromkeys(_MANAGED_PRODUCTION_SERVICES, business_image_id),
+        )
         # Resolve the exact SSH identity before the first remote operation.
         _ssh_base(values)
         report = promote_min_client_floor(
@@ -2269,6 +3084,8 @@ def main(argv: list[str] | None = None) -> int:
             feed_promotion_readback_path=args.feed_promotion_readback,
             operator_identity=args.operator_identity,
             business_api_base_url=args.business_api_base_url,
+            production_storage_gate=storage_gate,
+            expected_business_image_id=business_image_id,
         )
         _write_immutable_json(output_path, report)
         print(json.dumps(report, ensure_ascii=False, indent=2))
@@ -2276,6 +3093,10 @@ def main(argv: list[str] | None = None) -> int:
 
     rollback_binding: tuple[str, str, Path, Path, dict[str, Any]] | None = None
     release_source_binding: dict[str, Any] | None = None
+    current_image_ids: set[str] = set()
+    rollback_image_ids: set[str] = set()
+    business_image_id = ""
+    restore_trust_policy: Path | None = None
     if args.apply:
         if args.target != "prod":
             raise SystemExit("--apply only supports --target prod")
@@ -2320,6 +3141,52 @@ def main(argv: list[str] | None = None) -> int:
             ),
             business_scenario=args.business_scenario,
         )
+        current_image_ids = _deployment_image_ids(
+            args.expected_current_image_id,
+            env_value=values.get("PHASE9_EXPECTED_CURRENT_IMAGE_IDS", ""),
+            option="--expected-current-image-id",
+        )
+        rollback_image_ids = _deployment_image_ids(
+            args.expected_rollback_image_id,
+            env_value=values.get("PHASE9_EXPECTED_ROLLBACK_IMAGE_IDS", ""),
+            option="--expected-rollback-image-id",
+        )
+        business_image_id = _deployment_business_image_id(
+            args.expected_business_image_id,
+            env_value=values.get("PHASE9_EXPECTED_BUSINESS_IMAGE_ID", ""),
+        )
+        restore_trust_policy = args.restore_trust_policy or (
+            Path(values["PHASE9_RESTORE_TRUST_POLICY"])
+            if values.get("PHASE9_RESTORE_TRUST_POLICY")
+            else None
+        )
+        if restore_trust_policy is None:
+            raise SystemExit("--restore-trust-policy is required with --apply")
+        expected_cloud_authority_evidence_sha256 = _required_apply_value(
+            args.expected_cloud_authority_evidence_sha256
+            or values.get("PHASE9_EXPECTED_CLOUD_AUTHORITY_EVIDENCE_SHA256", ""),
+            option="--expected-cloud-authority-evidence-sha256",
+        )
+        expected_gpg_recipient_fingerprint = _required_apply_value(
+            args.expected_gpg_recipient_fingerprint
+            or values.get("PHASE9_EXPECTED_GPG_RECIPIENT_FINGERPRINT", ""),
+            option="--expected-gpg-recipient-fingerprint",
+        )
+        expected_cloud_authority_signer_fingerprint = _required_apply_value(
+            args.expected_cloud_authority_signer_fingerprint
+            or values.get("PHASE9_EXPECTED_CLOUD_AUTHORITY_SIGNER_FINGERPRINT", ""),
+            option="--expected-cloud-authority-signer-fingerprint",
+        )
+        expected_alert_receipt_signer_fingerprint = _required_apply_value(
+            args.expected_alert_receipt_signer_fingerprint
+            or values.get("PHASE9_EXPECTED_ALERT_RECEIPT_SIGNER_FINGERPRINT", ""),
+            option="--expected-alert-receipt-signer-fingerprint",
+        )
+        expected_production_storage_evidence_sha256 = _required_apply_value(
+            args.expected_production_storage_evidence_sha256
+            or values.get("PHASE9_EXPECTED_PRODUCTION_STORAGE_EVIDENCE_SHA256", ""),
+            option="--expected-production-storage-evidence-sha256",
+        )
         _ensure_apply_inputs(values, target=args.target)
         plan = build_plan(values, target=args.target)
         steps: list[StepResult] = [
@@ -2353,6 +3220,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.apply:
         assert rollback_binding is not None
         assert release_source_binding is not None
+        assert restore_trust_policy is not None
         run_id, operator, reopen_path, rollback_path, _ = rollback_binding
         applied_steps, rollback_payload, deployment_readback = apply_plan(
             values,
@@ -2361,6 +3229,20 @@ def main(argv: list[str] | None = None) -> int:
             operator_identity=operator,
             public_8443_reopen_evidence=reopen_path,
             production_backup_evidence=args.production_backup_evidence,
+            production_storage_evidence=args.production_storage_evidence,
+            restore_trust_policy=restore_trust_policy,
+            expected_cloud_authority_evidence_sha256=(expected_cloud_authority_evidence_sha256),
+            expected_gpg_recipient_fingerprint=expected_gpg_recipient_fingerprint,
+            expected_cloud_authority_signer_fingerprint=(
+                expected_cloud_authority_signer_fingerprint
+            ),
+            expected_alert_receipt_signer_fingerprint=(expected_alert_receipt_signer_fingerprint),
+            expected_production_storage_evidence_sha256=(
+                expected_production_storage_evidence_sha256
+            ),
+            expected_current_image_ids=current_image_ids,
+            expected_rollback_image_ids=rollback_image_ids,
+            expected_business_image_id=business_image_id,
             rollback_evidence_out=rollback_path,
             release_source_binding=release_source_binding,
         )
@@ -2387,8 +3269,8 @@ def main(argv: list[str] | None = None) -> int:
         report = {
             "schema": RELEASE_EVIDENCE_SCHEMA,
             "evidence_type": DEPLOYED_SOURCE_EVIDENCE_TYPE,
-            "release_version": "2.2.2",
-            "production_version": "2.2.2",
+            "release_version": release_source_binding["release_version"],
+            "production_version": release_source_binding["release_version"],
             "generated_at": generated_at,
             "terminal_status": "passed",
             "ready": True,
@@ -2399,28 +3281,20 @@ def main(argv: list[str] | None = None) -> int:
             "plan": public_plan,
             "deployment_readback": deployment_readback,
             "rollback_evidence": rollback_report,
-            "production_prewrite_backup": deployment_readback[
-                "production_prewrite_backup"
-            ],
+            "production_prewrite_backup": deployment_readback["production_prewrite_backup"],
             "artifacts": [
                 {
                     "label": "production_prewrite_backup",
-                    "path": deployment_readback["production_prewrite_backup"][
-                        "path"
-                    ],
-                    "size": deployment_readback["production_prewrite_backup"][
-                        "size"
-                    ],
-                    "sha256": deployment_readback[
-                        "production_prewrite_backup"
-                    ]["sha256"],
+                    "path": deployment_readback["production_prewrite_backup"]["path"],
+                    "size": deployment_readback["production_prewrite_backup"]["size"],
+                    "sha256": deployment_readback["production_prewrite_backup"]["sha256"],
                 },
                 {
                     "label": "deployment_rollback",
                     "path": rollback_report["path"],
                     "size": Path(rollback_report["path"]).stat().st_size,
                     "sha256": rollback_report["sha256"],
-                }
+                },
             ],
         }
     else:

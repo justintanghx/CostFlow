@@ -5,8 +5,8 @@
 -- 镜像表走 outbox/changes-feed, 从而可退役 Lane A。客户端侧已做(flag COSTFLOW_CELL_STATE_MIRROR, 默认关;
 -- 开时 cell_state 进 sync_engine.MIRROR_ENTITIES、挂 outbox 触发器只对本机 sync_dirty=1 的手改格开火)。
 --
--- ★只有在【确认要启用客户端 flag】时才跑本 SQL(默认关时不需要; Lane A 仍正常)。幂等可重跑。
--- 跑法(OrcaTerm): echo '<base64>' | base64 -d | sudo docker exec -i supabase-db psql -U postgres -d postgres -f -
+-- 历史迁移定义：生产环境禁止手工执行或粘贴编码 payload；仅允许通过
+-- storage gate、备份和 rollback 检查的受控迁移事务应用。
 --
 -- 前置: sync_hardening.sql 已跑(cf_stamp_server_time() 已定义)。
 

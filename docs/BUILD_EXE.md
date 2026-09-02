@@ -76,8 +76,9 @@ python scripts/bundle_ollama.py dist\CostFlow\ollama_runtime
 - 模型权重 / Ollama(MIT) 再分发的许可由 owner 把关（团队内部使用）。
 
 ## 2. 发布前清空数据（从空开始）
-- **云端**（不可逆；保留登录账号，只清 `public.cloud_*` 数据镜像表）：在 OrcaTerm 整行粘贴
-  `scripts/release_wipe_cloud.sql` 对应的 base64 一行（见交付报告里给的那条）。
+- **云端**（不可逆；保留登录账号，只清 `public.cloud_*` 数据镜像表）：
+  `scripts/release_wipe_cloud.sql` 只是受控数据清理输入，必须先通过备份/回滚和统一存储门禁，
+  由可审计的迁移任务执行。禁止在生产 shell 或 SQL 编辑器中手工粘贴执行。
 - **本地**：EXE 不打包任何数据库；首次运行在 `%APPDATA%\CostFlow` 自建空库。你**自己机器**上若有旧
   `%APPDATA%\CostFlow`（开发期遗留），发布前删掉该文件夹即可真正从空开始。
 

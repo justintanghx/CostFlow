@@ -1,0 +1,1903 @@
+{
+  "schema": "costflow.gate_s_backup_candidates.v1",
+  "collected_at": "2026-09-02T05:01:36+08:00",
+  "server_alias": "costflow-prod",
+  "collection_mode": "read_only",
+  "hash_rule": "For each group: UTF-8/LF rows path|size_bytes|mtime_epoch sorted ascending, final LF.",
+  "groups": {
+    "hourly": {
+      "cutoff_inclusive": "2026-08-31T05:01:36+08:00",
+      "expected_count": 312,
+      "expected_total_bytes": 6797886528,
+      "expected_sha256": "2737928d0979f4abea98dbc48f2f5bf54b47a2d734c432cdcdc5959e21fa3cb4",
+      "rows": [
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260815-040003.dump.tmp",
+          "size_bytes": 15737530,
+          "mtime_epoch": "1786763558.1030045550"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260815-050117.dump.tmp",
+          "size_bytes": 0,
+          "mtime_epoch": "1786741279.4113523930"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260815-063524.dump.tmp",
+          "size_bytes": 0,
+          "mtime_epoch": "1786746925.0758105930"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260815-070112.dump.tmp",
+          "size_bytes": 0,
+          "mtime_epoch": "1786748480.3402151470"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260815-091633.dump.tmp",
+          "size_bytes": 0,
+          "mtime_epoch": "1786756593.4135225420"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260815-101652.dump.tmp",
+          "size_bytes": 0,
+          "mtime_epoch": "1786760212.5421427960"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260815-120718.dump.tmp",
+          "size_bytes": 0,
+          "mtime_epoch": "1786766838.2117141310"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260815-160148.dump.tmp",
+          "size_bytes": 0,
+          "mtime_epoch": "1786780912.4490993280"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260818-060001.dump",
+          "size_bytes": 15741801,
+          "mtime_epoch": "1787004004.4045190050"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260818-070001.dump",
+          "size_bytes": 15741801,
+          "mtime_epoch": "1787007604.2192170590"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260818-080001.dump",
+          "size_bytes": 15741864,
+          "mtime_epoch": "1787011204.3769005140"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260818-090001.dump",
+          "size_bytes": 15742333,
+          "mtime_epoch": "1787014804.2735618180"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260818-100001.dump",
+          "size_bytes": 15742333,
+          "mtime_epoch": "1787018404.3700244010"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260818-110002.dump",
+          "size_bytes": 15743894,
+          "mtime_epoch": "1787022004.7216683230"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260818-120001.dump",
+          "size_bytes": 15745639,
+          "mtime_epoch": "1787025604.3133883770"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260818-130001.dump",
+          "size_bytes": 15745858,
+          "mtime_epoch": "1787029204.2942354270"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260818-140104.dump",
+          "size_bytes": 20783627,
+          "mtime_epoch": "1787042500.2142848000"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260818-150206.dump",
+          "size_bytes": 20783627,
+          "mtime_epoch": "1787042500.2142848000"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260818-163431.dump",
+          "size_bytes": 20783627,
+          "mtime_epoch": "1787042500.2582851090"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260818-170001.dump",
+          "size_bytes": 20789899,
+          "mtime_epoch": "1787043604.9528841160"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260818-180001.dump",
+          "size_bytes": 20789899,
+          "mtime_epoch": "1787047204.4695056630"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260818-190001.dump",
+          "size_bytes": 20789899,
+          "mtime_epoch": "1787050804.4690721830"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260818-200001.dump",
+          "size_bytes": 20789789,
+          "mtime_epoch": "1787054405.4469088240"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260818-210001.dump",
+          "size_bytes": 20789789,
+          "mtime_epoch": "1787058005.2870531860"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260818-220001.dump",
+          "size_bytes": 20789789,
+          "mtime_epoch": "1787061605.6970618310"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260818-230001.dump",
+          "size_bytes": 20789789,
+          "mtime_epoch": "1787065204.9184345180"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260819-000001.dump",
+          "size_bytes": 20790862,
+          "mtime_epoch": "1787068805.7723819250"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260819-010001.dump",
+          "size_bytes": 20791096,
+          "mtime_epoch": "1787072404.8649335710"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260819-020001.dump",
+          "size_bytes": 20791310,
+          "mtime_epoch": "1787076004.9723080350"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260819-030001.dump",
+          "size_bytes": 20791513,
+          "mtime_epoch": "1787079605.9599543330"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260819-040002.dump",
+          "size_bytes": 20791719,
+          "mtime_epoch": "1787083205.6959793030"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260819-050001.dump",
+          "size_bytes": 20791918,
+          "mtime_epoch": "1787086805.2019465600"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260819-060001.dump",
+          "size_bytes": 20792135,
+          "mtime_epoch": "1787090404.8106467490"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260819-070001.dump",
+          "size_bytes": 20792337,
+          "mtime_epoch": "1787094005.5791168930"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260819-080001.dump",
+          "size_bytes": 20792552,
+          "mtime_epoch": "1787097605.7887262860"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260819-090001.dump",
+          "size_bytes": 20836301,
+          "mtime_epoch": "1787101205.9102254820"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260819-100002.dump",
+          "size_bytes": 20837089,
+          "mtime_epoch": "1787104806.0631051260"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260819-120001.dump",
+          "size_bytes": 20837420,
+          "mtime_epoch": "1787112005.1833889190"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260819-130001.dump",
+          "size_bytes": 20837420,
+          "mtime_epoch": "1787115605.5130996630"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260819-142407.dump",
+          "size_bytes": 20844152,
+          "mtime_epoch": "1787120655.4072765650"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260819-150001.dump",
+          "size_bytes": 20844152,
+          "mtime_epoch": "1787122805.1153144280"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260819-160001.dump",
+          "size_bytes": 20844152,
+          "mtime_epoch": "1787126405.5919437710"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260819-170001.dump",
+          "size_bytes": 20844396,
+          "mtime_epoch": "1787130005.2372042340"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260819-180001.dump",
+          "size_bytes": 20844396,
+          "mtime_epoch": "1787133605.8983186770"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260819-190001.dump",
+          "size_bytes": 20844396,
+          "mtime_epoch": "1787137204.5951232700"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260819-200001.dump",
+          "size_bytes": 20844396,
+          "mtime_epoch": "1787140805.2964914320"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260819-210001.dump",
+          "size_bytes": 20844396,
+          "mtime_epoch": "1787144405.3408623210"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260819-220001.dump",
+          "size_bytes": 20844649,
+          "mtime_epoch": "1787148006.0098329670"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260819-230001.dump",
+          "size_bytes": 20844649,
+          "mtime_epoch": "1787151605.3469100920"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260820-000001.dump",
+          "size_bytes": 20844649,
+          "mtime_epoch": "1787155206.4318202870"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260820-010001.dump",
+          "size_bytes": 20844649,
+          "mtime_epoch": "1787158805.5656265900"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260820-020001.dump",
+          "size_bytes": 20844649,
+          "mtime_epoch": "1787162405.7920893700"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260820-030001.dump",
+          "size_bytes": 20844649,
+          "mtime_epoch": "1787166006.8627225630"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260820-040001.dump",
+          "size_bytes": 20844649,
+          "mtime_epoch": "1787169606.0916914160"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260820-050001.dump",
+          "size_bytes": 20844649,
+          "mtime_epoch": "1787173205.2923808630"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260820-060001.dump",
+          "size_bytes": 20844649,
+          "mtime_epoch": "1787176805.2757795550"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260820-070001.dump",
+          "size_bytes": 20844649,
+          "mtime_epoch": "1787180405.0176264810"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260820-080001.dump",
+          "size_bytes": 20844649,
+          "mtime_epoch": "1787184005.6391964150"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260820-090001.dump",
+          "size_bytes": 20844901,
+          "mtime_epoch": "1787187605.5250523670"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260820-100001.dump",
+          "size_bytes": 20844901,
+          "mtime_epoch": "1787191205.5607558200"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260820-110001.dump",
+          "size_bytes": 20844901,
+          "mtime_epoch": "1787194805.3301968090"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260820-120001.dump",
+          "size_bytes": 20844974,
+          "mtime_epoch": "1787198405.5318624090"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260820-130001.dump",
+          "size_bytes": 20844974,
+          "mtime_epoch": "1787202004.8654542150"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260820-140001.dump",
+          "size_bytes": 20845127,
+          "mtime_epoch": "1787205606.2992277420"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260820-150001.dump",
+          "size_bytes": 20845127,
+          "mtime_epoch": "1787209205.6526533650"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260820-160001.dump",
+          "size_bytes": 20845127,
+          "mtime_epoch": "1787212805.5139344930"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260820-170001.dump",
+          "size_bytes": 20845127,
+          "mtime_epoch": "1787216405.3835712750"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260820-180001.dump",
+          "size_bytes": 20845127,
+          "mtime_epoch": "1787220005.1606276830"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260820-190001.dump",
+          "size_bytes": 20845127,
+          "mtime_epoch": "1787223605.1975380210"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260820-200001.dump",
+          "size_bytes": 20845127,
+          "mtime_epoch": "1787227205.3944157000"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260820-210001.dump",
+          "size_bytes": 20845127,
+          "mtime_epoch": "1787230805.1911789350"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260820-220001.dump",
+          "size_bytes": 20845127,
+          "mtime_epoch": "1787234405.0358186090"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260820-230001.dump",
+          "size_bytes": 20845127,
+          "mtime_epoch": "1787238004.4810952290"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260821-000001.dump",
+          "size_bytes": 20845127,
+          "mtime_epoch": "1787241605.4534078060"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260821-010001.dump",
+          "size_bytes": 20845127,
+          "mtime_epoch": "1787245204.9697322750"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260821-020001.dump",
+          "size_bytes": 20845127,
+          "mtime_epoch": "1787248804.9180621610"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260821-030001.dump",
+          "size_bytes": 20845127,
+          "mtime_epoch": "1787252406.5945683460"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260821-040001.dump",
+          "size_bytes": 20845127,
+          "mtime_epoch": "1787256005.2434298180"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260821-050001.dump",
+          "size_bytes": 20845127,
+          "mtime_epoch": "1787259605.0200729010"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260821-060001.dump",
+          "size_bytes": 20845127,
+          "mtime_epoch": "1787263204.5804328270"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260821-070001.dump",
+          "size_bytes": 20845127,
+          "mtime_epoch": "1787266804.7087503490"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260821-080001.dump",
+          "size_bytes": 20845127,
+          "mtime_epoch": "1787270404.6415309070"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260821-090001.dump",
+          "size_bytes": 20845127,
+          "mtime_epoch": "1787274005.7101749580"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260821-100001.dump",
+          "size_bytes": 20845127,
+          "mtime_epoch": "1787277604.4823342920"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260821-110001.dump",
+          "size_bytes": 20845127,
+          "mtime_epoch": "1787281205.0429880290"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260821-120001.dump",
+          "size_bytes": 20845204,
+          "mtime_epoch": "1787284804.6396890940"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260821-130001.dump",
+          "size_bytes": 20845204,
+          "mtime_epoch": "1787288405.0443825620"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260821-140001.dump",
+          "size_bytes": 20845204,
+          "mtime_epoch": "1787292004.7328692160"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260821-150002.dump",
+          "size_bytes": 20845204,
+          "mtime_epoch": "1787295605.2814646230"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260821-160001.dump",
+          "size_bytes": 20845204,
+          "mtime_epoch": "1787299205.0103680260"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260821-170001.dump",
+          "size_bytes": 20845204,
+          "mtime_epoch": "1787302804.4509483360"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260821-180001.dump",
+          "size_bytes": 20845204,
+          "mtime_epoch": "1787306404.9435967200"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260821-190001.dump",
+          "size_bytes": 20845204,
+          "mtime_epoch": "1787310004.4486153550"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260821-200001.dump",
+          "size_bytes": 20845204,
+          "mtime_epoch": "1787313604.9693045260"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260821-210001.dump",
+          "size_bytes": 20845204,
+          "mtime_epoch": "1787317204.3858642550"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260821-220001.dump",
+          "size_bytes": 20845532,
+          "mtime_epoch": "1787320805.0548650100"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260821-230001.dump",
+          "size_bytes": 20846499,
+          "mtime_epoch": "1787324405.3510869430"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260822-000001.dump",
+          "size_bytes": 20846499,
+          "mtime_epoch": "1787328005.4876196330"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260822-010001.dump",
+          "size_bytes": 20846499,
+          "mtime_epoch": "1787331604.6762829680"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260822-020001.dump",
+          "size_bytes": 20846594,
+          "mtime_epoch": "1787335205.0802247670"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260822-030001.dump",
+          "size_bytes": 20846706,
+          "mtime_epoch": "1787338805.7644340100"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260822-040001.dump",
+          "size_bytes": 20846747,
+          "mtime_epoch": "1787342405.3928926460"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260822-050001.dump",
+          "size_bytes": 20846747,
+          "mtime_epoch": "1787346004.7014583680"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260822-060001.dump",
+          "size_bytes": 20846747,
+          "mtime_epoch": "1787349605.0819880510"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260822-070001.dump",
+          "size_bytes": 20846747,
+          "mtime_epoch": "1787353204.8624167780"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260822-080001.dump",
+          "size_bytes": 20846747,
+          "mtime_epoch": "1787356805.2503350830"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260822-090001.dump",
+          "size_bytes": 20846747,
+          "mtime_epoch": "1787360404.8869590140"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260822-100001.dump",
+          "size_bytes": 20847076,
+          "mtime_epoch": "1787364005.2471914430"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260822-110001.dump",
+          "size_bytes": 20850125,
+          "mtime_epoch": "1787367605.3396568530"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260822-120001.dump",
+          "size_bytes": 20850366,
+          "mtime_epoch": "1787371205.0120630250"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260822-130001.dump",
+          "size_bytes": 20851922,
+          "mtime_epoch": "1787374804.9604585670"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260822-140001.dump",
+          "size_bytes": 20852344,
+          "mtime_epoch": "1787378405.1372455950"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260822-150001.dump",
+          "size_bytes": 20852590,
+          "mtime_epoch": "1787382005.3541561210"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260822-160001.dump",
+          "size_bytes": 20852590,
+          "mtime_epoch": "1787385605.5110042990"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260822-170001.dump",
+          "size_bytes": 20852590,
+          "mtime_epoch": "1787389205.2358847120"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260822-180001.dump",
+          "size_bytes": 20852590,
+          "mtime_epoch": "1787392805.4167888930"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260822-190001.dump",
+          "size_bytes": 20852590,
+          "mtime_epoch": "1787396405.0255801610"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260822-200001.dump",
+          "size_bytes": 20853741,
+          "mtime_epoch": "1787400005.4539064830"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260822-210001.dump",
+          "size_bytes": 20853966,
+          "mtime_epoch": "1787403605.6102933230"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260822-220001.dump",
+          "size_bytes": 20854172,
+          "mtime_epoch": "1787407204.8509013660"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260822-230002.dump",
+          "size_bytes": 20854375,
+          "mtime_epoch": "1787410805.4676275190"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260823-000001.dump",
+          "size_bytes": 20854573,
+          "mtime_epoch": "1787414405.9243512020"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260823-010001.dump",
+          "size_bytes": 20854785,
+          "mtime_epoch": "1787418005.3090023680"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260823-020001.dump",
+          "size_bytes": 20854983,
+          "mtime_epoch": "1787421605.7091368260"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260823-030001.dump",
+          "size_bytes": 20854983,
+          "mtime_epoch": "1787425206.2135460710"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260823-040001.dump",
+          "size_bytes": 20854983,
+          "mtime_epoch": "1787428804.9657430530"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260823-050001.dump",
+          "size_bytes": 20854983,
+          "mtime_epoch": "1787432404.9337852870"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260823-060001.dump",
+          "size_bytes": 20854983,
+          "mtime_epoch": "1787436005.0738969680"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260823-070002.dump",
+          "size_bytes": 20854983,
+          "mtime_epoch": "1787439605.7776181990"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260823-080001.dump",
+          "size_bytes": 20854983,
+          "mtime_epoch": "1787443205.1499102590"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260823-090001.dump",
+          "size_bytes": 20854983,
+          "mtime_epoch": "1787446805.4541282540"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260823-100001.dump",
+          "size_bytes": 20855058,
+          "mtime_epoch": "1787450405.1710111180"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260823-110002.dump",
+          "size_bytes": 20855058,
+          "mtime_epoch": "1787454005.6592523930"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260823-120001.dump",
+          "size_bytes": 20855058,
+          "mtime_epoch": "1787457604.9599937330"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260823-130002.dump",
+          "size_bytes": 20855058,
+          "mtime_epoch": "1787461205.5085379830"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260823-140001.dump",
+          "size_bytes": 20855058,
+          "mtime_epoch": "1787464805.1366463850"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260823-150001.dump",
+          "size_bytes": 20855058,
+          "mtime_epoch": "1787468404.9292278950"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260823-160001.dump",
+          "size_bytes": 20855058,
+          "mtime_epoch": "1787472005.2777456920"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260823-170001.dump",
+          "size_bytes": 20855058,
+          "mtime_epoch": "1787475605.2342741710"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260823-180001.dump",
+          "size_bytes": 20855058,
+          "mtime_epoch": "1787479204.7428495170"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260823-190001.dump",
+          "size_bytes": 20855058,
+          "mtime_epoch": "1787482805.1434810180"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260823-200001.dump",
+          "size_bytes": 20855058,
+          "mtime_epoch": "1787486404.8882126310"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260823-210001.dump",
+          "size_bytes": 20855058,
+          "mtime_epoch": "1787490004.9489138930"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260823-220001.dump",
+          "size_bytes": 20855058,
+          "mtime_epoch": "1787493605.1732454270"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260823-230001.dump",
+          "size_bytes": 20855058,
+          "mtime_epoch": "1787497205.3093456990"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260824-000001.dump",
+          "size_bytes": 20855195,
+          "mtime_epoch": "1787500806.0656191010"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260824-010002.dump",
+          "size_bytes": 20859554,
+          "mtime_epoch": "1787504405.8060611890"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260824-020001.dump",
+          "size_bytes": 20862444,
+          "mtime_epoch": "1787508005.6459177440"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260824-030001.dump",
+          "size_bytes": 21322445,
+          "mtime_epoch": "1787511606.5344885240"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260824-040001.dump",
+          "size_bytes": 21776551,
+          "mtime_epoch": "1787515205.5028421850"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260824-050001.dump",
+          "size_bytes": 21776778,
+          "mtime_epoch": "1787518805.5265624040"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260824-060001.dump",
+          "size_bytes": 21776984,
+          "mtime_epoch": "1787522405.3826621960"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260824-070001.dump",
+          "size_bytes": 21777189,
+          "mtime_epoch": "1787526005.6789901410"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260824-080001.dump",
+          "size_bytes": 21777388,
+          "mtime_epoch": "1787529605.8193042360"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260824-090001.dump",
+          "size_bytes": 21777625,
+          "mtime_epoch": "1787533205.4924403430"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260824-100001.dump",
+          "size_bytes": 21778325,
+          "mtime_epoch": "1787536805.3535388510"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260824-110001.dump",
+          "size_bytes": 21778525,
+          "mtime_epoch": "1787540405.3660895090"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260824-120001.dump",
+          "size_bytes": 21778724,
+          "mtime_epoch": "1787544005.3747883680"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260824-130001.dump",
+          "size_bytes": 21778830,
+          "mtime_epoch": "1787547605.4031155550"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260824-142217.dump",
+          "size_bytes": 21780625,
+          "mtime_epoch": "1787552547.2530556860"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260824-150001.dump",
+          "size_bytes": 21787258,
+          "mtime_epoch": "1787554805.2045064860"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260824-160001.dump",
+          "size_bytes": 21789799,
+          "mtime_epoch": "1787558404.9493386700"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260824-170001.dump",
+          "size_bytes": 21791367,
+          "mtime_epoch": "1787562005.5021416530"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260824-180001.dump",
+          "size_bytes": 21791494,
+          "mtime_epoch": "1787565605.7631722210"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260824-190001.dump",
+          "size_bytes": 22701768,
+          "mtime_epoch": "1787569206.0717020160"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260824-200001.dump",
+          "size_bytes": 22702298,
+          "mtime_epoch": "1787572806.3122701410"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260824-210001.dump",
+          "size_bytes": 22702512,
+          "mtime_epoch": "1787576405.8173626770"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260824-220002.dump",
+          "size_bytes": 22702618,
+          "mtime_epoch": "1787580006.5624889940"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260824-230001.dump",
+          "size_bytes": 22702815,
+          "mtime_epoch": "1787583606.4188342770"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260825-000001.dump",
+          "size_bytes": 22702920,
+          "mtime_epoch": "1787587206.5035531290"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260825-010001.dump",
+          "size_bytes": 22703114,
+          "mtime_epoch": "1787590806.0920650180"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260825-020001.dump",
+          "size_bytes": 22703218,
+          "mtime_epoch": "1787594406.4642290560"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260825-030001.dump",
+          "size_bytes": 22703317,
+          "mtime_epoch": "1787598007.2121673390"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260825-040001.dump",
+          "size_bytes": 22703524,
+          "mtime_epoch": "1787601606.4402201700"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260825-050001.dump",
+          "size_bytes": 22703635,
+          "mtime_epoch": "1787605205.8448767530"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260825-060001.dump",
+          "size_bytes": 22703846,
+          "mtime_epoch": "1787608805.9936631920"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260825-070001.dump",
+          "size_bytes": 22703949,
+          "mtime_epoch": "1787612405.7822013820"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260825-080001.dump",
+          "size_bytes": 22704141,
+          "mtime_epoch": "1787616006.0306411410"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260825-090001.dump",
+          "size_bytes": 22704289,
+          "mtime_epoch": "1787619606.2820721390"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260825-100001.dump",
+          "size_bytes": 22704360,
+          "mtime_epoch": "1787623206.0588692790"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260825-110001.dump",
+          "size_bytes": 22704360,
+          "mtime_epoch": "1787626806.0599917570"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260825-120001.dump",
+          "size_bytes": 22704360,
+          "mtime_epoch": "1787630406.0446719320"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260825-130001.dump",
+          "size_bytes": 22704360,
+          "mtime_epoch": "1787634005.8373849650"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260825-140001.dump",
+          "size_bytes": 22704360,
+          "mtime_epoch": "1787637606.2261339020"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260825-150001.dump",
+          "size_bytes": 22704360,
+          "mtime_epoch": "1787641206.6065953670"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260825-160001.dump",
+          "size_bytes": 22704360,
+          "mtime_epoch": "1787644806.4795957650"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260825-170001.dump",
+          "size_bytes": 22704360,
+          "mtime_epoch": "1787648405.6895703260"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260825-180004.dump.tmp",
+          "size_bytes": 0,
+          "mtime_epoch": "1787652004.3945952810"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260825-190049.dump.tmp",
+          "size_bytes": 0,
+          "mtime_epoch": "1787655655.1918176960"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260825-201749.dump.tmp",
+          "size_bytes": 0,
+          "mtime_epoch": "1787660269.7901836520"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260825-213302.dump.tmp",
+          "size_bytes": 0,
+          "mtime_epoch": "1787664782.6594419460"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260825-220443.dump.tmp",
+          "size_bytes": 0,
+          "mtime_epoch": "1787666703.6798563100"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260825-230551.dump.tmp",
+          "size_bytes": 0,
+          "mtime_epoch": "1787670351.4172356100"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260826-022941.dump.tmp",
+          "size_bytes": 0,
+          "mtime_epoch": "1787682582.7397670290"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260826-080001.dump",
+          "size_bytes": 22701304,
+          "mtime_epoch": "1787702405.7319045120"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260826-090001.dump",
+          "size_bytes": 23059966,
+          "mtime_epoch": "1787706005.7684441630"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260826-100001.dump",
+          "size_bytes": 23059966,
+          "mtime_epoch": "1787709605.1291062690"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260826-110001.dump",
+          "size_bytes": 23059966,
+          "mtime_epoch": "1787713205.8216456330"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260826-120001.dump",
+          "size_bytes": 23059966,
+          "mtime_epoch": "1787716805.7061111250"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260826-130001.dump",
+          "size_bytes": 23059966,
+          "mtime_epoch": "1787720405.1747438030"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260826-140001.dump",
+          "size_bytes": 23059966,
+          "mtime_epoch": "1787724005.7915952730"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260826-150001.dump",
+          "size_bytes": 23059966,
+          "mtime_epoch": "1787727605.7842975670"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260826-160001.dump",
+          "size_bytes": 23059966,
+          "mtime_epoch": "1787731205.8967918820"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260826-170001.dump",
+          "size_bytes": 23059966,
+          "mtime_epoch": "1787734806.0019837110"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260826-180001.dump",
+          "size_bytes": 23059966,
+          "mtime_epoch": "1787738405.2384636510"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260826-190001.dump",
+          "size_bytes": 23059966,
+          "mtime_epoch": "1787742005.7668807460"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260826-200001.dump",
+          "size_bytes": 23059966,
+          "mtime_epoch": "1787745605.3915658690"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260826-210001.dump",
+          "size_bytes": 23059966,
+          "mtime_epoch": "1787749206.1722706620"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260826-220001.dump",
+          "size_bytes": 23059966,
+          "mtime_epoch": "1787752806.0178526040"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260826-230001.dump",
+          "size_bytes": 23059966,
+          "mtime_epoch": "1787756405.7192335950"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260827-000002.dump",
+          "size_bytes": 23059966,
+          "mtime_epoch": "1787760006.7790404630"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260827-010001.dump",
+          "size_bytes": 23059966,
+          "mtime_epoch": "1787763606.1547954770"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260827-021945.dump",
+          "size_bytes": 23060765,
+          "mtime_epoch": "1787768394.9546350940"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260827-030001.dump",
+          "size_bytes": 23060641,
+          "mtime_epoch": "1787770806.0665694100"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260827-040001.dump",
+          "size_bytes": 23061822,
+          "mtime_epoch": "1787774404.6582495290"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260827-050001.dump",
+          "size_bytes": 23061822,
+          "mtime_epoch": "1787778004.8588878220"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260827-060001.dump",
+          "size_bytes": 23061822,
+          "mtime_epoch": "1787781604.7858582290"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260827-070001.dump",
+          "size_bytes": 23061822,
+          "mtime_epoch": "1787785204.8416182720"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260827-080001.dump",
+          "size_bytes": 23061822,
+          "mtime_epoch": "1787788805.1177339780"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260827-090001.dump",
+          "size_bytes": 23063485,
+          "mtime_epoch": "1787792405.4944669100"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260827-100001.dump",
+          "size_bytes": 23063633,
+          "mtime_epoch": "1787796005.7673582270"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260827-110001.dump",
+          "size_bytes": 23063735,
+          "mtime_epoch": "1787799605.2318774060"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260827-120001.dump",
+          "size_bytes": 23065160,
+          "mtime_epoch": "1787803205.3489366190"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260827-130001.dump",
+          "size_bytes": 23066734,
+          "mtime_epoch": "1787806804.7293035580"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260827-140001.dump",
+          "size_bytes": 23067711,
+          "mtime_epoch": "1787810405.0699561960"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260827-150001.dump",
+          "size_bytes": 23071618,
+          "mtime_epoch": "1787814005.1867131230"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260827-160001.dump",
+          "size_bytes": 23071796,
+          "mtime_epoch": "1787817605.4396384020"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260827-170001.dump",
+          "size_bytes": 23072003,
+          "mtime_epoch": "1787821204.7888460870"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260827-180001.dump",
+          "size_bytes": 23072262,
+          "mtime_epoch": "1787824804.9541294680"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260827-190001.dump",
+          "size_bytes": 23072465,
+          "mtime_epoch": "1787828405.3785891420"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260827-200001.dump",
+          "size_bytes": 23072717,
+          "mtime_epoch": "1787832004.6110596010"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260827-210001.dump",
+          "size_bytes": 23072910,
+          "mtime_epoch": "1787835604.9027070630"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260827-220001.dump",
+          "size_bytes": 23073024,
+          "mtime_epoch": "1787839205.1155017560"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260827-230001.dump",
+          "size_bytes": 23073214,
+          "mtime_epoch": "1787842805.3883494580"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260828-000001.dump",
+          "size_bytes": 23073320,
+          "mtime_epoch": "1787846405.2723172110"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260828-010001.dump",
+          "size_bytes": 23073520,
+          "mtime_epoch": "1787850005.3846197230"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260828-020001.dump",
+          "size_bytes": 23073630,
+          "mtime_epoch": "1787853605.4846575820"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260828-030001.dump",
+          "size_bytes": 23073914,
+          "mtime_epoch": "1787857206.4571285140"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260828-040001.dump",
+          "size_bytes": 23074022,
+          "mtime_epoch": "1787860804.9129541420"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260828-050001.dump",
+          "size_bytes": 23074325,
+          "mtime_epoch": "1787864405.4085717390"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260828-060001.dump",
+          "size_bytes": 23074432,
+          "mtime_epoch": "1787868004.6681952200"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260828-070001.dump",
+          "size_bytes": 23074626,
+          "mtime_epoch": "1787871604.9084597570"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260828-080001.dump",
+          "size_bytes": 23074732,
+          "mtime_epoch": "1787875205.5689132430"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260828-090001.dump",
+          "size_bytes": 23075870,
+          "mtime_epoch": "1787878804.7929850750"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260828-100001.dump",
+          "size_bytes": 23076314,
+          "mtime_epoch": "1787882405.3813169670"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260828-110002.dump",
+          "size_bytes": 23076973,
+          "mtime_epoch": "1787886005.6860813150"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260828-120001.dump",
+          "size_bytes": 23077376,
+          "mtime_epoch": "1787889604.7227063210"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260828-130001.dump",
+          "size_bytes": 23077780,
+          "mtime_epoch": "1787893205.2348059570"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260828-140001.dump",
+          "size_bytes": 23078070,
+          "mtime_epoch": "1787896805.7393385730"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260828-150001.dump",
+          "size_bytes": 23075373,
+          "mtime_epoch": "1787900404.9793725240"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260828-160001.dump",
+          "size_bytes": 23075867,
+          "mtime_epoch": "1787904005.5879165680"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260828-170001.dump",
+          "size_bytes": 23077623,
+          "mtime_epoch": "1787907605.1845959370"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260828-180001.dump",
+          "size_bytes": 23077623,
+          "mtime_epoch": "1787911205.4173155560"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260828-190001.dump",
+          "size_bytes": 25117521,
+          "mtime_epoch": "1787914805.1294313030"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260828-200001.dump",
+          "size_bytes": 25117521,
+          "mtime_epoch": "1787918405.7087766430"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260828-210001.dump",
+          "size_bytes": 25117521,
+          "mtime_epoch": "1787922005.5240709360"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260828-220001.dump",
+          "size_bytes": 25117521,
+          "mtime_epoch": "1787925605.1719150790"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260828-230001.dump",
+          "size_bytes": 28390998,
+          "mtime_epoch": "1787929206.8438752110"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260829-000001.dump",
+          "size_bytes": 28391940,
+          "mtime_epoch": "1787932807.0079649560"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260829-010001.dump",
+          "size_bytes": 28391940,
+          "mtime_epoch": "1787936406.4602750790"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260829-020001.dump",
+          "size_bytes": 28391940,
+          "mtime_epoch": "1787940006.3721349980"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260829-030001.dump",
+          "size_bytes": 28392013,
+          "mtime_epoch": "1787943607.8315605120"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260829-040001.dump",
+          "size_bytes": 28392013,
+          "mtime_epoch": "1787947206.5985664690"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260829-050001.dump",
+          "size_bytes": 28392013,
+          "mtime_epoch": "1787950806.2978772000"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260829-060002.dump",
+          "size_bytes": 28392013,
+          "mtime_epoch": "1787954406.8573092790"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260829-070001.dump",
+          "size_bytes": 28392013,
+          "mtime_epoch": "1787958006.5210074740"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260829-080001.dump",
+          "size_bytes": 28392013,
+          "mtime_epoch": "1787961606.3363584020"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260829-090001.dump",
+          "size_bytes": 28392013,
+          "mtime_epoch": "1787965206.0597592560"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260829-100001.dump",
+          "size_bytes": 28392013,
+          "mtime_epoch": "1787968806.9277000700"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260829-110001.dump",
+          "size_bytes": 28392013,
+          "mtime_epoch": "1787972406.4118086640"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260829-120001.dump",
+          "size_bytes": 28392013,
+          "mtime_epoch": "1787976005.6996608580"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260829-130001.dump",
+          "size_bytes": 28392013,
+          "mtime_epoch": "1787979606.9596842390"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260829-140001.dump",
+          "size_bytes": 28392013,
+          "mtime_epoch": "1787983206.3513456750"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260829-150001.dump",
+          "size_bytes": 28392013,
+          "mtime_epoch": "1787986805.8551721100"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260829-160001.dump",
+          "size_bytes": 28392013,
+          "mtime_epoch": "1787990406.0594895900"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260829-170001.dump",
+          "size_bytes": 28392013,
+          "mtime_epoch": "1787994006.5953536750"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260829-180001.dump",
+          "size_bytes": 28392013,
+          "mtime_epoch": "1787997605.9712103010"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260829-190001.dump",
+          "size_bytes": 28392013,
+          "mtime_epoch": "1788001206.5432584090"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260829-200001.dump",
+          "size_bytes": 28392013,
+          "mtime_epoch": "1788004805.9310905450"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260829-210001.dump",
+          "size_bytes": 28392013,
+          "mtime_epoch": "1788008406.6787043440"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260829-220001.dump",
+          "size_bytes": 28392013,
+          "mtime_epoch": "1788012005.9745435040"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260829-230001.dump",
+          "size_bytes": 28392013,
+          "mtime_epoch": "1788015606.9945900310"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260830-000001.dump",
+          "size_bytes": 28392013,
+          "mtime_epoch": "1788019207.3302535730"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260830-010001.dump",
+          "size_bytes": 28392013,
+          "mtime_epoch": "1788022806.1177540440"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260830-020001.dump",
+          "size_bytes": 28392013,
+          "mtime_epoch": "1788026406.6453803020"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260830-030001.dump",
+          "size_bytes": 28392090,
+          "mtime_epoch": "1788030008.0293698130"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260830-040001.dump",
+          "size_bytes": 28392090,
+          "mtime_epoch": "1788033606.8368160600"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260830-050001.dump",
+          "size_bytes": 28392090,
+          "mtime_epoch": "1788037206.3399935050"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260830-060001.dump",
+          "size_bytes": 28392090,
+          "mtime_epoch": "1788040806.4394821450"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260830-070001.dump",
+          "size_bytes": 28393371,
+          "mtime_epoch": "1788044406.1109506670"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260830-080001.dump",
+          "size_bytes": 28393540,
+          "mtime_epoch": "1788048007.3627294460"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260830-090001.dump",
+          "size_bytes": 28393756,
+          "mtime_epoch": "1788051606.0629975360"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260830-100001.dump",
+          "size_bytes": 28393853,
+          "mtime_epoch": "1788055206.4225213200"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260830-110001.dump",
+          "size_bytes": 28395226,
+          "mtime_epoch": "1788058806.3143943350"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260830-120001.dump",
+          "size_bytes": 28395467,
+          "mtime_epoch": "1788062405.8903245940"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260830-130001.dump",
+          "size_bytes": 28396133,
+          "mtime_epoch": "1788066006.2064456380"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260830-140001.dump",
+          "size_bytes": 28396033,
+          "mtime_epoch": "1788069606.9147961210"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260830-150001.dump",
+          "size_bytes": 29214201,
+          "mtime_epoch": "1788073206.4465474870"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260830-160001.dump",
+          "size_bytes": 29215375,
+          "mtime_epoch": "1788076807.2144303200"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260830-170001.dump",
+          "size_bytes": 29219445,
+          "mtime_epoch": "1788080407.5263141420"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260830-180001.dump",
+          "size_bytes": 29220799,
+          "mtime_epoch": "1788084007.0427200410"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260830-190001.dump",
+          "size_bytes": 29220928,
+          "mtime_epoch": "1788087606.6951317450"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260830-200002.dump",
+          "size_bytes": 29221146,
+          "mtime_epoch": "1788091207.4514116920"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260830-210001.dump",
+          "size_bytes": 29221257,
+          "mtime_epoch": "1788094807.3234003170"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260830-220001.dump",
+          "size_bytes": 29221458,
+          "mtime_epoch": "1788098406.7393476990"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260830-230001.dump",
+          "size_bytes": 29221563,
+          "mtime_epoch": "1788102008.6592350260"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260831-000001.dump",
+          "size_bytes": 29223038,
+          "mtime_epoch": "1788105608.0071179560"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260831-010001.dump",
+          "size_bytes": 29224150,
+          "mtime_epoch": "1788109206.8869074290"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260831-020001.dump",
+          "size_bytes": 29224387,
+          "mtime_epoch": "1788112807.0908777860"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260831-030001.dump",
+          "size_bytes": 29225606,
+          "mtime_epoch": "1788116411.6825631960"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260831-040002.dump",
+          "size_bytes": 29225706,
+          "mtime_epoch": "1788120007.2218924400"
+        },
+        {
+          "path": "/opt/costflow/backups/hourly/costflow-20260831-050001.dump",
+          "size_bytes": 29226072,
+          "mtime_epoch": "1788123607.3612526700"
+        }
+      ]
+    },
+    "daily": {
+      "cutoff_inclusive": "2026-08-19T05:01:36+08:00",
+      "expected_count": 46,
+      "expected_total_bytes": 679877792,
+      "expected_sha256": "df653acfebd252a4af1dc5badc51b8991278dbaa6336d91a3d4578f5415e17c6",
+      "rows": [
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260704.dump",
+          "size_bytes": 7553880,
+          "mtime_epoch": "1783094402.2789513910"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260705.dump",
+          "size_bytes": 7564580,
+          "mtime_epoch": "1783180802.3685600900"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260706.dump",
+          "size_bytes": 7573952,
+          "mtime_epoch": "1783267202.2066860450"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260707.dump",
+          "size_bytes": 7581103,
+          "mtime_epoch": "1783353602.6427004390"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260708.dump",
+          "size_bytes": 15203179,
+          "mtime_epoch": "1783440003.6112902220"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260709.dump",
+          "size_bytes": 15222363,
+          "mtime_epoch": "1783526403.5928120920"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260710.dump",
+          "size_bytes": 15212504,
+          "mtime_epoch": "1783612803.7587696160"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260711.dump",
+          "size_bytes": 15224694,
+          "mtime_epoch": "1783699203.8742308460"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260712.dump",
+          "size_bytes": 15224694,
+          "mtime_epoch": "1783785603.7033299430"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260713.dump",
+          "size_bytes": 15227546,
+          "mtime_epoch": "1783872003.1171647180"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260714.dump",
+          "size_bytes": 15289431,
+          "mtime_epoch": "1783958403.6569757350"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260715.dump",
+          "size_bytes": 15292749,
+          "mtime_epoch": "1784044803.2015571110"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260716.dump",
+          "size_bytes": 15309267,
+          "mtime_epoch": "1784131203.9876851680"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260717.dump",
+          "size_bytes": 15309267,
+          "mtime_epoch": "1784217603.1567477160"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260718.dump",
+          "size_bytes": 15309267,
+          "mtime_epoch": "1784304003.8301688710"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260719.dump",
+          "size_bytes": 15309267,
+          "mtime_epoch": "1784390403.8210966030"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260720.dump",
+          "size_bytes": 15309267,
+          "mtime_epoch": "1784476803.8235755160"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260721.dump",
+          "size_bytes": 15309267,
+          "mtime_epoch": "1784563203.6406099090"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260722.dump",
+          "size_bytes": 15309267,
+          "mtime_epoch": "1784649603.7220539880"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260723.dump",
+          "size_bytes": 15309267,
+          "mtime_epoch": "1784736003.3386067030"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260724.dump",
+          "size_bytes": 15320946,
+          "mtime_epoch": "1784822403.1350975490"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260725.dump",
+          "size_bytes": 15321201,
+          "mtime_epoch": "1784908803.3150982880"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260726.dump",
+          "size_bytes": 15321201,
+          "mtime_epoch": "1784995203.9519007440"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260727.dump",
+          "size_bytes": 15321201,
+          "mtime_epoch": "1785081603.6939238490"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260728.dump",
+          "size_bytes": 15321201,
+          "mtime_epoch": "1785168003.4618457490"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260729.dump",
+          "size_bytes": 15321201,
+          "mtime_epoch": "1785254403.3261034420"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260730.dump",
+          "size_bytes": 15322185,
+          "mtime_epoch": "1785340803.6357734340"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260731.dump",
+          "size_bytes": 15322920,
+          "mtime_epoch": "1785427203.8700259070"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260801.dump",
+          "size_bytes": 15323714,
+          "mtime_epoch": "1785513603.8790032810"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260802.dump",
+          "size_bytes": 15323714,
+          "mtime_epoch": "1785600004.1886565990"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260803.dump",
+          "size_bytes": 15323714,
+          "mtime_epoch": "1785686404.3805139670"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260804.dump",
+          "size_bytes": 15324005,
+          "mtime_epoch": "1785772804.2291169130"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260805.dump",
+          "size_bytes": 15326870,
+          "mtime_epoch": "1785859203.7129804080"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260806.dump",
+          "size_bytes": 15330368,
+          "mtime_epoch": "1785945603.7062331430"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260807.dump",
+          "size_bytes": 15337111,
+          "mtime_epoch": "1786032004.4235111060"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260808.dump",
+          "size_bytes": 15337579,
+          "mtime_epoch": "1786118403.8990138330"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260809.dump",
+          "size_bytes": 15337579,
+          "mtime_epoch": "1786204804.2076809850"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260810.dump",
+          "size_bytes": 15337579,
+          "mtime_epoch": "1786291203.8527993850"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260811.dump",
+          "size_bytes": 15338089,
+          "mtime_epoch": "1786377604.5367413390"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260812.dump",
+          "size_bytes": 15335490,
+          "mtime_epoch": "1786464004.2143691880"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260813.dump",
+          "size_bytes": 15337509,
+          "mtime_epoch": "1786550404.7157483120"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260814.dump",
+          "size_bytes": 15339388,
+          "mtime_epoch": "1786636803.7815974860"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260815.dump",
+          "size_bytes": 15736245,
+          "mtime_epoch": "1786723204.3873308160"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260817.dump",
+          "size_bytes": 15739308,
+          "mtime_epoch": "1786896005.8827823390"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260818.dump",
+          "size_bytes": 15741801,
+          "mtime_epoch": "1786982403.8542683840"
+        },
+        {
+          "path": "/opt/costflow/backups/daily/costflow-20260819.dump",
+          "size_bytes": 20790862,
+          "mtime_epoch": "1787068805.8723819440"
+        }
+      ]
+    },
+    "legacy": {
+      "cutoff_inclusive": null,
+      "selection": "/home/ubuntu/backups/costflow-*.sql.gz captured at audit",
+      "expected_count": 14,
+      "expected_total_bytes": 530438373,
+      "expected_sha256": "d11832c77b9f2c5b2f2a781736f06256cc602dbb7d597ef421703fca31f3dafa",
+      "rows": [
+        {
+          "path": "/home/ubuntu/backups/costflow-20260819-030001.sql.gz",
+          "size_bytes": 28857325,
+          "mtime_epoch": "1787079609.1439532340"
+        },
+        {
+          "path": "/home/ubuntu/backups/costflow-20260820-030001.sql.gz",
+          "size_bytes": 28909760,
+          "mtime_epoch": "1787166010.1787738660"
+        },
+        {
+          "path": "/home/ubuntu/backups/costflow-20260821-030001.sql.gz",
+          "size_bytes": 28910599,
+          "mtime_epoch": "1787252409.2145862830"
+        },
+        {
+          "path": "/home/ubuntu/backups/costflow-20260822-030001.sql.gz",
+          "size_bytes": 28917408,
+          "mtime_epoch": "1787338808.8964552800"
+        },
+        {
+          "path": "/home/ubuntu/backups/costflow-20260823-030001.sql.gz",
+          "size_bytes": 28922071,
+          "mtime_epoch": "1787425208.9495646620"
+        },
+        {
+          "path": "/home/ubuntu/backups/costflow-20260824-030001.sql.gz",
+          "size_bytes": 29387821,
+          "mtime_epoch": "1787511609.0065052510"
+        },
+        {
+          "path": "/home/ubuntu/backups/costflow-20260825-030001.sql.gz",
+          "size_bytes": 30765445,
+          "mtime_epoch": "1787598010.0521862000"
+        },
+        {
+          "path": "/home/ubuntu/backups/costflow-20260827-030001.sql.gz",
+          "size_bytes": 31127743,
+          "mtime_epoch": "1787770808.4745855910"
+        },
+        {
+          "path": "/home/ubuntu/backups/costflow-20260828-030001.sql.gz",
+          "size_bytes": 31143660,
+          "mtime_epoch": "1787857208.5691427970"
+        },
+        {
+          "path": "/home/ubuntu/backups/costflow-20260829-030001.sql.gz",
+          "size_bytes": 36454243,
+          "mtime_epoch": "1787943610.1915756780"
+        },
+        {
+          "path": "/home/ubuntu/backups/costflow-20260830-030001.sql.gz",
+          "size_bytes": 36454252,
+          "mtime_epoch": "1788030010.3933854740"
+        },
+        {
+          "path": "/home/ubuntu/backups/costflow-20260831-030001.sql.gz",
+          "size_bytes": 37281796,
+          "mtime_epoch": "1788116412.5865691090"
+        },
+        {
+          "path": "/home/ubuntu/backups/costflow-20260901-030001.sql.gz",
+          "size_bytes": 66752032,
+          "mtime_epoch": "1788202822.1633135080"
+        },
+        {
+          "path": "/home/ubuntu/backups/costflow-20260902-030001.sql.gz",
+          "size_bytes": 86554218,
+          "mtime_epoch": "1788289231.1842773970"
+        }
+      ]
+    }
+  },
+  "execution_status": "BLOCKED",
+  "blockers": [
+    "two COS hourly uploads GREEN",
+    "one daily database+globals upload GREEN to COS and OneDrive",
+    "dual-cloud object listing and ciphertext hash readback GREEN",
+    "independent isolated restore from COS and OneDrive GREEN",
+    "explicit Gate-S approval",
+    "exact row existence/size/mtime and server identity drift check immediately before deletion"
+  ]
+}

@@ -1,0 +1,22 @@
+[Unit]
+Description=CostFlow storage and recovery watchdog
+After=docker.service
+OnFailure=costflow-backup-alert@%n
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+EnvironmentFile=/etc/costflow/backup.env
+ExecStart=/opt/costflow/backup_watchdog.sh
+TimeoutStartSec=3min
+PrivateTmp=true
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

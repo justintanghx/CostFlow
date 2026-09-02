@@ -13,6 +13,7 @@ openpyxl>=3.1.2
 xlwings>=0.31.0                  # Triggers VBA recalc + sheet writes
 rapidfuzz>=3.6.0                 # Fast fuzzy matching for project_map (item 5)
 keyring>=24.0                    # Securely store AI / Supabase API keys
+cryptography>=43.0               # Verify signed production restore attestations
 matplotlib>=3.8.0                # 付款视角柱线图 + 成本报告图表 (大改造III C)
 
 # --- 文档读取 (云端 AI 造价分析读附件; 2026-06-24 大改造) ---

@@ -19,51 +19,39 @@
   第一个管理员用启动名单 `ADMIN_USER_IDS` 兜底（角色还没写之前也能用）。
 - 不碰任何业务数据、不连数据库、不动 `cloud_*` 表 —— 只管账号。
 
-## 部署（一次 OrcaTerm 会话，约 10 分钟）
+## 生产部署（唯一受支持入口）
 
-> 下面命令在服务器上跑（OrcaTerm）。`<...>` 处按提示替换。把 `app.py` 等四个文件
-> （本文件夹）上传到服务器 Supabase 项目目录下的 `admin_service/`。
+生产服务器不接收源码、不构建镜像，也不接受手工修改 `.env`、Compose、Kong、SQL
+或直接重启作为正式部署。镜像必须在隔离环境完成构建与验证，并通过另一个明确批准的
+离线导入事务预加载。若 `admin_service/schema.sql` 尚未由受控迁移事务执行，本次部署
+必须停止；不能用本页命令临时补跑。
 
-1. **拿到第一个管理员的 user id**（justin）。建账号那次已经打印过；若忘了：
-   ```bash
-   curl -s "http://localhost:8000/auth/v1/admin/users" \
-     -H "apikey: $SERVICE_ROLE_KEY" -H "Authorization: Bearer $SERVICE_ROLE_KEY" \
-     | python3 -c "import sys,json;[print(u['id'],u['email']) for u in json.load(sys.stdin)['users']]"
-   ```
-   找到 `justin@costflow.local` 对应的 id。
+正式入口只有 `scripts/phase9_admin_service_hardening.py --apply`。它在首次远端 mutation
+之前验证：调用方批准的 storage-gate 文件 SHA-256、双云与恢复门禁、告警回执 signer、
+current/rollback 镜像集合和 admin 完整镜像 ID。随后候选配置必须解析到批准镜像；两文件
+替换由 `costflow.admin_config_transaction.v2` 持久事务日志保护。日志同时绑定原文件哈希与
+原运行容器的 Compose 项目、服务及完整镜像 ID；进程中断后先恢复并回读原运行态，或在
+候选态已经完成哈希验证时只完成事务提交。只有候选或原状态形成终态标记后，才精确移除
+本事务的备份文件和日志。失败时使用 `--no-deps --no-build --pull never` 恢复并回读
+原 Compose 项目和精确镜像 ID。
 
-2. **把 id 写进 .env**（Supabase 项目根的 `.env`），新增一行：
-   ```
-   ADMIN_USER_IDS=<justin的user_id>
-   ```
+```bash
+python scripts/phase9_admin_service_hardening.py --apply \
+  --expected-admin-image-id "$PHASE9_EXPECTED_ADMIN_IMAGE_ID" \
+  --production-storage-evidence production-storage-gate.json \
+  --expected-production-storage-evidence-sha256 "$PHASE9_EXPECTED_PRODUCTION_STORAGE_EVIDENCE_SHA256" \
+  --restore-trust-policy restore-trust-policy.json \
+  --expected-cloud-authority-evidence-sha256 "$PHASE9_EXPECTED_CLOUD_AUTHORITY_EVIDENCE_SHA256" \
+  --expected-gpg-recipient-fingerprint "$PHASE9_EXPECTED_GPG_RECIPIENT_FINGERPRINT" \
+  --expected-cloud-authority-signer-fingerprint "$PHASE9_EXPECTED_CLOUD_AUTHORITY_SIGNER_FINGERPRINT" \
+  --expected-alert-receipt-signer-fingerprint "$PHASE9_EXPECTED_ALERT_RECEIPT_SIGNER_FINGERPRINT" \
+  --expected-current-image-id "sha256:<each-approved-current-image-id>" \
+  --expected-rollback-image-id "sha256:<each-approved-rollback-image-id>" \
+  --json-out admin-service-hardening.json
+```
 
-   > 顺便确认 `.env` 里已有 `SERVICE_ROLE_KEY=...`（自建 Supabase 默认就有）。
-
-3. **建注册申请表**（一次性）：打开 Supabase Studio → SQL Editor，把
-   `admin_service/schema.sql` 全部内容粘进去 run 一次（建 `cloud_account_requests`
-   表，已开 RLS 锁死、只有管理助手能读写）。没装 Studio 也可在服务器上跑：
-   ```bash
-   docker compose exec -T db psql -U postgres -d postgres < admin_service/schema.sql
-   ```
-
-4. **把服务加进 docker-compose.yml**：照 `docker-compose.snippet.yml` 里的
-   `admin_service:` 块，粘到 Supabase `docker-compose.yml` 的 `services:` 下。
-
-5. **把路由加进 Kong**：照 `kong-route.snippet.yml`，粘到 `volumes/api/kong.yml`
-   的 `services:` 下（让客户端通过现有的 8443 TLS 访问，不用开新端口/新证书）。
-
-6. **起服务 + 重载 Kong**：
-   ```bash
-   docker compose up -d --build admin_service
-   docker compose restart kong
-   ```
-
-7. **自测**（在服务器上）：
-   ```bash
-   curl -sk https://localhost:8443/admin-api/health      # → {"ok":true,"configured":true}
-   ```
-
-部署完成后，桌面软件「账户 ▾ → 用户管理…」即可建号 / 重置密码 / 改角色。
+任何参数、门禁、候选镜像、运行态、探针或回滚读回失败都必须视为 RED；不要改用手工
+Compose 命令绕过。成功后再从桌面软件「账户 ▾ → 用户管理…」验证实际业务入口。
 
 ## 客户端怎么找到它
 

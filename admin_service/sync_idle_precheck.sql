@@ -1,7 +1,6 @@
--- CostFlow P1 空转预检 RPC (server-side) — owner 在服务器 db 容器内跑一次。
---
--- Where: OrcaTerm → `sudo docker exec -i supabase-db psql -U postgres -d postgres -f -`
---        (或把本文件内容粘进 Supabase Studio → SQL Editor)。幂等, 可重跑。
+-- CostFlow P1 空转预检 RPC 历史迁移定义。
+-- 生产环境禁止手工执行；仅允许受控迁移事务应用。SQL 保留用于迁移源审计
+-- 与隔离环境验证。
 --
 -- 配套客户端: cloud.py `any_changes_since` + sync_engine.py `_idle_precheck_says_no_changes`
 --   + flag `COSTFLOW_SYNC_IDLE_PRECHECK`(默认关; 本 SQL 跑完 + owner 真机验空转降幅后翻默认开)。

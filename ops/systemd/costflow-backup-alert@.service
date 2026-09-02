@@ -1,0 +1,18 @@
+[Unit]
+Description=CostFlow external alert for failed backup unit %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+EnvironmentFile=/etc/costflow/backup.env
+ExecStart=/opt/costflow/backup_alert.sh notify %i
+PrivateTmp=true
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+NoNewPrivileges=true

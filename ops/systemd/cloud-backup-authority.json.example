@@ -1,0 +1,45 @@
+{
+  "schema": "costflow.cloud_backup_authority.v1",
+  "captured_at": "REPLACE_WITH_PROVIDER_READBACK_TIME_RFC3339",
+  "valid_until": "REPLACE_WITH_APPROVED_EXPIRY_RFC3339",
+  "cos": {
+    "remote": "costflow-private-cos:REPLACE_PRIVATE_BUCKET/costflow-backups",
+    "backend": "s3",
+    "provider": "TencentCOS",
+    "authority_id": "REPLACE_WITH_TENCENT_ACCOUNT_AND_BUCKET_AUTHORITY",
+    "readback": {
+      "private_acl": {
+        "verified": false,
+        "value": "REPLACE_WITH_PROVIDER_READBACK",
+        "checked_at": "REPLACE_WITH_RFC3339",
+        "response_sha256": "REPLACE_WITH_FULL_SHA256_OF_SANITIZED_PROVIDER_RESPONSE"
+      },
+      "versioning": {
+        "verified": false,
+        "value": "REPLACE_WITH_PROVIDER_READBACK",
+        "checked_at": "REPLACE_WITH_RFC3339",
+        "response_sha256": "REPLACE_WITH_FULL_SHA256_OF_SANITIZED_PROVIDER_RESPONSE"
+      },
+      "server_side_encryption": {
+        "verified": false,
+        "value": "REPLACE_WITH_PROVIDER_READBACK",
+        "checked_at": "REPLACE_WITH_RFC3339",
+        "response_sha256": "REPLACE_WITH_FULL_SHA256_OF_SANITIZED_PROVIDER_RESPONSE"
+      }
+    }
+  },
+  "onedrive": {
+    "remote": "costflow-onedrive:CostFlowBackups",
+    "backend": "onedrive",
+    "provider": "MicrosoftOneDrive",
+    "authority_id": "REPLACE_WITH_MICROSOFT_TENANT_DRIVE_FOLDER_AUTHORITY",
+    "readback": {
+      "destination_identity": {
+        "verified": false,
+        "value": "REPLACE_WITH_PRIVATE_DESTINATION_IDENTITY_READBACK",
+        "checked_at": "REPLACE_WITH_RFC3339",
+        "response_sha256": "REPLACE_WITH_FULL_SHA256_OF_SANITIZED_PROVIDER_RESPONSE"
+      }
+    }
+  }
+}

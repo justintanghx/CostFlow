@@ -1,6 +1,6 @@
--- 全量数据上云 Part 1 — 11 张用户数据云端镜像表 (与本地 cloud_* 同款列)。
--- 在服务器 db 容器以 postgres 跑一次。幂等可重跑。首次跑出现 NOTICE does-not-exist-skipping = 正常。
---   sudo docker exec -i supabase-db psql -U postgres -d postgres -f - < admin_service/cloud_sync_user_data.sql
+-- 全量数据上云 Part 1 — 11 张用户数据云端镜像表历史迁移定义。
+-- 生产环境禁止手工执行；仅允许受控迁移事务应用。首次在隔离环境验证时
+-- 出现 NOTICE does-not-exist-skipping 属正常现象。
 --
 -- 这 11 张表本地已存在(schema v27), 这里建服务器端同款表 + RLS + 时间戳触发器, 让客户端镜像同步
 -- (与 cloud_off_process_cost / cloud_worker_master 等同一套机制) 把它们也带上云端、多机共享。

@@ -8,7 +8,7 @@
 | --- | --- |
 | **Audience** | Contributors, reviewers, AI agents and automated tools |
 | **Language** | English primary; bilingual UI terms in [§10.5 Glossary](#105-glossary) |
-| **Companion docs** | [`AGENTS.md`](../AGENTS.md), [`docs/SYMBOLS.md`](SYMBOLS.md), [`docs/ui_redesign/README.md`](ui_redesign/README.md) |
+| **Companion docs** | [`AGENTS.md`](../AGENTS.md), [`docs/STORAGE_LIFECYCLE_RUNBOOK.md`](STORAGE_LIFECYCLE_RUNBOOK.md), [`docs/SYMBOLS.md`](SYMBOLS.md), [`docs/ui_redesign/README.md`](ui_redesign/README.md) |
 | **Regeneration** | `python scripts/gen_docs.py` updates §8 and [`SYMBOLS.md`](SYMBOLS.md) |
 | **Verification** | `python scripts/gen_docs.py --check` (also in `check.ps1`, pre-commit, CI) |
 | **Verified against** | Device-private/migration SQLite `SCHEMA_VERSION=34`; PostgreSQL application ledger through migration 043; module counts from §8 autogen block |
@@ -54,16 +54,17 @@ flowchart TD
   q5 -- yes --> controllers["costflow/app/controllers/ mixin"]
   q5 -- no --> mw["costflow/app/main_window.py widget wiring ONLY"]
 ```
-**CodeGraph** (optional, see [`AGENTS.md`](../AGENTS.md) §7): prefer MCP tools
-(`codegraph_context`, `codegraph_search`, `codegraph_trace`, `codegraph_impact`)
-for call-chain and impact questions before broad file scans. Run `codegraph sync`
-after structural refactors. The `.codegraph/` directory may exist only on local
-machines.
+**Repository navigation:** start with `rg`, `docs/SYMBOLS.md`, and the curated
+entry points below. Local generated indexes such as `.codegraph/` are disposable
+developer caches, are not required to work on a replacement machine, and are not
+source or backup authority.
 **Detached worktree handoff rule:** if a handoff window opens in a detached
 worktree, check `git status --short --branch`, `git log -1 --oneline --decorate
-HEAD`, and `git rev-list --left-right --count HEAD...main` before doing any
-analysis. When the worktree is clean and simply behind local `main`, refresh
-with `git checkout --detach main` first. If it is dirty, ahead, or diverged,
+HEAD`, verify that `origin` resolves to `github.com`, and compare HEAD with the
+explicit handoff authority (normally a separately verified `origin/main`). Never
+replace a detached HEAD from local `main`: even a clean, behind checkout is an
+identity mismatch until its owner approves a rebaseline or a fresh worktree from
+the exact GitHub commit. If it is dirty, ahead, diverged, or evidence is missing,
 stop and report the blocker instead of guessing.
 **Key entry points**
 | Task | Start file | Key symbols |
@@ -1967,7 +1968,8 @@ The repository also retains narrower lanes for faster local feedback.
   flags for audit work; `scripts/profile-tests.ps1` profiles selected slow test
   files with per-file wall time and per-case duration output.
 ### Bug-fix acceptance discipline
-`AGENTS.md` §6.1 is binding for every bug fix. In short:
+[`AGENTS.md` §2](../AGENTS.md#2-minimal-implementation-workflow) and
+[`AGENTS.md` §3](../AGENTS.md#3-risk-driven-verification) bind every bug fix. In short:
 1. Always turn the bug into exact user-path acceptance criteria before coding.
 2. When a bug is reached through a button, right-click menu, dropdown, dialog,
    table edit, import/export, download or sync entry point, tests or validation
@@ -1982,7 +1984,9 @@ The repository also retains narrower lanes for faster local feedback.
 5. If authority, overwrite, permission, sync/import precedence or visible UI
    behavior has more than one plausible reading, ask before coding.
 ### Collect-all and evidence state gates
-`AGENTS.md` §6.2 binds release-evidence work. A production function name followed
+[`AGENTS.md` §3](../AGENTS.md#3-risk-driven-verification) and
+[`AGENTS.md` §5](../AGENTS.md#5-release-production-and-reporting) bind
+release-evidence work. A production function name followed
 by a test-only early-return branch is not real-path coverage. The observed
 FULL-CLOUD first-exit risks are verified directly at the shipping loops: all 14
 views, 10 jobs and 11 imports remain visited after early, middle and late
@@ -2386,11 +2390,26 @@ Historical migration/sync coverage retained for regression only:
 - The production application deploy defaults to a purely offline plan: no SSH,
   remote read or remote mutation occurs without `--apply`. Apply is production
   only and validates a clean exact commit/tree/source-archive binding plus
-  operator and rollback evidence before remote inspection; it then performs
-  Compose build/replacement/Kong restart and reads back both the deployed source
-  binding and running image identities. Production smoke covers Auth, Business
-  API, Admin API and AI Gateway with system-CA hostname verification and exits
-  nonzero on any blocking failure. `MIN_CLIENT_VERSION=2.2.2` is promoted only
+  operator and rollback evidence before remote inspection. Before its first
+  remote mutation it revalidates a fresh `costflow.production_storage_gate.v4`,
+  including the approved cloud-authority SHA-256, the operator-selected Ed25519
+  restore trust policy, dual-cloud backup/restore evidence, external-alert
+  readback, disk projection and exact current/rollback image sets. Production
+  never builds the Business image: `PHASE9_COSTFLOW_BUSINESS_IMAGE` must be an
+  immutable full image ID or repository digest, must resolve to the approved
+  `--expected-business-image-id`, and is started for the API, projection worker,
+  and diagnostics-retention worker with Compose `--no-build`. The deploy then
+  reads back the source binding and all three running image identities.
+  Admin configuration replacement is separately protected by a persistent v2
+  transaction that binds the original files and exact prior Compose/container/
+  image runtime, restores and reads that runtime back after interruption, and
+  retains its journal and exact backups until a verified candidate or original
+  terminal is durably finalized.
+  Production smoke covers Auth, Business API, Admin API and AI Gateway with
+  system-CA hostname verification and exits nonzero on any blocking failure.
+  The complete operational contract and mandatory storage-gate/deploy inputs are
+  in [`STORAGE_LIFECYCLE_RUNBOOK.md`](STORAGE_LIFECYCLE_RUNBOOK.md).
+  `MIN_CLIENT_VERSION=2.2.2` is promoted only
   after every version asset and the feed-last manifest have been fetched
   without cache and matched by size/hash; a partial upload can never raise the
   client floor. After post-promote smoke, the explicit
@@ -2598,16 +2617,17 @@ This project is maintained by changing code through AI assistants. To keep the
 codebase and this document from drifting, every change — by any AI or human —
 MUST follow [`AGENTS.md`](../AGENTS.md). Start with [§0.5 AI onboarding](#05-ai-and-contributor-onboarding)
 for navigation. In short:
-1. Put new code in the right place (see the decision tree in `AGENTS.md`); never
+1. Put new code in the right place (see [`AGENTS.md` §1](../AGENTS.md#1-product-and-code-boundaries)); never
    add feature logic to the `CostFlow.py` launcher.
 2. Add/update tests for the change (see [§9 coverage matrix](#9-testing-logic)).
-3. Run `python scripts/gen_docs.py` (updates §8 and [`SYMBOLS.md`](SYMBOLS.md))
-   and update narrative sections when [`AGENTS.md` §3.1](../AGENTS.md#31-narrative-docs-trigger-based)
-   triggers apply (not every refactor needs a narrative edit).
+3. Run `python scripts/gen_docs.py` after the final `costflow/` shape is stable
+   (updates §8 and [`SYMBOLS.md`](SYMBOLS.md)); update narrative sections when
+   public or operating behavior changes, not for every private refactor.
 4. Run `powershell -File scripts/check.ps1`; if it fails, fix and re-run until
    green.
-5. Report what changed, the test result, and include the **Documentation** block
-   from [`AGENTS.md` §5](../AGENTS.md#5-report-back) (autogen status + narrative
-   updates or N/A with reason).
-Also follow [`AGENTS.md`](../AGENTS.md) §6 (coding behavior) and §7
-(CodeGraph/MCP, optional).
+5. Report what changed, test results, documentation status, exact Git identity,
+   applicable artifact/backup/rollback identity, and residual risks as required by
+   [`AGENTS.md` §5](../AGENTS.md#5-release-production-and-reporting).
+6. Follow [`AGENTS.md` §4](../AGENTS.md#4-resource-lifecycle-and-replaceable-development-machines)
+   and [`STORAGE_LIFECYCLE_RUNBOOK.md`](STORAGE_LIFECYCLE_RUNBOOK.md) when closing
+   a task, retiring a worktree, cleaning storage, or proving machine replacement.

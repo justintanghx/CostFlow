@@ -47,7 +47,8 @@ python scripts/scaffold_table.py spec.json
 照现有主数据视角（`worker_roster` / `contract_ledger`）：在 `grid_columns.py` 加 `ViewMode` + 列定义；在 `editing.py` 加 `_v2_save_<name>_field(...)` 内联编辑（调 ⑦）。
 
 ### 5. 服务器建表
-把生成的 `admin_service/cloud_<name>.sql` 在服务器 OrcaTerm 跑一次（建云端镜像表 + RLS + 时间戳触发器）。
+将生成的 `admin_service/cloud_<name>.sql` 纳入受控迁移，先在生产等价的 PostgreSQL
+环境演练，再通过统一部署门禁执行。禁止在生产 shell 或 SQL 编辑器中手工粘贴执行。
 
 ### 6. 测试 + CI 五步绿后提交。
 

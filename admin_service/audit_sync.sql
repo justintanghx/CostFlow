@@ -1,8 +1,6 @@
--- CostFlow 审计账上云表 (审计重做 Step2) — 在服务器 db 容器内以 postgres 跑一次。
---
--- Where: OrcaTerm →
---   sudo docker exec -i supabase-db psql -U postgres -d postgres -f - < admin_service/audit_sync.sql
---   (或把本文件内容粘进 Supabase Studio → SQL Editor)。幂等, 可重跑。
+-- CostFlow 审计账上云表 (审计重做 Step2) 历史迁移定义。
+-- 生产环境禁止手工执行本文件；只能由通过 storage gate、备份及 rollback
+-- 检查的受控迁移事务应用。SQL 保留用于迁移源审计与隔离环境验证。
 --
 -- 作用: 让各台机器**汇总全员**的改动记录(「修改记录」/「管理日志」/「单元格历史」)。客户端把本机新
 --       产生的审计行追加推到本表(按 uid 去重 upsert); 别机拉到、按 uid 去重插入 → 各机看到所有人的
@@ -93,13 +91,8 @@ begin
 end
 $$;
 
--- 裁剪调度(任选其一, owner 在 OrcaTerm 设一次):
---   A) pg_cron(若 Supabase 装了): 每天 03:00 跑一次
---      select cron.schedule('cloud_audit_prune_daily', '0 3 * * *',
---                           $$ select public.cloud_audit_prune(90) $$);
---   B) 系统 cron(没装 pg_cron 时): 在服务器 crontab 加一行
---      0 3 * * * sudo docker exec supabase-db psql -U postgres -d postgres -c "select public.cloud_audit_prune(90)"
---   想改保留期: 把 90 改成想要的天数(180=半年, 365=一年)。
+-- 生产裁剪调度由受控 diagnostics-retention worker 管理；禁止从本文件创建
+-- pg_cron 或主机 cron。函数保留供受控迁移和隔离验证使用。
 
 -- 验证:
 --   select count(*) from public.cloud_audit_log;                                   -- 应为 0(刚建)

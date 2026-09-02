@@ -25,8 +25,13 @@
 
 > 配额=**实际打供应商的次数**(缓存命中免费);采用乐观计数,失败/超限会少量多计,≤10 人规模可忽略。
 
-## 部署(由"登录/服务器"窗口做)
-**1) 环境变量**(provision 时注入,**别写进镜像/compose 明文**,用 env_file 或 secrets):
+## 部署（统一受控流程）
+
+生产机不接收源码、不构建镜像，也不接受窗口或 shell 手工 apply。先在离线构建环境产生内容寻址的
+镜像，再按 [`admin_service/ai_gateway_deploy.md`](../admin_service/ai_gateway_deploy.md) 通过统一存储、
+备份、回滚与镜像身份门禁部署。
+
+**1) 环境变量**（provision 时注入，**别写进镜像/compose 明文**，用 root-only env_file 或 secrets）:
 ```
 # AI 供应商 key
 ZHIPU_API_KEY=        DASHSCOPE_API_KEY=     DEEPSEEK_API_KEY=
@@ -40,17 +45,25 @@ LIMIT_TRANSLATE=50000  LIMIT_VISION=100  LIMIT_CHAT=200
 VISION_PROVIDERS=glm,qwen   CHAT_PROVIDERS=deepseek,glm   TRANSLATE_PROVIDERS=tencent,glm
 VISION_CROSS_CHECK=0
 ```
-**2) compose 片段**(挂 Supabase 网络,开机自启):
+**2) compose 片段**（只展示所需服务形状；实际值由受控部署交易注入）:
 ```yaml
   ai-gateway:
-    build: ./ai_gateway        # 或用已构建镜像
+    image: ${COSTFLOW_AI_GATEWAY_IMAGE:?immutable image digest is required}
     container_name: ai-gateway
     restart: unless-stopped
-    env_file: ./ai_gateway/.env   # 上面那些变量
-    networks: [default]           # 与 db/kong 同网络,才能解析 db:5432 / kong:8000
+    env_file: /etc/costflow/ai-gateway.env
+    networks: [default]
     expose: ["8080"]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 ```
-**3) Kong 路由**(声明式 kong.yml 加一条,改前备份):
+`image` 必须是已预加载、校验过的不可变 digest；生产重启只允许 `--no-build --pull never`，
+并回读运行容器的精确镜像 ID。
+
+**3) Kong 路由**（作为同一受控部署交易的输入，不单独手工修改）:
 ```yaml
   - name: ai-gateway
     url: http://ai-gateway:8080

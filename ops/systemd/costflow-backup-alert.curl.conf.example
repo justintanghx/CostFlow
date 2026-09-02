@@ -1,0 +1,5 @@
+# Install as /etc/costflow/backup-alert.curl.conf owned by root:root, mode 0600.
+# This template is deliberately unusable. Replace the endpoint and add any
+# provider-required authentication header. Never commit the populated file.
+url = "REPLACE_WITH_EXTERNAL_ALERT_WEBHOOK"
+# header = "Authorization: Bearer REPLACE_WITH_SECRET"

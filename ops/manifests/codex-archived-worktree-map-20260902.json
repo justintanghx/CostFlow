@@ -1,0 +1,720 @@
+{
+  "schema": "costflow.codex_archived_worktree_map.v1",
+  "captured_at": "2026-09-01T21:59:35.317Z",
+  "privacy": "Exact task IDs and titles are retained only in local approval evidence; this tracked map stores SHA-256 task IDs.",
+  "row_count": 89,
+  "rows": [
+    {
+      "thread_id_sha256": "d252b2d519df5e79231922e274a1ff91a5814fe2b86ecea74780bbcc144d573a",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1788286627
+    },
+    {
+      "thread_id_sha256": "bbb2e2ae088d74f3e88d1f788e7144cfbbc72ec3f3fd8abf7834287b63569f52",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1787706800
+    },
+    {
+      "thread_id_sha256": "fa1af26cf862886dfca9bdcc021efbe1897ae8005589fdef03cae79d8babe459",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1786533097
+    },
+    {
+      "thread_id_sha256": "c2e99e54b9db4b4f3f56c44eeed54f4b4ea6f76b24d1a97c8d68bae572d64afe",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1785754897
+    },
+    {
+      "thread_id_sha256": "4860db7f363e048335a903a760fbdae5679d64292af94ca71988ecdef1a3a478",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1785735232
+    },
+    {
+      "thread_id_sha256": "5c0c6e447c9c6da900b244801528a95419a91db060fb169dc6945acae67a1208",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1785637737
+    },
+    {
+      "thread_id_sha256": "847a9b5bc38b35c6ea2ab729e666bd0c5b4523d7ff545fc61980504368f21ded",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1785607681
+    },
+    {
+      "thread_id_sha256": "f121286237ca35d3d9efbb34206c54e4e0b4fcd7bb8586a120792cbe681e6208",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1785599963
+    },
+    {
+      "thread_id_sha256": "4985fb1edd49510b18a0950964a3f94273300c40ed84278aaf81d7ca71f48791",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1785589190
+    },
+    {
+      "thread_id_sha256": "f3b69d09f874b2582382c9b31bac64d5ac35072b62cd5d2b4f3afee0a63ae470",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1785392609
+    },
+    {
+      "thread_id_sha256": "a9a246e562ce9410a43b54ce688884c69bf6644bbc01d67bfe6cfab42c0355cc",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1785392577
+    },
+    {
+      "thread_id_sha256": "8318fa5373a8f2bea4442a305ec422ec6ca60028addd116b3721d76c90511b61",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1785198972
+    },
+    {
+      "thread_id_sha256": "dc3eca913ca7a150667e26c2d811a5a197d713c1168e74b4af7f2e13f4936965",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1785198259
+    },
+    {
+      "thread_id_sha256": "7e879be9fbfa171d7500bbc446d38c387e8603d18b24f2b247c535c4a7180e31",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1785025378
+    },
+    {
+      "thread_id_sha256": "0f3167e94b74be76358c553ae8848580f185e1d464092cc925f9f56cb659d46a",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1785023746
+    },
+    {
+      "thread_id_sha256": "b0e59796953dc408c46c86824d330ad0ca2d3994707524760c91299b3d450dc2",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Documents\\Codex\\2026-07-24\\costflow-phase2g-stage-current-atomic-p1-20260724-10",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1784862875
+    },
+    {
+      "thread_id_sha256": "deb94056d53209ab100cb2f1bf3c2e227083f70ee542ed5a32a2ce939401f0ba",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1784861463
+    },
+    {
+      "thread_id_sha256": "094cddfb20f8b57acd3a8f6386dc7bce9d46a5afc0eb9a35fe5a79ae1ec21ace",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1784730493
+    },
+    {
+      "thread_id_sha256": "a45a38f1d88d666a4ebd2e89bfd0c5ba9e9e4fdca2ccc846a671de7fddfbae2e",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\.codex\\worktrees\\8e0d\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1784432386
+    },
+    {
+      "thread_id_sha256": "26ad7ce3cf672d263aea75df807786fbe65d580b724c3fd4966a6b21ad4d194b",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1784432381
+    },
+    {
+      "thread_id_sha256": "3007accb9d4ba3f39d7eff43f3ce43ff44d7602400a20cbc6c6e057bef8a1caf",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1784429379
+    },
+    {
+      "thread_id_sha256": "18faed5924ed455076eee0ab6385db25e00a85c03e3d349ffea83d47c8ae3d44",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1784410502
+    },
+    {
+      "thread_id_sha256": "ea99cdcbc686cc5450e1c52137f7b6392f631bb663f97774df41c69e6b647a9c",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\.codex\\worktrees\\c019\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1783944403
+    },
+    {
+      "thread_id_sha256": "80dd19dafb77e39145e4fa0fcbe4b2e31244a9089f76d7fd13ca713184dcfc9a",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\.codex\\worktrees\\6a12\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1783944292
+    },
+    {
+      "thread_id_sha256": "b24a8346d63dabdb2410010a32bd8cb1f35c986ca677eacf9f1b4fc93858117d",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\.codex\\worktrees\\a157\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1783921445
+    },
+    {
+      "thread_id_sha256": "7e983895024f8979686d78b5418060091e576c9980c76c60cfe666fca8ec2e70",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\.codex\\worktrees\\589e\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1783921419
+    },
+    {
+      "thread_id_sha256": "6c7feb5d9b34f6b4a9907ddcc4a1b587722dfd6113e1f5883b72544fbec84a47",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\.codex\\worktrees\\3993\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1783919979
+    },
+    {
+      "thread_id_sha256": "9bf1765b4acff6e6390a5ffb608b8c00da89546590ad7105e348e00b520d6326",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\.codex\\worktrees\\e186\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1783780216
+    },
+    {
+      "thread_id_sha256": "ffb501630c023ddceefe784d68a80c661c6e70127471a9bb717034a006b5241a",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\.codex\\worktrees\\1965\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1783779345
+    },
+    {
+      "thread_id_sha256": "53859dbb52ad880fc8951f218c3250dd5846add95ad5ab60f4063d142a6dcf02",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\.codex\\worktrees\\f284\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1783779287
+    },
+    {
+      "thread_id_sha256": "e77eb7b8e89b34b3ab831df64b1066b674dd1684dad71157f5f2cd145aaa9240",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\.codex\\worktrees\\ddc5\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1783778064
+    },
+    {
+      "thread_id_sha256": "ba3cea731fdd59e7892525803d8a94da9b9ed0f97424454b6edcf88f05db7354",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\.codex\\worktrees\\9133\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1783777694
+    },
+    {
+      "thread_id_sha256": "6c1e884b14e983b9f3a3d97249ec61a09e080e833803d84dd7fbdd99dbce8bef",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1783772417
+    },
+    {
+      "thread_id_sha256": "926fd605fedaa2f86844f1ec4808a50fc703cedd2f933b61ce96e1b74c0f4037",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\.codex\\worktrees\\6bd5\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1783743329
+    },
+    {
+      "thread_id_sha256": "b07fa93e6a98e9cb789f658623094c327d86d15dc1bb733b7c28523f8ef05c5e",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\.codex\\worktrees\\467f\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1783742872
+    },
+    {
+      "thread_id_sha256": "1ccc7e05242e3636aa10cb8a1042ca62eb25de452d4caa74fc5f932f932363ab",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1783351399
+    },
+    {
+      "thread_id_sha256": "eb6de7adeb5f3c250ad4e945354fd0ec7afdb1be9ac1a275aa69039111539495",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\.codex\\worktrees\\8e70\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1783340530
+    },
+    {
+      "thread_id_sha256": "110d008b80a1141282df52fe212493f2944820cf9ee4822f0f4597eeed04f4d7",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\.codex\\worktrees\\038c\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1783339555
+    },
+    {
+      "thread_id_sha256": "3eddcc3fd55354fa409d8b6af9c547cec9b859fc9981d7b3f0b4a281f71e3236",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1783243174
+    },
+    {
+      "thread_id_sha256": "b70b8d4663462993183b075d90b8a66e4ea7969eb05b60b45c7de190b8616e7d",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\.codex\\worktrees\\58ef\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1783189618
+    },
+    {
+      "thread_id_sha256": "463a049f2a6cc02e76486a43743805dddd5f5b7897660262db95a10e68236ed0",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\.codex\\worktrees\\5dd2\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1783188387
+    },
+    {
+      "thread_id_sha256": "8cb5ed8d376e798c1d9ab6fa04522216218dd961ba4b4cb4c73b43bfc6b0682d",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\.codex\\worktrees\\18e1\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1783142973
+    },
+    {
+      "thread_id_sha256": "530ff5905c1c82cde8697aa5ed84b3f0ea4a4a2dcda2fcaf51fc5aa76ddfbf37",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1783130992
+    },
+    {
+      "thread_id_sha256": "645b40c6639d741002cbdb4321f7e71d73b9c89e7f0056ffcbde5abaa3ed12e2",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\.codex\\worktrees\\ec01\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1783102432
+    },
+    {
+      "thread_id_sha256": "3b9f48d021863b93f24856044873b01f0be9a28a97e1d28687e984cdbf73893a",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1783101053
+    },
+    {
+      "thread_id_sha256": "13bf9f2aa4aafc8ec3aee5d684ca916a8cb2b98b395c3ad18a26bc4884c26fcd",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1783098341
+    },
+    {
+      "thread_id_sha256": "20b7da181066fcc881474836c8d26ed57491ca725524287fd053274743954dd4",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1783091153
+    },
+    {
+      "thread_id_sha256": "bbe0b3cc6857126828704d2621a8c80a6125d548c1f87e6453552f1ec42ab317",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\.codex\\worktrees\\b5f8\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782998025
+    },
+    {
+      "thread_id_sha256": "59e61da0e27bbe8572c0efdebf0ece5cb3e24880c5c094d4d2e797e77abe818c",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782997485
+    },
+    {
+      "thread_id_sha256": "3a6200f26b60d871d34163851b68353e1d40ed257de82c422fd7b7f26d38a792",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782959974
+    },
+    {
+      "thread_id_sha256": "8901a08d3d0752b14391b4377066282dbf1823c67766fcc8032b696b17dd0e4c",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow\\.claude\\worktrees\\loving-leakey-f0a858",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782920750
+    },
+    {
+      "thread_id_sha256": "d0d4cfa5ac0d7bb1014fa7b312c021fde5cc8221f46041b1b670c3d13a056f10",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow\\.claude\\worktrees\\practical-matsumoto-2fc27b",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782920749
+    },
+    {
+      "thread_id_sha256": "06bf5a4f56d42b57eb463da4b1d270390b2673f32f6108e419a87cac8a139916",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow\\.claude\\worktrees\\happy-albattani-b1ab37",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782920748
+    },
+    {
+      "thread_id_sha256": "b6fd69b008e0559308ec0b8e82d70131d394fd1dcd9d35aea1f2dd682b4ffa27",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782920748
+    },
+    {
+      "thread_id_sha256": "1e3f24f3e589a08a5d5e943409bee96dc0e7f2c2ff183c32cb066ae37f239bc0",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow\\.claude\\worktrees\\cranky-driscoll-afe12a",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782920748
+    },
+    {
+      "thread_id_sha256": "2568b193d968e01ed63c66569009182a3290bd64ec6b701b70798c65e4935a11",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow\\.claude\\worktrees\\frosty-saha-0ff953",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782920745
+    },
+    {
+      "thread_id_sha256": "431efd89194dc9a845e15bd574d10c3980c80317c1c04fc812b41019280cf435",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow\\.claude\\worktrees\\focused-archimedes-8b5871",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782920744
+    },
+    {
+      "thread_id_sha256": "51ef38eba061d4e620f5ff030bbafe040e961b9f9c59e330f91c348bf7a45426",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow\\.claude\\worktrees\\unruffled-curie-6dcc9b",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782920743
+    },
+    {
+      "thread_id_sha256": "c05e54c0de1cd4c900431b27abb1674c18fed57fb5271e8a2a93ff022e61167b",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow\\.claude\\worktrees\\happy-albattani-b1ab37",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782920743
+    },
+    {
+      "thread_id_sha256": "f15a0df601d4406e0343dcd762b036853c49df9e84e9a4d55114c8ee8f91bc00",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow\\.claude\\worktrees\\objective-heisenberg-bd01d5",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782920743
+    },
+    {
+      "thread_id_sha256": "75a08368dfc95cc4c60a5d716d0409d6408e86e4eeeb7349adba4c22ad544e8f",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow\\.claude\\worktrees\\cranky-mccarthy-e0ec7a",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782920740
+    },
+    {
+      "thread_id_sha256": "8e563756223e220ca4ccac8d5ea7a0c92c164a07936771ee390c0cc5334c4677",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow\\.claude\\worktrees\\frosty-archimedes-3aabd1",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782920738
+    },
+    {
+      "thread_id_sha256": "c968175a531afb955740ef4e4ce732d47b1cc8f205933efee1bd782e698f72eb",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow\\.claude\\worktrees\\frosty-saha-0ff953",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782920737
+    },
+    {
+      "thread_id_sha256": "4be99e5d6ede4ad6e0d4370904c2c4e02263c771f2f20543313289c0bf595500",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow\\.claude\\worktrees\\objective-heisenberg-bd01d5",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782920737
+    },
+    {
+      "thread_id_sha256": "680161e8e331d72f03d3ab2ac52b3ecaf2098b188048207c13f773d393909bb5",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow\\.claude\\worktrees\\vigilant-bohr-0191eb",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782920737
+    },
+    {
+      "thread_id_sha256": "e6aea368ce73ec80b026483c643067b88b37f356fbb0cc51a4c4b33875947a0d",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow\\.claude\\worktrees\\objective-heisenberg-bd01d5",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782920734
+    },
+    {
+      "thread_id_sha256": "b532104ae859320e3614c50e3b9d83d434eb45c8352c370c4cb1dc53c833cf91",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow\\.claude\\worktrees\\quizzical-goldwasser-f2c771",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782920733
+    },
+    {
+      "thread_id_sha256": "603e09cbe9310b424f93b298af38accd532dba2677a39829f60be413c73d578f",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782920732
+    },
+    {
+      "thread_id_sha256": "d6e8e3a5140aa9cee153fb3aa514068cbdf47f3fa2ee9ccdecd1fad2fdeba09f",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow\\.claude\\worktrees\\clever-hermann-01c07b",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782920732
+    },
+    {
+      "thread_id_sha256": "5176cca4ebc56d1fc713ad5f9136b645889c378eec3450d9e33233c190f04b5a",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782920729
+    },
+    {
+      "thread_id_sha256": "e9a81113f201df21fe17ea1a6f53b34bb8d0bc04a6a991345072ffca5e765a1b",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782920727
+    },
+    {
+      "thread_id_sha256": "daff566824af598b9125ffb504cd606150a6ce0ebee56de7d249cdad6233634b",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow\\.claude\\worktrees\\frosty-saha-0ff953",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782920725
+    },
+    {
+      "thread_id_sha256": "6f294ec634eea4f4267c9993323393c40dcb69f913bb0a181b9c2b63a327ef00",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow\\.claude\\worktrees\\dreamy-chaplygin-779216",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782920725
+    },
+    {
+      "thread_id_sha256": "bf07d45ec6e33aad0d29189751f64222fcc9438fa31719090a9025ce0bc05fb1",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782920724
+    },
+    {
+      "thread_id_sha256": "80e03fe64b7dbd7a3a91f382a6224819b1610bb6f1e4eeb14d28d303aad170fd",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782920723
+    },
+    {
+      "thread_id_sha256": "490af640e6c4730fce4ab2a3620bde12292abb6b9236f5df7093b9ca3b45acce",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782920721
+    },
+    {
+      "thread_id_sha256": "f893baad1994129216c96f23b5ab752dd5a906ac69ecc5bd6828ed6737413d09",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow\\.claude\\worktrees\\kind-pascal-7fa787",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782920719
+    },
+    {
+      "thread_id_sha256": "bc5bee7be982b0510977116b0e657e7fd583263a48068a7896b7e591ec23765b",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782920719
+    },
+    {
+      "thread_id_sha256": "0b5d94b6e46867a8424800c69619046f06638e77fe7020e4de69dc887420c25a",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow\\.claude\\worktrees\\agitated-sinoussi-0ae3ad",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782920718
+    },
+    {
+      "thread_id_sha256": "52a1f3193c40528effce68756a6ca372e3ccdde43605b38a0af4d9041cf21121",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow\\.claude\\worktrees\\amazing-sinoussi-d60824",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782920718
+    },
+    {
+      "thread_id_sha256": "8b333abe832a4d00315f5ebf0af46e7a4be63a2b4fef17be56d5de00a97cc6ea",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow\\.claude\\worktrees\\quirky-zhukovsky-15d37b",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782920715
+    },
+    {
+      "thread_id_sha256": "860815f0578064a5a91643d36bee6091ae52236aed487eea72e64fdc9c4f02a3",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow\\.claude\\worktrees\\dazzling-agnesi-b51b97",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782920714
+    },
+    {
+      "thread_id_sha256": "72c5d7074b2f2dc828e1c53ece2a381913a6e1faeb7418f8373955cef6fcd1b6",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782920714
+    },
+    {
+      "thread_id_sha256": "b304149d0905a7857e86858e7b17f27f9de58f2161ce061691360e17a7000a1c",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow\\.claude\\worktrees\\quizzical-mclaren-b26154",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782920713
+    },
+    {
+      "thread_id_sha256": "dbf12d1dbbb535aad04126d3f0bb318735c7a5ce8f3f6bbf1676c91b24c3f079",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782920713
+    },
+    {
+      "thread_id_sha256": "ea39b220170ae3440ce3340be0112582770b41a41fd40a41a818959bac09b4d4",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow\\.claude\\worktrees\\sharp-proskuriakova-5ec875",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782920709
+    },
+    {
+      "thread_id_sha256": "26f0d2db81ac5e2fb07625d5a8c9048dd55b268302f535d4893f5bce725d22bf",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782920708
+    },
+    {
+      "thread_id_sha256": "281daded797bf98dc7e0db0b1a2a2d63309535cccd283e1c32930002c3e9d5af",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow\\.claude\\worktrees\\confident-ishizaka-fcf3d3",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782920708
+    },
+    {
+      "thread_id_sha256": "377c2fef48f90a82df098973e3698710f6742848ad93bbe4315e80ee4e96ab3f",
+      "project_id_sha256": null,
+      "host_alias": "local",
+      "cwd": "C:\\Users\\thuai\\Code_project\\CostFlow\\.claude\\worktrees\\loving-einstein-8def15",
+      "status_at_capture": "notLoaded",
+      "updated_at": 1782920708
+    }
+  ]
+}

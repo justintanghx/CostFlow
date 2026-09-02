@@ -1,0 +1,63 @@
+{
+  "schema": "costflow.storage_lifecycle_audit.v2",
+  "generated_at": "2026-09-02T02:07:18.290592+00:00",
+  "mode": "read-only",
+  "allowed_parent": "C:\\Users\\thuai\\AppData\\Local\\Temp",
+  "authority_ref": "origin/main",
+  "live_authority_commit": "6e6e2a519c6ccb5b02eb5c99f772d1beee98ae60",
+  "authority_captured_at": "2026-09-02T02:07:18.282841+00:00",
+  "authority_repository_identity": "justintanghx/costflow",
+  "candidates": [
+    {
+      "path": "C:\\Users\\thuai\\AppData\\Local\\Temp\\costflow-oracle-2.1.27-08a6e0c",
+      "scope": "gate-l",
+      "kind": "unknown",
+      "bytes": null,
+      "git": null,
+      "evidence_complete": false,
+      "errors": [
+        {
+          "stage": "resolve_candidate",
+          "path": "C:\\Users\\thuai\\AppData\\Local\\Temp\\costflow-oracle-2.1.27-08a6e0c",
+          "error_type": "FileNotFoundError"
+        }
+      ],
+      "approval_required": true,
+      "permanent_loss_risk": "UNKNOWN"
+    },
+    {
+      "path": "C:\\Users\\thuai\\AppData\\Local\\Temp\\costflow-semantic-exec-d5cf779b",
+      "scope": "gate-l",
+      "kind": "unknown",
+      "bytes": null,
+      "git": null,
+      "evidence_complete": false,
+      "errors": [
+        {
+          "stage": "resolve_candidate",
+          "path": "C:\\Users\\thuai\\AppData\\Local\\Temp\\costflow-semantic-exec-d5cf779b",
+          "error_type": "FileNotFoundError"
+        }
+      ],
+      "approval_required": true,
+      "permanent_loss_risk": "UNKNOWN"
+    }
+  ],
+  "total_bytes": 0,
+  "evidence_complete": false,
+  "errors": [
+    {
+      "candidate": "C:\\Users\\thuai\\AppData\\Local\\Temp\\costflow-oracle-2.1.27-08a6e0c",
+      "stage": "resolve_candidate",
+      "path": "C:\\Users\\thuai\\AppData\\Local\\Temp\\costflow-oracle-2.1.27-08a6e0c",
+      "error_type": "FileNotFoundError"
+    },
+    {
+      "candidate": "C:\\Users\\thuai\\AppData\\Local\\Temp\\costflow-semantic-exec-d5cf779b",
+      "stage": "resolve_candidate",
+      "path": "C:\\Users\\thuai\\AppData\\Local\\Temp\\costflow-semantic-exec-d5cf779b",
+      "error_type": "FileNotFoundError"
+    }
+  ],
+  "approval_required": true
+}
