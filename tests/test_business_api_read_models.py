@@ -1108,20 +1108,54 @@ def test_flow_authoritative_footer_sums_the_cent_values_published_to_the_grid() 
                 "source_key": "speed_lark",
                 "record_key": "flow-1",
                 "is_leaf": True,
-                "flow_amount": "0.006",
+                "flow_amount": "0.005",
                 "split_amount": "0.006",
             },
             {
                 "source_key": "speed_lark",
                 "record_key": "flow-2",
                 "is_leaf": True,
-                "flow_amount": "0.006",
+                "flow_amount": "0.005",
                 "split_amount": "0.006",
             },
         ]
     )
 
-    assert totals == {"flow_amount": 0.01, "split_amount": 0.02}
+    assert totals == {"flow_amount": 0.02, "split_amount": 0.02}
+
+
+def test_filtered_flow_footer_sums_each_distinct_flow_after_cent_rounding() -> None:
+    from business_api.postgres_read_models import _flow_query_inventory_result
+    from costflow.services.cloud_runtime import _canonical_flow_row_bytes
+
+    inventory = tuple(
+        (
+            f"flow-{index}-leaf",
+            index,
+            _canonical_flow_row_bytes(
+                {
+                    "row_id": f"flow-{index}-leaf",
+                    "source_key": "speed_lark",
+                    "record_key": f"flow-{index}",
+                    "record_id": index,
+                    "is_group": False,
+                    "flow_amount": "0.005",
+                    "split_amount": "0.006",
+                }
+            ).decode("utf-8"),
+        )
+        for index in (1, 2)
+    )
+
+    count, _row_ids, _content_hash, totals = _flow_query_inventory_result(
+        inventory,
+        {"filters": {}, "sorts": [], "search": ""},
+        offset=0,
+        page_size=20,
+    )
+
+    assert count == 2
+    assert totals == {"flow_amount": 0.02, "split_amount": 0.02}
 
 
 def test_postgres_project_info_uses_only_explicit_subrow_metadata() -> None:
@@ -1657,7 +1691,10 @@ def test_postgres_worker_roster_resolves_recognized_name_from_unique_supplier() 
             assert "canonical_flow_cost_facts.v1" in lowered
             assert "fact.include_in_dynamic='yes'" in lowered
             assert "cell.column='include_in_dynamic'" not in lowered
-            assert "not in ('rejected','recalled')" in lowered
+            # Rejected/Recalled are defaults only.  A user override is already
+            # resolved into the canonical fact, so consumers must not apply a
+            # second hard status filter here.
+            assert "not in ('rejected','recalled')" not in lowered
             assert "effective_match_key=any" in lowered
             return [{"payee_name": "W. A.", "applied_amount": 125}]
         raise AssertionError(lowered)

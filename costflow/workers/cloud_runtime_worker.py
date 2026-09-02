@@ -168,6 +168,170 @@ class CloudScopeBundleWorker(QThread):
             )
 
 
+class CloudFlowPrefetchWorker(QThread):
+    """Fill and verify a FLOW cursor chain without repainting every page."""
+
+    progress = pyqtSignal(int, object, int, int)
+    loaded = pyqtSignal(int, object, object)
+    failed = pyqtSignal(int, object, object)
+
+    def __init__(
+        self,
+        *,
+        state,
+        runtime,
+        scope,
+        generation: int,
+        base_snapshot,
+        parent=None,
+    ) -> None:
+        super().__init__(parent)
+        self._state = state
+        self._runtime = runtime
+        self._scope = scope
+        self._generation = int(generation)
+        self._base = base_snapshot
+        self._cancelled = threading.Event()
+
+    def cancel(self) -> None:
+        self._cancelled.set()
+
+    def _current(self) -> bool:
+        return not self._cancelled.is_set() and self._state.is_current(
+            self._scope,
+            self._generation,
+        )
+
+    @staticmethod
+    def _require_same_base(base, page, cursor: str) -> None:
+        if (
+            page.state != "ready"
+            or page.missing_requirements
+            or page.page_cursor != str(cursor or "")
+            or page.revision != base.revision
+            or page.projection_revision != base.projection_revision
+            or page.event_sequence != base.event_sequence
+            or page.preferences_revision != base.preferences_revision
+            or page.presentation_contract_version
+            != base.presentation_contract_version
+            or page.total_count != base.total_count
+            or page.base_total_count != base.base_total_count
+            or page.logical_hash != base.logical_hash
+            or page.base_logical_hash != base.base_logical_hash
+            or page.query_hash
+            or page.full_content_hash != base.full_content_hash
+            or page.result_content_hash != base.result_content_hash
+        ):
+            raise RuntimeError("FLOW prefetch page changed logical revision")
+
+    @staticmethod
+    def _require_complete_base(base, complete) -> None:
+        if (
+            complete.state not in {"ready", "verified_empty"}
+            or complete.missing_requirements
+            or complete.revision != base.revision
+            or complete.projection_revision != base.projection_revision
+            or complete.event_sequence != base.event_sequence
+            or complete.preferences_revision != base.preferences_revision
+            or complete.presentation_contract_version
+            != base.presentation_contract_version
+            or complete.total_count != base.total_count
+            or complete.base_total_count != base.base_total_count
+            or complete.logical_hash != base.logical_hash
+            or complete.base_logical_hash != base.base_logical_hash
+            or complete.query_hash
+            or complete.full_content_hash != base.full_content_hash
+            or complete.result_content_hash != base.result_content_hash
+            or complete.page_cursor
+            or complete.next_cursor
+            or complete.has_more
+            or len(complete.rows) != base.total_count
+        ):
+            raise RuntimeError("completed FLOW cache changed logical revision")
+
+    def run(self) -> None:
+        if not self._current():
+            return
+        try:
+            from costflow.services.cloud_view_authority import validate_view_snapshot
+
+            base = self._base
+            if base.query_hash or not base.next_cursor:
+                return
+            total = int(base.total_count)
+            loaded_count = len(base.rows)
+            seen_row_keys = {
+                str(row.get("row_key") or "") for row in base.rows
+            }
+            if (
+                not seen_row_keys
+                or "" in seen_row_keys
+                or len(seen_row_keys) != loaded_count
+                or loaded_count >= total
+            ):
+                raise RuntimeError("FLOW prefetch base page identity is invalid")
+            self.progress.emit(self._generation, self._scope, loaded_count, total)
+            cursor = str(base.next_cursor or "")
+            seen_cursors = {str(base.page_cursor or "")}
+            while cursor:
+                if not self._current():
+                    return
+                if cursor in seen_cursors:
+                    raise RuntimeError("FLOW prefetch cursor did not advance")
+                seen_cursors.add(cursor)
+                envelope = self._runtime.load_authoritative_page(
+                    self._scope,
+                    cursor=cursor,
+                    expected_revision=base.revision,
+                    expected_logical_hash=base.logical_hash,
+                    expected_event_sequence=base.event_sequence,
+                )
+                page = validate_view_snapshot(envelope, expected_scope=self._scope)
+                self._require_same_base(base, page, cursor)
+                page_keys = [str(row.get("row_key") or "") for row in page.rows]
+                if not page_keys:
+                    raise RuntimeError("FLOW prefetch continuation page is empty")
+                if (
+                    any(not key for key in page_keys)
+                    or len(set(page_keys)) != len(page_keys)
+                    or seen_row_keys.intersection(page_keys)
+                ):
+                    raise RuntimeError("FLOW prefetch page identity is duplicated")
+                seen_row_keys.update(page_keys)
+                loaded_count += len(page.rows)
+                if loaded_count > total or (not page.has_more and loaded_count != total):
+                    raise RuntimeError("FLOW prefetch row count does not close")
+                self.progress.emit(
+                    self._generation,
+                    self._scope,
+                    loaded_count,
+                    total,
+                )
+                next_cursor = str(page.next_cursor or "")
+                if bool(page.has_more) != bool(next_cursor):
+                    raise RuntimeError("FLOW prefetch continuation state is inconsistent")
+                if page.has_more and loaded_count >= total:
+                    raise RuntimeError("FLOW prefetch continuation exceeds declared row count")
+                cursor = next_cursor
+            loader = getattr(self._runtime, "load_cached_complete_snapshot", None)
+            if not callable(loader):
+                raise RuntimeError("FLOW complete-cache loader is unavailable")
+            complete_envelope = loader(self._scope)
+            if complete_envelope is None:
+                raise RuntimeError("FLOW cursor chain did not produce a complete cache")
+            complete = validate_view_snapshot(
+                complete_envelope,
+                expected_scope=self._scope,
+            )
+            self._require_complete_base(base, complete)
+        except Exception as exc:  # noqa: BLE001 - surface every authority failure
+            if self._current():
+                self.failed.emit(self._generation, self._scope, exc)
+            return
+        if self._current():
+            self.loaded.emit(self._generation, self._scope, complete)
+
+
 class CloudMutationWorker(QThread):
     completed = pyqtSignal(int, object)
     failed = pyqtSignal(int, object)
@@ -341,6 +505,7 @@ def _mark_perf(event: str, **fields: Any) -> None:
 
 __all__ = [
     "CloudChangeListenerWorker",
+    "CloudFlowPrefetchWorker",
     "CloudJobWorker",
     "CloudMutationWorker",
     "CloudScopeBundleWorker",

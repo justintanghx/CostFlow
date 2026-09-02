@@ -99,6 +99,98 @@ class SelectionAmountValuesTest(unittest.TestCase):
 
         self.assertEqual(vals, [100.0])
 
+    def test_select_all_amount_column_does_not_add_group_and_leaf_totals_twice(self):
+        from costflow.app.main_window import MainWindow
+        from costflow.views.grid import Grid, GridRow
+        from costflow.views.grid_columns import GridColumn, ViewMode
+
+        amount = GridColumn("split_amount", "Split amount", "g", is_amount=True)
+        group = GridRow(
+            row_id="code-01",
+            record_id=-1,
+            level=0,
+            is_group=True,
+            cells={"split_amount": "100.00"},
+            raw_cells={"split_amount": 100.0, "row_kind": "header"},
+        )
+        leaves = [
+            GridRow(
+                row_id="leaf-a",
+                record_id=1,
+                level=3,
+                cells={"split_amount": "40.00"},
+                raw_cells={"split_amount": 40.0, "row_kind": "detail"},
+                parent_row_key="code-01",
+            ),
+            GridRow(
+                row_id="leaf-b",
+                record_id=2,
+                level=3,
+                cells={"split_amount": "60.00"},
+                raw_cells={"split_amount": 60.0, "row_kind": "detail"},
+                parent_row_key="code-01",
+            ),
+        ]
+        grid = Grid()
+        grid.apply_state(
+            rows=[group, *leaves],
+            matrix_columns=[amount],
+            mode=ViewMode.COST_CODE,
+        )
+        indexes = [grid.grid_model().index(row, 0) for row in range(3)]
+
+        values = MainWindow._selection_amount_values(
+            grid.grid_model(), indexes, [amount], grid
+        )
+
+        self.assertEqual(values, [40.0, 60.0])
+
+    def test_flow_amount_selection_dedupes_split_siblings_by_source_record(self):
+        from costflow.app.main_window import MainWindow
+        from costflow.views.grid import Grid, GridRow
+        from costflow.views.grid_columns import GridColumn, ViewMode
+
+        amount = GridColumn("flow_amount", "Flow amount", "g", is_amount=True)
+        rows = [
+            GridRow(
+                row_id="leaf-a",
+                record_id=7,
+                level=3,
+                cells={"flow_amount": "100.00"},
+                raw_cells={
+                    "flow_amount": 100.0,
+                    "row_kind": "detail",
+                    "source_key": "speed_lark",
+                    "record_key": "record-7",
+                },
+                source_key="speed_lark",
+                record_key="record-7",
+            ),
+            GridRow(
+                row_id="leaf-b",
+                record_id=7,
+                level=3,
+                cells={"flow_amount": "100.00"},
+                raw_cells={
+                    "flow_amount": 100.0,
+                    "row_kind": "detail",
+                    "source_key": "speed_lark",
+                    "record_key": "record-7",
+                },
+                source_key="speed_lark",
+                record_key="record-7",
+            ),
+        ]
+        grid = Grid()
+        grid.apply_state(rows=rows, matrix_columns=[amount], mode=ViewMode.FLOW)
+        indexes = [grid.grid_model().index(row, 0) for row in range(2)]
+
+        values = MainWindow._selection_amount_values(
+            grid.grid_model(), indexes, [amount], grid
+        )
+
+        self.assertEqual(values, [100.0])
+
     def test_v2_stats_entry_uses_visible_grid_cells_only(self):
         from costflow.app.main_window import MainWindow
         from costflow.views.grid import Grid, GridRow

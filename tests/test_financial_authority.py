@@ -42,6 +42,12 @@ def test_p1_dynamic_sql_uses_a_psycopg_safe_speed_request_substring_predicate() 
     assert "%" not in predicate
 
 
+def test_p1_dynamic_sql_does_not_lock_rejected_or_recalled_against_user_yes() -> None:
+    predicate = p1_effective_in_dynamic_sql()
+
+    assert "not in ('Rejected','Recalled')" not in predicate
+
+
 def test_contract_incurred_uses_the_larger_of_commitment_and_attributed_payment() -> None:
     below = calculate_financial_facts(
         FinancialInputs(
@@ -153,8 +159,9 @@ def test_off_process_parent_payment_schema_is_fail_closed_before_shape_change() 
         ("Speed Lark", "Approved", "否", False),
         ("Speed Lark", "Approved", "n", False),
         ("Speed Lark", "Approved", "off", False),
-        ("Speed Lark", "Rejected", "是", False),
-        ("Ramp", "Recalled", "yes", False),
+        ("Speed Lark", "Rejected", "是", True),
+        ("Ramp", "Recalled", "yes", True),
+        ("Payment - Project Expense (Soft Cost)", "Approved", "yes", True),
     ],
 )
 def test_p1_flow_eligibility_matches_2_2_0_effective_in_dynamic(

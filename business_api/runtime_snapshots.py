@@ -12,6 +12,7 @@ import json
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from costflow.services.cloud_dropdown_candidates import source_key_for_field
 from costflow.services.cloud_runtime import canonical_preferences_hash
 from costflow.services.runtime_presentation import (
     COST_CODE_DISPLAY_FIELDS as COST_CODE_DISPLAY_FIELDS,
@@ -352,6 +353,7 @@ def normalize_runtime_snapshot(
     payload: Any,
     *,
     preferences: Mapping[str, Any] | None = None,
+    candidate_sources: Mapping[str, Any] | None = None,
     presentation_contract_version: str = PRESENTATION_CONTRACT_VERSION,
 ) -> dict[str, Any]:
     """Return one stable, complete UI projection with server-declared mutation routes."""
@@ -383,6 +385,7 @@ def normalize_runtime_snapshot(
             clean_view,
             row,
             native,
+            candidate_sources=candidate_sources,
             presentation_contract_version=presentation_contract_version,
         )
         for row in source_rows
@@ -454,6 +457,12 @@ def normalize_runtime_snapshot(
         "presentation": presentation,
         "preferences": preference_envelope,
     }
+    if candidate_sources:
+        normalized["candidate_sources"] = {
+            str(key): dict(value)
+            for key, value in candidate_sources.items()
+            if str(key).strip() and isinstance(value, Mapping)
+        }
     if clean_view == "flow" and "logical_hash" in native:
         normalized["paging"] = {
             "cursor": str(native.get("page_cursor") or ""),
@@ -575,6 +584,7 @@ def _normalize_row(
     raw: Mapping[str, Any],
     native: Mapping[str, Any],
     *,
+    candidate_sources: Mapping[str, Any] | None,
     presentation_contract_version: str,
 ) -> dict[str, Any]:
     row = dict(raw)
@@ -616,10 +626,14 @@ def _normalize_row(
         for field_key, descriptor in mutations.items()
         if field_key not in read_only_derived
     }
-    mutations = {
-        field_key: {**descriptor, "field_key": field_key}
-        for field_key, descriptor in mutations.items()
-    }
+    normalized_mutations: dict[str, dict[str, Any]] = {}
+    for field_key, descriptor in mutations.items():
+        normalized_descriptor = {**descriptor, "field_key": field_key}
+        source_key = source_key_for_field(field_key)
+        if source_key:
+            normalized_descriptor["options_source"] = source_key
+        normalized_mutations[field_key] = normalized_descriptor
+    mutations = normalized_mutations
     field_revisions = {
         field: _int(descriptor.get("expected_revision", row_revision))
         for field, descriptor in mutations.items()

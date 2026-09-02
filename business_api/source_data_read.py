@@ -10,9 +10,14 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from starlette.concurrency import run_in_threadpool
 
+from costflow.services.cloud_dropdown_candidates import (
+    source_keys_for_view,
+    unavailable_source_payload,
+)
+
 from .currency import normalize_currency
 from .models import ReadModelEnvelope, UserContext
-from .read_models import build_read_model_envelope
+from .read_models import ReadModelUnavailable, build_read_model_envelope
 
 QueryRunner = Callable[[str, tuple[Any, ...]], Sequence[Mapping[str, Any]]]
 
@@ -67,9 +72,16 @@ class InvalidSourceDataCursor(ValueError):
 class PostgresSourceDataProvider:
     """Read raw/canonical source rows using the existing restricted DB runner."""
 
-    def __init__(self, *, query_runner: QueryRunner, org_id: str = "local") -> None:
+    def __init__(
+        self,
+        *,
+        query_runner: QueryRunner,
+        org_id: str = "local",
+        flow_record_reader: Callable[..., dict[str, Any]] | None = None,
+    ) -> None:
         self._query_runner = query_runner
         self._org_id = str(org_id or "local")
+        self._flow_record_reader = flow_record_reader
 
     @classmethod
     def from_read_model_provider(cls, provider: Any) -> PostgresSourceDataProvider:
@@ -80,6 +92,7 @@ class PostgresSourceDataProvider:
         return cls(
             query_runner=query_runner,
             org_id=str(getattr(provider, "_org_id", "local") or "local"),
+            flow_record_reader=getattr(provider, "flow_record", None),
         )
 
     @property
@@ -103,6 +116,33 @@ class PostgresSourceDataProvider:
             "schema_version": "source_data.row.v1",
             **row,
         }
+
+    def flow_record(self, *, source_key: str, record_key: str) -> dict[str, Any]:
+        """Read one exact source record and its complete persisted leaf set."""
+
+        clean_source = _source_key(source_key)
+        clean_record = str(record_key or "").strip()
+        if not clean_record:
+            raise ValueError("record_key is required")
+        if not callable(self._flow_record_reader):
+            raise SourceDataUnavailable("authoritative flow-record reader is unavailable")
+        try:
+            payload = self._flow_record_reader(
+                source_key=clean_source,
+                record_key=clean_record,
+            )
+        except ReadModelUnavailable as exc:
+            raise SourceDataUnavailable(str(exc)) from exc
+        if not isinstance(payload, Mapping):
+            raise SourceDataUnavailable("authoritative flow-record payload is malformed")
+        source = payload.get("source")
+        if (
+            not isinstance(source, Mapping)
+            or str(source.get("source_type") or "") != clean_source
+            or str(source.get("record_key") or "") != clean_record
+        ):
+            raise SourceDataUnavailable("authoritative flow-record identity is malformed")
+        return dict(payload)
 
     def project_source_rows(
         self,
@@ -183,8 +223,12 @@ def create_source_data_router(
     provider: PostgresSourceDataProvider,
     *,
     require_user: Callable[[], Awaitable[UserContext]],
+    candidate_sources_reader: Callable[
+        [], Awaitable[Mapping[str, Any]]
+    ]
+    | None = None,
 ) -> APIRouter:
-    """Build the two authenticated read-only routes for app-level fan-in."""
+    """Build authenticated read-only source and exact-record routes."""
     router = APIRouter()
 
     @router.get(
@@ -214,6 +258,79 @@ def create_source_data_router(
             "source_data_row",
             scope={"source_key": source_key, "record_key": record_key},
             payload=payload,
+        )
+
+    @router.get(
+        "/read-models/source-data/flow-records/{source_key}/{record_key:path}",
+        response_model=ReadModelEnvelope,
+    )
+    async def read_flow_record(
+        source_key: str,
+        record_key: str,
+        user: UserContext = Depends(require_user),
+    ) -> ReadModelEnvelope:
+        _require_org_access(provider, user)
+        try:
+            native = await run_in_threadpool(
+                lambda: provider.flow_record(
+                    source_key=source_key,
+                    record_key=record_key,
+                )
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "invalid_flow_record"},
+            ) from exc
+        except SourceDataUnavailable as exc:
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "flow_record_unavailable"},
+            ) from exc
+        source = dict(native.get("source") or {})
+        _require_row_access(source, user)
+        flow_native = {key: value for key, value in native.items() if key != "source"}
+        source_keys = source_keys_for_view("flow")
+        candidate_sources = {
+            key: unavailable_source_payload(key) for key in source_keys
+        }
+        if candidate_sources_reader is not None:
+            try:
+                supplied_sources = await candidate_sources_reader()
+            except Exception:  # noqa: BLE001 - each unavailable source stays explicit
+                supplied_sources = {}
+            if isinstance(supplied_sources, Mapping):
+                candidate_sources = {
+                    key: (
+                        dict(supplied_sources[key])
+                        if isinstance(supplied_sources.get(key), Mapping)
+                        else unavailable_source_payload(key)
+                    )
+                    for key in source_keys
+                }
+        from costflow.services.cloud_runtime import canonical_content_hash
+
+        from .runtime_snapshots import normalize_runtime_snapshot
+
+        result = {
+            "schema_version": "source_data.flow_record.v1",
+            "source_key": str(native.get("source_key") or ""),
+            "record_key": str(native.get("record_key") or ""),
+            "record_id": int(native.get("record_id") or 0),
+            "projection_revision": str(native.get("projection_revision") or ""),
+            "event_sequence": int(native.get("event_sequence") or 0),
+            "source": source,
+            "snapshot": normalize_runtime_snapshot(
+                "flow",
+                flow_native,
+                candidate_sources=candidate_sources,
+            ),
+        }
+        result["content_hash"] = canonical_content_hash(result)
+        return build_read_model_envelope(
+            "source_data_flow_record",
+            scope={"source_key": source_key, "record_key": record_key},
+            payload=result,
         )
 
     @router.get(

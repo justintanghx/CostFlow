@@ -1745,16 +1745,17 @@ def test_http_runtime_fetches_matching_flow_manifest_and_page(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("contract_version", "visible_no"),
+    ("contract_version", "visible_no", "visible_yes"),
     [
-        ("costflow.view_presentation.v2", "no"),
-        ("costflow.view_presentation.v1", "否"),
+        ("costflow.view_presentation.v2", "no", "yes"),
+        ("costflow.view_presentation.v1", "否", "是"),
     ],
 )
-def test_rejected_flow_yes_override_sse_stays_visible_as_no_without_full_reload(
+def test_rejected_flow_yes_override_sse_becomes_yes_without_full_reload(
     tmp_path,
     contract_version,
     visible_no,
+    visible_yes,
 ):
     from costflow.services.cloud_runtime import (
         ChangeEvent,
@@ -1798,6 +1799,11 @@ def test_rejected_flow_yes_override_sse_stays_visible_as_no_without_full_reload(
     }
     initial = _manifest("flow:r1", payload, 1, scope=scope)
     footer = dict(initial.authoritative_footer)
+    updated_rows = [dict(row) for row in payload["rows"]]
+    updated_values = dict(updated_rows[0]["values"])
+    updated_values["include_in_dynamic"] = visible_yes
+    updated_rows[0]["values"] = updated_values
+    updated_full_hash = canonical_flow_content_hash(updated_rows)
     adapter = _Adapter([initial], [_envelope(initial, payload)])
     runtime = HttpCloudRuntime(
         adapter,
@@ -1829,8 +1835,8 @@ def test_rejected_flow_yes_override_sse_stays_visible_as_no_without_full_reload(
                 "presentation_contract_version": initial.presentation_contract_version,
                 "missing_requirements": [],
                 "total_count": 1,
-                "full_content_hash": full_hash,
-                "logical_hash": full_hash,
+                "full_content_hash": updated_full_hash,
+                "logical_hash": updated_full_hash,
                 "authoritative_footer": footer,
             },
         },
@@ -1844,7 +1850,7 @@ def test_rejected_flow_yes_override_sse_stays_visible_as_no_without_full_reload(
 
     assert updated is not None
     values = updated.payload["rows"][0]["values"]
-    assert values["include_in_dynamic"] == visible_no
+    assert values["include_in_dynamic"] == visible_yes
     assert values["_source_include_in_dynamic"] == "yes"
     assert updated.payload["incremental_verified"] is True
     assert adapter.manifest_calls == 1

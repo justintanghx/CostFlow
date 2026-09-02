@@ -20,6 +20,32 @@ from costflow.services.i18n import t as _ui_t
 from costflow.text_utils import clean_text
 from costflow.views.app_widgets import SearchDialog
 
+_FLOW_SERVER_QUERY_COLUMNS = frozenset(
+    {
+        "attributed_contract",
+        "sw_cost_code",
+        "recognized_cost_code",
+        "flow_detail",
+        "flow_amount",
+        "split_amount",
+        "include_in_dynamic",
+        "payer",
+        "payee",
+        "recognized_vendor_name",
+        "project_name",
+        "recognized_project_name",
+        "flow_type",
+        "request_no",
+        "flow_status",
+        "attachment",
+        "split_row_type",
+        "split_basis",
+        "remark",
+        "adjustment_log",
+        "download_info",
+    }
+)
+
 
 class FilteringMixin:
     """Project / combo / source / header filters, persistence and search."""
@@ -248,6 +274,11 @@ class FilteringMixin:
                     for key in ("cost_owners", "project_types", "project_ids")
                 )
             )
+        flow_query_active = bool(
+            self.__dict__.get("_v2_cloud_flow_query_hash")
+            if hasattr(self, "__dict__")
+            else False
+        )
 
         if (
             project_matcher is None
@@ -256,11 +287,53 @@ class FilteringMixin:
             and not selected_statuses
             and not header_presentation
             and not summary_presentation
+            and not flow_query_active
         ):
             if only_if_active:
                 self._v2_update_filter_status_label()
                 return False
             apply_rows(row_ids=None)
+            self._v2_update_filter_status_label()
+            return True
+
+        # A paged FLOW base is not a complete filtering authority.  Never
+        # repaint a first-page subset as though it were the database result.
+        # Conditions that have a lossless server representation are compiled
+        # onto the revision-bound FLOW query; local-only conditions leave the
+        # last verified surface intact until background prefetch completes.
+        flow_base_complete = getattr(self, "_v2_flow_base_is_complete", None)
+        if (
+            view_key == "flow"
+            and callable(flow_base_complete)
+            and not flow_base_complete()
+        ):
+            filters_active = bool(
+                project_matcher is not None
+                or conditions
+                or selected_sources
+                or selected_statuses
+                or header_presentation
+                or flow_query_active
+            )
+            if not filters_active and only_if_active:
+                self._v2_update_filter_status_label()
+                return False
+            compile_filters = getattr(self, "_v2_flow_server_query_filters", None)
+            compiled = compile_filters() if callable(compile_filters) else None
+            if compiled is None:
+                self._v2_update_filter_status_label()
+                return True
+            request_query = getattr(self, "_v2_request_flow_query", None)
+            if callable(request_query) and request_query(
+                search="",
+                header_filters=compiled,
+            ):
+                self._v2_update_filter_status_label()
+                return True
+            self._v2_set_incomplete_flow_filter_banner(
+                _ui_t("status.cloud.flow_query_unavailable"),
+                tone="error",
+            )
             self._v2_update_filter_status_label()
             return True
 
@@ -301,6 +374,395 @@ class FilteringMixin:
         apply_rows(row_ids=matching_row_ids)
         self._v2_update_filter_status_label()
         return True
+
+    def _v2_flow_server_query_filters(self):
+        """Compile active FLOW filters onto the complete server projection.
+
+        ``None`` means at least one active condition cannot be represented
+        without changing its semantics.  The caller must keep the current
+        verified surface rather than applying it to a partial local page.
+        """
+
+        from costflow.services.filter_synonyms import expand_query
+        from costflow.views.excel_header_menu import HeaderFilterSpec
+        from costflow.views.project_filter import (
+            MATCH_EXACT,
+            MODE_EXCLUDE,
+            _canonical_match_mode,
+            _canonical_mode,
+        )
+
+        rows = list(
+            getattr(self, "_v2_cloud_flow_base_rows", None)
+            or getattr(self, "_v2_base_grid_rows", None)
+            or ()
+        )
+        compiled: dict[str, HeaderFilterSpec] = {}
+
+        def unsupported() -> None:
+            raise ValueError("filter requires the complete local FLOW cache")
+
+        def merge(key: str, incoming: HeaderFilterSpec) -> None:
+            if key not in _FLOW_SERVER_QUERY_COLUMNS:
+                unsupported()
+            current = compiled.get(key)
+            if current is None:
+                compiled[key] = incoming
+                return
+            if not self._v2_merge_flow_query_specs(current, incoming):
+                unsupported()
+
+        try:
+            for raw_key, raw_spec in dict(
+                getattr(self, "_v2_grid_header_filters", {}) or {}
+            ).items():
+                key = str(raw_key or "")
+                if key not in _FLOW_SERVER_QUERY_COLUMNS:
+                    unsupported()
+                spec = self._v2_copy_header_filter_spec(raw_spec, key)
+                if spec.selected_colors is not None:
+                    unsupported()
+                if not self._v2_normalize_flow_header_filter(spec, key, rows):
+                    unsupported()
+                merge(key, spec)
+
+            project_state = (
+                self._v2_project_filter.state()
+                if getattr(self, "_v2_project_filter", None) is not None
+                else None
+            )
+            project_names = sorted(
+                {
+                    str(value).strip()
+                    for value in getattr(project_state, "selected_names", set()) or set()
+                    if str(value).strip()
+                }
+            )
+            if project_names:
+                match_mode = _canonical_match_mode(
+                    getattr(project_state, "match_mode", MATCH_EXACT)
+                )
+                exclude = (
+                    _canonical_mode(getattr(project_state, "mode", ""))
+                    == MODE_EXCLUDE
+                )
+                if match_mode == MATCH_EXACT and not exclude:
+                    merge(
+                        "recognized_project_name",
+                        HeaderFilterSpec(
+                            column_key="recognized_project_name",
+                            selected_values=set(project_names),
+                        ),
+                    )
+                else:
+                    if len(project_names) > 2:
+                        unsupported()
+                    modes = (
+                        ["not_equals"] * len(project_names)
+                        if match_mode == MATCH_EXACT
+                        else ["not_contains" if exclude else "contains"]
+                        * len(project_names)
+                    )
+                    join = "and" if exclude else "or"
+                    merge(
+                        "recognized_project_name",
+                        self._v2_flow_text_filter(
+                            "recognized_project_name",
+                            project_names,
+                            modes=modes,
+                            join=join,
+                        ),
+                    )
+
+            selected_sources = (
+                set(self.selected_sources())
+                if callable(getattr(self, "selected_sources", None))
+                else set()
+            )
+            selected_statuses = (
+                set(self.selected_statuses())
+                if callable(getattr(self, "selected_statuses", None))
+                else set()
+            )
+
+            if selected_sources:
+                clean_sources = {
+                    str(value).strip() for value in selected_sources if str(value).strip()
+                }
+                speed_selected = "Speed Lark" in clean_sources
+                exact_sources = sorted(clean_sources - {"Speed Lark"})
+                if speed_selected:
+                    if len(exact_sources) > 1:
+                        unsupported()
+                    values = ["speed request", *exact_sources]
+                    modes = ["contains", *(["equals"] if exact_sources else [])]
+                    merge(
+                        "flow_type",
+                        self._v2_flow_text_filter(
+                            "flow_type",
+                            values,
+                            modes=modes,
+                            join="or",
+                        ),
+                    )
+                else:
+                    merge(
+                        "flow_type",
+                        HeaderFilterSpec(
+                            column_key="flow_type",
+                            selected_values=exact_sources,
+                        ),
+                    )
+
+            if selected_statuses:
+                clean_statuses = {
+                    str(value).strip() for value in selected_statuses if str(value).strip()
+                }
+                ramp_selected = "Ramp" in clean_statuses
+                raw_statuses = set(clean_statuses - {"Ramp"})
+                if ramp_selected:
+                    if not selected_sources or (
+                        "Ramp" in selected_sources and len(selected_sources) > 1
+                    ):
+                        if raw_statuses:
+                            unsupported()
+                    if selected_sources and "Ramp" not in selected_sources:
+                        ramp_selected = False
+                    else:
+                        merge(
+                            "flow_type",
+                            HeaderFilterSpec(
+                                column_key="flow_type",
+                                selected_values={"Ramp"},
+                            ),
+                        )
+                        raw_statuses.add("")
+                merge(
+                    "flow_status",
+                    HeaderFilterSpec(
+                        column_key="flow_status",
+                        selected_values=raw_statuses,
+                    ),
+                )
+
+            conditions = []
+            logic = "all"
+            panel = getattr(self, "_v2_combo_panel", None)
+            if panel is not None:
+                conditions = [
+                    condition
+                    for condition in panel.conditions()
+                    if not condition.is_empty()
+                ]
+                if hasattr(panel, "logic"):
+                    logic = panel.logic()
+            if len(conditions) > 1 and logic == "any":
+                unsupported()
+            for condition in conditions:
+                keys = list(getattr(condition, "keys", ()) or ())
+                if len(keys) != 1 or getattr(condition, "date_from", None) or getattr(
+                    condition, "date_to", None
+                ):
+                    unsupported()
+                key = str(keys[0] or "")
+                terms: list[str] = []
+                for raw_term in list(getattr(condition, "terms", ()) or ()):
+                    expanded = list(expand_query(raw_term))
+                    if len(expanded) != 1:
+                        unsupported()
+                    terms.append(str(expanded[0]))
+                if not terms or len(terms) > 2:
+                    unsupported()
+                exclude = bool(getattr(condition, "exclude", False))
+                all_terms = bool(getattr(condition, "all_fields", False))
+                modes = ["not_contains" if exclude else "contains"] * len(terms)
+                join = (
+                    "or" if exclude and all_terms else
+                    "and" if exclude or all_terms else
+                    "or"
+                )
+                spec = self._v2_flow_text_filter(
+                    key,
+                    terms,
+                    modes=modes,
+                    join=join,
+                )
+                if not self._v2_normalize_flow_header_filter(spec, key, rows):
+                    unsupported()
+                merge(key, spec)
+        except (AttributeError, TypeError, ValueError):
+            self._v2_set_incomplete_flow_filter_banner(
+                _ui_t("status.cloud.flow_filter_requires_complete"),
+                tone="warning",
+            )
+            return None
+        return compiled
+
+    @staticmethod
+    def _v2_copy_header_filter_spec(raw_spec, key: str):
+        from costflow.views.excel_header_menu import HeaderFilterSpec
+
+        if isinstance(raw_spec, HeaderFilterSpec):
+            payload = raw_spec.to_dict()
+        elif isinstance(raw_spec, dict):
+            payload = dict(raw_spec)
+        else:
+            raise ValueError("invalid FLOW header filter")
+        payload["column_key"] = key
+        return HeaderFilterSpec.from_dict(payload)
+
+    @staticmethod
+    def _v2_flow_text_filter(key: str, values, *, modes, join: str):
+        from costflow.views.excel_header_menu import HeaderFilterSpec
+
+        clean_values = list(values)
+        clean_modes = list(modes)
+        return HeaderFilterSpec(
+            column_key=key,
+            text_mode=clean_modes[0] if clean_modes else "contains",
+            text_query=clean_values[0] if clean_values else "",
+            text_mode2=clean_modes[1] if len(clean_modes) > 1 else "contains",
+            text_query2=clean_values[1] if len(clean_values) > 1 else "",
+            text_join=join if len(clean_values) > 1 else "and",
+        )
+
+    @staticmethod
+    def _v2_merge_flow_query_specs(current, incoming) -> bool:
+        if incoming.selected_colors is not None or current.selected_colors is not None:
+            return False
+        if incoming.selected_values is not None:
+            incoming_values = set(incoming.selected_values)
+            current.selected_values = (
+                incoming_values
+                if current.selected_values is None
+                else set(current.selected_values) & incoming_values
+            )
+        if incoming.num_min is not None:
+            current.num_min = (
+                incoming.num_min
+                if current.num_min is None
+                else max(current.num_min, incoming.num_min)
+            )
+        if incoming.num_max is not None:
+            current.num_max = (
+                incoming.num_max
+                if current.num_max is None
+                else min(current.num_max, incoming.num_max)
+            )
+
+        current_terms = [
+            (current.text_mode, current.text_query),
+            (current.text_mode2, current.text_query2),
+        ]
+        incoming_terms = [
+            (incoming.text_mode, incoming.text_query),
+            (incoming.text_mode2, incoming.text_query2),
+        ]
+        current_terms = [entry for entry in current_terms if entry[1]]
+        incoming_terms = [entry for entry in incoming_terms if entry[1]]
+        if not incoming_terms:
+            return True
+        if current_terms:
+            if current.text_join != "and" or incoming.text_join != "and":
+                return False
+            incoming_terms = [*current_terms, *incoming_terms]
+        if len(incoming_terms) > 2:
+            return False
+        current.text_mode, current.text_query = incoming_terms[0]
+        if len(incoming_terms) > 1:
+            current.text_mode2, current.text_query2 = incoming_terms[1]
+        else:
+            current.text_mode2, current.text_query2 = "contains", ""
+        current.text_join = incoming.text_join if not current_terms else "and"
+        return True
+
+    @staticmethod
+    def _v2_normalize_flow_header_filter(spec, key: str, rows) -> bool:
+        from costflow.constants import SPLIT_ROW_LEVEL_LABELS, SPLIT_ROW_TYPE_KEYS
+        from costflow.dynamic_cost import parse_in_dynamic_override
+        from costflow.services.i18n import t
+
+        def known_semantic(value: object) -> str | None:
+            text = str(value or "")
+            if key == "include_in_dynamic":
+                parsed = parse_in_dynamic_override(value)
+                return None if parsed is None else ("yes" if parsed else "no")
+            if key == "split_row_type":
+                for index, identity in enumerate(SPLIT_ROW_TYPE_KEYS):
+                    if text in {identity, SPLIT_ROW_LEVEL_LABELS[index], t(identity)}:
+                        return identity
+            if key == "attachment":
+                if text in {"yes", "Yes", t("attachment.present")}:
+                    return "yes"
+                if text in {"no", "No", t("attachment.none")}:
+                    return "no"
+                if text:
+                    return None
+            return text
+
+        display_to_raw: dict[str, set[str]] = {}
+        display_raw_pairs: list[tuple[str, str]] = []
+        for row in rows:
+            cells = dict(getattr(row, "cells", {}) or {})
+            raw = dict(getattr(row, "raw_cells", {}) or {})
+            if key not in cells:
+                continue
+            display = str(cells.get(key) or "")
+            raw_value = raw.get(key)
+            semantic = known_semantic(display)
+            if key in {"include_in_dynamic", "split_row_type", "attachment"}:
+                if semantic is None:
+                    raw_text = str(raw_value or "")
+                else:
+                    raw_text = semantic
+            else:
+                raw_text = (
+                    str(raw_value)
+                    if raw_value is not None
+                    and raw_value != ""
+                    and not isinstance(raw_value, (dict, list, set, tuple))
+                    else display
+                )
+            display_to_raw.setdefault(display, set()).add(raw_text)
+            display_raw_pairs.append((display.casefold(), raw_text.casefold()))
+
+        if spec.selected_values is not None:
+            selected: set[str] = set()
+            for value in spec.selected_values:
+                text = str(value)
+                semantic = known_semantic(text)
+                if key == "attachment" and semantic is None:
+                    return False
+                selected.update(display_to_raw.get(text) or {semantic if semantic is not None else text})
+            spec.selected_values = selected
+
+        for query_attr in ("text_query", "text_query2"):
+            query = str(getattr(spec, query_attr, "") or "")
+            if not query:
+                continue
+            semantic = known_semantic(query)
+            if key in {"include_in_dynamic", "split_row_type", "attachment"}:
+                if semantic is None:
+                    return False
+                setattr(spec, query_attr, semantic)
+                continue
+            needle = query.casefold()
+            if any(needle in display and needle not in raw for display, raw in display_raw_pairs):
+                return False
+        return True
+
+    def _v2_set_incomplete_flow_filter_banner(self, message: str, *, tone: str) -> None:
+        publish = getattr(self, "_v2_set_data_state_banner", None)
+        if callable(publish):
+            publish(str(message or ""), tone=tone)
+        hint = getattr(self, "lbl_table_hint", None)
+        if hint is not None:
+            hint.setText(str(message or ""))
+            hint.setStyleSheet(
+                "color: #b3261e; font-weight: bold;"
+                if tone == "error"
+                else "color: #b06000; font-weight: bold;"
+            )
 
     @staticmethod
     def _v2_cloud_row_matches_combo(row, conditions, logic="all") -> bool:
@@ -1230,7 +1692,7 @@ class FilteringMixin:
         # R13: 本次导入/更新新增的流程行短暂标色(就地改 background, 须在下方提前 return 之前)。
         if hasattr(self, "_v2_apply_import_flash"):
             self._v2_apply_import_flash(rows)
-        from costflow.services.grid_filter_sort import apply_header_state_to_rows
+        from costflow.services.grid_filter_sort import apply_header_state_to_hierarchy
 
         filters = getattr(self, "_v2_grid_header_filters", {}) or {}
         sorts = getattr(self, "_v2_grid_header_sorts", {}) or {}
@@ -1243,11 +1705,18 @@ class FilteringMixin:
             }
         except Exception:
             current_keys = set()
-        result = apply_header_state_to_rows(
+        columns = self._v2_dyn_grid.grid_model().columns() if self._v2_dyn_grid else []
+        result = apply_header_state_to_hierarchy(
             rows,
             filters,
             sorts,
             column_keys=current_keys or None,
+            aggregate_keys={
+                column.key
+                for column in columns
+                if bool(getattr(column, "is_amount", False))
+                and not bool(getattr(column, "is_percent", False))
+            },
         )
         # 条 26: 合同台账筛选态下, 刚新增的合同行即使不匹配当前筛选也要保留显示(供在简约界面编辑)。
         return self._v2_keep_just_added_ledger_rows(rows, result)

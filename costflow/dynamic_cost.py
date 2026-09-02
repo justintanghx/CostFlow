@@ -24,13 +24,11 @@ DYNAMIC_FLOW_TYPES = {
 }
 DYNAMIC_STATUSES = {"Approved", "Under Review", "Ramp"}
 
-#: D5(2026-06-26 财务正确·owner 拍板): 被打回(Rejected)/撤回(Recalled)的流程**硬排除**动态成本——
-#: 即便用户之前手动覆盖了"是"也不计入。理由: 被打回/撤回的流程还计入动态成本是财务硬错误; 用户那条"是"
-#: 是在被打回**之前**设的、已过时。该失效覆盖会在重导分诊(R2)写入冲突复核提醒用户重新决定。
-#: 该财务规则同时约束服务器筛选、金额、哈希和桌面显示，不允许由进程环境切换。
-HARD_EXCLUDE_STATUSES = {"Rejected", "Recalled"}
-# Compatibility name for older imports. P1 financial behavior is immutable.
-REJECTED_HARD_EXCLUDE = True
+#: Compatibility names retained for older imports. There are no hard-excluded
+#: statuses: Rejected/Recalled are excluded only by ``default_in_dynamic`` and
+#: an explicit user yes/no always wins.
+HARD_EXCLUDE_STATUSES: frozenset[str] = frozenset()
+REJECTED_HARD_EXCLUDE = False
 
 _TRUE_FLAG_VALUES = frozenset({"是", "yes", "true", "1", "y", "on"})
 _FALSE_FLAG_VALUES = frozenset({"否", "no", "false", "0", "n", "off"})
@@ -64,16 +62,12 @@ def default_in_dynamic(raw_flow_type, raw_status) -> bool:
 
 
 def is_hard_excluded(raw_flow_type, raw_status) -> bool:
-    """D5: 流程状态是否属于「被打回/撤回」硬排除集(此时计入动态恒为否, 用户"是"覆盖也无效)。"""
+    """Compatibility predicate; no status is irreversibly excluded."""
     return status_text_of(raw_flow_type, raw_status) in HARD_EXCLUDE_STATUSES
 
 
 def effective_in_dynamic(raw_flow_type, raw_status, override=None) -> bool:
-    """有效值: 用户覆盖("是"/"否")优先, 否则按类型+状态算默认。空/None 覆盖视为无覆盖。
-
-    D5: 被打回(Rejected)/撤回(Recalled)→ **硬排除**, 先于用户覆盖判断, 即便覆盖"是"也返回 False。"""
-    if is_hard_excluded(raw_flow_type, raw_status):
-        return False  # D5 财务正确: 被打回/撤回硬排除, 用户"是"覆盖也不计入
+    """有效值: 用户覆盖("是"/"否")优先, 否则按类型+状态算默认。空/None 覆盖视为无覆盖。"""
     parsed_override = parse_in_dynamic_override(override)
     if parsed_override is not None:
         return parsed_override

@@ -593,6 +593,38 @@ class GridChoice:
     semantic_value: str
 
 
+def _cloud_dropdown_contract(
+    row: GridRow,
+    field_key: str,
+) -> tuple[list[GridChoice], str, str] | None:
+    raw_cells = getattr(row, "raw_cells", None) or {}
+    sources = raw_cells.get("__cloud_dropdown_sources")
+    if not isinstance(sources, dict) or field_key not in sources:
+        return None
+    source = sources.get(field_key)
+    if not isinstance(source, dict):
+        return [], "unavailable", "Candidate source unavailable"
+    state = str(source.get("state") or "unavailable").strip()
+    message = str(source.get("message") or "").strip()
+    raw_options = source.get("options")
+    if not isinstance(raw_options, list):
+        return [], "unavailable", message or "Candidate source unavailable"
+    choices: list[GridChoice] = []
+    for raw_option in raw_options:
+        if not isinstance(raw_option, dict):
+            return [], "unavailable", message or "Candidate source unavailable"
+        label = str(raw_option.get("label") or "").strip()
+        semantic_value = str(raw_option.get("value") or "").strip()
+        if not label or not semantic_value:
+            return [], "unavailable", message or "Candidate source unavailable"
+        choices.append(GridChoice(label, semantic_value))
+    if state == "ready" and choices:
+        return choices, state, ""
+    if state == "ready_empty" and not choices:
+        return [], state, message or "No candidates are configured"
+    return [], "unavailable", message or "Candidate source unavailable"
+
+
 class GridModel(QAbstractTableModel):
     BG_ROLE = Qt.ItemDataRole.BackgroundRole
     FG_ROLE = Qt.ItemDataRole.ForegroundRole
@@ -1482,6 +1514,19 @@ class MultiSelectComboBox(QComboBox):
         self.setEditText(self.selected_text())
 
 
+def _apply_dropdown_candidate_state(editor: QWidget, state: str, message: str) -> None:
+    if state == "ready":
+        return
+    visible_message = str(message or "Candidate source unavailable").strip()
+    editor.setToolTip(visible_message)
+    editor._summary.setText(visible_message)
+    editor._summary.setToolTip(visible_message)
+    editor._search.setPlaceholderText(visible_message)
+    editor._search.setEnabled(False)
+    editor._list.setEnabled(False)
+    editor._clear_btn.setEnabled(False)
+
+
 class GridDelegate(QStyledItemDelegate):
     def __init__(self, provider: Optional[DropdownProvider] = None, parent=None):
         super().__init__(parent)
@@ -1568,7 +1613,13 @@ class GridDelegate(QStyledItemDelegate):
         col = model._cols[index.column()]
         row = model._rows[index.row()]
         if col.dropdown:
-            supplied = self._provider(col.dropdown, row) or []
+            cloud_contract = _cloud_dropdown_contract(row, col.key)
+            candidate_state = "ready"
+            candidate_message = ""
+            if cloud_contract is None:
+                supplied = self._provider(col.dropdown, row) or []
+            else:
+                supplied, candidate_state, candidate_message = cloud_contract
             typed_choices = {
                 option.label: option for option in supplied if isinstance(option, GridChoice)
             }
@@ -1617,11 +1668,13 @@ class GridDelegate(QStyledItemDelegate):
             if want_multi:
                 ed = MultiFilterDropdownEditor(options, current, parent)
                 ed._grid_choices = typed_choices
-                ed._grid_choice_mode = bool(typed_choices)
+                ed._grid_choice_mode = bool(typed_choices) or cloud_contract is not None
+                _apply_dropdown_candidate_state(ed, candidate_state, candidate_message)
                 return ed
             ed = FilterDropdownEditor(options, current, parent)
             ed._grid_choices = typed_choices
-            ed._grid_choice_mode = bool(typed_choices)
+            ed._grid_choice_mode = bool(typed_choices) or cloud_contract is not None
+            _apply_dropdown_candidate_state(ed, candidate_state, candidate_message)
             # 点击列表项 → 立即提交(WPS 式: 选中即完成)
             ed.list_item_clicked.connect(lambda: self.commitData.emit(ed))
             return ed

@@ -1339,6 +1339,26 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "zh": "正在读取完整流程数据…",
         "en": "Loading the complete workflow…",
     },
+    "status.cloud.flow_cache_progress": {
+        "zh": "正在后台补齐完整流程数据：{loaded:,}/{total:,} 行；当前可继续使用，检索和筛选会查询云端全量数据。",
+        "en": "Completing the workflow cache in the background: {loaded:,}/{total:,} rows. You can keep working; search and filters still query the complete cloud dataset.",
+    },
+    "status.cloud.flow_cache_failed": {
+        "zh": "完整流程缓存暂未补齐；当前数据仍可查看，检索和筛选会继续查询云端全量数据。",
+        "en": "The complete workflow cache is not ready yet. Current rows remain available, and search and filters will continue to query the complete cloud dataset.",
+    },
+    "status.cloud.flow_query_unavailable": {
+        "zh": "暂时无法对完整流程数据执行检索；为避免误报，软件不会把当前已加载页的未命中显示为“无结果”。请稍后重试。",
+        "en": "The complete workflow search is temporarily unavailable. To avoid a false result, a miss in the loaded page will not be reported as no matches. Try again shortly.",
+    },
+    "status.cloud.flow_filter_requires_complete": {
+        "zh": "当前筛选包含颜色、跨列组合或其他仅能在完整缓存中可靠计算的条件；为避免错误或不完整结果，表格保持现有已验证内容。完整流程缓存补齐后会自动应用。",
+        "en": "This filter contains colors, cross-column logic, or another condition that can only be evaluated safely with the complete cache. The last verified table remains visible and the filter will apply when the complete workflow cache is ready.",
+    },
+    "status.loaded_rows_subtotal": {
+        "zh": "已加载行暂计",
+        "en": "Loaded rows subtotal",
+    },
     "status.cloud.loading_snapshot": {
         "zh": "正在加载云端数据（只读）…",
         "en": "Loading cloud data (read-only)…",
@@ -1559,6 +1579,30 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "zh": "源数据不可用：{error}",
         "en": "Source row unavailable: {error}",
     },
+    "dlg.parent_full_row.parent": {
+        "zh": "上级流程原始信息（只读）",
+        "en": "Parent workflow source information (read-only)",
+    },
+    "dlg.parent_full_row.leaves": {
+        "zh": "同一流程的全部拆分叶行",
+        "en": "All split leaves for this workflow",
+    },
+    "dlg.parent_full_row.loading": {
+        "zh": "正在读取上级流程及全部拆分叶行…",
+        "en": "Loading the parent workflow and all split leaves…",
+    },
+    "dlg.parent_full_row.refreshing": {
+        "zh": "正在重新读取最新上级流程及全部拆分叶行…",
+        "en": "Reloading the current parent workflow and all split leaves…",
+    },
+    "dlg.parent_full_row.loaded": {
+        "zh": "已加载 {count} 条拆分叶行（版本 {revision}）",
+        "en": "Loaded {count} split leaves (revision {revision})",
+    },
+    "dlg.parent_full_row.unavailable": {
+        "zh": "上级流程完整行暂不可用",
+        "en": "The full parent workflow is unavailable",
+    },
     "dlg.source_data.field": {"zh": "字段", "en": "Field"},
     "dlg.source_data.value": {"zh": "值", "en": "Value"},
     "dlg.source_data.raw_fields": {"zh": "原始字段", "en": "Raw fields"},
@@ -1775,8 +1819,8 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "en": 'Cost data could not be displayed. Refresh and try again: {error}',
     },
     "status.cloud.local_view_incomplete": {
-        "zh": "还有数据正在加载；查找、筛选和排序只针对当前已显示的内容。",
-        "en": "More data is still loading. Search, filter, and sort currently use the rows already shown.",
+        "zh": "完整流程数据正在后台补齐；检索和筛选会查询云端全量数据。",
+        "en": "The complete workflow is being cached in the background; search and filters query the complete cloud dataset.",
     },
     "status.cloud.local_display_failed": {
         "zh": "当前显示设置未能应用；数据没有重新下载，请重试此操作。",

@@ -95,6 +95,9 @@ class ReadModelProvider(Protocol):
     ) -> dict[str, Any]:
         """Return authorized persisted flow detail and rollups using keyset pagination."""
 
+    def flow_record(self, *, source_key: str, record_key: str) -> dict[str, Any]:
+        """Return one source workflow and every current persisted leaf."""
+
     def analysis_projection(
         self,
         *,
@@ -268,6 +271,10 @@ class UnavailableReadModelProvider:
         limit: int = 200,
         cursor: str = "",
     ) -> dict[str, Any]:
+        self._raise()
+
+    def flow_record(self, *, source_key: str, record_key: str) -> dict[str, Any]:
+        del source_key, record_key
         self._raise()
 
     def analysis_projection(

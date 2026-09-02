@@ -2,9 +2,17 @@
 
 from __future__ import annotations
 
+import copy
+from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
+from decimal import Decimal
 from typing import Any
 
+from costflow.services.grid_amounts import (
+    ADDITIVE_HIERARCHY_AMOUNT_KEYS,
+    business_amount_identity,
+    row_amount_decimal,
+)
 from costflow.views.excel_header_menu import SORT_DESC, HeaderFilterSpec
 
 
@@ -107,3 +115,184 @@ def apply_header_state_to_rows(
     for col_key, direction in reversed(list(active_sorts.items())):
         row_list.sort(key=_make_keyfn(col_key), reverse=(direction == SORT_DESC))
     return row_list
+
+
+def apply_header_state_to_hierarchy(
+    rows: Sequence[Any],
+    filters: Mapping[str, HeaderFilterSpec],
+    sorts: Mapping[str, str],
+    *,
+    column_keys: Iterable[str] | None = None,
+    aggregate_keys: Iterable[str] = (),
+) -> list[Any]:
+    """Filter hierarchy leaves, retain their ancestors and refresh leaf-owned sums.
+
+    Group rows are presentation summaries, not independent business facts.  A
+    normal row-by-row filter drops their blank identity cells and leaves an
+    orphan detail; keeping their old amount cells would instead expose an
+    unfiltered subtotal.  This helper derives a display-only hierarchy from
+    the matching leaves and recomputes only the two fields whose ownership is
+    unambiguous at that seam: split-leaf amount and record-deduped flow amount.
+    Other financial formulas remain bound to their authoritative contract.
+    """
+
+    row_list = list(rows)
+    if not (filters or sorts) or not any(
+        bool(getattr(row, "is_group", False))
+        or str(getattr(row, "parent_row_key", "") or "")
+        for row in row_list
+    ):
+        return apply_header_state_to_rows(
+            row_list,
+            filters,
+            sorts,
+            column_keys=column_keys,
+        )
+
+    leaves = [row for row in row_list if not bool(getattr(row, "is_group", False))]
+    matched_leaves = apply_header_state_to_rows(
+        leaves,
+        filters,
+        sorts,
+        column_keys=column_keys,
+    )
+    row_by_id = {
+        str(getattr(row, "row_id", "") or ""): row
+        for row in row_list
+        if str(getattr(row, "row_id", "") or "")
+    }
+    kept_ids = {
+        str(getattr(row, "row_id", "") or "")
+        for row in matched_leaves
+        if str(getattr(row, "row_id", "") or "")
+    }
+    safe_aggregate_keys = set(aggregate_keys) & ADDITIVE_HIERARCHY_AMOUNT_KEYS
+    group_totals: dict[tuple[str, str], Decimal] = defaultdict(Decimal)
+    group_seen: dict[tuple[str, str], set[tuple[object, ...]]] = defaultdict(set)
+    group_flow_ids: dict[str, set[tuple[str, str]]] = defaultdict(set)
+    for leaf in matched_leaves:
+        amount_facts = {
+            key: (business_amount_identity(leaf, key), row_amount_decimal(leaf, key))
+            for key in safe_aggregate_keys
+        }
+        flow_identity = (
+            str(getattr(leaf, "source_key", "") or ""),
+            str(getattr(leaf, "record_key", "") or ""),
+        )
+        seen: set[str] = set()
+        parent_id = str(getattr(leaf, "parent_row_key", "") or "")
+        while parent_id and parent_id not in seen:
+            seen.add(parent_id)
+            kept_ids.add(parent_id)
+            parent = row_by_id.get(parent_id)
+            if parent is None:
+                break
+            if bool(getattr(parent, "is_group", False)):
+                for key, (amount_identity, amount) in amount_facts.items():
+                    group_key = (parent_id, key)
+                    if amount_identity in group_seen[group_key]:
+                        continue
+                    group_seen[group_key].add(amount_identity)
+                    group_totals[group_key] += amount
+                group_flow_ids[parent_id].add(flow_identity)
+            parent_id = str(getattr(parent, "parent_row_key", "") or "")
+
+    mutable_row_fields = (
+        "cells",
+        "raw_cells",
+        "semantic_edit_values",
+        "editable_override",
+        "readonly_override",
+        "cell_backgrounds",
+        "cell_fg",
+        "cell_bold",
+        "tooltips",
+        "shared_columns",
+        "span_overrides",
+        "footer_own",
+    )
+
+    def projection_copy(row: Any) -> Any:
+        clone = copy.copy(row)
+        for field_name in mutable_row_fields:
+            value = getattr(row, field_name, None)
+            if isinstance(value, dict):
+                setattr(clone, field_name, dict(value))
+            elif isinstance(value, set):
+                setattr(clone, field_name, set(value))
+        return clone
+
+    filtered = [
+        projection_copy(row)
+        for row in row_list
+        if str(getattr(row, "row_id", "") or "") in kept_ids
+    ]
+    filtered_by_id = {
+        str(getattr(row, "row_id", "") or ""): row
+        for row in filtered
+        if str(getattr(row, "row_id", "") or "")
+    }
+
+    for group_id, group in filtered_by_id.items():
+        if not bool(getattr(group, "is_group", False)):
+            continue
+        for key in safe_aggregate_keys:
+            clean_total = group_totals[(group_id, key)].quantize(Decimal("0.01"))
+            group.raw_cells[key] = float(clean_total)
+            group.cells[key] = f"{clean_total:,.2f}"
+        if "flow_count" in (getattr(group, "raw_cells", {}) or {}):
+            group.raw_cells["flow_count"] = len(group_flow_ids[group_id])
+
+    if not sorts:
+        return filtered
+
+    # Sorting a hierarchy as one flat list can move a leaf above its parent.
+    # Keep group order stable and apply the requested order only among direct
+    # visible leaf siblings; this is the closest spreadsheet-like operation
+    # that preserves a valid outline tree.
+    leaf_rank = {
+        str(getattr(row, "row_id", "") or ""): index
+        for index, row in enumerate(matched_leaves)
+    }
+    original_rank = {
+        str(getattr(row, "row_id", "") or ""): index
+        for index, row in enumerate(filtered)
+    }
+    children: dict[str, list[Any]] = {}
+    roots: list[Any] = []
+    visible_ids = set(filtered_by_id)
+    for row in filtered:
+        parent_id = str(getattr(row, "parent_row_key", "") or "")
+        if parent_id and parent_id in visible_ids:
+            children.setdefault(parent_id, []).append(row)
+        else:
+            roots.append(row)
+
+    def ordered(nodes: Sequence[Any]) -> list[Any]:
+        groups = [node for node in nodes if bool(getattr(node, "is_group", False))]
+        leaves = [node for node in nodes if not bool(getattr(node, "is_group", False))]
+        groups.sort(
+            key=lambda node: original_rank.get(
+                str(getattr(node, "row_id", "") or ""),
+                len(original_rank),
+            )
+        )
+        leaves.sort(
+            key=lambda node: leaf_rank.get(
+                str(getattr(node, "row_id", "") or ""),
+                len(leaf_rank),
+            )
+        )
+        return [*groups, *leaves]
+
+    result: list[Any] = []
+
+    def append_subtree(row: Any) -> None:
+        result.append(row)
+        row_id = str(getattr(row, "row_id", "") or "")
+        for child in ordered(children.get(row_id, ())):
+            append_subtree(child)
+
+    for root in ordered(roots):
+        append_subtree(root)
+    return result

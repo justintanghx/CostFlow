@@ -6,9 +6,15 @@ cascading_rows(rows, filters, col_key) = 应用"除 col_key 自己以外"的所�
 供 col_key 的筛选菜单收集候选值/颜色。
 """
 
-from costflow.services.grid_filter_sort import apply_header_state_to_rows, cascading_rows
+from costflow.services.grid_amounts import business_amount_identity
+from costflow.services.grid_filter_sort import (
+    apply_header_state_to_hierarchy,
+    apply_header_state_to_rows,
+    cascading_rows,
+)
 from costflow.views.excel_header_menu import HeaderFilterSpec
 from costflow.views.grid import GridRow
+from costflow.views.grid_columns import GridColumn, ViewMode
 
 
 def _rows():
@@ -79,3 +85,308 @@ def test_combined_filters_after_cascading_are_not_empty():
     }
     out = apply_header_state_to_rows(rows, filters, {}, column_keys=_COLS)
     assert [r.row_id for r in out] == ["1"]
+
+
+def test_grid_hierarchy_filter_keeps_ancestors_and_recomputes_visible_leaf_amounts(
+    loaded_window,
+):
+    window = loaded_window
+    columns = [
+        GridColumn("vendor", "Vendor", "g"),
+        GridColumn("split_amount", "Split amount", "g", is_amount=True),
+    ]
+    rows = [
+        GridRow(
+            row_id="l1",
+            record_id=-1,
+            level=0,
+            is_group=True,
+            cells={"vendor": "", "split_amount": "100.00"},
+            raw_cells={"row_kind": "header", "split_amount": 100.0},
+            cost_code_level=1,
+        ),
+        GridRow(
+            row_id="l2",
+            record_id=-1,
+            level=0,
+            is_group=True,
+            cells={"vendor": "", "split_amount": "100.00"},
+            raw_cells={"row_kind": "header", "split_amount": 100.0},
+            cost_code_level=2,
+            parent_row_key="l1",
+        ),
+        GridRow(
+            row_id="leaf-a",
+            record_id=1,
+            level=3,
+            cells={"vendor": "A", "split_amount": "40.00"},
+            raw_cells={"row_kind": "detail", "split_amount": 40.0},
+            parent_row_key="l2",
+        ),
+        GridRow(
+            row_id="leaf-b",
+            record_id=2,
+            level=3,
+            cells={"vendor": "B", "split_amount": "60.00"},
+            raw_cells={"row_kind": "detail", "split_amount": 60.0},
+            parent_row_key="l2",
+        ),
+    ]
+    window._v2_view_mode = ViewMode.COST_CODE
+    window._v2_dyn_grid.apply_state(
+        rows=rows,
+        matrix_columns=columns,
+        mode=ViewMode.COST_CODE,
+    )
+    window._v2_grid_header_filters = {
+        "vendor": HeaderFilterSpec(column_key="vendor", selected_values={"A"})
+    }
+
+    filtered = window._v2_apply_header_filters_to_rows(rows)
+
+    assert [row.row_id for row in filtered] == ["l1", "l2", "leaf-a"]
+    assert filtered[0].raw_cells["split_amount"] == 40.0
+    assert filtered[0].cells["split_amount"] == "40.00"
+    assert filtered[1].raw_cells["split_amount"] == 40.0
+    assert filtered[1].cells["split_amount"] == "40.00"
+
+
+def test_hierarchy_sort_never_moves_a_leaf_above_its_ancestors():
+    rows = [
+        GridRow(
+            row_id="l1",
+            record_id=-1,
+            level=0,
+            is_group=True,
+            cells={"vendor": ""},
+            raw_cells={"row_kind": "header"},
+        ),
+        GridRow(
+            row_id="l2",
+            record_id=-1,
+            level=0,
+            is_group=True,
+            cells={"vendor": ""},
+            raw_cells={"row_kind": "header"},
+            parent_row_key="l1",
+        ),
+        GridRow(
+            row_id="leaf-b",
+            record_id=2,
+            level=3,
+            cells={"vendor": "B"},
+            raw_cells={"row_kind": "detail"},
+            parent_row_key="l2",
+        ),
+        GridRow(
+            row_id="leaf-a",
+            record_id=1,
+            level=3,
+            cells={"vendor": "A"},
+            raw_cells={"row_kind": "detail"},
+            parent_row_key="l2",
+        ),
+    ]
+
+    sorted_rows = apply_header_state_to_hierarchy(
+        rows,
+        {},
+        {"vendor": "asc"},
+        column_keys={"vendor"},
+    )
+
+    assert [row.row_id for row in sorted_rows] == [
+        "l1",
+        "l2",
+        "leaf-a",
+        "leaf-b",
+    ]
+
+
+def test_business_amount_identity_is_shared_for_flow_and_split_aliases():
+    flow_a = GridRow(
+        row_id="flow-a",
+        record_id=1,
+        level=3,
+        source_key="speed_lark",
+        record_key="record-1",
+    )
+    flow_b = GridRow(
+        row_id="flow-b",
+        record_id=1,
+        level=3,
+        raw_cells={"source_key": "speed_lark", "record_key": "record-1"},
+    )
+    split_a = GridRow(
+        row_id="split-a",
+        record_id=1,
+        level=3,
+        raw_cells={"_canonical_row_id": "leaf-1"},
+    )
+    split_b = GridRow(
+        row_id="split-b",
+        record_id=1,
+        level=3,
+        source_row_id="leaf-1",
+    )
+
+    assert business_amount_identity(flow_a, "flow_amount") == (
+        "flow_amount",
+        "flow",
+        "speed_lark",
+        "record-1",
+    )
+    assert business_amount_identity(flow_b, "flow_amount") == business_amount_identity(
+        flow_a,
+        "flow_amount",
+    )
+    assert business_amount_identity(split_a, "split_amount") == (
+        "split_amount",
+        "leaf",
+        "leaf-1",
+    )
+    assert business_amount_identity(split_b, "split_amount") == business_amount_identity(
+        split_a,
+        "split_amount",
+    )
+
+
+def test_hierarchy_aggregation_walks_each_leaf_parent_chain_once():
+    class _CountingRow:
+        parent_reads = 0
+
+        def __init__(self, row_id, *, parent_row_key="", is_group=False, amount=0):
+            self.row_id = row_id
+            self.record_id = -1 if is_group else 1
+            self.level = 0 if is_group else 3
+            self.is_group = is_group
+            self._parent_row_key = parent_row_key
+            self.cells = {"vendor": row_id, "split_amount": f"{amount:.2f}"}
+            self.raw_cells = {"split_amount": amount}
+            self.source_key = ""
+            self.record_key = ""
+            self.source_row_id = row_id
+            self.shared_columns = set()
+            self.merge_group = ""
+
+        @property
+        def parent_row_key(self):
+            type(self).parent_reads += 1
+            return self._parent_row_key
+
+    rows = []
+    group_count = 100
+    leaves_per_group = 10
+    for group_index in range(group_count):
+        group_id = f"group-{group_index}"
+        rows.append(_CountingRow(group_id, is_group=True))
+        rows.extend(
+            _CountingRow(
+                f"leaf-{group_index}-{leaf_index}",
+                parent_row_key=group_id,
+                amount=1,
+            )
+            for leaf_index in range(leaves_per_group)
+        )
+
+    projected = apply_header_state_to_hierarchy(
+        rows,
+        {},
+        {"vendor": "asc"},
+        column_keys={"vendor", "split_amount"},
+        aggregate_keys={"split_amount"},
+    )
+
+    assert len(projected) == group_count * (leaves_per_group + 1)
+    groups = [row for row in projected if row.is_group]
+    assert all(row.raw_cells["split_amount"] == 10.0 for row in groups)
+    # A group-by-leaf descendant scan performs >100,000 parent reads here.
+    # One parent-chain walk plus hierarchy ordering stays comfortably linear.
+    assert _CountingRow.parent_reads < 10_000
+
+
+def test_cost_code_filter_does_not_treat_shared_subject_values_as_leaf_contributions():
+    amount_keys = (
+        "subject_dynamic_cost",
+        "subject_incurred_dynamic_cost",
+        "subject_unincurred_dynamic_cost",
+        "subject_budget_overrun",
+        "subject_budget_surplus",
+    )
+
+    def group(row_id, parent="", values=None):
+        values = values or {}
+        return GridRow(
+            row_id=row_id,
+            record_id=-1,
+            level=0,
+            is_group=True,
+            parent_row_key=parent,
+            cells={key: f"{value:.2f}" for key, value in values.items()},
+            raw_cells=dict(values),
+        )
+
+    def detail(row_id, parent, vendor, merge_group, values):
+        return GridRow(
+            row_id=row_id,
+            record_id=1,
+            level=3,
+            parent_row_key=parent,
+            merge_group=merge_group,
+            shared_columns=set(amount_keys),
+            cells={
+                "vendor": vendor,
+                **{key: f"{value:.2f}" for key, value in values.items()},
+            },
+            raw_cells=dict(values),
+        )
+
+    all_values = {
+        "subject_dynamic_cost": 15_000,
+        "subject_incurred_dynamic_cost": 11_000,
+        "subject_unincurred_dynamic_cost": 4_000,
+        "subject_budget_overrun": 800,
+        "subject_budget_surplus": 500,
+    }
+    visible_values = {
+        "subject_dynamic_cost": 4_300,
+        "subject_incurred_dynamic_cost": 3_000,
+        "subject_unincurred_dynamic_cost": 1_300,
+        "subject_budget_overrun": 300,
+        "subject_budget_surplus": 0,
+    }
+    hidden_values = {
+        key: all_values[key] - visible_values[key] for key in amount_keys
+    }
+    rows = [
+        group("l1", values=all_values),
+        group("l2", "l1", all_values),
+        group("l3-a", "l2", visible_values),
+        detail("leaf-a", "l3-a", "A", "code-a", visible_values),
+        group("l3-b", "l2", hidden_values),
+        detail("leaf-b", "l3-b", "B", "code-b", hidden_values),
+    ]
+
+    filtered = apply_header_state_to_hierarchy(
+        rows,
+        {"vendor": HeaderFilterSpec(column_key="vendor", selected_values={"A"})},
+        {},
+        column_keys={"vendor", *amount_keys},
+        aggregate_keys=amount_keys,
+    )
+
+    by_id = {row.row_id: row for row in filtered}
+    assert list(by_id) == ["l1", "l2", "l3-a", "leaf-a"]
+    # subject_* cells are a code-group authority copied into detail rows for
+    # merged display; they are not per-flow contributions.  Even though the
+    # generic caller supplies every amount column, this service must not add
+    # those copied values or fabricate a filtered financial formula.
+    assert {key: by_id["l1"].raw_cells[key] for key in amount_keys} == {
+        key: float(value) for key, value in all_values.items()
+    }
+    assert {key: by_id["l2"].raw_cells[key] for key in amount_keys} == {
+        key: float(value) for key, value in all_values.items()
+    }
+    assert {key: by_id["l3-a"].raw_cells[key] for key in amount_keys} == {
+        key: float(value) for key, value in visible_values.items()
+    }

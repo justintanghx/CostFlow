@@ -516,12 +516,13 @@ class GridInteractionMixin:
             # Most legacy extras depend on local records, audit tables or split
             # engines. Contract links are already backed by verified snapshot
             # metadata in ``_v2_open_contract_links`` and remain safe online.
+            sections: list[GridContextMenuSection] = []
             if col_key in {
                 "subject_contract_names",
                 "subject_contract_amount",
                 "attributed_contract",
             }:
-                return [contract_link_section]
+                sections.append(contract_link_section)
             try:
                 from costflow.views.grid_columns import ViewMode
 
@@ -531,6 +532,7 @@ class GridInteractionMixin:
                 )
             except Exception:
                 _cloud_link_ok = False
+            cloud_row_actions = []
             if _cloud_link_ok:
                 values = self._v2_grid_row_values_for_context(row_id, grid=grid)
                 from costflow.services.link_opening import normalize_authoritative_url
@@ -542,20 +544,41 @@ class GridInteractionMixin:
                         or values.get("attachment")
                     )
                 )
-                return [
+                cloud_row_actions.append(
+                    (
+                        _ui_t("menu.table.open_row_link"),
+                        lambda: self._v2_on_row_double_clicked(row_id, "attachment"),
+                        has_authoritative_link,
+                        "source_row.open_link",
+                    )
+                )
+            parent_identity_reader = getattr(
+                self,
+                "_v2_parent_full_row_identity",
+                None,
+            )
+            parent_identity = (
+                parent_identity_reader(grid, row_id)
+                if callable(parent_identity_reader) and grid is not None
+                else None
+            )
+            if parent_identity is not None:
+                cloud_row_actions.append(
+                    (
+                        _ui_t("ui.chrome.open_parent_full_row"),
+                        lambda: self._v2_open_parent_full_row_data(row_id, grid=grid),
+                        True,
+                        "source_row.open_parent_full_row",
+                    )
+                )
+            if cloud_row_actions:
+                sections.append(
                     GridContextMenuSection(
-                        actions=[
-                            (
-                                _ui_t("menu.table.open_row_link"),
-                                lambda: self._v2_on_row_double_clicked(row_id, "attachment"),
-                                has_authoritative_link,
-                                "source_row.open_link",
-                            )
-                        ],
+                        actions=cloud_row_actions,
                         separator_before=True,
                     )
-                ]
-            return []
+                )
+            return sections
         sections: list[GridContextMenuSection] = []
         summary_actions: list[tuple[str, Callable[[], None], bool]] = []
         if str(row_id or "").startswith("summary-"):

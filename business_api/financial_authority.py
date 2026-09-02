@@ -18,7 +18,6 @@ P1_DYNAMIC_FLOW_TYPES = frozenset(
     }
 )
 P1_DYNAMIC_STATUSES = frozenset({"Approved", "Under Review", "Ramp"})
-P1_HARD_EXCLUDE_STATUSES = frozenset({"Rejected", "Recalled"})
 _TRUE_OVERRIDES = frozenset({"是", "yes", "true", "1", "y", "on"})
 _FALSE_OVERRIDES = frozenset({"否", "no", "false", "0", "n", "off"})
 
@@ -121,15 +120,13 @@ def p1_effective_in_dynamic(
     """Mirror the 2.2.0 P1 ``effective_in_dynamic`` decision.
 
     Cloud mutations accept the English boolean spellings in addition to the
-    desktop Chinese values.  Rejected/Recalled is still the first and
-    irreversible exclusion, exactly as in the P1 rule.
+    desktop Chinese values. Explicit user yes/no wins; type and status only
+    provide the value when no recognized override exists.
     """
 
     flow_type = _p1_display_flow_type(raw_flow_type)
     status = str(raw_status or "").strip() or ("Ramp" if flow_type == "Ramp" else "")
-    if status in P1_HARD_EXCLUDE_STATUSES:
-        return False
-    clean_override = str(override or "").strip().casefold()
+    clean_override = str("" if override is None else override).strip().casefold()
     if clean_override in _TRUE_OVERRIDES:
         return True
     if clean_override in _FALSE_OVERRIDES:
@@ -159,8 +156,7 @@ def p1_effective_in_dynamic_sql(
     )
     override = f"lower(btrim(coalesce({cell_alias}.value,'')))"
     return (
-        f"{status} not in ('Rejected','Recalled') and ("
-        f"{override} in ('yes','true','1','y','on','是') or ("
+        f"({override} in ('yes','true','1','y','on','是') or ("
         f"{override} not in "
         "('yes','true','1','y','on','是','no','false','0','n','off','否') "
         f"and {flow_type} in "

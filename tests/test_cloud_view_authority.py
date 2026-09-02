@@ -1557,7 +1557,7 @@ def test_cloud_project_info_publication_shows_master_import_toolbar(
     assert not window._v2_top_toolbar.btn_master_import.isHidden()
 
 
-def test_paged_cloud_flow_header_filter_is_local_and_aliases_remain_canonical(
+def test_paged_cloud_flow_presentation_is_local_but_filter_search_request_server(
     loaded_window,
     qapp,
     monkeypatch,
@@ -1756,6 +1756,13 @@ def test_paged_cloud_flow_header_filter_is_local_and_aliases_remain_canonical(
         return worker
 
     monkeypatch.setattr(cloud_authority_module, "CloudSnapshotWorker", track_worker)
+    query_requests = []
+
+    def request_query(**kwargs):
+        query_requests.append(dict(kwargs))
+        return True
+
+    monkeypatch.setattr(window, "_v2_request_flow_query", request_query)
     page_requests = []
     monkeypatch.setattr(
         window,
@@ -1781,18 +1788,22 @@ def test_paged_cloud_flow_header_filter_is_local_and_aliases_remain_canonical(
         )
     }
     window._v2_apply_header_filters()
-    assert _wait_until(
-        qapp,
-        lambda: visible_leaf_ids() == ["flow-visible"],
-        timeout=8.0,
-    ), (
-        window.__dict__.get("_v2_cloud_publication_error"),
-        window.lbl_table_hint.text(),
-        runtime.page_calls,
-    )
-    # The source is still paged.  A local subset cannot truthfully expose the
-    # server's unfiltered full footer as "all filtered results".
-    assert window._v2_dyn_grid._footer_active is False
+    # The source is still paged.  Preserve the verified first-page surface and
+    # its authoritative footer until the revision-bound server result arrives;
+    # never present a local first-page subset as the database answer.
+    assert visible_leaf_ids() == ["flow-visible", "flow-stable"]
+    assert window._v2_dyn_grid._footer_active is True
+    assert query_requests == [
+        {
+            "search": "",
+            "header_filters": {
+                "flow_detail": HeaderFilterSpec(
+                    column_key="flow_detail",
+                    selected_values={"Visible details"},
+                )
+            },
+        }
+    ]
     assert runtime.page_calls == []
     rows = {row.row_id: row for row in window._v2_cloud_flow_base_rows}
     assert rows["flow-visible"].cells["flow_detail"] == "Visible details"
@@ -1802,29 +1813,29 @@ def test_paged_cloud_flow_header_filter_is_local_and_aliases_remain_canonical(
     assert rows["flow-stable"].raw_cells["flow_detail"] == ""
     assert rows["flow-stable"].raw_cells["flow_details"] == "Stable details"
     assert rows["flow-stable"].raw_cells["desc_details"] == "Alias must not replace this"
-    filtered_row = next(
+    first_visible_row = next(
         row
         for row in window._v2_dyn_grid.grid_model().rows()
         if not row.is_group
     )
-    assert filtered_row.raw_cells["_canonical_row_id"] == "flow-visible"
-    assert filtered_row.cells["flow_detail"] == "Visible details"
+    assert first_visible_row.raw_cells["_canonical_row_id"] == "flow-visible"
+    assert first_visible_row.cells["flow_detail"] == "Visible details"
     assert window._v2_cloud_snapshot.has_more is True
 
     window._v2_grid_header_filters = {}
     window._v2_grid_header_sorts = {"flow_detail": "asc"}
     window._v2_apply_header_filters()
-    assert visible_leaf_ids() == ["flow-stable", "flow-visible"]
+    assert visible_leaf_ids() == ["flow-visible", "flow-stable"]
 
     window.show_search_dialog()
     window.search_dialog.txt_query.setText("visible details")
     window.search_dialog.btn_search.click()
     qapp.processEvents()
-    assert len(window.search_dialog.matches) == 1
-    match_kind, match_row_id, match_column = window.search_dialog.matches[0]
-    assert match_kind == "v2"
-    assert match_row_id.startswith("flow-visible::local-cost-code::")
-    assert match_column == "flow_detail"
+    assert query_requests[-1] == {
+        "search": "visibledetails",
+        "search_dialog": window.search_dialog,
+    }
+    assert window.search_dialog.matches == []
     window.search_dialog.close()
 
     window._v2_grid_header_sorts = {}
@@ -1832,11 +1843,7 @@ def test_paged_cloud_flow_header_filter_is_local_and_aliases_remain_canonical(
     window.cmb_source_filter.set_checked_data({"Speed Lark"})
     window.cmb_status_filter.set_checked_data({"Approved"})
     window.btn_apply_source_filter.click()
-    assert _wait_until(
-        qapp,
-        lambda: visible_leaf_ids() == ["flow-visible"],
-        timeout=3.0,
-    )
+    assert visible_leaf_ids() == ["flow-visible", "flow-stable"]
 
     window.cmb_source_filter.set_all_checked(True)
     window.cmb_status_filter.set_all_checked(True)
@@ -1887,6 +1894,482 @@ def test_paged_cloud_flow_header_filter_is_local_and_aliases_remain_canonical(
     scroll_bar.triggerAction(QAbstractSlider.SliderAction.SliderToMaximum)
     qapp.processEvents()
     assert page_requests == [False]
+
+
+def test_incomplete_flow_filter_keeps_footer_and_requests_revision_bound_aggregate(
+    loaded_window,
+    qapp,
+    monkeypatch,
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _envelope(scope, marker="Visible details")})
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+
+    # Reproduce the production paging state without weakening snapshot
+    # validation: one verified page is painted, while the base advertises a
+    # continuation and therefore cannot prove an all-filtered-results total.
+    window._v2_cloud_flow_base_next_cursor = "cursor-2"
+    window._v2_cloud_flow_base_total_count = 2
+    window._v2_cloud_flow_base_verified_complete = False
+    query_requests: list[dict] = []
+
+    def request_query(**kwargs):
+        query_requests.append(dict(kwargs))
+        return True
+
+    monkeypatch.setattr(window, "_v2_request_flow_query", request_query)
+    window._v2_grid_header_filters = {
+        "flow_detail": HeaderFilterSpec(
+            column_key="flow_detail",
+            selected_values={"not-on-the-loaded-page"},
+        )
+    }
+
+    window._v2_apply_header_filters()
+
+    assert query_requests == [
+        {
+            "search": "",
+            "header_filters": {
+                "flow_detail": HeaderFilterSpec(
+                    column_key="flow_detail",
+                    selected_values={"not-on-the-loaded-page"},
+                )
+            },
+        }
+    ]
+    assert window._v2_dyn_grid._footer_active is True
+    footer = window._v2_dyn_grid._footer_model.rows()[0]
+    assert footer.raw_cells["flow_amount"] == 0.0
+    assert footer.raw_cells["split_amount"] == 0.0
+    assert t("status.loaded_rows_subtotal") not in footer.cells.values()
+
+
+def test_superseded_flow_query_callback_cannot_retire_newer_query_authority(
+    loaded_window,
+    qapp,
+    monkeypatch,
+) -> None:
+    """Only the exact query may own its UI, hash and search terminal."""
+
+    from costflow.app.controllers import cloud_authority as cloud_authority_module
+    from costflow.views.app_widgets import SearchDialog
+
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _envelope(scope, marker="authoritative-base")})
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+
+    # Keep the verified first page authoritative while two same-generation
+    # server searches supersede each other.
+    window._v2_cloud_flow_base_next_cursor = "base-next"
+    window._v2_cloud_flow_base_total_count = 2
+    window._v2_cloud_flow_base_verified_complete = False
+    authoritative_snapshot = window._v2_cloud_snapshot
+    authoritative_row_ids = [
+        row.row_id for row in window._v2_dyn_grid.grid_model().rows()
+    ]
+
+    class _Signal:
+        def __init__(self) -> None:
+            self.callbacks = []
+
+        def connect(self, callback) -> None:
+            self.callbacks.append(callback)
+
+        def emit(self, *args) -> None:
+            for callback in tuple(self.callbacks):
+                callback(*args)
+
+    workers = []
+
+    class _QueryWorker:
+        def __init__(self, **kwargs) -> None:
+            self._generation = kwargs["generation"]
+            self._scope = kwargs["scope"]
+            self._cursor = kwargs["cursor"]
+            self.loaded = _Signal()
+            self.failed = _Signal()
+            self.finished = _Signal()
+            self.cancelled = False
+            workers.append(self)
+
+        def start(self) -> None:
+            return None
+
+        def isRunning(self) -> bool:  # noqa: N802 - Qt-compatible fake
+            return True
+
+        def cancel(self) -> None:
+            self.cancelled = True
+
+    monkeypatch.setattr(cloud_authority_module, "CloudSnapshotWorker", _QueryWorker)
+
+    assert window._v2_request_flow_query(search="first")
+    first_worker = workers[-1]
+    dialog = SearchDialog(window)
+    dialog.txt_query.setText("second")
+    dialog.search_all()
+    second_worker = workers[-1]
+    assert len(workers) == 2
+    assert dialog.lst_results.count() == 1
+    assert first_worker.cancelled is True
+    assert first_worker._generation < second_worker._generation
+    assert window._v2_cloud_snapshot_worker is second_worker
+
+    # Cancellation cannot retract a Qt signal already queued to the owner
+    # thread.  The stale payload intentionally carries query A's cursor; the
+    # old direct callback used to treat it as a cursor mismatch for query B,
+    # invalidate the state and blank the verified grid.
+    stale_snapshot = SimpleNamespace(
+        state="ready",
+        page_cursor=first_worker._cursor,
+    )
+    first_worker.loaded.emit(first_worker._generation, scope, stale_snapshot)
+    first_worker.failed.emit(first_worker._generation, scope, RuntimeError("stale"))
+
+    assert window._v2_cloud_snapshot_worker is second_worker
+    assert window._v2_cloud_authority_state.current(scope) is authoritative_snapshot
+    assert window._v2_cloud_snapshot is authoritative_snapshot
+    assert [row.row_id for row in window._v2_dyn_grid.grid_model().rows()] == (
+        authoritative_row_ids
+    )
+    assert not window._v2_cloud_publication_error
+
+    # A current search failure replaces the loading row with an explicit
+    # terminal, keeps the verified base, and permits an immediate retry.
+    second_worker.failed.emit(
+        second_worker._generation,
+        scope,
+        RuntimeError("query transport failed"),
+    )
+    assert window._v2_cloud_snapshot_worker is None
+    assert window._v2_cloud_authority_state.current(scope) is authoritative_snapshot
+    assert window._v2_cloud_snapshot is authoritative_snapshot
+    assert window._v2_cloud_flow_pending_query_cursor == ""
+    assert window._v2_cloud_flow_pending_query_hash == ""
+    assert dialog.btn_search.isEnabled()
+    assert dialog.txt_query.isEnabled()
+    assert dialog.lst_results.count() == 1
+    assert t("status.cloud.flow_query_unavailable") in dialog.lst_results.item(0).text()
+
+    dialog.search_all()
+    assert len(workers) == 3
+    retry_worker = workers[-1]
+    assert retry_worker is not second_worker
+    assert window._v2_cloud_snapshot_worker is retry_worker
+
+    # The exact request still fails closed if the server reports a different
+    # normalized query hash.  Merely checking that the hash is non-empty would
+    # allow a valid response for different filters to replace this query.
+    expected_query_hash = window._v2_cloud_flow_pending_query_hash
+    forged_snapshot = replace(
+        authoritative_snapshot,
+        state="ready",
+        page_cursor=retry_worker._cursor,
+        base_total_count=window._v2_cloud_flow_base_total_count,
+        base_logical_hash=window._v2_cloud_flow_base_logical_hash,
+        query_hash="0" * 64,
+    )
+    assert forged_snapshot.query_hash != expected_query_hash
+    retry_worker.loaded.emit(retry_worker._generation, scope, forged_snapshot)
+
+    assert window._v2_cloud_authority_state.current(scope) is None
+    assert window._v2_dyn_grid.grid_model().rows() == []
+    assert window._v2_cloud_publication_error
+
+
+def test_flow_query_request_hash_matches_server_canonical_identity() -> None:
+    """The client expectation is exactly the server's normalized query hash."""
+
+    from business_api.postgres_read_models import _decode_flow_query_cursor
+    from business_api.postgres_read_models import (
+        _flow_query_hash as server_flow_query_hash,
+    )
+    from costflow.app.controllers.cloud_authority import (
+        _canonical_flow_query_request,
+        _flow_query_hash,
+        _flow_query_request_cursor,
+    )
+
+    request = {
+        "filters": {
+            "flow_status": HeaderFilterSpec(
+                column_key="flow_status",
+                selected_values={"Rejected", "Withdrawn"},
+            ).to_dict(),
+            "flow_amount": HeaderFilterSpec(
+                column_key="flow_amount",
+                num_min=100.0,
+                num_max=900.0,
+            ).to_dict(),
+        },
+        "sorts": [["flow_amount", "desc"]],
+        "search": "REQ-00 42",
+    }
+
+    canonical = _canonical_flow_query_request(request)
+    decoded, offset = _decode_flow_query_cursor(
+        _flow_query_request_cursor(canonical),
+        output_revision=7,
+        scope_hash="scope-r1",
+    )
+
+    assert offset == 0
+    assert decoded == canonical
+    assert _flow_query_hash(canonical) == server_flow_query_hash(decoded)
+
+
+def test_flow_first_page_prefetches_verified_complete_cache_and_paints_once(
+    loaded_window,
+    qapp,
+    monkeypatch,
+) -> None:
+    from costflow.services.cloud_runtime import (
+        canonical_content_hash,
+        canonical_flow_content_hash,
+    )
+
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    rows = [
+        _row("flow-1", values={"flow_detail": "First"}),
+        _row("flow-2", values={"flow_detail": "Second"}),
+    ]
+    logical_hash = "flow-logical-r1"
+    full_hash = canonical_flow_content_hash(rows)
+    footer_identity = {
+        "schema_version": "flow_footer.v1",
+        "projection_revision": "flow:projection-r1",
+        "scope_hash": "test-scope",
+        "query_hash": "",
+        "total_count": 2,
+        "result_content_hash": full_hash,
+        "values": {"flow_amount": 0.0, "split_amount": 0.0},
+    }
+    footer = {
+        **footer_identity,
+        "content_hash": canonical_content_hash(footer_identity),
+    }
+
+    def envelope_for(page_rows, *, cursor: str, next_cursor: str):
+        payload = _payload(scope, rows=list(page_rows))
+        payload["paging"] = {
+            "cursor": cursor,
+            "next_cursor": next_cursor,
+            "has_more": bool(next_cursor),
+            "page_count": len(page_rows),
+            "total_count": 2,
+            "logical_hash": logical_hash,
+            "base_total_count": 2,
+            "base_logical_hash": logical_hash,
+            "query_hash": "",
+            "full_content_hash": full_hash,
+            "result_content_hash": full_hash,
+        }
+        payload["presentation"]["metadata"]["authoritative_footer"] = footer
+        return _Envelope(
+            _Manifest(scope, "flow:projection-r1", _hash(payload), 7),
+            payload,
+        )
+
+    first = envelope_for(rows[:1], cursor="", next_cursor="cursor-2")
+    second = envelope_for(rows[1:], cursor="cursor-2", next_cursor="")
+    complete = envelope_for(rows, cursor="", next_cursor="")
+
+    class _PrefetchRuntime(_Runtime):
+        def __init__(self):
+            super().__init__({"flow": first})
+            self.page_started = threading.Event()
+            self.release_page = threading.Event()
+            self.page_calls = []
+            self.complete_calls = 0
+
+        def load_authoritative_page(self, page_scope, **kwargs):
+            self.page_calls.append((page_scope, dict(kwargs)))
+            self.page_started.set()
+            assert self.release_page.wait(5.0)
+            return second
+
+        def load_cached_complete_snapshot(self, page_scope):
+            assert page_scope == scope
+            self.complete_calls += 1
+            return complete
+
+    runtime = _PrefetchRuntime()
+    paints = []
+    original_apply = window._v2_dyn_grid.apply_authoritative_rows
+
+    def track_apply(**kwargs):
+        paints.append(
+            [
+                str(row.raw_cells.get("_canonical_row_id") or row.row_id)
+                for row in kwargs.get("rows") or ()
+                if not row.is_group
+            ]
+        )
+        return original_apply(**kwargs)
+
+    monkeypatch.setattr(window._v2_dyn_grid, "apply_authoritative_rows", track_apply)
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, runtime.page_started.is_set)
+    assert [paint for paint in paints if paint] == [["flow-1"]]
+    assert _wait_until(
+        qapp,
+        lambda: window._v2_data_state_progress.maximum() == 2
+        and window._v2_data_state_progress.value() == 1,
+    )
+    assert not window._v2_data_state_progress.isHidden()
+    assert window._v2_data_state_progress.maximum() == 2
+    assert window._v2_data_state_progress.value() == 1
+
+    runtime.release_page.set()
+    assert _wait_until(qapp, window._v2_flow_base_is_complete)
+    assert [paint for paint in paints if paint] == [
+        ["flow-1"],
+        ["flow-1", "flow-2"],
+    ]
+    assert len(runtime.page_calls) == 1
+    assert runtime.complete_calls == 1
+    assert window._v2_data_state_progress.isHidden()
+
+
+def test_preference_sse_retires_old_prefetch_without_revision_regression(
+    loaded_window,
+    qapp,
+    monkeypatch,
+) -> None:
+    """Same-generation preference authority supersedes a queued prefetch."""
+
+    from costflow.app.controllers import cloud_authority as cloud_authority_module
+
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _envelope(scope, marker="authoritative-base")})
+    runtime.load_authoritative_page = lambda *_args, **_kwargs: None
+    runtime.load_cached_complete_snapshot = lambda *_args, **_kwargs: None
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+
+    state = window._v2_cloud_authority_state
+    generation = window._v2_cloud_flow_generation
+    paged = replace(
+        state.current(scope),
+        next_cursor="cursor-2",
+        has_more=True,
+        total_count=2,
+        base_total_count=2,
+    )
+    state.restore(scope, paged, generation=generation)
+    window._v2_cloud_snapshot = paged
+
+    class _Signal:
+        def __init__(self) -> None:
+            self.callbacks = []
+
+        def connect(self, callback) -> None:
+            self.callbacks.append(callback)
+
+        def emit(self, *args) -> None:
+            for callback in tuple(self.callbacks):
+                callback(*args)
+
+    workers = []
+
+    class _PrefetchWorker:
+        def __init__(self, **kwargs) -> None:
+            self._generation = kwargs["generation"]
+            self._scope = kwargs["scope"]
+            self.progress = _Signal()
+            self.loaded = _Signal()
+            self.failed = _Signal()
+            self.finished = _Signal()
+            self.cancelled = False
+            workers.append(self)
+
+        def start(self) -> None:
+            return None
+
+        def isRunning(self) -> bool:  # noqa: N802 - Qt-compatible fake
+            return not self.cancelled
+
+        def cancel(self) -> None:
+            self.cancelled = True
+
+    monkeypatch.setattr(
+        cloud_authority_module,
+        "CloudFlowPrefetchWorker",
+        _PrefetchWorker,
+    )
+    published = []
+    monkeypatch.setattr(
+        window,
+        "_v2_on_flow_prefetch_loaded",
+        lambda *args: published.append(args),
+    )
+
+    assert window._v2_start_flow_prefetch(scope, generation, paged)
+    old_worker = workers[-1]
+    updated = state.apply_preference_update(
+        scope,
+        preferences={"hidden_keys": ["flow_detail"]},
+        revision="prefs-r2",
+        event_sequence=paged.event_sequence + 1,
+    )
+    assert updated is not None
+    window._v2_cloud_snapshot = updated
+
+    old_worker.loaded.emit(generation, scope, replace(paged, next_cursor=""))
+    old_worker.failed.emit(generation, scope, RuntimeError("queued stale failure"))
+    old_worker.progress.emit(generation, scope, 2, 2)
+
+    assert published == []
+    assert old_worker.cancelled is True
+    assert len(workers) == 2
+    assert window._v2_cloud_flow_prefetch_worker is workers[-1]
+    assert state.current(scope) is updated
+    assert state.current(scope).preferences_revision == "prefs-r2"
+    assert window._v2_cloud_snapshot.preferences_revision == "prefs-r2"
 
 
 def test_same_view_project_scope_uses_exact_cache_or_loads_once(

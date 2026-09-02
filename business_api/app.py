@@ -15,6 +15,14 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from costflow.services.cloud_dropdown_candidates import (
+    COST_CODE_SOURCE,
+    PROJECT_SOURCE,
+    VENDOR_SOURCE,
+    build_candidate_source_payload,
+    source_keys_for_view,
+    unavailable_source_payload,
+)
 from costflow.services.cloud_runtime import canonical_snapshot_content_hash
 from costflow.services.runtime_presentation import (
     LEGACY_PRESENTATION_CONTRACT_VERSION,
@@ -1119,6 +1127,108 @@ async def _runtime_org_project_budget_payload(
     return payload
 
 
+def _candidate_rows_payload(
+    source_key: str,
+    payload: Any,
+) -> dict[str, Any]:
+    if not isinstance(payload, dict) or not isinstance(payload.get("rows"), list):
+        return unavailable_source_payload(source_key)
+    rows = payload["rows"]
+    revision = str(payload.get("projection_revision") or "").strip()
+    if not revision:
+        revision = canonical_content_hash(rows)
+    return build_candidate_source_payload(
+        source_key,
+        rows,
+        source_complete=payload.get("source_complete") is True,
+        empty_authority_verified=payload.get("empty_authority_verified") is True,
+        revision=revision,
+    )
+
+
+async def _runtime_cost_code_candidate_source(
+    provider: ReadModelProvider,
+) -> dict[str, Any]:
+    pages: list[dict[str, Any]] = []
+    cursor = ""
+    seen_cursors = {cursor}
+    for _page_index in range(10_000):
+        page = await run_in_threadpool(
+            lambda cursor=cursor: provider.cost_code_dict(limit=1000, cursor=cursor)
+        )
+        if not isinstance(page, dict):
+            return unavailable_source_payload(COST_CODE_SOURCE)
+        pages.append(page)
+        if not bool(page.get("has_more")):
+            break
+        next_cursor = str(page.get("next_cursor") or "").strip()
+        if not next_cursor or next_cursor in seen_cursors:
+            return unavailable_source_payload(COST_CODE_SOURCE)
+        seen_cursors.add(next_cursor)
+        cursor = next_cursor
+    else:
+        return unavailable_source_payload(COST_CODE_SOURCE)
+    try:
+        merged = merge_runtime_pages("cost_code_dict", pages)
+    except (TypeError, ValueError):
+        return unavailable_source_payload(COST_CODE_SOURCE)
+    return _candidate_rows_payload(COST_CODE_SOURCE, merged)
+
+
+async def _runtime_dropdown_candidate_source(
+    provider: ReadModelProvider,
+    source_key: str,
+) -> dict[str, Any]:
+    try:
+        if source_key == PROJECT_SOURCE:
+            reader = getattr(provider, "project_info", None)
+            if not callable(reader):
+                return unavailable_source_payload(source_key)
+            return _candidate_rows_payload(
+                source_key,
+                await run_in_threadpool(reader),
+            )
+        if source_key == VENDOR_SOURCE:
+            reader = getattr(provider, "vendor_master", None)
+            if not callable(reader):
+                return unavailable_source_payload(source_key)
+            rows = await run_in_threadpool(reader)
+            if not isinstance(rows, list):
+                return unavailable_source_payload(source_key)
+            return build_candidate_source_payload(
+                source_key,
+                rows,
+                source_complete=True,
+                empty_authority_verified=True,
+                revision=canonical_content_hash(rows),
+            )
+        if source_key == COST_CODE_SOURCE:
+            reader = getattr(provider, "cost_code_dict", None)
+            if not callable(reader):
+                return unavailable_source_payload(source_key)
+            return await _runtime_cost_code_candidate_source(provider)
+    except Exception:
+        # Candidate failure must not replace a valid read-only grid snapshot.
+        # The fail-closed state is carried to the editor as visible feedback.
+        return unavailable_source_payload(source_key)
+    return unavailable_source_payload(source_key)
+
+
+async def _runtime_dropdown_candidate_sources(
+    provider: ReadModelProvider,
+    *,
+    view_key: str,
+) -> dict[str, dict[str, Any]]:
+    source_keys = source_keys_for_view(canonical_view_key(view_key))
+    payloads = await asyncio.gather(
+        *(
+            _runtime_dropdown_candidate_source(provider, source_key)
+            for source_key in source_keys
+        )
+    )
+    return dict(zip(source_keys, payloads, strict=True))
+
+
 async def _runtime_complete_snapshot_payload(
     provider: ReadModelProvider,
     *,
@@ -1260,10 +1370,17 @@ async def _runtime_complete_snapshot_payload(
             )
         else:
             preferences = {}
+    candidate_sources = None
+    if clean_view != "flow" or not str(cursor or "").strip():
+        candidate_sources = await _runtime_dropdown_candidate_sources(
+            provider,
+            view_key=clean_view,
+        )
     return normalize_runtime_snapshot(
         view_key,
         merged,
         preferences=preferences,
+        candidate_sources=candidate_sources,
         presentation_contract_version=presentation_contract_version,
     )
 
@@ -1697,6 +1814,10 @@ def create_app(
             create_source_data_router(
                 app.state.source_data_provider,
                 require_user=_require_user,
+                candidate_sources_reader=lambda: _runtime_dropdown_candidate_sources(
+                    app.state.read_model_provider,
+                    view_key="flow",
+                ),
             )
         )
     _validate_production_components(app)

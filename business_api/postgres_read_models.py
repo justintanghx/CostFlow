@@ -14,7 +14,7 @@ from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import date, datetime
-from decimal import ROUND_HALF_EVEN, Decimal
+from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal
 from typing import Any
 from uuid import UUID
 
@@ -1619,6 +1619,21 @@ class PostgresReadModelProvider:
             max_limit=1_000,
         )
 
+    def flow_record(self, *, source_key: str, record_key: str) -> dict[str, Any]:
+        """Return one complete source record and every current authoritative leaf."""
+
+        clean_source_key = _text(source_key)
+        clean_record_key = _text(record_key)
+        if not clean_source_key or not clean_record_key:
+            raise ValueError("source_key and record_key are required")
+        return self._flow_projection_transaction(
+            project_ids=(),
+            limit=1,
+            cursor="",
+            max_limit=1,
+            exact_record=(clean_source_key, clean_record_key),
+        )
+
     def complete_flow_projection(
         self,
         *,
@@ -1672,6 +1687,7 @@ class PostgresReadModelProvider:
         cursor: str,
         max_limit: int,
         event_sequence: int = 0,
+        exact_record: tuple[str, str] | None = None,
     ) -> dict[str, Any]:
         if self._query_runner is not None:
             return self._flow_projection(
@@ -1680,6 +1696,7 @@ class PostgresReadModelProvider:
                 cursor=cursor,
                 max_limit=max_limit,
                 event_sequence=event_sequence,
+                exact_record=exact_record,
             )
         pool_wait_started = time.perf_counter()
         pool = self._connection_pool()
@@ -1697,6 +1714,7 @@ class PostgresReadModelProvider:
                         cursor=cursor,
                         max_limit=max_limit,
                         event_sequence=event_sequence,
+                        exact_record=exact_record,
                     )
                 finally:
                     self._read_context.connection = None
@@ -1710,6 +1728,7 @@ class PostgresReadModelProvider:
         cursor: str,
         max_limit: int,
         event_sequence: int = 0,
+        exact_record: tuple[str, str] | None = None,
     ) -> dict[str, Any]:
         clean_project_ids = tuple(
             sorted({_text(project_id) for project_id in project_ids if _text(project_id)})
@@ -2041,6 +2060,100 @@ class PostgresReadModelProvider:
                 ) adjustment on true
                 where leaf.org_id=%s and leaf.is_leaf=true
             """
+            if exact_record is not None:
+                exact_source_key, exact_record_key = exact_record
+                detail_query += """
+                  and leaf.source_key=%s and leaf.record_key=%s
+                  order by leaf.record_id, leaf.sort_order, leaf.row_id
+                """
+                fetched = fetch(
+                    detail_query,
+                    (*detail_params, exact_source_key, exact_record_key),
+                )
+                details = [_flow_detail(row) for row in fetched]
+                if not details:
+                    raise ReadModelUnavailable(
+                        "authoritative flow record has no current leaf rows"
+                    )
+                if any(
+                    row["source_key"] != exact_source_key
+                    or row["record_key"] != exact_record_key
+                    for row in details
+                ):
+                    raise ReadModelUnavailable(
+                        "authoritative flow record identity changed during read"
+                    )
+                record_ids = {
+                    _int(row.get("record_id")) for row in details
+                }
+                if len(record_ids) != 1 or next(iter(record_ids)) <= 0:
+                    raise ReadModelUnavailable(
+                        "authoritative flow record identity is inconsistent"
+                    )
+                from .source_data_read import _SOURCE_ROW_SQL, _source_data_row
+
+                source_rows = fetch(
+                    _SOURCE_ROW_SQL,
+                    (
+                        self._org_id,
+                        self._org_id,
+                        exact_source_key,
+                        exact_record_key,
+                    ),
+                )
+                if len(source_rows) != 1:
+                    raise ReadModelUnavailable(
+                        "authoritative flow record source row is unavailable"
+                    )
+                event_rows = fetch(
+                    "select coalesce(max(event_sequence),0) as event_sequence "
+                    "from business_change_events where org_id=%s",
+                    (self._org_id,),
+                )
+                event_sequence = _int(
+                    (event_rows[0] if event_rows else {}).get("event_sequence")
+                )
+                project_ids = sorted(
+                    {
+                        _text(row.get("recognized_project_id"))
+                        for row in details
+                        if _text(row.get("recognized_project_id"))
+                    }
+                )
+                full_content_hash = _flow_details_content_hash(details)
+                payload = {
+                    "schema_version": "flow_record.v1",
+                    "output_revision": output_revision,
+                    "projection_revision": output_revision,
+                    "event_sequence": event_sequence,
+                    "generated_at": generated_at,
+                    "source_key": exact_source_key,
+                    "record_key": exact_record_key,
+                    "record_id": details[0]["record_id"],
+                    "project_ids": project_ids,
+                    "source": _source_data_row(
+                        source_rows[0],
+                        projection_revision=output_revision,
+                    ),
+                    "details": details,
+                    "total_count": len(details),
+                    # The source parent is intentionally carried in ``source``
+                    # rather than repeated as a presentation row.  Mark the
+                    # leaf-only bundle like a bounded FLOW page so the shared
+                    # runtime validator accepts those external parent keys.
+                    "page_cursor": "exact-record",
+                    "next_cursor": "",
+                    "has_more": False,
+                    "logical_hash": full_content_hash,
+                    "base_total_count": len(details),
+                    "base_logical_hash": full_content_hash,
+                    "full_content_hash": full_content_hash,
+                    "result_content_hash": full_content_hash,
+                    "source_complete": True,
+                    "empty_authority_verified": False,
+                }
+                payload["canonical_hash"] = _a8_canonical_hash(payload)
+                return payload
             unpaged_detail_query = detail_query
             params: tuple[Any, ...]
             org_keyset_page = not clean_project_ids and flow_query is None
@@ -3975,7 +4088,7 @@ def _flow_footer_totals(rows: Sequence[Mapping[str, Any]]) -> dict[str, float]:
         if not all(flow_identity) or flow_identity in seen_flows:
             continue
         seen_flows.add(flow_identity)
-        flow_total += Decimal(str(row.get("flow_amount") or "0"))
+        flow_total += _flow_amount_cent_value(row.get("flow_amount"))
     quantum = Decimal("0.01")
     return {
         "flow_amount": float(flow_total.quantize(quantum, rounding=ROUND_HALF_EVEN)),
@@ -4589,6 +4702,15 @@ def _flow_amount_numeric_sql() -> str:
     )
 
 
+def _flow_amount_cent_value(value: Any) -> Decimal:
+    """Return the cent value published for one canonical flow amount."""
+
+    return Decimal(str(value or "0")).quantize(
+        Decimal("0.01"),
+        rounding=ROUND_HALF_UP,
+    )
+
+
 def _flow_numeric_cell_sql(cell: str) -> str:
     return (
         f"case when ({cell}) ~ '{_FLOW_SQL_NUMBER_PATTERN}' "
@@ -4692,7 +4814,7 @@ def _flow_query_inventory_result(
         flow_identity = (_text(row.get("source_key")), _text(row.get("record_key")))
         if all(flow_identity) and flow_identity not in seen_flows:
             seen_flows.add(flow_identity)
-            flow_total += Decimal(str(row.get("flow_amount") or "0"))
+            flow_total += _flow_amount_cent_value(row.get("flow_amount"))
 
     matches.sort(key=lambda match: match[0])
     for sort_index in reversed(range(len(sorts))):

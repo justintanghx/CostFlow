@@ -638,6 +638,123 @@ def test_manual_rows_replace_the_entire_automatic_record_tree() -> None:
     assert any("coalesce(selected.is_deleted,0)=0" in sql for sql in manual_sql)
 
 
+@pytest.mark.parametrize("source_key", ("speed_lark", "payment_lark", "ramp"))
+def test_amount_override_preserves_existing_manual_tree_and_split_amounts(
+    monkeypatch: pytest.MonkeyPatch,
+    source_key: str,
+) -> None:
+    source = _source_row()
+    source["source_key"] = source_key
+    source["record_key"] = f"{source_key}::amount-override-manual-tree"
+    record_id = record_id_for_key(source["record_key"])
+    manual_rows = [
+        {
+            "row_id": "manual-parent",
+            "record_id": record_id,
+            "record_key": source["record_key"],
+            "parent_row_id": None,
+            "level": 1,
+            "sort_order": 0,
+            "project_name": "Manual Project",
+            "cost_code": "",
+            "split_amount": 100,
+            "is_user_modified": 1,
+        },
+        {
+            "row_id": "manual-leaf-a",
+            "record_id": record_id,
+            "record_key": source["record_key"],
+            "parent_row_id": "manual-parent",
+            "level": 3,
+            "sort_order": 1,
+            "project_name": "Project One",
+            "cost_code": "01-00-0010",
+            "split_amount": 60,
+            "recognized_project_id": "P1",
+            "recognized_project_state": "user",
+            "recognized_project_name": "Project One",
+            "recognized_cost_code": "01-00-0010",
+            "recognized_cost_code_state": "user",
+            "recognized_cost_code_desc": "Framing Labor",
+            "is_user_modified": 1,
+        },
+        {
+            "row_id": "manual-leaf-b",
+            "record_id": record_id,
+            "record_key": source["record_key"],
+            "parent_row_id": "manual-parent",
+            "level": 3,
+            "sort_order": 2,
+            "project_name": "Project Two",
+            "cost_code": "01-00-0020",
+            "split_amount": 40,
+            "recognized_project_id": "P2",
+            "recognized_project_state": "user",
+            "recognized_project_name": "Project Two",
+            "recognized_cost_code": "01-00-0020",
+            "recognized_cost_code_state": "user",
+            "recognized_cost_code_desc": "Framing Material",
+            "is_user_modified": 1,
+        },
+    ]
+    cursor = _Cursor(
+        sources=[source],
+        projects=_project_rows(),
+        cost_codes=_cost_code_rows(),
+        manual_rows=manual_rows,
+        overrides=[
+            {"record_id": record_id, "column": "amount", "value": "700"},
+        ],
+    )
+    projected_sources: list[tuple[str, bool]] = []
+    project_batches = leaf_projection._automatic_projection_batches
+
+    async def capture_projected_source_amounts(sources, **kwargs):
+        projected_sources.extend(
+            (
+                str(candidate["amount"]),
+                bool(candidate.get("_amount_override_applied")),
+            )
+            for _index, candidate in sources
+        )
+        return await project_batches(sources, **kwargs)
+
+    monkeypatch.setattr(
+        leaf_projection,
+        "_automatic_projection_batches",
+        capture_projected_source_amounts,
+    )
+
+    asyncio.run(
+        rebuild_flow_projection(
+            cursor,
+            {
+                "job_id": f"job-{source_key}-amount-override-manual-tree",
+                "job_type": "rebuild_split_rows",
+                "source_key": source["source_key"],
+                "source_batch_id": source["source_batch_id"],
+            },
+        )
+    )
+
+    assert projected_sources == [("700", True)]
+    persisted = _inserted_rows(cursor, "business_flow_projection_leaf_rows")
+    assert [
+        (
+            row["row_id"],
+            row["parent_row_id"],
+            row["level"],
+            row["sort_order"],
+            row["split_amount"],
+        )
+        for row in persisted
+    ] == [
+        ("manual-parent", None, 1, 0, 100.0),
+        ("manual-leaf-a", "manual-parent", 3, 1, 60.0),
+        ("manual-leaf-b", "manual-parent", 3, 2, 40.0),
+    ]
+
+
 def test_reused_manual_trees_route_recognition_overlay_through_parallel_batches(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
