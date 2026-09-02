@@ -65,11 +65,11 @@ class AICostBatchSelectDialog(QDialog):
     """
 
     # owner 报障(2026-06-26): 原来只有「流程(项目地址)/金额/附件」三列, 且标签全是项目地址,
-    # 同项目多条流程显示完全一样无法分辨。改成富列: 编号/详情/收款单位/识别收款单位/金额/识别拆分/状态/附件。
+    # 同项目多条流程显示完全一样无法分辨。改成富列: 编号/详情/收款单位/识别供应商名称/金额/识别拆分/状态/附件。
     _COL_PICK = 0  # 流程编号 + 勾选框
     _COL_DESC = 1  # 流程详情
     _COL_PAYEE = 2  # 收款单位
-    _COL_RECOG = 3  # 识别收款单位
+    _COL_RECOG = 3  # 识别供应商名称
     _COL_AMOUNT = 4  # 流程金额
     _COL_SPLIT = 5  # 识别拆分金额
     _COL_STATUS = 6  # 流程状态
@@ -78,7 +78,7 @@ class AICostBatchSelectDialog(QDialog):
         "流程编号",
         "流程详情",
         "收款单位",
-        "识别收款单位",
+        "识别供应商名称",
         "流程金额",
         "识别拆分金额",
         "状态",
@@ -142,7 +142,7 @@ class AICostBatchSelectDialog(QDialog):
         self._table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self._table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         hdr = self._table.horizontalHeader()
-        # 流程详情/收款单位/识别收款单位 给伸缩与较宽固定; 数字/状态/附件按内容。
+        # 流程详情/收款单位/识别供应商名称 给伸缩与较宽固定; 数字/状态/附件按内容。
         hdr.setSectionResizeMode(self._COL_PICK, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(self._COL_DESC, QHeaderView.ResizeMode.Stretch)
         hdr.setSectionResizeMode(self._COL_PAYEE, QHeaderView.ResizeMode.Interactive)

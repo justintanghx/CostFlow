@@ -74,7 +74,7 @@ def _job(**overrides: Any) -> dict[str, Any]:
     }
 
 
-def test_real_projection_persists_detail_rollup_and_output_revision() -> None:
+def test_real_projection_persists_leaf_derived_counts_and_output_revision() -> None:
     cursor = _Cursor(
         [
             {"revision": 4},
@@ -86,11 +86,10 @@ def test_real_projection_persists_detail_rollup_and_output_revision() -> None:
 
     assert result == FlowProjectionResult(output_revision=5, detail_rows=3, rollup_rows=2)
     sql = "\n".join(call[0].lower() for call in cursor.calls)
-    assert "insert into business_flow_projection_rows" in sql
-    assert "cloud_project_master" in sql
-    assert "lower(trim(project_name))" in sql
-    assert "project_number" not in sql
-    assert "insert into business_flow_projection_rollups" in sql
+    assert "business_flow_projection_leaf_rows" in sql
+    assert "count(distinct (source_key,record_key))" in sql
+    assert "business_flow_projection_rows" not in sql
+    assert "business_flow_projection_rollups" not in sql
     assert "insert into business_flow_projection_outputs" in sql
     assert "business_projection_revisions" in sql
 
@@ -120,9 +119,7 @@ def test_record_scoped_projection_never_treats_empty_source_key_as_full_rebuild(
     scoped_calls = [
         (sql.lower(), params)
         for sql, params in cursor.calls
-        if "delete from business_flow_projection_rows" in sql.lower()
-        or "insert into business_flow_projection_rows" in sql.lower()
-        or "from source_transactions source" in sql.lower()
+        if "from source_transactions source" in sql.lower()
         or "delete from business_flow_projection_leaf_rows" in sql.lower()
     ]
     assert scoped_calls

@@ -1864,12 +1864,144 @@ class EditingMixin:
 
         _saved_ok = False
         _is_line_edit = False
+        _recognized_vendor_sync = None
         try:
-            if col_key in header_simple or col_key in regen_fields:
+            if col_key == "led_recognized_vendor":
+                requested_name = val.strip()
+                vendors = list(
+                    getattr(getattr(self, "_costflow_vendors", None), "all", []) or []
+                )
+                vendors_by_id = {
+                    str(getattr(vendor, "vendor_id", "") or "").strip(): vendor
+                    for vendor in vendors
+                    if str(getattr(vendor, "vendor_id", "") or "").strip()
+                }
+                matches = [
+                    vendor
+                    for vendor in vendors
+                    if str(getattr(vendor, "name", "") or "").strip().casefold()
+                    == requested_name.casefold()
+                ]
+                import time
+
+                now = str(time.time())
+                source_vendor_name = str(_cur_get("vendor_name") or "").strip()
+                imported_vendor_id = str(_cur_get("vendor_id") or "").strip()
+                automatic_name = source_vendor_name
+                imported_vendor = vendors_by_id.get(imported_vendor_id)
+                if imported_vendor is not None:
+                    automatic_name = str(
+                        getattr(imported_vendor, "name", "") or source_vendor_name
+                    ).strip()
+                else:
+                    exact_source_matches = [
+                        vendor
+                        for vendor in vendors
+                        if str(getattr(vendor, "name", "") or "").strip().casefold()
+                        == source_vendor_name.casefold()
+                    ]
+                    if len(exact_source_matches) == 1:
+                        automatic_name = str(
+                            getattr(exact_source_matches[0], "name", "")
+                            or source_vendor_name
+                        ).strip()
+                    elif source_vendor_name and hasattr(self, "_v2_vendor_resolver"):
+                        resolver = self._v2_vendor_resolver()
+                        resolution = (
+                            resolver.resolve(source_vendor_name)
+                            if resolver is not None
+                            else None
+                        )
+                        if (
+                            getattr(resolution, "state", "")
+                            in {"confirmed", "suggested"}
+                            and str(getattr(resolution, "vendor_name", "") or "").strip()
+                        ):
+                            automatic_name = str(resolution.vendor_name).strip()
+
+                existing_override = self._costflow_db.fetchone(
+                    """SELECT is_deleted FROM cloud_custom_cell_values
+                    WHERE org_id='local' AND view_key='contract_ledger'
+                      AND row_key=? AND column_key='recognized_vendor_id'""",
+                    (cid,),
+                )
+                restoring_automatic = requested_name.casefold() == automatic_name.casefold()
+                if restoring_automatic:
+                    # Undoing the first manual selection must restore the
+                    # automatic/raw value, not create a second manual override.
+                    if existing_override is not None and not bool(existing_override["is_deleted"]):
+                        raw_json = json.dumps(
+                            {
+                                "contract_id": cid,
+                                "recognized_vendor_id": "",
+                                "recognized_vendor_name": automatic_name,
+                                "source_vendor_name": source_vendor_name,
+                                "cleared": True,
+                            },
+                            ensure_ascii=False,
+                            sort_keys=True,
+                        )
+                        self._costflow_db.execute(
+                            """UPDATE cloud_custom_cell_values SET
+                                updated_at=?,revision=revision+1,is_deleted=1,
+                                deleted_at=?,raw_json=?
+                            WHERE org_id='local' AND view_key='contract_ledger'
+                              AND row_key=? AND column_key='recognized_vendor_id'""",
+                            (now, now, raw_json, cid),
+                        )
+                        _recognized_vendor_sync = {
+                            "org_id": "local",
+                            "view_key": "contract_ledger",
+                            "row_key": cid,
+                            "column_key": "recognized_vendor_id",
+                        }
+                else:
+                    if len(matches) != 1:
+                        raise ValueError(
+                            "recognized supplier must be selected from vendor master"
+                        )
+                    vendor_id = str(
+                        getattr(matches[0], "vendor_id", "") or ""
+                    ).strip()
+                    vendor_name = str(getattr(matches[0], "name", "") or "").strip()
+                    if not vendor_id or not vendor_name:
+                        raise ValueError("recognized supplier master identity is incomplete")
+                    raw_json = json.dumps(
+                        {
+                            "contract_id": cid,
+                            "recognized_vendor_id": vendor_id,
+                            "recognized_vendor_name": vendor_name,
+                            "source_vendor_name": source_vendor_name,
+                        },
+                        ensure_ascii=False,
+                        sort_keys=True,
+                    )
+                    self._costflow_db.execute(
+                        """
+                        INSERT INTO cloud_custom_cell_values(
+                            org_id,view_key,row_key,column_key,value,created_at,updated_at,
+                            revision,is_deleted,deleted_at,raw_json
+                        ) VALUES('local','contract_ledger',?,'recognized_vendor_id',?,?,?,1,0,NULL,?)
+                        ON CONFLICT(org_id,view_key,row_key,column_key) DO UPDATE SET
+                            value=excluded.value,updated_at=excluded.updated_at,
+                            revision=cloud_custom_cell_values.revision+1,is_deleted=0,
+                            deleted_at=NULL,raw_json=excluded.raw_json
+                        """,
+                        (cid, vendor_id, now, now, raw_json),
+                    )
+                    _recognized_vendor_sync = {
+                        "org_id": "local",
+                        "view_key": "contract_ledger",
+                        "row_key": cid,
+                        "column_key": "recognized_vendor_id",
+                    }
+                _saved_ok = True
+            elif col_key in header_simple or col_key in regen_fields:
                 pids = contract_project_ids(cur)
                 kwargs = dict(
                     contract_no=str(cur["contract_no"] or ""),
                     contract_name=str(cur["contract_name"] or ""),
+                    vendor_id=str(cur["vendor_id"] or ""),
                     vendor_name=str(cur["vendor_name"] or ""),
                     contract_amount=cur["contract_amount"],
                     signed_date=str(cur["signed_date"] or ""),
@@ -1926,7 +2058,14 @@ class EditingMixin:
             from PyQt6.QtWidgets import QMessageBox
 
             QMessageBox.warning(self, _ui_t("dlg.conflict.entity.contract_ledger"), _ui_error_message('ui.edit.contract_ledger.save_failed', e, context='editing._v2_save_contract_ledger_field'))
-        self._v2_enqueue_contract_sync(cid)  # M4.1c: 合同头 + 其全部明细一起入队
+        if _saved_ok and _recognized_vendor_sync is not None:
+            self._v2_enqueue_sync(
+                "custom_cell_value",
+                f"contract_ledger:{cid}:recognized_vendor_id",
+                _recognized_vendor_sync,
+            )
+        elif _saved_ok:
+            self._v2_enqueue_contract_sync(cid)  # M4.1c: 合同头 + 其全部明细一起入队
         # R10: 合同改动影响科目/费用类别等动态成本视图 → 重算刷新所有视角。
         self._v2_recalc_and_refresh()
         # ★Bug1 修改记录补漏(owner 2026-06-24): 合同台账编辑(头列/明细列)进「修改记录」。多项目合同的
@@ -3074,31 +3213,48 @@ class EditingMixin:
         # ② 管理员放开的额外数据列（schema 名）。走与 EDITABLE_KEYS 相同的持久化分支
         # （CellStateDAO override + 标记 user-modified；amount 还会触发该行重算拆分）。
         # 不直接改 schema.EDITABLE_KEYS，避免波及 local_save 等其它消费方。
-        admin_data_schema_keys = {"amount", "payer"}
+        admin_data_schema_keys = {"amount"}
 
         rec = self._record_by_id(record_id)
         if rec is None:
             return
+        from costflow.views.grid_columns import SOURCE_AUTHORITY_READONLY_GRID_KEYS
+
+        # 页面列配置是第一道闸，此处是不可绕过的业务闸。过期快照、
+        # undo command 或直接调用 controller 也不得改写原始流程事实。
+        if str(col_key or "") in SOURCE_AUTHORITY_READONLY_GRID_KEYS:
+            print(f"ignored source-authority grid write: {col_key}")
+            return
         split_col_to_engine = {
-            "project_name": "project_name",
             "split_amount": "split_amount",
         }
-        # 项目 1.5: 把 grid 列名映射到 costflow Record schema 列名。
-        # 数据展示栏的「项目名称」列 key=project_name → schema sw_project_addr。
-        # ② 管理员放开：「流程金额」列 key=flow_amount → schema amount。
+        # 管理员放开的「流程金额」列映射到唯一允许的 source override。
         col_key_to_schema = {
-            "project_name": "sw_project_addr",
-            "sw_cost_code": "sw_cost_code",
             "split_amount": "sw_split_amount",
             "flow_amount": "amount",
         }
         schema_key = col_key_to_schema.get(col_key, col_key)
+        if schema_key in admin_data_schema_keys:
+            admin_check = getattr(self, "_v2_is_admin_user", None)
+            try:
+                is_admin = callable(admin_check) and bool(admin_check())
+            except Exception:
+                is_admin = False
+            if not is_admin:
+                # The model flag is presentation only. Re-check at the write
+                # boundary so a stale role, undo command, or direct callback
+                # cannot persist the administrator-only amount override.
+                print(f"ignored administrator-only grid write: {col_key}")
+                refresh = getattr(self, "_v2_refresh_grid", None)
+                if callable(refresh):
+                    refresh()
+                return
         self._v2_cost_summary_cache = None
         self._v2_silent_undo = True
         try:
             eng = getattr(self, "_costflow_split_engine", None)
             if col_key == "recognized_vendor_name":
-                # ② 识别收款单位人工确认/修改(per-flow): 解析标准供应商→冻结+刷新所有窗口。
+                # ② 识别供应商名称人工确认/修改(per-flow): 解析标准供应商→冻结+刷新所有窗口。
                 original_value = str(
                     (getattr(rec, "derived", None) or {}).get("recognized_vendor_name") or ""
                 )
@@ -3134,29 +3290,6 @@ class EditingMixin:
                     )
                 except Exception as e:
                     print(f"recognized project write failed for {row_id}/{col_key}: {e}")
-            elif (
-                eng is not None
-                and row_id in getattr(eng, "all_rows", {})
-                and col_key == "sw_cost_code"
-            ):
-                # 方案甲: 成本科目编辑 → apply_cost_codes 统一分派(L0/L2 重构科目集, L3 单选改码
-                # 走 on_cell_changed 向上聚合)。结构会变 → 全量替换持久化。
-                try:
-                    target = eng.all_rows.get(row_id)
-                    original_value = str(getattr(target, "cost_code", "") or "")
-                    eng.apply_cost_codes(row_id, str(value).split("|"), record=rec)
-                    self._v2_replace_record_rows([record_id])
-                    self._v2_log_adjustment(
-                        record_id=record_id,
-                        row_id=row_id,
-                        column_key=col_key,
-                        original_value=original_value,
-                        old_value=old_value,
-                        new_value=value,
-                        action="cost_code_restructure",
-                    )
-                except Exception as e:
-                    print(f"cost code write failed for {row_id}/{col_key}: {e}")
             elif (
                 eng is not None
                 and row_id in getattr(eng, "all_rows", {})
@@ -3238,12 +3371,9 @@ class EditingMixin:
                 # Mirror to the legacy dict so downloads / legacy table reflect
                 # the edit too.
                 self._mirror_record_to_legacy(rec)
-                # If projects/cost-codes changed, the splits may need
-                # recomputation. Do a cheap re-auto-split.
-                if (
-                    schema_key in {"sw_project_addr", "sw_cost_code", "amount"}
-                    and self._costflow_split_engine is not None
-                ):
+                # The administrator amount exception changes the effective
+                # amount used by automatic split calculation.
+                if schema_key == "amount" and self._costflow_split_engine is not None:
                     try:
                         self._costflow_split_engine.auto_split(rec)
                         if self._costflow_split_cache is not None:
@@ -3256,10 +3386,6 @@ class EditingMixin:
                                 )
                     except Exception as e:
                         print(f"auto_split/cache refresh failed: {e}")
-                # 项目 1.5: 用户输入了 Project 工作表中没有的新项目名称，
-                # 持久化到 settings.custom_projects 让下次下拉也能看到。
-                if schema_key == "sw_project_addr":
-                    self._register_custom_project_value(value)
                 self._v2_log_adjustment(
                     record_id=record_id,
                     row_id=row_id or str(record_id),
@@ -3277,6 +3403,7 @@ class EditingMixin:
                 "flow_type",
                 "request_no",
                 "status",
+                "payer",
                 "payee",
                 "has_attachment",
                 "url",
@@ -3356,7 +3483,7 @@ class EditingMixin:
             self._v2_silent_undo = False
 
     def _v2_set_recognized_vendor(self, rec, value) -> None:
-        """② 人工确认/修改一条流程的识别收款单位(per-flow)。
+        """② 人工确认/修改一条流程的识别供应商名称(per-flow)。
 
         解析到标准供应商 → 冻结 recognized_vendor_id/name (state=user); 解析不到 → 存字面名
         (id 空, state=user); 写回 Record.derived + flow_transactions, 供所有视角(含供应商视角
@@ -3390,7 +3517,7 @@ class EditingMixin:
                 )
         except Exception as e:
             print(f"_v2_set_recognized_vendor persist warning: {e}")
-        # 全量上云 Part3-A: 识别收款单位是 per-flow 识别(record 级), 存在 flow_transactions 的识别列里,
+        # 全量上云 Part3-A: 识别供应商名称是 per-flow 识别(record 级), 存在 flow_transactions 的识别列里,
         # 而那些列不上云(源数据只同步原始列, 识别本地重算)。把**手动改的**识别供应商额外写进 cell_state
         # (record_id, recognized_vendor_id/name) —— cell_state 走车道A同步且 source='user' 即 is_user_modified=1。
         # loader 加载时若有该覆盖则盖过自动识别(见 loader.py)。已解析好 id+name, 别机直接套用无需重解析。

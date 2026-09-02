@@ -18,7 +18,6 @@ from typing import TYPE_CHECKING, Any
 from costflow.db import OffProcessCostDAO, SettingsDAO
 from costflow.loader import (
     _clean,
-    _is_empty_request_no,
     _parse_payment_date,
     stable_record_id_from_flow_row,
 )
@@ -1057,6 +1056,8 @@ def combine_flow_projection_pages(
     details: list[dict[str, Any]] = []
     rollups: list[dict[str, Any]] = []
     canonical_hashes: list[str] = []
+    declared_total_count: int | None = None
+    detail_identities: set[tuple[str, str, str]] = set()
     for index, envelope in enumerate(envelopes):
         if str(envelope.get("read_model") or "") != "flow_projection":
             raise BusinessApiError("unexpected flow projection read model")
@@ -1080,7 +1081,32 @@ def combine_flow_projection_pages(
         page_rollups = payload.get("rollups")
         if not isinstance(page_details, list) or not isinstance(page_rollups, list):
             raise BusinessApiError("flow projection rows are malformed")
-        details.extend(dict(row) for row in page_details if isinstance(row, dict))
+        raw_total_count = payload.get("total_count")
+        if isinstance(raw_total_count, bool):
+            raise BusinessApiError("flow projection total count is invalid")
+        try:
+            page_total_count = int(raw_total_count)
+        except (TypeError, ValueError) as exc:
+            raise BusinessApiError("flow projection total count is invalid") from exc
+        if page_total_count < 0:
+            raise BusinessApiError("flow projection total count is invalid")
+        if declared_total_count is not None and page_total_count != declared_total_count:
+            raise BusinessApiError("flow projection total count changed during pagination")
+        declared_total_count = page_total_count
+        for raw_row in page_details:
+            if not isinstance(raw_row, dict):
+                raise BusinessApiError("flow projection detail row is malformed")
+            row = dict(raw_row)
+            identity = tuple(
+                str(row.get(key) or "").strip()
+                for key in ("source_key", "record_key", "row_id")
+            )
+            if not all(identity):
+                raise BusinessApiError("flow projection detail identity is missing")
+            if identity in detail_identities:
+                raise BusinessApiError("flow projection contains a duplicate detail identity")
+            detail_identities.add(identity)
+            details.append(row)
         if index == 0:
             rollups = [dict(row) for row in page_rollups if isinstance(row, dict)]
         elif [dict(row) for row in page_rollups if isinstance(row, dict)] != rollups:
@@ -1089,6 +1115,10 @@ def combine_flow_projection_pages(
         if not canonical_hash:
             raise BusinessApiError("flow projection canonical hash is missing")
         canonical_hashes.append(canonical_hash)
+    if declared_total_count is None or len(details) != declared_total_count:
+        raise BusinessApiError(
+            "flow projection total count does not match the combined detail rows"
+        )
     first = envelopes[0]
     return {
         "read_model": "flow_projection",
@@ -1105,6 +1135,7 @@ def combine_flow_projection_pages(
             "project_ids": list(effective_project_ids or ()),
             "details": details,
             "rollups": rollups,
+            "total_count": declared_total_count,
             "has_more": False,
             "next_cursor": "",
             "page_canonical_hashes": canonical_hashes,
@@ -2159,8 +2190,6 @@ def _records_from_source_transaction_rows(rows: list[dict[str, Any]]) -> list[Re
     records: list[Record] = []
     for idx, row in enumerate(rows):
         raw = {key: _clean(row.get(key)) for key in COLUMN_KEYS}
-        if _is_empty_request_no(raw.get("request_no", "")):
-            continue
         effective = dict(raw)
         for src, dst in DESC_TO_SW_COPIES:
             if not effective.get(dst) and effective.get(src):

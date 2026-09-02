@@ -8,9 +8,11 @@ import hashlib
 import json
 import uuid
 from collections.abc import Awaitable, Callable
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from costflow.schema import split_multi_token
+from costflow.services.permission_contract import ROLE_SUPER_ADMIN, canonical_role
 
 from .models import MutationDryRunRequest, UserContext
 from .repository import MutationRejected
@@ -152,6 +154,176 @@ async def read_authoritative_mutation(
             (ORG_ID, record_id, column),
         )
         return dict(await cur.fetchone() or {})
+    if body.entity_type == "cost_code_override":
+        project_id, cost_code, field_key = _canonical_entity_parts(
+            body, "project_id", "cost_code", "field_key"
+        )
+        await cur.execute(
+            """select * from cloud_cost_code_overrides
+            where org_id=%s and project_id=%s and cost_code=%s and field_key=%s""",
+            (ORG_ID, project_id, cost_code, field_key),
+        )
+        return dict(await cur.fetchone() or {})
+    if body.entity_type == "contract_vendor_resolution_override":
+        contract_id = str(body.entity_id or "").strip()
+        await cur.execute(
+            """select custom.*,contract.vendor_name as source_vendor_name,
+              array(
+                select distinct project_id from (
+                  select contract.project_id as project_id
+                  union all
+                  select line.project_id
+                  from cloud_contract_ledger_lines line
+                  where line.org_id=contract.org_id
+                    and line.contract_id=contract.id
+                    and coalesce(line.is_deleted,0)=0
+                ) contract_projects
+                where nullif(btrim(project_id),'') is not null
+                order by project_id
+              ) as project_ids
+            from cloud_contract_ledger contract
+            left join cloud_custom_cell_values custom
+              on custom.org_id=contract.org_id
+             and custom.view_key='contract_ledger'
+             and custom.row_key=contract.id
+             and custom.column_key='recognized_vendor_id'
+             and coalesce(custom.is_deleted,0)=0
+            where contract.org_id=%s and contract.id=%s
+              and coalesce(contract.is_deleted,0)=0""",
+            (ORG_ID, contract_id),
+        )
+        authoritative = dict(await cur.fetchone() or {})
+        vendor_id = str(authoritative.get("value") or "").strip()
+        if vendor_id:
+            await cur.execute(
+                """select vendor_name from cloud_vendor_master
+                where org_id=%s and vendor_id=%s and coalesce(is_deleted,0)=0""",
+                (ORG_ID, vendor_id),
+            )
+            vendor = dict(await cur.fetchone() or {})
+            authoritative["recognized_vendor_id"] = vendor_id
+            authoritative["recognized_vendor_name"] = str(
+                vendor.get("vendor_name") or ""
+            ).strip()
+        return authoritative
+    if body.entity_type == "vendor_resolution_override":
+        record_id = _required_int(body.entity_id, field="record_id")
+        await cur.execute(
+            """select "column",coalesce(value,'') as value
+            from cell_state where org_id=%s and record_id=%s
+              and "column"=any(%s::text[]) and coalesce(is_deleted,0)=0
+            order by "column""" ,
+            (ORG_ID, record_id, ["recognized_vendor_id", "recognized_vendor_name"]),
+        )
+        values = {
+            str(row.get("column") or ""): str(row.get("value") or "")
+            for row in await cur.fetchall()
+        }
+        await cur.execute(
+            """select distinct leaf.source_key,leaf.record_key,
+            leaf.recognized_project_id as project_id
+            from business_flow_projection_leaf_rows leaf
+            join source_transactions source
+              on source.source_key=leaf.source_key and source.record_key=leaf.record_key
+            where leaf.org_id=%s and leaf.record_id=%s and leaf.is_leaf=true
+              and coalesce(source.is_deleted,0)=0
+            order by leaf.source_key,leaf.record_key,leaf.recognized_project_id""",
+            (ORG_ID, record_id),
+        )
+        identities = [dict(row) for row in await cur.fetchall()]
+        await cur.execute(
+            "select revision from business_revisions where entity_key=%s",
+            (f"vendor_resolution_override:{record_id}",),
+        )
+        revision_row = dict(await cur.fetchone() or {})
+        source_records = sorted(
+            {
+                (
+                    str(row.get("source_key") or "").strip(),
+                    str(row.get("record_key") or "").strip(),
+                )
+                for row in identities
+                if str(row.get("source_key") or "").strip()
+                and str(row.get("record_key") or "").strip()
+            }
+        )
+        return {
+            "record_id": record_id,
+            "recognized_vendor_id": values.get("recognized_vendor_id", ""),
+            "recognized_vendor_name": values.get("recognized_vendor_name", ""),
+            "source_records": [
+                {"source_key": source_key, "record_key": record_key}
+                for source_key, record_key in source_records
+            ],
+            "project_ids": sorted(
+                {
+                    str(row.get("project_id") or "").strip()
+                    for row in identities
+                    if str(row.get("project_id") or "").strip()
+                }
+            ),
+            "authoritative_revision": int(revision_row.get("revision") or 0),
+        }
+    if body.entity_type == "flow_amount_override":
+        record_id = _required_int(body.entity_id, field="record_id")
+        await cur.execute(
+            """select distinct leaf.source_key,leaf.record_key,
+            leaf.recognized_project_id as project_id,source.amount as source_amount
+            from business_flow_projection_leaf_rows leaf
+            join source_transactions source
+              on source.org_id=leaf.org_id
+             and source.source_key=leaf.source_key and source.record_key=leaf.record_key
+            where leaf.org_id=%s and leaf.record_id=%s and leaf.is_leaf=true
+              and coalesce(source.is_deleted,0)=0
+            order by leaf.source_key,leaf.record_key,leaf.recognized_project_id""",
+            (ORG_ID, record_id),
+        )
+        identities = [dict(row) for row in await cur.fetchall()]
+        await cur.execute(
+            """select coalesce(value,'') as value from cell_state
+            where org_id=%s and record_id=%s and "column"='amount'
+              and coalesce(is_deleted,0)=0""",
+            (ORG_ID, record_id),
+        )
+        amount_row = dict(await cur.fetchone() or {})
+        await cur.execute(
+            "select revision from business_revisions where entity_key=%s",
+            (f"flow_amount_override:{record_id}",),
+        )
+        revision_row = dict(await cur.fetchone() or {})
+        source_records = sorted(
+            {
+                (
+                    str(row.get("source_key") or "").strip(),
+                    str(row.get("record_key") or "").strip(),
+                )
+                for row in identities
+                if str(row.get("source_key") or "").strip()
+                and str(row.get("record_key") or "").strip()
+            }
+        )
+        source_amounts = {
+            str(row.get("source_amount") or "").strip() for row in identities
+        }
+        source_amount = next(iter(source_amounts)) if len(source_amounts) == 1 else ""
+        effective_amount = str(amount_row.get("value") or source_amount)
+        return {
+            "record_id": record_id,
+            "source_amount": source_amount,
+            "flow_amount": effective_amount,
+            "source_records": [
+                {"source_key": source_key, "record_key": record_key}
+                for source_key, record_key in source_records
+            ],
+            "project_ids": sorted(
+                {
+                    str(row.get("project_id") or "").strip()
+                    for row in identities
+                    if str(row.get("project_id") or "").strip()
+                }
+            ),
+            "authoritative_revision": int(revision_row.get("revision") or 0),
+        }
     if body.entity_type == "cost_report_snapshot":
         await cur.execute(
             "select * from cloud_cost_snapshots where org_id=%s and id=%s",
@@ -188,7 +360,31 @@ async def read_authoritative_mutation(
             "select * from split_rows where org_id=%s and row_id=%s",
             (ORG_ID, str(body.entity_id or "").strip()),
         )
-        return dict(await cur.fetchone() or {})
+        persisted = dict(await cur.fetchone() or {})
+        if persisted:
+            return persisted
+        if body.operation != "update" or _descriptor_field_key(body) not in {
+            "recognized_project_name",
+            "recognized_cost_code",
+            "split_amount",
+        }:
+            return {}
+        await cur.execute(
+            """select leaf.*,leaf.output_revision as revision,
+              leaf.output_revision as authoritative_revision
+            from business_flow_projection_leaf_rows leaf
+            where leaf.org_id=%s and leaf.row_id=%s and leaf.is_leaf=true
+            order by leaf.source_key,leaf.record_key""",
+            (ORG_ID, str(body.entity_id or "").strip()),
+        )
+        projected = [dict(row) for row in await cur.fetchall()]
+        if len(projected) > 1:
+            raise MutationRejected(
+                409,
+                "ambiguous_projection_row",
+                "flow projection row identity is ambiguous",
+            )
+        return projected[0] if projected else {}
     if body.entity_type == "contract_ledger":
         await cur.execute(
             "select * from cloud_contract_ledger where org_id=%s and id=%s",
@@ -799,30 +995,57 @@ async def apply_cell_state_mutation(
     user: UserContext,
 ) -> None:
     record_id, column = _cell_state_identity(body)
-    if column != "include_in_dynamic":
+    if column not in {"include_in_dynamic", "remark"}:
         raise MutationRejected(
             400,
             "unsupported_field",
-            "only the retained include_in_dynamic cell override uses cell_state",
+            "unsupported flow cell override",
         )
     await cur.execute(
-        """select leaf.recognized_project_id as project_id
+        """select distinct leaf.recognized_project_id as project_id
         from business_flow_projection_leaf_rows leaf
         join source_transactions source
           on source.source_key=leaf.source_key and source.record_key=leaf.record_key
         where leaf.org_id=%s and leaf.record_id=%s and leaf.is_leaf=true
           and coalesce(source.is_deleted,0)=0
-        order by leaf.updated_at desc limit 1""",
+        order by leaf.recognized_project_id""",
         (ORG_ID, record_id),
     )
-    source_row = await cur.fetchone()
-    project_id = str((source_row or {}).get("project_id") or "").strip()
-    if not project_id:
+    identity_rows = [dict(row) for row in await cur.fetchall()]
+    if not identity_rows:
         raise MutationRejected(404, "entity_not_found", "flow record is unavailable")
-    requested_project = str(body.payload.get("project_id") or project_id).strip()
-    if requested_project != project_id:
-        raise MutationRejected(400, "project_scope_mismatch", "record project does not match payload")
-    await _require_project(cur, project_id, user)
+    project_ids = sorted(
+        {
+            str(row.get("project_id") or "").strip()
+            for row in identity_rows
+            if str(row.get("project_id") or "").strip()
+        }
+    )
+    raw_claimed_project_ids = body.payload.get("project_ids")
+    if raw_claimed_project_ids is None:
+        raw_claimed_project_ids = []
+    if not isinstance(raw_claimed_project_ids, (list, tuple)):
+        raise MutationRejected(
+            400,
+            "invalid_project_scope",
+            "flow project_ids must be a list",
+        )
+    claimed_project_ids = {
+        str(project_id or "").strip()
+        for project_id in raw_claimed_project_ids
+        if str(project_id or "").strip()
+    }
+    claimed_project_id = str(body.payload.get("project_id") or "").strip()
+    if claimed_project_id:
+        claimed_project_ids.add(claimed_project_id)
+    if claimed_project_ids != set(project_ids):
+        raise MutationRejected(
+            409,
+            "flow_project_scope_changed",
+            "flow project scope changed; refresh and retry",
+        )
+    for project_id in project_ids:
+        await _require_project(cur, project_id, user)
     await cur.execute(
         """select revision from cell_state
         where org_id=%s and record_id=%s and "column"=%s for update""",
@@ -842,13 +1065,22 @@ async def apply_cell_state_mutation(
         )
         return
     value = _stringify(body.payload.get("new_value"))
-    if value not in {"是", "否", "yes", "no", "true", "false", "1", "0"}:
+    if column == "include_in_dynamic" and value not in {
+        "是",
+        "否",
+        "yes",
+        "no",
+        "true",
+        "false",
+        "1",
+        "0",
+    }:
         raise MutationRejected(400, "invalid_value", "include_in_dynamic must be a boolean choice")
     raw = {
         "record_id": record_id,
         "column": column,
         "value": value,
-        "project_id": project_id,
+        "project_ids": project_ids,
         "actor_id": user.user_id,
     }
     content_hash = hashlib.sha256(
@@ -866,6 +1098,516 @@ async def apply_cell_state_mutation(
             is_deleted=0,deleted_at=null,raw_json=excluded.raw_json,
             content_hash=excluded.content_hash""",
         (ORG_ID, record_id, column, value, _json_payload(raw), content_hash),
+    )
+
+
+async def apply_cost_code_override_mutation(
+    cur: Any,
+    body: MutationDryRunRequest,
+    user: UserContext,
+) -> None:
+    from costflow.cost_rollup import code_ancestors, code_level
+
+    project_id, cost_code, field_key = _canonical_entity_parts(
+        body, "project_id", "cost_code", "field_key"
+    )
+    if field_key not in {"incurred", "unincurred", "unincurred_remark"}:
+        raise MutationRejected(400, "unsupported_field", "unsupported cost-code override field")
+    await _require_project(cur, project_id, user)
+    await cur.execute(
+        """select code,description,level from cloud_cost_code_dict
+        where org_id=%s and code=%s and coalesce(is_deleted,0)=0
+          and nullif(btrim(coalesce(description,'')),'') is not null
+        for update""",
+        (ORG_ID, cost_code),
+    )
+    dictionary_row = await cur.fetchone()
+    if dictionary_row is None:
+        raise MutationRejected(
+            404,
+            "cost_code_not_found",
+            "cost code and English description are not authoritative",
+        )
+    authoritative_level = int(
+        dictionary_row.get("level") or code_level(cost_code) or 0
+    )
+    try:
+        claimed_level = int(body.payload.get("cost_code_level") or 0)
+    except (TypeError, ValueError) as exc:
+        raise MutationRejected(
+            400, "invalid_cost_code_level", "cost code level must be an integer"
+        ) from exc
+    if claimed_level != authoritative_level:
+        raise MutationRejected(
+            409,
+            "cost_code_level_changed",
+            "cost code level changed; refresh and retry",
+        )
+    if field_key == "unincurred" and authoritative_level not in {1, 2}:
+        raise MutationRejected(
+            400,
+            "unsupported_cost_code_level",
+            "pending cost is editable only on level 1 or level 2 headers",
+        )
+
+    value = _stringify(body.payload.get("new_value"))
+    if field_key in {"incurred", "unincurred"} and value.strip():
+        try:
+            amount = Decimal(value.replace(",", "").strip())
+        except (InvalidOperation, ValueError) as exc:
+            raise MutationRejected(400, "invalid_amount", "cost override must be numeric") from exc
+        if not amount.is_finite():
+            raise MutationRejected(400, "invalid_amount", "cost override must be finite")
+        value = format(amount, "f")
+
+    await cur.execute(
+        """select code from cloud_cost_code_dict
+        where org_id=%s and coalesce(is_deleted,0)=0
+        order by code""",
+        (ORG_ID,),
+    )
+    dictionary_codes = [
+        str(row.get("code") or "").strip()
+        for row in await cur.fetchall()
+        if str(row.get("code") or "").strip()
+    ]
+    if authoritative_level == 1:
+        cascade_codes = sorted(
+            other
+            for other in dictionary_codes
+            if other != cost_code and cost_code in code_ancestors(other)
+        )
+    else:
+        cascade_codes = sorted(
+            ancestor for ancestor in code_ancestors(cost_code) if ancestor != cost_code
+        )
+    active_cascades: list[dict[str, Any]] = []
+    if cascade_codes:
+        await cur.execute(
+            """select cost_code,revision from cloud_cost_code_overrides
+            where org_id=%s and project_id=%s and field_key=%s
+              and cost_code=any(%s::text[]) and coalesce(is_deleted,0)=0
+            order by cost_code for update""",
+            (ORG_ID, project_id, field_key, cascade_codes),
+        )
+        active_cascades = [dict(row) for row in await cur.fetchall()]
+    for cascade in active_cascades:
+        cascade_code = str(cascade.get("cost_code") or "").strip()
+        cascade_revision = int(cascade.get("revision") or 0)
+        cascade_key = (
+            f"cost_code_override:{project_id}:{cascade_code}:{field_key}"
+        )
+        await cur.execute(
+            """insert into business_revisions(entity_key,revision)
+            values(%s,%s) on conflict(entity_key) do nothing""",
+            (cascade_key, cascade_revision),
+        )
+        await cur.execute(
+            "select revision from business_revisions where entity_key=%s for update",
+            (cascade_key,),
+        )
+        revision_row = await cur.fetchone()
+        if revision_row is None or int(revision_row.get("revision") or 0) != cascade_revision:
+            raise MutationRejected(
+                409,
+                "cost_code_override_revision_drift",
+                "cost-code override authority changed; refresh and retry",
+            )
+        await cur.execute(
+            """update cloud_cost_code_overrides
+            set is_deleted=1,deleted_at=now(),updated_at=now(),revision=revision+1
+            where org_id=%s and project_id=%s and cost_code=%s and field_key=%s
+              and coalesce(is_deleted,0)=0""",
+            (ORG_ID, project_id, cascade_code, field_key),
+        )
+        await cur.execute(
+            """update business_revisions set revision=%s,updated_at=now()
+            where entity_key=%s""",
+            (cascade_revision + 1, cascade_key),
+        )
+
+    raw = {
+        "project_id": project_id,
+        "cost_code": cost_code,
+        "field_key": field_key,
+        "cost_code_level": authoritative_level,
+        "value": value,
+        "cascaded_codes": [
+            str(row.get("cost_code") or "") for row in active_cascades
+        ],
+        "actor_id": user.user_id,
+    }
+    await cur.execute(
+        """insert into cloud_cost_code_overrides(
+            org_id,project_id,cost_code,field_key,override_value,
+            default_value_at_edit,reason,created_at,updated_at,revision,
+            is_deleted,deleted_at,raw_json
+        ) values(%s,%s,%s,%s,%s,%s,%s,now(),now(),1,0,null,%s)
+        on conflict(org_id,project_id,cost_code,field_key) do update set
+            override_value=excluded.override_value,
+            default_value_at_edit=excluded.default_value_at_edit,
+            reason=excluded.reason,updated_at=now(),revision=cloud_cost_code_overrides.revision+1,
+            is_deleted=0,deleted_at=null,raw_json=excluded.raw_json""",
+        (
+            ORG_ID,
+            project_id,
+            cost_code,
+            field_key,
+            value,
+            _stringify(body.payload.get("default_value_at_edit")),
+            _stringify(body.payload.get("reason")),
+            _json_payload(raw),
+        ),
+    )
+
+
+async def apply_vendor_resolution_override_mutation(
+    cur: Any,
+    body: MutationDryRunRequest,
+    user: UserContext,
+) -> None:
+    record_id = _required_int(body.entity_id, field="record_id")
+    if "record_id" in body.payload and _required_int(
+        body.payload.get("record_id"), field="record_id"
+    ) != record_id:
+        raise MutationRejected(400, "entity_id_mismatch", "record_id does not match entity_id")
+    if _descriptor_field_key(body) != "recognized_vendor_name":
+        raise MutationRejected(400, "unsupported_field", "supplier recognition field is not editable")
+    requested_name = str(body.payload.get("new_value") or "").strip()
+    if not requested_name:
+        raise MutationRejected(400, "vendor_name_required", "supplier name is required")
+
+    await cur.execute(
+        """select vendor_id,vendor_name from cloud_vendor_master
+        where org_id=%s and lower(btrim(vendor_name))=lower(btrim(%s))
+          and coalesce(is_deleted,0)=0
+        order by vendor_id limit 2 for update""",
+        (ORG_ID, requested_name),
+    )
+    matches = [dict(row) for row in await cur.fetchall()]
+    if not matches:
+        raise MutationRejected(404, "vendor_name_not_found", "supplier name is not authoritative")
+    if len(matches) != 1:
+        raise MutationRejected(409, "ambiguous_vendor_name", "supplier name is ambiguous")
+    vendor_id = str(matches[0].get("vendor_id") or "").strip()
+    vendor_name = str(matches[0].get("vendor_name") or requested_name).strip()
+
+    await cur.execute(
+        """select distinct leaf.source_key,leaf.record_key,
+        leaf.recognized_project_id as project_id
+        from business_flow_projection_leaf_rows leaf
+        join source_transactions source
+          on source.source_key=leaf.source_key and source.record_key=leaf.record_key
+        where leaf.org_id=%s and leaf.record_id=%s and leaf.is_leaf=true
+          and coalesce(source.is_deleted,0)=0
+        order by leaf.source_key,leaf.record_key,leaf.recognized_project_id""",
+        (ORG_ID, record_id),
+    )
+    identities = [dict(row) for row in await cur.fetchall()]
+    if not identities:
+        raise MutationRejected(404, "entity_not_found", "flow record is unavailable")
+    source_records = {
+        (
+            str(row.get("source_key") or "").strip(),
+            str(row.get("record_key") or "").strip(),
+        )
+        for row in identities
+    }
+    if len(source_records) != 1 or not all(next(iter(source_records))):
+        raise MutationRejected(409, "ambiguous_record_identity", "flow record identity is ambiguous")
+    source_key, record_key = next(iter(source_records))
+    supplied_source_key = str(body.payload.get("source_key") or source_key).strip()
+    supplied_record_key = str(body.payload.get("record_key") or record_key).strip()
+    if (supplied_source_key, supplied_record_key) != (source_key, record_key):
+        raise MutationRejected(400, "source_scope_mismatch", "flow source identity does not match payload")
+    project_ids = sorted(
+        {
+            str(row.get("project_id") or "").strip()
+            for row in identities
+            if str(row.get("project_id") or "").strip()
+        }
+    )
+    raw_claimed_project_ids = body.payload.get("project_ids")
+    if raw_claimed_project_ids is None:
+        raw_claimed_project_ids = []
+    if not isinstance(raw_claimed_project_ids, (list, tuple)):
+        raise MutationRejected(
+            400,
+            "invalid_project_scope",
+            "flow project_ids must be a list",
+        )
+    claimed_project_ids = {
+        str(project_id or "").strip()
+        for project_id in raw_claimed_project_ids
+        if str(project_id or "").strip()
+    }
+    claimed_project_id = str(body.payload.get("project_id") or "").strip()
+    if claimed_project_id:
+        claimed_project_ids.add(claimed_project_id)
+    if claimed_project_ids != set(project_ids):
+        raise MutationRejected(
+            409,
+            "flow_project_scope_changed",
+            "flow project scope changed; refresh and retry",
+        )
+    for project_id in project_ids:
+        await _require_project(cur, project_id, user)
+
+    for column, value in (
+        ("recognized_vendor_id", vendor_id),
+        ("recognized_vendor_name", vendor_name),
+    ):
+        raw = {
+            "record_id": record_id,
+            "column": column,
+            "value": value,
+            "source_key": source_key,
+            "record_key": record_key,
+            "project_ids": project_ids,
+            "actor_id": user.user_id,
+        }
+        content_hash = hashlib.sha256(
+            json.dumps(raw, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode(
+                "utf-8"
+            )
+        ).hexdigest()
+        await cur.execute(
+            """insert into cell_state(
+                org_id,record_id,"column",value,source,updated_at,is_user_modified,
+                revision,is_deleted,deleted_at,raw_json,content_hash
+            ) values(%s,%s,%s,%s,'user',extract(epoch from now()),1,1,0,null,%s,%s)
+            on conflict(record_id,"column") do update set
+                org_id=excluded.org_id,value=excluded.value,source='user',
+                updated_at=excluded.updated_at,is_user_modified=1,
+                revision=cell_state.revision+1,is_deleted=0,deleted_at=null,
+                raw_json=excluded.raw_json,content_hash=excluded.content_hash""",
+            (ORG_ID, record_id, column, value, _json_payload(raw), content_hash),
+    )
+
+
+async def apply_contract_vendor_resolution_override_mutation(
+    cur: Any,
+    body: MutationDryRunRequest,
+    user: UserContext,
+) -> None:
+    """Persist a contract recognition override without touching source vendor text."""
+
+    contract_id = str(body.entity_id or "").strip()
+    if not contract_id or str(body.payload.get("contract_id") or contract_id).strip() != contract_id:
+        raise MutationRejected(400, "invalid_entity_id", "contract id is not canonical")
+    if _descriptor_field_key(body) != "recognized_vendor_name":
+        raise MutationRejected(
+            400,
+            "unsupported_field",
+            "contract supplier recognition field is not editable",
+        )
+    requested_name = str(body.payload.get("new_value") or "").strip()
+    if not requested_name:
+        raise MutationRejected(400, "vendor_name_required", "supplier name is required")
+
+    await cur.execute(
+        """select id,project_id,vendor_name from cloud_contract_ledger
+        where org_id=%s and id=%s and coalesce(is_deleted,0)=0 for update""",
+        (ORG_ID, contract_id),
+    )
+    contract = dict(await cur.fetchone() or {})
+    if not contract:
+        raise MutationRejected(404, "entity_not_found", "contract row no longer exists")
+    await cur.execute(
+        """select distinct coalesce(nullif(project_id,''),%s) as project_id
+        from cloud_contract_ledger_lines
+        where org_id=%s and contract_id=%s and coalesce(is_deleted,0)=0
+        order by project_id""",
+        (str(contract.get("project_id") or "").strip(), ORG_ID, contract_id),
+    )
+    project_ids = {
+        str(row.get("project_id") or "").strip() for row in await cur.fetchall()
+    }
+    project_ids.add(str(contract.get("project_id") or "").strip())
+    project_ids = {project_id for project_id in project_ids if project_id}
+    raw_claimed_project_ids = body.payload.get("project_ids")
+    if raw_claimed_project_ids is None:
+        raw_claimed_project_ids = []
+    if not isinstance(raw_claimed_project_ids, (list, tuple)):
+        raise MutationRejected(
+            400,
+            "invalid_project_scope",
+            "contract project_ids must be a list",
+        )
+    claimed_project_ids = {
+        str(project_id or "").strip()
+        for project_id in raw_claimed_project_ids
+        if str(project_id or "").strip()
+    }
+    claimed_header_project_id = str(body.payload.get("project_id") or "").strip()
+    if claimed_header_project_id:
+        claimed_project_ids.add(claimed_header_project_id)
+    if claimed_project_ids != project_ids:
+        # The API permission gate checked the claimed project scope before the
+        # transaction.  Requiring it to match the locked contract + lines
+        # closes both stale-snapshot drift and project-scope omission attacks.
+        raise MutationRejected(
+            409,
+            "contract_project_scope_changed",
+            "contract project scope changed; refresh and retry",
+        )
+    for project_id in sorted(project_ids):
+        await _require_project(cur, project_id, user)
+
+    await cur.execute(
+        """select vendor_id,vendor_name from cloud_vendor_master
+        where org_id=%s and lower(btrim(vendor_name))=lower(btrim(%s))
+          and coalesce(is_deleted,0)=0
+        order by vendor_id limit 2 for update""",
+        (ORG_ID, requested_name),
+    )
+    matches = [dict(row) for row in await cur.fetchall()]
+    if not matches:
+        raise MutationRejected(404, "vendor_name_not_found", "supplier name is not authoritative")
+    if len(matches) != 1:
+        raise MutationRejected(409, "ambiguous_vendor_name", "supplier name is ambiguous")
+    vendor_id = str(matches[0].get("vendor_id") or "").strip()
+    vendor_name = str(matches[0].get("vendor_name") or "").strip()
+    raw = {
+        "contract_id": contract_id,
+        "recognized_vendor_id": vendor_id,
+        "recognized_vendor_name": vendor_name,
+        "source_vendor_name": str(contract.get("vendor_name") or ""),
+        "actor_id": user.user_id,
+    }
+    await cur.execute(
+        """insert into cloud_custom_cell_values(
+            org_id,view_key,row_key,column_key,value,created_at,updated_at,
+            revision,is_deleted,deleted_at,raw_json
+        ) values(%s,%s,%s,%s,%s,now(),now(),1,0,null,%s)
+        on conflict(org_id,view_key,row_key,column_key) do update set
+            value=excluded.value,updated_at=now(),
+            revision=cloud_custom_cell_values.revision+1,is_deleted=0,
+            deleted_at=null,raw_json=excluded.raw_json""",
+        (
+            ORG_ID,
+            "contract_ledger",
+            contract_id,
+            "recognized_vendor_id",
+            vendor_id,
+            _json_payload(raw),
+        ),
+    )
+
+
+async def apply_flow_amount_override_mutation(
+    cur: Any,
+    body: MutationDryRunRequest,
+    user: UserContext,
+) -> None:
+    if canonical_role(user.role) != ROLE_SUPER_ADMIN:
+        raise MutationRejected(
+            403,
+            "flow_amount_admin_required",
+            "only an administrator can edit flow amount",
+        )
+    record_id = _required_int(body.entity_id, field="record_id")
+    if "record_id" in body.payload and _required_int(
+        body.payload.get("record_id"), field="record_id"
+    ) != record_id:
+        raise MutationRejected(400, "entity_id_mismatch", "record_id does not match entity_id")
+    if _descriptor_field_key(body) != "amount":
+        raise MutationRejected(400, "unsupported_field", "flow amount field is not editable")
+    try:
+        amount = Decimal(str(body.payload.get("new_value") or "").replace(",", "").strip())
+    except (InvalidOperation, ValueError) as exc:
+        raise MutationRejected(400, "invalid_amount", "flow amount must be numeric") from exc
+    if not amount.is_finite():
+        raise MutationRejected(400, "invalid_amount", "flow amount must be finite")
+    amount_text = format(amount, "f")
+
+    await cur.execute(
+        """select distinct leaf.source_key,leaf.record_key,
+        leaf.recognized_project_id as project_id
+        from business_flow_projection_leaf_rows leaf
+        join source_transactions source
+          on source.org_id=leaf.org_id
+         and source.source_key=leaf.source_key and source.record_key=leaf.record_key
+        where leaf.org_id=%s and leaf.record_id=%s and leaf.is_leaf=true
+          and coalesce(source.is_deleted,0)=0
+        order by leaf.source_key,leaf.record_key,leaf.recognized_project_id""",
+        (ORG_ID, record_id),
+    )
+    identities = [dict(row) for row in await cur.fetchall()]
+    if not identities:
+        raise MutationRejected(404, "entity_not_found", "flow record is unavailable")
+    source_records = {
+        (
+            str(row.get("source_key") or "").strip(),
+            str(row.get("record_key") or "").strip(),
+        )
+        for row in identities
+    }
+    if len(source_records) != 1 or not all(next(iter(source_records))):
+        raise MutationRejected(409, "ambiguous_record_identity", "flow record identity is ambiguous")
+    source_key, record_key = next(iter(source_records))
+    if (
+        str(body.payload.get("source_key") or source_key).strip(),
+        str(body.payload.get("record_key") or record_key).strip(),
+    ) != (source_key, record_key):
+        raise MutationRejected(400, "source_scope_mismatch", "flow source identity does not match payload")
+    project_ids = sorted(
+        {
+            str(row.get("project_id") or "").strip()
+            for row in identities
+            if str(row.get("project_id") or "").strip()
+        }
+    )
+    raw_claimed_project_ids = body.payload.get("project_ids")
+    if raw_claimed_project_ids is None:
+        raw_claimed_project_ids = []
+    if not isinstance(raw_claimed_project_ids, (list, tuple)):
+        raise MutationRejected(
+            400,
+            "invalid_project_scope",
+            "flow project_ids must be a list",
+        )
+    claimed_project_ids = {
+        str(project_id or "").strip()
+        for project_id in raw_claimed_project_ids
+        if str(project_id or "").strip()
+    }
+    claimed_project_id = str(body.payload.get("project_id") or "").strip()
+    if claimed_project_id:
+        claimed_project_ids.add(claimed_project_id)
+    if claimed_project_ids != set(project_ids):
+        raise MutationRejected(
+            409,
+            "flow_project_scope_changed",
+            "flow project scope changed; refresh and retry",
+        )
+    for project_id in project_ids:
+        await _require_project(cur, project_id, user)
+    raw = {
+        "record_id": record_id,
+        "column": "amount",
+        "value": amount_text,
+        "source_key": source_key,
+        "record_key": record_key,
+        "project_ids": project_ids,
+        "actor_id": user.user_id,
+    }
+    content_hash = hashlib.sha256(
+        json.dumps(raw, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode(
+            "utf-8"
+        )
+    ).hexdigest()
+    await cur.execute(
+        """insert into cell_state(
+            org_id,record_id,"column",value,source,updated_at,is_user_modified,
+            revision,is_deleted,deleted_at,raw_json,content_hash
+        ) values(%s,%s,'amount',%s,'user',extract(epoch from now()),1,1,0,null,%s,%s)
+        on conflict(record_id,"column") do update set
+            org_id=excluded.org_id,value=excluded.value,source='user',
+            updated_at=excluded.updated_at,is_user_modified=1,
+            revision=cell_state.revision+1,is_deleted=0,deleted_at=null,
+            raw_json=excluded.raw_json,content_hash=excluded.content_hash""",
+        (ORG_ID, record_id, amount_text, _json_payload(raw), content_hash),
     )
 
 
@@ -1159,6 +1901,149 @@ async def apply_off_process_payment_mutation(
     )
 
 
+_FIRST_EDITABLE_AUTOMATIC_SPLIT_FIELDS = frozenset(
+    {"recognized_project_name", "recognized_cost_code", "split_amount"}
+)
+
+
+async def _materialize_automatic_projection_tree(
+    cur: Any,
+    body: MutationDryRunRequest,
+    *,
+    row_id: str,
+) -> dict[str, Any]:
+    """Persist one version-bound automatic flow tree before its first edit."""
+
+    await cur.execute(
+        """select leaf.*
+        from business_flow_projection_leaf_rows leaf
+        where leaf.org_id=%s and leaf.row_id=%s and leaf.is_leaf=true
+        order by leaf.source_key,leaf.record_key""",
+        (ORG_ID, row_id),
+    )
+    targets = [dict(row) for row in await cur.fetchall()]
+    if not targets:
+        raise MutationRejected(404, "entity_not_found", "split row no longer exists")
+    if len(targets) != 1:
+        raise MutationRejected(
+            409,
+            "ambiguous_projection_row",
+            "flow projection row identity is ambiguous",
+        )
+    target = targets[0]
+    output_revision = int(target.get("output_revision") or 0)
+    expected_revision = int(
+        body.expected_revision if body.expected_revision is not None else body.base_revision
+    )
+    if output_revision <= 0 or expected_revision != output_revision:
+        raise MutationRejected(
+            409,
+            "flow_projection_revision_conflict",
+            "flow projection changed; refresh and retry",
+        )
+    source_key = str(target.get("source_key") or "").strip()
+    record_key = str(target.get("record_key") or "").strip()
+    record_id = int(target.get("record_id") or 0)
+    if not source_key or not record_key or record_id <= 0:
+        raise MutationRejected(
+            409,
+            "incomplete_projection_identity",
+            "flow projection identity is incomplete",
+        )
+
+    await cur.execute(
+        """select leaf.*
+        from business_flow_projection_leaf_rows leaf
+        where leaf.org_id=%s and leaf.source_key=%s and leaf.record_key=%s
+          and leaf.record_id=%s and leaf.output_revision=%s
+        order by leaf.sort_order,leaf.row_id
+        for update""",
+        (ORG_ID, source_key, record_key, record_id, output_revision),
+    )
+    tree = [dict(row) for row in await cur.fetchall()]
+    if not tree or row_id not in {str(row.get("row_id") or "") for row in tree}:
+        raise MutationRejected(
+            409,
+            "incomplete_projection_tree",
+            "flow projection tree is incomplete",
+        )
+
+    await cur.execute(
+        """insert into split_rows(
+          row_id,record_id,record_key,parent_row_id,level,sort_order,
+          project_name,cost_code,split_amount,split_basis,warning_flags,
+          is_user_modified,updated_at,recognized_project_id,
+          recognized_project_state,recognized_project_name,recognized_cost_code,
+          recognized_cost_code_state,recognized_cost_code_desc,org_id,revision,
+          is_deleted,deleted_at,raw_json
+        )
+        select leaf.row_id,leaf.record_id,leaf.record_key,leaf.parent_row_id,
+          leaf.level,leaf.sort_order,leaf.project_name,leaf.cost_code,
+          leaf.split_amount,leaf.split_basis,leaf.warning_flags::text,
+          case when leaf.is_user_modified then 1 else 0 end,
+          extract(epoch from now()),leaf.recognized_project_id,
+          leaf.recognized_project_state,leaf.recognized_project_name,
+          leaf.recognized_cost_code,leaf.recognized_cost_code_state,
+          leaf.recognized_cost_code_desc,leaf.org_id,leaf.output_revision,
+          0,null,
+          jsonb_build_object(
+            'materialized_from','flow_projection',
+            'source_key',leaf.source_key,
+            'record_key',leaf.record_key,
+            'output_revision',leaf.output_revision
+          )::text
+        from business_flow_projection_leaf_rows leaf
+        where leaf.org_id=%s and leaf.source_key=%s and leaf.record_key=%s
+          and leaf.record_id=%s and leaf.output_revision=%s
+        order by leaf.sort_order,leaf.row_id
+        on conflict(org_id,row_id) do nothing""",
+        (ORG_ID, source_key, record_key, record_id, output_revision),
+    )
+    projected_by_id = {
+        str(row.get("row_id") or ""): row
+        for row in tree
+        if str(row.get("row_id") or "")
+    }
+    await cur.execute(
+        """select * from split_rows
+        where org_id=%s and row_id=any(%s::text[])
+        order by row_id for update""",
+        (ORG_ID, sorted(projected_by_id)),
+    )
+    materialized_by_id = {
+        str(row.get("row_id") or ""): dict(row) for row in await cur.fetchall()
+    }
+    if set(materialized_by_id) != set(projected_by_id):
+        raise MutationRejected(
+            409,
+            "projection_materialization_failed",
+            "flow projection tree could not be materialized",
+        )
+    if any(
+        int(materialized.get("record_id") or 0) != record_id
+        or str(materialized.get("record_key") or "").strip() != record_key
+        or bool(materialized.get("is_deleted", 0))
+        for materialized in materialized_by_id.values()
+    ):
+        raise MutationRejected(
+            409,
+            "projection_materialization_conflict",
+            "persisted split tree conflicts with the current flow projection",
+        )
+    materialized = materialized_by_id[row_id]
+    if (
+        int(materialized.get("record_id") or 0) != record_id
+        or str(materialized.get("record_key") or "").strip() != record_key
+        or int(materialized.get("revision") or 0) != output_revision
+    ):
+        raise MutationRejected(
+            409,
+            "projection_materialization_conflict",
+            "persisted split row conflicts with the current flow projection",
+        )
+    return materialized
+
+
 async def apply_split_row_mutation(
     cur: Any, body: MutationDryRunRequest, user: UserContext
 ) -> None:
@@ -1170,6 +2055,18 @@ async def apply_split_row_mutation(
         (ORG_ID, row_id),
     )
     existing = dict(await cur.fetchone() or {})
+    field_key = _descriptor_field_key(body)
+    if (
+        body.operation == "update"
+        and not existing
+        and field_key in _FIRST_EDITABLE_AUTOMATIC_SPLIT_FIELDS
+        and "new_value" in body.payload
+    ):
+        existing = await _materialize_automatic_projection_tree(
+            cur,
+            body,
+            row_id=row_id,
+        )
     project_id = str(
         body.payload.get("recognized_project_id")
         or existing.get("recognized_project_id")
@@ -1208,24 +2105,38 @@ async def apply_split_row_mutation(
             (ORG_ID, row_id),
         )
         return
-    field_key = _descriptor_field_key(body)
     if field_key and "new_value" in body.payload:
         if not existing or bool(existing.get("is_deleted", 0)):
             raise MutationRejected(404, "entity_not_found", "split row no longer exists")
-        field_columns = {
-            "project_name": "project_name",
-            "cost_code": "cost_code",
-            "split_amount": "split_amount",
-            "split_basis": "split_basis",
-        }
-        column = field_columns.get(field_key)
-        if column is None:
-            raise MutationRejected(400, "unsupported_field", "split field is not editable")
         value = body.payload.get("new_value")
+        if field_key == "recognized_project_name":
+            recognized_project_id, recognized_project_name = (
+                await _project_identity_for_name(cur, _stringify(value), user)
+            )
+            await cur.execute(
+                """update split_rows set recognized_project_id=%s,
+                recognized_project_state='user',recognized_project_name=%s,
+                is_user_modified=1,updated_at=extract(epoch from now()),
+                revision=revision+1 where org_id=%s and row_id=%s""",
+                (recognized_project_id, recognized_project_name, ORG_ID, row_id),
+            )
+            return
+        if field_key == "recognized_cost_code":
+            recognized_cost_code, description = await _cost_code_identity_for_value(
+                cur, _stringify(value)
+            )
+            await cur.execute(
+                """update split_rows set recognized_cost_code=%s,
+                recognized_cost_code_state='user',recognized_cost_code_desc=%s,
+                is_user_modified=1,updated_at=extract(epoch from now()),
+                revision=revision+1 where org_id=%s and row_id=%s""",
+                (recognized_cost_code, description, ORG_ID, row_id),
+            )
+            return
         if field_key != "split_amount":
-            value = _stringify(value)
+            raise MutationRejected(400, "unsupported_field", "split field is not editable")
         await cur.execute(
-            f"""update split_rows set {column}=%s,is_user_modified=1,
+            """update split_rows set split_amount=%s,is_user_modified=1,
             updated_at=extract(epoch from now()),revision=revision+1
             where org_id=%s and row_id=%s""",
             (value, ORG_ID, row_id),
@@ -1443,7 +2354,12 @@ async def apply_contract_ledger_line_mutation(
         if field_key == "project_id":
             value = await _project_id_for_name(cur, str(value or ""), user)
         elif field_key == "scope_cost_code":
-            value = _stringify(value)
+            clean_value = _stringify(value).strip()
+            value = (
+                (await _cost_code_identity_for_value(cur, clean_value))[0]
+                if clean_value
+                else ""
+            )
         await cur.execute(
             f"""update cloud_contract_ledger_lines set {column}=%s,updated_at=now(),
             revision=revision+1 where org_id=%s and id=%s""",
@@ -1452,6 +2368,12 @@ async def apply_contract_ledger_line_mutation(
         return
     raw = body.payload.get("raw_json")
     raw_json = _json_payload_value(raw, default={}) if not isinstance(raw, str) else raw
+    scope_cost_code = _stringify(body.payload.get("scope_cost_code")).strip()
+    if scope_cost_code:
+        scope_cost_code, _description = await _cost_code_identity_for_value(
+            cur,
+            scope_cost_code,
+        )
     await cur.execute(
         """insert into cloud_contract_ledger_lines(
             id,org_id,contract_id,scope_cost_code,split_amount,project_id,raw_json,
@@ -1465,7 +2387,7 @@ async def apply_contract_ledger_line_mutation(
             line_id,
             ORG_ID,
             contract_id,
-            _stringify(body.payload.get("scope_cost_code")),
+            scope_cost_code,
             body.payload.get("split_amount"),
             project_id,
             raw_json,
@@ -1507,6 +2429,12 @@ async def apply_worker_master_mutation(
             "scope_cost_code": "scope_cost_code",
         }
         if field_key == "recognized_name":
+            requested_name = _stringify(body.payload.get("new_value")).strip()
+            recognized_name = (
+                (await _vendor_identity_for_name(cur, requested_name))[1]
+                if requested_name
+                else ""
+            )
             await cur.execute(
                 """update cloud_worker_master set
                 raw_json=jsonb_set(
@@ -1514,14 +2442,21 @@ async def apply_worker_master_mutation(
                     '{recognized_name}',%s::jsonb,true
                 )::text,
                 updated_at=now(),revision=revision+1 where org_id=%s and id=%s""",
-                (_json_payload_value(body.payload.get("new_value"), default=""), ORG_ID, worker_id),
+                (_json_payload_value(recognized_name, default=""), ORG_ID, worker_id),
             )
             return
         column = field_columns.get(field_key)
         if column is None:
             raise MutationRejected(400, "unsupported_field", "worker field is not editable")
         value = body.payload.get("new_value")
-        if field_key not in {"day_rate", "hour_rate"}:
+        if field_key == "scope_cost_code":
+            clean_value = _stringify(value).strip()
+            value = (
+                (await _cost_code_identity_for_value(cur, clean_value))[0]
+                if clean_value
+                else ""
+            )
+        elif field_key not in {"day_rate", "hour_rate"}:
             value = _stringify(value)
         await cur.execute(
             f"""update cloud_worker_master set {column}=%s,updated_at=now(),
@@ -1533,7 +2468,22 @@ async def apply_worker_master_mutation(
     if not worker_name:
         raise MutationRejected(400, "worker_name_required", "worker name is required")
     recognized_name = body.payload.get("recognized_name")
-    raw_json = _json_payload({"recognized_name": _stringify(recognized_name)}) if recognized_name is not None else _json_payload({})
+    if recognized_name is not None and _stringify(recognized_name).strip():
+        _vendor_id, recognized_name = await _vendor_identity_for_name(
+            cur,
+            _stringify(recognized_name).strip(),
+        )
+    raw_json = (
+        _json_payload({"recognized_name": _stringify(recognized_name)})
+        if recognized_name is not None
+        else _json_payload({})
+    )
+    scope_cost_code = _stringify(body.payload.get("scope_cost_code")).strip()
+    if scope_cost_code:
+        scope_cost_code, _description = await _cost_code_identity_for_value(
+            cur,
+            scope_cost_code,
+        )
     await cur.execute(
         """insert into cloud_worker_master(
             id,org_id,worker_name,labor_trade,day_rate,hour_rate,scope_cost_code,raw_json,
@@ -1551,7 +2501,7 @@ async def apply_worker_master_mutation(
             _stringify(body.payload.get("labor_trade")),
             body.payload.get("day_rate"),
             body.payload.get("hour_rate"),
-            _stringify(body.payload.get("scope_cost_code")),
+            scope_cost_code,
             raw_json,
             recognized_name is None,
         ),
@@ -2112,12 +3062,14 @@ async def _require_project(cur, project_id: str, user: UserContext) -> None:
         raise MutationRejected(404, "entity_not_found", "project row no longer exists")
 
 
-async def _project_id_for_name(cur, project_name: str, user: UserContext) -> str:
+async def _project_identity_for_name(
+    cur, project_name: str, user: UserContext
+) -> tuple[str, str]:
     clean_name = str(project_name or "").strip()
     if not clean_name:
         raise MutationRejected(400, "project_name_required", "project name is required")
     await cur.execute(
-        """select project_id from cloud_project_master
+        """select project_id,project_name from cloud_project_master
         where org_id=%s and lower(btrim(project_name))=lower(btrim(%s))
           and coalesce(is_deleted,0)=0
         order by project_id limit 2 for update""",
@@ -2130,7 +3082,65 @@ async def _project_id_for_name(cur, project_name: str, user: UserContext) -> str
         raise MutationRejected(409, "ambiguous_project_name", "project name is ambiguous")
     project_id = str(matches[0].get("project_id") or "").strip()
     await _require_project(cur, project_id, user)
+    canonical_name = str(matches[0].get("project_name") or clean_name).strip()
+    return project_id, canonical_name
+
+
+async def _project_id_for_name(cur, project_name: str, user: UserContext) -> str:
+    project_id, _project_name = await _project_identity_for_name(cur, project_name, user)
     return project_id
+
+
+async def _vendor_identity_for_name(cur, vendor_name: str) -> tuple[str, str]:
+    clean_name = str(vendor_name or "").strip()
+    if not clean_name:
+        raise MutationRejected(400, "vendor_name_required", "supplier name is required")
+    await cur.execute(
+        """select vendor_id,vendor_name from cloud_vendor_master
+        where org_id=%s and lower(btrim(vendor_name))=lower(btrim(%s))
+          and coalesce(is_deleted,0)=0
+        order by vendor_id limit 2 for update""",
+        (ORG_ID, clean_name),
+    )
+    matches = [dict(row) for row in await cur.fetchall()]
+    if not matches:
+        raise MutationRejected(404, "vendor_name_not_found", "supplier name is not authoritative")
+    if len(matches) != 1:
+        raise MutationRejected(409, "ambiguous_vendor_name", "supplier name is ambiguous")
+    return (
+        str(matches[0].get("vendor_id") or "").strip(),
+        str(matches[0].get("vendor_name") or clean_name).strip(),
+    )
+
+
+async def _cost_code_identity_for_value(cur, value: str) -> tuple[str, str]:
+    clean_value = str(value or "").strip()
+    if not clean_value:
+        raise MutationRejected(400, "cost_code_required", "cost code is required")
+    await cur.execute(
+        """select code,description from cloud_cost_code_dict
+        where org_id=%s and coalesce(is_deleted,0)=0
+          and nullif(btrim(coalesce(description,'')),'') is not null
+          and (
+            lower(btrim(code))=lower(btrim(%s))
+            or lower(btrim(code || ' ' || description))=lower(btrim(%s))
+          )
+        order by code limit 2 for update""",
+        (ORG_ID, clean_value, clean_value),
+    )
+    matches = [dict(row) for row in await cur.fetchall()]
+    if not matches:
+        raise MutationRejected(
+            404,
+            "cost_code_not_found",
+            "cost code and English description are not authoritative",
+        )
+    if len(matches) != 1:
+        raise MutationRejected(409, "ambiguous_cost_code", "cost code is ambiguous")
+    return (
+        str(matches[0].get("code") or "").strip(),
+        str(matches[0].get("description") or "").strip(),
+    )
 
 
 def _canonical_entity_parts(
@@ -2278,6 +3288,7 @@ MUTATION_HANDLERS: dict[tuple[str, str], MutationHandler] = {
     ("restore", "project_master"): apply_project_master_mutation,
     ("restore", "vendor_master"): apply_vendor_master_mutation,
     ("upsert", "project_cost_override"): apply_project_cost_override_mutation,
+    ("upsert", "cost_code_override"): apply_cost_code_override_mutation,
     ("upsert", "custom_column"): apply_custom_column_mutation,
     ("upsert", "custom_cell_value"): apply_custom_cell_mutation,
     ("upsert", "user_column_pref"): apply_user_column_pref_mutation,
@@ -2286,6 +3297,12 @@ MUTATION_HANDLERS: dict[tuple[str, str], MutationHandler] = {
     ("upsert", "cell_state"): apply_cell_state_mutation,
     ("delete", "cell_state"): apply_cell_state_mutation,
     ("restore", "cell_state"): apply_cell_state_mutation,
+    ("upsert", "vendor_resolution_override"): apply_vendor_resolution_override_mutation,
+    (
+        "upsert",
+        "contract_vendor_resolution_override",
+    ): apply_contract_vendor_resolution_override_mutation,
+    ("upsert", "flow_amount_override"): apply_flow_amount_override_mutation,
     ("delete", "cost_report_snapshot"): apply_cost_report_snapshot_mutation,
     ("restore", "cost_report_snapshot"): apply_cost_report_snapshot_mutation,
     ("upsert", "contract_row_override"): apply_contract_row_override_mutation,

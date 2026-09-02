@@ -752,7 +752,13 @@ def _validate_row(row: dict[str, Any]) -> dict[str, Any]:
             raise SnapshotValidationError("editable field mutation entity type is missing")
         if not str(descriptor.get("entity_id") or ""):
             raise SnapshotValidationError("editable field mutation entity id is missing")
-        if str(descriptor.get("field_key") or "") != field:
+        descriptor_field = str(descriptor.get("field_key") or "")
+        typed_alias = (
+            field,
+            str(descriptor.get("entity_type") or ""),
+            descriptor_field,
+        ) == ("flow_amount", "flow_amount_override", "amount")
+        if descriptor_field != field and not typed_alias:
             raise SnapshotValidationError("editable field mutation key mismatch")
         if not isinstance(descriptor.get("payload"), dict):
             raise SnapshotValidationError("editable field mutation payload is malformed")

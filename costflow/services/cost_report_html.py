@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+from costflow import ui_colors
 from costflow.services.i18n import current_language, t_for_language
 
 from ..cost_logic import FEE_CATEGORIES, fee_category_translation_key
@@ -63,13 +64,48 @@ def _txt(key: str, language: str | None, default: str | None = None) -> str:
     return t_for_language(key, _lang(language), default)
 
 
-def render_snapshot_summary_html(snapshot: dict, *, language: str | None = None) -> str:
+def _cost_code_html(
+    code: object,
+    combined_by_code: dict | None = None,
+    fallback_description: object = "",
+) -> str:
+    """Render one visible Cost Code with its English description or yellow fallback."""
+
+    raw = str(code or "").strip()
+    if not raw:
+        return ""
+    candidate = str(
+        (combined_by_code or {}).get(raw) or fallback_description or ""
+    ).strip()
+    english = (
+        candidate[len(raw) :].strip()
+        if candidate and (candidate == raw or candidate.startswith(f"{raw} "))
+        else candidate
+    )
+    matched = bool(english and any(ch.isascii() and ch.isalpha() for ch in english))
+    display = f"{raw} {english}" if matched else raw
+    escaped = _esc(display)
+    if matched:
+        return escaped
+    return (
+        f"<span style='background:{ui_colors.RECOGNITION_UNMATCHED};'>"
+        f"{escaped}</span>"
+    )
+
+
+def render_snapshot_summary_html(
+    snapshot: dict,
+    *,
+    language: str | None = None,
+    combined_by_code: dict | None = None,
+) -> str:
     """单快照「动态成本报告」基础版 HTML。
 
     含: 标题(项目/拍照时间/拍照人) + 合计(预算/已发生/动态) + 成本预警(动态>预算标红) + 逐码表。
     """
     lang = _lang(language)
     snap = snapshot or {}
+    combined_by_code = combined_by_code or snap.get("combined_by_code") or {}
     totals = snap.get("totals") or {}
     codes = snap.get("codes") or []
     overruns = snapshot_overrun_rows(snap)
@@ -95,7 +131,7 @@ def render_snapshot_summary_html(snapshot: dict, *, language: str | None = None)
 
     if overruns:
         rows = "".join(
-            f"<tr><td>{_esc(r['code'])}</td><td>{_esc(r['desc'])}</td>"
+            f"<tr><td>{_cost_code_html(r['code'], combined_by_code, r.get('desc'))}</td><td>{_esc(r['desc'])}</td>"
             f"<td align='right'>{_money(r['budget'])}</td>"
             f"<td align='right'>{_money(r['dynamic'])}</td>"
             f"<td align='right' style='color:{_RED};'>{_money(r['overrun'])}</td></tr>"
@@ -115,7 +151,7 @@ def render_snapshot_summary_html(snapshot: dict, *, language: str | None = None)
 
     code_rows = "".join(
         f'<tr style="{"background:#FDECEA;" if c.get("code") in over_codes else ""}">'
-        f"<td>{_esc(c.get('code'))}</td><td>{_esc(c.get('desc'))}</td>"
+        f"<td>{_cost_code_html(c.get('code'), combined_by_code, c.get('desc'))}</td><td>{_esc(c.get('desc'))}</td>"
         f"<td align='right'>{_money(c.get('budget'))}</td>"
         f"<td align='right'>{_money(c.get('incurred'))}</td>"
         f"<td align='right'>{_money(c.get('dynamic'))}</td></tr>"
@@ -445,14 +481,19 @@ def _prev_compare_section(
     )
 
 
-def _warn_section(overruns: list, *, language: str | None = None) -> str:
+def _warn_section(
+    overruns: list,
+    *,
+    language: str | None = None,
+    combined_by_code: dict | None = None,
+) -> str:
     lang = _lang(language)
     if not overruns:
         return _h3(_tr('report.text.cost_warning', lang, '四、成本预警'), _GREEN) + (
             f"<p style='color:#2e7d32;'>✓ {_tr('report.text.no_cost_subject_over_budget_healthy', lang, '无科目超预算，成本执行健康。')}</p>"
         )
     rows = "".join(
-        f"<tr><td>{_esc(r['code'])}</td><td>{_esc(r['desc'])}</td>"
+        f"<tr><td>{_cost_code_html(r['code'], combined_by_code, r.get('desc'))}</td><td>{_esc(r['desc'])}</td>"
         f"<td align='right'>{_money(r['budget'])}</td>"
         f"<td align='right'>{_money(r['dynamic'])}</td>"
         f"<td align='right' style='color:{_RED};'><b>{_money(r['overrun'])}</b></td></tr>"
@@ -469,7 +510,12 @@ def _warn_section(overruns: list, *, language: str | None = None) -> str:
     )
 
 
-def _detail_section(devs: list, *, language: str | None = None) -> str:
+def _detail_section(
+    devs: list,
+    *,
+    language: str | None = None,
+    combined_by_code: dict | None = None,
+) -> str:
     if not devs:
         return ""
     lang = _lang(language)
@@ -478,7 +524,7 @@ def _detail_section(devs: list, *, language: str | None = None) -> str:
         dev = r["deviation"]
         color = _RED if dev > 0 else _GREEN
         rows += (
-            f"<tr><td>{_esc(r['code'])}</td><td>{_esc(r['desc'])}</td>"
+            f"<tr><td>{_cost_code_html(r['code'], combined_by_code, r.get('desc'))}</td><td>{_esc(r['desc'])}</td>"
             f"<td align='right'>{_money(r['budget'])}</td>"
             f"<td align='right'>{_money(r['dynamic'])}</td>"
             f"<td align='right' style='color:{color};'>{_money(dev)}</td></tr>"
@@ -492,9 +538,20 @@ def _detail_section(devs: list, *, language: str | None = None) -> str:
     )
 
 
-def _project_block(proj: dict, *, language: str | None = None) -> str:
+def _project_block(
+    proj: dict,
+    *,
+    language: str | None = None,
+    combined_by_code: dict | None = None,
+) -> str:
     lang = _lang(language)
     snap = proj.get("snapshot") or {}
+    combined_by_code = (
+        proj.get("combined_by_code")
+        or snap.get("combined_by_code")
+        or combined_by_code
+        or {}
+    )
     prev = proj.get("previous")
     desc_by_l1 = proj.get("desc_by_l1") or {}
     l1_now = aggregate_by_l1(snap, desc_by_l1)
@@ -524,7 +581,11 @@ def _project_block(proj: dict, *, language: str | None = None) -> str:
             detail_html=detail,
             language=lang,
         )
-        + _detail_section(large_deviation_rows(snap, top_n=10), language=lang)
+        + _detail_section(
+            large_deviation_rows(snap, top_n=10),
+            language=lang,
+            combined_by_code=combined_by_code,
+        )
         + _prev_compare_section(
             cmp,
             l1_now,
@@ -533,7 +594,11 @@ def _project_block(proj: dict, *, language: str | None = None) -> str:
             history_png(series, language=lang),
             language=lang,
         )
-        + _warn_section(snapshot_overrun_rows(snap), language=lang)
+        + _warn_section(
+            snapshot_overrun_rows(snap),
+            language=lang,
+            combined_by_code=combined_by_code,
+        )
     )
 
 
@@ -576,6 +641,7 @@ def render_dynamic_report_html(report: dict, *, language: str | None = None) -> 
     """
     lang = _lang(language)
     report = report or {}
+    combined_by_code = report.get("combined_by_code") or {}
     projects = report.get("projects") or []
     cover = (
         f"<h1 style='color:{_NAVY}; margin-bottom:2px;'>{_esc(report.get('title') or _tr('report.text.cost_report', lang, '成本报告'))}</h1>"
@@ -587,7 +653,13 @@ def render_dynamic_report_html(report: dict, *, language: str | None = None) -> 
     if len(projects) > 1:
         body.append(_multi_summary(projects, language=lang))
     for proj in projects:
-        body.append(_project_block(proj, language=lang))
+        body.append(
+            _project_block(
+                proj,
+                language=lang,
+                combined_by_code=combined_by_code,
+            )
+        )
     if not projects:
         body.append(f"<p style='color:#9aa0a6;'>{_tr('report.text.no_projects_for_report', lang, '没有可生成报告的项目。')}</p>")
     return (
@@ -602,7 +674,13 @@ def render_dynamic_report_html(report: dict, *, language: str | None = None) -> 
 # ---------------------------------------------------------------------------
 
 
-def _auto_comment(snap: dict, series: dict, *, language: str | None = None) -> str:
+def _auto_comment(
+    snap: dict,
+    series: dict,
+    *,
+    language: str | None = None,
+    combined_by_code: dict | None = None,
+) -> str:
     """规则化自动点评(无 AI, 决策 22/31): 总体超支/结余% + 最大超支科目 + 历次趋势。"""
     lang = _lang(language)
     totals = snap.get("totals") or {}
@@ -629,7 +707,7 @@ def _auto_comment(snap: dict, series: dict, *, language: str | None = None) -> s
         t = overruns[0]
         parts.append(
             _txt("report.html.auto_comment.top_overrun", lang).format(
-                code=_esc(t["code"]),
+                code=_cost_code_html(t["code"], combined_by_code, t.get("desc")),
                 desc=_esc(t["desc"]),
                 amount=_money(t["overrun"]),
             )
@@ -732,9 +810,20 @@ def _hierarchy_table(
     )
 
 
-def _post_project_block(proj: dict, *, language: str | None = None) -> str:
+def _post_project_block(
+    proj: dict,
+    *,
+    language: str | None = None,
+    combined_by_code: dict | None = None,
+) -> str:
     lang = _lang(language)
     snap = proj.get("snapshot") or {}
+    combined_by_code = (
+        proj.get("combined_by_code")
+        or snap.get("combined_by_code")
+        or combined_by_code
+        or {}
+    )
     desc_by_l1 = proj.get("desc_by_l1") or {}
     series = snapshot_history_series(proj.get("history") or [])
     area = _area(snap.get("project_info") or {}, "building_area")
@@ -762,7 +851,7 @@ def _post_project_block(proj: dict, *, language: str | None = None) -> str:
             or f"<p style='color:#9aa0a6;'>{_tr('report.text.single_snapshot_no_trend', lang, '仅一次拍照，暂无演变趋势。')}</p>"
         )
         + _h3(_tr('report.text.evaluation_summary', lang, '评估总结'))
-        + f"<p style='line-height:1.7;'>{_esc(_auto_comment(snap, series, language=lang))}</p>"
+        + f"<p style='line-height:1.7;'>{_auto_comment(snap, series, language=lang, combined_by_code=combined_by_code)}</p>"
     )
 
 
@@ -773,6 +862,7 @@ def render_post_eval_html(report: dict, *, language: str | None = None) -> str:
     """
     lang = _lang(language)
     report = report or {}
+    combined_by_code = report.get("combined_by_code") or {}
     projects = report.get("projects") or []
     cover = (
         f"<h1 style='color:{_NAVY}; margin-bottom:2px;'>{_esc(report.get('title') or _tr('report.text.cost_post_evaluation', lang, '成本后评估'))}</h1>"
@@ -784,7 +874,13 @@ def render_post_eval_html(report: dict, *, language: str | None = None) -> str:
     if len(projects) > 1:
         body.append(_multi_summary(projects, language=lang))
     for proj in projects:
-        body.append(_post_project_block(proj, language=lang))
+        body.append(
+            _post_project_block(
+                proj,
+                language=lang,
+                combined_by_code=combined_by_code,
+            )
+        )
     if not projects:
         body.append(f"<p style='color:#9aa0a6;'>{_tr('report.text.no_projects_for_evaluation', lang, '没有可评估的项目。')}</p>")
     return (

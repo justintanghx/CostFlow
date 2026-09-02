@@ -190,7 +190,7 @@ class GridMixin:
             return None
 
     def _v2_attach_contract_index(self, engine) -> None:
-        """给引擎装/换「合同识别索引」, 使拆分/重识别时流程码向已签合同对齐(识别收款单位匹配为硬前提)。
+        """给引擎装/换「合同识别索引」, 使拆分/重识别时流程码向已签合同对齐(识别供应商名称匹配为硬前提)。
         台账增删改导后调本方法重建索引即时生效。"""
         if engine is None or not hasattr(engine, "set_contract_index"):
             return
@@ -2714,7 +2714,7 @@ class GridMixin:
             bool(getattr(self, "_v2_flow_group_by_cost_code", False)),  # 流程视角分组态
             str(getattr(self, "_v2_metric_mode", "unit_price")),
             int(getattr(self, "_v2_project_alias_version", 0)),  # 别名→项目名
-            bool(getattr(self, "_v2_hide_split_rows", False)),  # 隐藏拆分行开关
+            True,  # 主流程视角永久只展示拆分叶行。
             repr(getattr(self, "_nav_scope", None)),  # 导航级联范围
         )
 
@@ -2726,8 +2726,10 @@ class GridMixin:
         )
 
     def _v2_cloud_flow_projection_rows(self):
+        from costflow import ui_colors
         from costflow.schema import record_id_for_key
         from costflow.views.grid import GridRow
+        from costflow.views.presenter import _cost_code_display
 
         result = getattr(self, "_business_api_flow_projection_result", None)
         state = str(getattr(self, "_business_api_flow_projection_state", "") or "")
@@ -2738,8 +2740,41 @@ class GridMixin:
             record_key = str(detail.get("record_key") or "")
             source_key = str(detail.get("source_key") or "")
             project_id = str(detail.get("project_id") or detail.get("recognized_project_id") or "")
-            cost_code = str(
-                detail.get("cost_code") or detail.get("recognized_cost_code") or ""
+            recognized_cost_code = str(
+                detail.get("recognized_cost_code") or detail.get("cost_code") or ""
+            ).strip()
+            flow_cost_code = str(
+                detail.get("flow_cost_code")
+                or detail.get("sw_cost_code")
+                or recognized_cost_code
+            ).strip()
+            cost_codes = getattr(self, "_costflow_cost_codes", None)
+
+            def _display(
+                code: str,
+                description_key: str,
+                *,
+                cost_codes=cost_codes,
+                detail=detail,
+            ) -> tuple[str, bool]:
+                entry = cost_codes.get(code) if cost_codes is not None else None
+                if cost_codes is not None:
+                    description = (
+                        str(getattr(entry, "description", "") or "")
+                        if entry is not None
+                        else ""
+                    )
+                else:
+                    description = str(detail.get(description_key) or "")
+                return _cost_code_display(code, description)
+
+            recognized_display, recognized_matched = _display(
+                recognized_cost_code,
+                "recognized_cost_code_description",
+            )
+            flow_display, flow_matched = _display(
+                flow_cost_code,
+                "flow_cost_code_description",
             )
             amount = detail.get("amount", detail.get("split_amount"))
             try:
@@ -2747,8 +2782,8 @@ class GridMixin:
             except (TypeError, ValueError):
                 amount_text = str(amount or "")
             cells = {
-                "recognized_cost_code": cost_code,
-                "sw_cost_code": cost_code,
+                "recognized_cost_code": recognized_display,
+                "sw_cost_code": flow_display,
                 "split_amount": amount_text,
                 "flow_amount": amount_text,
                 "recognized_project_name": project_id,
@@ -2763,8 +2798,19 @@ class GridMixin:
                 record_id=record_id_for_key(record_key),
                 level=0,
                 cells=cells,
-                raw_cells={**detail, "record_key": record_key},
+                raw_cells={
+                    **detail,
+                    "record_key": record_key,
+                    "recognized_cost_code": recognized_cost_code,
+                    "sw_cost_code": flow_cost_code,
+                },
             )
+            if recognized_cost_code and not recognized_matched:
+                row.cell_backgrounds["recognized_cost_code"] = (
+                    ui_colors.RECOGNITION_UNMATCHED
+                )
+            if flow_cost_code and not flow_matched:
+                row.cell_backgrounds["sw_cost_code"] = ui_colors.RECOGNITION_UNMATCHED
             row.readonly_override.update(cells)
             rows.append(row)
         return rows
@@ -2838,7 +2884,11 @@ class GridMixin:
                 for key, value in values.items()
                 if key not in presentation_keys
             }
-            cells.update(_aliases_for_mode(values, mode))
+            aliases, unmatched_cost_code_keys = _aliases_for_mode(
+                values,
+                mode,
+            )
+            cells.update(aliases)
             row_key = str(nested.get("row_key") or "")
             is_group = bool(values.get("is_group"))
             row = GridRow(
@@ -2879,6 +2929,11 @@ class GridMixin:
                         "subject_contract_amount",
                     }
                 )
+            if unmatched_cost_code_keys:
+                from costflow import ui_colors
+
+                for key in unmatched_cost_code_keys:
+                    row.cell_backgrounds[key] = ui_colors.RECOGNITION_UNMATCHED
             row.readonly_override.update(cells)
             rows.append(row)
         return rows
@@ -3261,7 +3316,10 @@ class GridMixin:
                 return
             if getattr(self._v2_view_mode, "value", "") == "off_process_cost":
                 rows = (
-                    build_off_process_rows_from_source(self._v2_off_process_rows())
+                    build_off_process_rows_from_source(
+                        self._v2_off_process_rows(),
+                        getattr(self, "_costflow_cost_codes", None),
+                    )
                     if self._costflow_db is not None
                     else []
                 )
@@ -3821,14 +3879,11 @@ class GridMixin:
         t0 = time.perf_counter()
         hide_split_ids = self._v2_compute_project_hide_ids(records)
         parent_split_ids = set(split_engine.rows_to_hide_when_split_hidden())
-        # ?????? (toolbar toggle, bullet ?): hide L1 + parent L2's.
-        if self._v2_hide_split_rows:
-            hide_split_ids = set(hide_split_ids)
-            hide_split_ids.update(parent_split_ids)
-        else:
-            # When explicitly showing split parents, project-filter collapse
-            # must not keep aggregate parent rows hidden.
-            hide_split_ids = set(hide_split_ids) - parent_split_ids
+        # The main all-project/project FLOW surfaces are leaf projections.
+        # Aggregate split parents remain available only in the dedicated
+        # parent-row workbench; no presentation flag may reinsert them here.
+        hide_split_ids = set(hide_split_ids)
+        hide_split_ids.update(parent_split_ids)
         self._v2_perf("v2_refresh.hide_ids", t0, hide=len(hide_split_ids))
         budgets = self._v2_load_budgets()
         user_modified_cells = self._v2_user_modified_cells()
@@ -4322,7 +4377,7 @@ class GridMixin:
         btn.setVisible(show)
 
     def _v2_update_split_page_button(self) -> None:
-        """Show the split-row presentation switch only for FLOW authority."""
+        """Show the split-row workbench menu only for FLOW authority."""
         tb = getattr(self, "_v2_top_toolbar", None)
         btn = getattr(tb, "btn_hide_splits", None) if tb is not None else None
         if btn is None:
@@ -4335,10 +4390,10 @@ class GridMixin:
             show = False
         btn.setVisible(show)
         if hasattr(tb, "set_split_rows_hidden"):
-            tb.set_split_rows_hidden(bool(getattr(self, "_v2_hide_split_rows", False)))
+            tb.set_split_rows_hidden(True)
 
     def _v2_worker_recognized_name(self, worker_row: dict) -> str:
-        """识别工人名称(条11-3): 人工覆盖(raw_json)优先; 否则把工人姓名按**同识别收款单位的
+        """识别工人名称(条11-3): 人工覆盖(raw_json)优先; 否则把工人姓名按**同识别供应商名称的
         VendorIndex** 归一到**标准供应商名**; **匹配不到→返回空**(owner 2026-06-15: 识别工人名称
         必须是供应商视角里真实存在的标准名, 对不上就留空待人工在下拉里选, 绝不拿原始姓名冒充
         「识别名」)。已申请支付金额的匹配仍会在 presenter 里回退原始姓名, 故留空不影响统计。"""
@@ -4397,7 +4452,7 @@ class GridMixin:
         """{识别工人名称 → [Cost Code…]} 供 R4/条11-3 科目·费用类别按工人补码。仅这些视角时查库(表小)。
 
         条11-3(owner 设计②): 键用**识别工人名称**(归一到标准供应商)而非原始姓名 —— 这样流程行
-        「识别收款单位＝识别工人名称」时(如流程标准名 Quy Nguyen ↔ 名单原名 Quy Van Nguyen)
+        「识别供应商名称＝识别工人名称」时(如流程标准名 Quy Nguyen ↔ 名单原名 Quy Van Nguyen)
         也能据该工人的工人对应 Cost Code 补码。
         """
         try:

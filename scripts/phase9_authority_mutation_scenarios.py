@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the exact 63 typed-mutation scenarios against disposable staging."""
+"""Run the exact 67 typed-mutation scenarios against disposable staging."""
 
 from __future__ import annotations
 
@@ -475,13 +475,13 @@ def run_mutation_terminal(
     return {
         "schema": SCHEMA,
         "ready": (
-            len(rows) == 63
-            and len(identities) == 63
-            and passed == 63
+            len(rows) == 67
+            and len(identities) == 67
+            and passed == 67
             and bool(local.get("passed"))
         ),
         "implemented": len(rows),
-        "expected": 63,
+        "expected": 67,
         "passed": passed,
         "failed": len(rows) - passed,
         "missing": [],

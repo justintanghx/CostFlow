@@ -7,7 +7,7 @@ owner 流水线: 右键/菜单 → 两段式云端造价分析 → **本窗让�
 
 铁律对齐:
   * 「识别项目名称」可改但**只列系统已有项目**(owner: 项目名称是唯一索引, 下拉不让随便填新项目)。
-  * 「识别 Cost Code」下拉只列科目释义字典里的码(字典外码已在后端核验闸置空、本窗标黄交人工)。
+  * 「识别 Cost Code」下拉只列科目释义字典里的码；字典外原值仍显示，并由本窗标黄待确认。
   * 部位(室内/室外…)**只读**——按 owner 口径不落拆分行, 仅展示参考。
   * Σ金额实时对 流程金额: 相等→绿; 不等→橙(应用时后端把差吸收到末行, 见 ``apply_ai_cost_split``)。
 
@@ -74,7 +74,8 @@ class AICostAnalysisDialog(QDialog):
       * ``advice``          —— AI 造价合理性建议(整体, 显在每行 AI 建议列 / 顶部)。
       * ``warnings``        —— ``{bad_json, out_of_dict}``; out_of_dict>0 → 顶部提示。
       * ``project_picklist``—— ``[(name, name)]`` 或 ``[name]`` 系统已有项目(下拉)。
-      * ``cost_code_picklist`` —— ``[(code, desc)]`` 或 ``[code]`` 字典内码(下拉)。
+      * ``cost_code_picklist`` —— ``[(code, English description)]`` 或
+        ``["code English description"]`` 字典内码(下拉)。
       * ``record_label``    —— 流程描述(窗口标题/顶部)。
 
     ``result_rows()`` 读表格当前值 → ``[{project, code, amount, location}]``。
@@ -98,9 +99,11 @@ class AICostAnalysisDialog(QDialog):
         self._advice = str(advice or "")
         self._warnings = dict(warnings or {})
         self._projects = self._norm_pairs(project_picklist)
-        self._codes = self._norm_pairs(cost_code_picklist)
+        self._codes, self._matched_codes = self._norm_code_pairs(cost_code_picklist)
+        self._code_by_display = {display: code for code, display in self._codes}
+        self._display_by_code = {code: display for code, display in self._codes}
         self._record_label = str(record_label or "")
-        # owner 报障(2026-06-26): 确认窗要能看到**本流程上下文**(编号/详情/收款单位/识别收款单位/金额),
+        # owner 报障(2026-06-26): 确认窗要能看到**本流程上下文**(编号/详情/收款单位/识别供应商名称/金额),
         # 否则不知道在给哪笔流程配码。flow_info 由控制器用 _v2_ai_cost_flow_info 提供(可空)。
         self._flow_info = dict(flow_info or {})
         # AI 原始行(供「重置」)。深拷贝, 防表格编辑回写影响。
@@ -132,6 +135,34 @@ class AICostAnalysisDialog(QDialog):
                 seen.add(value)
                 out.append((value, label))
         return out
+
+    @staticmethod
+    def _norm_code_pairs(items):
+        """Normalize picklist entries while keeping the persisted value a bare code."""
+
+        out: list[tuple[str, str]] = []
+        matched: set[str] = set()
+        seen: set[str] = set()
+        for item in items or []:
+            if isinstance(item, (tuple, list)):
+                code = str(item[0] if item else "").strip()
+                label = str(item[1] if len(item) > 1 else "").strip()
+            else:
+                text = str(item or "").strip()
+                code, _sep, label = text.partition(" ")
+                code = code.strip()
+                label = label.strip()
+            if not code or code in seen:
+                continue
+            seen.add(code)
+            if label.startswith(f"{code} "):
+                label = label[len(code) :].strip()
+            has_english = any(ch.isascii() and ch.isalpha() for ch in label)
+            display = f"{code} {label}" if has_english else code
+            if has_english:
+                matched.add(code)
+            out.append((code, display))
+        return out, matched
 
     @staticmethod
     def _norm_row(r) -> dict:
@@ -249,7 +280,7 @@ class AICostAnalysisDialog(QDialog):
         )
 
     def _flow_context_text(self) -> str:
-        """本流程上下文一行(编号 / 详情 / 收款单位 / 识别收款单位 / 流程金额)。无信息 → 空串。"""
+        """本流程上下文一行(编号 / 详情 / 收款单位 / 识别供应商名称 / 流程金额)。无信息 → 空串。"""
         fi = self._flow_info or {}
         bits = []
         if fi.get("request_no"):
@@ -302,7 +333,7 @@ class AICostAnalysisDialog(QDialog):
         self._table.setCellWidget(row, _COL_PROJECT, proj_combo)
 
         # 识别 Cost Code: 可编辑下拉(只列字典内码)。
-        code_combo = self._make_combo(self._codes, r.get("code", ""), show_value=True)
+        code_combo = self._make_code_combo(r.get("code", ""))
         code_combo.currentTextChanged.connect(lambda _t, rw=row: self._restyle_row(rw))
         self._table.setCellWidget(row, _COL_CODE, code_combo)
 
@@ -325,10 +356,9 @@ class AICostAnalysisDialog(QDialog):
 
         self._restyle_row(row)
 
-    def _make_combo(self, pairs, current: str, *, show_value=False) -> QComboBox:
+    def _make_combo(self, pairs, current: str) -> QComboBox:
         """可编辑下拉: 选项 = pairs(只列系统已有项目/字典码); 预选 current。
 
-        ``show_value=True`` 时项目文本用 value(码本身, 便于回写); 否则用 label(项目名)。
         允许用户清空(空串)交人工。
         """
         combo = QComboBox(self)
@@ -337,14 +367,34 @@ class AICostAnalysisDialog(QDialog):
         cur = str(current or "").strip()
         found = False
         for value, label in pairs:
-            text = value if show_value else label
-            combo.addItem(text, value)
-            if value == cur or text == cur:
+            combo.addItem(label, value)
+            if value == cur or label == cur:
                 found = True
-        # current 不在候选里(如字典外码已被后端置空, 这里多半是空)→ 仍可显示原值。
+        # current 不在候选里（例如字典外原值）→ 仍显示原值，并由调用方标黄待确认。
         if cur and not found:
             combo.addItem(cur, cur)
         combo.setCurrentText(cur)
+        return combo
+
+    def _make_code_combo(self, current: str) -> QComboBox:
+        """Build a combined-label selector whose item data remains the bare code."""
+
+        combo = QComboBox(self)
+        combo.setEditable(True)
+        combo.addItem("", "")
+        cur = str(current or "").strip()
+        selected = -1
+        for code, display in self._codes:
+            combo.addItem(display, code)
+            if code == cur or display == cur:
+                selected = combo.count() - 1
+        if selected >= 0:
+            combo.setCurrentIndex(selected)
+        elif cur:
+            combo.addItem(cur, cur)
+            combo.setCurrentIndex(combo.count() - 1)
+        else:
+            combo.setCurrentIndex(0)
         return combo
 
     # ---- 工具栏动作 ------------------------------------------------------
@@ -374,7 +424,17 @@ class AICostAnalysisDialog(QDialog):
 
     def _row_code(self, row: int) -> str:
         w = self._table.cellWidget(row, _COL_CODE)
-        return str(w.currentText()).strip() if isinstance(w, QComboBox) else ""
+        if not isinstance(w, QComboBox):
+            return ""
+        text = str(w.currentText()).strip()
+        index = w.currentIndex()
+        if index >= 0 and text == str(w.itemText(index)).strip():
+            return str(w.itemData(index) or "").strip()
+        if text in self._code_by_display:
+            return self._code_by_display[text]
+        if text in self._matched_codes:
+            return text
+        return text
 
     def _row_project(self, row: int) -> str:
         w = self._table.cellWidget(row, _COL_PROJECT)
@@ -386,11 +446,24 @@ class AICostAnalysisDialog(QDialog):
 
     def _restyle_row(self, row: int) -> None:
         """空码行(交人工)标黄, 已配码行清常态。"""
-        empty = not self._row_code(row)
+        code = self._row_code(row)
+        code_widget = self._table.cellWidget(row, _COL_CODE)
+        canonical = self._display_by_code.get(code, "")
+        if (
+            canonical
+            and isinstance(code_widget, QComboBox)
+            and str(code_widget.currentText()).strip() != canonical
+        ):
+            code_widget.blockSignals(True)
+            try:
+                code_widget.setCurrentText(canonical)
+            finally:
+                code_widget.blockSignals(False)
+        unmatched = not code or code not in self._matched_codes
         for col in range(self._table.columnCount()):
             cw = self._table.cellWidget(row, col)
             it = self._table.item(row, col)
-            if empty:
+            if unmatched:
                 if it is not None:
                     it.setBackground(_OUT_OF_DICT_BG)
                 if cw is not None:

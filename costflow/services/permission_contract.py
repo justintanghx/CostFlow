@@ -24,6 +24,7 @@ ROLE_LABELS_ZH = {
 
 ACTION_VIEW = "view"
 ACTION_EDIT_BUSINESS = "edit_business_data"
+ACTION_EDIT_FLOW_AMOUNT = "edit_flow_amount"
 ACTION_MANAGE_USERS = "manage_users"
 ACTION_MANAGE_PERMISSIONS = "manage_permissions"
 ACTION_MANAGE_SYSTEM_CONFIG = "manage_system_config"

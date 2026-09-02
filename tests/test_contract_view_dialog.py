@@ -54,3 +54,37 @@ def test_each_table_height_capped(qapp):
     assert tables
     for t in tables:
         assert t.maximumHeight() <= 280
+
+
+def test_cost_code_uses_combined_display_or_raw_yellow(qapp):
+    from PyQt6.QtGui import QColor
+    from PyQt6.QtWidgets import QTableWidget
+
+    from costflow import ui_colors
+    from costflow.views.contract_view_dialog import ContractViewDialog
+
+    head, lines = _fake_contract("Big Contract", 2)
+    lines[0]["scope_cost_code_display"] = "02-60-0000 Site Demolition"
+    lines[1]["scope_cost_code"] = "99-99-9999"
+    dlg = ContractViewDialog([(head, lines)])
+    table = dlg.findChild(QTableWidget)
+    assert table.item(0, 1).text() == "02-60-0000 Site Demolition"
+    assert table.item(1, 1).text() == "99-99-9999"
+    assert table.item(1, 1).background().color() == QColor(
+        ui_colors.RECOGNITION_UNMATCHED
+    )
+
+
+def test_cost_code_uses_parent_master_dictionary(qapp):
+    from PyQt6.QtWidgets import QTableWidget, QWidget
+
+    from costflow.cost_code import CostCodeEntry, CostCodeIndex
+    from costflow.views.contract_view_dialog import ContractViewDialog
+
+    parent = QWidget()
+    parent._costflow_cost_codes = CostCodeIndex(
+        [CostCodeEntry(code="02-60-0000", description="Site Demolition")]
+    )
+    dlg = ContractViewDialog([_fake_contract("Big Contract", 1)], parent=parent)
+    table = dlg.findChild(QTableWidget)
+    assert table.item(0, 1).text() == "02-60-0000 Site Demolition"

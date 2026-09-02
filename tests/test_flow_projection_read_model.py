@@ -97,6 +97,7 @@ class _ProjectionRunner:
             row["cursor_project_id"] = row["recognized_project_id"]
             row["record_id"] = record_id
             row["sort_order"] = 0
+            row.setdefault("is_leaf", True)
         self.calls: list[tuple[str, tuple[Any, ...]]] = []
 
     def __call__(self, query: str, params: tuple[Any, ...]):
@@ -118,16 +119,24 @@ class _ProjectionRunner:
         if "from business_flow_projection_leaf_rows" in normalized and (
             "sum(split_amount)" in normalized or "sum(leaf.split_amount)" in normalized
         ):
+            aggregate_rows = [
+                row
+                for row in self.details
+                if row.get("is_leaf", True)
+                and row["recognized_project_id"] in project_ids
+            ]
             return [
                 {
                     "recognized_project_id": project_id,
                     "split_amount": sum(
                         row["split_amount"]
-                        for row in self.details
+                        for row in aggregate_rows
                         if row["recognized_project_id"] == project_id
                     ),
                     "row_count": sum(
-                        1 for row in self.details if row["recognized_project_id"] == project_id
+                        1
+                        for row in aggregate_rows
+                        if row["recognized_project_id"] == project_id
                     ),
                     "output_revision": 7,
                 }
@@ -143,6 +152,13 @@ class _ProjectionRunner:
                     assert "leaf.source_key=scope.source_key" in normalized
                     assert "leaf.record_key=scope.record_key" in normalized
             rows = [row for row in self.details if row["recognized_project_id"] in project_ids]
+            final_leaf_filter = "where leaf.org_id=%s and leaf.is_leaf=true" in normalized
+            page_leaf_filter = (
+                "select * from business_flow_projection_leaf_rows "
+                "where org_id=%s and is_leaf=true"
+            ) in normalized
+            if final_leaf_filter or page_leaf_filter:
+                rows = [row for row in rows if row.get("is_leaf", True)]
             rows.sort(
                 key=lambda row: (
                     row["recognized_project_id"],
@@ -237,6 +253,35 @@ def test_flow_projection_uses_the_financial_authority_for_visible_yes_no() -> No
     assert all(token in sql for token in ("'y'", "'on'", "'n'", "'off'"))
 
 
+def test_flow_detail_keeps_source_project_and_cost_code_on_every_split_leaf() -> None:
+    from business_api.postgres_read_models import _flow_detail
+
+    detail = _flow_detail(
+        {
+            "row_id": "split-leaf-1",
+            "is_leaf": True,
+            "project_name": "Split Project Token",
+            "cost_code": "01-00-0010",
+            "split_project_name": "Split Project Token",
+            "split_cost_code": "01-00-0010",
+            "sw_project_addr": "Original Project A | Original Project B",
+            "sw_cost_code": "02-00-0020",
+            "flow_cost_code_description": "Original Source Code",
+            "recognized_project_name": "Canonical Project",
+            "recognized_cost_code": "01-00-0010",
+            "recognized_cost_code_description": "Recognized Split Code",
+        }
+    )
+
+    assert detail["project_name"] == "Original Project A | Original Project B"
+    assert detail["cost_code"] == "02-00-0020"
+    assert detail["sw_cost_code"] == "02-00-0020 Original Source Code"
+    assert detail["recognized_project_name"] == "Canonical Project"
+    assert detail["recognized_cost_code"] == "01-00-0010 Recognized Split Code"
+    assert detail["split_project_name"] == "Split Project Token"
+    assert detail["split_cost_code"] == "01-00-0010"
+
+
 def test_flow_projection_empty_filter_reads_all_non_hidden_projects() -> None:
     runner = _ProjectionRunner()
     client = _client(runner)
@@ -268,6 +313,84 @@ def test_flow_projection_empty_filter_reads_all_non_hidden_projects() -> None:
         for row in first.json()["payload"]["details"]
     }
     assert first_rows["r-2"] == "no"
+    organization_detail_sql = [
+        sql
+        for sql, _params in runner.calls
+        if "where leaf.org_id=%s and leaf.is_leaf=true" in sql
+        and " as recognized_project_id" in sql
+        and "from scoped_records scope" not in sql
+    ]
+    assert organization_detail_sql
+    assert all(
+        "select leaf.recognized_project_id as recognized_project_id" in sql
+        for sql in organization_detail_sql
+    )
+    assert all(
+        "min(nullif(scoped.recognized_project_id,''))" not in sql
+        for sql in organization_detail_sql
+    )
+    project_detail_sql = [
+        sql
+        for sql, _params in runner.calls
+        if "from scoped_records scope" in sql
+        and "where leaf.org_id=%s and leaf.is_leaf=true" in sql
+        and "leaf.record_id, leaf.row_id" in sql
+    ]
+    assert project_detail_sql
+    assert all(
+        "leaf.recognized_project_id as recognized_project_id" in sql
+        and "leaf.recognized_project_name as recognized_project_name" in sql
+        and "join cloud_project_master scoped_project" not in sql
+        for sql in project_detail_sql
+    )
+
+
+def test_flow_projection_exposes_only_split_leaf_rows_in_all_and_project_scopes() -> None:
+    runner = _ProjectionRunner()
+    runner.details.extend(
+        [
+            {
+                "recognized_project_id": "project-1",
+                "source_key": "speed_lark",
+                "record_key": "split-record",
+                "record_id": 91,
+                "row_id": "split-record-L1",
+                "parent_row_id": None,
+                "sort_order": 0,
+                "is_leaf": False,
+                "recognized_cost_code": "01-00",
+                "split_amount": 60,
+                "source_batch_id": "batch-7",
+                "output_revision": 7,
+            },
+            {
+                "recognized_project_id": "project-1",
+                "source_key": "speed_lark",
+                "record_key": "split-record",
+                "record_id": 91,
+                "row_id": "split-record-L3-0",
+                "parent_row_id": "split-record-L1",
+                "sort_order": 1,
+                "is_leaf": True,
+                "recognized_cost_code": "01-00-0010",
+                "split_amount": 60,
+                "source_batch_id": "batch-7",
+                "output_revision": 7,
+            },
+        ]
+    )
+    client = _client(runner)
+
+    for params in ({"limit": 20}, {"project_ids": "project-1", "limit": 20}):
+        response = client.get(
+            "/read-models/flow-projection",
+            params=params,
+            headers=_headers("user-1"),
+        )
+        assert response.status_code == 200
+        details = response.json()["payload"]["details"]
+        assert any(row["row_id"] == "split-record-L3-0" for row in details)
+        assert all(row["is_leaf"] is True for row in details)
 
 
 def test_flow_projection_uses_keyset_cursor_and_stable_revision_hash() -> None:
@@ -314,6 +437,14 @@ def test_flow_projection_uses_keyset_cursor_and_stable_revision_hash() -> None:
     assert stable_filter["filters"]["request_no"]["text_mode"] == "starts_with"
     assert stable_filter["filters"]["request_no"]["text_join"] == "and"
     assert _flow_text_condition("starts_with", "req", "REQ-01") is True
+    runner.details[0].update(
+        {
+            "cost_code": "01-00-0020",
+            "flow_cost_code_description": "Framing Material",
+            "recognized_cost_code": "01-00-0010",
+            "recognized_cost_code_description": "Framing Labor",
+        }
+    )
     for row in runner.details:
         row["canonical_content_row"] = _canonical_flow_row_bytes(_flow_detail(row)).decode("utf-8")
     client = _client(runner)
@@ -378,6 +509,12 @@ def test_flow_projection_uses_keyset_cursor_and_stable_revision_hash() -> None:
     )
     assert first_body["payload"]["details"][0]["vendor_name"] == "Vendor One"
     assert first_body["payload"]["details"][0]["desc_reason"] == "Foundation"
+    assert first_body["payload"]["details"][0]["sw_cost_code"] == (
+        "01-00-0020 Framing Material"
+    )
+    assert first_body["payload"]["details"][0]["recognized_cost_code"] == (
+        "01-00-0010 Framing Labor"
+    )
     runner.details[0]["desc_details"] = "Revised concrete pour"
     changed = client.get(
         "/read-models/flow-projection",
@@ -413,7 +550,8 @@ def test_flow_projection_uses_keyset_cursor_and_stable_revision_hash() -> None:
     ]
     assert all(" offset " not in f" {sql} " for sql in base_detail_sql)
     assert any(
-        "(scope.project_id, leaf.record_id, leaf.sort_order, leaf.row_id, leaf.source_key) >" in sql
+        "(leaf.recognized_project_id, leaf.record_id, leaf.sort_order, leaf.row_id, leaf.source_key) >"
+        in sql
         for sql in detail_sql
     )
     assert any(
@@ -423,6 +561,30 @@ def test_flow_projection_uses_keyset_cursor_and_stable_revision_hash() -> None:
         and " desc" in sql
         and sql.endswith("limit %s offset %s")
         for sql in detail_sql
+    )
+    amount_detail_sql = [sql for sql in detail_sql if " as flow_amount" in sql]
+    assert amount_detail_sql
+    assert all("amount_override.column='amount'" in sql for sql in amount_detail_sql)
+    assert all("flow_code_dictionary on true" in sql for sql in amount_detail_sql)
+    assert all(
+        "left join cloud_cost_code_dict recognized_code_dictionary" in sql
+        for sql in amount_detail_sql
+    )
+    assert all("source.sw_project_addr" in sql for sql in amount_detail_sql)
+    assert all("source.desc_project_addr" in sql for sql in amount_detail_sql)
+    assert all("regexp_split_to_array" in sql for sql in amount_detail_sql)
+    assert all("chr(10) || chr(13)" in sql for sql in amount_detail_sql)
+    assert all("[[:space:]]*[|;,；，]+[[:space:]]*" in sql for sql in amount_detail_sql)
+    assert all("as source_code(token, ordinal)" in sql for sql in amount_detail_sql)
+    assert all("dictionary.code=btrim(source_code.token)" in sql for sql in amount_detail_sql)
+    assert all(
+        "coalesce(nullif(amount_override.value, ''), source.amount) as flow_amount"
+        in sql
+        for sql in amount_detail_sql
+    )
+    assert all(
+        "'flow_amount_override:' || leaf.record_id::text" in sql
+        for sql in amount_detail_sql
     )
     assert not any(
         "as _query_split_amount" in sql and "count(*) over() as query_total_count" not in sql

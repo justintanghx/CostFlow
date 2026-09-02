@@ -29,6 +29,7 @@ from .analysis_projections import (
     exact_metrics_widget_payload,
     read_analysis_projection,
 )
+from .canonical_cost_facts import canonical_flow_cost_facts_cte
 from .currency import BASE_CURRENCY
 from .financial_authority import p1_effective_in_dynamic_sql
 from .financial_consistency import build_financial_contract
@@ -214,25 +215,43 @@ class PostgresReadModelProvider:
               from business_source_snapshot_manifests manifest
             ), flow_rows as (
               select manifest.source_key,
-                     (select count(*) from business_flow_projection_rows flow
+                     (select count(distinct flow.record_key)
+                       from business_flow_projection_leaf_rows flow
                        where flow.org_id=%s
-                         and flow.source_key=manifest.source_key)::bigint as row_count,
+                         and flow.source_key=manifest.source_key
+                         and flow.is_leaf=true)::bigint as row_count,
                      (select count(*) from source_transactions source
                        where source.org_id=%s and source.source_key=manifest.source_key
                          and coalesce(source.is_deleted,0)=0
                          and not exists (
-                           select 1 from business_flow_projection_rows flow
-                           where flow.org_id=%s and flow.source_key=source.source_key
+                           select 1 from business_flow_projection_leaf_rows flow
+                           where flow.org_id=source.org_id
+                             and flow.source_key=source.source_key
                              and flow.record_key=source.record_key
+                             and flow.is_leaf=true
                          ))::bigint as missing_count,
-                     (select count(*) from business_flow_projection_rows flow
+                     (select count(distinct flow.record_key)
+                       from business_flow_projection_leaf_rows flow
                        where flow.org_id=%s and flow.source_key=manifest.source_key
+                         and flow.is_leaf=true
                          and not exists (
                            select 1 from source_transactions source
-                           where source.org_id=%s and source.source_key=flow.source_key
+                           where source.org_id=flow.org_id
+                             and source.source_key=flow.source_key
                              and source.record_key=flow.record_key
                              and coalesce(source.is_deleted,0)=0
-                         ))::bigint as extra_count
+                         ))::bigint as extra_count,
+                     (select count(distinct flow.record_key)
+                       from business_flow_projection_leaf_rows flow
+                       join source_transactions source
+                         on source.org_id=flow.org_id
+                        and source.source_key=flow.source_key
+                        and source.record_key=flow.record_key
+                        and coalesce(source.is_deleted,0)=0
+                       where flow.org_id=%s and flow.source_key=manifest.source_key
+                         and flow.is_leaf=true
+                         and flow.source_batch_id is distinct from source.source_batch_id
+                     )::bigint as stale_count
               from business_source_snapshot_manifests manifest
             ), active_leaf as (
               select distinct on (leaf.org_id,leaf.source_key,leaf.record_key)
@@ -272,7 +291,15 @@ class PostgresReadModelProvider:
                limit 1
             ), global_projection as (
               select
+                (select coalesce(sum(active_row_count),0) from active_source)
+                  as active_source_count,
                 (select count(*) from active_leaf) as active_leaf_count,
+                (select coalesce(sum(missing_count),0) from flow_rows)
+                  as leaf_missing_count,
+                (select coalesce(sum(extra_count),0) from flow_rows)
+                  as leaf_extra_count,
+                (select coalesce(sum(stale_count),0) from flow_rows)
+                  as leaf_stale_count,
                 (select count(*) from business_vendor_resolution_rows
                   where org_id=%s) as vendor_row_count,
                 (select count(*) from active_leaf active
@@ -328,6 +355,7 @@ class PostgresReadModelProvider:
                    coalesce(flow_rows.row_count,0) as flow_row_count,
                    coalesce(flow_rows.missing_count,0) as flow_missing_count,
                    coalesce(flow_rows.extra_count,0) as flow_extra_count,
+                   coalesce(flow_rows.stale_count,0) as flow_stale_count,
                    coalesce(fingerprint.source_batch_id,'') as fingerprint_source_batch_id,
                    coalesce(fingerprint.row_count,0) as fingerprint_output_row_count,
                    coalesce(fingerprint.output_revision,0) as fingerprint_output_revision,
@@ -335,7 +363,9 @@ class PostgresReadModelProvider:
                    coalesce(flow.detail_rows,0) as flow_output_row_count,
                    coalesce(flow.output_revision,0) as flow_output_revision,
                    coalesce(jobs.job_types,'{}'::text[]) as succeeded_job_types,
-                   global.active_leaf_count,global.vendor_row_count,
+                   global.active_source_count,global.active_leaf_count,
+                   global.leaf_missing_count,global.leaf_extra_count,
+                   global.leaf_stale_count,global.vendor_row_count,
                    global.current_vendor_count,global.supplier_row_count,
                    global.project_row_count,global.vendor_revision,
                    global.supplier_revision,global.project_revision,
@@ -354,7 +384,6 @@ class PostgresReadModelProvider:
             cross join global_projection global
             order by manifest.source_key""",
             (
-                self._org_id,
                 self._org_id,
                 self._org_id,
                 self._org_id,
@@ -401,6 +430,8 @@ class PostgresReadModelProvider:
                 missing.append("flow.missing_rows")
             if _int(row.get("flow_extra_count")):
                 missing.append("flow.extra_rows")
+            if _int(row.get("flow_stale_count")):
+                missing.append("flow.stale_rows")
             missing.extend(
                 f"jobs.{job_type}"
                 for job_type in sorted(set(source_job_types) - succeeded)
@@ -423,7 +454,20 @@ class PostgresReadModelProvider:
             )
         global_row = dict(rows[0]) if rows else {}
         global_missing: list[str] = []
+        active_source_count = (
+            _int(global_row.get("active_source_count"))
+            if "active_source_count" in global_row
+            else sum(_int(row.get("active_row_count")) for row in rows)
+        )
         if sources:
+            if active_source_count != _int(global_row.get("active_leaf_count")):
+                global_missing.append("leaf.rows")
+            if _int(global_row.get("leaf_missing_count")):
+                global_missing.append("leaf.missing_rows")
+            if _int(global_row.get("leaf_extra_count")):
+                global_missing.append("leaf.extra_rows")
+            if _int(global_row.get("leaf_stale_count")):
+                global_missing.append("leaf.stale_rows")
             if _int(global_row.get("active_leaf_count")) != _int(
                 global_row.get("vendor_row_count")
             ):
@@ -461,7 +505,11 @@ class PostgresReadModelProvider:
         global_projection = {
             "complete": not global_missing,
             "required_job_types": list(global_job_types),
+            "active_source_count": active_source_count,
             "active_leaf_count": _int(global_row.get("active_leaf_count")),
+            "leaf_missing_count": _int(global_row.get("leaf_missing_count")),
+            "leaf_extra_count": _int(global_row.get("leaf_extra_count")),
+            "leaf_stale_count": _int(global_row.get("leaf_stale_count")),
             "vendor_row_count": _int(global_row.get("vendor_row_count")),
             "supplier_row_count": _int(global_row.get("supplier_row_count")),
             "project_row_count": _int(global_row.get("project_row_count")),
@@ -856,28 +904,33 @@ class PostgresReadModelProvider:
             rows = self._fetchall(
                 """
             select
-                id,
-                off_process_cost_id,
-                org_id,
-                project_name,
-                cost_code,
-                amount,
-                cost_item,
-                cost_desc,
-                vendor_id,
-                payee,
-                pay_date,
-                include_in_dynamic,
-                project_id,
-                created_at,
-                updated_at,
-                revision,
-                is_deleted,
-                deleted_at,
-                raw_json
-            from cloud_off_process_cost
-            where org_id = %s and coalesce(is_deleted, 0) = 0
-            order by pay_date, id
+                cost.id,
+                cost.off_process_cost_id,
+                cost.org_id,
+                cost.project_name,
+                cost.cost_code,
+                coalesce(dictionary.description, '') as cost_code_description,
+                cost.amount,
+                cost.cost_item,
+                cost.cost_desc,
+                cost.vendor_id,
+                cost.payee,
+                cost.pay_date,
+                cost.include_in_dynamic,
+                cost.project_id,
+                cost.created_at,
+                cost.updated_at,
+                cost.revision,
+                cost.is_deleted,
+                cost.deleted_at,
+                cost.raw_json
+            from cloud_off_process_cost cost
+            left join cloud_cost_code_dict dictionary
+              on dictionary.org_id=cost.org_id
+             and dictionary.code=cost.cost_code
+             and coalesce(dictionary.is_deleted, 0)=0
+            where cost.org_id = %s and coalesce(cost.is_deleted, 0) = 0
+            order by cost.pay_date, cost.id
             """,
                 (self._org_id,),
             )
@@ -1150,11 +1203,16 @@ class PostgresReadModelProvider:
                        from business_projection_revisions projection
                        where projection.projection_key='vendor_resolution'
                      )
-                   ),-1) as vendor_resolution_batch_row_count
+                   ),-1) as vendor_resolution_batch_row_count,
+                   coalesce((
+                     select max(vendor.revision)
+                     from cloud_vendor_master vendor
+                     where vendor.org_id=%s and coalesce(vendor.is_deleted,0)=0
+                   ),0) as vendor_master_revision
             from cloud_worker_master worker
             where worker.org_id=%s and coalesce(worker.is_deleted,0)=0
             """,
-            (self._org_id,),
+            (self._org_id, self._org_id),
         )
         if not revision_rows:
             raise ReadModelUnavailable("worker roster revision binding is unavailable")
@@ -1190,6 +1248,7 @@ class PostgresReadModelProvider:
                 "worker": _int(revisions.get("worker_revision")),
                 "flow": flow_revision,
                 "vendor_resolution": vendor_resolution_revision,
+                "vendor_master": _int(revisions.get("vendor_master_revision")),
             },
         )
         scope_hash = _a8_scope_hash(f"worker_roster:{','.join(project_scope)}")
@@ -1211,8 +1270,31 @@ class PostgresReadModelProvider:
             f"""
             select id as row_key,id,worker_name,labor_trade,day_rate,hour_rate,
                    scope_cost_code,
-                   (coalesce(nullif(raw_json,''),'{{}}')::jsonb)->>'recognized_name'
-                     as recognized_name,
+                   coalesce((
+                     select nullif(btrim(scope_dictionary.description),'')
+                     from cloud_cost_code_dict scope_dictionary
+                     where scope_dictionary.org_id=cloud_worker_master.org_id
+                       and scope_dictionary.code=cloud_worker_master.scope_cost_code
+                       and coalesce(scope_dictionary.is_deleted,0)=0
+                     limit 1
+                   ),'') as scope_cost_code_description,
+                   coalesce((
+                     select min(recognized_vendor.vendor_name)
+                     from cloud_vendor_master recognized_vendor
+                     where recognized_vendor.org_id=cloud_worker_master.org_id
+                       and coalesce(recognized_vendor.is_deleted,0)=0
+                       and lower(btrim(recognized_vendor.vendor_name))=lower(btrim(
+                         coalesce(
+                           nullif(
+                             (coalesce(nullif(raw_json,''),'{{}}')::jsonb)
+                               ->>'recognized_name',
+                             ''
+                           ),
+                           cloud_worker_master.worker_name
+                         )
+                       ))
+                     having count(*)=1
+                   ),'') as recognized_name,
                    revision,updated_at
             from cloud_worker_master
             where org_id=%s and coalesce(is_deleted,0)=0
@@ -1253,7 +1335,8 @@ class PostgresReadModelProvider:
         if page_match_names:
             applied_rows = self._fetchall(
                 f"""
-                with matched_vendors as materialized (
+                with {canonical_flow_cost_facts_cte()},
+                matched_vendors as materialized (
                   select vendor.org_id,vendor.source_key,vendor.record_key,
                          vendor.effective_match_key as payee_name
                   from business_vendor_resolution_rows vendor
@@ -1261,29 +1344,20 @@ class PostgresReadModelProvider:
                     and vendor.effective_match_key=any(%s)
                 )
                 select vendor.payee_name,
-                       round(sum(leaf.split_amount)::numeric,2) as applied_amount
-                from business_flow_projection_leaf_rows leaf
+                       round(sum(fact.split_amount)::numeric,2) as applied_amount
+                from canonical_flow_cost_facts fact
                 join matched_vendors vendor
-                  on vendor.org_id=leaf.org_id
-                 and vendor.source_key=leaf.source_key
-                 and vendor.record_key=leaf.record_key
-                join source_transactions source
-                  on source.source_key=leaf.source_key
-                 and source.record_key=leaf.record_key
-                 and coalesce(source.is_deleted,0)=0
-                left join cell_state cell
-                  on cell.org_id=leaf.org_id and cell.record_id=leaf.record_id
-                 and cell.column='include_in_dynamic'
-                 and coalesce(cell.is_deleted,0)=0
-                where leaf.org_id=%s and leaf.is_leaf=true
-                  {"and leaf.recognized_project_id=any(%s)" if project_scope else ""}
-                  and {p1_effective_in_dynamic_sql()}
+                  on vendor.org_id=fact.org_id
+                 and vendor.source_key=fact.source_key
+                 and vendor.record_key=fact.record_key
+                where fact.include_in_dynamic='yes'
+                  {"and fact.project_id=any(%s)" if project_scope else ""}
                 group by vendor.payee_name
                 """,
                 (
                     self._org_id,
-                    page_match_names,
                     self._org_id,
+                    page_match_names,
                 )
                 + ((list(project_scope),) if project_scope else ()),
             )
@@ -1338,6 +1412,7 @@ class PostgresReadModelProvider:
                 "worker": _int(revisions.get("worker_revision")),
                 "flow": flow_revision,
                 "vendor_resolution": vendor_resolution_revision,
+                "vendor_master": _int(revisions.get("vendor_master_revision")),
             },
             "generated_at": max(
                 _text(revisions.get("worker_generated_at")),
@@ -1734,13 +1809,15 @@ class PostgresReadModelProvider:
                   where org_id=%s
                 )
                 """
-                recognized_project_sql = "scope.project_id"
-                recognized_project_state_sql = (
-                    "case when leaf.is_leaf then leaf.recognized_project_state "
-                    "else 'derived' end"
-                )
-                recognized_project_name_sql = "scoped_project.project_name"
-                split_amount_sql = "coalesce(scope.scoped_split_amount, leaf.split_amount, 0)"
+                # Project-scoped Flow is only a filtered presentation of the
+                # same revision-bound leaf facts used by Total Flow.  Never
+                # resolve the name again from the live project master here:
+                # a rename/delete between projection rebuilds would make the
+                # same row_id display differently or disappear by scope.
+                recognized_project_sql = "leaf.recognized_project_id"
+                recognized_project_state_sql = "leaf.recognized_project_state"
+                recognized_project_name_sql = "leaf.recognized_project_name"
+                split_amount_sql = "coalesce(leaf.split_amount, 0)"
                 cursor_project_sql = recognized_project_sql
                 detail_from_sql = """
                 from scoped_records scope
@@ -1749,11 +1826,6 @@ class PostgresReadModelProvider:
                  and leaf.source_key=scope.source_key
                  and leaf.record_key=scope.record_key
                  and leaf.row_id=scope.row_id
-                join cloud_project_master scoped_project
-                  on scoped_project.org_id=scope.org_id
-                 and scoped_project.project_id=scope.project_id
-                 and coalesce(scoped_project.is_deleted,0)=0
-                 and nullif(btrim(scoped_project.project_name),'') is not null
                 """
                 detail_params = (
                     self._org_id,
@@ -1773,23 +1845,18 @@ class PostgresReadModelProvider:
                   where org_id=%s
                 )
                 """
-                recognized_project_sql = "scope.project_id"
+                # Organization-wide Total Flow is already leaf-scoped.  Each
+                # split leaf owns its recognized project identity; borrowing
+                # the minimum project id from sibling leaves corrupts
+                # multi-project records by pairing that id with this leaf's
+                # project name.
+                recognized_project_sql = "leaf.recognized_project_id"
                 recognized_project_state_sql = "leaf.recognized_project_state"
                 recognized_project_name_sql = "leaf.recognized_project_name"
                 split_amount_sql = "coalesce(leaf.split_amount, 0)"
                 cursor_project_sql = "leaf.org_id"
                 detail_from_sql = """
                 from business_flow_projection_leaf_rows leaf
-                join lateral (
-                  select coalesce(
-                    min(nullif(scoped.recognized_project_id,'')), ''
-                  ) as project_id
-                  from business_flow_projection_leaf_rows scoped
-                  where scoped.org_id=leaf.org_id
-                    and scoped.source_key=leaf.source_key
-                    and scoped.record_key=leaf.record_key
-                    and scoped.is_leaf=true
-                ) scope on true
                 """
                 detail_params = (self._org_id, self._org_id)
             canonical_content_row_sql = _flow_canonical_row_sql(
@@ -1803,11 +1870,36 @@ class PostgresReadModelProvider:
                        {cursor_project_sql} as cursor_project_id,
                        leaf.source_key, leaf.record_key,
                        leaf.record_id, leaf.row_id, leaf.parent_row_id, leaf.level,
-                       leaf.sort_order, leaf.is_leaf, leaf.project_name, leaf.cost_code,
+                       array(
+                         select distinct sibling.recognized_project_id
+                         from business_flow_projection_leaf_rows sibling
+                         where sibling.org_id=leaf.org_id
+                           and sibling.source_key=leaf.source_key
+                           and sibling.record_key=leaf.record_key
+                           and sibling.is_leaf=true
+                           and nullif(btrim(sibling.recognized_project_id),'') is not null
+                         order by sibling.recognized_project_id
+                       ) as record_project_ids,
+                       leaf.sort_order, leaf.is_leaf,
+                       leaf.project_name as split_project_name,
+                       leaf.cost_code as split_cost_code,
+                       coalesce(nullif(source.sw_project_addr, ''),
+                                nullif(source.desc_project_addr, ''),
+                                source.desc_project, '') as project_name,
+                       coalesce(nullif(source.sw_cost_code, ''),
+                                source.desc_cost_code, '') as cost_code,
                        {recognized_project_state_sql} as recognized_project_state,
                        {recognized_project_name_sql} as recognized_project_name,
                        leaf.recognized_cost_code, leaf.recognized_cost_code_state,
                        leaf.recognized_cost_code_desc,
+                       coalesce(flow_code_dictionary.description, '')
+                         as flow_cost_code_description,
+                       coalesce(flow_code_dictionary.display, '')
+                         as flow_cost_code_display,
+                       coalesce(flow_code_dictionary.all_matched, false)
+                         as flow_cost_code_all_matched,
+                       coalesce(recognized_code_dictionary.description, '')
+                         as recognized_cost_code_description,
                        {split_amount_sql} as split_amount,
                         coalesce(nullif(manual.split_basis, ''), leaf.split_basis,
                                  source.split_basis, '') as split_basis,
@@ -1817,11 +1909,19 @@ class PostgresReadModelProvider:
                        {_flow_effective_in_dynamic_value_sql()} as include_in_dynamic,
                        coalesce(cell.value, '') as _source_include_in_dynamic,
                        coalesce(cell.revision, 0) as cell_state_revision,
+                       coalesce(remark_override.value, source.remark, '') as remark,
+                       coalesce(remark_override.revision, 0)
+                         as remark_state_revision,
                        coalesce(override.contract_ids_json,
                                 attribution.contract_ids_json, '[]') as contract_ids_json,
                        coalesce(override.revision, attribution.output_revision, 0)
                          as contract_override_revision,
-                        source.amount as flow_amount,
+                       coalesce(vendor_override_revision.revision, 0)
+                         as vendor_override_revision,
+                       coalesce(nullif(amount_override.value, ''), source.amount)
+                         as flow_amount,
+                       coalesce(flow_amount_override_revision.revision, 0)
+                         as flow_amount_override_revision,
                         coalesce(source.desc_cost_code, '') as desc_cost_code,
                         coalesce(source.sw_cost_code, '') as sw_cost_code,
                         coalesce(source.payer, '') as payer,
@@ -1836,10 +1936,11 @@ class PostgresReadModelProvider:
                         coalesce(source.attachment_count, '') as attachment_count,
                         coalesce(source.url, '') as attachment,
                         coalesce(source.split_row_type, '') as split_row_type,
-                        coalesce(source.remark, '') as remark,
                         coalesce(source.desc_reason, '') as desc_reason,
                         coalesce(source.desc_details, '') as desc_details,
                         coalesce(source.desc_project, '') as desc_project,
+                        coalesce(source.desc_project_addr, '') as desc_project_addr,
+                        coalesce(source.sw_project_addr, '') as sw_project_addr,
                         coalesce(adjustment.adjustment_log, '') as adjustment_log,
                         ''::text as download_info,
                        {canonical_content_row_sql}
@@ -1852,6 +1953,47 @@ class PostgresReadModelProvider:
                 left join business_vendor_resolution_rows vendor
                   on vendor.org_id=leaf.org_id and vendor.source_key=leaf.source_key
                  and vendor.record_key=leaf.record_key
+                left join lateral (
+                  select
+                    string_agg(
+                      concat_ws(
+                        ' ',
+                        nullif(btrim(source_code.token), ''),
+                        nullif(dictionary.description, '')
+                      ),
+                      ' | ' order by source_code.ordinal
+                    ) as display,
+                    string_agg(
+                      coalesce(dictionary.description, ''),
+                      ' | ' order by source_code.ordinal
+                    ) as description,
+                    bool_and(
+                      nullif(btrim(dictionary.description), '') is not null
+                    ) as all_matched
+                  from unnest(
+                    regexp_split_to_array(
+                      translate(
+                        coalesce(
+                          nullif(source.sw_cost_code, ''),
+                          source.desc_cost_code,
+                          ''
+                        ),
+                        chr(10) || chr(13),
+                        '||'
+                      ),
+                      '[[:space:]]*[|;,；，]+[[:space:]]*'
+                    )
+                  ) with ordinality as source_code(token, ordinal)
+                  left join cloud_cost_code_dict dictionary
+                    on dictionary.org_id=leaf.org_id
+                   and dictionary.code=btrim(source_code.token)
+                   and coalesce(dictionary.is_deleted,0)=0
+                  where nullif(btrim(source_code.token), '') is not null
+                ) flow_code_dictionary on true
+                left join cloud_cost_code_dict recognized_code_dictionary
+                  on recognized_code_dictionary.org_id=leaf.org_id
+                 and recognized_code_dictionary.code=leaf.recognized_cost_code
+                 and coalesce(recognized_code_dictionary.is_deleted,0)=0
                 left join split_rows manual
                   on manual.org_id=leaf.org_id and manual.row_id=leaf.row_id
                  and coalesce(manual.is_deleted,0)=0
@@ -1860,9 +2002,25 @@ class PostgresReadModelProvider:
                  and cell.record_id=leaf.record_id
                  and cell.column='include_in_dynamic'
                  and coalesce(cell.is_deleted,0)=0
+                left join cell_state remark_override
+                  on remark_override.org_id=leaf.org_id
+                 and remark_override.record_id=leaf.record_id
+                 and remark_override.column='remark'
+                 and coalesce(remark_override.is_deleted,0)=0
                 left join cloud_contract_row_overrides override
                   on override.org_id=leaf.org_id and override.row_id=leaf.row_id
                  and coalesce(override.is_deleted,0)=0
+                left join business_revisions vendor_override_revision
+                  on vendor_override_revision.entity_key=
+                     'vendor_resolution_override:' || leaf.record_id::text
+                left join cell_state amount_override
+                  on amount_override.org_id=leaf.org_id
+                 and amount_override.record_id=leaf.record_id
+                 and amount_override.column='amount'
+                 and coalesce(amount_override.is_deleted,0)=0
+                left join business_revisions flow_amount_override_revision
+                  on flow_amount_override_revision.entity_key=
+                     'flow_amount_override:' || leaf.record_id::text
                 left join lateral (
                   select attribution_map.rows->leaf.row_id->>0 as contract_ids_json,
                          coalesce(
@@ -1881,7 +2039,7 @@ class PostgresReadModelProvider:
                      or history.payload->>'row_id'=leaf.row_id
                      or history.payload->>'record_id'=leaf.record_id::text
                 ) adjustment on true
-                where leaf.org_id=%s
+                where leaf.org_id=%s and leaf.is_leaf=true
             """
             unpaged_detail_query = detail_query
             params: tuple[Any, ...]
@@ -1898,7 +2056,7 @@ class PostgresReadModelProvider:
                 page_leaf_sql = f"""
                 from (
                   select * from business_flow_projection_leaf_rows
-                  where org_id=%s {leaf_cursor_sql}
+                  where org_id=%s and is_leaf=true {leaf_cursor_sql}
                   order by org_id,record_id,sort_order,row_id,source_key
                   limit %s
                 ) leaf
@@ -2072,7 +2230,7 @@ class PostgresReadModelProvider:
                         on source.source_key=leaf.source_key
                        and source.record_key=leaf.record_key
                        and coalesce(source.is_deleted,0)=0
-                      where leaf.org_id=%s
+                      where leaf.org_id=%s and leaf.is_leaf=true
                     )
                     select recognized_project_id, sum(split_amount) as split_amount,
                            count(*) as row_count, max(output_revision) as output_revision,
@@ -2359,6 +2517,14 @@ class PostgresReadModelProvider:
                where org_id=%s{header_scope_sql} and coalesce(is_deleted, 0)=0""",
             (self._org_id, *header_scope_values),
         )[0]
+        vendor_override_revision = self._fetchall(
+            """select coalesce(max(revision), 0) as revision
+               from cloud_custom_cell_values
+               where org_id=%s and view_key='contract_ledger'
+                 and column_key='recognized_vendor_id'
+                 and coalesce(is_deleted,0)=0""",
+            (self._org_id,),
+        )[0]
         payload = self._project_scoped_page(
             read_model="contract_ledger",
             project_ids=project_ids,
@@ -2385,7 +2551,109 @@ class PostgresReadModelProvider:
                           )
                       ), '') as project_name,
                       contract_no, contract_name, vendor_id,
-                      vendor_name, contract_amount, payment_terms, signed_date, remark,
+                      vendor_name,
+                      coalesce((
+                        select recognized.vendor_id
+                        from cloud_custom_cell_values override
+                        join cloud_vendor_master recognized
+                          on recognized.org_id=override.org_id
+                         and recognized.vendor_id=override.value
+                         and coalesce(recognized.is_deleted,0)=0
+                        where override.org_id=cloud_contract_ledger.org_id
+                          and override.view_key='contract_ledger'
+                          and override.row_key=cloud_contract_ledger.id
+                          and override.column_key='recognized_vendor_id'
+                          and coalesce(override.is_deleted,0)=0
+                        limit 1
+                      ),(
+                        select recognized.vendor_id from cloud_vendor_master recognized
+                        where recognized.org_id=cloud_contract_ledger.org_id
+                          and recognized.vendor_id=cloud_contract_ledger.vendor_id
+                          and coalesce(recognized.is_deleted,0)=0 limit 1
+                      ),(
+                        select recognized.vendor_id from cloud_vendor_master recognized
+                        where recognized.org_id=cloud_contract_ledger.org_id
+                          and lower(btrim(recognized.vendor_name))=
+                              lower(btrim(cloud_contract_ledger.vendor_name))
+                          and coalesce(recognized.is_deleted,0)=0
+                        order by recognized.vendor_id limit 1
+                      ),'') as recognized_vendor_id,
+                      coalesce((
+                        select recognized.vendor_name
+                        from cloud_custom_cell_values override
+                        join cloud_vendor_master recognized
+                          on recognized.org_id=override.org_id
+                         and recognized.vendor_id=override.value
+                         and coalesce(recognized.is_deleted,0)=0
+                        where override.org_id=cloud_contract_ledger.org_id
+                          and override.view_key='contract_ledger'
+                          and override.row_key=cloud_contract_ledger.id
+                          and override.column_key='recognized_vendor_id'
+                          and coalesce(override.is_deleted,0)=0
+                        limit 1
+                      ),(
+                        select recognized.vendor_name from cloud_vendor_master recognized
+                        where recognized.org_id=cloud_contract_ledger.org_id
+                          and recognized.vendor_id=cloud_contract_ledger.vendor_id
+                          and coalesce(recognized.is_deleted,0)=0 limit 1
+                      ),(
+                        select recognized.vendor_name from cloud_vendor_master recognized
+                        where recognized.org_id=cloud_contract_ledger.org_id
+                          and lower(btrim(recognized.vendor_name))=
+                              lower(btrim(cloud_contract_ledger.vendor_name))
+                          and coalesce(recognized.is_deleted,0)=0
+                        order by recognized.vendor_id limit 1
+                      ),cloud_contract_ledger.vendor_name,'') as recognized_vendor_name,
+                      case
+                        when exists(
+                          select 1 from cloud_custom_cell_values override
+                          join cloud_vendor_master recognized
+                            on recognized.org_id=override.org_id
+                           and recognized.vendor_id=override.value
+                           and coalesce(recognized.is_deleted,0)=0
+                          where override.org_id=cloud_contract_ledger.org_id
+                            and override.view_key='contract_ledger'
+                            and override.row_key=cloud_contract_ledger.id
+                            and override.column_key='recognized_vendor_id'
+                            and coalesce(override.is_deleted,0)=0
+                        ) then 'user'
+                        when exists(
+                          select 1 from cloud_vendor_master recognized
+                          where recognized.org_id=cloud_contract_ledger.org_id
+                            and coalesce(recognized.is_deleted,0)=0
+                            and (
+                              recognized.vendor_id=cloud_contract_ledger.vendor_id
+                              or lower(btrim(recognized.vendor_name))=
+                                 lower(btrim(cloud_contract_ledger.vendor_name))
+                            )
+                        ) then 'confirmed'
+                        when nullif(btrim(cloud_contract_ledger.vendor_name),'') is null
+                          then 'empty'
+                        else 'unmatched'
+                      end as recognized_vendor_state,
+                      coalesce((
+                        select override.revision from cloud_custom_cell_values override
+                        where override.org_id=cloud_contract_ledger.org_id
+                          and override.view_key='contract_ledger'
+                          and override.row_key=cloud_contract_ledger.id
+                          and override.column_key='recognized_vendor_id'
+                          and coalesce(override.is_deleted,0)=0
+                        limit 1
+                      ),0) as contract_vendor_override_revision,
+                      array(
+                        select distinct project_id from (
+                          select cloud_contract_ledger.project_id as project_id
+                          union all
+                          select project_line.project_id
+                          from cloud_contract_ledger_lines project_line
+                          where project_line.org_id=cloud_contract_ledger.org_id
+                            and project_line.contract_id=cloud_contract_ledger.id
+                            and coalesce(project_line.is_deleted,0)=0
+                        ) contract_projects
+                        where nullif(btrim(project_id),'') is not null
+                        order by project_id
+                      ) as project_ids,
+                      contract_amount, payment_terms, signed_date, remark,
                       contract_plan_no, contract_plan_name, contract_type, contract_status,
                       contract_kind, contracting_method, award_status,
                       attachment_url, preview_url, download_url,
@@ -2398,6 +2666,7 @@ class PostgresReadModelProvider:
                 {
                     "headers": _int(header_revision.get("revision")),
                     "lines": _int(line_revision.get("revision")),
+                    "vendor_overrides": _int(vendor_override_revision.get("revision")),
                 },
             ),
             scope_clause=header_scope_sql,
@@ -2418,7 +2687,17 @@ class PostgresReadModelProvider:
                                   and coalesce(project.is_deleted,0)=0
                                   and nullif(btrim(project.project_name),'') is not null
                                 limit 1), '') as project_name,
-                              scope_cost_code, split_amount, raw_json as line_raw_json,
+                              scope_cost_code,
+                              coalesce((
+                                select nullif(btrim(scope_dictionary.description),'')
+                                from cloud_cost_code_dict scope_dictionary
+                                where scope_dictionary.org_id=cloud_contract_ledger_lines.org_id
+                                  and scope_dictionary.code=
+                                      cloud_contract_ledger_lines.scope_cost_code
+                                  and coalesce(scope_dictionary.is_deleted,0)=0
+                                limit 1
+                              ), '') as scope_cost_code_description,
+                              split_amount, raw_json as line_raw_json,
                               revision, updated_at
                        from cloud_contract_ledger_lines
                        where org_id=%s and contract_id=any(%s)
@@ -3557,6 +3836,27 @@ def _json_dict(value: Any) -> dict[str, Any]:
 
 def _flow_detail(row: Mapping[str, Any]) -> dict[str, Any]:
     recognized_code = _text(row.get("recognized_cost_code"))
+    flow_code = _text(
+        row.get("sw_cost_code")
+        or row.get("desc_cost_code")
+        or row.get("cost_code")
+    )
+    flow_project_name = _text(
+        row.get("sw_project_addr")
+        or row.get("desc_project_addr")
+        or row.get("desc_project")
+        or row.get("project_name")
+    )
+    flow_description = _text(row.get("flow_cost_code_description"))
+    flow_code_display = _text(row.get("flow_cost_code_display")) or (
+        f"{flow_code} {flow_description}" if flow_code and flow_description else flow_code
+    )
+    recognized_description = _text(row.get("recognized_cost_code_description"))
+    recognized_code_display = (
+        f"{recognized_code} {recognized_description}"
+        if recognized_code and recognized_description
+        else recognized_code or flow_code_display
+    )
     detail_parts = (
         _text(row.get("desc_reason")),
         _text(row.get("desc_details")),
@@ -3568,6 +3868,11 @@ def _flow_detail(row: Mapping[str, Any]) -> dict[str, Any]:
         "source_key": _text(row.get("source_key")),
         "record_key": _text(row.get("record_key")),
         "record_id": _int(row.get("record_id")),
+        "project_ids": [
+            _text(value)
+            for value in (_json_value(row.get("record_project_ids")) or ())
+            if _text(value)
+        ],
         "row_id": _text(row.get("row_id")),
         "parent_row_id": _text(row.get("parent_row_id")),
         "parent_row_key": _text(row.get("parent_row_id")),
@@ -3576,12 +3881,20 @@ def _flow_detail(row: Mapping[str, Any]) -> dict[str, Any]:
         "level": _int(row.get("level")),
         "sort_order": _int(row.get("sort_order")),
         "is_leaf": bool(row.get("is_leaf")),
-        "project_name": _text(row.get("project_name")),
-        "cost_code": _text(row.get("cost_code")),
+        "project_name": flow_project_name,
+        "cost_code": flow_code,
+        "split_project_name": _text(row.get("split_project_name")),
+        "split_cost_code": _text(row.get("split_cost_code")),
         "recognized_project_state": _text(row.get("recognized_project_state")),
         "recognized_project_name": _text(row.get("recognized_project_name")),
         "recognized_cost_code_state": _text(row.get("recognized_cost_code_state")),
         "recognized_cost_code_desc": _text(row.get("recognized_cost_code_desc")),
+        "flow_cost_code": flow_code,
+        "flow_cost_code_description": flow_description,
+        "flow_cost_code_display": flow_code_display,
+        "flow_cost_code_all_matched": bool(row.get("flow_cost_code_all_matched")),
+        "recognized_cost_code_key": recognized_code,
+        "recognized_cost_code_description": recognized_description,
         "flow_amount": _to_float(row.get("flow_amount")),
         "split_amount": _money_float(row.get("split_amount")),
         "split_basis": _text(row.get("split_basis")),
@@ -3593,8 +3906,13 @@ def _flow_detail(row: Mapping[str, Any]) -> dict[str, Any]:
         "include_in_dynamic": _text(row.get("include_in_dynamic")),
         "_source_include_in_dynamic": _text(row.get("_source_include_in_dynamic")),
         "cell_state_revision": _int(row.get("cell_state_revision")),
+        "remark_state_revision": _int(row.get("remark_state_revision")),
         "contract_ids": _json_value(row.get("contract_ids_json")),
         "contract_override_revision": _int(row.get("contract_override_revision")),
+        "vendor_override_revision": _int(row.get("vendor_override_revision")),
+        "flow_amount_override_revision": _int(
+            row.get("flow_amount_override_revision")
+        ),
         "raw_payee": _text(row.get("raw_payee")),
         "vendor_id": _text(row.get("vendor_id")),
         "vendor_name": _text(row.get("vendor_name")),
@@ -3605,8 +3923,8 @@ def _flow_detail(row: Mapping[str, Any]) -> dict[str, Any]:
         "attributed_contract": " | ".join(
             _text(item) for item in (_json_value(row.get("contract_ids_json")) or ()) if _text(item)
         ),
-        "sw_cost_code": _text(row.get("cost_code") or row.get("sw_cost_code")),
-        "recognized_cost_code": recognized_code or _text(row.get("cost_code")),
+        "sw_cost_code": flow_code_display,
+        "recognized_cost_code": recognized_code_display,
         "flow_detail": "\n".join(value for value in detail_parts if value),
         "payer": _text(row.get("payer")),
         "payee": _text(row.get("raw_payee")),
@@ -4112,12 +4430,14 @@ def _flow_query_cell_sql(
         return (
             "concat_ws(' ', nullif(coalesce(nullif(leaf.recognized_cost_code, ''), "
             "leaf.cost_code, ''), ''), "
-            "nullif(coalesce(leaf.recognized_cost_code_desc, ''), ''))"
+            "nullif(coalesce(case when nullif(btrim(leaf.recognized_cost_code), '') "
+            "is null then flow_code_dictionary.description else "
+            "recognized_code_dictionary.description end, ''), ''))"
         )
     if key == "sw_cost_code":
         return (
-            "coalesce(nullif(leaf.cost_code, ''), nullif(source.sw_cost_code, ''), "
-            "source.desc_cost_code, '')"
+            "coalesce(nullif(flow_code_dictionary.display, ''), "
+            "coalesce(nullif(source.sw_cost_code, ''), source.desc_cost_code, ''))"
         )
     if key == "flow_detail":
         return (
@@ -4136,7 +4456,10 @@ def _flow_query_cell_sql(
     if key == "include_in_dynamic":
         return _flow_effective_in_dynamic_value_sql()
     if key == "project_name":
-        return "coalesce(leaf.project_name, '')"
+        return (
+            "coalesce(nullif(source.sw_project_addr, ''), "
+            "nullif(source.desc_project_addr, ''), source.desc_project, '')"
+        )
     if key == "recognized_project_name":
         return (
             f"coalesce(nullif(({recognized_project_name_sql}), ''), "
@@ -4173,7 +4496,7 @@ def _flow_query_cell_sql(
             "else coalesce(source.split_row_type,'') end"
         )
     if key == "remark":
-        return "coalesce(source.remark, '')"
+        return "coalesce(remark_override.value, source.remark, '')"
     if key == "adjustment_log":
         return "coalesce(adjustment.adjustment_log, '')"
     if key == "download_info":
@@ -4252,7 +4575,10 @@ def _flow_half_even_money_sql(numeric: str) -> str:
 
 
 def _flow_amount_numeric_sql() -> str:
-    raw = "regexp_replace(trim(coalesce(source.amount::text, '')), '[,$]', '', 'g')"
+    raw = (
+        "regexp_replace(trim(coalesce(nullif(amount_override.value, ''), "
+        "source.amount::text, '')), '[,$]', '', 'g')"
+    )
     return (
         f"(case when ({raw}) ~ '{_FLOW_SQL_NUMBER_PATTERN}' "
         f"then ({raw})::double precision "

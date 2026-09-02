@@ -255,7 +255,22 @@ def transform_artifact_to_flow_rows(
                 attachment_map_override=attachment_map,
             )
         analysis_path = prepare_analysis_input_path(source_key, artifact_path, tmp)
+        recovered_payment_rows: dict[str, tuple[int, str]] = {}
+        if source_key == SOURCE_PAYMENT_LARK:
+            analysis_path, recovered_payment_rows = _payment_analysis_with_blank_requests(
+                analysis_path,
+                tmp,
+            )
         raw_rows = legacy_lark_ramp_transformer.analyze_workbook(analysis_path)
+        for raw in raw_rows:
+            recovered = recovered_payment_rows.get(clean_cell(raw.get("流程编号/时间")))
+            if recovered is None:
+                continue
+            source_row, flow_type = recovered
+            raw["流程编号/时间"] = ""
+            raw["__payment_flow_type"] = flow_type
+            raw["__source_row"] = source_row
+            raw["__source_sheet"] = SOURCE_TO_EXPECTED_SHEETS[SOURCE_PAYMENT_LARK][0]
         return flow_rows_from_legacy_analysis(raw_rows, source_key, artifact_path)
 
 
@@ -527,7 +542,9 @@ def analyze_speed_lark_workbook_streaming(
                 zip_longest(value_rows, formula_rows, fillvalue=()),
                 start=2,
             ):
-                if not clean_cell(_stream_value(values, 1)):
+                if not any(clean_cell(value) for value in values) and not any(
+                    clean_cell(value) for value in formulas
+                ):
                     continue
                 raw_rows.append(
                     _speed_transform_stream_row(
@@ -572,6 +589,69 @@ def analyze_speed_lark_workbook_streaming(
             )
             _merge_attachment(attachments, request_no, resolved)
     return raw_rows, attachments
+
+
+def _payment_analysis_with_blank_requests(
+    path: str,
+    temp_dir: str,
+) -> tuple[str, dict[str, tuple[int, str]]]:
+    """Give nonblank blank-request Payment rows temporary identities for analysis."""
+
+    sheet_name = SOURCE_TO_EXPECTED_SHEETS[SOURCE_PAYMENT_LARK][0]
+    wb_values = load_workbook(path, read_only=True, data_only=True)
+    wb_recovery = load_workbook(path, data_only=False)
+    recovered: dict[str, tuple[int, str]] = {}
+    try:
+        if sheet_name not in wb_values.sheetnames or sheet_name not in wb_recovery.sheetnames:
+            return path, recovered
+        ws_values = wb_values[sheet_name]
+        ws_recovery = wb_recovery[sheet_name]
+        try:
+            ws_values.reset_dimensions()
+        except AttributeError:
+            pass
+        value_rows = ws_values.iter_rows(values_only=True)
+        formula_rows = ws_recovery.iter_rows(values_only=False)
+        next(value_rows, ())
+        header_cells = tuple(next(formula_rows, ()))
+        level_column = next(
+            (
+                index
+                for index, cell in enumerate(header_cells, start=1)
+                if clean_cell(cell.value).casefold() == "level"
+            ),
+            None,
+        )
+        recovery_token = hashlib.sha1(f"{path}|{time.time_ns()}".encode()).hexdigest()[:16]
+        for row_number, (values, cells) in enumerate(
+            zip_longest(value_rows, formula_rows, fillvalue=()),
+            start=2,
+        ):
+            formulas = tuple(cell.value for cell in cells)
+            if not any(clean_cell(value) for value in values) and not any(
+                clean_cell(value) for value in formulas
+            ):
+                continue
+            if clean_cell(_stream_value(values, 1)):
+                continue
+            sentinel = f"__costflow_blank_request_{recovery_token}_{row_number}__"
+            level = clean_cell(
+                _stream_value(values, level_column)
+                or _stream_value(formulas, level_column)
+            )
+            recovered[sentinel] = (
+                row_number,
+                PAYMENT_LEVEL_TO_FLOW_TYPE.get(level.casefold(), ""),
+            )
+            ws_recovery.cell(row=row_number, column=1).value = sentinel
+        if recovered:
+            recovery_path = os.path.join(temp_dir, "payment_blank_request_recovery.xlsx")
+            wb_recovery.save(recovery_path)
+            return recovery_path, recovered
+        return path, recovered
+    finally:
+        wb_values.close()
+        wb_recovery.close()
 
 
 def _speed_header_columns(headers: tuple[object, ...]) -> dict[str, int | None]:
@@ -1107,9 +1187,17 @@ def flow_rows_from_legacy_analysis(
         cleaned = {header: clean_cell(raw.get(header)) for header in LEGACY_TOTAL_HEADERS}
         if not any(cleaned.values()):
             continue
+        actual_source_row = parse_int(raw.get("__source_row")) or source_row
         row = flow_row_from_legacy_total(
-            cleaned, source_key, artifact_path, source_row, imported_at
+            cleaned, source_key, artifact_path, actual_source_row, imported_at
         )
+        inline_payment_flow_type = clean_cell(raw.get("__payment_flow_type"))
+        if source_key == SOURCE_PAYMENT_LARK and inline_payment_flow_type:
+            row["flow_type"] = inline_payment_flow_type
+            row["record_key"] = build_record_key(row)
+        inline_source_sheet = clean_cell(raw.get("__source_sheet"))
+        if inline_source_sheet:
+            row["source_sheet"] = inline_source_sheet
         request_no = clean_cell(row.get("request_no"))
         if request_no:
             detailed = level_map.get(request_no)
@@ -1125,8 +1213,12 @@ def flow_rows_from_legacy_analysis(
                     row["attachment_count"] = count
                 if url or count:
                     row["has_attachment"] = "Yes"
-            normalize_attachment_fields(row)
-            rows.append(row)
+        # A request number is one possible identity input, never a row-validity
+        # predicate.  Any non-empty transformed Speed/Payment/Ramp row reaches
+        # the total-flow authority and receives a fingerprint identity when
+        # the source request number is absent.
+        normalize_attachment_fields(row)
+        rows.append(row)
     ensure_unique_record_keys(rows)
     return rows
 

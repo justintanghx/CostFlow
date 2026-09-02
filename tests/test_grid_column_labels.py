@@ -29,6 +29,48 @@ def test_old_flow_labels_are_gone():
     assert "项目名称" not in flow_labels
 
 
+def test_contract_ledger_uses_supplier_terminology_for_recognized_name() -> None:
+    assert LABEL_BY_KEY["led_recognized_vendor"] == "识别供应商名称"
+    assert (
+        column_title_for_language(
+            "led_recognized_vendor",
+            LABEL_BY_KEY["led_recognized_vendor"],
+            "en",
+        )
+        == "Recognized Supplier Name"
+    )
+    from costflow.views.grid_columns import COLUMN_BY_KEY
+
+    recognized = COLUMN_BY_KEY["led_recognized_vendor"]
+    assert recognized.editable is True
+    assert recognized.dropdown == "vendors"
+
+
+def test_recognized_supplier_terminology_is_uniform_in_visible_ui() -> None:
+    from costflow.services.i18n import t_for_language
+    from costflow.views.ai_cost_batch_dialog import AICostBatchSelectDialog
+
+    assert LABEL_BY_KEY["recognized_vendor_name"] == "识别供应商名称"
+    assert (
+        column_title_for_language(
+            "recognized_vendor_name",
+            LABEL_BY_KEY["recognized_vendor_name"],
+            "en",
+        )
+        == "Recognized Supplier Name"
+    )
+    assert AICostBatchSelectDialog._HEADERS[3] == "识别供应商名称"
+    assert "识别供应商名称" in t_for_language(
+        "dlg.ai_cost.flow.recognized_payee", "zh", ""
+    )
+    assert "Recognized Supplier Name" in t_for_language(
+        "dlg.ai_cost.flow.recognized_payee", "en", ""
+    )
+    assert "识别供应商名称" in t_for_language(
+        "grid.tooltip.vendor.empty", "zh", ""
+    )
+
+
 def test_cost_code_dictionary_system_headers_render_in_both_languages() -> None:
     columns = visible_columns(ViewMode.COST_CODE_DICT)
 

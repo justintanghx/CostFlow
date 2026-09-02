@@ -5,6 +5,7 @@ import os
 import tempfile
 import unittest
 
+from costflow import ui_colors
 from costflow.cost_code import CostCodeEntry, CostCodeIndex
 from costflow.db import Database, WorkerRosterDAO
 from costflow.project_map import Project, ProjectIndex, ProjectResolver
@@ -55,14 +56,15 @@ class WorkerAttributionTest(unittest.TestCase):
 
 
 class WorkerRosterViewTest(unittest.TestCase):
-    def _rows(self, records, workers):
-        eng = SplitEngine(_proj(), _cc_index())
+    def _rows(self, records, workers, cost_codes=None):
+        codes = cost_codes or _cc_index()
+        eng = SplitEngine(_proj(), codes)
         for r in records:
             eng.auto_split(r)
         return build_rows(
             records,
             eng,
-            _cc_index(),
+            codes,
             view_mode=ViewMode.WORKER_ROSTER,
             project_resolver=ProjectResolver(_proj()),
             worker_roster=workers,
@@ -105,6 +107,76 @@ class WorkerRosterViewTest(unittest.TestCase):
         blanks = [r for r in rows if r.row_id == "worker-"]
         self.assertEqual(len(blanks), 1)
 
+    def test_worker_cost_code_uses_dictionary_display_and_keeps_raw_identity(self):
+        codes = CostCodeIndex(
+            [
+                CostCodeEntry("06-11-0010", "Framing Labor"),
+                CostCodeEntry("07-00-0010", ""),
+            ]
+        )
+        workers = [
+            {
+                "id": "known",
+                "worker_name": "Known",
+                "labor_trade": "Framing",
+                "scope_cost_code": "06-11-0010",
+            },
+            {
+                "id": "unknown",
+                "worker_name": "Unknown",
+                "labor_trade": "Other",
+                "scope_cost_code": "99-99-9999",
+            },
+            {
+                "id": "blank-description",
+                "worker_name": "Blank Description",
+                "labor_trade": "Other",
+                "scope_cost_code": "07-00-0010",
+            },
+        ]
+
+        rows = {
+            row.raw_cells["worker_id"]: row
+            for row in self._rows([], workers, cost_codes=codes)
+            if row.raw_cells.get("worker_id")
+        }
+
+        assert rows["known"].cells["wk_cost_code"] == "06-11-0010 Framing Labor"
+        assert rows["known"].raw_cells["scope_cost_code"] == "06-11-0010"
+        assert "wk_cost_code" not in rows["known"].cell_backgrounds
+        for worker_id, raw_code in (
+            ("unknown", "99-99-9999"),
+            ("blank-description", "07-00-0010"),
+        ):
+            assert rows[worker_id].cells["wk_cost_code"] == raw_code
+            assert rows[worker_id].raw_cells["scope_cost_code"] == raw_code
+            assert (
+                rows[worker_id].cell_backgrounds["wk_cost_code"]
+                == ui_colors.RECOGNITION_UNMATCHED
+            )
+
+    def test_cost_code_dropdown_displays_combined_but_edits_bare_dictionary_code(self):
+        from types import SimpleNamespace
+
+        from costflow.app.controllers.project_resolution import ProjectResolutionMixin
+        from costflow.views.grid_columns import GridRow
+
+        codes = CostCodeIndex(
+            [
+                CostCodeEntry("06-11-0010", "Framing Labor"),
+                CostCodeEntry("07-00-0010", ""),
+            ]
+        )
+        choices = ProjectResolutionMixin._dropdown_options(
+            SimpleNamespace(_costflow_cost_codes=codes),
+            "cost_codes",
+            GridRow(row_id="worker-known", record_id=-1, level=0),
+        )
+
+        assert [(choice.label, choice.semantic_value) for choice in choices] == [
+            ("06-11-0010 Framing Labor", "06-11-0010")
+        ]
+
     def test_blank_trade_rows_dropped_when_real_exists(self):
         # 条11 后续(owner 2026-06-15)去空行: 工人有真实工种行 + 历史空工种行 → 只显真实工种行。
         workers = [
@@ -128,9 +200,9 @@ class WorkerRosterViewTest(unittest.TestCase):
         wr = [r for r in rows if r.merge_group == "worker-person-吴九"]
         self.assertEqual(len(wr), 1)
 
-    def test_recognized_name_blank_when_unmatched_amount_still_by_name(self):
-        # 没注入 recognized_name(=对不上标准供应商) → 识别工人名称显示空(不冒充原名);
-        # 但已申请支付金额仍按原始姓名统计, 不漏钱。
+    def test_unmatched_recognized_name_keeps_source_text_yellow(self):
+        # 供应商名单未命中时，识别列保留原工人姓名并黄色提示；
+        # 已申请支付金额仍按同一原名统计。
         workers = [
             {
                 "id": "d1",
@@ -142,7 +214,11 @@ class WorkerRosterViewTest(unittest.TestCase):
         recs = [_rec(1, "张三", "100", sw_cost_code="06-11-0010")]
         rows = self._rows(recs, workers)
         wr = next(r for r in rows if r.raw_cells.get("worker_id") == "d1")
-        self.assertEqual(wr.cells.get("wk_recognized_name", ""), "")  # 显示空
+        self.assertEqual(wr.cells.get("wk_recognized_name", ""), "张三")
+        self.assertEqual(
+            wr.cell_backgrounds.get("wk_recognized_name"),
+            ui_colors.RECOGNITION_UNMATCHED,
+        )
         self.assertEqual(
             float(wr.cells["wk_applied_amount"].replace(",", "")), 100.0
         )  # 仍按原名统计
@@ -192,7 +268,7 @@ class WorkerRosterViewTest(unittest.TestCase):
 
     def test_applied_matches_by_recognized_name(self):
         # 条11-3(owner 设计①): 工人原名非标准(Quy Van Nguyen), 识别工人名称归一到标准供应商
-        # (Quy Nguyen); 流程识别收款单位=Quy Nguyen → 已申请金额按识别名匹配统计到该工人。
+        # (Quy Nguyen); 流程识别供应商名称=Quy Nguyen → 已申请金额按识别名匹配统计到该工人。
         workers = [
             {
                 "id": "w1",
@@ -205,7 +281,7 @@ class WorkerRosterViewTest(unittest.TestCase):
         eng = SplitEngine(_proj(), _cc_index())
         rec = _rec(1, "Quy Van", "300", sw_cost_code="06-11-0010")
         eng.auto_split(rec)
-        rec.derived["recognized_vendor_name"] = "Quy Nguyen"  # 流程识别收款单位=标准名
+        rec.derived["recognized_vendor_name"] = "Quy Nguyen"  # 流程识别供应商名称=标准名
         rows = build_rows(
             [rec],
             eng,
@@ -230,7 +306,7 @@ class WorkerCodeOverridesFlowCodeTest(unittest.TestCase):
 
     def _rec_payee(self, name):
         rec = _rec(1, name)
-        rec.derived["recognized_vendor_name"] = name  # 流程识别收款单位=标准名
+        rec.derived["recognized_vendor_name"] = name  # 流程识别供应商名称=标准名
         return rec
 
     def test_single_trade_worker_keeps_existing_recognized_code(self):

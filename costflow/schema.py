@@ -15,7 +15,6 @@ import re
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
-
 # Column key -> (Excel column index 0-based, header in workbook)
 # Order MUST match the actual sheet order. Headers are matched case-insensitively
 # with whitespace collapsed.
@@ -55,10 +54,7 @@ HEADER_TO_KEY: Dict[str, str] = {h.casefold().replace(" ", ""): k for k, h in CO
 
 # Columns the user is allowed to edit in the UI grid.
 EDITABLE_KEYS = {
-    "sw_cost_code",
-    "sw_project_addr",
     "sw_split_amount",
-    "payee",
     "remark",
 }
 

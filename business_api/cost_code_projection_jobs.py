@@ -427,9 +427,11 @@ async def _publish_changed_records(
     )
     await cur.execute(
         """select
-          (select count(*) from business_flow_projection_rows) as detail_rows,
-          (select count(*) from business_flow_projection_rollups) as rollup_rows,
-          (select count(*) from business_flow_projection_leaf_rows) as leaf_rows"""
+          count(distinct (source_key,record_key)) as detail_rows,
+          count(distinct (source_key,recognized_project_id))
+            filter(where is_leaf=true) as rollup_rows,
+          count(*) as leaf_rows
+        from business_flow_projection_leaf_rows"""
     )
     counts = dict(await cur.fetchone() or {})
     await cur.execute(

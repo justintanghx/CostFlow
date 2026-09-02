@@ -151,12 +151,37 @@ class RecognizedCostCodeColumnTest(unittest.TestCase):
         by_rid = {r.row_id: r for r in rows}
         # L0 row id is "<record_id>-L1"
         known = by_rid["10-L1"]
+        self.assertEqual(known.cells["sw_cost_code"], "04-42-0010 Framing")
         self.assertEqual(known.cells["recognized_cost_code"], "04-42-0010 Framing")
         # D3: unmatched keeps the original Cost Code text + yellow
         unknown = by_rid["11-L1"]
         self.assertEqual(unknown.cells["recognized_cost_code"], "ZZ-99-9999")
         self.assertEqual(
             unknown.cell_backgrounds.get("recognized_cost_code"),
+            ui_colors.RECOGNITION_UNMATCHED,
+        )
+
+    def test_flow_cost_code_group_headers_use_the_same_combined_identity(self):
+        eng = SplitEngine(_proj_index(), _cc_index())
+        rec_known = _rec(12, sw_cost_code="04-42-0010")
+        rec_unknown = _rec(13, sw_cost_code="ZZ-99-9999")
+        eng.auto_split(rec_known)
+        eng.auto_split(rec_unknown)
+
+        rows = build_rows(
+            [rec_known, rec_unknown],
+            eng,
+            _cc_index(),
+            view_mode=ViewMode.FLOW,
+            flow_group_by_cost_code=True,
+            project_resolver=ProjectResolver(_proj_index()),
+        )
+        headers = {row.raw_cells.get("sw_cost_code"): row for row in rows if row.is_group}
+
+        self.assertEqual(headers["04-42-0010"].cells["sw_cost_code"], "04-42-0010 Framing")
+        self.assertEqual(headers["ZZ-99-9999"].cells["sw_cost_code"], "ZZ-99-9999")
+        self.assertEqual(
+            headers["ZZ-99-9999"].cell_backgrounds.get("sw_cost_code"),
             ui_colors.RECOGNITION_UNMATCHED,
         )
 

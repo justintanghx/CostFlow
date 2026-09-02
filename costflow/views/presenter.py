@@ -34,6 +34,7 @@ from ..constants import (
     split_row_type_key,
 )
 from ..cost_code import LEVEL_BG, CostCodeIndex
+from ..cost_code_display import format_cost_code_display
 from ..cost_logic import (
     FEE_CATEGORIES,
     METRIC_MODE_AREA,
@@ -72,6 +73,32 @@ def _display_cost_code_identity(value: str) -> str:
     if value == _NO_COST_CODE_LABEL:
         return _ui_t("bucket.cost_code.uncategorized")
     return value
+
+
+def _cost_code_display(
+    code: object,
+    description: object = "",
+    *,
+    descriptions_by_code: dict[str, object] | None = None,
+) -> tuple[str, bool]:
+    """Build the sole visible Cost Code form while preserving a bare join key elsewhere."""
+
+    identity = str(code or "").strip()
+    if identity == _NO_COST_CODE_LABEL:
+        return _display_cost_code_identity(identity), True
+    display = format_cost_code_display(
+        identity,
+        description,
+        descriptions_by_code=descriptions_by_code,
+    )
+    return display.text, display.matched
+
+
+def _mark_unmatched_cost_code(row: GridRow, key: str, code: object, matched: bool) -> None:
+    if not str(code or "").strip() or matched:
+        return
+    row.cell_backgrounds[key] = ui_colors.RECOGNITION_UNMATCHED
+    row.tooltips[key] = _tooltip("grid.tooltip.cost_code.unmatched")
 
 
 def _download_status_text(status: dict) -> str:
@@ -313,6 +340,7 @@ def build_cost_code_dict_rows(db) -> List[GridRow]:
     rows: List[GridRow] = []
     if db is None:
         return rows
+
     # #18(owner 2026-06-18): 新增科目按 Cost Code 自动排序——不依赖 sort_index(新行追加在末尾),
     # 而是按规范化 Cost Code(段位零填充, "06-11-0010")排序, 新增码一存即落到正确位置。
     entries = sorted(
@@ -333,13 +361,17 @@ def build_cost_code_dict_rows(db) -> List[GridRow]:
             background=LEVEL_BG.get(level, "#FFFFFF"),
             cost_code_level=level,  # 大改造III: 左上角行 outline 按字典 Cost Code 层级折叠
         )
-        row.cells["ccd_code"] = code
-        row.cells["ccd_desc"] = str(r["description"] or "")
+        description = str(r["description"] or "")
+        code_display, code_matched = _cost_code_display(code, description)
+        row.cells["ccd_code"] = code_display
+        row.cells["ccd_desc"] = description
         row.cells["ccd_desc_zh"] = str(r["desc_zh"] or "")
         row.cells["ccd_scope_en"] = str(r["scope_en"] or "")
         row.cells["ccd_scope_zh"] = str(r["scope_zh"] or "")
         row.editable_override.update(_COST_CODE_DICT_GRID_KEYS)
+        row.semantic_edit_values["ccd_code"] = code
         row.raw_cells.update({"code": code, "view_key": "cost_code_dict"})
+        _mark_unmatched_cost_code(row, "ccd_code", code, code_matched)
         row.cell_bold.add("ccd_code")
         rows.append(row)
     # 条8: 末尾空白「新增科目释义」行(code="")——在此行直接输入 Cost Code 即新建, 去掉弹窗。
@@ -377,14 +409,21 @@ def build_off_process_rows(db) -> List[GridRow]:
 
     项目/Cost Code/收款单位显示为可读值(下拉单选编辑); 是否计入动态默认「是」。手动录入没走
     Lark/Ramp 流程、但确实发生的费用 → 经控制器合成虚拟流程拆分计入动态成本。"""
+    from costflow.cost_code import load_cost_codes_from_db
     from costflow.db import OffProcessCostDAO
 
     if db is None:
         return []
-    return build_off_process_rows_from_source(OffProcessCostDAO(db).list("local"))
+    return build_off_process_rows_from_source(
+        OffProcessCostDAO(db).list("local"),
+        load_cost_codes_from_db(db),
+    )
 
 
-def build_off_process_rows_from_source(source_rows: Sequence[dict]) -> List[GridRow]:
+def build_off_process_rows_from_source(
+    source_rows: Sequence[dict],
+    cost_codes: CostCodeIndex | None = None,
+) -> list[GridRow]:
     """Build off-process grid rows from a provided row list."""
     rows: List[GridRow] = []
     for r in source_rows:
@@ -397,7 +436,13 @@ def build_off_process_rows_from_source(source_rows: Sequence[dict]) -> List[Grid
             background="#FFFFFF",
         )
         row.cells["op_project"] = str(r["project_name"] or "")
-        row.cells["op_cost_code"] = str(r["cost_code"] or "")
+        code = str(r["cost_code"] or "").strip()
+        entry = cost_codes.get(code) if cost_codes is not None else None
+        code_display, code_matched = _cost_code_display(
+            code,
+            getattr(entry, "description", "") if entry is not None else "",
+        )
+        row.cells["op_cost_code"] = code_display
         row.cells["op_amount"] = str(r["amount"] or "")
         row.cells["op_paid_amount"] = str(
             round(
@@ -417,9 +462,11 @@ def build_off_process_rows_from_source(source_rows: Sequence[dict]) -> List[Grid
                 "off_process_id": oid,
                 "off_process_cost_id": str(r.get("off_process_cost_id") or ""),
                 "off_process_payments": list(r.get("payments") or []),
+                "cost_code": code,
                 "view_key": "off_process_cost",
             }
         )
+        _mark_unmatched_cost_code(row, "op_cost_code", code, code_matched)
         rows.append(row)
     # 末尾空白「新增无流程成本」行(id="")——在此行直接录入即新建一条。
     blank = GridRow(
@@ -486,16 +533,42 @@ def build_contract_ledger_rows(
     if db is None:
         return rows
 
-    def _scope_code_display(raw: str) -> str:
+    vendor_names_by_id = {
+        str(row["vendor_id"] or "").strip(): str(row["vendor_name"] or "").strip()
+        for row in db.fetchall(
+            """SELECT vendor_id,vendor_name FROM cloud_vendor_master
+            WHERE org_id=? AND COALESCE(is_deleted,0)=0""",
+            (org_id,),
+        )
+        if str(row["vendor_id"] or "").strip() and str(row["vendor_name"] or "").strip()
+    }
+    vendor_ids_by_name: dict[str, list[str]] = {}
+    for vendor_id, vendor_name in vendor_names_by_id.items():
+        vendor_ids_by_name.setdefault(vendor_name.casefold(), []).append(vendor_id)
+    contract_vendor_overrides = {
+        str(row["row_key"] or "").strip(): str(row["value"] or "").strip()
+        for row in db.fetchall(
+            """SELECT row_key,value FROM cloud_custom_cell_values
+            WHERE org_id=? AND view_key='contract_ledger'
+              AND column_key='recognized_vendor_id' AND COALESCE(is_deleted,0)=0""",
+            (org_id,),
+        )
+        if str(row["row_key"] or "").strip()
+    }
+
+    def _scope_code_display(raw: str) -> tuple[str, bool]:
         # 第二验收批·本批2: 合同拆分 Cost Code 显示 "码␠描述"(同流程/科目视角), 不只裸码。
         code = str(raw or "").strip()
         if not code:
-            return ""
+            return "", False
         if cost_codes is not None:
             ent = cost_codes.get(code)
-            if ent is not None and getattr(ent, "combined", ""):
-                return str(ent.combined)
-        return _g_cost_code_combined().get(code, code)
+            description = str(getattr(ent, "description", "") or "").strip()
+            if ent is not None and description:
+                return f"{code} {description}", True
+            return code, False
+        combined = _g_cost_code_combined().get(code, "")
+        return (combined, True) if combined else (code, False)
 
     def _line_user_edited(line) -> bool:
         try:
@@ -503,7 +576,7 @@ def build_contract_ledger_rows(
         except (ValueError, TypeError, AttributeError):
             return False
 
-    def _leaf_code_display(raw, method: str, name: str, user_edited: bool) -> str:
+    def _leaf_code_display(raw, method: str, name: str, user_edited: bool) -> tuple[str, bool]:
         # 合同口径(owner 2026-06-20): 合同拆分Cost Code = 识别**叶子码**(合同范围→一二级 +
         # 承包方式→三级, 同 recognize_contract_leaf_code)。**用户手改过的行(user_edited)保留原值**
         # 不再自动识别(手改安全阀)。识别不出则回退原码显示。
@@ -514,20 +587,44 @@ def build_contract_ledger_rows(
                 code = leaf
         return _scope_code_display(code)
 
-    def _recognized_vendor_display(raw: str) -> str:
-        # 识别收款单位 = 与流程/科目同款 VendorResolver 归一标准供应商(同基准供 R3 对齐); 认不出回退原名。
-        name = str(raw or "").strip()
-        if not name or vendor_resolver is None:
-            return name
+    def _recognized_vendor_display(contract) -> tuple[str, str, str]:
+        """Return direct master name + internal id + recognition state.
+
+        User override identity wins, then the imported contract vendor id, then
+        automatic recognition of the immutable contract supplier text.  A
+        deleted/missing master identity never leaks an id into the cell: the
+        original supplier text remains visible and is marked unmatched.
+        """
+
+        contract_id = str(contract["id"] or "").strip()
+        raw_name = str(contract["vendor_name"] or "").strip()
+        override_id = contract_vendor_overrides.get(contract_id, "")
+        if override_id in vendor_names_by_id:
+            return vendor_names_by_id[override_id], override_id, "user"
+        imported_id = str(contract["vendor_id"] or "").strip()
+        if imported_id in vendor_names_by_id:
+            return vendor_names_by_id[imported_id], imported_id, "confirmed"
+        exact_ids = vendor_ids_by_name.get(raw_name.casefold(), []) if raw_name else []
+        if len(exact_ids) == 1:
+            vendor_id = exact_ids[0]
+            return vendor_names_by_id[vendor_id], vendor_id, "confirmed"
+        if not raw_name:
+            return "", "", "empty"
+        if vendor_resolver is None:
+            return raw_name, "", "unmatched"
         try:
-            res = vendor_resolver.resolve(name)
+            res = vendor_resolver.resolve(raw_name)
             if getattr(res, "state", "") in ("confirmed", "suggested") and getattr(
                 res, "vendor_name", ""
             ):
-                return str(res.vendor_name)
+                return (
+                    str(res.vendor_name),
+                    str(getattr(res, "vendor_id", "") or ""),
+                    str(getattr(res, "state", "") or "confirmed"),
+                )
         except Exception:  # noqa: BLE001 — 解析失败回退原名, 不崩渲染
             pass
-        return name
+        return raw_name, "", "unmatched"
 
     def _project_display(token: str) -> str:
         # 第二验收批·本批3: 合同项目像流程视角一样识别 → 统一显示主数据规范项目名,
@@ -622,10 +719,16 @@ def build_contract_ledger_rows(
             row.span_overrides["led_split_project"] = f"ledproj-{cid}-{pidx}"
             if line is not None:
                 split = line["split_amount"]
-                row.cells["led_scope_code"] = _leaf_code_display(
+                scope_display, scope_matched = _leaf_code_display(
                     line["scope_cost_code"], c_method, c_name, _line_user_edited(line)
                 )
+                row.cells["led_scope_code"] = scope_display
                 row.raw_cells["scope_cost_code"] = str(line["scope_cost_code"] or "")
+                if scope_display and not scope_matched:
+                    row.cell_backgrounds["led_scope_code"] = ui_colors.RECOGNITION_UNMATCHED
+                    row.tooltips["led_scope_code"] = _tooltip(
+                        "grid.tooltip.cost_code.unmatched"
+                    )
                 row.cells["led_scope_split_amount"] = (
                     _fmt_amount(split) if split is not None else ""
                 )
@@ -666,7 +769,30 @@ def build_contract_ledger_rows(
         first.raw_cells["projects_raw"] = " | ".join(_project_id(p) for p in projects)
         first.cells["led_scope"] = str(contract["contract_name"] or "")
         first.cells["led_vendor_name"] = str(contract["vendor_name"] or "")
-        first.cells["led_recognized_vendor"] = _recognized_vendor_display(contract["vendor_name"])
+        recognized_vendor, recognized_vendor_id, recognized_vendor_state = (
+            _recognized_vendor_display(contract)
+        )
+        first.cells["led_recognized_vendor"] = recognized_vendor
+        first.raw_cells["recognized_vendor_id"] = recognized_vendor_id
+        first.raw_cells["recognized_vendor_state"] = recognized_vendor_state
+        first.editable_override.add("led_recognized_vendor")
+        if recognized_vendor_state == "user":
+            first.cell_backgrounds["led_recognized_vendor"] = ui_colors.USER_MODIFIED
+            first.tooltips["led_recognized_vendor"] = _tooltip(
+                "grid.tooltip.vendor.user_confirmed"
+            )
+        elif recognized_vendor_state == "empty":
+            first.cell_backgrounds["led_recognized_vendor"] = ui_colors.RECOGNITION_EMPTY
+            first.tooltips["led_recognized_vendor"] = _tooltip(
+                "grid.tooltip.vendor.empty"
+            )
+        elif recognized_vendor_state == "unmatched":
+            first.cell_backgrounds["led_recognized_vendor"] = (
+                ui_colors.RECOGNITION_UNMATCHED
+            )
+            first.tooltips["led_recognized_vendor"] = _tooltip(
+                "grid.tooltip.vendor.unmatched"
+            )
         try:
             first.cells["led_contracting_method"] = str(contract["contracting_method"] or "")
         except (KeyError, IndexError):
@@ -861,7 +987,10 @@ def _g_cost_code_combined() -> Dict[str, str]:
 def _set_cost_code_combined_map(cost_codes) -> None:
     ordered = getattr(cost_codes, "ordered", None) or []
     _TLS.cost_code_combined = {
-        str(e.code): str(e.combined) for e in ordered if getattr(e, "code", "")
+        str(e.code).strip(): f"{str(e.code).strip()} {str(e.description).strip()}"
+        for e in ordered
+        if str(getattr(e, "code", "") or "").strip()
+        and str(getattr(e, "description", "") or "").strip()
     }
 
 
@@ -919,7 +1048,7 @@ def _scope_commitment(codes) -> Optional[Dict[str, float]]:
     return {c: _to_float(commitment.get(c, 0.0)) for c in codes}
 
 
-# R4: 工人姓名(归一化) → 其名单里的 Cost Code 列表。供科目视角在叶子无识别码且收款单位
+# R4: 工人姓名(归一化) → 其名单里的 Cost Code 列表。供科目视角在叶子无识别码且识别供应商名称
 # 是工人时按工人补码(与工人名单视角同源, 单次 build_rows 内的模块级 handoff)。
 def _g_worker_codes() -> Dict[str, List[str]]:
     return getattr(_TLS, "worker_codes_by_name", None) or {}
@@ -1368,10 +1497,21 @@ def _populate(
     grow.raw_cells["split_row_type_key"] = split_row_type_key(sr.level)
     cells["split_basis"] = sr.split_basis
     cells["remark"] = rec.get("remark")
-    cells["sw_cost_code"] = _display_cost_code_identity(sr.cost_code)
-    grow.raw_cells["sw_cost_code"] = sr.cost_code
+    _flow_code = str(sr.cost_code or "").strip()
+    _flow_code_display, _flow_code_matched = _cost_code_display(
+        _flow_code,
+        descriptions_by_code=_g_cost_code_combined(),
+    )
+    cells["sw_cost_code"] = _flow_code_display
+    grow.raw_cells["sw_cost_code"] = _flow_code
+    _mark_unmatched_cost_code(
+        grow,
+        "sw_cost_code",
+        _flow_code,
+        _flow_code_matched,
+    )
     # 识别Cost Code (动态成本大改造 M1): 取数叶子(L0/L3)自身识别。显示 "code␠Description"
-    # (随字典改名实时跟随, 快照兜底)。D3 未识别 → 保留原流程Cost Code 文本 + 黄底提示。
+    # (随字典改名实时跟随, 不采信历史快照说明)。D3 未识别 → 保留原流程Cost Code 文本 + 黄底提示。
     # L1 汇总行 / 遗留 L2 不识别, 仅回显原码不着色。
     if sr.level in (0, 3):
         _rcc = sr.recognized_cost_code or ""
@@ -1381,23 +1521,32 @@ def _populate(
         _eff = _grouping_code_with_worker(rec, sr)
         if _eff and _eff != _rcc:
             # 工人补空码(字典码→正常显示) 或 未识别回退原码(不在字典→黄底待确认)。
-            _combined = _g_cost_code_combined().get(_eff, "")
-            cells["recognized_cost_code"] = _combined or _display_cost_code_identity(_eff)
+            _combined, _matched = _cost_code_display(
+                _eff,
+                descriptions_by_code=_g_cost_code_combined(),
+            )
+            cells["recognized_cost_code"] = _combined
             grow.raw_cells["recognized_cost_code"] = _eff
-            if not _combined:
+            if not _matched:
                 grow.cell_backgrounds["recognized_cost_code"] = ui_colors.RECOGNITION_UNMATCHED
                 grow.tooltips["recognized_cost_code"] = _tooltip(
                     "grid.tooltip.cost_code.unmatched"
                 )
         elif _rcc:
-            _combined = _g_cost_code_combined().get(_rcc, "")
-            cells["recognized_cost_code"] = _combined or (
-                _display_cost_code_identity(_rcc)
-                if _rcc == _NO_COST_CODE_LABEL
-                else f"{_rcc} {sr.recognized_cost_code_desc or ''}".strip()
+            _combined, _matched = _cost_code_display(
+                _rcc,
+                descriptions_by_code=_g_cost_code_combined(),
             )
+            cells["recognized_cost_code"] = _combined
             grow.raw_cells["recognized_cost_code"] = _rcc
-            if (sr.recognized_cost_code_state or "") == "user":
+            if not _matched and _rcc != _NO_COST_CODE_LABEL:
+                grow.cell_backgrounds["recognized_cost_code"] = (
+                    ui_colors.RECOGNITION_UNMATCHED
+                )
+                grow.tooltips["recognized_cost_code"] = _tooltip(
+                    "grid.tooltip.cost_code.unmatched"
+                )
+            elif (sr.recognized_cost_code_state or "") == "user":
                 grow.cell_backgrounds["recognized_cost_code"] = ui_colors.USER_MODIFIED
                 grow.tooltips["recognized_cost_code"] = _tooltip(
                     "grid.tooltip.cost_code.user_confirmed"
@@ -1429,7 +1578,7 @@ def _populate(
         sr.row_id, adjustment_logs.get(str(rec.record_id), "")
     )
 
-    # 两层: 识别项目名称 / 识别收款单位 — 取数叶子(无需拆分行0 / 拆分科目行3, 各自带识别)
+    # 两层: 识别项目名称 / 识别供应商名称 — 取数叶子(无需拆分行0 / 拆分科目行3, 各自带识别)
     # 及遗留拆分项目行(2); 流程行(1)见下方 elif 合成, 不在此渲染自身识别。
     if sr.level in (0, 2, 3):
         rid = sr.recognized_project_id or ""
@@ -1460,7 +1609,7 @@ def _populate(
             grow.tooltips["recognized_project_name"] = _tooltip(
                 "grid.tooltip.project.unmatched"
             )
-        # 识别收款单位 per-flow(loader 存 Record.derived)。同一套色规则。
+        # 识别供应商名称 per-flow(loader 存 Record.derived)。同一套色规则。
         _vd = getattr(rec, "derived", None) or {}
         _vname = str(_vd.get("recognized_vendor_name") or "").strip()
         _vstate = str(_vd.get("recognized_vendor_state") or "")
@@ -1605,7 +1754,7 @@ def _populate(
         grow.cell_backgrounds["sw_cost_code"] = COLOR_WARN
         grow.tooltips["sw_cost_code"] = _tooltip("grid.tooltip.split.cost_code_count_mismatch")
     if "unknown_cost_code" in (sr.warning_flags or []):
-        grow.cell_backgrounds["sw_cost_code"] = COLOR_WARN
+        grow.cell_backgrounds["sw_cost_code"] = ui_colors.RECOGNITION_UNMATCHED
         grow.tooltips["sw_cost_code"] = _tooltip("grid.tooltip.split.unknown_cost_code")
     if "split_amount_total_mismatch" in (sr.warning_flags or []):
         grow.cell_backgrounds["split_amount"] = COLOR_WARN
@@ -1628,7 +1777,7 @@ def _populate(
 
     # bug D4(owner 2026-06-23): 用户手动改过「识别拆分金额」(split_basis=人工拆分) → 该格紫色
     # (全软件统一: 用户亲手改过的格=紫 USER_MODIFIED)。复核红(WARN)优先级更高(见 ui_colors),
-    # 故仅在该格尚无 WARN 时上紫。识别项目名称/收款单位/Cost Code 等列另由各自 state=="user" 上紫。
+    # 故仅在该格尚无 WARN 时上紫。识别项目名称/识别供应商名称/识别科目代码等列另由各自 state=="user" 上紫。
     if sr.split_basis == _BASIS_MANUAL and "split_amount" not in grow.cell_backgrounds:
         grow.cell_backgrounds["split_amount"] = ui_colors.USER_MODIFIED
 
@@ -1895,7 +2044,7 @@ def _grouping_code(sr) -> str:
 
 
 def _grouping_code_with_worker(rec, sr) -> str:
-    """分组码: 「识别收款单位是工人名单里的工人」时, **工人工种码优先于流程自己识别的码**
+    """分组码: 「识别供应商名称是工人名单里的工人」时, **工人工种码优先于流程自己识别的码**
     (条11 后续·owner 2026-06-15: 部分流程源头选的 Cost Code 本身就错, 故付给工人的流程
     一律以工人码为准)。工人单工种→用其码(覆盖流程码); 多工种→歧义无法自动选, 退回流程识别码。
     非工人流程不受影响, 仍按流程识别码 → 原码。
@@ -1978,13 +2127,19 @@ def _build_flow_cost_code_view(
             is_group=True,
             background=LEVEL_BG.get(ent.level if ent else 3, "#ECEFF1"),
         )
+        description = str(getattr(ent, "description", "") or "").strip()
         header.cells["sw_cost_code"] = (
             _ui_t("bucket.cost_code.uncategorized")
             if code == _NO_COST_CODE_LABEL
+            else f"{code} {description}"
+            if description
             else code
         )
         header.raw_cells["sw_cost_code"] = code
-        header.cells["flow_detail"] = ent.description if ent else ""
+        header.cells["flow_detail"] = description
+        if code != _NO_COST_CODE_LABEL and not description:
+            header.cell_backgrounds["sw_cost_code"] = ui_colors.RECOGNITION_UNMATCHED
+            header.tooltips["sw_cost_code"] = _tooltip("grid.tooltip.cost_code.unmatched")
         header.cells["flow_amount"] = _fmt_amount(_sum_unique_flow_amount(bucket))
         header.cells["split_amount"] = _fmt_amount(_sum_leaf_split_amount(bucket))
         header.cell_bold.update({"sw_cost_code", "flow_amount", "split_amount"})
@@ -2100,15 +2255,10 @@ def _build_cost_code_view(
         cc_desc = ent.description if ent else ""
         cc_desc_zh = ent.desc_zh if ent else ""
         # 动态成本大改造 M6/需求3: Cost Code 列显示 "码␠描述"(合并); 裸码存 raw_cells 供分组/键用。
-        cc_combined = (
-            ent.combined
-            if ent
-            else (
-                _ui_t("bucket.cost_code.uncategorized")
-                if code == _NO_COST_CODE_LABEL
-                else code
-            )
-        )
+        if code == _NO_COST_CODE_LABEL:
+            cc_combined, cc_matched = _ui_t("bucket.cost_code.uncategorized"), True
+        else:
+            cc_combined, cc_matched = _cost_code_display(code, cc_desc)
         # Group header row。科目视角重做 Step B: 给每个码的小计行打 cost_code_level(L1/L2/L3),
         # 主 Grid 的 OutlineHeader 据此画左侧 +/- 缩进树折叠(默认全展开)。
         _cc_semantic_level = classify_cost_code_level(code) or (ent.level if ent and ent.level else 0)
@@ -2125,6 +2275,7 @@ def _build_cost_code_view(
         header.cells["cc_desc"] = cc_desc
         header.cells["cc_desc_zh"] = cc_desc_zh
         header.raw_cells["cc_code"] = code
+        _mark_unmatched_cost_code(header, "cc_code", code, cc_matched)
         # Budget cells. 动态成本大改造 M6c-2/需求4: 预算优先取项目预算工作簿(按码多行→D8 求和),
         # 小计行金额/工程量求和、单行时透传明细; 无工作簿预算时回退旧 ``budgets`` 表(qty*price 兜底)。
         wb_rows = (project_budgets_by_code or {}).get(code) or []
@@ -2407,6 +2558,7 @@ def _build_cost_code_view(
             grow.cells["cc_desc"] = cc_desc
             grow.cells["cc_desc_zh"] = cc_desc_zh
             grow.raw_cells["cc_code"] = code
+            _mark_unmatched_cost_code(grow, "cc_code", code, cc_matched)
             # 动态/已发生/待发生/待发生备注 整块竖向合并居中(owner 2026-06-13): 复制小计行值后并入
             # block_shared(合并取小计行 own 值, 复制保证非合并态也一致)。预算各列同走 _bg_span。
             for dyn_key in (
@@ -2884,7 +3036,7 @@ def _build_supplier_view(
 
 
 def _recognized_payee_name(rec: Record) -> str:
-    """一条流程的「识别收款单位」名: 冻结识别名(rec.derived) → 回退原始 payee。"""
+    """一条流程的「识别供应商名称」: 冻结识别名(rec.derived) → 回退原始 payee。"""
     vd = getattr(rec, "derived", None) or {}
     name = str(vd.get("recognized_vendor_name") or "").strip()
     if name:
@@ -2904,20 +3056,20 @@ def _build_worker_roster_view(
     ``worker_rows`` = WorkerRosterDAO 行 dict(id/worker_name/labor_trade/scope_cost_code), 并由
     控制器附 ``recognized_name``(识别工人名称, 归一到标准供应商; 条11-3)。一名工人(按姓名)多工种
     → 多行 Cost Code; 「工人姓名/识别工人名称/已申请支付金额」跨其多行竖向合并。
-    **已申请支付金额(owner 设计①)** = 流程取数叶子中「识别收款单位 = 该工人的识别工人名称」的
+    **已申请支付金额(owner 设计①)** = 流程取数叶子中「识别供应商名称 = 该工人的识别工人名称」的
     拆分额合计(双方都归一到标准供应商, 故非标准原名也能对上)。末尾附空白「新增工人」行
     (worker_id="")供逐格新建。"""
 
     def _wk_display(w: dict) -> str:
-        # 识别工人名称(显示): 控制器注入(归一到标准供应商); 对不上标准供应商→空(待人工在下拉选,
-        # 不拿原始姓名冒充识别名 —— owner 2026-06-15)。
-        return str(w.get("recognized_name") or "")
+        # 识别未命中时不丢弃源姓名；呈现层用黄色明确标记
+        # 这是待确认的原文回退，而不是已命中的供应商名。
+        return str(w.get("recognized_name") or w.get("worker_name") or "")
 
     def _wk_match_key(w: dict) -> str:
         # 金额匹配键: 识别名优先; 缺则回退原始姓名(未识别到供应商的工人仍按原名统计, 不漏钱)。
         return str(w.get("recognized_name") or w.get("worker_name") or "")
 
-    # 1) 每位工人的已申请支付金额: 按匹配键 == 流程「识别收款单位」累加。
+    # 1) 每位工人的已申请支付金额: 按匹配键 == 流程「识别供应商名称」累加。
     name_keys = {_norm_name(_wk_match_key(w)) for w in worker_rows if _wk_match_key(w)}
     applied_by_key: Dict[str, float] = {}
     for rec, sr in cost_rollup.leaf_items(flat):
@@ -2966,12 +3118,27 @@ def _build_worker_roster_view(
                 row.cells["wk_name"] = str(w.get("worker_name") or "")
                 row.cells["wk_recognized_name"] = display
                 row.cells["wk_applied_amount"] = _fmt_amount(applied) if applied else ""
+                if not str(w.get("recognized_name") or "").strip() and display:
+                    row.cell_backgrounds["wk_recognized_name"] = (
+                        ui_colors.RECOGNITION_UNMATCHED
+                    )
+                    row.tooltips["wk_recognized_name"] = _tooltip(
+                        "grid.tooltip.worker.unmatched_showing_source"
+                    )
                 # 审计 B2: 携带匹配键供 footer 去重——两个工人名归一到同一标准供应商时合计只计一次, 不双计。
                 row.raw_cells["_wk_match_key"] = _norm_name(_wk_match_key(group_rows[0]))
                 row.cell_bold.add("wk_name")
             row.cells["wk_trade"] = str(w.get("labor_trade") or "")
-            code = str(w.get("scope_cost_code") or "")
-            row.cells["wk_cost_code"] = _g_cost_code_combined().get(code, code)
+            code = str(w.get("scope_cost_code") or "").strip()
+            code_display, code_matched = _cost_code_display(
+                code,
+                descriptions_by_code=_g_cost_code_combined(),
+            )
+            row.cells["wk_cost_code"] = code_display
+            row.raw_cells["scope_cost_code"] = code
+            if code and not code_matched:
+                row.cell_backgrounds["wk_cost_code"] = ui_colors.RECOGNITION_UNMATCHED
+                row.tooltips["wk_cost_code"] = _tooltip("grid.tooltip.cost_code.unmatched")
             row.shared_columns.update(shared)
             row.raw_cells.update({"worker_id": wid, "view_key": "worker_roster"})
             out.append(row)
@@ -3717,7 +3884,11 @@ def _build_fee_category_view(
         bucket["rows"].append(
             {
                 "code": code,
-                "combined": ent.combined if ent else code,
+                "combined": _cost_code_display(
+                    code,
+                    ent.description if ent else "",
+                )[0],
+                "matched": bool(ent and str(ent.description or "").strip()),
                 "desc_zh": ent.desc_zh if ent else "",
                 "budget": budget_amount,
                 "incurred": incurred,
@@ -3888,6 +4059,12 @@ def _build_fee_category_view(
             detail.cells["fee_budget_overrun"] = _fmt_amount(_it_ovr) if _it_ovr is not None else ""
             detail.cells["fee_budget_surplus"] = _fmt_amount(_it_sur) if _it_sur is not None else ""
             detail.raw_cells["fee_cc_code"] = item["code"]
+            _mark_unmatched_cost_code(
+                detail,
+                "fee_cc_code",
+                item["code"],
+                bool(item["matched"]),
+            )
             out.append(detail)
     return out
 
@@ -3948,10 +4125,21 @@ def _build_metrics_view(
             is_group=True,
             background=LEVEL_BG.get(ent.level if ent else 3, "#ECEFF1"),
         )
-        header.cells["metric_cc_code"] = code
+        metric_display, metric_matched = _cost_code_display(
+            code,
+            ent.description if ent else "",
+        )
+        header.cells["metric_cc_code"] = metric_display
         header.cells["metric_cc_desc"] = ent.description if ent else ""
         header.cells["metric_cc_desc_zh"] = ent.desc_zh if ent else ""
         header.cells["flow_detail"] = ent.description if ent else ""
+        header.raw_cells["metric_cc_code"] = code
+        _mark_unmatched_cost_code(
+            header,
+            "metric_cc_code",
+            code,
+            metric_matched,
+        )
         overrides = (analysis_overrides or {}).get(header.row_id, {})
         metric_qty_text = overrides.get("metric_qty", str(budget.get("quantity") or ""))
         if project_budgets and overrides.get("metric_qty") is None:

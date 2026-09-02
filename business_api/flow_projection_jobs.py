@@ -113,19 +113,11 @@ async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjecti
               select * from unnest(%s::text[], %s::text[])
             )
             select distinct affected.recognized_project_id
-            from (
-              select projection.recognized_project_id
-              from business_flow_projection_rows projection
-              join scoped on scoped.source_key=projection.source_key
-                and scoped.record_key=projection.record_key
-              union all
-              select leaf.recognized_project_id
-              from business_flow_projection_leaf_rows leaf
-              join scoped on scoped.source_key=leaf.source_key
-                and scoped.record_key=leaf.record_key
-              where leaf.is_leaf=true
-            ) affected
-            where coalesce(affected.recognized_project_id,'')<>''""",
+            from business_flow_projection_leaf_rows affected
+            join scoped on scoped.source_key=affected.source_key
+              and scoped.record_key=affected.record_key
+            where affected.is_leaf=true
+              and coalesce(affected.recognized_project_id,'')<>''""",
             (source_keys, record_keys),
         )
         affected_project_ids.update(
@@ -139,129 +131,6 @@ async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjecti
     if source_records is not None:
         source_keys = [item[0] for item in source_records]
         record_keys = [item[1] for item in source_records]
-        if source_records:
-            await cur.execute(
-                """with scoped(source_key,record_key) as (
-                  select * from unnest(%s::text[], %s::text[])
-                )
-                delete from business_flow_projection_rows target
-                using scoped
-                where target.source_key=scoped.source_key
-                  and target.record_key=scoped.record_key""",
-                (source_keys, record_keys),
-            )
-    else:
-        await cur.execute(
-            """delete from business_flow_projection_rows
-            where (%s='' or source_key=%s)""",
-            (source_key, source_key),
-        )
-    if source_records is None or source_records:
-        record_scope_cte = (
-            """scoped(source_key,record_key) as (
-              select * from unnest(%s::text[], %s::text[])
-            ),"""
-            if source_records is not None
-            else ""
-        )
-        source_join = (
-            """join scoped on scoped.source_key=source.source_key
-             and scoped.record_key=source.record_key"""
-            if source_records is not None
-            else ""
-        )
-        source_predicate = (
-            "coalesce(source.is_deleted,0)=0"
-            if source_records is not None
-            else "coalesce(source.is_deleted,0)=0 and (%s='' or source.source_key=%s)"
-        )
-        insert_params: tuple[Any, ...] = (
-            (source_keys, record_keys, output_revision)
-            if source_records is not None
-            else (output_revision, source_key, source_key)
-        )
-        await cur.execute(
-            f"""
-        with {record_scope_cte}
-        project_tokens as not materialized (
-            select lower(trim(project_name)) as token, min(project_id) as project_id
-            from cloud_project_master
-            where org_id='local' and coalesce(is_deleted,0)=0
-              and trim(project_name)<>''
-            group by lower(trim(project_name))
-            having count(*)=1
-        )
-        insert into business_flow_projection_rows(
-            org_id, source_key, record_key, recognized_project_id,
-            recognized_cost_code, split_amount, source_batch_id,
-            output_revision, raw_json, created_at, updated_at
-        )
-        select
-            'local', source.source_key, source.record_key,
-            coalesce(project.project_id, ''),
-            coalesce(nullif(source.sw_cost_code,''), nullif(source.desc_cost_code,''), ''),
-            case
-              when replace(replace(coalesce(nullif(source.flow_split_amount,''),
-                   nullif(source.sw_split_amount,''), nullif(source.amount,''), '0'), ',', ''), '$', '')
-                   ~ '^-?[0-9]+([.][0-9]+)?$'
-              then replace(replace(coalesce(nullif(source.flow_split_amount,''),
-                   nullif(source.sw_split_amount,''), nullif(source.amount,''), '0'), ',', ''), '$', '')::numeric
-              else 0::numeric
-            end,
-            source.source_batch_id, %s,
-            jsonb_build_object(
-                'desc_project', source.desc_project,
-                'project_matched', project.project_id is not null,
-                'source_row', source.source_row
-            ),
-            now(), now()
-        from source_transactions source
-        {source_join}
-        left join project_tokens project
-          on project.token=lower(trim(source.desc_project))
-        where {source_predicate}
-        """,
-            insert_params,
-        )
-    rollup_source_keys = sorted(set(source_keys))
-    if source_records is not None:
-        if rollup_source_keys:
-            await cur.execute(
-                """delete from business_flow_projection_rollups
-                where source_key=any(%s::text[])""",
-                (rollup_source_keys,),
-            )
-    else:
-        await cur.execute(
-            """delete from business_flow_projection_rollups
-            where (%s='' or source_key=%s)""",
-            (source_key, source_key),
-        )
-    if source_records is None or rollup_source_keys:
-        rollup_predicate = (
-            "source_key=any(%s::text[])"
-            if source_records is not None
-            else "(%s='' or source_key=%s)"
-        )
-        rollup_params: tuple[Any, ...] = (
-            (output_revision, rollup_source_keys)
-            if source_records is not None
-            else (output_revision, source_key, source_key)
-        )
-        await cur.execute(
-            f"""
-        insert into business_flow_projection_rollups(
-            org_id, source_key, recognized_project_id, split_amount,
-            row_count, output_revision, created_at, updated_at
-        )
-        select org_id, source_key, recognized_project_id, sum(split_amount),
-               count(*), %s, now(), now()
-        from business_flow_projection_rows
-        where {rollup_predicate}
-        group by org_id, source_key, recognized_project_id
-        """,
-            rollup_params,
-        )
     leaf_rows = await rebuild_flow_leaf_projection(
         cur,
         source_key=source_key,
@@ -274,19 +143,11 @@ async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjecti
               select * from unnest(%s::text[], %s::text[])
             )
             select distinct affected.recognized_project_id
-            from (
-              select projection.recognized_project_id
-              from business_flow_projection_rows projection
-              join scoped on scoped.source_key=projection.source_key
-                and scoped.record_key=projection.record_key
-              union all
-              select leaf.recognized_project_id
-              from business_flow_projection_leaf_rows leaf
-              join scoped on scoped.source_key=leaf.source_key
-                and scoped.record_key=leaf.record_key
-              where leaf.is_leaf=true
-            ) affected
-            where coalesce(affected.recognized_project_id,'')<>''""",
+            from business_flow_projection_leaf_rows affected
+            join scoped on scoped.source_key=affected.source_key
+              and scoped.record_key=affected.record_key
+            where affected.is_leaf=true
+              and coalesce(affected.recognized_project_id,'')<>''""",
             (source_keys, record_keys),
         )
         affected_project_ids.update(
@@ -310,10 +171,13 @@ async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjecti
     await cur.execute(
         """
         select
-          (select count(*) from business_flow_projection_rows where output_revision=%s) as detail_rows,
-          (select count(*) from business_flow_projection_rollups where output_revision=%s) as rollup_rows
+          count(distinct (source_key,record_key)) as detail_rows,
+          count(distinct (source_key,recognized_project_id))
+            filter(where is_leaf=true) as rollup_rows
+        from business_flow_projection_leaf_rows
+        where output_revision=%s
         """,
-        (output_revision, output_revision),
+        (output_revision,),
     )
     counts = dict(await cur.fetchone() or {})
     detail_rows = int(counts.get("detail_rows") or 0)

@@ -80,7 +80,7 @@ class LoaderHelperTest(unittest.TestCase):
         self.assertIn("04-02-0010", blob)
         self.assertIn("vendor a", blob)
 
-    def test_load_total_sheet_skips_empty_request_numbers_and_warns(self):
+    def test_load_total_sheet_keeps_nonempty_rows_without_request_numbers(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "LarkRamp.xlsx")
             self._write_workbook(
@@ -98,12 +98,16 @@ class LoaderHelperTest(unittest.TestCase):
 
             result = load_total_sheet(path)
 
-        self.assertEqual(len(result.records), 1)
-        rec = result.records[0]
+        self.assertEqual(len(result.records), 3)
+        self.assertEqual([rec.excel_row for rec in result.records], [2, 3, 4])
+        self.assertEqual([rec.get("amount") for rec in result.records], ["1", "2", "300"])
+        self.assertIsNone(result.records[0].payment_date)
+        self.assertIsNone(result.records[1].payment_date)
+        rec = result.records[2]
         self.assertEqual(rec.record_id, rec.excel_row)
         self.assertEqual(rec.excel_row, 4)
         self.assertEqual(rec.payment_date, date(2026, 5, 27))
-        self.assertTrue(any("已跳过 2 行" in warning for warning in result.header_warnings))
+        self.assertFalse(any("已跳过" in warning for warning in result.header_warnings))
 
     def test_load_total_sheet_copies_descriptor_values_and_preserves_sw_values(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -141,7 +145,7 @@ class LoaderHelperTest(unittest.TestCase):
         self.assertEqual(second.get("sw_project_addr"), "Manual Project")
         self.assertEqual(second.get("sw_split_amount"), "111")
 
-    def test_load_total_sheet_applies_database_overrides_after_skips(self):
+    def test_load_total_sheet_applies_database_overrides_without_dropping_blank_ids(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "LarkRamp.xlsx")
             db_path = os.path.join(tmp, "state.db")
@@ -163,9 +167,9 @@ class LoaderHelperTest(unittest.TestCase):
             finally:
                 db.close()
 
-        self.assertEqual(len(result.records), 1)
-        self.assertEqual(result.records[0].record_id, 3)
-        self.assertEqual(result.records[0].get("remark"), "from override")
+        self.assertEqual(len(result.records), 2)
+        self.assertEqual(result.records[1].record_id, 3)
+        self.assertEqual(result.records[1].get("remark"), "from override")
 
     def test_load_total_sheet_reports_header_mismatch(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -220,6 +224,51 @@ class LoaderHelperTest(unittest.TestCase):
         # record_id is now the stable hash of record_key, not source_row.
         self.assertEqual(result.records[0].record_id, record_id_for_key("ramp:1"))
 
+    def test_flow_loader_keeps_blank_request_and_ignores_historical_raw_overrides(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(os.path.join(tmp, "state.db"))
+            try:
+                FlowTransactionDAO(db).replace_source(
+                    "speed_lark",
+                    [
+                        {
+                            "record_key": "speed_lark:fingerprint:blank-id",
+                            "source_key": "speed_lark",
+                            "source_row": 7,
+                            "flow_type": "Speed Lark",
+                            "request_no": "",
+                            "status": "Rejected",
+                            "sw_project_addr": "Raw Project",
+                            "sw_cost_code": "01-00-0010",
+                            "payee": "Raw Vendor",
+                            "amount": "100",
+                            "imported_at": 1,
+                            "updated_at": 1,
+                        }
+                    ],
+                )
+                rid = record_id_for_key("speed_lark:fingerprint:blank-id")
+                for column, value in (
+                    ("sw_project_addr", "Changed Project"),
+                    ("sw_cost_code", "99-99-9999"),
+                    ("payee", "Changed Vendor"),
+                ):
+                    CellStateDAO(db).upsert(rid, column, value, source="user")
+                CellStateDAO(db).upsert(rid, "amount", "125", source="user")
+
+                result = load_flow_transactions(db)
+            finally:
+                db.close()
+
+        self.assertEqual(len(result.records), 1)
+        record = result.records[0]
+        self.assertEqual(record.get("request_no"), "")
+        self.assertEqual(record.get("sw_project_addr"), "Raw Project")
+        self.assertEqual(record.get("sw_cost_code"), "01-00-0010")
+        self.assertEqual(record.get("payee"), "Raw Vendor")
+        self.assertEqual(record.raw["amount"], "100")
+        self.assertEqual(record.get("amount"), "125")
+
     def test_load_flow_transactions_lifts_recognition_into_derived(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = Database(os.path.join(tmp, "state.db"))
@@ -266,7 +315,7 @@ class LoaderHelperTest(unittest.TestCase):
         self.assertEqual(derived["recognized_vendor_state"], "confirmed")
 
     def test_vendor_recognition_override_from_cell_state_wins(self):
-        # 全量上云 Part3-A: 识别收款单位是 record 级识别, 存在 flow_transactions 的识别列里, 而那些列不上云
+        # 全量上云 Part3-A: 识别供应商名称是 record 级识别, 存在 flow_transactions 的识别列里, 而那些列不上云
         # (源数据只同步原始列)。用户**手动改的**识别供应商额外写进 cell_state(recognized_vendor_id/name),
         # cell_state 走车道A同步。loader 加载时该覆盖盖过自动识别, 并把 state 标 user(冻结, 不再被重识别)。
         with tempfile.TemporaryDirectory() as tmp:

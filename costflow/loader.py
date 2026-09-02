@@ -4,7 +4,7 @@ Pipeline:
     1. ``pandas.read_excel`` the first 21 columns (header row dropped).
     2. Build ``Record.raw`` from the workbook values.
     3. Copy ``desc_*`` → ``sw_*`` where the sw cell is empty (item 1.①/⑥).
-    4. Apply SQLite overrides in priority ``user > cloud > refresh``.
+    4. Apply only authorized user-input overrides; source facts remain immutable.
     5. Return ``List[Record]`` plus a header-validation warning list.
 
 The PyQt ``QThread`` wrapper lives in ``Lark_Downloader_Pro.py`` so that this
@@ -24,16 +24,14 @@ import pandas as pd
 from .db import CellStateDAO, Database, FlowTransactionDAO
 from .dynamic_cost import INCLUDE_IN_DYNAMIC_COL
 from .schema import (
-    COLUMN_INDEX,
     COLUMN_KEYS,
     DESC_TO_SW_COPIES,
-    Record,
     TOTAL_SHEET_NAME,
+    Record,
     build_record_key,
     record_id_for_key,
     validate_header,
 )
-
 
 # 卡顿·修#16(2026-06-24): _clean 对每个值都先 try: pd.isna(value)(pandas missing 重派发)。但来自 SQLite
 # 的值绝大多数是普通 str, pd.isna(str) 恒 False 纯浪费(启动期 ~72 万次调用)。给 exact str 加快路, 直接走
@@ -200,18 +198,8 @@ def load_total_sheet(
         for (rid, col), ov in CellStateDAO(db).all_overrides().items():
             overrides[(rid, col)] = ov.value
 
-    request_no_idx = COLUMN_INDEX["request_no"]
-
     records: List[Record] = []
-    skipped_blank_request_no = 0
     for i, row in enumerate(df.itertuples(index=False, name=None)):
-        # Cheap-first guard — derive request_no before populating the whole
-        # raw dict so empty rows cost the minimum.
-        raw_rn = _clean(row[request_no_idx]) if request_no_idx < len(row) else ""
-        if _is_empty_request_no(raw_rn):
-            skipped_blank_request_no += 1
-            continue
-
         raw: Dict[str, str] = {}
         for j, key in enumerate(COLUMN_KEYS):
             raw[key] = _clean(row[j]) if j < len(row) else ""
@@ -233,7 +221,7 @@ def load_total_sheet(
         rid = stable_record_id_from_excel_row(excel_row, fallback_index=len(records))
         # Step 4: apply SQLite overrides (user > cloud > refresh).
         if overrides:
-            for key in COLUMN_KEYS:
+            for key in EFFECTIVE_SOURCE_OVERRIDE_FIELDS:
                 if (rid, key) in overrides:
                     effective[key] = overrides[(rid, key)]
 
@@ -246,9 +234,6 @@ def load_total_sheet(
             payment_date=_parse_payment_date(effective.get("request_no", "")),
         )
         records.append(rec)
-
-    if skipped_blank_request_no:
-        warnings.append(f"已跳过 {skipped_blank_request_no} 行 Request No. 为空或 0 的数据。")
 
     return LoadResult(records=records, header_warnings=warnings, raw_path=excel_path)
 
@@ -297,9 +282,17 @@ RECOGNITION_DERIVED_KEYS = (
 )
 
 
+# Historical CellState rows are not source-data authority.  Only explicit
+# user-input fields may overlay the immutable Speed/Payment/Ramp payload.
+# Recognition fields have their own derived/split-row paths below.
+EFFECTIVE_SOURCE_OVERRIDE_FIELDS = frozenset(
+    {"amount", "sw_split_amount", "remark"}
+)
+
+
 def _recognition_derived(row) -> Dict[str, object]:
     """Lift the persisted recognition cache columns into ``Record.derived`` so the
-    grid can surface 识别项目名称 / 识别收款单位 (and highlight ambiguous matches)
+    grid can surface 识别项目名称 / 识别供应商名称 (and highlight ambiguous matches)
     without re-running the ~1.3ms/row recognition on the UI thread."""
     out: Dict[str, object] = {}
     for key in RECOGNITION_DERIVED_KEYS:
@@ -324,9 +317,6 @@ def load_flow_transactions(
         for key in COLUMN_KEYS:
             raw[key] = _clean(row.get(key))
 
-        if _is_empty_request_no(raw.get("request_no", "")):
-            continue
-
         effective = dict(raw)
         for src, dst in DESC_TO_SW_COPIES:
             if not effective.get(dst) and effective.get(src):
@@ -337,7 +327,7 @@ def load_flow_transactions(
             row, fallback_index=len(records), record_key=record_key
         )
         if overrides:
-            for key in COLUMN_KEYS:
+            for key in EFFECTIVE_SOURCE_OVERRIDE_FIELDS:
                 if (rid, key) in overrides:
                     effective[key] = overrides[(rid, key)]
 
@@ -346,7 +336,7 @@ def load_flow_transactions(
         flag_override = overrides.get((rid, INCLUDE_IN_DYNAMIC_COL))
         if flag_override is not None:
             derived[INCLUDE_IN_DYNAMIC_COL] = flag_override
-        # 全量上云 Part3-A: 用户**手动改的识别收款单位**(cell_state, 跨机同步)覆盖自动识别。
+        # 全量上云 Part3-A: 用户**手动改的识别供应商名称**(cell_state, 跨机同步)覆盖自动识别。
         # 编辑时已解析好 id+name 一并存进 cell_state, 这里直接套用(无需重解析), state 标 user(冻结)。
         vid_ov = overrides.get((rid, "recognized_vendor_id"))
         vname_ov = overrides.get((rid, "recognized_vendor_name"))

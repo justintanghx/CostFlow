@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from costflow.db import SettingsDAO, open_db
 from costflow.services import business_api_read_models as read_models
 from costflow.services.business_api_client import (
@@ -42,6 +44,7 @@ def _envelope(
     cursor: str = "",
     revision: int = 7,
     canonical_hash: str = "page-hash",
+    total_count: int | None = None,
 ) -> dict:
     project_ids = sorted({str(row["recognized_project_id"]) for row in details}) or ["P-1"]
     return {
@@ -63,6 +66,7 @@ def _envelope(
                     "output_revision": revision,
                 }
             ],
+            "total_count": len(details) if total_count is None else total_count,
             "has_more": has_more,
             "next_cursor": cursor,
             "canonical_hash": canonical_hash,
@@ -75,6 +79,7 @@ def _detail(record_key: str, amount: str) -> dict:
         "recognized_project_id": "P-1",
         "source_key": "speed_lark",
         "record_key": record_key,
+        "row_id": record_key,
         "recognized_cost_code": "03-01",
         "split_amount": amount,
         "source_batch_id": "batch-7",
@@ -114,6 +119,7 @@ def test_flow_projection_live_keyset_pages_are_aggregated_and_display_shaped(
                     has_more=True,
                     cursor="cursor-2",
                     canonical_hash="hash-page-1",
+                    total_count=3,
                 ),
                 200,
                 '"etag-page-1"',
@@ -124,6 +130,7 @@ def test_flow_projection_live_keyset_pages_are_aggregated_and_display_shaped(
                     details=[_detail("r-3", "15.25")],
                     has_more=False,
                     canonical_hash="hash-page-2",
+                    total_count=3,
                 ),
                 200,
                 '"etag-page-2"',
@@ -157,6 +164,38 @@ def test_flow_projection_live_keyset_pages_are_aggregated_and_display_shaped(
     assert result.rollup_rows[0]["amount"] == "30.50"
     assert client.calls[0][0] == "/read-models/flow-projection"
     assert ("cursor", "cursor-2") in client.calls[1][1]
+
+
+def test_flow_projection_rejects_incomplete_or_duplicate_page_aggregation() -> None:
+    incomplete = _envelope(
+        details=[_detail("r-1", "10.00"), _detail("r-2", "20.00")],
+        has_more=False,
+        total_count=3,
+    )
+    with pytest.raises(read_models.BusinessApiError, match="total count"):
+        read_models.combine_flow_projection_pages(
+            [incomplete], project_ids=("P-1",), page_size=200
+        )
+
+    duplicate_first = _envelope(
+        details=[_detail("duplicate", "10.00")],
+        has_more=True,
+        cursor="next",
+        total_count=2,
+        canonical_hash="hash-1",
+    )
+    duplicate_second = _envelope(
+        details=[_detail("duplicate", "10.00")],
+        has_more=False,
+        total_count=2,
+        canonical_hash="hash-2",
+    )
+    with pytest.raises(read_models.BusinessApiError, match="duplicate"):
+        read_models.combine_flow_projection_pages(
+            [duplicate_first, duplicate_second],
+            project_ids=("P-1",),
+            page_size=1,
+        )
 
 
 def test_flow_projection_304_revalidates_complete_encrypted_cache(tmp_path, monkeypatch) -> None:

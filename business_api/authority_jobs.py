@@ -279,7 +279,11 @@ async def recalculate_contract_rollups(
              group by l.org_id,l.contract_id
            )
            select c.id as contract_id,c.project_id,c.contract_no,c.contract_name,
-                  c.vendor_id,c.vendor_name,c.contract_amount,c.contract_status,
+                  coalesce(override_vendor.vendor_id,imported_vendor.vendor_id,
+                           c.vendor_id) as vendor_id,
+                  coalesce(override_vendor.vendor_name,imported_vendor.vendor_name,
+                           c.vendor_name) as vendor_name,
+                  c.contract_amount,c.contract_status,
                   coalesce(lines.line_count,0) as line_count,
                   case
                     when coalesce(lines.automatic_count,0)>0
@@ -290,6 +294,20 @@ async def recalculate_contract_rollups(
            from cloud_contract_ledger c
            left join line_rollup lines
              on lines.org_id=c.org_id and lines.contract_id=c.id
+           left join cloud_custom_cell_values vendor_override
+             on vendor_override.org_id=c.org_id
+            and vendor_override.view_key='contract_ledger'
+            and vendor_override.row_key=c.id
+            and vendor_override.column_key='recognized_vendor_id'
+            and coalesce(vendor_override.is_deleted,0)=0
+           left join cloud_vendor_master override_vendor
+             on override_vendor.org_id=c.org_id
+            and override_vendor.vendor_id=vendor_override.value
+            and coalesce(override_vendor.is_deleted,0)=0
+           left join cloud_vendor_master imported_vendor
+             on imported_vendor.org_id=c.org_id
+            and imported_vendor.vendor_id=c.vendor_id
+            and coalesce(imported_vendor.is_deleted,0)=0
            where c.org_id=%s and coalesce(c.is_deleted,0)=0
            order by c.project_id,c.id""",
         (ORG_ID, ORG_ID),
@@ -494,38 +512,64 @@ async def _rebuild_contract_attributions(
         return _text(resolution.project_name) or token
 
     await cur.execute(
-        """select c.id,c.contract_name,c.vendor_name,
-          c.project_id,
+        """select c.id,c.contract_name,
+          coalesce(override_vendor.vendor_name,imported_vendor.vendor_name,
+                   c.vendor_name) as vendor_name,
+          c.project_id,l.id as line_id,l.project_id as line_project_id,
           c.contract_amount,c.signed_date,c.contract_status,
           c.contracting_method,
           l.scope_cost_code,l.split_amount
         from cloud_contract_ledger c
         left join cloud_contract_ledger_lines l
           on l.org_id=c.org_id and l.contract_id=c.id and coalesce(l.is_deleted,0)=0
+        left join cloud_custom_cell_values vendor_override
+          on vendor_override.org_id=c.org_id
+         and vendor_override.view_key='contract_ledger'
+         and vendor_override.row_key=c.id
+         and vendor_override.column_key='recognized_vendor_id'
+         and coalesce(vendor_override.is_deleted,0)=0
+        left join cloud_vendor_master override_vendor
+          on override_vendor.org_id=c.org_id
+         and override_vendor.vendor_id=vendor_override.value
+         and coalesce(override_vendor.is_deleted,0)=0
+        left join cloud_vendor_master imported_vendor
+          on imported_vendor.org_id=c.org_id
+         and imported_vendor.vendor_id=c.vendor_id
+         and coalesce(imported_vendor.is_deleted,0)=0
         where c.org_id=%s and coalesce(c.is_deleted,0)=0
         order by c.id,l.id""",
         (ORG_ID,),
     )
-    contracts_by_id: dict[str, LedgerContract] = {}
+    contracts_by_key: dict[tuple[str, str], LedgerContract] = {}
     for row in await cur.fetchall():
         contract_id = _text(row.get("id"))
-        contract = contracts_by_id.get(contract_id)
-        line = (_text(row.get("scope_cost_code")), float(_decimal(row.get("split_amount"))))
+        project_name = canonical_project_name(
+            row.get("line_project_id") or row.get("project_id")
+        )
+        contract_key = (contract_id, project_name)
+        contract = contracts_by_key.get(contract_key)
         if contract is None:
             contract = LedgerContract(
                 contract_id=contract_id,
                 name=_text(row.get("contract_name")),
                 vendor=_text(row.get("vendor_name")),
-                project=canonical_project_name(row.get("project_id")),
+                project=project_name,
                 amount=float(_decimal(row.get("contract_amount"))),
                 signed_date=_text(row.get("signed_date")),
                 contract_method=_text(row.get("contracting_method")),
                 award_status=_text(row.get("contract_status")),
                 lines=[],
             )
-            contracts_by_id[contract_id] = contract
-        if line[0]:
-            contract.lines.append(line)
+            contracts_by_key[contract_key] = contract
+        scope_cost_code = _text(row.get("scope_cost_code"))
+        if (
+            _text(row.get("line_id"))
+            or scope_cost_code
+            or row.get("split_amount") is not None
+        ):
+            contract.lines.append(
+                (scope_cost_code, float(_decimal(row.get("split_amount"))))
+            )
     await cur.execute(
         """select row_id,contract_ids_json from cloud_contract_row_overrides
         where org_id=%s and coalesce(is_deleted,0)=0""",
@@ -540,7 +584,9 @@ async def _rebuild_contract_attributions(
         if not isinstance(values, list):
             raise RuntimeError("contract override JSON must be an array")
         overrides[_text(row.get("row_id"))] = [_text(value) for value in values if _text(value)]
-    matched = match_contracts(leaves, list(contracts_by_id.values()), overrides).contracts_by_row
+    matched = match_contracts(
+        leaves, list(contracts_by_key.values()), overrides
+    ).contracts_by_row
     if project_ids:
         await cur.execute(
             """delete from business_contract_attribution_rows

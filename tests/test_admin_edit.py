@@ -59,6 +59,34 @@ def test_non_admin_flow_amount_stays_readonly(loaded_window):
     assert not _is_editable(window, target.row_id, "flow_amount")
 
 
+def test_non_admin_direct_flow_amount_write_is_rejected(loaded_window, monkeypatch):
+    """A stale grid or direct callback cannot bypass the administrator boundary."""
+
+    window = loaded_window
+    _select_projects(window, ["100 Main St"])
+    target = next(
+        r for r in window._v2_dyn_grid.grid_model().rows() if getattr(r, "record_id", -1) >= 0
+    )
+    record = window._record_by_id(target.record_id)
+    old_amount = record.get("amount")
+    old_modified = set(window._v2_user_modified_cells())
+    refresh_calls = []
+    monkeypatch.setattr(window, "_v2_is_admin_user", lambda: False)
+    monkeypatch.setattr(window, "_v2_refresh_grid", lambda: refresh_calls.append(True))
+
+    window._v2_write_cell(
+        target.record_id,
+        "flow_amount",
+        "26500",
+        row_id=target.row_id,
+        old_value=old_amount,
+    )
+
+    assert record.get("amount") == old_amount
+    assert set(window._v2_user_modified_cells()) == old_modified
+    assert refresh_calls == [True]
+
+
 def test_admin_edit_flow_amount_persists_and_resplits(loaded_window):
     window = loaded_window
     _select_projects(window, ["100 Main St"])

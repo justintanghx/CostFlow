@@ -1850,6 +1850,261 @@ def test_rejected_flow_yes_override_sse_stays_visible_as_no_without_full_reload(
     assert adapter.manifest_calls == 1
 
 
+def test_flow_amount_sse_patches_every_leaf_and_revision_without_full_reload(tmp_path):
+    from costflow.services.cloud_runtime import (
+        ChangeEvent,
+        HttpCloudRuntime,
+        VerifiedSnapshotStore,
+        canonical_flow_content_hash,
+    )
+
+    scope = _scope()
+    payload = _ui_payload(
+        [
+            {
+                "id": "split-1",
+                "row_id": "split-1",
+                "record_id": 7,
+                "source_key": "speed_lark",
+                "record_key": "record-1",
+                "flow_amount": "100.00",
+                "split_amount": "40.00",
+                "flow_amount_override_revision": 4,
+            },
+            {
+                "id": "split-2",
+                "row_id": "split-2",
+                "record_id": 7,
+                "source_key": "speed_lark",
+                "record_key": "record-1",
+                "flow_amount": "100.00",
+                "split_amount": "60.00",
+                "flow_amount_override_revision": 4,
+            },
+        ]
+    )
+    for row in payload["rows"]:
+        row["field_revisions"] = {"flow_amount": 4}
+        row["field_mutations"] = {
+            "flow_amount": {
+                "entity_type": "flow_amount_override",
+                "entity_id": "7",
+                "field_key": "amount",
+                "revision_scope": "row",
+                "expected_revision": 4,
+            }
+        }
+    initial_hash = canonical_flow_content_hash(payload["rows"])
+    payload["paging"] = {
+        "cursor": "",
+        "next_cursor": "",
+        "has_more": False,
+        "page_count": 2,
+        "total_count": 2,
+        "base_total_count": 2,
+        "logical_hash": initial_hash,
+        "base_logical_hash": initial_hash,
+        "query_hash": "",
+        "full_content_hash": initial_hash,
+        "result_content_hash": initial_hash,
+    }
+    initial = _manifest("flow:r1", payload, 1, scope=scope)
+    adapter = _Adapter([initial], [_envelope(initial, payload)])
+    runtime = HttpCloudRuntime(
+        adapter,
+        cache=VerifiedSnapshotStore(tmp_path / "flow-amount-sse.sqlite", protector=_Protector()),
+    )
+    runtime.load_authoritative_snapshot(scope)
+
+    expected_rows = []
+    for source in payload["rows"]:
+        row = {**source, "values": {**source["values"]}}
+        row["values"]["flow_amount"] = "125.00"
+        expected_rows.append(row)
+    updated_hash = canonical_flow_content_hash(expected_rows)
+    invalidation_version = runtime._mark_scope_invalidated(scope)
+    event = ChangeEvent(
+        sequence=2,
+        scope=scope,
+        revision="flow:r2",
+        content_hash="flow-payload-r2",
+        event_type="mutation",
+        entity_type="flow_amount_override",
+        entity_id="7",
+        field_key="flow_amount",
+        payload={
+            "record_id": 7,
+            "flow_amount": "125.00",
+            "authoritative_revision": 5,
+            "_snapshot_manifest": {
+                "scope_key": scope.project_id,
+                "view_key": scope.view_key,
+                "revision": "flow:r2",
+                "content_hash": "flow-payload-r2",
+                "event_sequence": 2,
+                "state": "ready",
+                "presentation_contract_version": initial.presentation_contract_version,
+                "missing_requirements": [],
+                "total_count": 2,
+                "full_content_hash": updated_hash,
+                "logical_hash": updated_hash,
+                "authoritative_footer": {
+                    "row_count": 2,
+                    "total_count": 2,
+                    "values": {"flow_amount": 125.0, "split_amount": 100.0},
+                },
+            },
+        },
+    )
+
+    updated = runtime._try_apply_complete_flow_event(
+        scope,
+        event,
+        invalidation_version=invalidation_version,
+    )
+
+    assert updated is not None
+    assert len(updated.payload["incremental_rows"]) == 2
+    assert {
+        row["values"]["flow_amount"] for row in updated.payload["rows"]
+    } == {"125.00"}
+    assert {
+        row["values"]["flow_amount_override_revision"]
+        for row in updated.payload["rows"]
+    } == {5}
+    assert {
+        row["field_revisions"]["flow_amount"] for row in updated.payload["rows"]
+    } == {5}
+    assert {
+        row["field_mutations"]["flow_amount"]["expected_revision"]
+        for row in updated.payload["rows"]
+    } == {5}
+    assert updated.payload["incremental_verified"] is True
+    assert adapter.manifest_calls == 1
+
+
+def test_split_amount_sse_patches_leaf_and_row_revision_without_full_reload(tmp_path):
+    from costflow.services.cloud_runtime import (
+        ChangeEvent,
+        HttpCloudRuntime,
+        VerifiedSnapshotStore,
+        canonical_flow_content_hash,
+    )
+
+    scope = _scope()
+    payload = _ui_payload(
+        [
+            {
+                "id": "split-1",
+                "row_id": "split-1",
+                "record_id": 7,
+                "source_key": "speed_lark",
+                "record_key": "record-1",
+                "flow_amount": "100.00",
+                "split_amount": "100.00",
+            }
+        ]
+    )
+    row = payload["rows"][0]
+    row["row_key"] = "split-1"
+    row["entity_type"] = "split_row"
+    row["entity_id"] = "split-1"
+    row["row_revision"] = 1
+    row["field_revisions"] = {
+        "split_amount": 1,
+        "recognized_project_name": 1,
+    }
+    row["field_mutations"] = {
+        field: {
+            "entity_type": "split_row",
+            "entity_id": "split-1",
+            "field_key": field,
+            "revision_scope": "row",
+            "expected_revision": 1,
+        }
+        for field in ("split_amount", "recognized_project_name")
+    }
+    initial_hash = canonical_flow_content_hash(payload["rows"])
+    payload["paging"] = {
+        "cursor": "",
+        "next_cursor": "",
+        "has_more": False,
+        "page_count": 1,
+        "total_count": 1,
+        "base_total_count": 1,
+        "logical_hash": initial_hash,
+        "base_logical_hash": initial_hash,
+        "query_hash": "",
+        "full_content_hash": initial_hash,
+        "result_content_hash": initial_hash,
+    }
+    initial = _manifest("flow:r1", payload, 1, scope=scope)
+    adapter = _Adapter([initial], [_envelope(initial, payload)])
+    runtime = HttpCloudRuntime(
+        adapter,
+        cache=VerifiedSnapshotStore(tmp_path / "split-amount-sse.sqlite", protector=_Protector()),
+    )
+    runtime.load_authoritative_snapshot(scope)
+
+    expected_row = {**row, "values": {**row["values"], "split_amount": "75.00"}}
+    updated_hash = canonical_flow_content_hash([expected_row])
+    invalidation_version = runtime._mark_scope_invalidated(scope)
+    event = ChangeEvent(
+        sequence=2,
+        scope=scope,
+        revision="flow:r2",
+        content_hash="flow-payload-r2",
+        event_type="mutation",
+        entity_type="split_row",
+        entity_id="split-1",
+        field_key="split_amount",
+        payload={
+            "row_id": "split-1",
+            "split_amount": "75.00",
+            "revision": 2,
+            "_snapshot_manifest": {
+                "scope_key": scope.project_id,
+                "view_key": scope.view_key,
+                "revision": "flow:r2",
+                "content_hash": "flow-payload-r2",
+                "event_sequence": 2,
+                "state": "ready",
+                "presentation_contract_version": initial.presentation_contract_version,
+                "missing_requirements": [],
+                "total_count": 1,
+                "full_content_hash": updated_hash,
+                "logical_hash": updated_hash,
+                "authoritative_footer": {
+                    "row_count": 1,
+                    "total_count": 1,
+                    "values": {"flow_amount": 100.0, "split_amount": 75.0},
+                },
+            },
+        },
+    )
+
+    updated = runtime._try_apply_complete_flow_event(
+        scope,
+        event,
+        invalidation_version=invalidation_version,
+    )
+
+    assert updated is not None
+    updated_row = updated.payload["rows"][0]
+    assert updated_row["values"]["split_amount"] == "75.00"
+    assert updated_row["row_revision"] == 2
+    assert updated_row["field_revisions"] == {
+        "split_amount": 2,
+        "recognized_project_name": 2,
+    }
+    assert {
+        descriptor["expected_revision"]
+        for descriptor in updated_row["field_mutations"].values()
+    } == {2}
+    assert updated.payload["incremental_verified"] is True
+    assert adapter.manifest_calls == 1
+
+
 def test_verified_snapshot_store_roundtrips_a_verified_empty_flow_page(tmp_path):
     from costflow.services.cloud_runtime import VerifiedSnapshotStore
 

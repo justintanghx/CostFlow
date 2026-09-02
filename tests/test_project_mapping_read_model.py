@@ -35,7 +35,11 @@ class _Runner:
                     "revision": 1,
                 }
             ]
-        if "from cloud_cost_code_dict" in normalized:
+        if (
+            "from cloud_cost_code_dict" in normalized
+            and "from cloud_worker_master" not in normalized
+            and "from cloud_contract_ledger_lines" not in normalized
+        ):
             if "max(revision)" in normalized:
                 return [{"revision": 7, "generated_at": "2026-07-11T12:00:00+00:00"}]
             return [
@@ -63,6 +67,7 @@ class _Runner:
                         "flow_generated_at": "2026-07-11T12:01:00+00:00",
                         "vendor_resolution_revision": 5,
                         "vendor_resolution_batch_row_count": 3,
+                        "vendor_master_revision": 0,
                     }
                 ]
             if "max(revision)" in normalized:
@@ -76,6 +81,7 @@ class _Runner:
                     "day_rate": 400,
                     "hour_rate": 50,
                     "scope_cost_code": "01-00-0010",
+                    "scope_cost_code_description": "Concrete",
                     "revision": 5,
                     "updated_at": "2026-07-11T12:00:00+00:00",
                 }
@@ -202,11 +208,19 @@ class _Runner:
                     "contract_id": "contract-1",
                     "project_id": "project-allowed",
                     "scope_cost_code": "01-00-0010",
+                    "scope_cost_code_description": "Concrete",
                     "split_amount": 100,
                     "revision": 3,
                     "updated_at": "2026-07-11T12:00:00+00:00",
                 }
             ]
+        if (
+            "from cloud_custom_cell_values" in normalized
+            and "view_key='contract_ledger'" in normalized
+            and "column_key='recognized_vendor_id'" in normalized
+            and "max(revision)" in normalized
+        ):
+            return [{"revision": 0}]
         if "from cloud_contract_ledger" in normalized:
             if "max(revision)" in normalized:
                 return [{"revision": 3, "generated_at": "2026-07-11T12:00:00+00:00"}]
@@ -426,6 +440,7 @@ def test_a8_global_read_models_are_revisioned_keyset_ready_and_cacheable() -> No
         "worker": 5,
         "flow": 9,
         "vendor_resolution": 5,
+        "vendor_master": 0,
     }
     assert workers.json()["snapshot_version"] == worker_payload["projection_revision"]
     assert worker_payload["rows"][0]["worker_name"] == "Jane"
@@ -468,6 +483,7 @@ def test_a8_project_read_models_are_scoped_cacheable_and_desktop_consumable() ->
             "contract_amount": 100,
             "project_id": "project-allowed",
             "scope_cost_code": "01-00-0010",
+            "scope_cost_code_description": "Concrete",
             "split_amount": 100,
             "revision": 3,
             "updated_at": "2026-07-11T12:00:00+00:00",

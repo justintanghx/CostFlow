@@ -57,7 +57,7 @@ class LeafKey:
     row_id: str
     code: str = ""  # 裸识别Cost Code(未识别时兜底原码)
     project: str = ""  # 识别项目名称
-    vendor: str = ""  # 识别收款单位名称
+    vendor: str = ""  # 识别供应商名称
     amount: float = 0.0  # split_amount
     detail: str = ""  # 流程详情文本(多候选兜底)
 

@@ -9,8 +9,10 @@ import os
 import tempfile
 import unittest
 
+from costflow import ui_colors
 from costflow.cost_code import CostCodeEntry, CostCodeIndex
-from costflow.db import ContractLedgerDAO, open_db
+from costflow.db import ContractLedgerDAO, MasterDataMirrorDAO, open_db
+from costflow.project_map import VendorIndex, VendorResolver, make_vendor
 
 
 def _index():
@@ -190,6 +192,38 @@ class ContractLedgerDAOTest(unittest.TestCase):
         # 不再存原始地址串; 显示列(上一行)仍是项目名。
         self.assertEqual(rows[0].raw_cells.get("split_project_raw"), "S0042")
 
+    def test_build_rows_unmatched_scope_codes_keep_raw_identity_and_show_yellow(self):
+        from costflow.views.presenter import build_contract_ledger_rows
+
+        idx = CostCodeIndex([CostCodeEntry("07-00-0010", "")])
+        cid = self.dao.upsert_contract(
+            "local", contract_name="Unknown codes", contract_amount=2, project_id="S0014"
+        )
+        for code in ("99-99-9999", "07-00-0010"):
+            self.dao.upsert_line(
+                "local",
+                cid,
+                scope_cost_code=code,
+                split_amount=1,
+                project_id="S0014",
+                raw_json=json.dumps({"user_edited": True}),
+            )
+
+        rows = build_contract_ledger_rows(self.db, cost_codes=idx)
+
+        assert [row.cells["led_scope_code"] for row in rows] == [
+            "99-99-9999",
+            "07-00-0010",
+        ]
+        assert [row.raw_cells["scope_cost_code"] for row in rows] == [
+            "99-99-9999",
+            "07-00-0010",
+        ]
+        assert [row.cell_backgrounds.get("led_scope_code") for row in rows] == [
+            ui_colors.RECOGNITION_UNMATCHED,
+            ui_colors.RECOGNITION_UNMATCHED,
+        ]
+
     def test_build_rows_resolves_address_to_project_code_for_scope_filter(self):
         # #17(owner 2026-06-18): 真实场景 —— 台账明细 project_id 存的是**纯地址串**(= S0042 的项目名),
         # 而项目级范围过滤拿的是编码 {"S0042"}。修复后 build 把地址解析成编码存进 split_project_raw/
@@ -297,7 +331,7 @@ class ContractLedgerDAOTest(unittest.TestCase):
         )  # 保留原 section
 
     def test_build_rows_recognized_vendor_column(self):
-        # 识别收款单位 = VendorResolver 归一标准供应商名(认出 → 标准名; 认不出 → 原名)。
+        # 识别供应商名称 = VendorResolver 归一标准供应商名(认出 → 标准名; 认不出 → 原名)。
         from costflow.views.presenter import build_contract_ledger_rows
 
         class _StubVRes:
@@ -320,6 +354,133 @@ class ContractLedgerDAOTest(unittest.TestCase):
         )
         rows = build_contract_ledger_rows(self.db, vendor_resolver=_StubVResolver())
         self.assertEqual(rows[0].cells.get("led_recognized_vendor"), "ACME Inc")
+
+    def test_recognized_vendor_override_is_independent_and_unmatched_raw_name_is_yellow(self):
+        from costflow.views.presenter import build_contract_ledger_rows
+
+        MasterDataMirrorDAO(self.db).upsert_vendor(
+            "local",
+            "vendor-uid-1",
+            "Cailong Li",
+            vendor_number="VEN-0681",
+        )
+        vendors = VendorIndex(
+            [make_vendor("vendor-uid-1", "Cailong Li", vendor_number="VEN-0681")]
+        )
+        resolved_id = self.dao.upsert_contract(
+            "local",
+            contract_name="Resolved contract",
+            vendor_name="Raw Contract Supplier",
+            project_id="S0014",
+        )
+        self.dao.upsert_contract(
+            "local",
+            contract_name="Unmatched contract",
+            vendor_name="ABC",
+            project_id="S0014",
+        )
+        self.db.execute(
+            """
+            INSERT INTO cloud_custom_cell_values(
+                org_id,view_key,row_key,column_key,value,revision,is_deleted
+            ) VALUES('local','contract_ledger',?,'recognized_vendor_id',?,1,0)
+            """,
+            (resolved_id, "vendor-uid-1"),
+        )
+
+        rows = build_contract_ledger_rows(
+            self.db,
+            vendor_resolver=VendorResolver(vendors),
+        )
+        by_scope = {row.cells.get("led_scope"): row for row in rows}
+        resolved = by_scope["Resolved contract"]
+        unmatched = by_scope["Unmatched contract"]
+
+        self.assertEqual(resolved.cells["led_vendor_name"], "Raw Contract Supplier")
+        self.assertEqual(resolved.cells["led_recognized_vendor"], "Cailong Li")
+        self.assertNotIn("VEN-0681", resolved.cells["led_recognized_vendor"])
+        self.assertEqual(resolved.raw_cells["recognized_vendor_id"], "vendor-uid-1")
+        self.assertEqual(resolved.raw_cells["recognized_vendor_state"], "user")
+        self.assertEqual(
+            resolved.cell_backgrounds["led_recognized_vendor"],
+            ui_colors.USER_MODIFIED,
+        )
+
+        self.assertEqual(unmatched.cells["led_recognized_vendor"], "ABC")
+        self.assertEqual(
+            unmatched.cell_backgrounds["led_recognized_vendor"],
+            ui_colors.RECOGNITION_UNMATCHED,
+        )
+
+    def test_edit_recognized_vendor_saves_only_independent_master_identity(self):
+        MasterDataMirrorDAO(self.db).upsert_vendor(
+            "local",
+            "vendor-uid-1",
+            "Cailong Li",
+            vendor_number="VEN-0681",
+        )
+        cid = self.dao.upsert_contract(
+            "local",
+            contract_name="Vendor override contract",
+            vendor_name="Raw Contract Supplier",
+            project_id="S0014",
+        )
+        w = self._stub_window()
+        w._costflow_vendors = VendorIndex(
+            [make_vendor("vendor-uid-1", "Cailong Li", vendor_number="VEN-0681")]
+        )
+        enqueued = []
+        w._v2_enqueue_sync = lambda *args: enqueued.append(args)
+        w._v2_log_field_edit = lambda **_kwargs: None
+
+        w._v2_save_contract_ledger_field(
+            f"ledger-{cid}::",
+            "led_recognized_vendor",
+            "Raw Contract Supplier",
+            "Cailong Li",
+        )
+
+        contract = next(c for c in self.dao.list_contracts("local") if str(c["id"]) == cid)
+        self.assertEqual(contract["vendor_name"], "Raw Contract Supplier")
+        override = self.db.fetchone(
+            """SELECT value FROM cloud_custom_cell_values
+            WHERE org_id='local' AND view_key='contract_ledger'
+              AND row_key=? AND column_key='recognized_vendor_id'""",
+            (cid,),
+        )
+        self.assertIsNotNone(override)
+        self.assertEqual(override["value"], "vendor-uid-1")
+        self.assertTrue(enqueued)
+        self.assertEqual(enqueued[-1][0], "custom_cell_value")
+
+        from costflow.services.contract_index import load_ledger_contracts
+
+        loaded = load_ledger_contracts(
+            self.db,
+            "local",
+            project_canon=lambda value: str(value or ""),
+        )
+        self.assertEqual(loaded[0].vendor, "Cailong Li")
+
+        # FieldEditCommand undo writes the previous displayed value back.  For
+        # the first override that value is the unmatched source supplier, so
+        # undo must clear the independent override instead of rejecting it or
+        # rewriting the source contract field.
+        w._v2_save_contract_ledger_field(
+            f"ledger-{cid}::",
+            "led_recognized_vendor",
+            "Cailong Li",
+            "Raw Contract Supplier",
+        )
+        cleared = self.db.fetchone(
+            """SELECT is_deleted FROM cloud_custom_cell_values
+            WHERE org_id='local' AND view_key='contract_ledger'
+              AND row_key=? AND column_key='recognized_vendor_id'""",
+            (cid,),
+        )
+        self.assertEqual(int(cleared["is_deleted"]), 1)
+        contract = next(c for c in self.dao.list_contracts("local") if str(c["id"]) == cid)
+        self.assertEqual(contract["vendor_name"], "Raw Contract Supplier")
 
     def test_build_rows_brand_new_contract_renders_single_editable_row(self):
         from costflow.views.presenter import build_contract_ledger_rows

@@ -36,7 +36,8 @@ class ToolbarI18nTest(unittest.TestCase):
         self.tb.retranslate()
         texts = [a.text() for a, _ in self.tb._i18n_actions]
         self.assertIn("Export Current View (Excel)", texts)
-        self.assertIn("Show Split Rows", texts)
+        self.assertNotIn("Show Split Rows", texts)
+        self.assertIn("Open All Split Rows of Current Project", texts)
         self.assertNotIn("Upload Changes to Cloud", texts)
 
     def test_counter_format_follows_language(self):
@@ -50,9 +51,10 @@ class ToolbarI18nTest(unittest.TestCase):
     def test_split_tooltip_language(self):
         set_language("en")
         self.tb.set_split_rows_hidden(True)
-        self.assertIn("hidden", self.tb.btn_hide_splits.toolTip())
+        self.assertIn("split leaves only", self.tb.btn_hide_splits.toolTip())
         self.tb.set_split_rows_hidden(False)
-        self.assertIn("shown", self.tb.btn_hide_splits.toolTip())
+        self.assertTrue(self.tb.btn_hide_splits.isChecked())
+        self.assertIn("split leaves only", self.tb.btn_hide_splits.toolTip())
 
 
 if __name__ == "__main__":

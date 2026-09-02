@@ -38,7 +38,6 @@ from ..db import Database, SplitCacheMetaDAO, SplitRowDAO
 from ..recovery.legacy_split_flow_runtime import SQLITE_FLOW_SOURCE
 from ..split_engine import SplitEngine, SplitRow
 
-
 log = logging.getLogger(__name__)
 
 
@@ -90,7 +89,7 @@ _FINGERPRINT_PREFIX_BYTES = 1 * 1024 * 1024  # 1 MB
 # 不出时, 用科目释义中英文释义(scope_en/scope_zh)+短名的关键词/词组加权重叠保守补一个码(高精度,
 # 宁缺毋滥)。**必须 +1** 否则旧库 hydrate 旧 unmatched, 看不到新增识别(owner 须重开 app 全量重拆)。
 # v18(owner 2026-06-20 合同口径): 流程识别码「向合同对齐」(SplitEngine.set_contract_index + _align_to_
-# contract): 流程在同二/一级有已签合同且识别收款单位匹配 → 调码到合同叶子(承诺口径取大不双计的前提)。
+# contract): 流程在同二/一级有已签合同且识别供应商名称匹配 → 调码到合同叶子(承诺口径取大不双计的前提)。
 # 识别结果变化, **必须 +1** 强制全量重拆(否则旧库 hydrate 未对齐的旧码, 承诺口径会双计)。
 # v19(owner 2026-06-21「显性所算」): 合同归属码不再按承包方式换码(recognize_contract_leaf_code 去掉
 # 0010/0020/0030 换码)→ 合同对齐目标 = 登记码本身。受影响合同(段码登记被旧规则挪到 -0030 的)对齐
@@ -186,9 +185,9 @@ def _cost_code_dict_fingerprint(db: Database) -> str:
 
 
 def _contract_ledger_fingerprint(db: Database) -> str:
-    """合同台账(cloud_contract_ledger + _lines)的廉价指纹: count + max(updated_at)。
+    """合同台账、明细和识别供应商覆盖的廉价指纹: count + max(updated_at)。
 
-    合同口径(owner 2026-06-20): 流程识别码「向合同对齐」以台账(已签合同/识别叶子/识别收款单位)为输入,
+    合同口径(owner 2026-06-20): 流程识别码「向合同对齐」以台账(已签合同/识别叶子/识别供应商名称)为输入,
     烘焙进 split_rows.recognized_cost_code。台账导入/增删改(改范围/承包方式/供应商/投标状态)后必须让
     流程对齐失效重拆, 否则旧库 hydrate 旧的未对齐码、承诺口径取大失准。纳入拆分指纹即可台账变更后下次
     开 app 自动重拆。"""
@@ -202,6 +201,16 @@ def _contract_ledger_fingerprint(db: Database) -> str:
             f"FROM {tbl} WHERE COALESCE(is_deleted, 0) = 0"
         )
         parts.append(f"{int(row['n'] or 0)}:{row['mx']}" if row else "0")
+    if _table_exists(db, "cloud_custom_cell_values"):
+        row = db.fetchone_ro(
+            """SELECT COUNT(*) AS n, COALESCE(MAX(updated_at), 0) AS mx
+            FROM cloud_custom_cell_values
+            WHERE view_key='contract_ledger' AND column_key='recognized_vendor_id'
+              AND COALESCE(is_deleted,0)=0"""
+        )
+        parts.append(f"{int(row['n'] or 0)}:{row['mx']}" if row else "0")
+    else:
+        parts.append("0")
     return ",".join(parts)
 
 
@@ -209,7 +218,7 @@ def _master_data_fingerprint(db: Database) -> str:
     """项目/供应商主数据(+别名映射)的廉价指纹: 各表 count + max(updated_at)。
 
     审计 H5: 承诺索引(build_contract_index)的输出除台账/字典外, 还依赖 ProjectResolver/VendorResolver
-    (归一项目名做去重、识别收款单位、流程向合同 align)。承诺缓存若只认台账/字典指纹, 改供应商别名/主数据
+    (归一项目名做去重、识别供应商名称、流程向合同 align)。承诺缓存若只认台账/字典指纹, 改供应商别名/主数据
     或项目主数据后指纹不变 → 返回旧承诺/旧对齐口径, 直到台账或字典被碰或重开 app。纳入本指纹即让主数据
     变更也使承诺缓存失效。"""
     parts = []

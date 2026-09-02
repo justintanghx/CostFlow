@@ -101,6 +101,7 @@ class _Cursor:
         mature_roots: list[dict[str, Any]] | None = None,
         vendors: list[dict[str, Any]] | None = None,
         contracts: list[dict[str, Any]] | None = None,
+        workers: list[dict[str, Any]] | None = None,
     ) -> None:
         self.sources = sources
         self.projects = projects
@@ -110,6 +111,7 @@ class _Cursor:
         self.mature_roots = list(mature_roots or [])
         self.vendors = list(vendors or [])
         self.contracts = list(contracts or [])
+        self.workers = list(workers or [])
         self.calls: list[tuple[str, tuple[Any, ...]]] = []
         self.current_sql = ""
         self.rowcount = 1
@@ -149,6 +151,8 @@ class _Cursor:
             return self.vendors
         if "from cloud_contract_ledger contract" in normalized:
             return self.contracts
+        if "from cloud_worker_master" in normalized:
+            return self.workers
         if "from split_rows" in normalized:
             if "parent_row_id is null" in normalized:
                 return self.mature_roots
@@ -1310,7 +1314,7 @@ def test_cost_code_scan_propagates_job_and_existing_source_progress_interval(
     assert captured["progress_total"] == 1
 
 
-def test_one_modified_leaf_preserves_unmodified_siblings_in_the_manual_tree() -> None:
+def test_amount_only_modified_leaf_refreshes_automatic_recognition() -> None:
     source = _source_row()
     record_id = record_id_for_key(source["record_key"])
     automatic = _oracle_rows(source)
@@ -1364,10 +1368,11 @@ def test_one_modified_leaf_preserves_unmodified_siblings_in_the_manual_tree() ->
     edited_row = next(row for row in persisted if row["row_id"] == edited.row_id)
     assert edited_row["is_user_modified"] is True
     assert edited_row["split_basis"] == "人工拆分"
-    assert edited_row["recognized_project_id"] == "stale-project"
-    assert edited_row["recognized_project_name"] == "Stale Project"
-    assert edited_row["recognized_cost_code"] == "99-99-9999"
-    assert edited_row["recognized_cost_code_desc"] == "Stale Cost Code"
+    assert edited_row["split_amount"] == 40
+    assert edited_row["recognized_project_id"] == edited.recognized_project_id
+    assert edited_row["recognized_project_name"] == edited.recognized_project_name
+    assert edited_row["recognized_cost_code"] == edited.recognized_cost_code
+    assert edited_row["recognized_cost_code_desc"] == edited.recognized_cost_code_desc
     assert sum(not row["is_user_modified"] for row in persisted) == len(automatic) - 1
 
 
@@ -1863,7 +1868,160 @@ def test_real_projection_loop_realigns_automatic_cost_code_to_unique_signed_cont
     assert {row.recognized_cost_code for row in leaf_rows} == {"01-00-0020"}
 
 
-def test_worker_source_payload_includes_business_input_and_excludes_transient_metadata() -> None:
+def test_total_flow_fills_blank_cost_code_from_unique_recognized_worker_code() -> None:
+    source = {
+        **_source_row(),
+        "record_key": "speed::worker-attribution",
+        "sw_cost_code": "",
+        "desc_cost_code": "",
+        "desc_details": "",
+        "desc_reason": "",
+        "payee": "Cailong Li",
+    }
+    project_rows = [_project_rows()[0]]
+    _project_index, identities = _project_recognition_authority_from_rows(project_rows)
+
+    projected = _project_automatic_chunk(
+        (
+            [(0, source)],
+            project_rows,
+            _cost_code_rows(),
+            [
+                {
+                    "vendor_id": "vendor-cailong",
+                    "vendor_number": "VEN-0681",
+                    "vendor_name": "Cailong Li",
+                }
+            ],
+            [],
+            identities,
+            9,
+            None,
+            None,
+            [
+                {
+                    "id": "worker-cailong-framing",
+                    "worker_name": "Cai Li Import",
+                    "labor_trade": "Framing",
+                    "scope_cost_code": "01-00-0020",
+                    "raw_json": {"recognized_name": "Cailong Li"},
+                }
+            ],
+        )
+    )
+
+    leaf_rows = [row for _index, rows in projected for row in rows if row.is_leaf]
+    assert {row.recognized_cost_code for row in leaf_rows} == {"01-00-0020"}
+    assert {row.recognized_cost_code_state for row in leaf_rows} == {"confirmed"}
+
+
+def test_rebuild_persists_unique_worker_cost_code_from_total_flow_authority() -> None:
+    source = {
+        **_source_row(),
+        "record_key": "speed::worker-authority-rebuild",
+        "sw_cost_code": "",
+        "desc_cost_code": "",
+        "desc_details": "",
+        "desc_reason": "",
+        "payee": "Cailong Li",
+    }
+    cursor = _Cursor(
+        sources=[source],
+        projects=[_project_rows()[0]],
+        cost_codes=_cost_code_rows(),
+        vendors=[
+            {
+                "vendor_id": "vendor-cailong",
+                "vendor_number": "VEN-0681",
+                "vendor_name": "Cailong Li",
+            }
+        ],
+        workers=[
+            {
+                "id": "worker-cailong-framing",
+                "worker_name": "Cai Li Import",
+                "labor_trade": "Framing",
+                "scope_cost_code": "01-00-0020",
+                "raw_json": {"recognized_name": "Cailong Li"},
+            }
+        ],
+    )
+
+    asyncio.run(
+        rebuild_flow_projection(
+            cursor,
+            {
+                "job_id": "job-worker-authority-rebuild",
+                "job_type": "rebuild_split_rows",
+                "source_key": source["source_key"],
+                "source_batch_id": source["source_batch_id"],
+            },
+        )
+    )
+
+    leaf_rows = [
+        row
+        for row in _inserted_rows(cursor, "business_flow_projection_leaf_rows")
+        if row["is_leaf"]
+    ]
+    assert {row["recognized_cost_code"] for row in leaf_rows} == {"01-00-0020"}
+
+
+def test_total_flow_does_not_guess_worker_cost_code_when_worker_has_multiple_codes() -> None:
+    source = {
+        **_source_row(),
+        "record_key": "speed::worker-multiple-codes",
+        "sw_cost_code": "",
+        "desc_cost_code": "",
+        "desc_details": "",
+        "desc_reason": "",
+        "payee": "Cailong Li",
+    }
+    project_rows = [_project_rows()[0]]
+    _project_index, identities = _project_recognition_authority_from_rows(project_rows)
+    worker_rows = [
+        {
+            "id": "worker-cailong-framing",
+            "worker_name": "Cai Li Import",
+            "labor_trade": "Framing",
+            "scope_cost_code": "01-00-0010",
+            "raw_json": {"recognized_name": "Cailong Li"},
+        },
+        {
+            "id": "worker-cailong-material",
+            "worker_name": "Cai Li Import",
+            "labor_trade": "Materials",
+            "scope_cost_code": "01-00-0020",
+            "raw_json": {"recognized_name": "Cailong Li"},
+        },
+    ]
+
+    projected = _project_automatic_chunk(
+        (
+            [(0, source)],
+            project_rows,
+            _cost_code_rows(),
+            [
+                {
+                    "vendor_id": "vendor-cailong",
+                    "vendor_number": "VEN-0681",
+                    "vendor_name": "Cailong Li",
+                }
+            ],
+            [],
+            identities,
+            9,
+            None,
+            None,
+            worker_rows,
+        )
+    )
+
+    leaf_rows = [row for _index, rows in projected for row in rows if row.is_leaf]
+    assert {row.recognized_cost_code for row in leaf_rows} == {""}
+
+
+def test_worker_source_payload_applies_only_permitted_business_overrides() -> None:
     source = _source_row()
     record_id = record_id_for_key(source["record_key"])
     cursor = _Cursor(
@@ -1873,6 +2031,21 @@ def test_worker_source_payload_includes_business_input_and_excludes_transient_me
         overrides=[
             {"record_id": record_id, "column": "amount", "value": "700"},
             {"record_id": record_id, "column": "payee", "value": "Edited Vendor"},
+            {
+                "record_id": record_id,
+                "column": "desc_project",
+                "value": "Software-overridden project",
+            },
+            {
+                "record_id": record_id,
+                "column": "sw_project_addr",
+                "value": "Legacy recognized project override",
+            },
+            {
+                "record_id": record_id,
+                "column": "sw_cost_code",
+                "value": "99-99-9999 Legacy override",
+            },
             {"record_id": record_id, "column": "include_in_dynamic", "value": "no"},
         ],
     )
@@ -1883,7 +2056,6 @@ def test_worker_source_payload_includes_business_input_and_excludes_transient_me
     expected.update(
         {
             "amount": "700",
-            "payee": "Edited Vendor",
             "_amount_override_applied": True,
         }
     )

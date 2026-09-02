@@ -1651,6 +1651,15 @@ class HttpCloudRuntime:
         if not authoritative_footer:
             return None
         changed_rows: dict[str, dict[str, Any]] = {}
+        replacement_lines: dict[int, bytes] = {}
+
+        def register_replacement(position: int, row: dict[str, Any]) -> None:
+            rows[position] = row
+            replacement_lines[position] = (
+                base64.b64encode(_canonical_flow_row_bytes(row)) + b"\n"
+            )
+            changed_rows[str(row.get("row_key") or "")] = row
+
         if event.entity_type == "cell_state" and event.field_key == "include_in_dynamic":
             authoritative = event_payload
             try:
@@ -1664,7 +1673,6 @@ class HttpCloudRuntime:
                 return None
             raw_override = str(authoritative.get("value") or "").strip()
             revision = int(authoritative.get("revision") or event.revision or 0)
-            replacement_lines: dict[int, bytes] = {}
             for position in positions:
                 row = dict(source_rows[position])
                 values = dict(row.get("values") or {})
@@ -1695,33 +1703,101 @@ class HttpCloudRuntime:
                     descriptor["expected_revision"] = revision
                     mutations["include_in_dynamic"] = descriptor
                     row["field_mutations"] = mutations
-                rows[position] = row
-                replacement_lines[position] = (
-                    base64.b64encode(_canonical_flow_row_bytes(row)) + b"\n"
+                register_replacement(position, row)
+        elif event.entity_type == "flow_amount_override" and event.field_key in {
+            "amount",
+            "flow_amount",
+        }:
+            authoritative = event_payload
+            try:
+                record_id = int(authoritative.get("record_id") or 0)
+                revision = int(
+                    authoritative.get("authoritative_revision")
+                    or event.revision
+                    or 0
                 )
-                changed_rows[str(row.get("row_key") or "")] = row
-            content_blob = bytes(inventory["content_blob"])
-            content_ranges = list(inventory["content_ranges"])
-            parts: list[bytes] = []
-            previous_end = 0
-            for position in sorted(replacement_lines):
-                start, end = content_ranges[position]
-                parts.extend((content_blob[previous_end:start], replacement_lines[position]))
-                previous_end = end
-            parts.append(content_blob[previous_end:])
-            updated_content_blob = b"".join(parts)
-            if hashlib.sha256(updated_content_blob).hexdigest() != manifest.full_content_hash:
+            except (TypeError, ValueError):
                 return None
-            line_lengths = [end - start for start, end in content_ranges]
-            for position, encoded in replacement_lines.items():
-                line_lengths[position] = len(encoded)
-            content_ranges = []
-            content_offset = 0
-            for line_length in line_lengths:
-                content_ranges.append((content_offset, content_offset + line_length))
-                content_offset += line_length
+            if record_id <= 0 or revision <= 0 or authoritative.get("flow_amount") is None:
+                return None
+            positions = list(inventory["record_positions"].get(record_id) or ())
+            if not positions:
+                return None
+            for position in positions:
+                row = dict(source_rows[position])
+                values = dict(row.get("values") or {})
+                values["flow_amount"] = authoritative["flow_amount"]
+                values["flow_amount_override_revision"] = revision
+                row["values"] = values
+                field_revisions = dict(row.get("field_revisions") or {})
+                field_revisions["flow_amount"] = revision
+                row["field_revisions"] = field_revisions
+                mutations = dict(row.get("field_mutations") or {})
+                descriptor = dict(mutations.get("flow_amount") or {})
+                if descriptor:
+                    descriptor["expected_revision"] = revision
+                    mutations["flow_amount"] = descriptor
+                    row["field_mutations"] = mutations
+                register_replacement(position, row)
+        elif event.entity_type == "split_row" and event.field_key == "split_amount":
+            authoritative = event_payload
+            row_id = str(authoritative.get("row_id") or event.entity_id or "").strip()
+            if not row_id or (
+                str(event.entity_id or "").strip()
+                and str(event.entity_id).strip() != row_id
+            ):
+                return None
+            position = inventory["row_positions"].get(row_id)
+            try:
+                revision = int(authoritative.get("revision") or event.revision or 0)
+            except (TypeError, ValueError):
+                return None
+            if position is None or revision <= 0 or authoritative.get("split_amount") is None:
+                return None
+            row = dict(source_rows[position])
+            values = dict(row.get("values") or {})
+            values["split_amount"] = authoritative["split_amount"]
+            row["values"] = values
+            row["row_revision"] = revision
+            field_revisions = dict(row.get("field_revisions") or {})
+            mutations = dict(row.get("field_mutations") or {})
+            for field_name, raw_descriptor in tuple(mutations.items()):
+                descriptor = dict(raw_descriptor) if isinstance(raw_descriptor, Mapping) else {}
+                if (
+                    str(descriptor.get("entity_type") or "") == "split_row"
+                    and str(descriptor.get("entity_id") or "") == row_id
+                    and str(descriptor.get("revision_scope") or "row").casefold()
+                    == "row"
+                ):
+                    descriptor["expected_revision"] = revision
+                    mutations[field_name] = descriptor
+                    field_revisions[field_name] = revision
+            field_revisions["split_amount"] = revision
+            row["field_revisions"] = field_revisions
+            row["field_mutations"] = mutations
+            register_replacement(position, row)
         else:
             return None
+        content_blob = bytes(inventory["content_blob"])
+        content_ranges = list(inventory["content_ranges"])
+        parts: list[bytes] = []
+        previous_end = 0
+        for position in sorted(replacement_lines):
+            start, end = content_ranges[position]
+            parts.extend((content_blob[previous_end:start], replacement_lines[position]))
+            previous_end = end
+        parts.append(content_blob[previous_end:])
+        updated_content_blob = b"".join(parts)
+        if hashlib.sha256(updated_content_blob).hexdigest() != manifest.full_content_hash:
+            return None
+        line_lengths = [end - start for start, end in content_ranges]
+        for position, encoded in replacement_lines.items():
+            line_lengths[position] = len(encoded)
+        content_ranges = []
+        content_offset = 0
+        for line_length in line_lengths:
+            content_ranges.append((content_offset, content_offset + line_length))
+            content_offset += line_length
         payload = dict(current.payload)
         payload["rows"] = rows
         payload["complete"] = True
@@ -2742,6 +2818,13 @@ def _canonical_flow_row_bytes(raw: Mapping[str, Any]) -> bytes:
             return values.get(private_name)
         return row.get(field_name, values.get(field_name))
 
+    def cost_code_display(code_value: Any, description_value: Any) -> str:
+        code = str(code_value or "").strip()
+        description = str(description_value or "").strip()
+        if not code or not description or code.endswith(f" {description}"):
+            return code
+        return f"{code} {description}"
+
     serialized = bytearray()
     for field_name in FLOW_CANONICAL_CONTENT_FIELDS:
         if field_name == "row_key":
@@ -2764,29 +2847,42 @@ def _canonical_flow_row_bytes(raw: Mapping[str, Any]) -> bytes:
             if isinstance(value, (list, tuple)):
                 value = " | ".join(str(item).strip() for item in value if str(item).strip())
         elif field_name == "sw_cost_code":
-            value = (
-                values.get("cost_code")
-                or source_value("sw_cost_code")
-                or values.get("desc_cost_code")
-                or ""
-            )
-        elif field_name == "recognized_cost_code":
-            code = str(
-                source_value("recognized_cost_code")
+            code = (
+                source_value("sw_cost_code")
+                or values.get("flow_cost_code")
                 or values.get("cost_code")
                 or ""
-            ).strip()
-            description = str(values.get("recognized_cost_code_desc") or "").strip()
+            )
+            value = cost_code_display(
+                code,
+                values.get("flow_cost_code_description"),
+            )
+        elif field_name == "recognized_cost_code":
+            recognized_code = (
+                source_value("recognized_cost_code")
+                or values.get("recognized_cost_code_key")
+                or values.get("cost_code")
+                or source_value("sw_cost_code")
+                or ""
+            )
+            has_recognized_code = bool(
+                str(
+                    source_value("recognized_cost_code")
+                    or values.get("recognized_cost_code_key")
+                    or ""
+                ).strip()
+            )
+            description = (
+                values.get("recognized_cost_code_description")
+                if has_recognized_code
+                else values.get("flow_cost_code_description")
+            )
             # Runtime pages from an already deployed compatible server may
             # contain the visible ``code + description`` alias without the
             # additive private source key.  Do not append the description a
             # second time; native pages and upgraded runtime pages still use
             # the exact raw source value.
-            value = (
-                code
-                if description and code.endswith(f" {description}")
-                else " ".join(part for part in (code, description) if part)
-            )
+            value = cost_code_display(recognized_code, description)
         elif field_name == "flow_detail":
             value = "\n".join(
                 str(values.get(part) or "").strip()

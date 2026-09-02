@@ -131,8 +131,10 @@ def _forbid_local_analysis(monkeypatch, window) -> None:
             ViewMode.METRICS,
             "metrics",
             {
-                "metric_cc_code": "P-1",
-                "metric_cc_desc": "Project One",
+                # This projection is project-scoped and carries no Cost Code
+                # identity.  Project fields must not masquerade as code fields.
+                "metric_cc_code": "",
+                "metric_cc_desc": "",
                 "metric_budget_amount": "1,000.00",
                 "metric_dynamic_cost": "400.00",
             },

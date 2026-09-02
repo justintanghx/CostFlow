@@ -1,4 +1,4 @@
-"""合同口径 S2: ContractIndex —— 台账→识别索引(归属码+识别收款单位+承诺额)。
+"""合同口径 S2: ContractIndex —— 台账→识别索引(归属码+识别供应商名称+承诺额)。
 
 测: build 识别**登记码**(owner 2026-06-21「显性所算」: 不按承包方式换码)+ 仅已签计入
 commitment_by_project_code; align 收款单位硬前提/歧义→None/确定性; commitment_for_project。

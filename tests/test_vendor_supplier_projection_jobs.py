@@ -327,7 +327,10 @@ class _SupplierCursor:
                     "dynamic_override": "",
                 },
             ]
-            if "dynamic.column='include_in_dynamic'" in normalized:
+            if (
+                "canonical_flow_cost_facts.v1" in normalized
+                and "fact.include_in_dynamic='yes'" in normalized
+            ):
                 self._rows = [row for row in self._rows if row.get("status") != "Recalled"]
         else:
             self._rows = []
@@ -668,12 +671,14 @@ def test_supplier_rollup_includes_zero_master_and_leaf_unmatched_totals() -> Non
     )
     assert "join cloud_project_master project" in leaf_query
     assert "coalesce(project.is_deleted,0)=0" in leaf_query
+    assert "canonical_flow_cost_facts.v1" in leaf_query
     assert "leaf.recognized_project_state in" in leaf_query
     assert "'confirmed','suggested','manual_override','user'" in leaf_query
     assert "join lateral" not in leaf_query
-    assert "leaf.recognized_project_id=any" in leaf_query
+    assert "fact.project_id=any" in leaf_query
     assert "join source_transactions source" in leaf_query
-    assert "dynamic.column='include_in_dynamic'" in leaf_query
+    assert "include_state.column='include_in_dynamic'" in leaf_query
+    assert "fact.include_in_dynamic='yes'" in leaf_query
     assert "not in ('rejected','recalled')" in leaf_query
     assert any(
         "select project_ids,request_scope from business_compute_jobs" in sql

@@ -105,9 +105,18 @@ class CostCodeDictTest(unittest.TestCase):
         for code in ["10-00-0000", "02-00-0000", "06-11-0010", "06-09-0000"]:
             dao.upsert("local", code, description=code)  # 乱序插入(sort_index 顺序=插入序)
         rows = build_cost_code_dict_rows(self.db)
-        codes = [r.cells["ccd_code"] for r in rows]
+        codes = [r.raw_cells.get("code", "") for r in rows]
         self.assertEqual(codes[-1], "")  # 空白新增行置底
         self.assertEqual(codes[:-1], ["02-00-0000", "06-09-0000", "06-11-0010", "10-00-0000"])
+        self.assertEqual(
+            [r.cells["ccd_code"] for r in rows[:-1]],
+            [
+                "02-00-0000 02-00-0000",
+                "06-09-0000 06-09-0000",
+                "06-11-0010 06-11-0010",
+                "10-00-0000 10-00-0000",
+            ],
+        )
 
     def test_dictionary_business_text_is_never_translated_by_ui_language(self):
         from costflow.services.i18n import set_language

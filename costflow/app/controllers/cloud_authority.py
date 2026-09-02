@@ -11,6 +11,7 @@ from dataclasses import replace
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from costflow import ui_colors
 from costflow.field_catalog import maybe_field, standard_field_key_for_grid_key
 from costflow.services.cloud_financial_display import (
     CloudFinancialDisplayError,
@@ -21,6 +22,7 @@ from costflow.services.cloud_financial_display import (
 from costflow.services.cloud_runtime import (
     CloudRuntimeError,
     SnapshotVerificationError,
+    canonical_content_hash,
     canonical_flow_content_hash,
 )
 from costflow.services.cloud_view_authority import CloudAuthorityState
@@ -1489,7 +1491,12 @@ class CloudAuthorityMixin:
             hint.setStyleSheet("color: #107c41; font-weight: bold;")
         return True
 
-    def _v2_request_authoritative_view(self, mode: ViewMode | None = None) -> bool:
+    def _v2_request_authoritative_view(
+        self,
+        mode: ViewMode | None = None,
+        *,
+        preserve_verified_surface: bool = False,
+    ) -> bool:
         runtime = self._v2_cloud_runtime_instance()
         grid = getattr(self, "_v2_dyn_grid", None)
         mode = mode or getattr(self, "_v2_view_mode", None)
@@ -1551,13 +1558,22 @@ class CloudAuthorityMixin:
                 local_repaint=True,
             )
         # A reconnect, SSE/revision invalidation, explicit refresh, or view
-        # request starts a new online validation boundary.  The previous
-        # revision is no longer current evidence, so hide every business
-        # surface until the replacement manifest/content hash is verified.
+        # request starts a new online validation boundary. The previous
+        # revision is hidden until replacement evidence is verified. A local
+        # mutation acknowledgement is the narrow exception: its last verified
+        # same-scope surface remains visible and read-only during the follow-up
+        # read, without applying the acknowledgement as business row data.
         self._v2_cloud_loading_scope = scope
         current_snapshot = self.__dict__.get("_v2_cloud_snapshot")
+        preserve_ack_surface = (
+            bool(preserve_verified_surface)
+            and current_snapshot is not None
+            and _cloud_scope_identity(getattr(current_snapshot, "scope", None))
+            == _cloud_scope_identity(scope)
+        )
         preserve_verified_surface = (
             restore_cached_scope
+            or preserve_ack_surface
             or str(
                 self.__dict__.get(
                     "_v2_preserve_verified_surface_for_preference_view"
@@ -2918,7 +2934,15 @@ class CloudAuthorityMixin:
         if callable(prefetch_permissions):
             prefetch_permissions(force=True)
         mode = ViewMode(str(getattr(scope, "view_key", "")))
-        self._v2_request_authoritative_view(mode)
+        # A valid same-scope SSE invalidation is only a signal to perform an
+        # authoritative reread. It is not business row data, so keep the last
+        # verified surface visible and read-only while that reread is pending;
+        # the normal verification/failure path still rejects an invalid
+        # replacement and never applies values from the event payload.
+        self._v2_request_authoritative_view(
+            mode,
+            preserve_verified_surface=True,
+        )
 
     def _v2_on_cloud_transport_disconnected(self, scope) -> None:
         """Hide stale authority immediately while the runtime reconnects."""
@@ -3924,7 +3948,9 @@ class CloudAuthorityMixin:
             if row.is_group or row_kind in {"group", "header"}:
                 continue
             raw_code = str(
-                row.raw_cells.get("_source_recognized_cost_code")
+                row.raw_cells.get("recognized_cost_code_key")
+                or row.raw_cells.get("_source_recognized_cost_code")
+                or row.raw_cells.get("flow_cost_code")
                 or row.raw_cells.get("_source_sw_cost_code")
                 or row.raw_cells.get("cost_code")
                 or row.raw_cells.get("sw_cost_code")
@@ -3989,15 +4015,23 @@ class CloudAuthorityMixin:
             )
             description = next(
                 (
-                    str(row.raw_cells.get("recognized_cost_code_desc") or "").strip()
+                    str(
+                        row.raw_cells.get("recognized_cost_code_description")
+                        or ""
+                    ).strip()
                     for row in bucket
-                    if str(row.raw_cells.get("recognized_cost_code_desc") or "").strip()
+                    if str(
+                        row.raw_cells.get("recognized_cost_code_description")
+                        or ""
+                    ).strip()
                 ),
                 "",
             )
             label = (
                 t("bucket.cost_code.uncategorized")
                 if code == UNCATEGORIZED_COST_CODE_BUCKET_ID
+                else f"{code} {description}"
+                if description
                 else code
             )
             amount_cells = {
@@ -4040,6 +4074,11 @@ class CloudAuthorityMixin:
                     "split_amount",
                 },
             )
+            if code != UNCATEGORIZED_COST_CODE_BUCKET_ID and not description:
+                header.cell_backgrounds["sw_cost_code"] = ui_colors.RECOGNITION_UNMATCHED
+                header.cell_backgrounds["recognized_cost_code"] = (
+                    ui_colors.RECOGNITION_UNMATCHED
+                )
             grouped_rows.append(header)
             derived_metadata: dict[str, dict[str, Any]] = {}
             derived_row_ids: set[str] = set()
@@ -4100,12 +4139,23 @@ class CloudAuthorityMixin:
         ):
             return False
         if footer is None:
-            _display, footer = self._v2_cloud_financial_binding(
-                snapshot,
-                ViewMode.FLOW,
-                canonical_rows,
-                complete_local_result=working_complete,
-            )
+            try:
+                _display, footer = self._v2_cloud_financial_binding(
+                    snapshot,
+                    ViewMode.FLOW,
+                    canonical_rows,
+                    complete_local_result=working_complete,
+                )
+            except CloudFinancialDisplayError:
+                # A verified mutation receipt must not escape through the Qt
+                # event loop merely because an older/incomplete local row set
+                # cannot prove a footer identity.  Keep the existing footer and
+                # still repaint the canonical leaves/group headers; the normal
+                # complete Flow snapshot path recomputes the authoritative
+                # footer below.
+                footer_model = getattr(grid, "_footer_model", None)
+                footer_rows = footer_model.rows() if footer_model is not None else ()
+                footer = copy.deepcopy(footer_rows[0]) if footer_rows else None
         display_rows, flat_layout = self._v2_cloud_local_display_rows(
             canonical_rows,
             ViewMode.FLOW,
@@ -4302,6 +4352,8 @@ class CloudAuthorityMixin:
         rows: list[GridRow] = []
         flat_layout = True
         metadata: dict[str, dict[str, Any]] = {}
+        admin_check = getattr(self, "_v2_is_admin_user", None)
+        is_admin_user = bool(admin_check()) if callable(admin_check) else False
         for index, item in enumerate(snapshot.rows):
             row_key = str(item.get("row_key") or item.get("entity_id") or f"row-{index}")
             if row_key in metadata:
@@ -4328,6 +4380,8 @@ class CloudAuthorityMixin:
                 contract_aliases=contract_aliases,
             )
             editable = {str(key) for key in item.get("editable_fields", ()) if str(key) in all_keys}
+            if not is_admin_user:
+                editable.discard("flow_amount")
             cells = {
                 str(key): _display_value(
                     value,
@@ -4346,6 +4400,10 @@ class CloudAuthorityMixin:
             raw_cells = {
                 **{str(key): value for key, value in source_values.items()},
                 "__footer_own": footer_own,
+                # The desktop delegate uses this presentation-only marker to
+                # avoid offering legacy local multi-select restructuring when
+                # the cloud contract exposes a row-scoped typed mutation.
+                "__cloud_authoritative": True,
                 "lineage": dict(item.get("lineage") or {}),
             }
             if mode in {ViewMode.FLOW, ViewMode.COST_CODE}:
@@ -4411,6 +4469,9 @@ class CloudAuthorityMixin:
             if cost_code_level or row.parent_row_key or row.level:
                 flat_layout = False
             rows.append(row)
+            field_mutations = dict(item.get("field_mutations") or {})
+            if not is_admin_user:
+                field_mutations.pop("flow_amount", None)
             metadata[row_key] = {
                 "entity_type": str(item.get("entity_type") or mode.value),
                 "entity_id": str(item.get("entity_id") or row_key),
@@ -4418,7 +4479,7 @@ class CloudAuthorityMixin:
                     item["row_revision"] if "row_revision" in item else snapshot.revision
                 ),
                 "field_revisions": dict(item.get("field_revisions") or {}),
-                "field_mutations": dict(item.get("field_mutations") or {}),
+                "field_mutations": field_mutations,
                 "source_key": row.source_key,
                 "record_key": row.record_key,
                 "source_row_id": row.source_row_id,
@@ -4683,14 +4744,25 @@ class CloudAuthorityMixin:
         operation = str(descriptor.get("operation") or "")
         entity_type = str(descriptor.get("entity_type") or "")
         entity_id = str(descriptor.get("entity_id") or "")
-        field_key = str(descriptor.get("field_key") or "")
+        descriptor_field_key = str(descriptor.get("field_key") or "")
+        visible_field_key = str(col_key)
+        field_key = (
+            visible_field_key
+            if (
+                entity_type,
+                descriptor_field_key,
+                visible_field_key,
+            )
+            == ("flow_amount_override", "amount", "flow_amount")
+            else descriptor_field_key
+        )
         base_payload = descriptor.get("payload")
         if (
             not operation
             or operation == "field.update"
             or not entity_type
             or not entity_id
-            or field_key != str(col_key)
+            or field_key != visible_field_key
             or not isinstance(base_payload, dict)
         ):
             if refresh_dialog is not None:
@@ -4753,6 +4825,15 @@ class CloudAuthorityMixin:
                 "idempotency_key": operation_id,
                 "client_mutation_id": operation_id,
             },
+            "row_id": str(row_id),
+            "field_key": str(col_key),
+            "old_value": old_value,
+            "old_raw_value": self._v2_cloud_raw_cell_value(
+                str(row_id), str(col_key), old_value
+            ),
+            "scope_identity": _cloud_scope_identity(getattr(snapshot, "scope", None)),
+            "authority_snapshot": snapshot,
+            "authority_meta": dict(meta),
             "proposed_value": new_value,
             "refresh_scoped_dialog": refresh_dialog,
         }
@@ -5147,12 +5228,19 @@ class CloudAuthorityMixin:
         self._v2_cloud_mutation_worker = None
         return entry
 
-    def _v2_continue_authoritative_mutations(self, *, refresh: bool = True) -> None:
+    def _v2_continue_authoritative_mutations(
+        self,
+        *,
+        refresh: bool = True,
+        preserve_verified_surface: bool = False,
+    ) -> None:
         if self.__dict__.get("_v2_cloud_mutation_queue"):
             self._v2_start_next_authoritative_mutation()
             return
         if refresh:
-            self._v2_request_authoritative_view()
+            self._v2_request_authoritative_view(
+                preserve_verified_surface=preserve_verified_surface,
+            )
 
     def _v2_apply_completed_cloud_preference(self, entry, result) -> ViewMode | None:
         """Apply a preference mutation acknowledgement without reloading rows."""
@@ -5201,7 +5289,12 @@ class CloudAuthorityMixin:
         if completed is None or isinstance(completed, (list, tuple)):
             return
         previous_revision = str(getattr(completed, "expected_revision", "") or "")
-        next_revision = str(getattr(result, "revision", "") or "")
+        context = dict(entry.get("context") or {})
+        next_revision = str(
+            context.get("ack_superseded_revision")
+            or getattr(result, "revision", "")
+            or ""
+        )
         entity_type = str(getattr(completed, "entity_type", "") or "")
         entity_id = str(getattr(completed, "entity_id", "") or "")
         revision_scope = str(getattr(completed, "revision_scope", "row") or "row")
@@ -5235,6 +5328,353 @@ class CloudAuthorityMixin:
             queued["context"] = context
             queued["command"] = factory(**kwargs)
 
+    def _v2_amount_ack_contract(self, entry) -> dict[str, str] | None:
+        """Return the explicit local-ACK contract for supported amount fields."""
+
+        command = entry.get("command") if isinstance(entry, dict) else None
+        if command is None or isinstance(command, (list, tuple)):
+            return None
+        if str(getattr(command, "revision_scope", "row") or "row") != "row":
+            return None
+        identity = (
+            str(getattr(command, "entity_type", "") or ""),
+            str(getattr(command, "field_key", "") or ""),
+        )
+        return {
+            ("split_row", "split_amount"): {
+                "entity_type": "split_row",
+                "field_key": "split_amount",
+                "payload_value_key": "split_amount",
+                "payload_identity_key": "row_id",
+                "payload_revision_key": "revision",
+            },
+            ("flow_amount_override", "flow_amount"): {
+                "entity_type": "flow_amount_override",
+                "field_key": "flow_amount",
+                "payload_value_key": "flow_amount",
+                "payload_identity_key": "record_id",
+                "payload_revision_key": "authoritative_revision",
+            },
+        }.get(identity)
+
+    def _v2_cloud_raw_cell_value(self, row_id, field_key, fallback):
+        grid = getattr(self, "_v2_dyn_grid", None)
+        model = grid.grid_model() if grid is not None else None
+        rows = model.rows() if model is not None else ()
+        row = next(
+            (candidate for candidate in rows if candidate.row_id == str(row_id)),
+            None,
+        )
+        if row is None:
+            return fallback
+        return row.raw_cells.get(str(field_key), fallback)
+
+    def _v2_patch_cloud_grid_field(
+        self,
+        row_id,
+        field_key,
+        raw_value,
+        *,
+        related_row_ids=(),
+    ) -> bool:
+        """Patch one confirmed grid field without changing projection identity."""
+
+        grid = getattr(self, "_v2_dyn_grid", None)
+        model = grid.grid_model() if grid is not None else None
+        rows = model.rows() if model is not None else ()
+        targets = {str(row_id)} | {
+            str(candidate) for candidate in related_row_ids if str(candidate)
+        }
+
+        def patch_row(row):
+            raw_cells = {**row.raw_cells, str(field_key): raw_value}
+            cells = {
+                **row.cells,
+                str(field_key): _display_value(
+                    raw_value,
+                    field_key=str(field_key),
+                    source_values=raw_cells,
+                    is_amount=str(field_key) in {"split_amount", "flow_amount"},
+                ),
+            }
+            semantic_values = {**row.semantic_edit_values, str(field_key): raw_value}
+            return replace(
+                row,
+                cells=cells,
+                raw_cells=raw_cells,
+                semantic_edit_values=semantic_values,
+            )
+
+        patched_rows = [
+            patch_row(row)
+            for row in rows
+            if str(row.row_id) in targets
+            or str(row.raw_cells.get("_canonical_row_id") or "") in targets
+        ]
+        visible_patched = bool(patched_rows)
+        if visible_patched:
+            try:
+                grid.patch_authoritative_rows(rows=patched_rows)
+            except ValueError:
+                if getattr(self, "_v2_view_mode", None) == ViewMode.FLOW:
+                    # A locally grouped FLOW grid contains derived headers and
+                    # leaf identities.  Its totals must be rebuilt from the
+                    # canonical working set below rather than patched as if it
+                    # were an authoritative flat snapshot.
+                    visible_patched = False
+                else:
+                    # Hierarchical authoritative views (for example COST_CODE)
+                    # still have stable row identities.  Replacing only the
+                    # matching row preserves their outline while repainting the
+                    # confirmed value; no full view reload is necessary.
+                    model.replace_flat_rows_by_id(patched_rows)
+        source_patched = False
+        for attribute in (
+            "_v2_base_grid_rows",
+            "_v2_cloud_flow_base_rows",
+            "_v2_cloud_flow_presentation_source_rows",
+        ):
+            base_rows = self.__dict__.get(attribute)
+            if isinstance(base_rows, list):
+                matching_rows = [
+                    row
+                    for row in base_rows
+                    if str(row.row_id) in targets
+                    or str(row.raw_cells.get("_canonical_row_id") or "") in targets
+                ]
+                source_patched = source_patched or bool(matching_rows)
+                self.__dict__[attribute] = [
+                    patch_row(row)
+                    if str(row.row_id) in targets
+                    or str(row.raw_cells.get("_canonical_row_id") or "") in targets
+                    else row
+                    for row in base_rows
+                ]
+        return visible_patched or source_patched
+
+    def _v2_apply_completed_amount_mutation(self, entry, result) -> bool | None:
+        """Apply a verified supported amount receipt while projection catches up."""
+
+        command = entry.get("command") if isinstance(entry, dict) else None
+        contract = self._v2_amount_ack_contract(entry)
+        if contract is None:
+            return None
+        entity_type = contract["entity_type"]
+        field_key = contract["field_key"]
+        payload_value_key = contract["payload_value_key"]
+        payload_identity_key = contract["payload_identity_key"]
+        payload_revision_key = contract["payload_revision_key"]
+        entity_id = str(getattr(command, "entity_id", "") or "")
+        expected_revision = str(getattr(command, "expected_revision", "") or "")
+        completed_context = dict(entry.get("context") or {})
+        next_revision = str(
+            completed_context.get("ack_superseded_revision")
+            or getattr(result, "revision", "")
+            or ""
+        )
+        payload = getattr(result, "payload", None)
+        content_hash = str(getattr(result, "content_hash", "") or "")
+        event_sequence = _safe_int(getattr(result, "event_sequence", 0), default=0)
+        context = dict(entry.get("context") or {})
+        row_id = str(context.get("row_id") or "")
+        scoped_dialog = context.get("refresh_scoped_dialog")
+        current_snapshot = (
+            context.get("authority_snapshot")
+            if scoped_dialog is not None
+            else self.__dict__.get("_v2_cloud_snapshot")
+        )
+        current_scope = _cloud_scope_identity(getattr(current_snapshot, "scope", None))
+        metadata_by_row = (
+            {row_id: dict(context.get("authority_meta") or {})}
+            if scoped_dialog is not None
+            else self.__dict__.get("_v2_cloud_row_metadata") or {}
+        )
+        metadata = metadata_by_row.get(row_id)
+        edited_descriptor = (
+            dict(metadata.get("field_mutations") or {}).get(field_key)
+            if isinstance(metadata, dict)
+            else None
+        )
+        edited_revision = (
+            str(dict(metadata.get("field_revisions") or {}).get(field_key) or "")
+            if isinstance(metadata, dict)
+            else ""
+        )
+        current_event_sequence = _safe_int(
+            getattr(current_snapshot, "event_sequence", 0), default=0
+        )
+        receipt_valid = bool(
+            row_id
+            and entity_id
+            and expected_revision
+            and next_revision
+            and event_sequence
+            and isinstance(payload, dict)
+            and payload.get(payload_value_key) is not None
+            and str(payload.get(payload_identity_key) or "") == entity_id
+            and str(payload.get(payload_revision_key) or "") == next_revision
+            and content_hash == canonical_content_hash(payload)
+            and context.get("scope_identity") == current_scope
+            and isinstance(metadata, dict)
+            and isinstance(edited_descriptor, dict)
+            and str(edited_descriptor.get("entity_type") or "") == entity_type
+            and str(edited_descriptor.get("entity_id") or "") == entity_id
+            and str(edited_descriptor.get("revision_scope") or "row").casefold()
+            == "row"
+        )
+        superseded = bool(
+            receipt_valid
+            and event_sequence <= current_event_sequence
+            and edited_revision
+            and edited_revision != expected_revision
+        )
+        if superseded:
+            entry_context = entry.get("context") if isinstance(entry, dict) else None
+            if isinstance(entry_context, dict):
+                entry_context["ack_superseded_revision"] = edited_revision
+            return True
+        if not (
+            receipt_valid
+            and event_sequence > current_event_sequence
+            and edited_revision == expected_revision
+        ):
+            return False
+
+        metadata_updates = {}
+        for candidate_row_id, candidate_metadata in metadata_by_row.items():
+            if not isinstance(candidate_metadata, dict):
+                continue
+            candidate_mutations = dict(candidate_metadata.get("field_mutations") or {})
+            candidate_descriptor = candidate_mutations.get(field_key)
+            if not (
+                isinstance(candidate_descriptor, dict)
+                and str(candidate_descriptor.get("entity_type") or "") == entity_type
+                and str(candidate_descriptor.get("entity_id") or "") == entity_id
+                and str(candidate_descriptor.get("revision_scope") or "row").casefold()
+                == "row"
+            ):
+                continue
+            candidate_revisions = dict(candidate_metadata.get("field_revisions") or {})
+            if str(candidate_revisions.get(field_key) or "") != expected_revision:
+                return False
+            field_revisions = candidate_revisions
+            field_mutations = {
+                str(key): dict(descriptor)
+                for key, descriptor in candidate_mutations.items()
+                if isinstance(descriptor, dict)
+            }
+            for candidate_key, descriptor in field_mutations.items():
+                if (
+                    str(descriptor.get("entity_type") or "") == entity_type
+                    and str(descriptor.get("entity_id") or "") == entity_id
+                    and str(descriptor.get("revision_scope") or "row").casefold()
+                    == "row"
+                ):
+                    descriptor["expected_revision"] = next_revision
+                    field_revisions[candidate_key] = next_revision
+            updated_metadata = dict(candidate_metadata)
+            if (
+                str(candidate_metadata.get("entity_type") or "") == entity_type
+                and str(candidate_metadata.get("entity_id") or "") == entity_id
+            ):
+                updated_metadata["row_revision"] = next_revision
+            updated_metadata["field_revisions"] = field_revisions
+            updated_metadata["field_mutations"] = field_mutations
+            metadata_updates[str(candidate_row_id)] = updated_metadata
+
+        if scoped_dialog is not None:
+            return True
+        if not self._v2_patch_cloud_grid_field(
+            row_id,
+            field_key,
+            payload[payload_value_key],
+            related_row_ids=metadata_updates,
+        ):
+            return False
+        metadata_by_row.update(metadata_updates)
+        # A flow-total override changes every leaf presentation for the source
+        # record plus local FLOW group totals and the financial footer.  Rebuild
+        # that derived surface from the patched canonical working set.  A split
+        # ACK is already row-scoped and must retain the visible row/model rather
+        # than replacing it from a potentially older presentation source.
+        if (
+            entity_type == "flow_amount_override"
+            and getattr(self, "_v2_view_mode", None) == ViewMode.FLOW
+        ):
+            if not self._v2_apply_current_cloud_flow_presentation():
+                return False
+        return True
+
+    def _v2_restore_invalid_amount_ack(self, entry, *, error_state=None) -> None:
+        pending = list(self.__dict__.get("_v2_cloud_mutation_queue") or ())
+        failed_command = entry.get("command") if isinstance(entry, dict) else None
+
+        def depends_on_failed_authority(candidate) -> bool:
+            command = candidate.get("command") if isinstance(candidate, dict) else None
+            if (
+                failed_command is None
+                or command is None
+                or isinstance(failed_command, (list, tuple))
+                or isinstance(command, (list, tuple))
+            ):
+                return False
+            failed_scope = str(
+                getattr(failed_command, "revision_scope", "row") or "row"
+            )
+            candidate_scope = str(
+                getattr(command, "revision_scope", "row") or "row"
+            )
+            if (
+                str(getattr(command, "entity_type", "") or "")
+                != str(getattr(failed_command, "entity_type", "") or "")
+                or str(getattr(command, "entity_id", "") or "")
+                != str(getattr(failed_command, "entity_id", "") or "")
+                or candidate_scope != failed_scope
+            ):
+                return False
+            return failed_scope != "field" or str(
+                getattr(command, "field_key", "") or ""
+            ) == str(getattr(failed_command, "field_key", "") or "")
+
+        dependent = []
+        independent = []
+        for candidate in pending:
+            (dependent if depends_on_failed_authority(candidate) else independent).append(
+                candidate
+            )
+        self._v2_cloud_mutation_queue = independent
+        for candidate in (entry, *dependent):
+            context = (
+                dict(candidate.get("context") or {})
+                if isinstance(candidate, dict)
+                else {}
+            )
+            row_id = str(context.get("row_id") or "")
+            field_key = str(context.get("field_key") or "")
+            if context.get("refresh_scoped_dialog") is not None:
+                self._v2_refresh_scoped_dialog_after_mutation(candidate)
+                continue
+            if row_id and field_key:
+                restore_value = self._v2_cloud_raw_cell_value(
+                    row_id,
+                    field_key,
+                    context.get("old_raw_value", context.get("old_value")),
+                )
+                self._v2_patch_cloud_grid_field(row_id, field_key, restore_value)
+        self._v2_cloud_last_mutation_error = error_state or {
+            "message_key": "status.cloud.error.mutation_failed",
+            "diagnostics_id": "",
+        }
+        self._v2_cloud_publication_error = self._v2_cloud_last_mutation_error
+        hint = getattr(self, "lbl_table_hint", None)
+        if hint is not None:
+            hint.setText(
+                t("status.cloud.edit_failed_restore").format(
+                    error=_localized_cloud_state(self._v2_cloud_last_mutation_error)
+                )
+            )
+            hint.setStyleSheet("color: #b3261e; font-weight: bold;")
+
     def _v2_on_authoritative_mutation_completed(self, generation, result) -> None:
         entry = self._v2_take_active_mutation(generation)
         if entry is None:
@@ -5246,6 +5686,15 @@ class CloudAuthorityMixin:
             ).strip()
         )
         preference_mode = self._v2_apply_completed_cloud_preference(entry, result)
+        amount_applied = self._v2_apply_completed_amount_mutation(entry, result)
+        if amount_applied is not None:
+            if amount_applied:
+                self._v2_rebase_queued_entity_mutations(entry, result)
+                self._v2_refresh_scoped_dialog_after_mutation(entry)
+            else:
+                self._v2_restore_invalid_amount_ack(entry)
+            self._v2_continue_authoritative_mutations(refresh=False)
+            return
         self._v2_rebase_queued_entity_mutations(entry, result)
         self._v2_refresh_scoped_dialog_after_mutation(entry)
         if is_preference_mutation:
@@ -5254,7 +5703,9 @@ class CloudAuthorityMixin:
                 self._v2_finish_cloud_preference_refresh(preference_mode)
                 self._v2_update_transient_read_only_state()
             return
-        self._v2_continue_authoritative_mutations()
+        self._v2_continue_authoritative_mutations(
+            preserve_verified_surface=True,
+        )
 
     def _v2_on_authoritative_mutation_failed(self, generation, error) -> None:
         entry = self._v2_take_active_mutation(generation)
@@ -5299,6 +5750,13 @@ class CloudAuthorityMixin:
                 self._v2_cloud_last_mutation_error = _mutation_error_state(error)
         else:
             self._v2_cloud_last_mutation_error = _mutation_error_state(error)
+        if retry_entry is None and self._v2_amount_ack_contract(entry) is not None:
+            self._v2_restore_invalid_amount_ack(
+                entry,
+                error_state=self._v2_cloud_last_mutation_error,
+            )
+            self._v2_continue_authoritative_mutations(refresh=False)
+            return
         if retry_entry is not None:
             self.__dict__.setdefault("_v2_cloud_mutation_queue", []).insert(0, retry_entry)
         if self._v2_cloud_last_mutation_error:

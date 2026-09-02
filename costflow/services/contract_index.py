@@ -1,12 +1,12 @@
-"""合同口径(owner 2026-06-20): 合同台账 → 识别索引(叶子码 + 识别收款单位 + 承诺额)。纯函数, 无 Qt。
+"""合同口径(owner 2026-06-20): 合同台账 → 识别索引(叶子码 + 识别供应商名称 + 承诺额)。纯函数, 无 Qt。
 
 供两处:
 - **视角承诺口径**: ``commitment_for_project(project)`` → 每叶子码承诺额(仅**已签**=已中标), 喂
   ``cost_rollup.contract_incurred_amount`` 的 ``commitment_by_code``(无流程合同也计 → Stucco 显示)。
-- **流程向合同对齐(R3)**: ``align(project, section, vendor_key)`` 按(项目, 二级 section, **识别收款单位**)
+- **流程向合同对齐(R3)**: ``align(project, section, vendor_key)`` 按(项目, 二级 section, **识别供应商名称**)
   找唯一已签合同; 收款单位是硬前提(不匹配/多张/无→None=各算各的)。
 
-★合同与流程的「识别收款单位」必须经**同一 VendorResolver** 解析(同基准, 同别名), 否则比不上。
+★合同与流程的「识别供应商名称」必须经**同一 VendorResolver** 解析(同基准, 同别名), 否则比不上。
 """
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ class RecognizedContract:
     project: str  # 规范项目名(同 SplitRow.recognized_project_name 键空间)
     leaf_code: str  # R1 识别叶子码
     section: str  # leaf_code 的二级 section(aa-bb-0000), R3 对齐键
-    vendor_key: str  # R2 识别收款单位键(标准供应商 id, 解析不出则归一原名)
+    vendor_key: str  # R2 识别供应商键(标准供应商 id, 解析不出则归一原名)
     vendor_name: str
     commitment: float
     signed: bool
@@ -93,7 +93,7 @@ class ContractIndex:
         }
 
     def align(self, project, flow_code, vk) -> Optional[RecognizedContract]:
-        """R3: 把流程(``flow_code``)按「识别收款单位 ``vk``」归到唯一已签合同; 无匹配/歧义/无 vk → None。
+        """R3: 把流程(``flow_code``)按「识别供应商名称 ``vk``」归到唯一已签合同; 无匹配/歧义/无 vk → None。
 
         owner 2026-06-20(统一规则, section 与 division 一致): 收款单位匹配的流程 ——
         - 尾段 ∈ {0000,0010,0030} → 归该合同;
@@ -291,6 +291,25 @@ def load_ledger_contracts(db, org_id, project_canon=None) -> List[LedgerContract
 
     if project_canon is None:
         project_canon = _default_project_canon(db, org_id)
+    vendor_names_by_id = {
+        str(row["vendor_id"] or "").strip(): str(row["vendor_name"] or "").strip()
+        for row in db.fetchall(
+            """SELECT vendor_id,vendor_name FROM cloud_vendor_master
+            WHERE org_id=? AND COALESCE(is_deleted,0)=0""",
+            (org_id,),
+        )
+        if str(row["vendor_id"] or "").strip() and str(row["vendor_name"] or "").strip()
+    }
+    override_vendor_ids = {
+        str(row["row_key"] or "").strip(): str(row["value"] or "").strip()
+        for row in db.fetchall(
+            """SELECT row_key,value FROM cloud_custom_cell_values
+            WHERE org_id=? AND view_key='contract_ledger'
+              AND column_key='recognized_vendor_id' AND COALESCE(is_deleted,0)=0""",
+            (org_id,),
+        )
+        if str(row["row_key"] or "").strip()
+    }
     contracts: List[LedgerContract] = []
     for c, lines in ContractLedgerDAO(db).list_with_lines(org_id):
         keys = c.keys()
@@ -312,10 +331,18 @@ def load_ledger_contracts(db, org_id, project_canon=None) -> List[LedgerContract
             )
         if not by_proj:  # 无明细行 → 合同头一份(空 lines, 承诺退合同金额)
             by_proj[head_proj] = []
+        contract_id = str(c["id"])
+        override_vendor_id = override_vendor_ids.get(contract_id, "")
+        imported_vendor_id = str(c["vendor_id"] or "").strip()
+        effective_vendor_name = (
+            vendor_names_by_id.get(override_vendor_id)
+            or vendor_names_by_id.get(imported_vendor_id)
+            or str(c["vendor_name"] or "")
+        )
         common = dict(
-            contract_id=str(c["id"]),
+            contract_id=contract_id,
             name=str(c["contract_name"] or ""),
-            vendor=str(c["vendor_name"] or ""),
+            vendor=effective_vendor_name,
             amount=float(c["contract_amount"] or 0.0),
             signed_date=str(c["signed_date"] or ""),
             contract_method=str(

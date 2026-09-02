@@ -18,7 +18,9 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
+from costflow import ui_colors
 from costflow.cost_code import CostCodeIndex
+from costflow.cost_code_display import format_cost_code_display
 from costflow.db import Database
 from costflow.services.analysis_views import UnifiedAnalysisPresenter
 from costflow.services.i18n import add_listener, remove_listener, t
@@ -725,7 +727,10 @@ class ScopedWorkbenchDialog(QDialog):
         if self._service is None:
             return []
         view = self._service.analysis_view(self.scope, presenter, method)
-        rows = [_analysis_to_grid_row(row, mode) for row in _flatten_analysis_rows(view.rows)]
+        rows = [
+            _analysis_to_grid_row(row, mode, self.cost_codes)
+            for row in _flatten_analysis_rows(view.rows)
+        ]
         return rows
 
     def _cost_summary_filter(self) -> CostSummaryFilter:
@@ -778,12 +783,17 @@ def _flatten_analysis_rows(rows: Sequence[Any]) -> list[Any]:
     return flattened
 
 
-def _analysis_to_grid_row(row: Any, mode: ViewMode) -> GridRow:
+def _analysis_to_grid_row(
+    row: Any,
+    mode: ViewMode,
+    cost_codes: CostCodeIndex | None = None,
+) -> GridRow:
     values = dict(row.values or {})
     cells = {key: "" if value is None else str(value) for key, value in values.items()}
-    cells.update(_aliases_for_mode(values, mode))
+    aliases, unmatched_keys = _aliases_for_mode(values, mode, cost_codes)
+    cells.update(aliases)
     project_id = str(values.get("project_id") or values.get("summary_project_id") or "")
-    return GridRow(
+    grid_row = GridRow(
         row_id=f"scoped-{mode.value}-{row.row_key}",
         record_id=-1,
         level=0 if row.children else 1,
@@ -792,15 +802,59 @@ def _analysis_to_grid_row(row: Any, mode: ViewMode) -> GridRow:
         cells=cells,
         raw_cells={**values, "project_id": project_id, "section": row.section},
     )
+    for key in unmatched_keys:
+        grid_row.cell_backgrounds[key] = ui_colors.RECOGNITION_UNMATCHED
+    return grid_row
 
 
-def _aliases_for_mode(values: dict[str, Any], mode: ViewMode) -> dict[str, str]:
+def _cost_code_display(
+    raw: object,
+    description: object = "",
+    cost_codes: CostCodeIndex | None = None,
+) -> tuple[str, bool]:
+    """Return visible code+English text without changing the raw identity."""
+
+    display = format_cost_code_display(
+        raw,
+        description,
+        descriptions_by_code=(cost_codes.by_code if cost_codes is not None else None),
+    )
+    return display.text, display.matched
+
+
+def _aliases_for_mode(
+    values: dict[str, Any],
+    mode: ViewMode,
+    cost_codes: CostCodeIndex | None = None,
+) -> tuple[dict[str, str], set[str]]:
+    unmatched: set[str] = set()
+    scope_code = str(values.get("scope_cost_code") or values.get("cost_code") or "")
+    scope_description = str(
+        values.get("cost_code_description")
+        or values.get("scope_cost_code_description")
+        or ""
+    )
+    scope_display, scope_matched = _cost_code_display(
+        scope_code,
+        scope_description,
+        cost_codes,
+    )
+    flow_code = str(values.get("flow_cost_code") or scope_code)
+    flow_description = str(
+        values.get("flow_cost_code_description")
+        or (scope_description if flow_code == scope_code else "")
+    )
+    flow_display, flow_matched = _cost_code_display(
+        flow_code,
+        flow_description,
+        cost_codes,
+    )
     common = {
         "project_name": str(values.get("project_name") or values.get("project_id") or ""),
         "flow_detail": " | ".join(
             str(values.get(key) or "") for key in ("flow_reason", "flow_details") if values.get(key)
         ),
-        "sw_cost_code": str(values.get("flow_cost_code") or values.get("scope_cost_code") or ""),
+        "sw_cost_code": flow_display,
         "flow_amount": _display(values.get("flow_amount")),
         "split_amount": _display(values.get("split_amount")),
         "request_no": str(values.get("request_no") or ""),
@@ -808,10 +862,12 @@ def _aliases_for_mode(values: dict[str, Any], mode: ViewMode) -> dict[str, str]:
         "flow_status": str(values.get("flow_status") or ""),
         "payee": str(values.get("vendor_name") or ""),
     }
+    if flow_code and not flow_matched:
+        unmatched.add("sw_cost_code")
     if mode == ViewMode.COST_CODE:
         common.update(
             {
-                "cc_code": str(values.get("scope_cost_code") or ""),
+                "cc_code": scope_display,
                 "cc_desc": str(values.get("cost_code_description") or ""),
                 "cc_desc_zh": str(values.get("cost_code_description_zh") or ""),
                 "bg_amount": _display(values.get("bg_amount")),
@@ -838,6 +894,8 @@ def _aliases_for_mode(values: dict[str, Any], mode: ViewMode) -> dict[str, str]:
                 ),
             }
         )
+        if scope_code and not scope_matched:
+            unmatched.add("cc_code")
     elif mode == ViewMode.SUPPLIER:
         common.update(
             {
@@ -850,8 +908,8 @@ def _aliases_for_mode(values: dict[str, Any], mode: ViewMode) -> dict[str, str]:
     elif mode == ViewMode.METRICS:
         common.update(
             {
-                "metric_cc_code": str(values.get("project_id") or ""),
-                "metric_cc_desc": str(values.get("project_name") or ""),
+                "metric_cc_code": scope_display,
+                "metric_cc_desc": scope_description,
                 "metric_area": _display(values.get("area")),
                 "metric_budget_amount": _display(values.get("budget_amount")),
                 "metric_dynamic_cost": _display(values.get("dynamic_cost")),
@@ -859,11 +917,13 @@ def _aliases_for_mode(values: dict[str, Any], mode: ViewMode) -> dict[str, str]:
                 "dynamic_unit_metric": _display(values.get("dynamic_unit_metric")),
             }
         )
+        if scope_code and not scope_matched:
+            unmatched.add("metric_cc_code")
     elif mode == ViewMode.FEE_CATEGORY:
         common.update(
             {
                 "fee_category": str(values.get("fee_category") or ""),
-                "fee_cc_code": str(values.get("scope_cost_code") or ""),
+                "fee_cc_code": scope_display,
                 "fee_cc_desc_zh": str(
                     values.get("cost_code_description_zh") or ""
                 ),
@@ -885,7 +945,9 @@ def _aliases_for_mode(values: dict[str, Any], mode: ViewMode) -> dict[str, str]:
                 ),
             }
         )
-    return common
+        if scope_code and not scope_matched:
+            unmatched.add("fee_cc_code")
+    return common, unmatched
 
 
 def _display(value: Any) -> str:

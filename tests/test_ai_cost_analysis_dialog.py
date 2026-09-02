@@ -47,6 +47,8 @@ def _dlg(qapp, rows=None, flow_amount=1000.0, **kw):
 
 def test_result_rows_reads_back_original(qapp):
     dlg = _dlg(qapp)
+    first_code = dlg._table.cellWidget(0, _COL_CODE)
+    assert first_code.currentText() == "03-30-0010 Concrete Slab"
     out = dlg.result_rows()
     assert len(out) == 2
     assert out[0] == {
@@ -67,13 +69,21 @@ def test_edit_values_reflected(qapp):
     proj.setCurrentText("9 Oak Avenue")
     # 改第 0 行码下拉 → 06-11-0010。
     code = dlg._table.cellWidget(0, _COL_CODE)
-    code.setCurrentText("06-11-0010")
+    code.setCurrentText("06-11-0010 Framing Labor")
     # 改第 1 行金额 → 750。
     dlg._table.setItem(1, _COL_AMOUNT, QTableWidgetItem("750"))
     out = dlg.result_rows()
     assert out[0]["project"] == "9 Oak Avenue"
     assert out[0]["code"] == "06-11-0010"
     assert out[1]["amount"] == 750.0
+
+
+def test_typing_known_bare_code_is_canonicalized_to_combined_label(qapp):
+    dlg = _dlg(qapp)
+    code = dlg._table.cellWidget(0, _COL_CODE)
+    code.setCurrentText("06-11-0010")
+    assert code.currentText() == "06-11-0010 Framing Labor"
+    assert dlg.result_rows()[0]["code"] == "06-11-0010"
 
 
 def test_insert_row_adds_blank(qapp):
@@ -147,3 +157,19 @@ def test_blank_code_row_kept_in_result(qapp):
     assert len(out) == 1
     assert out[0]["code"] == ""
     assert out[0]["amount"] == 300.0
+
+
+def test_out_of_dictionary_code_is_preserved_and_yellow(qapp):
+    rows = [
+        {
+            "project": "924 Magnolia Dr",
+            "code": "99-99-9999",
+            "amount": 300.0,
+            "location": "室内",
+        }
+    ]
+    dlg = _dlg(qapp, rows=rows, flow_amount=300.0)
+    code = dlg._table.cellWidget(0, _COL_CODE)
+    assert code.currentText() == "99-99-9999"
+    assert "#fff3cd" in code.styleSheet().lower()
+    assert dlg.result_rows()[0]["code"] == "99-99-9999"

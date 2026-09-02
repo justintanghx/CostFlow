@@ -258,7 +258,7 @@ class SplitEngine:
         self.all_rows: Dict[str, SplitRow] = {}
         self.warn_callback = warn_callback or (lambda msg: None)
         self._project_resolver = None  # lazily built ProjectResolver (item 1C-2)
-        # 合同口径(owner 2026-06-20): 已签合同索引。非 None 时, 识别叶子码后按「同二级 + 识别收款单位
+        # 合同口径(owner 2026-06-20): 已签合同索引。非 None 时, 识别叶子码后按「同二级 + 识别供应商名称
         # 匹配」向合同对齐(_align_to_contract)。None ⇒ 识别行为与本批落地前完全一致(零改变)。
         self.contract_index = None
 
@@ -352,8 +352,8 @@ class SplitEngine:
     def _align_to_contract(self, row: SplitRow, record=None) -> None:
         """流程识别码「向合同对齐」(owner 2026-06-20, 防虚高)。
 
-        流程识别码=叶子(如 06-11-0020), 同二级 section `06-11` 下有**已签合同**且**流程识别收款单位
-        == 合同识别收款单位** → 把识别码调成合同的叶子码(06-11-0030)、归该合同。**收款单位是硬前提**:
+        流程识别码=叶子(如 06-11-0020), 同二级 section `06-11` 下有**已签合同**且**流程识别供应商名称
+        == 合同识别供应商名称** → 把识别码调成合同的叶子码(06-11-0030)、归该合同。**供应商名称是硬前提**:
         不匹配/多张/无收款单位 → 不调(各算各的)。**手改过的识别码绝不自动调**(接安全阀, 不戳 'user')。
         contract_index 为 None ⇒ 不动(零改变)。"""
         ci = self.contract_index

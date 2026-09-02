@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 
+from ..cost_code_display import format_cost_code_display
 from ..cost_logic import area_value, compute_area_metric
 
 _CODE_PREFIX_RE = re.compile(r"^[Ss]\d{3,4}(?:-\d+)?")
@@ -159,6 +160,10 @@ def contract_unit_rates(
         bench_qty = area_value(info, benchmark) if benchmark else None
         amount = float(row["amount"] or 0.0)
         desc = desc_by_code.get(code, "")
+        code_display = format_cost_code_display(
+            code,
+            descriptions_by_code=combined_by_code,
+        )
         out.append(
             {
                 "contract_id": contract_ids[0] if len(contract_ids) == 1 else metric_key,
@@ -173,7 +178,8 @@ def contract_unit_rates(
                 "remark": _unique(row["remarks"]),
                 "contract_amount": amount,
                 "cost_codes": [{"code": code, "desc": desc, "amount": amount}] if code else [],
-                "cost_code_label": combined_by_code.get(code, code) if code else "",
+                "cost_code_label": code_display.text,
+                "cost_code_matched": code_display.matched,
                 "desc_label": desc,
                 "amount": amount,
                 "building_area": building,
@@ -373,6 +379,14 @@ def _contract_unit_rates_legacy(
             building = area_value(info, "建筑面积")
             living = area_value(info, "生活面积")
             bench_qty = area_value(info, benchmark) if benchmark else None
+            displays = [
+                format_cost_code_display(
+                    c["code"],
+                    descriptions_by_code=combined_by_code,
+                )
+                for c in codes
+                if c["code"]
+            ]
             out.append(
                 {
                     "contract_id": cid,
@@ -385,9 +399,8 @@ def _contract_unit_rates_legacy(
                     "contract_amount": ct.get("amount"),
                     "cost_codes": codes,
                     # item6: 合同单方「对应Cost Code」也显 combined(code␠英文描述), 与科目视角一致。
-                    "cost_code_label": "/".join(
-                        combined_by_code.get(c["code"], c["code"]) for c in codes if c["code"]
-                    ),
+                    "cost_code_label": "/".join(display.text for display in displays),
+                    "cost_code_matched": all(display.matched for display in displays),
                     "desc_label": "/".join(c["desc"] for c in codes if c["desc"]),
                     "amount": amount,
                     "building_area": building,

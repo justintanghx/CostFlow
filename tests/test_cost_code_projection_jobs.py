@@ -173,6 +173,30 @@ def test_changed_publish_replaces_only_measured_records_and_queues_scoped_rollup
     assert sorted(jobs._json_list(rollup_params[6])) == ["p-new", "p-old"]
 
 
+def test_changed_publish_receipt_counts_only_the_leaf_flow_authority() -> None:
+    cursor = _Cursor()
+
+    asyncio.run(
+        jobs._publish_changed_records(
+            cursor,
+            job=_job(),
+            changes=[
+                {
+                    "source_key": "ramp",
+                    "record_key": "ramp:2",
+                    "project_ids": [],
+                }
+            ],
+            output_revision=13,
+        )
+    )
+
+    sql = "\n".join(statement.lower() for statement, _params in cursor.calls)
+    assert "business_flow_projection_leaf_rows" in sql
+    assert "business_flow_projection_rows" not in sql
+    assert "business_flow_projection_rollups" not in sql
+
+
 def test_changed_source_rows_are_revision_locked_and_stale_candidates_are_dropped() -> None:
     cursor = _Cursor(
         fetchalls=[

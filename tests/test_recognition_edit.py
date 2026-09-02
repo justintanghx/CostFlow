@@ -53,6 +53,35 @@ def test_set_recognized_project_literal_and_resolved(loaded_window):
     assert row.recognized_project_state == "user"
 
 
+def test_master_dropdowns_never_expose_internal_project_or_vendor_numbers() -> None:
+    from types import SimpleNamespace
+
+    from costflow.app.controllers.project_resolution import ProjectResolutionMixin
+    from costflow.project_map import Vendor, VendorIndex
+    from costflow.views.grid_columns import GridRow
+
+    host = SimpleNamespace(
+        _costflow_projects=ProjectIndex(
+            [Project("project-uid", "924 Magnolia Dr", project_number="PRJ-0042")]
+        ),
+        _costflow_vendors=VendorIndex(
+            [Vendor("vendor-uid", "Cailong Li", vendor_number="VEN-0681")]
+        ),
+        _load_custom_projects=lambda: [],
+    )
+    row = GridRow(row_id="probe", record_id=1, level=0)
+
+    projects = ProjectResolutionMixin._dropdown_options(host, "projects", row)
+    vendors = ProjectResolutionMixin._dropdown_options(host, "vendors", row)
+
+    assert [(choice.label, choice.semantic_value) for choice in projects] == [
+        ("924 Magnolia Dr", "924 Magnolia Dr")
+    ]
+    assert [(choice.label, choice.semantic_value) for choice in vendors] == [
+        ("Cailong Li", "Cailong Li")
+    ]
+
+
 def test_edit_recognized_cell_propagates_and_colors(loaded_window):
     window = loaded_window
     _select_projects(window, ["100 Main St"])
@@ -116,8 +145,8 @@ def test_recognized_editor_multi_for_l0_l1_single_for_l3(qapp):
     assert isinstance(ed_l3, FilterDropdownEditor)
 
 
-def test_cost_code_editor_multi_for_l0_and_l3_leaf(qapp):
-    # 两层: 流程Cost Code 编辑器 — 无需拆分行/拆分科目行(叶子)=多选(单选改码/多选拆项目)。
+def test_recognized_cost_code_editor_multi_for_l0_and_l3_leaf(qapp):
+    # 识别科目代码编辑器 — 无需拆分行/拆分科目行(叶子)=多选；原流程科目代码只读。
     from PyQt6.QtWidgets import QStyleOptionViewItem
 
     from costflow.views.grid import (
@@ -137,7 +166,7 @@ def test_cost_code_editor_multi_for_l0_and_l3_leaf(qapp):
         mode=ViewMode.FLOW,
     )
     delegate = GridDelegate(lambda key, row: ["A", "B"])
-    col_idx = next(i for i, c in enumerate(model._cols) if c.key == "sw_cost_code")
+    col_idx = next(i for i, c in enumerate(model._cols) if c.key == "recognized_cost_code")
     opt = QStyleOptionViewItem()
     ed_l0 = delegate.createEditor(None, opt, model.index(0, col_idx))  # 无需拆分行→多选
     ed_l3 = delegate.createEditor(None, opt, model.index(1, col_idx))  # 拆分科目行→多选
@@ -145,13 +174,46 @@ def test_cost_code_editor_multi_for_l0_and_l3_leaf(qapp):
     assert isinstance(ed_l3, MultiFilterDropdownEditor)
 
 
+def test_cloud_recognition_editors_are_single_select_typed_leaf_mutations(qapp):
+    from PyQt6.QtWidgets import QStyleOptionViewItem
+
+    from costflow.views.grid import (
+        FilterDropdownEditor,
+        GridDelegate,
+        GridModel,
+        GridRow,
+    )
+    from costflow.views.grid_columns import ViewMode
+
+    model = GridModel()
+    model.set_state(
+        rows=[
+            GridRow(
+                row_id="cloud-leaf",
+                record_id=1,
+                level=3,
+                raw_cells={"__cloud_authoritative": True},
+            )
+        ],
+        mode=ViewMode.FLOW,
+    )
+    delegate = GridDelegate(lambda key, row: ["A", "B"])
+    option = QStyleOptionViewItem()
+    for key in ("recognized_project_name", "recognized_cost_code"):
+        column = next(i for i, item in enumerate(model._cols) if item.key == key)
+        assert isinstance(
+            delegate.createEditor(None, option, model.index(0, column)),
+            FilterDropdownEditor,
+        )
+
+
 def test_cost_code_structural_edit_is_undoable(loaded_window):
-    # C8: 无需拆分行多选成本码 → 经撤销栈展开嵌套(1项目2科目); 撤销恢复。
+    # C8: 无需拆分行多选识别科目代码 → 经撤销栈展开嵌套(1项目2科目); 撤销恢复。
     window = loaded_window
     _select_projects(window, ["100 Main St"])
     engine, l0 = _req001_l0(window)
     rid = l0.record_id
-    window._v2_on_cell_edited(l0.row_id, "sw_cost_code", "", "A-01 | A-02")
+    window._v2_on_cell_edited(l0.row_id, "recognized_cost_code", "", "A-01 | A-02")
     rows = engine.rows_by_record[rid]
     assert len([r for r in rows if r.level == 3]) == 2
     window._v2_undo_stack.undo()
@@ -207,7 +269,12 @@ def test_recognized_edit_on_leaf_keeps_process_project_name(loaded_window):
     engine, l0 = _req001_l0(window)
     rid = l0.record_id
     # 先把 REQ-001 拆成两条叶子(多选成本码), 得到 L3 取数叶子。
-    window._v2_on_cell_edited(l0.row_id, "sw_cost_code", "", "04-02-0010 | 09-30-0020")
+    window._v2_on_cell_edited(
+        l0.row_id,
+        "recognized_cost_code",
+        "",
+        "04-02-0010 | 09-30-0020",
+    )
     leaves = [r for r in engine.rows_by_record[rid] if r.level == 3]
     assert len(leaves) == 2
     leaf = leaves[0]

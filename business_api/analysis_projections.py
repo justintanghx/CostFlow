@@ -16,6 +16,7 @@ from typing import Any
 
 from costflow.constants import UNCATEGORIZED_COST_CODE_BUCKET_ID
 from costflow.cost_rollup import code_ancestors, code_level
+from costflow.schema import split_multi_token
 from costflow.services.cost_code_utils import normalise_cost_code
 from costflow.services.runtime_presentation import (
     COST_CODE_BUDGET_SPAN_FIELDS,
@@ -25,10 +26,7 @@ from costflow.services.runtime_presentation import (
     FEE_CATEGORY_DISPLAY_FIELDS,
 )
 
-from .financial_authority import (
-    p1_effective_in_dynamic,
-    p1_effective_in_dynamic_sql,
-)
+from .canonical_cost_facts import canonical_flow_cost_facts_cte
 from .read_models import InvalidReadModelCursor, ReadModelUnavailable
 
 ANALYSIS_VIEW_KEYS = frozenset({"cost_code", "fee_category", "metrics", "supplier", "payment"})
@@ -232,7 +230,9 @@ def _metrics_contract_inputs(
     project_ids: tuple[str, ...],
 ) -> list[dict[str, Any]]:
     rows = fetchall(
-        """select contract.id,contract.contract_name,contract.vendor_name,
+        """select contract.id,contract.contract_name,
+          coalesce(override_vendor.vendor_name,imported_vendor.vendor_name,
+                   contract.vendor_name) as vendor_name,
           contract.contract_amount,contract.signed_date,contract.remark,
           contract.project_id as contract_project_id,
           line.id as line_id,line.scope_cost_code,line.split_amount,
@@ -242,6 +242,20 @@ def _metrics_contract_inputs(
         left join cloud_contract_ledger_lines line
           on line.org_id=contract.org_id and line.contract_id=contract.id
          and coalesce(line.is_deleted,0)=0
+        left join cloud_custom_cell_values vendor_override
+          on vendor_override.org_id=contract.org_id
+         and vendor_override.view_key='contract_ledger'
+         and vendor_override.row_key=contract.id
+         and vendor_override.column_key='recognized_vendor_id'
+         and coalesce(vendor_override.is_deleted,0)=0
+        left join cloud_vendor_master override_vendor
+          on override_vendor.org_id=contract.org_id
+         and override_vendor.vendor_id=vendor_override.value
+         and coalesce(override_vendor.is_deleted,0)=0
+        left join cloud_vendor_master imported_vendor
+          on imported_vendor.org_id=contract.org_id
+         and imported_vendor.vendor_id=contract.vendor_id
+         and coalesce(imported_vendor.is_deleted,0)=0
         where contract.org_id=%s and coalesce(contract.is_deleted,0)=0
           and (
             contract.project_id=any(%s::text[])
@@ -663,6 +677,13 @@ def _metadata(
            from cloud_contract_row_overrides override
            where override.org_id=%s
              and coalesce(override.is_deleted,0)=0) as contract_override_revision_sum,
+          (select coalesce(sum(coalesce(override.revision,0)),0)
+           from cloud_custom_cell_values override
+           where override.org_id=%s
+             and override.view_key='contract_ledger'
+             and override.column_key='recognized_vendor_id'
+             and coalesce(override.is_deleted,0)=0)
+             as contract_vendor_override_revision_sum,
           (select count(*) from cloud_cost_code_dict dict
            where dict.org_id=%s and coalesce(dict.is_deleted,0)=0) as cost_code_count,
           (select coalesce(sum(coalesce(dict.revision,0)),0)
@@ -699,6 +720,7 @@ def _metadata(
             org_id,
             org_id,
             org_id,
+            org_id,
             list(project_ids),
             org_id,
             list(project_ids),
@@ -729,6 +751,9 @@ def _metadata(
             "contract_rollup": contract_rollup_revision,
             "contract_revision_sum": _int(row.get("contract_revision_sum")),
             "contract_override_revision_sum": _int(row.get("contract_override_revision_sum")),
+            "contract_vendor_override_revision_sum": _int(
+                row.get("contract_vendor_override_revision_sum")
+            ),
             "cost_code_count": _int(row.get("cost_code_count")),
             "cost_code_revision_sum": _int(row.get("cost_code_revision_sum")),
             "project_count": _int(row.get("project_count")),
@@ -824,10 +849,43 @@ def _load_cost_scope(
     if len(cost_code_rows) > _ANALYSIS_INPUT_ROW_LIMIT:
         raise ReadModelUnavailable("cost-code dictionary exceeds the bounded analysis input")
 
+    # Cost-code header edits are intentionally a single-project authority.
+    # Include tombstoned rows so a cleared/cascaded override keeps its real
+    # OCC revision instead of being presented as a first write again.
+    cost_code_override_revisions: dict[tuple[str, str], int] = {}
+    if len(project_ids) == 1:
+        override_rows = list(
+            fetchall(
+                """
+                select cost_code,field_key,revision
+                from cloud_cost_code_overrides
+                where org_id=%s and project_id=%s
+                  and cost_code<>'*'
+                  and field_key in ('incurred','unincurred','unincurred_remark')
+                order by cost_code,field_key
+                limit %s
+                """,
+                (org_id, project_ids[0], _ANALYSIS_INPUT_ROW_LIMIT + 1),
+            )
+        )
+        if len(override_rows) > _ANALYSIS_INPUT_ROW_LIMIT:
+            raise ReadModelUnavailable("cost-code override revisions exceed the bounded input")
+        for override_row in override_rows:
+            identity = (
+                _text(override_row.get("cost_code")),
+                _text(override_row.get("field_key")),
+            )
+            if not all(identity) or identity in cost_code_override_revisions:
+                raise ReadModelUnavailable("cost-code override revision identity is ambiguous")
+            cost_code_override_revisions[identity] = _int(
+                override_row.get("revision")
+            )
+
     flow_rows = list(
         fetchall(
-            """
-            with recursive selected_scope_rows as (
+            f"""
+            with recursive {canonical_flow_cost_facts_cte()},
+            selected_scope_rows as (
               select scoped.org_id,scoped.source_key,scoped.record_key,
                      scoped.row_id,scoped.parent_row_id,
                      scoped.row_id as origin_row_id,
@@ -856,82 +914,102 @@ def _load_cost_scope(
               group by org_id,source_key,record_key,row_id
             )
             select scope.project_id,
-                   leaf.source_key,leaf.record_key,leaf.record_id,leaf.row_id,
-                   leaf.parent_row_id,leaf.level,leaf.sort_order,
-                   scope.project_id as recognized_project_id,
-                   case when leaf.is_leaf then leaf.recognized_project_state
-                        else 'derived' end as recognized_project_state,
-                   scoped_project.project_name as recognized_project_name,
-                   leaf.recognized_cost_code,leaf.recognized_cost_code_desc,
-                   leaf.recognized_cost_code_state,
-                   leaf.cost_code,
-                   coalesce(scope.scoped_split_amount, leaf.split_amount, 0)
-                     as split_amount,
-                   leaf.split_basis as projection_split_basis,
-                   leaf.warning_flags,leaf.is_user_modified,
-                   leaf.output_revision,leaf.project_name,
-                   source.source_row,source.amount as flow_amount,source.request_no,
-                   source.flow_type,source.status as flow_status,
-                   source.desc_reason as flow_reason,
-                   source.desc_details as flow_details,
-                   source.desc_project as flow_project,
-                   source.payer,source.payee,source.has_attachment,
+                   fact.source_key,fact.record_key,fact.record_id,fact.row_id,
+                   array(
+                     select distinct sibling.recognized_project_id
+                     from business_flow_projection_leaf_rows sibling
+                     where sibling.org_id=leaf.org_id
+                       and sibling.source_key=leaf.source_key
+                       and sibling.record_key=leaf.record_key
+                       and sibling.is_leaf=true
+                       and nullif(btrim(sibling.recognized_project_id),'') is not null
+                     order by sibling.recognized_project_id
+                   ) as record_project_ids,
+                   fact.parent_row_id,fact.level,fact.sort_order,
+                   fact.recognized_project_id,
+                   fact.recognized_project_state,
+                   fact.recognized_project_name,
+                   fact.recognized_cost_code,fact.recognized_cost_code_desc,
+                   fact.recognized_cost_code_state,
+                   fact.split_cost_code as cost_code,
+                   fact.split_amount,
+                   fact.projection_split_basis,
+                   fact.warning_flags,fact.is_user_modified,
+                   fact.output_revision,fact.flow_project as project_name,
+                   coalesce(manual.revision,leaf.output_revision,0) as row_revision,
+                   fact.source_row,fact.flow_amount,fact.request_no,
+                   fact.flow_type,fact.flow_status,
+                   fact.flow_reason,fact.flow_details,
+                   fact.flow_project,fact.flow_cost_code,
+                   fact.payer,fact.payee,fact.has_attachment,
                    coalesce(
                      nullif(
-                       substring(source.attachment_count from '[0-9]+')::integer,
+                       substring(fact.attachment_count from '[0-9]+')::integer,
                        0
                      ),
                      nullif(
-                       source.raw_json::jsonb->'canonical_fields'->>'attachment_count',
+                       fact.raw_json::jsonb->'canonical_fields'->>'attachment_count',
                        ''
                      )::integer,
                      0
                    ) as attachment_count,
-                   source.url as attachment,
-                   source.split_row_type,source.split_basis,source.remark,
-                   coalesce(cell.value,'') as include_in_dynamic,
+                   fact.attachment,fact.split_row_type,fact.split_basis,
+                   fact.remark,
+                   fact.include_in_dynamic,
+                   fact.include_in_dynamic_revision as cell_state_revision,
+                   fact.remark_state_revision,
                    coalesce(vendor.recognized_vendor_id,'') as vendor_id,
                    coalesce(nullif(vendor.recognized_vendor_name,''),
-                            nullif(source.payee,''),'') as vendor_name,
+                            nullif(fact.payee,''),'') as vendor_name,
                    coalesce(vendor.recognized_vendor_state,'') as vendor_state,
                    override.contract_ids_json as override_contract_ids_json,
                    coalesce(override.contract_ids_json,
-                            attribution.contract_ids_json,'[]') as contract_ids_json
+                            attribution.contract_ids_json,'[]') as contract_ids_json,
+                   coalesce(override.revision,attribution.output_revision,0)
+                     as contract_override_revision,
+                   coalesce(vendor_override_revision.revision,0)
+                     as vendor_override_revision,
+                   coalesce(flow_amount_override_revision.revision,0)
+                     as flow_amount_override_revision
             from scoped_records scope
             join business_flow_projection_leaf_rows leaf
               on leaf.org_id=scope.org_id
              and leaf.source_key=scope.source_key
              and leaf.record_key=scope.record_key
              and leaf.row_id=scope.row_id
-            join cloud_project_master scoped_project
-              on scoped_project.org_id=scope.org_id
-             and scoped_project.project_id=scope.project_id
-             and coalesce(scoped_project.is_deleted,0)=0
-             and nullif(btrim(scoped_project.project_name),'') is not null
-            join source_transactions source
-              on source.source_key=leaf.source_key
-             and source.record_key=leaf.record_key
-             and coalesce(source.is_deleted,0)=0
+            join canonical_flow_cost_facts fact
+              on fact.org_id=leaf.org_id
+             and fact.source_key=leaf.source_key
+             and fact.record_key=leaf.record_key
+             and fact.row_id=leaf.row_id
             left join business_vendor_resolution_rows vendor
               on vendor.org_id=leaf.org_id
              and vendor.source_key=leaf.source_key
              and vendor.record_key=leaf.record_key
-            left join cell_state cell
-              on cell.org_id=leaf.org_id and cell.record_id=leaf.record_id
-             and cell.column='include_in_dynamic'
-             and coalesce(cell.is_deleted,0)=0
+            left join split_rows manual
+              on manual.org_id=leaf.org_id and manual.row_id=leaf.row_id
+             and coalesce(manual.is_deleted,0)=0
             left join cloud_contract_row_overrides override
               on override.org_id=leaf.org_id and override.row_id=leaf.row_id
              and coalesce(override.is_deleted,0)=0
+            left join business_revisions vendor_override_revision
+              on vendor_override_revision.entity_key=
+                 'vendor_resolution_override:' || leaf.record_id::text
+            left join business_revisions flow_amount_override_revision
+              on flow_amount_override_revision.entity_key=
+                 'flow_amount_override:' || leaf.record_id::text
             left join business_contract_attribution_rows attribution
               on attribution.org_id=leaf.org_id
              and attribution.row_id=leaf.row_id
-            where leaf.org_id=%s
+            where leaf.org_id=%s and leaf.is_leaf=true
+              and fact.project_id=scope.project_id
+              and fact.include_in_dynamic='yes'
             order by scope.project_id,leaf.source_key,
                      leaf.record_key,leaf.row_id
             limit %s
             """,
             (
+                org_id,
                 org_id,
                 list(project_ids),
                 org_id,
@@ -971,7 +1049,9 @@ def _load_cost_scope(
         fetchall(
             """
             select contract.id as contract_id,contract.contract_name,
-                   contract.vendor_name,contract.contract_amount,
+                   coalesce(override_vendor.vendor_name,imported_vendor.vendor_name,
+                            contract.vendor_name) as vendor_name,
+                   contract.contract_amount,
                    contract.signed_date,contract.contracting_method,
                    contract.award_status,
                    contract.project_id as contract_project_id,
@@ -985,6 +1065,20 @@ def _load_cost_scope(
             left join cloud_contract_ledger_lines line
               on line.org_id=contract.org_id and line.contract_id=contract.id
              and coalesce(line.is_deleted,0)=0
+            left join cloud_custom_cell_values vendor_override
+              on vendor_override.org_id=contract.org_id
+             and vendor_override.view_key='contract_ledger'
+             and vendor_override.row_key=contract.id
+             and vendor_override.column_key='recognized_vendor_id'
+             and coalesce(vendor_override.is_deleted,0)=0
+            left join cloud_vendor_master override_vendor
+              on override_vendor.org_id=contract.org_id
+             and override_vendor.vendor_id=vendor_override.value
+             and coalesce(override_vendor.is_deleted,0)=0
+            left join cloud_vendor_master imported_vendor
+              on imported_vendor.org_id=contract.org_id
+             and imported_vendor.vendor_id=contract.vendor_id
+             and coalesce(imported_vendor.is_deleted,0)=0
             left join cloud_project_master project
               on project.org_id=contract.org_id
              and project.project_id=coalesce(nullif(line.project_id,''),contract.project_id)
@@ -1024,147 +1118,6 @@ def _load_cost_scope(
     if len(project_master_rows) > _ANALYSIS_INPUT_ROW_LIMIT:
         raise ReadModelUnavailable("project master exceeds the bounded analysis input")
 
-    contract_scope_codes = {
-        _text(row.get("scope_cost_code"))
-        for row in contract_rows
-        if _text(row.get("scope_cost_code"))
-    }
-    section_scope_codes = sorted(
-        code
-        for code in contract_scope_codes
-        if len(code.split("-")) == 3 and code.split("-")[2] == "0000"
-    )
-    division_scope_codes = sorted(
-        code
-        for code in section_scope_codes
-        if code.split("-")[1] == "00"
-    )
-    global_contract_context_rows = list(
-        fetchall(
-            """
-            with candidate_row_ids as materialized (
-              select candidate.row_id
-              from (values (%s::text)) scope(org_id)
-              cross join unnest(%s::text[]) match_code(value)
-              cross join lateral (
-                select leaf.row_id
-                from business_flow_projection_leaf_rows leaf
-                where leaf.org_id=scope.org_id and leaf.level in (0,3)
-                  and leaf.contract_match_code=match_code.value
-                order by leaf.row_id
-                offset 0
-              ) candidate
-              union
-              select candidate.row_id
-              from (values (%s::text)) scope(org_id)
-              cross join unnest(%s::text[]) match_code(value)
-              cross join lateral (
-                select leaf.row_id
-                from business_flow_projection_leaf_rows leaf
-                where leaf.org_id=scope.org_id and leaf.level in (0,3)
-                  and leaf.contract_match_section_code=match_code.value
-                order by leaf.row_id
-                offset 0
-              ) candidate
-              union
-              select candidate.row_id
-              from (values (%s::text)) scope(org_id)
-              cross join unnest(%s::text[]) match_code(value)
-              cross join lateral (
-                select leaf.row_id
-                from business_flow_projection_leaf_rows leaf
-                where leaf.org_id=scope.org_id and leaf.level in (0,3)
-                  and leaf.contract_match_division_code=match_code.value
-                order by leaf.row_id
-                offset 0
-              ) candidate
-              union
-              select override.row_id
-              from cloud_contract_row_overrides override
-              where override.org_id=%s and coalesce(override.is_deleted,0)=0
-            ),
-            candidate_leaf_set as materialized (
-              select leaf.*
-              from candidate_row_ids candidate
-              cross join lateral (
-                select selected.*
-                from business_flow_projection_leaf_rows selected
-                where selected.org_id=%s and selected.row_id=candidate.row_id
-                  and selected.level in (0,3)
-                  and selected.recognized_project_id=any(%s)
-                offset 0
-              ) leaf
-            ),
-            ranked_candidate_leaves as (
-              select candidate.*,
-                     bool_or(candidate.is_user_modified) over (
-                       partition by candidate.org_id,candidate.record_id
-                     ) as record_is_user_modified
-              from candidate_leaf_set candidate
-            ),
-            candidate_leaves as materialized (
-              select ranked.*
-              from ranked_candidate_leaves ranked
-              order by
-                case when ranked.record_is_user_modified then 0 else 1 end,
-                case when ranked.record_is_user_modified then ranked.record_id end,
-                case when not ranked.record_is_user_modified
-                     then ranked.source_key end,
-                case when not ranked.record_is_user_modified
-                     then ranked.record_key end,
-                ranked.sort_order,ranked.row_id
-              limit %s
-            )
-            select leaf.source_key,leaf.record_key,leaf.row_id,leaf.level,
-                   leaf.sort_order,leaf.recognized_project_name,
-                   leaf.recognized_cost_code,leaf.cost_code,leaf.split_amount,
-                   source.desc_details as flow_details,
-                   source.desc_reason as flow_reason,
-                   coalesce(nullif(vendor.recognized_vendor_name,''),
-                            nullif(source.payee,''),'') as vendor_name,
-                   override.contract_ids_json as override_contract_ids_json
-            from candidate_leaves leaf
-            cross join lateral (
-              select selected.*
-              from source_transactions selected
-              where selected.source_key=leaf.source_key
-                and selected.record_key=leaf.record_key
-                and coalesce(selected.is_deleted,0)=0
-              offset 0
-            ) source
-            left join business_vendor_resolution_rows vendor
-              on vendor.org_id=leaf.org_id
-             and vendor.source_key=leaf.source_key
-             and vendor.record_key=leaf.record_key
-            left join cloud_contract_row_overrides override
-              on override.org_id=leaf.org_id and override.row_id=leaf.row_id
-             and coalesce(override.is_deleted,0)=0
-            where leaf.org_id=%s and leaf.level in (0,3)
-            order by
-              case when leaf.record_is_user_modified then 0 else 1 end,
-              case when leaf.record_is_user_modified then leaf.record_id end,
-              case when not leaf.record_is_user_modified then leaf.source_key end,
-              case when not leaf.record_is_user_modified then leaf.record_key end,
-              leaf.sort_order,leaf.row_id
-            """,
-            (
-                org_id,
-                sorted(contract_scope_codes),
-                org_id,
-                section_scope_codes,
-                org_id,
-                division_scope_codes,
-                org_id,
-                org_id,
-                list(project_ids),
-                _ANALYSIS_INPUT_ROW_LIMIT + 1,
-                org_id,
-            ),
-        )
-    )
-    if len(global_contract_context_rows) > _ANALYSIS_INPUT_ROW_LIMIT:
-        raise ReadModelUnavailable("global contract context exceeds the bounded analysis input")
-
     entries = {
         _text(row.get("code")): {
             "code": _text(row.get("code")),
@@ -1178,25 +1131,28 @@ def _load_cost_scope(
         for row in cost_code_rows
         if _text(row.get("code"))
     }
-    for row in flow_rows:
-        raw_code = _text(row.get("recognized_cost_code") or row.get("cost_code"))
-        description = _text(row.get("recognized_cost_code_desc"))
-        if raw_code and raw_code not in entries and description:
-            entries[raw_code] = {
-                "code": raw_code,
-                "description": description,
-                "desc_zh": "",
-                "scope_en": "",
-                "scope_zh": "",
-                "level": code_level(raw_code),
-                "sort_index": _ANALYSIS_INPUT_ROW_LIMIT,
-            }
     normalized_flows: list[dict[str, Any]] = []
     for raw_row in flow_rows:
         row = dict(raw_row)
-        raw_code = _text(row.get("recognized_cost_code") or row.get("cost_code"))
-        row["scope_cost_code"] = _scope_cost_code(raw_code, entries)
-        row["flow_cost_code"] = raw_code
+        recognized_code = _text(row.get("recognized_cost_code") or row.get("cost_code"))
+        # Visible process fields are immutable source facts.  The leaf
+        # ``cost_code`` is a split/recognition token and must never replace the
+        # source flow cost-code cell in downstream Cost Code views.
+        flow_code = _text(row.get("flow_cost_code") or row.get("cost_code"))
+        flow_code_tokens = split_multi_token(flow_code) or ([flow_code] if flow_code else [])
+        flow_code_descriptions = [
+            _text((entries.get(token) or {}).get("description"))
+            for token in flow_code_tokens
+        ]
+        row["scope_cost_code"] = _scope_cost_code(recognized_code, entries)
+        row["flow_cost_code"] = flow_code
+        row["flow_cost_code_description"] = " | ".join(flow_code_descriptions)
+        row["flow_cost_code_all_matched"] = bool(flow_code_tokens) and all(
+            flow_code_descriptions
+        )
+        row["recognized_cost_code_description"] = _text(
+            (entries.get(recognized_code) or {}).get("description")
+        )
         row["contract_ids"] = _contract_ids(row.get("contract_ids_json"))
         normalized_flows.append(row)
     facts = _financial_facts_by_code(
@@ -1221,8 +1177,8 @@ def _load_cost_scope(
         "cost_code_rows": [dict(row) for row in cost_code_rows],
         "contract_rows": [dict(row) for row in contract_rows],
         "project_master_rows": [dict(row) for row in project_master_rows],
-        "global_contract_context_rows": [dict(row) for row in global_contract_context_rows],
         "project_ids": project_ids,
+        "cost_code_override_revisions": cost_code_override_revisions,
         "contract_displays": contract_displays,
     }
 
@@ -1262,6 +1218,7 @@ def _financial_facts_by_code(
         *boolean_fields,
     }
     out: dict[str, dict[str, Any]] = {}
+    single_project = len(project_ids) == 1
     seen_projects: set[str] = set()
     for project_row in project_rows:
         project_id = _text(project_row.get("project_id"))
@@ -1320,6 +1277,11 @@ def _financial_facts_by_code(
                     )
             for field in boolean_fields:
                 fact[field] = bool(fact.get(field)) or bool(raw_fact.get(field))
+            if single_project:
+                # These values are not additive across projects.  They are
+                # carried only for the one-project Cost Code editing surface;
+                # multi-project views intentionally remain read-only.
+                fact["pending_remark"] = _text(raw_fact.get("pending_remark"))
     if seen_projects != set(project_ids):
         raise ReadModelUnavailable("project rollup scope is incomplete")
     # A project may legitimately have neither a current budget nor Flow rows.
@@ -1355,10 +1317,6 @@ def _p1_presenter_rows(
     from costflow.cost_code import CostCodeEntry, CostCodeIndex
     from costflow.project_map import ProjectIndex, ProjectResolver, make_project
     from costflow.schema import Record
-    from costflow.services.contract_matching import (
-        LeafKey,
-        match_contracts,
-    )
     from costflow.split_engine import SplitRow
     from costflow.views import presenter
     from costflow.views.grid_columns import ViewMode
@@ -1465,10 +1423,6 @@ def _p1_presenter_rows(
             if _text(row.get("code"))
         ]
     )
-    contracts = _p1_ledger_contracts(
-        scope.get("contract_rows") or (),
-        project_rows=scope.get("project_master_rows") or (),
-    )
     project_resolver = ProjectResolver(
         ProjectIndex(
             [
@@ -1483,35 +1437,10 @@ def _p1_presenter_rows(
             ]
         )
     )
-    global_rows = [dict(row) for row in scope.get("global_contract_context_rows") or ()]
-    global_leaves = [
-        LeafKey(
-            row_id=_text(row.get("row_id")),
-            code=_text(row.get("recognized_cost_code") or row.get("cost_code")),
-            project=_text(row.get("recognized_project_name")),
-            vendor=_text(row.get("vendor_name")),
-            amount=_to_float(row.get("split_amount")),
-            detail=" ".join(
-                value
-                for value in (
-                    _text(row.get("flow_details")),
-                    _text(row.get("flow_reason")),
-                )
-                if value
-            ),
-        )
-        for row in global_rows
-    ]
-    global_overrides = {
-        _text(row.get("row_id")): _contract_ids(row.get("override_contract_ids_json"))
-        for row in global_rows
-        if row.get("override_contract_ids_json") is not None
-    }
-    contracts_by_row = match_contracts(
-        global_leaves,
-        contracts,
-        global_overrides,
-    ).contracts_by_row
+    # Contract attribution is already authoritative on each Total Flow leaf.
+    # The Cost Code presenter receives no matcher input: downstream views may
+    # format and aggregate those leaves, but must never recognize them again.
+    contracts_by_row: dict[str, dict[str, Any]] = {}
     presenter.set_contract_match_context()
     engine = SimpleNamespace(
         rows_by_record=rows_by_record,
@@ -1621,8 +1550,10 @@ def _empty_cost_code_source_values() -> dict[str, Any]:
         "flow_project": "",
         "flow_detail_semantic": False,
         "flow_cost_code": "",
+        "flow_cost_code_description": "",
         "recognized_cost_code": "",
         "recognized_cost_code_desc": "",
+        "recognized_cost_code_description": "",
         "include_in_dynamic": "",
         "_source_include_in_dynamic": "",
         "payer": "",
@@ -1641,23 +1572,40 @@ def _empty_cost_code_source_values() -> dict[str, Any]:
 def _cost_code_source_values(flow: Mapping[str, Any]) -> dict[str, Any]:
     source_project_name = _text(flow.get("project_name"))
     source_flow_project = _text(flow.get("flow_project"))
-    scoped_project_name = _text(
-        flow.get("recognized_project_name") or source_project_name
-    )
+    process_project_name = source_flow_project or source_project_name
+    recognized_project_name = _text(flow.get("recognized_project_name"))
     return {
         "source_key": _text(flow.get("source_key")),
         "record_key": _text(flow.get("record_key")),
         "record_id": _int(flow.get("record_id")),
+        "project_ids": [
+            _text(value)
+            for value in (
+                flow.get("record_project_ids")
+                or flow.get("project_ids")
+                or ()
+            )
+            if _text(value)
+        ],
         "project_id": _text(flow.get("project_id")),
-        # The raw workbook token is diagnostic evidence, not a business join
-        # or a derived-view scope label.  A project-scoped Cost Code view must
-        # display the Project Master name that the authoritative projection
-        # resolved for this row; otherwise a multi-project source record looks
-        # like foreign-project data even though its split amount is scoped.
+        "recognized_project_id": _text(
+            flow.get("recognized_project_id") or flow.get("project_id")
+        ),
+        "row_revision": _int(flow.get("row_revision") or flow.get("output_revision")),
+        "cell_state_revision": _int(flow.get("cell_state_revision")),
+        "remark_state_revision": _int(flow.get("remark_state_revision")),
+        "contract_override_revision": _int(flow.get("contract_override_revision")),
+        "vendor_override_revision": _int(flow.get("vendor_override_revision")),
+        "flow_amount_override_revision": _int(
+            flow.get("flow_amount_override_revision")
+        ),
+        # These source fields are immutable lineage evidence.  Project scoping
+        # is carried by project_id; it must never replace the visible source
+        # project name in a downstream analysis view.
         "_source_project_name": source_project_name,
         "_source_flow_project": source_flow_project,
-        "project_name": scoped_project_name,
-        "recognized_project_name": scoped_project_name,
+        "project_name": process_project_name,
+        "recognized_project_name": recognized_project_name,
         "request_no": _text(flow.get("request_no")),
         "flow_type": _text(flow.get("flow_type")),
         "flow_status": _text(flow.get("flow_status")),
@@ -1665,11 +1613,16 @@ def _cost_code_source_values(flow: Mapping[str, Any]) -> dict[str, Any]:
         "recognized_vendor_name": _text(flow.get("vendor_name")),
         "flow_reason": _text(flow.get("flow_reason")),
         "flow_details": _text(flow.get("flow_details")),
-        "flow_project": scoped_project_name if source_flow_project else "",
+        "flow_project": source_flow_project,
         "flow_detail_semantic": True,
         "flow_cost_code": _text(flow.get("flow_cost_code")),
+        "flow_cost_code_description": _text(flow.get("flow_cost_code_description")),
+        "flow_cost_code_all_matched": bool(flow.get("flow_cost_code_all_matched")),
         "recognized_cost_code": _text(flow.get("recognized_cost_code")),
         "recognized_cost_code_desc": _text(flow.get("recognized_cost_code_desc")),
+        "recognized_cost_code_description": _text(
+            flow.get("recognized_cost_code_description")
+        ),
         "include_in_dynamic": _text(flow.get("include_in_dynamic")),
         "_source_include_in_dynamic": _text(flow.get("include_in_dynamic")),
         "payer": _text(flow.get("payer")),
@@ -1738,6 +1691,7 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
     }
     identity_entries.update(entries)
     contracts = dict(scope.get("contract_displays") or {})
+    override_revisions = dict(scope.get("cost_code_override_revisions") or {})
     rows: list[dict[str, Any]] = []
     group_stack: dict[int, str] = {}
     header_values: dict[str, dict[str, Any]] = {}
@@ -1801,12 +1755,8 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
                 "subject_dynamic_cost": _to_float(fact.get("footer_dynamic_amount")),
                 "subject_budget_overrun": _to_float(fact.get("footer_budget_overrun")),
                 "subject_budget_surplus": _to_float(fact.get("footer_budget_surplus")),
-                # Contract display remains bound to the live contract matcher;
-                # this repair only replaces the bypassed financial authority.
                 "subject_contract_amount": _to_float(
-                    (row.raw_cells.get("__footer_own") or {}).get(
-                        "subject_contract_amount"
-                    )
+                    fact.get("own_contract_amount")
                 ),
             }
             values = {
@@ -1831,11 +1781,19 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
                 "subject_unincurred_dynamic_cost": _fmt_optional_amount(
                     fact.get("pending_amount")
                 ),
-                "subject_unincurred_remark": _text(row.cells.get("subject_unincurred_remark")),
+                "subject_unincurred_remark": _text(fact.get("pending_remark")),
+                "cost_code_override_revisions": {
+                    field_key: _int(override_revisions.get((code, field_key)))
+                    for field_key in (
+                        "incurred",
+                        "unincurred",
+                        "unincurred_remark",
+                    )
+                },
                 "subject_budget_overrun": _fmt_optional_amount(fact.get("budget_overrun")),
                 "subject_budget_surplus": _fmt_optional_amount(fact.get("budget_surplus")),
-                "subject_contract_names": _display_text(row.cells.get("subject_contract_names")),
-                "subject_contract_amount": _display_text(row.cells.get("subject_contract_amount")),
+                "subject_contract_names": _text(contract.get("names")),
+                "subject_contract_amount": _text(contract.get("amount")),
                 "subject_contract_commitment": _to_float(footer_own.get("subject_contract_amount")),
                 "footer_own": footer_own,
                 "flow_count": 0,
@@ -1865,12 +1823,15 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
                     "subject_unincurred_dynamic_cost": _fmt_optional_amount(
                         fact.get("pending_amount")
                     ),
+                    "subject_unincurred_remark": _text(fact.get("pending_remark")),
                     "subject_budget_overrun": _fmt_optional_amount(
                         fact.get("budget_overrun")
                     ),
                     "subject_budget_surplus": _fmt_optional_amount(
                         fact.get("budget_surplus")
                     ),
+                    "subject_contract_names": _text(contract.get("names")),
+                    "subject_contract_amount": _text(contract.get("amount")),
                 }
             )
             if code == UNCATEGORIZED_COST_CODE_BUCKET_ID:
@@ -1928,8 +1889,8 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
             "subject_unincurred_remark": _text(row.cells.get("subject_unincurred_remark")),
             "subject_budget_overrun": parent["subject_budget_overrun"],
             "subject_budget_surplus": parent["subject_budget_surplus"],
-            "subject_contract_names": _display_text(row.cells.get("subject_contract_names")),
-            "subject_contract_amount": _display_text(row.cells.get("subject_contract_amount")),
+            "subject_contract_names": parent["subject_contract_names"],
+            "subject_contract_amount": parent["subject_contract_amount"],
             "subject_contract_commitment": 0.0,
             "footer_own": {},
             "flow_count": 1,
@@ -1941,26 +1902,10 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
             "_exact_p1_display": True,
         }
         scoped_source = _cost_code_source_values(flow)
-        presented_project_name = _display_text(
-            row.cells.get("recognized_project_name")
-        ) or _text(scoped_source.get("recognized_project_name"))
-        scoped_source.update(
-            {
-                "project_name": presented_project_name,
-                "recognized_project_name": presented_project_name,
-                "flow_project": (
-                    presented_project_name
-                    if _text(scoped_source.get("_source_flow_project"))
-                    else ""
-                ),
-            }
-        )
         scoped_flow_project = _text(scoped_source.get("flow_project"))
-        # The frozen presenter correctly owns hierarchy and styling, but its
-        # display cells were built from the workbook's raw multi-project text.
-        # Rebind only the project-facing derived-view fields to the scoped
-        # Project Master authority after copying those display cells.  Preserve
-        # the original tokens under private diagnostic keys.
+        # Presenter output owns formatting only.  Rebind all project-facing
+        # business values to the exact total-flow DTO so this view cannot
+        # re-recognize or rewrite source/recognized project fields.
         values.update(
             {
                 key: scoped_source[key]
@@ -1971,6 +1916,40 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
                     "recognized_project_name",
                     "flow_project",
                 )
+            }
+        )
+        flow_code = _text(scoped_source.get("flow_cost_code"))
+        flow_code_description = _text(
+            scoped_source.get("flow_cost_code_description")
+        )
+        recognized_code = _text(scoped_source.get("recognized_cost_code"))
+        recognized_code_description = _text(
+            scoped_source.get("recognized_cost_code_description")
+        )
+        values.update(
+            {
+                # These visible cells are formatting-only aliases of the same
+                # canonical leaf used by Total Flow. The downstream Cost Code
+                # presenter must never substitute its own recognition result.
+                "sw_cost_code": (
+                    f"{flow_code} {flow_code_description}"
+                    if flow_code and flow_code_description
+                    else flow_code
+                ),
+                "recognized_cost_code": (
+                    f"{recognized_code} {recognized_code_description}"
+                    if recognized_code and recognized_code_description
+                    else recognized_code or flow_code
+                ),
+                "flow_cost_code": flow_code,
+                "flow_cost_code_description": flow_code_description,
+                "recognized_cost_code_key": recognized_code,
+                "recognized_cost_code_description": recognized_code_description,
+                "attributed_contract": " | ".join(
+                    _text(contract_id)
+                    for contract_id in scoped_source.get("contract_ids") or ()
+                    if _text(contract_id)
+                ),
             }
         )
         values["flow_detail"] = "\n".join(
@@ -1992,6 +1971,8 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
                     "subject_unincurred_dynamic_cost",
                     "subject_budget_overrun",
                     "subject_budget_surplus",
+                    "subject_contract_names",
+                    "subject_contract_amount",
                 )
             }
         )
@@ -2091,6 +2072,7 @@ def _build_empty_flow_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str,
     entries = dict(scope.get("entries") or {})
     facts = dict(scope.get("facts") or {})
     contracts = dict(scope.get("contract_displays") or {})
+    override_revisions = dict(scope.get("cost_code_override_revisions") or {})
     codes = sorted(facts, key=lambda code: _cost_code_sort_key(code, entries))
     rows: list[dict[str, Any]] = []
     for index, code in enumerate(codes):
@@ -2143,7 +2125,15 @@ def _build_empty_flow_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str,
             "subject_unincurred_dynamic_cost": _fmt_optional_amount(
                 fact.get("pending_amount")
             ),
-            "subject_unincurred_remark": "",
+            "subject_unincurred_remark": _text(fact.get("pending_remark")),
+            "cost_code_override_revisions": {
+                field_key: _int(override_revisions.get((code, field_key)))
+                for field_key in (
+                    "incurred",
+                    "unincurred",
+                    "unincurred_remark",
+                )
+            },
             "subject_budget_overrun": _fmt_optional_amount(fact.get("budget_overrun")),
             "subject_budget_surplus": _fmt_optional_amount(fact.get("budget_surplus")),
             "subject_contract_names": _text(contract.get("names")),
@@ -2182,6 +2172,7 @@ def _build_empty_flow_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str,
                 "subject_unincurred_dynamic_cost": _fmt_optional_amount(
                     fact.get("pending_amount")
                 ),
+                "subject_unincurred_remark": _text(fact.get("pending_remark")),
                 "subject_budget_overrun": _fmt_optional_amount(
                     fact.get("budget_overrun")
                 ),
@@ -2936,7 +2927,7 @@ def _load_supplier_rows(
         if not project_scope
         else "select * from leaf_groups"
     )
-    project_scope_sql = "and leaf.recognized_project_id=any(%s)" if project_scope else ""
+    project_scope_sql = "and fact.project_id=any(%s)" if project_scope else ""
     params: tuple[Any, ...] = (
         (org_id, org_id, _ANALYSIS_INPUT_ROW_LIMIT)
         if not project_scope
@@ -2944,13 +2935,13 @@ def _load_supplier_rows(
     )
     rows = fetchall(
         f"""
-        with {masters_cte} eligible as (
+        with {canonical_flow_cost_facts_cte()}, {masters_cte} eligible as (
           select case when master.vendor_id is not null
                       then 'master:' || master.vendor_id
                       when coalesce(nullif(resolution.raw_payee,''),
-                                    nullif(source.payee,''),'')<>''
+                                    nullif(fact.payee,''),'')<>''
                       then 'unmatched:' || coalesce(
-                           nullif(resolution.raw_payee,''),nullif(source.payee,''))
+                           nullif(resolution.raw_payee,''),nullif(fact.payee,''))
                       else 'empty:' end as group_key,
                  case when master.vendor_id is not null
                       then 'confirmed' else 'unconfirmed' end as section,
@@ -2958,38 +2949,26 @@ def _load_supplier_rows(
                  coalesce(master.vendor_number,'') as vendor_number,
                  case when master.vendor_id is not null then master.vendor_name
                       else coalesce(nullif(resolution.raw_payee,''),
-                                    nullif(source.payee,''),'') end as vendor_name,
+                                    nullif(fact.payee,''),'') end as vendor_name,
                  coalesce(master.scope_of_work,'') as vendor_scope_of_work,
                  master.vendor_id is not null as is_master,
                  master.vendor_id is null as is_unmatched,
-                 leaf.split_amount::numeric as split_amount
-          from business_flow_projection_leaf_rows leaf
-          join source_transactions source
-            on source.source_key=leaf.source_key
-           and source.record_key=leaf.record_key
-           and coalesce(source.is_deleted,0)=0
+                 fact.split_amount::numeric as split_amount
+          from canonical_flow_cost_facts fact
           join cloud_project_master project
-            on project.org_id=leaf.org_id
-           and project.project_id=leaf.recognized_project_id
+            on project.org_id=fact.org_id
+           and project.project_id=fact.project_id
            and coalesce(project.is_deleted,0)=0
           join business_vendor_resolution_rows resolution
-            on resolution.org_id=leaf.org_id
-           and resolution.source_key=leaf.source_key
-           and resolution.record_key=leaf.record_key
+            on resolution.org_id=fact.org_id
+           and resolution.source_key=fact.source_key
+           and resolution.record_key=fact.record_key
           left join cloud_vendor_master master
             on master.org_id=resolution.org_id
            and master.vendor_id=resolution.recognized_vendor_id
            and coalesce(master.is_deleted,0)=0
-          left join cell_state dynamic
-            on dynamic.org_id=leaf.org_id
-           and dynamic.record_id=leaf.record_id
-           and dynamic.column='include_in_dynamic'
-           and coalesce(dynamic.is_deleted,0)=0
-          where leaf.org_id=%s and leaf.is_leaf=true
+          where fact.include_in_dynamic='yes'
             {project_scope_sql}
-            and leaf.recognized_project_state in
-                ('confirmed','suggested','manual_override','user')
-            and {p1_effective_in_dynamic_sql(cell_alias="dynamic")}
         ), leaf_groups as (
           select group_key,max(section) as section,max(vendor_id) as vendor_id,
                  max(vendor_number) as vendor_number,
@@ -3126,31 +3105,29 @@ def _load_payment_rows(
     limit: int | None = None,
 ) -> list[dict[str, Any]]:
     flow_rows = fetchall(
-        """select leaf.recognized_project_id as project_id,
-          coalesce(nullif(leaf.recognized_cost_code,''),leaf.cost_code) as cost_code,
-          sum(leaf.split_amount) as split_amount,
-          source.flow_type,source.status,source.request_no,
-          cell.value as dynamic_override,project.project_name,dict.description as cost_code_description,
+        f"""with {canonical_flow_cost_facts_cte()}
+        select fact.project_id,fact.cost_code,
+          sum(fact.split_amount) as split_amount,
+          fact.flow_type,fact.flow_status as status,fact.request_no,
+          fact.include_in_dynamic_override as dynamic_override,
+          fact.recognized_project_name as project_name,
+          dict.description as cost_code_description,
           dict.desc_zh as cost_code_description_zh,rollup.values->>'summary_budget_amount' as budget_amount,
           rollup.values->>'summary_dynamic_cost' as dynamic_cost,
           rollup.values->>'summary_incurred_cost' as incurred_cost
-        from business_flow_projection_leaf_rows leaf
-        join source_transactions source on source.source_key=leaf.source_key and source.record_key=leaf.record_key
-        join cloud_project_master project on project.org_id=leaf.org_id and project.project_id=leaf.recognized_project_id
+        from canonical_flow_cost_facts fact
+        join cloud_project_master project on project.org_id=fact.org_id and project.project_id=fact.project_id
           and coalesce(project.is_deleted,0)=0
-        left join cell_state cell on cell.org_id=leaf.org_id
-          and cell.record_id=leaf.record_id and cell.column='include_in_dynamic'
-          and coalesce(cell.is_deleted,0)=0
-        left join cloud_cost_code_dict dict on dict.org_id=leaf.org_id and dict.code=leaf.recognized_cost_code
+        left join cloud_cost_code_dict dict on dict.org_id=fact.org_id and dict.code=fact.cost_code
           and coalesce(dict.is_deleted,0)=0
-        left join business_project_rollup_rows rollup on rollup.org_id=leaf.org_id and rollup.project_id=leaf.recognized_project_id
-        where leaf.org_id=%s and leaf.is_leaf=true
-          and coalesce(source.is_deleted,0)=0 and leaf.recognized_project_id=any(%s)
-          and (%s::text[] = '{}'::text[] or source.record_key=any(%s))
-        group by leaf.recognized_project_id,
-          coalesce(nullif(leaf.recognized_cost_code,''),leaf.cost_code),
-          source.flow_type,source.status,source.request_no,cell.value,
-          project.project_name,dict.description,dict.desc_zh,
+        left join business_project_rollup_rows rollup on rollup.org_id=fact.org_id and rollup.project_id=fact.project_id
+        where fact.project_id=any(%s)
+          and fact.include_in_dynamic='yes'
+          and (%s::text[] = '{{}}'::text[] or fact.record_key=any(%s))
+        group by fact.project_id,fact.cost_code,
+          fact.flow_type,fact.flow_status,fact.request_no,
+          fact.include_in_dynamic_override,fact.recognized_project_name,
+          dict.description,dict.desc_zh,
           rollup.values->>'summary_budget_amount',
           rollup.values->>'summary_dynamic_cost',
           rollup.values->>'summary_incurred_cost'""",
@@ -3176,8 +3153,6 @@ def _load_payment_rows(
     ranges: dict[str, tuple[date, date]] = {}
     for raw in flow_rows:
         row = dict(raw)
-        if not _payment_dynamic(row):
-            continue
         _payment_add(grouped, ranges, row, _payment_date(row.get("request_no")), granularity)
     for raw in off_process:
         row = dict(raw)
@@ -3240,14 +3215,6 @@ def _payment_add(
     )
     old = ranges.get(project_id)
     ranges[project_id] = (paid, paid) if old is None else (min(old[0], paid), max(old[1], paid))
-
-
-def _payment_dynamic(row: Mapping[str, Any]) -> bool:
-    return p1_effective_in_dynamic(
-        row.get("flow_type"),
-        row.get("status"),
-        row.get("dynamic_override"),
-    )
 
 
 def _payment_date(value: Any) -> date | None:

@@ -112,6 +112,73 @@ def test_guest_cannot_edit_flow_amount_through_cell_edit(loaded_window):
     assert record.get("amount") == "26500"
 
 
+def test_source_authority_flow_columns_are_never_admin_editable():
+    from costflow.schema import EDITABLE_KEYS
+    from costflow.views.grid_columns import ADMIN_EDITABLE_KEYS, COLUMNS
+
+    assert "flow_amount" in ADMIN_EDITABLE_KEYS
+    locked = {
+        "sw_cost_code",
+        "project_name",
+        "flow_detail",
+        "payer",
+        "payee",
+        "flow_type",
+        "request_no",
+        "flow_status",
+        "attachment",
+        "split_row_type",
+        "split_basis",
+    }
+    assert ADMIN_EDITABLE_KEYS.isdisjoint(locked)
+    assert {"sw_cost_code", "sw_project_addr"}.isdisjoint(EDITABLE_KEYS)
+    definitions = {column.key: column for column in COLUMNS}
+    assert all(definitions[key].editable is False for key in locked)
+    assert definitions["recognized_project_name"].editable is True
+    assert definitions["recognized_cost_code"].editable is True
+
+
+def test_source_authority_flow_fields_ignore_direct_grid_edits(loaded_window):
+    """Imported source facts stay immutable even for the local super-admin.
+
+    Recognition/override fields are the user-editable seam.  The visible flow
+    payer and payee remain the exact Speed/Payment/Ramp source facts and must
+    never be rewritten through a grid edit path.  Flow amount is the explicit
+    administrator-editable exception and is covered by the preceding test.
+    """
+    window = loaded_window
+    _select_projects(window, ["100 Main St"])
+    target = next(
+        row
+        for row in window._v2_dyn_grid.grid_model().rows()
+        if getattr(row, "record_id", -1) >= 0
+    )
+    record = window._record_by_id(target.record_id)
+    window.session.reset_local()
+
+    split_row = window._costflow_split_engine.all_rows[target.row_id]
+    original_split = (split_row.project_name, split_row.cost_code)
+    locked_fields = (
+        ("project_name", "sw_project_addr", "Changed Raw Project"),
+        ("sw_cost_code", "sw_cost_code", "99-99-9999"),
+        ("flow_detail", "desc_details", "Changed Details"),
+        ("payer", "payer", "Changed Payer"),
+        ("payee", "payee", "Changed Payee"),
+        ("flow_type", "flow_type", "Changed Flow Type"),
+        ("request_no", "request_no", "Changed Request Number"),
+        ("flow_status", "status", "Changed Status"),
+        ("attachment", "url", "https://changed.invalid"),
+        ("split_row_type", "split_row_type", "Changed Row Type"),
+        ("split_basis", "split_basis", "Changed Basis"),
+    )
+    for column, raw_key, new_value in locked_fields:
+        old_value = record.get(raw_key)
+        window._v2_on_cell_edited(target.row_id, column, old_value, new_value)
+        assert record.get(raw_key) == old_value
+        assert (record.record_id, raw_key) not in window._v2_user_modified_cells()
+    assert (split_row.project_name, split_row.cost_code) == original_split
+
+
 def test_edit_scope_for_row_resolves_project_context(loaded_window):
     """权限重做 Step4: 行 → 项目上下文解析(流程/项目信息/汇总有项目, 主数据/全局无)。"""
     w = loaded_window

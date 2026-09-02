@@ -93,7 +93,6 @@ def build_menus(window, parent) -> list:
     m_tools = QMenu(_t("menu.tools", "Tools"), parent)
     add(m_tools, _t("tb.columns", "Columns"), "columns.toggle")
     sub_split = m_tools.addMenu(_t("menu.splits", "Split rows"))
-    add(sub_split, _t("tb.splits.show", "Show split rows"), "splits.show")
     add(sub_split, _t("tb.splits.hide", "Hide split rows"), "splits.hide")
     add(sub_split, _t("tb.splits.open_parents", "Open current project split rows"), "splits.open_parents")
     m_tools.addSeparator()

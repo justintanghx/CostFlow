@@ -13,12 +13,41 @@ from costflow.db import Database
 from costflow.integrations import legacy_lark_ramp_transformer
 from costflow.integrations import source_ingestion as si
 from costflow.integrations.source_ingestion import (
+    flow_rows_from_legacy_analysis,
     load_lark_attachment_map,
     transform_artifact_to_flow_rows,
 )
 
 
 class SourceIngestionTest(unittest.TestCase):
+    def test_nonempty_lark_rows_without_request_number_use_fingerprint_identity(self):
+        raw_rows = [
+            {},
+            {
+                "流程状态": "Rejected",
+                "流程描述PROJECT": "Unknown Project",
+                "流程收款人": "Vendor Without Request Number",
+                "流程金额": "25.00",
+            },
+        ]
+
+        for source_key in (SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK, SOURCE_RAMP):
+            with self.subTest(source_key=source_key):
+                rows = flow_rows_from_legacy_analysis(
+                    raw_rows,
+                    source_key,
+                    "fixture.csv",
+                    attachment_map_override={},
+                )
+
+                self.assertEqual(len(rows), 1)
+                self.assertEqual(rows[0]["request_no"], "")
+                self.assertTrue(
+                    rows[0]["record_key"].startswith(f"{source_key}:fingerprint:")
+                )
+                self.assertEqual(rows[0]["status"], "Rejected")
+                self.assertEqual(rows[0]["desc_project"], "Unknown Project")
+
     def test_legacy_transformer_analyzes_without_output_workbook(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "speed.xlsx")
@@ -89,6 +118,33 @@ class SourceIngestionTest(unittest.TestCase):
 
         self.assertEqual({row["request_no"] for row in rows}, {"REQ-A", "REQ-B", "REQ-C"})
         self.assertEqual({row["source_key"] for row in rows}, {SOURCE_SPEED_LARK})
+
+    def test_speed_workbook_keeps_nonempty_row_without_request_number(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "speed.xlsx")
+            wb = Workbook()
+            wb.remove(wb.active)
+            for sheet_name in (
+                "Construction Cost Request",
+                "Construction Cost Request（1）",
+                "Construction Cost Request（1）（2）",
+            ):
+                ws = wb.create_sheet(sheet_name)
+                ws.append(["Request No.", "Status"] + [f"H{i}" for i in range(3, 130)])
+            first = wb["Construction Cost Request"]
+            first.append([""] * 129)
+            first["B3"] = "Rejected"
+            first["L3"] = "Unknown Project"
+            first["T3"] = 25
+            wb.save(path)
+
+            rows = transform_artifact_to_flow_rows(SOURCE_SPEED_LARK, path)
+
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["request_no"], "")
+        self.assertTrue(rows[0]["record_key"].startswith("speed_lark:fingerprint:"))
+        self.assertEqual(rows[0]["status"], "Rejected")
+        self.assertEqual(rows[0]["desc_project"], "Unknown Project")
 
     def test_speed_streaming_adapter_matches_frozen_three_sheet_semantics(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -647,6 +703,54 @@ class SourceIngestionTest(unittest.TestCase):
         second_raw = json.loads(second["raw_json"])
         self.assertNotEqual(
             first_raw["provenance"]["source_name"], second_raw["provenance"]["source_name"]
+        )
+
+    def test_payment_workbook_keeps_nonempty_row_without_request_number(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "payment.xlsx")
+            wb = Workbook()
+            ws = wb.active
+            ws.title = "Payment Request 2026"
+            ws.append(
+                [
+                    "Request No.",
+                    "Status",
+                    "Level",
+                    "Payment Details-project",
+                    "Invoice/Receipt Attachments",
+                    "Payment Details-Reason for payment",
+                    "Cost Code",
+                    "Payment Company",
+                    "Confirm Total Amount",
+                    "Payment Details-Amount",
+                ]
+            )
+            ws.append([""] * 10)
+            ws.append(
+                [
+                    "",
+                    "Recalled",
+                    "Project Expense (Soft Cost)",
+                    "Unknown Project",
+                    "",
+                    "Retain source row",
+                    "01-00-0010",
+                    "Speed LLC",
+                    25,
+                    25,
+                ]
+            )
+            wb.save(path)
+
+            rows = transform_artifact_to_flow_rows(SOURCE_PAYMENT_LARK, path)
+
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["request_no"], "")
+        self.assertTrue(rows[0]["record_key"].startswith("payment_lark:fingerprint:"))
+        self.assertEqual(rows[0]["status"], "Recalled")
+        self.assertEqual(rows[0]["desc_project"], "Unknown Project")
+        self.assertEqual(
+            rows[0]["flow_type"], "Payment - Project Expense (Soft Cost)"
         )
 
     def test_payment_formula_attachment_url_is_backfilled(self):

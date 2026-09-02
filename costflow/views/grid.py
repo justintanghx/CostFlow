@@ -974,7 +974,11 @@ class GridModel(QAbstractTableModel):
         r = self._rows[index.row()]
         c = self._cols[index.column()]
         if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.EditRole):
-            val = r.cells.get(c.key, "")
+            val = (
+                r.semantic_edit_values.get(c.key, r.cells.get(c.key, ""))
+                if role == Qt.ItemDataRole.EditRole
+                else r.cells.get(c.key, "")
+            )
             # 科目视角缩进树(Step B): Cost Code 列按层级缩进(L1 不缩进, L2/L3 递进)。只在显示态
             # (DisplayRole)加缩进——编辑/筛选/裸值(raw_cells)/导出都不受影响; 其它视角的行
             # cost_code_level=0, 不缩进。明细行(level 4)的 cc_code 由小计行 span 覆盖, 不在此缩。
@@ -1059,7 +1063,7 @@ class GridModel(QAbstractTableModel):
             new = str(value.semantic_value or "")
             new_display = str(value.label or "")
         else:
-            old = str(old_display or "")
+            old = str(r.semantic_edit_values.get(c.key, old_display) or "")
             new = str(value if value is not None else "")
             new_display = new
         if old == new:
@@ -1593,7 +1597,20 @@ class GridDelegate(QStyledItemDelegate):
             #  流程Cost Code: 无需拆分行(0)/拆分科目行(3叶子) 多选(单选改码/多选拆该项目), 流程行(1)只读。
             #  (level 2 兼容遗留拆分项目行。)
             _lvl = getattr(row, "level", 0)
-            if col.key == "recognized_project_name":
+            cloud_authoritative = bool(
+                (getattr(row, "raw_cells", None) or {}).get("__cloud_authoritative")
+            )
+            if cloud_authoritative and col.key in {
+                "recognized_project_name",
+                "recognized_cost_code",
+            }:
+                # A cloud split-row mutation updates one leaf atomically.  The
+                # legacy local multi-select value (``A | B``) is not a valid
+                # structural split command, so presenting it would guarantee a
+                # server rejection and mislead the user.  Cloud auto-splitting
+                # remains owned by the Total Flow projection pipeline.
+                want_multi = False
+            elif col.key == "recognized_project_name":
                 want_multi = _lvl in (0, 1)
             elif col.key in ("sw_cost_code", "recognized_cost_code"):
                 want_multi = _lvl in (0, 2, 3)

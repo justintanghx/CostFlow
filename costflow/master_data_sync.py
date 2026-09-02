@@ -358,7 +358,7 @@ def import_master_indexes(
 
 def recognize_vendors_if_missing(db, vendor_index, *, batch_size: int = 2000, should_abort=None) -> int:
     """One-time per-flow 收款单位(vendor) recognition for flows that have none yet
-    (item 1C-2 识别收款单位). FROZEN: only fills rows whose recognised vendor state
+    (item 1C-2 识别供应商名称). FROZEN: only fills rows whose recognised vendor state
     is empty, so it runs once then is a cheap no-op (guarded by a COUNT). Vendor is
     per-flow (payee) → the same on every split row of that flow. Returns the number
     of flows newly recognised."""

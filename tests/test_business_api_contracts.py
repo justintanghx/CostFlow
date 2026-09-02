@@ -17,7 +17,11 @@ from business_api import create_app
 from business_api.auth import AuthError, SupabaseAuthBackend
 from business_api.config import Settings
 from business_api.models import ComputeJobStartRequest, QueuedJob, TokenResponse, UserContext
-from business_api.permissions import PermissionRule, check_business_permission
+from business_api.permissions import (
+    PermissionRule,
+    check_business_permission,
+    mutation_action,
+)
 from business_api.repository import (
     ComputeJobNotFound,
     InMemoryBusinessRepository,
@@ -1084,6 +1088,50 @@ def test_business_api_permission_model_denies_editor_management_actions() -> Non
 
     assert decision.allowed is False
     assert "management actions" in decision.reason
+
+
+def test_flow_amount_permission_is_reserved_for_administrators() -> None:
+    repo = InMemoryBusinessRepository()
+    action = mutation_action("upsert", "flow_amount_override")
+    editor = UserContext(user_id="editor", role="editor", project_ids=["project-1"])
+    admin = UserContext(user_id="admin", role="admin", project_ids=["project-1"])
+
+    assert not asyncio.run(
+        check_business_permission(repo, editor, action=action, project_ids=["project-1"])
+    ).allowed
+    assert asyncio.run(
+        check_business_permission(repo, admin, action=action, project_ids=["project-1"])
+    ).allowed
+
+
+def test_flow_amount_mutation_endpoint_rejects_editor_and_accepts_admin() -> None:
+    client = _client()
+    request = {
+        "operation": "upsert",
+        "entity_type": "flow_amount_override",
+        "entity_id": "920001",
+        "base_revision": 0,
+        "expected_revision": 0,
+        "field_key": "flow_amount",
+        "payload": {
+            "record_id": 920001,
+            "project_id": "project-1",
+            "field_key": "amount",
+            "new_value": "125.00",
+        },
+        "client_mutation_id": "flow-amount-permission",
+    }
+
+    denied = client.post("/mutations", headers=_headers(), json=request)
+    accepted = client.post(
+        "/mutations",
+        headers=_admin_headers() | {"Idempotency-Key": "flow-amount-permission"},
+        json=request,
+    )
+
+    assert denied.status_code == 403
+    assert denied.json()["code"] == "business_permission_denied"
+    assert accepted.status_code == 200
 
 
 def test_business_api_commit_mutation_is_idempotent_for_duplicate_submit() -> None:

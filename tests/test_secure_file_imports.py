@@ -1461,6 +1461,31 @@ def test_project_master_apply_rejects_missing_name_before_any_write() -> None:
     assert cursor.calls == []
 
 
+def test_vendor_master_apply_rejects_identifier_only_row_before_any_write() -> None:
+    from business_api.file_imports import _apply_vendor_master
+
+    class Cursor:
+        def __init__(self) -> None:
+            self.calls = []
+
+        async def execute(self, sql, params=None) -> None:
+            self.calls.append((sql, params))
+
+    cursor = Cursor()
+    with pytest.raises(ValueError, match="vendor_name_required"):
+        asyncio.run(
+            _apply_vendor_master(
+                cursor,
+                [
+                    {"vendor_id": "vendor-1", "vendor_name": "Vendor One"},
+                    {"vendor_id": "VEN-0681"},
+                ],
+            )
+        )
+
+    assert cursor.calls == []
+
+
 def test_project_master_apply_reuses_name_uid_and_generates_opaque_uid_for_new_name() -> None:
     from business_api.file_imports import _apply_project_master
 

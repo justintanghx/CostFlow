@@ -8,6 +8,7 @@ from typing import Protocol
 from costflow.services.permission_contract import (
     ACTION_EDIT_BUSINESS,
     ACTION_EDIT_CONTRACTS,
+    ACTION_EDIT_FLOW_AMOUNT,
     ACTION_EDIT_MAPPING,
     ACTION_EDIT_SCOPE,
     ACTION_GENERATE_REPORTS,
@@ -36,6 +37,7 @@ from .models import UserContext
 
 __all__ = [
     "ACTION_EDIT_BUSINESS",
+    "ACTION_EDIT_FLOW_AMOUNT",
     "ACTION_EDIT_CONTRACTS",
     "ACTION_EDIT_MAPPING",
     "ACTION_EDIT_SCOPE",
@@ -95,7 +97,10 @@ class PermissionRuleRepository(Protocol):
 def mutation_action(operation: str, entity_type: str) -> str:
     clean_operation = str(operation or "").strip()
     clean_entity = str(entity_type or "").strip()
-    if clean_entity == "contract_row_override":
+    if clean_entity in {
+        "contract_row_override",
+        "contract_vendor_resolution_override",
+    }:
         return ACTION_EDIT_CONTRACTS
     if clean_entity == "project_budget_version" and clean_operation == "upsert":
         return ACTION_IMPORT_BUDGET
@@ -107,6 +112,8 @@ def mutation_action(operation: str, entity_type: str) -> str:
         return ACTION_EDIT_MAPPING
     if clean_entity == "off_process_cost":
         return ACTION_IMPORT_OFF_PROCESS_COST
+    if clean_entity == "flow_amount_override":
+        return ACTION_EDIT_FLOW_AMOUNT
     return ACTION_EDIT_BUSINESS
 
 
@@ -149,6 +156,7 @@ async def _role_decision(
     if role == ROLE_ADMIN:
         if action in {
             ACTION_EDIT_BUSINESS,
+            ACTION_EDIT_FLOW_AMOUNT,
             ACTION_EDIT_CONTRACTS,
             ACTION_GENERATE_REPORTS,
             ACTION_EDIT_MAPPING,

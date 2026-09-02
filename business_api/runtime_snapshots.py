@@ -108,7 +108,6 @@ READ_ONLY_DERIVED_FIELDS_BY_VIEW = {
     "contract_ledger": frozenset(
         {
             "led_seq",
-            "led_recognized_vendor",
             "led_preview_link",
             "led_download_link",
         }
@@ -770,9 +769,13 @@ def _row_revision(
     revisions = native.get("entity_revisions") or {}
     if isinstance(revisions, Mapping) and entity_id in revisions:
         return _int(revisions.get(entity_id))
+    nested_values = row.get("values") if isinstance(row.get("values"), Mapping) else {}
     for key in ("row_revision", "revision", "output_revision"):
-        if row.get(key) is not None:
-            return _int(row.get(key))
+        value = row.get(key)
+        if value is None:
+            value = nested_values.get(key)
+        if value is not None:
+            return _int(value)
     return 0
 
 
@@ -861,6 +864,11 @@ def _field_mutations(
         }
     if view_key in {"flow", "flow_projection"}:
         return _flow_mutations(row, values, row_revision)
+    if view_key == "cost_code":
+        if str(values.get("row_kind") or "") == "detail":
+            return _flow_mutations(row, values, row_revision)
+        if str(values.get("row_kind") or "") == "header":
+            return _cost_code_header_mutations(values, native)
     if view_key == "contract_ledger":
         return _contract_mutations(row, values, entity_type, entity_id, row_revision)
     return {}
@@ -1016,6 +1024,21 @@ def _flow_mutations(
 ) -> dict[str, dict[str, Any]]:
     row_id = str(row.get("row_id") or values.get("row_id") or "")
     project_id = str(values.get("recognized_project_id") or "")
+    raw_project_ids = values.get("project_ids")
+    project_ids = sorted(
+        {
+            str(value or "").strip()
+            for value in (
+                raw_project_ids
+                if isinstance(raw_project_ids, (list, tuple, set))
+                else ()
+            )
+            if str(value or "").strip()
+        }
+    )
+    if project_id and project_id not in project_ids:
+        project_ids.append(project_id)
+        project_ids.sort()
     mutations = {
         column: _descriptor(
             entity_type="split_row",
@@ -1026,14 +1049,27 @@ def _flow_mutations(
             payload={"row_id": row_id, "project_id": project_id, "field_key": field},
         )
         for column, field in {
-            "project_name": "project_name",
-            "cost_code": "cost_code",
+            "recognized_project_name": "recognized_project_name",
+            "recognized_cost_code": "recognized_cost_code",
             "split_amount": "split_amount",
-            "split_basis": "split_basis",
         }.items()
     }
     record_id = _int(values.get("record_id"))
     if record_id:
+        mutations["flow_amount"] = _descriptor(
+            entity_type="flow_amount_override",
+            entity_id=str(record_id),
+            field_key="amount",
+            expected_revision=_int(values.get("flow_amount_override_revision")),
+            payload={
+                "record_id": record_id,
+                "source_key": str(values.get("source_key") or ""),
+                "record_key": str(values.get("record_key") or ""),
+                "project_id": project_id,
+                "project_ids": project_ids,
+                "field_key": "amount",
+            },
+        )
         mutations["include_in_dynamic"] = _descriptor(
             entity_type="cell_state",
             entity_id=f"{record_id}:include_in_dynamic",
@@ -1043,6 +1079,33 @@ def _flow_mutations(
                 "record_id": record_id,
                 "column": "include_in_dynamic",
                 "project_id": project_id,
+                "project_ids": project_ids,
+            },
+        )
+        mutations["remark"] = _descriptor(
+            entity_type="cell_state",
+            entity_id=f"{record_id}:remark",
+            field_key="remark",
+            expected_revision=_int(values.get("remark_state_revision")),
+            payload={
+                "record_id": record_id,
+                "column": "remark",
+                "project_id": project_id,
+                "project_ids": project_ids,
+            },
+        )
+        mutations["recognized_vendor_name"] = _descriptor(
+            entity_type="vendor_resolution_override",
+            entity_id=str(record_id),
+            field_key="recognized_vendor_name",
+            expected_revision=_int(values.get("vendor_override_revision")),
+            payload={
+                "record_id": record_id,
+                "source_key": str(values.get("source_key") or ""),
+                "record_key": str(values.get("record_key") or ""),
+                "project_id": project_id,
+                "project_ids": project_ids,
+                "field_key": "recognized_vendor_name",
             },
         )
     mutations["attributed_contract"] = _descriptor(
@@ -1068,7 +1131,7 @@ def _contract_mutations(
     else:
         fields = CONTRACT_LEDGER_FIELDS
         base = {"id": entity_id, "project_id": str(values.get("project_id") or "")}
-    return {
+    mutations = {
         column: _descriptor(
             entity_type=entity_type,
             entity_id=entity_id,
@@ -1077,6 +1140,76 @@ def _contract_mutations(
             payload={**base, "field_key": field},
         )
         for column, field in fields.items()
+    }
+    if entity_type == "contract_ledger":
+        mutations["led_recognized_vendor"] = _descriptor(
+            entity_type="contract_vendor_resolution_override",
+            entity_id=entity_id,
+            # The desktop requires the descriptor field to equal the visible
+            # grid key.  The typed mutation reads the canonical key from the
+            # payload, keeping transport identity and domain identity separate.
+            field_key="led_recognized_vendor",
+            expected_revision=_int(values.get("contract_vendor_override_revision")),
+            payload={
+                "contract_id": entity_id,
+                "project_id": str(values.get("project_id") or ""),
+                "project_ids": list(values.get("project_ids") or []),
+                "field_key": "recognized_vendor_name",
+            },
+        )
+    return mutations
+
+
+def _cost_code_header_mutations(
+    values: Mapping[str, Any], native: Mapping[str, Any]
+) -> dict[str, dict[str, Any]]:
+    project_ids = tuple(
+        dict.fromkeys(
+            str(value or "").strip()
+            for value in native.get("project_ids") or ()
+            if str(value or "").strip()
+        )
+    )
+    # A combined header has no unique persistence identity.  Keep the whole
+    # organization and every multi-project scope read-only instead of guessing
+    # how one edit should be allocated.
+    if len(project_ids) != 1:
+        return {}
+    project_id = project_ids[0]
+    cost_code = str(values.get("scope_cost_code") or "").strip()
+    description = str(values.get("cost_code_description") or "").strip()
+    if not cost_code or not description:
+        return {}
+    try:
+        level = int(values.get("cost_code_level") or 0)
+    except (TypeError, ValueError):
+        return {}
+    revisions = values.get("cost_code_override_revisions")
+    revisions = revisions if isinstance(revisions, Mapping) else {}
+    fields = {
+        "subject_incurred_dynamic_cost": "incurred",
+        "subject_unincurred_dynamic_cost": "unincurred",
+        "subject_unincurred_remark": "unincurred_remark",
+    }
+    if level not in {1, 2}:
+        # Released semantics make the calculated pending cell on L3 and
+        # non-standard codes read-only.  Incurred and its note keep their
+        # established direct-override behavior.
+        fields.pop("subject_unincurred_dynamic_cost", None)
+    return {
+        column: _descriptor(
+            entity_type="cost_code_override",
+            entity_id=f"{project_id}:{cost_code}:{field_key}",
+            field_key=field_key,
+            expected_revision=_int(revisions.get(field_key)),
+            payload={
+                "project_id": project_id,
+                "cost_code": cost_code,
+                "field_key": field_key,
+                "cost_code_level": level,
+            },
+        )
+        for column, field_key in fields.items()
     }
 
 

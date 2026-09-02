@@ -143,10 +143,10 @@ def _authority_trace() -> list[dict]:
     ]
 
 
-def test_manifest_owns_exact_63_resolved_shipping_requests_without_results() -> None:
+def test_manifest_owns_exact_67_resolved_shipping_requests_without_results() -> None:
     rows = mutation_scenarios()
 
-    assert len(rows) == 63
+    assert len(rows) == 67
     assert _keys(rows) == set(MUTATION_HANDLERS)
     assert all(row["classification"] == "RESOLVED" for row in rows)
     assert all(row["setup_dependencies"] for row in rows)
@@ -160,7 +160,7 @@ def test_manifest_owns_exact_63_resolved_shipping_requests_without_results() -> 
 
     manifest = mutation_scenario_manifest()
     assert manifest["schema"] == "costflow.authority_mutation_scenarios.v1"
-    assert manifest["cardinality"] == {"mutations": 63}
+    assert manifest["cardinality"] == {"mutations": 67}
     assert manifest["unresolved"] == []
     assert manifest["ready"] is False
     _assert_no_result_claims(manifest)
@@ -181,6 +181,54 @@ def test_identity_sensitive_requests_are_stable_and_source_owned() -> None:
     rename = rows[("rename", "project_budget_version")]
     assert rename["payload"]["new_project_id"] == "authority-project-renamed"
     assert rename["guard_revisions"] == {"project_budget_version:authority-project-renamed": 0}
+
+    flow_vendor = rows[("upsert", "vendor_resolution_override")]
+    assert flow_vendor["payload"] == {
+        "record_id": 920001,
+        "source_key": "authority-source",
+        "record_key": "authority-record-920001",
+        "project_id": "authority-project",
+        "project_ids": ["authority-project"],
+        "field_key": "recognized_vendor_name",
+        "new_value": "Authority Vendor",
+    }
+
+    contract_vendor = rows[("upsert", "contract_vendor_resolution_override")]
+    assert contract_vendor["entity_id"] == "authority-contract"
+    assert contract_vendor["payload"] == {
+        "contract_id": "authority-contract",
+        "project_id": "authority-project",
+        "project_ids": ["authority-project"],
+        "field_key": "recognized_vendor_name",
+        "new_value": "Authority Vendor",
+    }
+
+    flow_amount = rows[("upsert", "flow_amount_override")]
+    assert flow_amount["payload"] == {
+        "record_id": 920001,
+        "source_key": "authority-source",
+        "record_key": "authority-record-920001",
+        "project_id": "authority-project",
+        "project_ids": ["authority-project"],
+        "field_key": "amount",
+        "new_value": "125.00",
+    }
+
+    cost_code_override = rows[("upsert", "cost_code_override")]
+    assert cost_code_override["entity_id"] == (
+        "authority-project:01-10-0000:unincurred"
+    )
+    assert cost_code_override["revision_scope"] == "row"
+    assert cost_code_override["field_key"] == "unincurred"
+    assert cost_code_override["payload"] == {
+        "project_id": "authority-project",
+        "cost_code": "01-10-0000",
+        "field_key": "unincurred",
+        "cost_code_level": 2,
+        "new_value": "250.00",
+        "default_value_at_edit": "0",
+        "reason": "authority fixture",
+    }
 
 
 def test_setup_driver_rejects_caller_command_and_uses_tracked_driver() -> None:
@@ -235,6 +283,121 @@ def test_project_mapping_bind_seeds_its_declared_project_dependency(monkeypatch)
 
     assert projects == ["authority-project"]
     assert not any("insert into cloud_project_mapping" in sql for sql in cursor.calls)
+
+
+def test_contract_vendor_setup_seeds_authorities_and_clears_only_override(
+    monkeypatch,
+) -> None:
+    contracts: list[str] = []
+
+    class Cursor:
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+
+        def execute(self, sql, _params=()) -> None:
+            self.calls.append(" ".join(sql.split()).lower())
+
+    monkeypatch.setattr(
+        mutation_setup,
+        "_contract",
+        lambda _cur: contracts.append("authority-contract"),
+    )
+    cursor = Cursor()
+
+    mutation_setup._domain(
+        cursor,
+        {
+            "operation": "upsert",
+            "entity_type": "contract_vendor_resolution_override",
+        },
+        "authority-user",
+    )
+
+    assert contracts == ["authority-contract"]
+    assert any("insert into cloud_vendor_master" in sql for sql in cursor.calls)
+    assert any(
+        "delete from cloud_contract_ledger_lines" in sql
+        and "contract_id='authority-contract'" in sql
+        for sql in cursor.calls
+    )
+    assert any(
+        "delete from cloud_custom_cell_values" in sql
+        and "column_key='recognized_vendor_id'" in sql
+        for sql in cursor.calls
+    )
+    assert not any("delete from cloud_contract_ledger " in sql for sql in cursor.calls)
+
+
+def test_cost_code_override_setup_seeds_level_two_dictionary_authority(
+    monkeypatch,
+) -> None:
+    projects: list[str] = []
+
+    class Cursor:
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+
+        def execute(self, sql, _params=()) -> None:
+            self.calls.append(" ".join(sql.split()).lower())
+
+    monkeypatch.setattr(
+        mutation_setup,
+        "_project",
+        lambda _cur: projects.append("authority-project"),
+    )
+    cursor = Cursor()
+
+    mutation_setup._domain(
+        cursor,
+        {"operation": "upsert", "entity_type": "cost_code_override"},
+        "authority-user",
+    )
+
+    assert projects == ["authority-project"]
+    assert any(
+        "insert into cloud_cost_code_dict" in sql
+        and "'01-10-0000','authority framing group',2" in sql
+        for sql in cursor.calls
+    )
+    assert any(
+        "delete from cloud_cost_code_overrides" in sql
+        and "field_key='unincurred'" in sql
+        for sql in cursor.calls
+    )
+
+
+def test_flow_fixture_setup_replaces_the_exact_record_leaf_set(monkeypatch) -> None:
+    projects: list[str] = []
+
+    class Cursor:
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+
+        def execute(self, sql, _params=()) -> None:
+            self.calls.append(" ".join(sql.split()).lower())
+
+    monkeypatch.setattr(
+        mutation_setup,
+        "_project",
+        lambda _cur: projects.append("authority-project"),
+    )
+    cursor = Cursor()
+
+    mutation_setup._flow_leaf(cursor)
+
+    assert projects == ["authority-project"]
+    delete_index = next(
+        index
+        for index, sql in enumerate(cursor.calls)
+        if "delete from business_flow_projection_leaf_rows" in sql
+    )
+    insert_index = next(
+        index
+        for index, sql in enumerate(cursor.calls)
+        if "insert into business_flow_projection_leaf_rows" in sql
+    )
+    assert "record_id=920001" in cursor.calls[delete_index]
+    assert delete_index < insert_index
 
 
 def test_driver_executes_every_request_and_captures_api_postgres_and_zero_local_trace() -> None:
@@ -319,13 +482,13 @@ def test_driver_executes_every_request_and_captures_api_postgres_and_zero_local_
     )
 
     assert result["ready"] is True
-    assert result["implemented"] == result["expected"] == 63
+    assert result["implemented"] == result["expected"] == 67
     assert result["missing"] == []
     assert result["local_authority"]["shared_business_reads"] == 0
     assert result["local_authority"]["shared_business_writes"] == 0
     assert set(preparer.identities) == set(MUTATION_HANDLERS)
     assert set(postgres.identities) == set(MUTATION_HANDLERS)
-    assert len(http.calls) == 63 * 5
+    assert len(http.calls) == 67 * 5
 
 
 def test_driver_fails_closed_before_mutations_when_local_authority_trace_is_nonzero() -> None:

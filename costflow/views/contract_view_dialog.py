@@ -6,10 +6,10 @@
 
 from __future__ import annotations
 
-from typing import List, Sequence
+from collections.abc import Sequence
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QGuiApplication
+from PyQt6.QtGui import QColor, QGuiApplication
 from PyQt6.QtWidgets import (
     QDialog,
     QHeaderView,
@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from costflow import ui_colors
 from costflow.services.i18n import t as _ui_t
 
 
@@ -34,8 +35,24 @@ def _fmt_amount(value) -> str:
 class ContractViewDialog(QDialog):
     """只读展示若干合同台账(含明细)。``contracts`` = [(head_dict, [line_dict, ...]), ...]。"""
 
-    def __init__(self, contracts: Sequence, *, parent: QWidget | None = None):
+    def __init__(
+        self,
+        contracts: Sequence,
+        *,
+        combined_by_code: dict[str, str] | None = None,
+        parent: QWidget | None = None,
+    ):
         super().__init__(parent)
+        inherited_index = getattr(parent, "_costflow_cost_codes", None)
+        inherited = {
+            str(getattr(entry, "code", "") or "").strip(): str(
+                getattr(entry, "combined", "") or ""
+            ).strip()
+            for entry in (getattr(inherited_index, "ordered", None) or [])
+            if str(getattr(entry, "code", "") or "").strip()
+        }
+        self._combined_by_code = dict(inherited)
+        self._combined_by_code.update(combined_by_code or {})
         self.setWindowTitle(_ui_t("ui.chrome.view_contract_ledger"))
         layout = QVBoxLayout(self)
         if not contracts:
@@ -105,16 +122,36 @@ class ContractViewDialog(QDialog):
         table.verticalHeader().setVisible(False)
         for r, ln in enumerate(lines):
 
-            def g(key):
+            def g(key, line=ln):
                 try:
-                    return str(ln[key] or "")
+                    return str(line[key] or "")
                 except (KeyError, IndexError, TypeError):
                     return ""
 
             amt = g("split_amount")
-            cells = [g("project_id"), g("scope_cost_code"), _fmt_amount(amt) if amt else ""]
+            raw_code = g("scope_cost_code").strip()
+            candidate = str(
+                self._combined_by_code.get(raw_code)
+                or g("scope_cost_code_display")
+                or ""
+            ).strip()
+            english = (
+                candidate[len(raw_code) :].strip()
+                if raw_code
+                and (candidate == raw_code or candidate.startswith(f"{raw_code} "))
+                else candidate
+            )
+            code_matched = bool(
+                raw_code
+                and english
+                and any(ch.isascii() and ch.isalpha() for ch in english)
+            )
+            code_display = f"{raw_code} {english}" if code_matched else raw_code
+            cells = [g("project_id"), code_display, _fmt_amount(amt) if amt else ""]
             for c, val in enumerate(cells):
                 item = QTableWidgetItem(val)
+                if c == 1 and raw_code and not code_matched:
+                    item.setBackground(QColor(ui_colors.RECOGNITION_UNMATCHED))
                 if c == 2:
                     item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                 table.setItem(r, c, item)
@@ -129,7 +166,7 @@ class ContractViewDialog(QDialog):
         return table
 
 
-def lookup_contracts_by_name(db, names: Sequence[str], org_id: str = "local") -> List:
+def lookup_contracts_by_name(db, names: Sequence[str], org_id: str = "local") -> list:
     """按合同范围(名)在台账查合同 + 明细。``names`` 来自被点单元格(科目视角合同列, 可能 ' | ' 多个)。"""
     from costflow.db import ContractLedgerDAO
 

@@ -776,6 +776,55 @@ async def _derive_mutation_job_scope(
             "cost_code_dictionary": await cost_code_dictionary_snapshot(cur),
             "flow_projection_authority": await flow_projection_authority_snapshot(cur),
         }
+    if entity_type in {"vendor_resolution_override", "flow_amount_override"}:
+        raw_records = authoritative.get("source_records")
+        records = (
+            sorted(_source_record_pairs(raw_records))
+            if isinstance(raw_records, list)
+            else []
+        )
+        raw_projects = authoritative.get("project_ids")
+        if isinstance(raw_projects, list):
+            project_ids.extend(str(value or "").strip() for value in raw_projects)
+        return _ordered_unique(project_ids), {
+            "source_records": [
+                {"source_key": source_key, "record_key": record_key}
+                for source_key, record_key in records
+            ]
+        }
+    if entity_type == "contract_vendor_resolution_override":
+        raw_projects = authoritative.get("project_ids")
+        if isinstance(raw_projects, (list, tuple)):
+            # Scope jobs from the committed contract + line authority.  The
+            # client snapshot remains a useful hint, but cannot omit a project
+            # from the recalculation fan-out.
+            project_ids.extend(str(value or "").strip() for value in raw_projects)
+        return _ordered_unique(project_ids), {}
+    if entity_type == "split_row":
+        row_id = str(body.entity_id or "").strip()
+        await cur.execute(
+            """select distinct leaf.source_key,leaf.record_key,
+            leaf.recognized_project_id as project_id
+            from business_flow_projection_leaf_rows leaf
+            where leaf.org_id='local' and leaf.row_id=%s
+            order by leaf.source_key,leaf.record_key,leaf.recognized_project_id""",
+            (row_id,),
+        )
+        leaf_rows = [dict(row) for row in await cur.fetchall()]
+        project_ids.extend(
+            str(value or "").strip()
+            for value in (
+                authoritative.get("recognized_project_id"),
+                *(row.get("project_id") for row in leaf_rows),
+            )
+        )
+        records = sorted(_source_record_pairs(leaf_rows))
+        return _ordered_unique(project_ids), {
+            "source_records": [
+                {"source_key": source_key, "record_key": record_key}
+                for source_key, record_key in records
+            ]
+        }
     if entity_type not in {"project_mapping", "project_master"}:
         return project_ids, {}
 

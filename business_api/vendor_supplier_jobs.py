@@ -10,7 +10,7 @@ from typing import Any
 from costflow.project_map import VendorIndex, VendorResolver, make_vendor
 from costflow.schema import record_id_for_key
 
-from .financial_authority import p1_effective_in_dynamic_sql
+from .canonical_cost_facts import canonical_flow_cost_facts_cte
 from .flow_leaf_projection import source_record_scope
 from .job_control import checkpoint_job
 
@@ -868,39 +868,28 @@ async def _resolved_leaf_rows(
 ) -> list[dict[str, Any]]:
     await cur.execute(
         f"""
-        select leaf.recognized_project_id as project_id,leaf.row_id,
-               resolution.record_id,leaf.split_amount,
-               leaf.output_revision as leaf_output_revision,
+        with {canonical_flow_cost_facts_cte()}
+        select fact.project_id,fact.row_id,
+               resolution.record_id,fact.split_amount,
+               fact.output_revision as leaf_output_revision,
                resolution.raw_payee,resolution.recognized_vendor_id,
                resolution.vendor_number,resolution.recognized_vendor_name
-        from business_flow_projection_leaf_rows leaf
+        from canonical_flow_cost_facts fact
         join business_vendor_resolution_rows resolution
-          on resolution.org_id=leaf.org_id
-         and resolution.source_key=leaf.source_key
-         and resolution.record_key=leaf.record_key
-        join source_transactions source
-          on source.source_key=leaf.source_key
-         and source.record_key=leaf.record_key
-         and coalesce(source.is_deleted,0)=0
-        left join cell_state dynamic
-          on dynamic.org_id=leaf.org_id and dynamic.record_id=leaf.record_id
-         and dynamic.column='include_in_dynamic'
-         and coalesce(dynamic.is_deleted,0)=0
+          on resolution.org_id=fact.org_id
+         and resolution.source_key=fact.source_key
+         and resolution.record_key=fact.record_key
         join cloud_project_master project
-          on project.org_id=leaf.org_id
-         and project.project_id=leaf.recognized_project_id
+          on project.org_id=fact.org_id
+         and project.project_id=fact.project_id
          and coalesce(project.is_deleted,0)=0
-        where leaf.org_id=%s and leaf.is_leaf=true
-          and coalesce(leaf.recognized_project_id,'')<>''
-          and leaf.recognized_project_state in
-              ('confirmed','suggested','manual_override','user')
-          and {p1_effective_in_dynamic_sql(cell_alias="dynamic")}
+        where fact.include_in_dynamic='yes'
           and (
             cardinality(%s::text[])=0
-            or leaf.recognized_project_id=any(%s::text[])
+            or fact.project_id=any(%s::text[])
           )
-        order by leaf.recognized_project_id,leaf.source_key,leaf.record_key,
-                 leaf.sort_order,leaf.row_id
+        order by fact.project_id,fact.source_key,fact.record_key,
+                 fact.sort_order,fact.row_id
         """,
         (ORG_ID, list(project_ids), list(project_ids)),
     )

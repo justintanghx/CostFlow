@@ -168,7 +168,7 @@ class UnifiedAnalysisPresenter:
     def _build_supplier_view_uncached(self) -> AnalysisView:
         grouped: dict[str, list[AnalysisRow]] = {}
         for row in self._detail_rows():
-            # 两层(owner 2026-06-07): 供应商视角按「识别收款单位」字面值去重统计(各成一行,
+            # 两层(owner 2026-06-07): 供应商视角按「识别供应商名称」字面值去重统计(各成一行,
             # 无合成桶/无映射); 只对取数叶子求和(detail rows 即叶子)。
             key = str(row.values.get("vendor_name") or "").strip() or "(空收款单位)"
             grouped.setdefault(key, []).append(row)
@@ -351,7 +351,7 @@ def _profiles(db: Database, org_id: str) -> dict[str, Mapping[str, Any]]:
 
 
 def _vendor_for_flow(flow: Mapping[str, Any]) -> tuple[str, str]:
-    # 两层(owner 2026-06-07): 收款单位取「识别收款单位」(per-flow recognized), 不再读
+    # 两层(owner 2026-06-07): 收款单位取「识别供应商名称」(per-flow recognized), 不再读
     # cloud_vendor_mapping(映射逻辑已去除)。
     return str(flow.get("recognized_vendor_id") or ""), str(
         flow.get("recognized_vendor_name") or ""

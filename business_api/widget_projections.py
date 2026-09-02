@@ -15,6 +15,8 @@ from typing import Any
 
 from costflow.constants import UNCATEGORIZED_COST_CODE_BUCKET_ID
 
+from .canonical_cost_facts import canonical_flow_cost_facts_cte
+
 QueryRunner = Callable[[str, tuple[Any, ...]], Sequence[Mapping[str, Any]]]
 
 GRANULARITIES = ("month", "week", "half_month", "quarter")
@@ -508,63 +510,22 @@ def _dynamic_events(
     fetchall: QueryRunner, *, org_id: str, project_ids: tuple[str, ...]
 ) -> list[tuple[str, str, date, float]]:
     rows = fetchall(
-        """with scoped_leaves as materialized (
-             select scoped.org_id,scoped.source_key,scoped.record_key,
-                    scoped.row_id,scoped.record_id,
-                    scoped.recognized_project_id as project_id,
-                    scoped.recognized_cost_code,scoped.cost_code,
-                    scoped.split_amount
-             from business_flow_projection_leaf_rows scoped
-             where scoped.org_id=%s
-               and scoped.is_leaf=true
-               and scoped.recognized_project_id=any(%s::text[])
-           )
-           select leaf.project_id,
-                  coalesce(nullif(leaf.recognized_cost_code,''),leaf.cost_code)
-                    as cost_code,
-                   sum(leaf.split_amount) as split_amount,
-                   source.request_no,source.flow_type,source.status,
-                  cell.value as dynamic_override
-           from scoped_leaves leaf
-           left join cell_state cell on cell.org_id=leaf.org_id
-             and cell.record_id=leaf.record_id and cell.column='include_in_dynamic'
-             and coalesce(cell.is_deleted,0)=0
-           cross join lateral (
-             select selected.request_no,selected.flow_type,selected.status
-             from source_transactions selected
-             where selected.source_key=leaf.source_key
-               and selected.record_key=leaf.record_key
-               and coalesce(selected.is_deleted,0)=0
-               and (
-                 lower(btrim(coalesce(cell.value,'')))
-                   in ('是','yes','true','1')
-                 or (
-                   lower(btrim(coalesce(cell.value,'')))
-                     not in ('是','yes','true','1','否','no','false','0')
-                   and btrim(coalesce(selected.flow_type,'')) in (
-                     'Speed Lark',
-                     'Ramp',
-                     'Payment - Project Expense (Hard Cost)'
-                   )
-                   and btrim(coalesce(selected.status,'')) in (
-                     'Approved',
-                     'Under Review',
-                     'Ramp'
-                   )
-                 )
-               )
-              offset 0
-            ) source
-           group by leaf.project_id,
-                    coalesce(nullif(leaf.recognized_cost_code,''),leaf.cost_code),
-                    source.request_no,source.flow_type,source.status,cell.value""",
+        f"""with {canonical_flow_cost_facts_cte()}
+           select fact.project_id,fact.cost_code,
+                  sum(fact.split_amount) as split_amount,
+                  fact.request_no,fact.flow_type,fact.flow_status as status,
+                  fact.include_in_dynamic_override as dynamic_override
+           from canonical_flow_cost_facts fact
+           where fact.project_id=any(%s::text[])
+             and fact.include_in_dynamic='yes'
+           group by fact.project_id,fact.cost_code,
+                    fact.request_no,fact.flow_type,fact.flow_status,
+                    fact.include_in_dynamic_override""",
         (org_id, list(project_ids)),
     )
     events: list[tuple[str, str, date, float]] = []
     requested_projects = set(project_ids)
     for row in rows:
-        if not _is_dynamic(row):
-            continue
         paid_at = _payment_date(row.get("request_no"))
         project_id = _text(row.get("project_id"))
         if paid_at and project_id in requested_projects:
@@ -689,19 +650,6 @@ def _legacy_payment_period(value: object, *, granularity: str) -> str:
 
 def _optional_float(value: Any) -> float | None:
     return None if value is None else _float(value)
-
-
-def _is_dynamic(row: Mapping[str, Any]) -> bool:
-    override = _text(row.get("dynamic_override")).casefold()
-    if override in {"是", "yes", "true", "1"}:
-        return True
-    if override in {"否", "no", "false", "0"}:
-        return False
-    return _text(row.get("flow_type")) in {
-        "Speed Lark",
-        "Ramp",
-        "Payment - Project Expense (Hard Cost)",
-    } and _text(row.get("status")) in {"Approved", "Under Review", "Ramp"}
 
 
 def _timelines(
@@ -886,13 +834,30 @@ def _contract_metric_table(
     metric_overrides: Mapping[tuple[str, str], Mapping[str, Any]],
 ) -> dict[str, Any]:
     rows = fetchall(
-        """select c.id as contract_id,c.contract_name,c.vendor_name,c.signed_date,c.remark,
+        """select c.id as contract_id,c.contract_name,
+                  coalesce(override_vendor.vendor_name,imported_vendor.vendor_name,
+                           c.vendor_name) as vendor_name,
+                  c.signed_date,c.remark,
                   c.revision as contract_revision,
                   l.id as line_id,coalesce(nullif(l.project_id,''),c.project_id) as project_id,
                   l.scope_cost_code as cost_code,l.split_amount
            from cloud_contract_ledger c
            left join cloud_contract_ledger_lines l on l.org_id=c.org_id and l.contract_id=c.id
              and coalesce(l.is_deleted,0)=0
+           left join cloud_custom_cell_values vendor_override
+             on vendor_override.org_id=c.org_id
+            and vendor_override.view_key='contract_ledger'
+            and vendor_override.row_key=c.id
+            and vendor_override.column_key='recognized_vendor_id'
+            and coalesce(vendor_override.is_deleted,0)=0
+           left join cloud_vendor_master override_vendor
+             on override_vendor.org_id=c.org_id
+            and override_vendor.vendor_id=vendor_override.value
+            and coalesce(override_vendor.is_deleted,0)=0
+           left join cloud_vendor_master imported_vendor
+             on imported_vendor.org_id=c.org_id
+            and imported_vendor.vendor_id=c.vendor_id
+            and coalesce(imported_vendor.is_deleted,0)=0
            where c.org_id=%s and coalesce(c.is_deleted,0)=0
              and (c.project_id=any(%s::text[]) or l.project_id=any(%s::text[]))
            order by c.id,l.id""",

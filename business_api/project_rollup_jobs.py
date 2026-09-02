@@ -8,13 +8,13 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
+from .canonical_cost_facts import canonical_flow_cost_facts_cte
 from .change_events import canonical_content_hash
 from .currency import BASE_CURRENCY
 from .financial_authority import (
     FinancialAuthorityError,
     P1ProjectFinancialFacts,
     calculate_p1_project_financial_facts,
-    p1_effective_in_dynamic_sql,
     require_single_current_budget_versions,
 )
 from .flow_leaf_projection import source_record_scope
@@ -478,9 +478,12 @@ async def _load_summary_source_project_tokens(
     await cur.execute(
         """
         with scoped_flow as materialized (
-          select org_id,source_key,record_key,recognized_project_id
-          from business_flow_projection_rows
-          where org_id=%s and recognized_project_id=any(%s::text[])
+          select distinct org_id,source_key,record_key,recognized_project_id
+          from business_flow_projection_leaf_rows
+          where org_id=%s and is_leaf=true
+            and recognized_project_id=any(%s::text[])
+            and recognized_project_state in
+                ('confirmed','suggested','manual_override','user')
         )
         select flow.recognized_project_id as project_id,
           source.desc_project,source.desc_project_addr,source.sw_project_addr,
@@ -547,32 +550,13 @@ async def _load_p1_project_financial_facts(
 
     await cur.execute(
         f"""
-        with scoped_leaf as materialized (
-          select org_id,source_key,record_key,record_id,
-                 recognized_project_id,recognized_cost_code,cost_code,split_amount
-          from business_flow_projection_leaf_rows
-          where org_id=%s and is_leaf=true
-            and recognized_project_id=any(%s::text[])
-            and recognized_project_state in
-                ('confirmed','suggested','manual_override','user')
-        )
-        select leaf.recognized_project_id as project_id,
-               coalesce(nullif(leaf.recognized_cost_code,''),
-                        nullif(leaf.cost_code,''),'(unrecognized)') as cost_code,
-               sum(leaf.split_amount) as paid_amount,count(*) as row_count
-        from scoped_leaf leaf
-        join source_transactions source
-          on source.source_key=leaf.source_key
-         and source.record_key=leaf.record_key
-         and coalesce(source.is_deleted,0)=0
-        left join cell_state cell
-          on cell.org_id=leaf.org_id and cell.record_id=leaf.record_id
-         and cell.column='include_in_dynamic'
-         and coalesce(cell.is_deleted,0)=0
-        where {p1_effective_in_dynamic_sql()}
-        group by leaf.recognized_project_id,
-                 coalesce(nullif(leaf.recognized_cost_code,''),
-                          nullif(leaf.cost_code,''),'(unrecognized)')
+        with {canonical_flow_cost_facts_cte()}
+        select fact.project_id,fact.cost_code,
+               sum(fact.split_amount) as paid_amount,count(*) as row_count
+        from canonical_flow_cost_facts fact
+        where fact.project_id=any(%s::text[])
+          and fact.include_in_dynamic='yes'
+        group by fact.project_id,fact.cost_code
         order by project_id,cost_code
         """,
         (ORG_ID, list(project_ids)),
@@ -618,7 +602,9 @@ async def _load_p1_project_financial_facts(
 
     await cur.execute(
         """
-        select c.id as contract_id,c.contract_name,c.vendor_name,
+        select c.id as contract_id,c.contract_name,
+               coalesce(override_vendor.vendor_name,imported_vendor.vendor_name,
+                        c.vendor_name) as vendor_name,
                c.contract_amount,c.signed_date,c.contracting_method,
                c.award_status,c.project_id as contract_project_id,
                l.id as line_id,l.project_id as line_project_id,
@@ -628,6 +614,20 @@ async def _load_p1_project_financial_facts(
         left join cloud_contract_ledger_lines l
           on l.org_id=c.org_id and l.contract_id=c.id
          and coalesce(l.is_deleted,0)=0
+        left join cloud_custom_cell_values vendor_override
+          on vendor_override.org_id=c.org_id
+         and vendor_override.view_key='contract_ledger'
+         and vendor_override.row_key=c.id
+         and vendor_override.column_key='recognized_vendor_id'
+         and coalesce(vendor_override.is_deleted,0)=0
+        left join cloud_vendor_master override_vendor
+          on override_vendor.org_id=c.org_id
+         and override_vendor.vendor_id=vendor_override.value
+         and coalesce(override_vendor.is_deleted,0)=0
+        left join cloud_vendor_master imported_vendor
+          on imported_vendor.org_id=c.org_id
+         and imported_vendor.vendor_id=c.vendor_id
+         and coalesce(imported_vendor.is_deleted,0)=0
         where c.org_id=%s and coalesce(c.is_deleted,0)=0
           and (
             c.project_id=any(%s::text[])

@@ -546,6 +546,16 @@ def test_projection_worker_bootstrap_enqueues_missing_required_outputs_once() ->
     assert "pg_advisory_xact_lock" in sql
     assert "business_source_snapshot_manifests" in sql
     assert "business_flow_projection_outputs" in sql
+    assert "business_flow_projection_rows" not in sql
+    assert "business_flow_projection_leaf_rows flow" in sql
+    assert "count(distinct flow.record_key)" in sql
+    assert "flow_missing_count<>0" in sql
+    assert "flow_extra_count<>0" in sql
+    assert "flow_stale_count<>0" in sql
+    assert "active_source_count<>active_leaf_count" in sql
+    assert "leaf_missing_count<>0" in sql
+    assert "leaf_extra_count<>0" in sql
+    assert "leaf_stale_count<>0" in sql
     assert "business_vendor_resolution_outputs" in sql
     assert "count(distinct (resolution.source_key,resolution.record_key))" in sql
     assert "business_supplier_rollup_outputs" in sql
@@ -937,6 +947,81 @@ def test_contract_rollup_persists_shared_matcher_leaf_attribution() -> None:
     assert "not in ('rejected','recalled')" not in attribution_query
 
 
+def test_contract_attribution_groups_one_contract_by_each_line_project() -> None:
+    cursor = _Cursor(
+        fetchalls=[
+            [
+                {
+                    "row_id": "leaf-project-2",
+                    "recognized_project_id": "project-2",
+                    "project_name": "Project Two",
+                    "cost_code": "01-00-0010",
+                    "split_amount": 25,
+                    "vendor_name": "Vendor One",
+                    "detail": "framing",
+                }
+            ],
+            [
+                {
+                    "project_id": "project-1",
+                    "project_number": "P001",
+                    "project_name": "Project One",
+                    "raw_json": {},
+                },
+                {
+                    "project_id": "project-2",
+                    "project_number": "P002",
+                    "project_name": "Project Two",
+                    "raw_json": {},
+                },
+            ],
+            [
+                {
+                    "id": "contract-multi-project",
+                    "contract_name": "Framing",
+                    "vendor_name": "Vendor One",
+                    "project_id": "project-1",
+                    "line_project_id": "project-2",
+                    "contract_amount": 100,
+                    "signed_date": "2026-01-01",
+                    "contract_status": "active",
+                    "scope_cost_code": "01-00-0010",
+                    "split_amount": 100,
+                }
+            ],
+            [],
+        ]
+    )
+
+    asyncio.run(
+        authority_jobs._rebuild_contract_attributions(
+            cursor,
+            project_ids=("project-2",),
+            output_revision=8,
+        )
+    )
+
+    insert = next(
+        params
+        for sql, params in cursor.calls
+        if "insert into business_contract_attribution_rows" in sql.lower()
+    )
+    assert insert == (
+        "local",
+        "leaf-project-2",
+        "project-2",
+        '["contract-multi-project"]',
+        8,
+    )
+    contract_query = next(
+        sql.lower()
+        for sql, _params in cursor.calls
+        if "from cloud_contract_ledger c" in sql.lower()
+        and "business_contract_attribution_rows" not in sql.lower()
+    )
+    assert "l.project_id as line_project_id" in contract_query
+
+
 def test_contract_rollup_keeps_equal_name_candidates_ambiguous_after_canonicalization() -> None:
     cursor = _Cursor(
         fetchalls=[
@@ -1138,7 +1223,9 @@ def test_project_rollup_persists_exact_cost_summary_values_and_revision() -> Non
     sql = "\n".join(statement.lower() for statement, _params in cursor.calls)
     assert "business_projection_revisions" in sql
     assert "scoped_flow as materialized" in sql
-    assert "scoped_leaf as materialized" in sql
+    assert "canonical_flow_cost_facts.v1" in sql
+    assert "from canonical_flow_cost_facts fact" in sql
+    assert "fact.include_in_dynamic='yes'" in sql
     assert "from business_flow_projection_leaf_rows" in sql
     assert "from cloud_off_process_cost" in sql
     assert "from cloud_off_process_payments" in sql
@@ -1151,6 +1238,8 @@ def test_project_rollup_persists_exact_cost_summary_values_and_revision() -> Non
     assert "'confirmed','suggested','manual_override','user'" in sql
     assert "from cloud_contract_ledger c" in sql
     assert "cloud_contract_ledger_lines l" in sql
+    assert "vendor_override.column_key='recognized_vendor_id'" in sql
+    assert "override_vendor.vendor_name" in sql
     assert "include_in_dynamic" in sql
     assert "not in ('no','false','0','否')" in sql
     assert "coalesce(nullif(parent.amount,''),'0')::numeric" in sql
@@ -1885,6 +1974,13 @@ def test_project_rollup_persists_source_tokens_from_authoritative_flow_rows() ->
     source_query = next(
         sql for sql, _params in cursor.calls if "scoped_flow as materialized" in sql.lower()
     )
+    assert "from business_flow_projection_leaf_rows" in source_query.lower()
+    assert "from business_flow_projection_rows" not in source_query.lower()
+    assert "select distinct" in source_query.lower()
+    assert "is_leaf=true" in source_query.lower()
+    assert "recognized_project_state in" in source_query.lower()
+    assert "include_in_dynamic" not in source_query.lower()
+    assert "output_revision" not in source_query.lower()
     assert "join source_transactions source" in source_query.lower()
 
 

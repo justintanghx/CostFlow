@@ -99,7 +99,7 @@ class SynthShapeTest(unittest.TestCase):
         self.assertEqual(sr.split_basis, "无流程成本")
         # 费用事项 + 费用描述 → 流程详情。
         self.assertEqual(rec.get("desc_details"), "补料 木方")
-        # 收款单位 → 识别收款单位(record 级)。
+        # 收款单位 → 识别供应商名称(record 级)。
         self.assertEqual(rec.derived["recognized_vendor_id"], "VEN-1")
         self.assertEqual(rec.derived["recognized_vendor_name"], "张三")
         # 支付时间 → 流程编号(付款视角按它分月)。

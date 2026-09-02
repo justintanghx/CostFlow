@@ -126,15 +126,15 @@ See [§7.6](#76-redesign-phase-map) for the code/test mapping per phase.
 ## 2. Feature catalogue and feature logic
 | Feature | Where it lives | Logic summary |
 | --- | --- | --- |
-| Data load | `costflow/app/controllers/cloud_authority.py`, `costflow/app/controllers/workbook.py`, `costflow/services/cloud_view_authority.py`, `costflow/services/business_api_read_models.py` | The 2.2.2 client publishes all 14 business views only from an active-session cloud snapshot whose account/org/project/view scope, revision and content hash validate. Organization FLOW first validates a manifest and publishes one matching 200-row revision-bound page; later pages load only on scroll and are persisted in the existing encrypted verified display cache. A restart revalidates the online manifest and reuses matching cached business pages without downloading them again; a partial cache requests only missing pages, while a complete cache is marked complete only after count, uniqueness, ordering and full canonical content hash all validate. Within one still-valid complete revision, local filter/search/sort may reuse the full verified collection; otherwise the query runs against the complete PostgreSQL authority. A single-row SSE change patches only the in-memory target row and affected cached page, advances revision/field/descriptor metadata, verifies the new full content hash, and repaints that row without serializing or rewriting the complete FLOW payload. An explicitly invalid, revoked or expired session, failed `session_unknown` re-registration, reconnect validation failure, SSE gap, known revision change or invalid/incomplete manifest clears business rows immediately and disables editing. GoTrue/session-backend network errors, timeouts and 5xx responses, or a page/SSE transport interruption instead retain credentials, the failed cursor and same-revision verified pages read-only until recovery; writes remain fail-closed. An older publication is never shown while a different revision is being validated. Local business tables are never consulted. Legacy loaders remain migration/test-only. |
+| Data load | `costflow/app/controllers/cloud_authority.py`, `costflow/app/controllers/workbook.py`, `costflow/services/cloud_view_authority.py`, `costflow/services/business_api_read_models.py` | The 2.2.2 client publishes all 14 business views only from an active-session cloud snapshot whose account/org/project/view scope, revision and content hash validate. Organization FLOW first validates a manifest and publishes one matching 200-row revision-bound page; later pages load only on scroll and are persisted in the existing encrypted verified display cache. A restart revalidates the online manifest and reuses matching cached business pages without downloading them again; a partial cache requests only missing pages, while a complete cache is marked complete only after count, uniqueness, ordering and full canonical content hash all validate. Within one still-valid complete revision, local filter/search/sort may reuse the full verified collection; otherwise the query runs against the complete PostgreSQL authority. A single-row SSE change patches only the in-memory target row and affected cached page, advances revision/field/descriptor metadata, verifies the new full content hash, and repaints that row without serializing or rewriting the complete FLOW payload. A valid same-scope SSE invalidation keeps the last verified surface visible but read-only while a complete authoritative reread runs, then replaces it atomically; the event payload itself is never treated as business row data. An explicitly invalid, revoked or expired session, failed `session_unknown` re-registration, reconnect validation failure, SSE gap or invalid/incomplete replacement disables editing and follows the fail-closed authority path. GoTrue/session-backend network errors, timeouts and 5xx responses, or a page/SSE transport interruption retain credentials, the failed cursor and same-revision verified pages read-only until recovery; writes remain fail-closed. Local business tables are never consulted. Legacy loaders remain migration/test-only. |
 | Read-only source inspection | `business_api/source_data_read.py`, `costflow/services/source_data_read.py`, `costflow/app/controllers/source_data.py`, `costflow/views/source_data_dialog.py` | A source-row action reads the authoritative raw headers/values, canonical fields, provenance, link, recognition result, revision and content hash from PostgreSQL. A project action uses exact `recognized_project_id`, authenticated project scope and revision-bound keyset pages with explicit Speed Lark/Payment Lark/Ramp filters. Both paths run through cancellable workers, never read or write a local business table, and fail visibly when authority or permission is unavailable. |
 | Cloud desktop authority lifecycle | `costflow/app/controllers/cloud_authority.py`, `costflow/app/main_window.py`, `costflow/app/controllers/workbook.py`, `costflow/db.py` | `CloudAuthorityMixin` owns startup admission, presence/session-loss handling and cloud-runtime generations; `main_window.py` only wires the queued Qt signal and delegates startup. The hidden startup path opens SQLite for local-private state, admits only an active heartbeat-confirmed login that attaches `CloudRuntime`, permanently enables the shared-business SQLite write guard, and starts the first authoritative snapshot before `main()` may show the window. Cloud-mode `ensure_costflow()` never starts legacy business caches or `SyncEngine`. Session loss and window close cancel snapshot, mutation, job and SSE generations, clear all published business UI, and keep local business fallback disabled. Task-owned cloud QThreads remain retained through delivery of their terminal `finished` signal and are released on the following owner-thread event-loop turn, so a queued Qt completion cannot lose its native worker lifetime. |
 | Account password and MFA security | `business_api/auth.py`, `business_api/account_security.py`, `business_api/app.py`, `costflow/services/cloud.py`, `costflow/views/account_dialogs.py`, `admin_service/app.py` | Self-service password changes have one authority: `POST /auth/password`. The server re-verifies the current password with GoTrue, enforces the shared strong-password policy and, when the identity has a verified TOTP factor, accepts only a bearer whose authenticated JWT carries `aal2`; it never trusts a client MFA flag. Success preserves unrelated user metadata, clears forced/break-glass state, revokes every other CostFlow session and appends durable auth audit. The desktop performs the TOTP challenge when required, maps stable error codes in the active UI language, and deletes the saved DPAPI password blob after success so the old credential cannot be replayed. Sole-administrator recovery is available only as the local `python -m admin_service.app break-glass-password` operator command: it reads the temporary credential through a hidden prompt, targets one exact existing administrator, forces the next password change/MFA path, revokes sessions and writes request/result audits. There is no public break-glass route and no password is emitted in command arguments, output or audit payloads. |
 | Project / vendor / Cost Code recognition | `business_api/project_rollup_jobs.py`, `business_api/flow_leaf_projection.py`, `business_api/vendor_supplier_jobs.py`, `costflow/project_map.py` | Server jobs apply the exact 2.1.27 project-name/address, vendor-name and Cost Code normalization, fuzzy-match, threshold, method/state and user-confirmation priority. Vendor fuzzy matching skips the expensive exact `SequenceMatcher.ratio()` only when both built-in quick ratios prove its existing `0.86` acceptance threshold unreachable, so candidate membership, ordering and outputs remain unchanged. The leaf projection uses opaque compatibility identities for the name/address decision, maps the result back to the stable cloud UUID, then applies the existing signed-contract Cost Code alignment with the same vendor resolver. Mature persisted rows cross worker pipes as fixed-field tuples rather than repeated-key dictionaries, source reads carry the explicit projection fields instead of the redundant raw JSON copy, and their preformatted COPY chunks share the existing bounded buffer without changing row order. Record-scoped imports verify source fingerprints against exactly the requested `(source_key, record_key)` identities rather than the complete source partition. A protected user/manual row and custom manual structure remain byte-stable, while an unprotected sibling in the same partial-manual tree receives the current automatic recognition result instead of inheriting stale recognition. Project mapping/master changes enqueue project resolution, vendor resolution, supplier rollup and project rollup in dependency order. Source-import vendor-resolution jobs use the existing organization-wide stale-repair scope because their coverage invariant is global, while sibling fingerprint, split and rollup jobs retain their exact imported scope; project/vendor-master mutations retain their full or affected authority scope so changed master values are recomputed even when source batch/revision identity is unchanged. Explicitly empty effective scopes cannot publish a new flow revision or trigger a full vendor rebuild, but vendor resolution repairs any independently accumulated stale or missing leaf identities before publishing its uniform revision. Supplier rollups accept only active master projects whose recognition state is `confirmed`, `suggested`, `manual_override` or `user`. Names/addresses are business authority, numbers are display-only, and stable UUIDs remain internal keys. Local resolver code is reference/migration support, not shipping runtime authority. |
-| Amount split & classification | `business_api/flow_leaf_projection.py`, `business_api/project_rollup_jobs.py`, `business_api/authority_jobs.py` | Server jobs apply the mature 2.2.0 P1 parsing, split-tree, amount-allocation, Decimal rounding and residual-distribution semantics after the frozen 2.1.27 recognition outputs. Speed and Payment reuse their persisted mature P1 trees before applying the current recognition overlay, preserving their effective active-leaf amounts and hierarchy; Ramp reuses only genuinely user-modified trees and otherwise rebuilds from canonical source authority. Cost Code candidate scans still exclude only genuinely user-modified trees. Contract identity attribution is independent of financial inclusion status and falls back from an empty recognized vendor to the raw payee. Formal cross-system money comparisons preserve canonical flow precision until the mature presentation boundary. The desktop never precomputes authoritative splits. |
+| Amount split & classification | `business_api/flow_leaf_projection.py`, `business_api/canonical_cost_facts.py`, `business_api/project_rollup_jobs.py`, `business_api/authority_jobs.py` | Every Speed Lark, Payment Lark and Ramp source row enters the organization Total Flow before project scoping. Recognition and split topology are persisted once in Total Flow; downstream Cost Code, Supplier, Payment, Worker and project rollups consume the same leaf `row_id` through `canonical_flow_cost_facts.v1` and do not rerun project, supplier or Cost Code recognition. Split parents are not published as detail rows. The canonical fact keeps raw source fields immutable, applies the administrator-only amount override as the effective flow amount, and carries the user `include_in_dynamic` and remark overrides with their revisions. Server jobs retain the mature 2.2.0 P1 parsing, Decimal rounding and residual-distribution semantics after the frozen 2.1.27 recognition outputs. Formal cross-system money comparisons preserve canonical flow precision until the mature presentation boundary. The desktop never precomputes authoritative splits. |
 | Cost rollups & summaries | `business_api/project_rollup_jobs.py`, `business_api/postgres_read_models.py`, `costflow/services/cloud_financial_display.py`, `costflow/app/controllers/cloud_authority.py`, `costflow/views/grid_columns.py` | PostgreSQL jobs persist complete immutable project-rollup revisions with a canonical hash. Scoped source/project/split/cost changes recompute only affected projects and copy unchanged projects forward; opening, filtering or sorting a view never triggers a rebuild. A shipping projection worker uses a transaction advisory lock at startup to compare source manifest/batch/row identity and organization-wide output revisions/counts, then enqueue the complete missing fingerprint, flow, vendor, supplier, project and contract dependency chain exactly once. Contract bootstrap uses organization scope, resolves legacy project text in memory and writes all derived rollups without mutating authoritative contract rows. Contract-rollup jobs reuse the 2.2.0 P1 matcher and persist leaf attribution; explicit row overrides remain higher priority. Calculated splits retain the mature 2.2.0 P1 amount, rounding and residual semantics, while the three recognition families remain exact 2.1.27. Shipping compute workers order both global claims and caller-owned exact target sets by the persisted projection dependency contract after readiness/creation time and before UUID tie-breaking, so source fingerprint, leaf, vendor, supplier and project work cannot run in random UUID order. Source-coverage readiness binds each current projection revision and row count; it does not require the latest supplier and project rollups to share an operation because contract, budget, profile and override mutations legitimately refresh the project rollup independently. The formal composite Oracle rebuilds project recognition, leaf rows, vendor resolution, supplier/contract/project rollups and cost-report snapshots in dependency order. Organization flow is delivered as revision-bound keyset pages whose manifest, page cursor, total count, logical identity and full 33-field canonical content hash describe the same authority revision. While the local cache is incomplete, filter, search and sort run against the complete PostgreSQL authority and every result page remains bound to that base identity; after the cache is complete and verified, the same operations execute locally over the full ordered set. After session readiness, the desktop atomically publishes one verified revision to the grid, footer, summary, widgets and export. Cost Summary sends only its displayed, editable, scope and authoritative-total fields; per-cost-code financial detail stays in PostgreSQL for the detail views, while the summary and shared financial contract reuse the same verified rollup read and revision. Cached composite revisits explicitly retire any fixed grid summary from the preceding view, and language changes re-render the loaded authoritative state banner from retained snapshot semantics without a network reload or business-value translation. Missing or inconsistent evidence clears the view and never invokes the legacy local presenter. The shared `financial_contract.v1` supplies same-name project metrics at one revision across views and the desktop validates its USD currency and content hash. |
 | Interactive grid | `costflow/views/grid.py`, `costflow/views/grid_columns.py`, `costflow/services/grid_clipboard.py`, `costflow/app/controllers/grid_controller.py`, `costflow/app/controllers/navigation.py` | Render rows/matrices, grouped headers, column visibility, copy/paste, sorting. System-owned view titles, subtitles, scope labels, column headings, controls, state messages and authoritative full-result summaries render from the active Chinese/English presentation language; every fourteen-view leaf/group header and export heading resolves a stable `grid.column.*` / `grid.group.*` key. There is no display-text reverse lookup: unknown custom labels and company dictionary text, project names and imported business values remain byte-for-byte authority data and are never translated. Raw revision numbers and content hashes stay available to cache, OCC, SSE and diagnostics but are not shown in normal grid footers, source dialogs or conflict messages. Cloud Project Info create, paste/edit, delete and restore use typed Business API mutations, entity-specific OCC revisions and the server-authoritative recoverable-delete list; delete therefore uses the project-master revision carried by its field mutation descriptor rather than the profile row revision. Successful mutations repaint the current window and converge through SSE in another process, while permission, stale-row, missing-row and transport failures use stable translated messages and retain raw diagnostics only outside the visible UI. Copying a visually merged selection emits matching HTML and plain-text clipboard tables in which each shared value appears only at its merge origin and continuation rows remain blank. Scoped master views such as contract ledger force a grid refresh when the scope changes but the view mode is already active, and contract-ledger async results carry a scope signature so stale rows are discarded instead of repainting the wrong project. |
-| Cell editing + undo | `costflow/app/controllers/cloud_authority.py`, `costflow/app/controllers/editing.py`, `costflow/workers/cloud_runtime_worker.py` | In the 2.2.2 cloud runtime, an edit immediately shows pending state, then enqueues an idempotent typed mutation off the UI thread with the verified field/row revision. Accepted mutations run serially and are never cancelled by a later edit; failures remain visible and authority reloads after the queue drains. Conflicts require an explicit adopt-cloud or retry-from-current-revision choice. No normal cloud edit writes `cell_state`, a sync queue or another shared-business SQLite table. Legacy undo/local persistence remains outside the configured cloud runtime. |
+| Cell editing + undo | `costflow/app/controllers/cloud_authority.py`, `costflow/app/controllers/editing.py`, `costflow/workers/cloud_runtime_worker.py` | In the 2.2.2 cloud runtime, an edit immediately shows pending state, then enqueues an idempotent typed mutation off the UI thread with the verified field/row revision. Accepted mutations run serially and are never cancelled by a later edit. Amount receipts patch the affected rows, groups and footer directly; other accepted edits keep the same-scope verified surface visible while the authoritative reread replaces it atomically, so no normal cell edit clears or rebuilds the page. Failures remain visible and restore the verified value; conflicts require an explicit adopt-cloud or retry-from-current-revision choice. Raw Speed/Payment/Ramp fields are read-only at both descriptor and controller boundaries, except that administrators may write the dedicated effective flow-amount override. Legacy undo/local persistence remains outside the configured cloud runtime. |
 | Filtering & search | `costflow/app/controllers/filtering.py`, `costflow/filter_terms.py`, `costflow/views/combo_filter.py`, `costflow/views/excel_header_menu.py`, `costflow/services/grid_filter_sort.py` | Multi-term project/source/header filters persisted per OS user in `user_prefs` (including `HeaderFilterSpec` round-trip); shared header sort/filter helpers power the main grid, scoped workbench and pop-out grid.
 | Lark / Ramp data refresh | `costflow/app/controllers/refresh.py`, `costflow/integrations/lark_refresh.py`, `costflow/integrations/ramp_refresh.py`, `costflow/integrations/ramp_canonical.py`, `costflow/integrations/legacy_lark_ramp_transformer.py`, `business_api/file_imports.py` | Local browser automation may acquire/download Speed Lark, Payment Lark and Ramp source files when it depends on the user machine session; the headless Business API does not import Qt, Playwright or desktop browser credentials. The authoritative import boundary is `POST /imports/files`: the desktop uploads the file, and `business_api` parses, validates, audits, writes cloud `source_transactions`, and queues compute work. Ramp identity v2 requires an explicit `other_ramp` or `construction_ramp` complete-form request, validates that form's identifying cost-code headers while retaining extra columns, and emits separate parent, nine-field fingerprint, canonical-content and versioned ordered raw-row hashes. Parser record keys and occurrence ordinals are explicitly provisional; PostgreSQL reconciliation must allocate the persistent identity. The focused Phase 3 driver ignores machine proxy variables for its strict loopback client, binds the initial project filter before starting the organization-scoped snapshot worker, freezes the second client's scoped projection baseline before constructing the host desktop, and then stops the host's unrelated startup worker; it either reuses the observer's matching in-flight snapshot or starts exactly one scoped baseline request, avoiding competing startup snapshots without weakening the real two-client path. The correctness-only focused baseline, post-job delivery, and final full-organization publication may each wait up to 120 seconds for full Qt publication while each HTTP request retains the configured 30-second limit; this does not relax the separate formal performance gate. It then closes desktops and joins diagnostics before deleting temporary profiles. The independent Speed/Payment collector queue advances at the QThread terminal, after success/failure callbacks emitted inside `run()` can no longer observe the preceding worker as active; guarded queue state prevents duplicate starts. Persisted-run recovery replays durable SSE completion events through the existing Qt listener and never re-executes a job already succeeded for that source batch. No production import path may fall back to local `flow_transactions` writes. |
 | Attachment download | `test_text_utils.py`, `test_download_index_record.py`, `test_download_records_dict_eq.py`, `test_refresh_download_surface.py`, `test_source_ingestion.py` | **Partial** - offline tests cover text helpers, download-index recording, grid-record extraction, surfaced failure cause, and batch task construction that lazily resolves missing Speed/Payment links before skipping rows; source attachment-count caps still need a focused regression test and no Playwright controller tests run in CI |
@@ -318,7 +318,7 @@ including lease, retry, dead-letter, audit and output-revision proof, rather
 than synthesizing unresolved job results from success-only polling.
 Its evidence-runner CLI accepts `--job-timeout-seconds`, defaults that watchdog
 to 120 seconds, and forwards an explicit override through the complete terminal
-path to the ten-job collector without changing the 11-import, 63-mutation,
+path to the ten-job collector without changing the 11-import, 67-mutation,
 10-job or 14-view evidence cardinalities. Focused runner coverage proves both
 the default and an explicit 300-second formal-run override; this evidence
 watchdog does not change production job semantics or Phase 7 performance
@@ -1499,10 +1499,10 @@ _Auto-generated by `scripts/gen_docs.py`. Do not edit this block by hand; re-run
 | --- | --- |
 | Clusters (top-level areas) | 8 |
 | Packages (dirs with `__init__.py`) | 11 |
-| Modules (`.py` files) | 267 |
-| Classes | 536 |
-| Module-level functions | 1702 |
-| Methods (functions inside classes) | 3577 |
+| Modules (`.py` files) | 268 |
+| Classes | 537 |
+| Module-level functions | 1710 |
+| Methods (functions inside classes) | 3584 |
 
 ### Cluster: `costflow (root)`
 
@@ -1517,6 +1517,7 @@ _Foundation / domain modules (package root)._
 | `costflow/constants.py` | 0 | 1 | 0 | Pure-data constants shared across the app. |
 | `costflow/contract_engine.py` | 3 | 0 | 15 | Contract bookkeeping for the 科目视角 contract columns (Phase 5). |
 | `costflow/cost_code.py` | 2 | 5 | 8 | Loader and resolver for ``Explanation of Scope 中英文.xlsx``. |
+| `costflow/cost_code_display.py` | 1 | 2 | 1 | Pure Cost Code display formatting shared by every presentation path. |
 | `costflow/cost_logic.py` | 1 | 16 | 1 | Shared cost-calculation rules for analysis views. |
 | `costflow/cost_rollup.py` | 1 | 16 | 0 | Shared cost rollup helpers for all v2 grid views. |
 | `costflow/db.py` | 33 | 5 | 286 | Legacy/migration SQLite schema plus the device-private settings store. |
@@ -1557,7 +1558,7 @@ _MainWindow controller mixins (one responsibility each)._
 | `costflow/app/controllers/__init__.py` | 0 | 0 | 0 | Application controllers extracted from the CostFlow main window. |
 | `costflow/app/controllers/analysis.py` | 1 | 0 | 170 | Summary views, data imports, AI analysis and translation for the main window. |
 | `costflow/app/controllers/authority_access.py` | 1 | 0 | 32 | Qt-thread-safe orchestration for online permissions and scoped authority reads. |
-| `costflow/app/controllers/cloud_authority.py` | 2 | 37 | 116 | Main-window orchestration for fail-closed cloud business authority. |
+| `costflow/app/controllers/cloud_authority.py` | 2 | 37 | 121 | Main-window orchestration for fail-closed cloud business authority. |
 | `costflow/app/controllers/download_controller.py` | 1 | 3 | 48 | Download workflow and row bridge for the main window. |
 | `costflow/app/controllers/editing.py` | 6 | 1 | 81 | Cell-editing, split-row, contract and undo behavior for the main window. |
 | `costflow/app/controllers/filtering.py` | 1 | 0 | 47 | Filtering, header-state and search behavior for the CostFlow main window. |
@@ -1566,7 +1567,7 @@ _MainWindow controller mixins (one responsibility each)._
 | `costflow/app/controllers/navigation.py` | 1 | 0 | 37 | 导航控制器（大改造 Part1 Phase3 起）。 |
 | `costflow/app/controllers/persistence.py` | 1 | 1 | 24 | Persistence, cache and local-save behavior for the CostFlow main window. |
 | `costflow/app/controllers/project_mapping.py` | 1 | 0 | 28 | Project-mapping editor orchestration with all authority reads off the Qt thread. |
-| `costflow/app/controllers/project_resolution.py` | 1 | 0 | 15 | Project- and vendor-resolution behavior for the CostFlow main window. |
+| `costflow/app/controllers/project_resolution.py` | 1 | 0 | 14 | Project- and vendor-resolution behavior for the CostFlow main window. |
 | `costflow/app/controllers/refresh.py` | 1 | 5 | 55 | Lark / Ramp data-refresh orchestration for the main window. |
 | `costflow/app/controllers/source_data.py` | 3 | 0 | 8 | Controller seam for read-only cloud source-data inspection. |
 | `costflow/app/controllers/workbook.py` | 1 | 0 | 33 | Workbook loading and v2-state initialization for the main window. |
@@ -1583,7 +1584,7 @@ _Browser-automation workers (Lark / Ramp / downloads)._
 | `costflow/integrations/legacy_lark_ramp_transformer.py` | 0 | 9 | 0 |  |
 | `costflow/integrations/ramp_canonical.py` | 2 | 13 | 6 | Header-driven canonical Ramp row parsing and multiset identity. |
 | `costflow/integrations/ramp_refresh.py` | 1 | 0 | 73 | Ramp transactions export worker. |
-| `costflow/integrations/source_ingestion.py` | 1 | 51 | 1 | Prepare source artifacts for cloud import. |
+| `costflow/integrations/source_ingestion.py` | 1 | 52 | 1 | Prepare source artifacts for cloud import. |
 
 ### Cluster: `costflow/workers`
 
@@ -1646,7 +1647,7 @@ _Service layer (DB cache, AI, translation, cloud, local save, ...)._
 | `costflow/services/cloud_view_authority.py` | 3 | 6 | 14 | Fail-closed desktop authority state for the fourteen business views. |
 | `costflow/services/conflict_resolution.py` | 0 | 5 | 0 | Explicit conflict resolution actions for cloud-authoritative sync. |
 | `costflow/services/construction_glossary.py` | 0 | 4 | 0 | 造价/建筑 中英术语词表(大改造III F·本地翻译) —— 给 Hy-MT2 本地翻译"钉死"专业词。 |
-| `costflow/services/contract_index.py` | 2 | 8 | 4 | 合同口径(owner 2026-06-20): 合同台账 → 识别索引(叶子码 + 识别收款单位 + 承诺额)。纯函数, 无 Qt。 |
+| `costflow/services/contract_index.py` | 2 | 8 | 4 | 合同口径(owner 2026-06-20): 合同台账 → 识别索引(叶子码 + 识别供应商名称 + 承诺额)。纯函数, 无 Qt。 |
 | `costflow/services/contract_ledger_import.py` | 0 | 13 | 0 | 合同台账导入(owner #1): 识别 sheet 的表头行 + 列 → 解析合同头行。 |
 | `costflow/services/contract_ledger_split.py` | 1 | 6 | 0 | 合同台账两层嵌套拆分（动态成本大改造 II, R1）— 纯函数, 无 Qt / 无 DB。 |
 | `costflow/services/contract_matching.py` | 3 | 7 | 1 | 动态成本大改造 M4: 合同匹配引擎（纯函数, 无 Qt / 无 DB）。 |
@@ -1655,7 +1656,7 @@ _Service layer (DB cache, AI, translation, cloud, local save, ...)._
 | `costflow/services/cost_code_utils.py` | 0 | 2 | 0 | Shared helpers for importing and validating cost-code shaped values. |
 | `costflow/services/cost_report_charts.py` | 0 | 11 | 0 | 成本报告图表渲染 —— 大改造III D-M2c。 |
 | `costflow/services/cost_report_data.py` | 0 | 18 | 0 | 成本报告聚合数据层 —— 大改造III D-M2b。 |
-| `costflow/services/cost_report_html.py` | 0 | 26 | 0 | 成本报告 HTML 渲染 —— 大改造III D。 |
+| `costflow/services/cost_report_html.py` | 0 | 27 | 0 | 成本报告 HTML 渲染 —— 大改造III D。 |
 | `costflow/services/cost_snapshot.py` | 0 | 10 | 0 | 成本拍照(snapshot)装配 —— 大改造III D-M1a。 |
 | `costflow/services/doc_intelligence/__init__.py` | 0 | 0 | 0 | 文档智能 —— 纯函数件(大改造III F; 2026-06-24 瘦身)。 |
 | `costflow/services/doc_intelligence/ai_cost_match.py` | 0 | 8 | 0 | 文档智能 —— AI 按「科目释义」逐行配 Cost Code(owner 2026-06-18 拍板)。 |
@@ -1709,7 +1710,7 @@ _Service layer (DB cache, AI, translation, cloud, local save, ...)._
 | `costflow/services/repository_adapters.py` | 9 | 5 | 29 | Retired SQLite business adapters retained for migration and tests only. |
 | `costflow/services/request_deadline.py` | 1 | 2 | 0 | Hard wall-clock deadlines for synchronous network operations. |
 | `costflow/services/right_click_actions.py` | 12 | 15 | 15 | Unified right-click selection and action services for the UI redesign. |
-| `costflow/services/runtime_presentation.py` | 2 | 37 | 0 | Strict, transport-neutral presentation rows for cloud business snapshots. |
+| `costflow/services/runtime_presentation.py` | 2 | 38 | 0 | Strict, transport-neutral presentation rows for cloud business snapshots. |
 | `costflow/services/scoped_views.py` | 3 | 3 | 13 | Scope filtering services for independent CostFlow windows. |
 | `costflow/services/session.py` | 1 | 0 | 4 | Session identity — the single source of truth for "who is acting" (Phase 1 登录). |
 | `costflow/services/single_instance.py` | 1 | 13 | 7 | Single-instance guard — at most one CostFlow process per machine + user. |
@@ -1746,7 +1747,7 @@ _Reusable PyQt widgets, dialogs and the data grid._
 | --- | --- | --- | --- | --- |
 | `costflow/views/__init__.py` | 0 | 0 | 0 | Shared view helpers. |
 | `costflow/views/account_dialogs.py` | 2 | 1 | 10 | Account self-service dialogs (Phase 2 用户管理). |
-| `costflow/views/ai_cost_analysis_dialog.py` | 1 | 2 | 21 | 「AI 分析此流程造价」确认窗(owner 大改造III, P4·2026-06-25)。 |
+| `costflow/views/ai_cost_analysis_dialog.py` | 1 | 2 | 23 | 「AI 分析此流程造价」确认窗(owner 大改造III, P4·2026-06-25)。 |
 | `costflow/views/ai_cost_batch_dialog.py` | 2 | 2 | 15 | 批量「AI 分析流程造价」选流程窗 + 可重开的汇总窗(owner 大改造III, P4.2·2026-06-25)。 |
 | `costflow/views/ai_gateway_admin_dialog.py` | 1 | 0 | 8 | 超级管理员「AI 设置」面板 (AI额度批 M3c) —— 换供应商/模型 + 输入各家 API key(打码) + 看默认额度。 |
 | `costflow/views/ai_quota_dialog.py` | 1 | 0 | 7 | 每用户「AI 额度」对话框 (AI额度批 M3b) —— 超管给某人设 云端 AI 的 日/月 调用上限 + 看用量。 |
@@ -1785,14 +1786,14 @@ _Reusable PyQt widgets, dialogs and the data grid._
 | `costflow/views/payment_chart.py` | 0 | 4 | 0 | 付款视角柱状+折线图 —— 大改造III C1c。 |
 | `costflow/views/payment_view.py` | 0 | 6 | 0 | 付款视角(需求1)的列/行构建 —— 大改造III C1b。 |
 | `costflow/views/payment_widget.py` | 1 | 1 | 16 | 付款视角复合控件 —— 大改造III C1d。 |
-| `costflow/views/presenter.py` | 0 | 82 | 0 | Build ``GridRow`` payloads for the grid (item 8). |
+| `costflow/views/presenter.py` | 0 | 84 | 0 | Build ``GridRow`` payloads for the grid (item 8). |
 | `costflow/views/project_filter.py` | 3 | 5 | 47 | Project filter widget (重构版). |
 | `costflow/views/project_picker_dialog.py` | 1 | 0 | 8 | 项目选择浮层对话框 —— 大改造III 反馈5。 |
 | `costflow/views/reconcile_dialog.py` | 2 | 2 | 8 |  |
 | `costflow/views/report_version_dialog.py` | 1 | 0 | 2 | 报告版本选择弹窗 —— 大改造III 第二验收批 item1 + 全量上云批(2026-06-17)。 |
 | `costflow/views/restore_dialog.py` | 1 | 2 | 11 |  |
 | `costflow/views/ribbon.py` | 1 | 0 | 11 | Excel 365 style ribbon container used by the main workbench. |
-| `costflow/views/scoped_workbench_dialog.py` | 1 | 6 | 41 | Non-modal scoped workbench for cost-owner, project-type and project windows. |
+| `costflow/views/scoped_workbench_dialog.py` | 1 | 7 | 41 | Non-modal scoped workbench for cost-owner, project-type and project windows. |
 | `costflow/views/shell/__init__.py` | 0 | 0 | 0 | CostFlow 外壳（shell）组件包 —— 大改造 Part 1（外壳 + 导航 + 数据表视觉）。 |
 | `costflow/views/shell/canvas_area.py` | 1 | 0 | 3 | 数据区画布（大改造 Part1 Phase3c premium）。 |
 | `costflow/views/shell/frameless.py` | 3 | 6 | 10 | 无边框窗口(owner 2026-06-20, **默认关**): 去掉 OS 标题栏, 用既有深色顶栏(ShellTopBar)当标题栏。 |
@@ -2433,8 +2434,9 @@ python scripts/gen_docs.py --check
 python -m pytest -q tests/test_cloud_view_authority.py tests/test_cloud_runtime.py
 # one-button quality gate (compile + tests + lint + gen_docs --check)
 powershell -File scripts/check.ps1
-# release candidate Gate requires explicit disposable PostgreSQL DSNs
-powershell -File scripts/check.ps1 -RequirePostgres
+# local-only escape hatch when disposable PostgreSQL is unavailable;
+# never candidate or release evidence
+powershell -File scripts/check.ps1 -AllowMissingPostgres
 ```
 
 On frozen Windows launches, `CostFlow.py` acquires the single-instance guard
@@ -2472,48 +2474,37 @@ the Gate neither mass-formats legacy modules nor mistakes historical debt for a
 candidate product regression.
 After lane setup, a failed compile, pytest/JUnit, enforced
 ruff or generated-doc section does not suppress later sections: all section
-exits are collected, one `full-quality-gate.json` is written, and the script
+exits are collected, one `quality-gate.json` is written, and the script
 returns one aggregate nonzero exit.
 
-Phase 8 keeps the exact invocation `powershell -File scripts/check.ps1`.
-The frozen release environment supplies the complete
-`COSTFLOW_QUALITY_SOURCE_ARCHIVE`,
-`COSTFLOW_QUALITY_CANONICAL_SNAPSHOT`,
-`COSTFLOW_QUALITY_MIGRATION_LEDGER`,
-`COSTFLOW_QUALITY_FIXTURE_MANIFEST`,
-`COSTFLOW_QUALITY_RUNTIME_MANIFEST`,
-`COSTFLOW_QUALITY_ORACLE_PROFILE`,
-`COSTFLOW_QUALITY_BUSINESS_SCENARIO` and
-`COSTFLOW_QUALITY_BUSINESS_GATE` set, plus optional
-`COSTFLOW_QUALITY_EVIDENCE_DIR`. A complete set automatically enables formal
-mode; a partial set fails closed before the one allowed full-gate execution.
-The explicit `-FormalReceipt`/path parameters remain compatible. With no
-binding set, the development invocation still writes an aggregate receipt
-marked `formal=false` and `ready=false`, which release evaluation must reject.
-Formal mode requires the BUSINESS scenario and GREEN Gate, uses the shared
-host-side binding validator before the full test run, and fail-closes when any
-producer file, eleven-field identity, current clean checkout or
-repository-external source archive differs. The final receipt includes both
-BUSINESS input hashes, that host re-validation receipt, every section exit,
-stdout/JUnit hashes and the post-run identity/input/worktree check.
-Formal performance also reopens the Phase 4 BUSINESS-derived split inventory
-count/hash and proves the disposable PostgreSQL inventory is identical; a fresh
-performance-only count is insufficient. The Build entry refuses to start unless
-BUSINESS, candidate behavior, FULL-CLOUD, application restore,
-`current_source_performance` and the unique full-gate receipt are all present,
-same-identity and rehashed. The signed build manifest directly binds those
-inputs; a later promotion wrapper cannot add them.
+The candidate/release invocation is exactly
+`powershell -File scripts/check.ps1`. PostgreSQL is required by default;
+`-RequirePostgres` is an optional explicit restatement, while
+`-AllowMissingPostgres` is a local-development escape hatch only. The current
+script accepts `-EvidenceDir`, `-RequirePostgres`, `-AllowMissingPostgres` and
+`-RuffBaseRef`; it does not consume `COSTFLOW_QUALITY_*` binding variables or a
+`-FormalReceipt` parameter. It writes `quality-gate.json` with schema
+`costflow.quality_gate.v2`, binding the source commit/tree, tracked-clean state,
+PostgreSQL mode, commands, section exits, JUnit/stdout hashes and touched-source
+Ruff evidence. Its five gating sections are compile, retained pytest,
+PostgreSQL contract, Ruff and generated documentation; repository-wide Ruff and
+format checks are advisory. Release/build orchestration must independently
+read back this receipt and verify the exact commit/tree before packaging.
 The release script accepts only an already committed version in a tracked-clean
 worktree, records commit/tree/source-archive identity, builds an explicit true
 Portable `.portable` + `current/` layout, requires matching valid Authenticode
 signers for the main executable, Setup and required Full Setup, and produces all
 of them in the one no-cache build invocation. Full Setup has a separate
 fresh-install/start/login/signature acceptance receipt. The narrowly scoped
-`ControlledRelease` recovery entry uses a complete GREEN non-formal Gate
+`ControlledRelease` recovery entry consumes a separate legacy
+`costflow.full_quality_gate.v1` receipt: a complete GREEN non-formal Gate
 (`formal=false`, `ready=false`, `terminal_status=passed_non_formal`) whose clean
 P/T manifests bind the exact source commit and tree being built; the same-H
 source diff must be empty. The evaluator consumes the Gate's emitted `sections`
-array and requires exactly four gating rows, all GREEN. Its signed-build preflight rehashes that current Gate
+array and requires exactly four gating rows, all GREEN. This four-row legacy
+contract is not the `check.ps1` v2 receipt and cannot elevate an
+`-AllowMissingPostgres` run to candidate evidence. Its signed-build preflight
+rehashes that current Gate
 and the current 41-action operation/control inventory before any packaging;
 the active task-stack database fingerprint is a required current-H input rather
 than being copied from historical evidence,

@@ -94,7 +94,7 @@ class PostgresSourceDataProvider:
         projection_revision = self._projection_revision()
         rows = self._fetchall(
             _SOURCE_ROW_SQL,
-            (self._org_id, projection_revision, self._org_id, clean_source, clean_record),
+            (self._org_id, self._org_id, clean_source, clean_record),
         )
         if not rows:
             raise SourceDataNotFound("authoritative source row was not found")
@@ -127,7 +127,6 @@ class PostgresSourceDataProvider:
         where = ""
         params: list[Any] = [
             self._org_id,
-            projection_revision,
             self._org_id,
             clean_project,
         ]
@@ -425,7 +424,7 @@ left join lateral (
     'cost_code_state',leaf.recognized_cost_code_state
   )) recognition_rows
   from business_flow_projection_leaf_rows leaf
-  where leaf.org_id=%s and leaf.output_revision=%s and leaf.is_leaf=true
+  where leaf.org_id=%s and leaf.is_leaf=true
     and leaf.source_key=source.source_key and leaf.record_key=source.record_key
 ) recognition on true
 where source.org_id=%s and source.source_key=%s and source.record_key=%s
@@ -448,7 +447,7 @@ join business_source_fingerprint_rows fingerprint
  and (source.updated_at<=0 or fingerprint.updated_at>=to_timestamp(source.updated_at))
 join business_flow_projection_leaf_rows leaf
   on leaf.source_key=source.source_key and leaf.record_key=source.record_key
- and leaf.org_id=%s and leaf.output_revision=%s and leaf.is_leaf=true
+ and leaf.org_id=%s and leaf.is_leaf=true
 where source.org_id=%s and leaf.recognized_project_id=%s
   and coalesce(source.is_deleted,0)=0{{extra_where}}
 group by source.source_key,source.record_key,

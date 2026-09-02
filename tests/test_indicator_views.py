@@ -97,7 +97,21 @@ class ContractUnitRatesTest(unittest.TestCase):
             combined_by_code={"01-11-0010": "01-11-0010 Rebar"},
         )
         self.assertEqual(rows[0]["cost_code_label"], "01-11-0010 Rebar")
+        self.assertTrue(rows[0]["cost_code_matched"])
         self.assertEqual(rows[0]["desc_label"], "钢筋")  # 中文描述列仍是 desc_zh
+
+    def test_cost_code_without_english_description_is_explicitly_unmatched(self):
+        contracts = [
+            {
+                "id": "C1",
+                "name": "框架合同",
+                "fallback_project_id": "P1",
+                "lines": [{"code": "99-99-9999", "amount": 10.0, "project_id": "P1"}],
+            }
+        ]
+        rows = contract_unit_rates(contracts, self._areas(), combined_by_code={})
+        self.assertEqual(rows[0]["cost_code_label"], "99-99-9999")
+        self.assertFalse(rows[0]["cost_code_matched"])
 
     def test_direct_name_match_without_code_bridge(self):
         # owner #22: 合同项目文本是项目名(非编码), areas/names 按规范化名也建了键 → 直接命中面积/

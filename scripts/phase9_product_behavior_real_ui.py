@@ -319,7 +319,7 @@ def _operation_family_spec(operation: Mapping[str, Any]) -> _OperationFamilySpec
             "search": ("toolbar.search", "search_query"),
             "filter": ("grid.filter", "header_filter"),
             "sort": ("grid.sort", "header_sort"),
-            "expand": ("grid.splits.show", "trigger"),
+            "expand": ("grid.splits.open_parents", "trigger"),
             "column_display": (
                 "toolbar.columns",
                 "modal_cancel_click",
@@ -2729,11 +2729,13 @@ class _TrackedCostFlowProbe:
                 return {
                     "target": self._menu_action(
                         getattr(toolbar, "btn_hide_splits", None),
-                        0,
+                        2,
                         evidence_id=evidence_id,
-                        expected_texts=frozenset({"展示被拆分行", "Show Split Rows"}),
+                        expected_texts=frozenset(
+                            {"打开当前项目所有被拆分行", "Open All Split Rows of Current Project"}
+                        ),
                     ),
-                    "control_id": "grid.splits.show",
+                    "control_id": "grid.splits.open_parents",
                     "interaction": {"kind": "trigger"},
                 }
             toolbar_targets = {

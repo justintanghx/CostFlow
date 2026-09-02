@@ -84,6 +84,29 @@ def _source_page(
     }
 
 
+def test_cloud_source_rows_keep_nonempty_flows_without_request_numbers() -> None:
+    records = read_models._records_from_source_transaction_rows(
+        [
+            {
+                "source_key": "payment_lark",
+                "record_key": "payment_lark:fingerprint:blank-request",
+                "flow_type": "Payment - Project Expense (Soft Cost)",
+                "request_no": "",
+                "status": "Recalled",
+                "desc_project": "Unknown Project",
+                "payee": "Unknown Vendor",
+                "amount": "25.00",
+                "source_row": 9,
+            }
+        ]
+    )
+
+    assert len(records) == 1
+    assert records[0].record_key == "payment_lark:fingerprint:blank-request"
+    assert records[0].get("request_no") == ""
+    assert records[0].get("status") == "Recalled"
+
+
 def _source_page_with_aggregate(page: dict, aggregate_hash: str) -> dict:
     payload = dict(page["payload"])
     payload.pop("canonical_hash", None)
@@ -1995,8 +2018,10 @@ def test_scoped_metrics_rows_use_business_api_cost_summary_when_flag_enabled(
     rows = window._v2_scoped_metrics_rows(Scope("project_id", project_id, (project_id,)))
 
     assert len(rows) == 1
-    assert rows[0].cells["metric_cc_code"] == project_id
-    assert rows[0].cells["metric_cc_desc"] == "Scoped Metrics Project"
+    # 项目指标行没有科目身份；项目 ID/名称不得冒充“科目代码/英文描述”。
+    assert rows[0].cells["metric_cc_code"] == ""
+    assert rows[0].cells["metric_cc_desc"] == ""
+    assert rows[0].raw_cells["project_id"] == project_id
     assert rows[0].cells["metric_area"] == "120.00"
     assert rows[0].cells["metric_dynamic_cost"] == "450.00"
 

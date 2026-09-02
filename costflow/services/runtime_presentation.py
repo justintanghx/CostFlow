@@ -19,8 +19,10 @@ from costflow.constants import (
     EMPTY_VENDOR_BUCKET_ID,
     LEGACY_EMPTY_VENDOR_LABEL,
     SPLIT_ROW_LEVEL_LABELS,
+    UNCATEGORIZED_COST_CODE_BUCKET_ID,
     split_row_type_key,
 )
+from costflow.cost_code_display import format_cost_code_display
 from costflow.cost_logic import area_type_legacy_label
 from costflow.dynamic_cost import effective_in_dynamic
 from costflow.services.link_opening import normalize_authoritative_url
@@ -1060,6 +1062,32 @@ def normalize_runtime_presentation_row(
         )
     elif clean_view == "fee_category":
         normalized_values.update(fee_category_display_aliases(normalized_values))
+    elif clean_view == "cost_code_dict":
+        code = _text(normalized_values.get("code") or normalized_values.get("ccd_code"))
+        description = _text(
+            normalized_values.get("description") or normalized_values.get("ccd_desc")
+        )
+        normalized_values["ccd_code"] = _cost_code_with_english(code, description)
+    elif clean_view in {"contract_ledger", "worker_roster"}:
+        scope_code = _text(normalized_values.get("scope_cost_code"))
+        description = _text(normalized_values.get("scope_cost_code_description"))
+        visible_field = (
+            "led_scope_code" if clean_view == "contract_ledger" else "wk_cost_code"
+        )
+        if scope_code:
+            normalized_values[visible_field] = _cost_code_with_english(
+                scope_code,
+                description,
+            )
+        if clean_view == "worker_roster":
+            recognized_name = _text(normalized_values.get("recognized_name"))
+            worker_name = _text(normalized_values.get("worker_name"))
+            if not recognized_name and worker_name:
+                normalized_values["wk_recognized_name"] = worker_name
+    elif clean_view == "off_process_cost":
+        code = _text(normalized_values.get("cost_code"))
+        description = _text(normalized_values.get("cost_code_description"))
+        normalized_values["op_cost_code"] = _cost_code_with_english(code, description)
     if (
         _presentation_contract_version(presentation_contract_version)
         == LEGACY_PRESENTATION_CONTRACT_VERSION
@@ -1197,6 +1225,9 @@ def _runtime_style_defaults(
     def tip(field: str, message_key: str) -> None:
         tips.setdefault(field, {"message_key": message_key, "params": {}})
 
+    def cost_code_unmatched(code: Any, description: Any) -> bool:
+        return format_cost_code_display(code, description).unmatched
+
     if view_key == "flow":
         level = _integer(value("level"), default=0, field="level")
         if not clean_background:
@@ -1222,14 +1253,35 @@ def _runtime_style_defaults(
                 tip("recognized_project_name", "grid.tooltip.project.unmatched")
 
             cost_state = _text(value("recognized_cost_code_state"))
-            recognized_cost_code = _text(value("recognized_cost_code"))
-            source_cost_code = _text(value("sw_cost_code", "cost_code"))
-            if cost_state == "user":
-                backgrounds.setdefault("recognized_cost_code", ui_colors.USER_MODIFIED)
-                tip("recognized_cost_code", "grid.tooltip.cost_code.user_confirmed")
-            elif source_cost_code and not recognized_cost_code:
+            recognized_cost_code = _text(
+                value("recognized_cost_code_key", "recognized_cost_code")
+            )
+            recognized_description = _text(value("recognized_cost_code_description"))
+            source_cost_code = _text(value("flow_cost_code", "cost_code", "sw_cost_code"))
+            source_description = _text(value("flow_cost_code_description"))
+            source_match_state = value("flow_cost_code_all_matched")
+            source_has_unmatched_token = source_match_state is False or str(
+                source_match_state or ""
+            ).strip().casefold() in {"false", "0", "no"}
+            if source_cost_code and (
+                cost_code_unmatched(source_cost_code, source_description)
+                or source_has_unmatched_token
+            ):
+                backgrounds.setdefault("sw_cost_code", ui_colors.RECOGNITION_UNMATCHED)
+                tip("sw_cost_code", "grid.tooltip.cost_code.unmatched")
+            if (
+                cost_state in {"ambiguous", "unmatched"}
+                or not recognized_cost_code
+                or cost_code_unmatched(
+                    recognized_cost_code,
+                    recognized_description,
+                )
+            ) and source_cost_code:
                 backgrounds.setdefault("recognized_cost_code", ui_colors.RECOGNITION_UNMATCHED)
                 tip("recognized_cost_code", "grid.tooltip.cost_code.unmatched")
+            elif cost_state == "user":
+                backgrounds.setdefault("recognized_cost_code", ui_colors.USER_MODIFIED)
+                tip("recognized_cost_code", "grid.tooltip.cost_code.user_confirmed")
 
             vendor_state = _text(value("recognized_vendor_state", "vendor_state"))
             vendor_id = _text(value("recognized_vendor_id", "vendor_id"))
@@ -1260,6 +1312,72 @@ def _runtime_style_defaults(
             )
         ):
             backgrounds["split_amount"] = ui_colors.WARN
+
+    elif view_key == "cost_code":
+        row_kind = _text(value("row_kind"))
+        scope_code = _text(value("scope_cost_code", "scope_cost_code_key"))
+        scope_description = _text(value("cost_code_description"))
+        if row_kind == "header":
+            if scope_code != UNCATEGORIZED_COST_CODE_BUCKET_ID and cost_code_unmatched(
+                scope_code,
+                scope_description,
+            ):
+                backgrounds.setdefault("cc_code", ui_colors.RECOGNITION_UNMATCHED)
+                tip("cc_code", "grid.tooltip.cost_code.unmatched")
+        elif row_kind == "detail":
+            source_code = _text(value("flow_cost_code", "cost_code", "sw_cost_code"))
+            source_description = _text(value("flow_cost_code_description"))
+            source_match_state = value("flow_cost_code_all_matched")
+            source_has_unmatched_token = source_match_state is False or str(
+                source_match_state or ""
+            ).strip().casefold() in {"false", "0", "no"}
+            if source_code and (
+                cost_code_unmatched(source_code, source_description)
+                or source_has_unmatched_token
+            ):
+                backgrounds.setdefault("sw_cost_code", ui_colors.RECOGNITION_UNMATCHED)
+                tip("sw_cost_code", "grid.tooltip.cost_code.unmatched")
+
+            recognized_code = _text(
+                value("recognized_cost_code_key", "recognized_cost_code")
+            )
+            recognized_description = _text(value("recognized_cost_code_description"))
+            recognized_state = _text(value("recognized_cost_code_state"))
+            if recognized_code and (
+                recognized_state in {"ambiguous", "unmatched"}
+                or cost_code_unmatched(recognized_code, recognized_description)
+            ):
+                backgrounds.setdefault(
+                    "recognized_cost_code", ui_colors.RECOGNITION_UNMATCHED
+                )
+                tip("recognized_cost_code", "grid.tooltip.cost_code.unmatched")
+            elif recognized_state == "user":
+                backgrounds.setdefault("recognized_cost_code", ui_colors.USER_MODIFIED)
+                tip("recognized_cost_code", "grid.tooltip.cost_code.user_confirmed")
+
+    elif view_key == "fee_category":
+        if _text(value("row_kind")) == "detail" and cost_code_unmatched(
+            value("scope_cost_code", "scope_cost_code_key"),
+            value("cost_code_description"),
+        ):
+            backgrounds.setdefault("fee_cc_code", ui_colors.RECOGNITION_UNMATCHED)
+            tip("fee_cc_code", "grid.tooltip.cost_code.unmatched")
+
+    elif view_key == "cost_code_dict":
+        if cost_code_unmatched(
+            value("code", "ccd_code"),
+            value("description", "ccd_desc"),
+        ):
+            backgrounds.setdefault("ccd_code", ui_colors.RECOGNITION_UNMATCHED)
+            tip("ccd_code", "grid.tooltip.cost_code.unmatched")
+
+    elif view_key == "off_process_cost":
+        if cost_code_unmatched(
+            value("cost_code", "op_cost_code"),
+            value("cost_code_description"),
+        ):
+            backgrounds.setdefault("op_cost_code", ui_colors.RECOGNITION_UNMATCHED)
+            tip("op_cost_code", "grid.tooltip.cost_code.unmatched")
 
     elif view_key == "cost_summary":
         if not clean_background:
@@ -1296,6 +1414,42 @@ def _runtime_style_defaults(
             ):
                 if field not in bold:
                     bold.append(field)
+            vendor_state = _text(value("recognized_vendor_state"))
+            vendor_name = _text(value("recognized_vendor_name", "vendor_name"))
+            if vendor_state == "user":
+                backgrounds.setdefault("led_recognized_vendor", ui_colors.USER_MODIFIED)
+                tip("led_recognized_vendor", "grid.tooltip.vendor.user_confirmed")
+            elif not vendor_name:
+                backgrounds.setdefault("led_recognized_vendor", ui_colors.RECOGNITION_EMPTY)
+                tip("led_recognized_vendor", "grid.tooltip.vendor.empty")
+            elif vendor_state in {"ambiguous", "unmatched"}:
+                backgrounds.setdefault(
+                    "led_recognized_vendor", ui_colors.RECOGNITION_UNMATCHED
+                )
+                tip("led_recognized_vendor", "grid.tooltip.vendor.unmatched")
+        elif cost_code_unmatched(
+            value("scope_cost_code"),
+            value("scope_cost_code_description"),
+        ):
+            backgrounds.setdefault("led_scope_code", ui_colors.RECOGNITION_UNMATCHED)
+            tip("led_scope_code", "grid.tooltip.cost_code.unmatched")
+
+    elif view_key == "worker_roster":
+        clean_background = clean_background or ui_colors.LEVEL_L0
+        if not _text(value("recognized_name")) and _text(value("worker_name")):
+            backgrounds.setdefault(
+                "wk_recognized_name", ui_colors.RECOGNITION_UNMATCHED
+            )
+            tip(
+                "wk_recognized_name",
+                "grid.tooltip.worker.unmatched_showing_source",
+            )
+        if cost_code_unmatched(
+            value("scope_cost_code"),
+            value("scope_cost_code_description"),
+        ):
+            backgrounds.setdefault("wk_cost_code", ui_colors.RECOGNITION_UNMATCHED)
+            tip("wk_cost_code", "grid.tooltip.cost_code.unmatched")
 
     return clean_background, backgrounds, foregrounds, bold, tips
 
@@ -1311,7 +1465,6 @@ def flow_display_aliases(
         values,
         presentation_contract_version=presentation_contract_version,
     )
-    aliases["sw_cost_code"] = _text(values.get("sw_cost_code") or values.get("cost_code"))
     return {field: aliases[field] for field in COST_CODE_DISPLAY_FIELDS[17:]}
 
 
@@ -1487,7 +1640,39 @@ def cost_code_display_aliases(
 
     if values.get("_exact_p1_display") is True:
         aliases = {field: values.get(field, "") for field in COST_CODE_DISPLAY_FIELDS}
+        scope_code = _text(values.get("scope_cost_code") or values.get("scope_cost_code_key"))
+        scope_description = _text(values.get("cost_code_description"))
+        if scope_code and scope_code != UNCATEGORIZED_COST_CODE_BUCKET_ID:
+            aliases["cc_code"] = _cost_code_with_english(
+                scope_code,
+                scope_description,
+            )
         if _text(values.get("row_kind")) == "detail":
+            flow_code = _text(
+                values.get("flow_cost_code")
+                or values.get("_source_sw_cost_code")
+                or values.get("sw_cost_code")
+            )
+            flow_description = _text(values.get("flow_cost_code_description"))
+            recognized_code = _text(
+                values.get("recognized_cost_code_key")
+                or values.get("_source_recognized_cost_code")
+                or values.get("recognized_cost_code")
+                or flow_code
+            )
+            recognized_description = _text(
+                values.get("recognized_cost_code_description")
+            )
+            if flow_code:
+                aliases["sw_cost_code"] = _cost_code_with_english(
+                    flow_code,
+                    flow_description,
+                )
+            if recognized_code:
+                aliases["recognized_cost_code"] = _cost_code_with_english(
+                    recognized_code,
+                    recognized_description,
+                )
             detail_parts = (
                 _text(values.get("flow_reason") or values.get("desc_reason")),
                 _text(values.get("flow_details") or values.get("desc_details")),
@@ -1513,14 +1698,27 @@ def cost_code_display_aliases(
     flow_reason = _text(values.get("flow_reason") or values.get("desc_reason"))
     flow_details = _text(values.get("flow_details") or values.get("desc_details"))
     flow_project = _text(values.get("flow_project") or values.get("desc_project"))
+    flow_code = _text(
+        values.get("flow_cost_code")
+        or values.get("sw_cost_code")
+        or values.get("cost_code")
+    )
+    flow_description = _text(values.get("flow_cost_code_description"))
     recognized_code = (
         _text(values.get("recognized_cost_code"))
         if "recognized_cost_code" in values
         else _text(values.get("flow_cost_code") or values.get("scope_cost_code"))
     )
-    recognized_description = description or _text(values.get("recognized_cost_code_desc"))
-    if recognized_code and recognized_description:
-        recognized_code = f"{recognized_code} {recognized_description}"
+    recognized_description = _text(
+        values.get("recognized_cost_code_description")
+        or description
+    )
+    flow_code_display = _cost_code_with_english(flow_code, flow_description)
+    recognized_code_display = (
+        _cost_code_with_english(recognized_code, recognized_description)
+        if recognized_code
+        else flow_code_display
+    )
     detail_parts = [flow_reason, flow_details, flow_project]
     is_detail = _text(values.get("row_kind")) == "detail"
     level = _integer(values.get("level"), default=0, field="level")
@@ -1548,8 +1746,8 @@ def cost_code_display_aliases(
         "subject_contract_amount": values.get("subject_contract_amount", ""),
         "attributed_contract": values.get("attributed_contract")
         or _joined(values.get("contract_ids")),
-        "sw_cost_code": recognized_code,
-        "recognized_cost_code": recognized_code,
+        "sw_cost_code": flow_code_display,
+        "recognized_cost_code": recognized_code_display,
         "flow_detail": _text(values.get("flow_detail"))
         or "\n".join(item for item in detail_parts if item),
         "flow_amount": values.get("flow_amount", ""),
@@ -1636,14 +1834,29 @@ def _legacy_cost_code_display_aliases(values: Mapping[str, Any]) -> dict[str, An
     flow_reason = _text(values.get("flow_reason") or values.get("desc_reason"))
     flow_details = _text(values.get("flow_details") or values.get("desc_details"))
     flow_project = _text(values.get("flow_project") or values.get("desc_project"))
+    flow_code = _text(
+        values.get("flow_cost_code")
+        or values.get("sw_cost_code")
+        or values.get("cost_code")
+    )
+    flow_description = _text(values.get("flow_cost_code_description"))
     recognized_code = (
         _text(values.get("recognized_cost_code"))
         if "recognized_cost_code" in values
         else _text(values.get("flow_cost_code") or values.get("scope_cost_code"))
     )
-    recognized_description = description or _text(values.get("recognized_cost_code_desc"))
-    if recognized_code and recognized_description:
-        recognized_code = f"{recognized_code} {recognized_description}"
+    recognized_description = _text(
+        values.get("recognized_cost_code_description")
+        or description
+    )
+    flow_code_display = (
+        f"{flow_code} {flow_description}" if flow_code and flow_description else flow_code
+    )
+    recognized_code_display = (
+        f"{recognized_code} {recognized_description}"
+        if recognized_code and recognized_description
+        else recognized_code or flow_code_display
+    )
     detail_parts = [
         f"【原因】{flow_reason}" if flow_reason else "",
         f"【明细】{flow_details}" if flow_details else "",
@@ -1683,8 +1896,8 @@ def _legacy_cost_code_display_aliases(values: Mapping[str, Any]) -> dict[str, An
         "subject_contract_amount": values.get("subject_contract_amount", ""),
         "attributed_contract": values.get("attributed_contract")
         or _joined(values.get("contract_ids")),
-        "sw_cost_code": recognized_code,
-        "recognized_cost_code": recognized_code,
+        "sw_cost_code": flow_code_display,
+        "recognized_cost_code": recognized_code_display,
         "flow_detail": "\n".join(item for item in detail_parts if item)
         or _text(values.get("flow_detail")),
         "flow_amount": values.get("flow_amount", ""),
@@ -1735,14 +1948,21 @@ def _presentation_contract_version(value: str) -> str:
 
 def fee_category_display_aliases(values: Mapping[str, Any]) -> dict[str, Any]:
     if values.get("_exact_p1_display") is True:
-        return {field: values.get(field, "") for field in FEE_CATEGORY_DISPLAY_FIELDS}
+        aliases = {field: values.get(field, "") for field in FEE_CATEGORY_DISPLAY_FIELDS}
+        code = _text(values.get("scope_cost_code") or values.get("scope_cost_code_key"))
+        if code:
+            aliases["fee_cc_code"] = _cost_code_with_english(
+                code,
+                _text(values.get("cost_code_description")),
+            )
+        return aliases
 
     code = _text(values.get("scope_cost_code"))
     description = _text(values.get("cost_code_description"))
     aliases = {
         "fee_category": values.get("fee_category", ""),
-        "fee_cc_code": _text(values.get("fee_cc_code"))
-        or " ".join(item for item in (code, description) if item),
+        "fee_cc_code": _cost_code_with_english(code, description)
+        or _text(values.get("fee_cc_code")),
         "fee_cc_desc_zh": values.get("fee_cc_desc_zh")
         or values.get("cost_code_description_zh", ""),
         "fee_budget_amount": values.get("fee_budget_amount", ""),
@@ -1931,6 +2151,15 @@ def _joined(value: Any) -> str:
 
 def _missing_alias_value(value: Any) -> bool:
     return value is None or (isinstance(value, str) and not value.strip())
+
+
+def _cost_code_with_english(code_value: Any, description_value: Any) -> str:
+    """Render the sole visible Cost Code identity without changing its raw key."""
+
+    code = _text(code_value)
+    if code == UNCATEGORIZED_COST_CODE_BUCKET_ID:
+        return code
+    return format_cost_code_display(code, description_value).text
 
 
 def _text(value: Any) -> str:

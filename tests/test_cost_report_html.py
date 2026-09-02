@@ -60,6 +60,16 @@ class RenderSnapshotHtmlTest(unittest.TestCase):
         html = render_snapshot_summary_html({})
         self.assertIn("成本报告", html)  # 不崩, 出空报告
 
+    def test_cost_code_is_combined_or_raw_yellow_when_unmatched(self):
+        snap = _snap()
+        html = render_snapshot_summary_html(
+            snap,
+            combined_by_code={"06-11-0010": "06-11-0010 Framing Labor"},
+        )
+        self.assertIn("06-11-0010 Framing Labor", html)
+        self.assertIn("background:#FFF59D", html)
+        self.assertIn("33-70-0000", html)
+
 
 def _proj(name, amounts, *, previous=None, history=None):
     return {

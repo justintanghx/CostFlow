@@ -160,6 +160,22 @@ def build_payment_rows(
             (amounts_by_code.get(code) or {}).get("desc") or ""
         )
 
+    def _code_display(code: str) -> tuple[str, bool]:
+        """Return the canonical visible code and whether English source data exists."""
+
+        candidate = str(combined_by_code.get(code) or "").strip()
+        if not candidate:
+            return code, False
+        english = (
+            candidate[len(code) :].strip()
+            if candidate == code or candidate.startswith(f"{code} ")
+            else candidate
+        )
+        has_english = bool(
+            english and any(ch.isascii() and ch.isalpha() for ch in english)
+        )
+        return (f"{code} {english}" if has_english else code), has_english
+
     # owner 2026-06-15: 与科目视角口径一致 —— 排**整套科目释义**(all_codes, 字典顺序), 没金额的码也
     # 显示(空); 字典里没有的码(非标/未识别)按码序接在后面(= 科目视角 iter_order)。all_codes 缺省时
     # 退回旧行为(只排有数据的码), 保证纯函数单测/无字典场景不破。
@@ -177,11 +193,11 @@ def build_payment_rows(
         _ainfo = amounts_by_code.get(code, {}) if amounts_by_code else {}
         _ovr_disp = _ainfo.get("overrun_display")
         _sur_disp = _ainfo.get("surplus_display")
-        code_display = (
-            _ui_t_for_language("bucket.cost_code.uncategorized", lang)
-            if code == UNCATEGORIZED_COST_CODE_BUCKET_ID
-            else combined_by_code.get(code, code)
-        )
+        if code == UNCATEGORIZED_COST_CODE_BUCKET_ID:
+            code_display = _ui_t_for_language("bucket.cost_code.uncategorized", lang)
+            code_matched = True
+        else:
+            code_display, code_matched = _code_display(code)
         cells = {
             # item6: Code 列显 combined(code␠英文描述), 与科目视角一致(不再只显数字码)。
             "pay_code": indent + code_display,
@@ -195,17 +211,18 @@ def build_payment_rows(
         }
         for m in months:
             cells[month_column_key(m)] = _fmt_amount(vals.get(month_column_key(m), 0.0))
-        rows.append(
-            GridRow(
-                row_id=f"pay-{timeline.project_id}-{code}",
-                record_id=-1,
-                level=0,
-                cells=cells,
-                cost_code_level=lvl,
-                # 与科目视角一致: 按 Cost Code 层级上清爽底色(L1深/L2中/L3浅, 共享调色板)。
-                background=ui_colors.COST_CODE_LEVEL_BG.get(lvl, "#FFFFFF"),
-            )
+        row = GridRow(
+            row_id=f"pay-{timeline.project_id}-{code}",
+            record_id=-1,
+            level=0,
+            cells=cells,
+            cost_code_level=lvl,
+            # 与科目视角一致: 按 Cost Code 层级上清爽底色(L1深/L2中/L3浅, 共享调色板)。
+            background=ui_colors.COST_CODE_LEVEL_BG.get(lvl, "#FFFFFF"),
         )
+        if code and not code_matched:
+            row.cell_backgrounds["pay_code"] = ui_colors.RECOGNITION_UNMATCHED
+        rows.append(row)
     if rows:  # 底部合计行(永不折叠): 各列 Σ own; 预算叶子去重和。
         leaves = budget_leaf_codes(budget_own)
         # owner 2026-06-24 大改造: 旧 #7 总额级 max(已发生总, 预算总) 退役。新铁律: 合计 = Σ 叶子 own。

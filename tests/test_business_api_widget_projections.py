@@ -18,6 +18,7 @@ from business_api.widget_projections import (
     metrics_widget_payload,
     payment_widget_payload,
 )
+from costflow import ui_colors
 from costflow.app.controllers.cloud_authority import (
     _metric_table_from_payload,
     _payment_timelines_from_payload,
@@ -480,7 +481,7 @@ def test_dynamic_events_keep_each_leaf_amount_in_its_own_requested_project() -> 
 
     def fetchall(query: str, params: tuple[Any, ...]) -> list[dict[str, Any]]:
         calls.append((" ".join(query.casefold().split()), params))
-        if "from scoped_leaves leaf" in query.casefold():
+        if "canonical_flow_cost_facts.v1" in query.casefold():
             return [
                 {
                     "project_id": "p1",
@@ -505,18 +506,9 @@ def test_dynamic_events_keep_each_leaf_amount_in_its_own_requested_project() -> 
                     "cost_code": "01-200",
                     "split_amount": 25,
                     "request_no": "20260716",
-                    "flow_type": "Speed Lark",
-                    "status": "Rejected",
-                    "dynamic_override": " YES ",
-                },
-                {
-                    "project_id": "p1",
-                    "cost_code": "01-300",
-                    "split_amount": 99,
-                    "request_no": "20260717",
-                    "flow_type": "Speed Lark",
+                    "flow_type": "Payment - Project Expense (Soft Cost)",
                     "status": "Approved",
-                    "dynamic_override": "No",
+                    "dynamic_override": " YES ",
                 },
             ]
         return []
@@ -527,17 +519,12 @@ def test_dynamic_events_keep_each_leaf_amount_in_its_own_requested_project() -> 
     ]
 
     query, params = calls[0]
-    assert "with scoped_leaves as materialized" in query
-    assert "scoped.recognized_project_id as project_id" in query
-    assert "scoped.recognized_project_id=any(%s::text[])" in query
-    assert "lower(btrim(coalesce(cell.value,''))) in" in query
-    assert "not in ('是','yes','true','1','否','no','false','0')" in query
-    assert "btrim(coalesce(selected.flow_type,'')) in" in query
-    assert "btrim(coalesce(selected.status,'')) in" in query
-    assert "offset 0" in query
-    assert "sum(leaf.split_amount) as split_amount" in query
-    assert "group by leaf.project_id" in query
-    assert "min(scoped.recognized_project_id)" not in query
+    assert "canonical_flow_cost_facts.v1" in query
+    assert "fact.project_id=any(%s::text[])" in query
+    assert "include_state.column='include_in_dynamic'" in query
+    assert "fact.include_in_dynamic='yes'" in query
+    assert "sum(fact.split_amount) as split_amount" in query
+    assert "group by fact.project_id" in query
     assert params == ("local", ["p1"])
 
 
@@ -783,6 +770,113 @@ def test_contract_ledger_snapshot_publishes_authoritative_editable_ui_values() -
             assert field in row["values"]
             assert field in row["field_revisions"]
             assert row["field_mutations"][field]["field_key"] == field
+
+
+@pytest.mark.parametrize(
+    ("view_key", "native", "row_index", "field"),
+    [
+        (
+            "contract_ledger",
+            {
+                "contracts": [{"id": "contract-1", "project_id": "project-1"}],
+                "lines": [
+                    {
+                        "id": "line-1",
+                        "contract_id": "contract-1",
+                        "project_id": "project-1",
+                        "scope_cost_code": "01-100",
+                        "scope_cost_code_description": "Concrete Labor",
+                        "revision": 2,
+                    }
+                ],
+            },
+            1,
+            "led_scope_code",
+        ),
+        (
+            "worker_roster",
+            {
+                "rows": [
+                    {
+                        "id": "worker-1",
+                        "worker_name": "Worker A",
+                        "scope_cost_code": "01-100",
+                        "scope_cost_code_description": "Concrete Labor",
+                        "revision": 2,
+                    }
+                ]
+            },
+            0,
+            "wk_cost_code",
+        ),
+    ],
+)
+def test_cloud_contract_and_worker_cost_codes_use_dictionary_description_without_changing_identity(
+    view_key: str,
+    native: dict[str, Any],
+    row_index: int,
+    field: str,
+) -> None:
+    row = normalize_runtime_snapshot(view_key, native)["rows"][row_index]
+
+    assert row["values"][field] == "01-100 Concrete Labor"
+    assert row["values"]["scope_cost_code"] == "01-100"
+    assert row["field_mutations"][field]["payload"]["field_key"] == "scope_cost_code"
+    assert field not in row["cell_backgrounds"]
+
+
+@pytest.mark.parametrize(
+    ("view_key", "native", "row_index", "field"),
+    [
+        (
+            "contract_ledger",
+            {
+                "contracts": [{"id": "contract-1", "project_id": "project-1"}],
+                "lines": [
+                    {
+                        "id": "line-1",
+                        "contract_id": "contract-1",
+                        "project_id": "project-1",
+                        "scope_cost_code": "99-999",
+                        "revision": 2,
+                    }
+                ],
+            },
+            1,
+            "led_scope_code",
+        ),
+        (
+            "worker_roster",
+            {
+                "rows": [
+                    {
+                        "id": "worker-1",
+                        "worker_name": "Worker A",
+                        "scope_cost_code": "01-100",
+                        "scope_cost_code_description": "",
+                        "revision": 2,
+                    }
+                ]
+            },
+            0,
+            "wk_cost_code",
+        ),
+    ],
+)
+def test_cloud_contract_and_worker_unmatched_cost_codes_keep_source_and_show_yellow(
+    view_key: str,
+    native: dict[str, Any],
+    row_index: int,
+    field: str,
+) -> None:
+    row = normalize_runtime_snapshot(view_key, native)["rows"][row_index]
+    raw_code = row["values"]["scope_cost_code"]
+
+    assert row["values"][field] == raw_code
+    assert row["cell_backgrounds"][field] == ui_colors.RECOGNITION_UNMATCHED
+    assert row["tooltips"][field]["message_key"] == "grid.tooltip.cost_code.unmatched"
+
+
 def test_cost_code_snapshot_publishes_authoritative_editable_ui_values() -> None:
     snapshot = normalize_runtime_snapshot(
         "cost_code_dict",
@@ -802,7 +896,7 @@ def test_cost_code_snapshot_publishes_authoritative_editable_ui_values() -> None
 
     row = snapshot["rows"][0]
     expected_values = {
-        "ccd_code": "01-100",
+        "ccd_code": "01-100 Concrete",
         "ccd_desc": "Concrete",
         "ccd_desc_zh": "混凝土",
         "ccd_scope_en": "Foundation",
@@ -813,6 +907,54 @@ def test_cost_code_snapshot_publishes_authoritative_editable_ui_values() -> None
         assert field in row["values"]
         assert field in row["field_revisions"]
         assert row["field_mutations"][field]["field_key"] == field
+
+
+@pytest.mark.parametrize(
+    ("view_key", "native", "field", "raw_field"),
+    [
+        (
+            "cost_code_dict",
+            {
+                "rows": [
+                    {
+                        "code": "99-999",
+                        "description": "",
+                        "revision": 1,
+                    }
+                ]
+            },
+            "ccd_code",
+            "code",
+        ),
+        (
+            "off_process_cost",
+            {
+                "rows": [
+                    {
+                        "id": "off-1",
+                        "project_id": "project-1",
+                        "cost_code": "99-999",
+                        "cost_code_description": "",
+                        "revision": 1,
+                    }
+                ]
+            },
+            "op_cost_code",
+            "cost_code",
+        ),
+    ],
+)
+def test_other_unmatched_cost_code_cells_preserve_raw_identity_and_show_yellow(
+    view_key: str,
+    native: dict[str, Any],
+    field: str,
+    raw_field: str,
+) -> None:
+    row = normalize_runtime_snapshot(view_key, native)["rows"][0]
+
+    assert row["values"][field] == "99-999"
+    assert row["values"][raw_field] == "99-999"
+    assert row["cell_backgrounds"][field] == ui_colors.RECOGNITION_UNMATCHED
 
 
 def test_remaining_editable_snapshots_publish_authoritative_ui_values() -> None:
@@ -866,6 +1008,7 @@ def test_remaining_editable_snapshots_publish_authoritative_ui_values() -> None:
                         "recognized_project_id": "project-1",
                         "project_name": "Alpha",
                         "cost_code": "01-100",
+                        "cost_code_description": "Concrete",
                         "split_amount": 125.5,
                         "split_basis": "amount",
                         "include_in_dynamic": "yes",
@@ -884,6 +1027,7 @@ def test_remaining_editable_snapshots_publish_authoritative_ui_values() -> None:
                         "project_id": "project-1",
                         "project_name": "Alpha",
                         "cost_code": "01-100",
+                        "cost_code_description": "Concrete",
                         "payee": "Vendor A",
                         "amount": "125.50",
                         "cost_item": "Permit",
@@ -896,7 +1040,7 @@ def test_remaining_editable_snapshots_publish_authoritative_ui_values() -> None:
             },
             "expected": {
                 "op_project": "Alpha",
-                "op_cost_code": "01-100",
+                "op_cost_code": "01-100 Concrete",
                 "op_payee": "Vendor A",
                 "op_amount": "125.50",
                 "op_cost_item": "Permit",
@@ -1142,7 +1286,7 @@ def test_payment_p1_amounts_are_sparse_without_losing_dictionary_or_contract_sem
                     },
                 }
             ]
-        if "from scoped_leaves leaf" in normalized or "cloud_off_process_payments" in normalized:
+        if "canonical_flow_cost_facts.v1" in normalized or "cloud_off_process_payments" in normalized:
             return []
         raise AssertionError(normalized)
 

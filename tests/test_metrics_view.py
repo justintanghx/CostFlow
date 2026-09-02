@@ -58,11 +58,35 @@ class BuildingMatrixTest(unittest.TestCase):
         tb = build_building_matrix(self.per_project, ["P1"], combined_by_code=combined)
         self.assertEqual(tb.rows[0].cells["mx_code"], "01-11-0010 Rebar")
         self.assertEqual(tb.rows[0].raw_cells["cost_code"], "01-11-0010")
+        self.assertNotIn("mx_code", tb.rows[0].cell_backgrounds)
         amounts = {"P1": {"01-11-0010": {"budget": 400000.0, "dynamic": 360000.0}}}
         areas = {"P1": {"建筑面积": 2000.0}}
         tk = build_benchmark_matrix(amounts, areas, ["P1"], combined_by_code=combined)
         self.assertEqual(tk.rows[0].cells["mx_code"], "01-11-0010 Rebar")
         self.assertEqual(tk.rows[0].raw_cells["cost_code"], "01-11-0010")
+        self.assertNotIn("mx_code", tk.rows[0].cell_backgrounds)
+
+    def test_missing_english_description_keeps_raw_code_and_marks_yellow(self):
+        from costflow import ui_colors
+
+        building = build_building_matrix(self.per_project, ["P1"], combined_by_code={})
+        self.assertEqual(building.rows[0].cells["mx_code"], "01-11-0010")
+        self.assertEqual(
+            building.rows[0].cell_backgrounds["mx_code"],
+            ui_colors.RECOGNITION_UNMATCHED,
+        )
+
+        amounts = {"P1": self.per_project["P1"]}
+        benchmark = build_benchmark_matrix(
+            amounts,
+            {"P1": {"building_area": 2000}},
+            ["P1"],
+            combined_by_code={},
+        )
+        self.assertEqual(
+            benchmark.rows[0].cell_backgrounds["mx_code"],
+            ui_colors.RECOGNITION_UNMATCHED,
+        )
 
     def test_empty_project_group_hidden(self):
         # item#11: 全空(预算+动态都 0)的项目组自动隐藏, 不出该项目列。
@@ -253,6 +277,12 @@ class ContractTableTest(unittest.TestCase):
         self.assertEqual(row.cells["mc_seq"], "1")
         self.assertEqual(row.cells["mc_scope"], "框架合同")
         self.assertEqual(row.cells["mc_code"], "01-11-0010")
+        from costflow import ui_colors
+
+        self.assertEqual(
+            row.cell_backgrounds["mc_code"],
+            ui_colors.RECOGNITION_UNMATCHED,
+        )
         self.assertEqual(row.cells["mc_amount"], "400,000.00")
         self.assertEqual(row.cells["mc_per_building"], "200.00")
         self.assertEqual(row.cells["mc_project"], "麦德龙")

@@ -1051,14 +1051,20 @@ def test_flow_detail_exposes_projection_parents_as_groups() -> None:
 
     assert (parent["row_kind"], parent["is_group"]) == ("group", True)
     assert (leaf["row_kind"], leaf["is_group"]) == ("detail", False)
-    scoped_name = "scoped_project.project_name"
-    assert scoped_name in _flow_query_cell_sql(
+    projected_name = "leaf.recognized_project_name"
+    assert projected_name in _flow_query_cell_sql(
         "recognized_project_name",
-        recognized_project_name_sql=scoped_name,
+        recognized_project_name_sql=projected_name,
     )
-    assert scoped_name in _flow_canonical_row_sql(
-        recognized_project_name_sql=scoped_name,
+    assert projected_name in _flow_canonical_row_sql(
+        recognized_project_name_sql=projected_name,
     )
+    source_cost_code_cell = _flow_query_cell_sql("sw_cost_code")
+    assert "flow_code_dictionary.display" in source_cost_code_cell
+    assert "source.sw_cost_code" in source_cost_code_cell
+    recognized_cell = _flow_query_cell_sql("recognized_cost_code")
+    assert "recognized_code_dictionary.description" in recognized_cell
+    assert "recognized_cost_code_desc" not in recognized_cell
 
 
 def test_flow_authoritative_footer_excludes_projection_parent_subtotals() -> None:
@@ -1197,7 +1203,7 @@ def test_postgres_source_projection_coverage_requires_manifest_bound_job_chain()
     def runner(query: str, params: tuple) -> list[dict]:
         assert "source_projection_coverage" in query
         assert "join business_compute_jobs job using(job_id)" not in query
-        assert params[:-1] == ("local",) * 15
+        assert params[:-1] == ("local",) * 14
         assert sorted(params[-1]) == [
             "fingerprint_source_rows",
             "rebuild_split_rows",
@@ -1257,6 +1263,75 @@ def test_postgres_source_projection_coverage_requires_manifest_bound_job_chain()
         "jobs.rebuild_split_rows",
     ]
     assert coverage["global_projection"]["complete"] is True
+
+
+def test_postgres_source_projection_coverage_rejects_missing_canonical_leaf_even_when_legacy_is_full() -> None:
+    from business_api.postgres_read_models import PostgresReadModelProvider
+
+    required_jobs = ["fingerprint_source_rows", "rebuild_split_rows"]
+
+    def runner(query: str, _params: tuple) -> list[dict]:
+        normalized = " ".join(query.lower().split())
+        assert "from business_flow_projection_rows" not in normalized
+        assert "from business_flow_projection_leaf_rows flow" in normalized
+        assert "flow.is_leaf=true" in normalized
+        return [
+            {
+                "source_key": "speed_lark",
+                "revision": 9,
+                "content_hash": "a" * 64,
+                "row_count": 3,
+                "source_batch_id": "batch-9",
+                "active_row_count": 3,
+                "fingerprint_row_count": 3,
+                "fingerprint_missing_count": 0,
+                "fingerprint_extra_count": 0,
+                "flow_row_count": 2,
+                "flow_missing_count": 1,
+                "flow_extra_count": 0,
+                "flow_stale_count": 0,
+                "fingerprint_source_batch_id": "batch-9",
+                "fingerprint_output_row_count": 3,
+                "fingerprint_output_revision": 11,
+                # A legacy receipt can still claim all three source records;
+                # completeness must follow the canonical leaf set instead.
+                "flow_source_batch_id": "batch-9",
+                "flow_output_row_count": 3,
+                "flow_output_revision": 12,
+                "succeeded_job_types": required_jobs,
+                "active_source_count": 3,
+                "active_leaf_count": 2,
+                "leaf_missing_count": 1,
+                "leaf_extra_count": 0,
+                "leaf_stale_count": 0,
+                "vendor_row_count": 2,
+                "current_vendor_count": 2,
+                "supplier_row_count": 1,
+                "project_row_count": 1,
+                "vendor_revision": 13,
+                "supplier_revision": 14,
+                "project_revision": 15,
+                "supplier_output_revision": 14,
+                "supplier_vendor_revision": 13,
+                "supplier_output_rows": 1,
+                "project_output_revision": 15,
+                "project_output_rows": 1,
+            }
+        ]
+
+    coverage = PostgresReadModelProvider(
+        "postgresql://example", query_runner=runner
+    ).source_projection_coverage()
+
+    assert coverage["complete"] is False
+    assert coverage["sources"][0]["missing_requirements"] == [
+        "flow.rows",
+        "flow.missing_rows",
+    ]
+    assert coverage["global_projection"]["missing_requirements"] == [
+        "leaf.rows",
+        "leaf.missing_rows",
+    ]
 
 
 def test_postgres_source_projection_coverage_accepts_exact_manifest_identity() -> None:
@@ -1377,12 +1452,21 @@ def test_postgres_contract_ledger_reads_editable_award_status() -> None:
             return [{"revision": 3, "generated_at": "2026-07-14T00:00:00+00:00"}]
         if "select id as row_key" in lowered and "from cloud_contract_ledger" in lowered:
             assert "project_name" in lowered
+            assert "recognized_vendor_id" in lowered
+            assert "recognized_vendor_name" in lowered
+            assert "recognized_vendor_state" in lowered
+            assert "cloud_custom_cell_values" in lowered
             row = {
                 "row_key": "contract-1",
                 "id": "contract-1",
                 "project_id": "project-1",
                 "project_name": "1049 Woodland AVE Menlo Park CA 95025",
                 "contract_name": "Main scope",
+                "vendor_name": "Raw Supplier",
+                "recognized_vendor_id": "vendor-uid-1",
+                "recognized_vendor_name": "Cailong Li",
+                "recognized_vendor_state": "user",
+                "contract_vendor_override_revision": 2,
                 "revision": 3,
             }
             if "award_status" in lowered:
@@ -1400,6 +1484,8 @@ def test_postgres_contract_ledger_reads_editable_award_status() -> None:
     assert payload["contracts"][0]["project_name"] == (
         "1049 Woodland AVE Menlo Park CA 95025"
     )
+    assert payload["contracts"][0]["vendor_name"] == "Raw Supplier"
+    assert payload["contracts"][0]["recognized_vendor_name"] == "Cailong Li"
 
 
 def test_postgres_contract_ledger_empty_scope_reads_all_non_hidden_contracts() -> None:
@@ -1458,6 +1544,7 @@ def test_postgres_contract_ledger_scope_returns_only_matching_project_lines() ->
                 }
             ]
         if "select id, contract_id" in lowered:
+            assert "from cloud_cost_code_dict scope_dictionary" in lowered
             return [
                 {
                     "id": "line-1",
@@ -1465,6 +1552,7 @@ def test_postgres_contract_ledger_scope_returns_only_matching_project_lines() ->
                     "project_id": "project-1",
                     "project_name": "Project One",
                     "scope_cost_code": "01-100",
+                    "scope_cost_code_description": "Concrete Labor",
                     "split_amount": "100.00",
                     "line_raw_json": {"user_edited": True},
                     "revision": 4,
@@ -1475,6 +1563,7 @@ def test_postgres_contract_ledger_scope_returns_only_matching_project_lines() ->
                     "project_id": "project-2",
                     "project_name": "Project Two",
                     "scope_cost_code": "02-100",
+                    "scope_cost_code_description": "Framing Labor",
                     "split_amount": "100.00",
                     "line_raw_json": {"user_edited": False},
                     "revision": 4,
@@ -1490,6 +1579,9 @@ def test_postgres_contract_ledger_scope_returns_only_matching_project_lines() ->
     assert payload["contracts"][0]["project_name"] == "Project One"
     assert [row["id"] for row in payload["lines"]] == ["line-1"]
     assert [row["split_amount"] for row in payload["lines"]] == ["100.00"]
+    assert [row["scope_cost_code_description"] for row in payload["lines"]] == [
+        "Concrete Labor"
+    ]
     header_queries = [query for query, _params in observed if "cloud_contract_ledger.project_id" in query]
     assert header_queries
     assert all("or exists" in query for query in header_queries)
@@ -1519,7 +1611,7 @@ def _worker_resolution_coverage(**overrides: int) -> dict[str, int]:
     return counts
 
 
-def test_postgres_worker_roster_reads_recognized_name_from_raw_json() -> None:
+def test_postgres_worker_roster_resolves_recognized_name_from_unique_supplier() -> None:
     from business_api.postgres_read_models import PostgresReadModelProvider
 
     def runner(query: str, _params: tuple) -> list[dict]:
@@ -1533,15 +1625,21 @@ def test_postgres_worker_roster_reads_recognized_name_from_raw_json() -> None:
                     "flow_generated_at": "2026-07-14T00:01:00+00:00",
                     "vendor_resolution_revision": 5,
                     "vendor_resolution_batch_row_count": 3,
+                    "vendor_master_revision": 8,
                 }
             ]
         if "as active_identity_count" in lowered:
             return [_worker_resolution_coverage()]
         if "from cloud_worker_master" in lowered:
+            assert "from cloud_cost_code_dict scope_dictionary" in lowered
+            assert "from cloud_vendor_master recognized_vendor" in lowered
+            assert "having count(*)=1" in lowered
             row = {
                 "row_key": "worker-1",
                 "id": "worker-1",
                 "worker_name": "Worker A",
+                "scope_cost_code": "01-100",
+                "scope_cost_code_description": "Concrete Labor",
                 "revision": 4,
             }
             if "nullif(raw_json,'')" in lowered and "::jsonb" in lowered:
@@ -1553,10 +1651,12 @@ def test_postgres_worker_roster_reads_recognized_name_from_raw_json() -> None:
             assert "leaf.output_revision=%s" not in lowered
             assert _params == (
                 "local",
-                ["w. a."],
                 "local",
+                ["w. a."],
             )
-            assert "cell.column='include_in_dynamic'" in lowered
+            assert "canonical_flow_cost_facts.v1" in lowered
+            assert "fact.include_in_dynamic='yes'" in lowered
+            assert "cell.column='include_in_dynamic'" not in lowered
             assert "not in ('rejected','recalled')" in lowered
             assert "effective_match_key=any" in lowered
             return [{"payee_name": "W. A.", "applied_amount": 125}]
@@ -1565,11 +1665,14 @@ def test_postgres_worker_roster_reads_recognized_name_from_raw_json() -> None:
     payload = PostgresReadModelProvider("postgresql://example", query_runner=runner).worker_roster()
 
     assert payload["rows"][0]["recognized_name"] == "W. A."
+    assert payload["rows"][0]["scope_cost_code"] == "01-100"
+    assert payload["rows"][0]["scope_cost_code_description"] == "Concrete Labor"
     assert payload["rows"][0]["wk_applied_amount"] == 125.0
     assert payload["component_revisions"] == {
         "worker": 4,
         "flow": 7,
         "vendor_resolution": 5,
+        "vendor_master": 8,
     }
 
 
@@ -1787,8 +1890,8 @@ def test_postgres_worker_roster_aggregates_only_names_on_the_current_page() -> N
     assert [row["id"] for row in payload["rows"]] == ["worker-a", "worker-b"]
     assert applied_params == (
         "local",
-        ["vendor a", "worker b"],
         "local",
+        ["vendor a", "worker b"],
     )
 
 
@@ -1828,11 +1931,12 @@ def test_postgres_worker_roster_limits_rows_and_amounts_to_selected_projects() -
                 },
             ]
         if "from business_flow_projection_leaf_rows" in lowered:
-            assert "leaf.recognized_project_id=any(%s)" in lowered
+            assert "canonical_flow_cost_facts.v1" in lowered
+            assert "fact.project_id=any(%s)" in lowered
             assert params == (
                 "local",
-                ["vendor a", "vendor b"],
                 "local",
+                ["vendor a", "vendor b"],
                 ["project-1"],
             )
             return [{"payee_name": "Vendor A", "applied_amount": 125}]
@@ -1896,8 +2000,8 @@ def test_postgres_worker_roster_does_not_prefilter_python_casefold_equivalents()
     assert payload["rows"][0]["wk_applied_amount"] == 125.0
     assert applied_params == (
         "local",
-        ["ss"],
         "local",
+        ["ss"],
     )
 
 

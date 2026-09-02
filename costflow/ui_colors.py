@@ -25,8 +25,8 @@ from dataclasses import dataclass
 # owner 精简色规则 (2026-06-06): 不要五颜六色, 一个含义一种色, 共 6 种主色。
 #   1) 拆分项目行+拆分科目行 → 一种色  LEVEL_SUB
 #   2) 用户改任一单元格 → 一种色  USER_MODIFIED
-#   3) 识别项目/收款单位「有误(无法对应)」→ 一种色  RECOGNITION_UNMATCHED
-#   4) 识别项目/收款单位「为空」          → 一种色  RECOGNITION_EMPTY
+#   3) 识别项目名称/识别供应商名称「有误(无法对应)」→ 一种色  RECOGNITION_UNMATCHED
+#   4) 识别项目名称/识别供应商名称「为空」          → 一种色  RECOGNITION_EMPTY
 #   另: 一级汇总行 LEVEL_L1; 金额/数量复核 WARN(红)。
 # 同一格多状态优先级(高→低): 复核红 > 用户修改 > 识别为空 > 识别有误 > 行层级底色。
 #
@@ -54,8 +54,8 @@ COST_CODE_LEVEL_BG = {1: "#BFD2EA", 2: "#DBE7F3", 3: "#F1F6FB"}
 WARN = "#FFCDD2"  # 金额/数量/合计不一致、平均分配、未知 Cost Code 等需复核
 
 # ── 识别状态(两种, owner 要求分开) ───────────────────────────────────────
-RECOGNITION_UNMATCHED = "#FFF59D"  # 黄：识别项目/收款单位有误(无法对应标准库/多义)
-RECOGNITION_EMPTY = "#E0E0E0"  # 灰：识别项目/收款单位为空
+RECOGNITION_UNMATCHED = "#FFF59D"  # 黄：识别项目名称/识别供应商名称有误(无法对应标准库/多义)
+RECOGNITION_EMPTY = "#E0E0E0"  # 灰：识别项目名称/识别供应商名称为空
 RECOGNITION_PENDING = RECOGNITION_UNMATCHED  # 兼容别名(原"待确认"= 有误)
 
 # ── 用户修改(统一一种色) ────────────────────────────────────────────────
@@ -96,9 +96,11 @@ class LegendEntry:
 # 颜色图例（设计语言）。excel_header_menu 的「颜色筛选」标签、文档都从这里取。
 LEGEND: tuple[LegendEntry, ...] = (
     LegendEntry(
-        RECOGNITION_UNMATCHED, "黄·识别有误", "识别项目/收款单位无法对应标准库(或多义)，需确认"
+        RECOGNITION_UNMATCHED,
+        "黄·识别有误",
+        "识别项目名称/识别供应商名称无法对应标准库(或多义)，需确认",
     ),
-    LegendEntry(RECOGNITION_EMPTY, "灰·识别为空", "识别项目/收款单位为空"),
+    LegendEntry(RECOGNITION_EMPTY, "灰·识别为空", "识别项目名称/识别供应商名称为空"),
     LegendEntry(USER_MODIFIED, "紫·已修改", "用户手动修改/补充过的单元格"),
     LegendEntry(WARN, "红·复核", "金额/数量/合计不一致，需复核"),
     LegendEntry(LEVEL_L1, "浅蓝·流程行", "流程行(原一级汇总行)"),

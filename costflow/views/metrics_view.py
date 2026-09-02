@@ -17,6 +17,7 @@ from typing import Any
 from costflow.services.i18n import t_for_language as _ui_t_for_language
 
 from .. import ui_colors
+from ..cost_code_display import format_cost_code_display
 from ..cost_logic import area_value, compute_area_metric
 from ..cost_rollup import code_ancestors
 from ..services.outline import classify_cost_code_level
@@ -307,9 +308,13 @@ def build_building_matrix(
                 mid_labels[key] = (l_txt, f"mid::{pid}::l")
     rows: list[_MetricRow] = []
     for code, level in _code_rows(code_list, per_project, project_order):
+        code_display = format_cost_code_display(
+            code,
+            descriptions_by_code=combined_by_code,
+        )
         cells = {
             # item6(第二验收批): Code 列显 combined「code␠英文描述」, 与科目视角完全一致(不再只显数字码)。
-            "mx_code": combined_by_code.get(code, code),
+            "mx_code": code_display.text,
             "mx_desc": _desc_for(code, per_project, project_order, desc_by_code),
         }
         for pid in project_order:
@@ -325,6 +330,8 @@ def build_building_matrix(
             background=_level_bg(level),
         )
         brow.raw_cells["cost_code"] = code  # 裸码(mx_code 现显 combined, 编辑/定位仍用裸码)
+        if code_display.unmatched:
+            brow.cell_backgrounds["mx_code"] = ui_colors.RECOGNITION_UNMATCHED
         rows.append(brow)
     _append_metric_total(rows, columns)  # 条7: 尾部固定合计行
     return MetricTable(
@@ -389,9 +396,13 @@ def build_benchmark_matrix(
     rows: list[_MetricRow] = []
     for code, level in _code_rows(code_list, per_project_amounts, project_order):
         benchmark = str(benchmark_by_code.get(code) or default_benchmark)
+        code_display = format_cost_code_display(
+            code,
+            descriptions_by_code=combined_by_code,
+        )
         cells = {
             # item6: Code 列显 combined(与科目视角一致); 裸码存 raw_cells 供基准指标编辑回写定位。
-            "mx_code": combined_by_code.get(code, code),
+            "mx_code": code_display.text,
             "mx_desc": _desc_for(code, per_project_amounts, project_order, desc_by_code),
             "mx_benchmark": benchmark,
         }
@@ -416,6 +427,8 @@ def build_benchmark_matrix(
             background=_level_bg(level),
         )
         row.raw_cells["cost_code"] = code  # 裸码: 基准指标编辑回写按裸码定位(mx_code 已显 combined)
+        if code_display.unmatched:
+            row.cell_backgrounds["mx_code"] = ui_colors.RECOGNITION_UNMATCHED
         row.editable_override.add("mx_benchmark")
         rows.append(row)
     _append_metric_total(rows, columns)  # 条7: 尾部固定合计行
@@ -526,6 +539,8 @@ def build_contract_table(contract_rows: list) -> MetricTable:
             level=0,
             cells=cells,
         )
+        if cells["mc_code"] and not bool(r.get("cost_code_matched")):
+            row.cell_backgrounds["mc_code"] = ui_colors.RECOGNITION_UNMATCHED
         row.raw_cells.update(
             {
                 "contract_id": cid,

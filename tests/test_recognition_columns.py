@@ -1,5 +1,5 @@
 """1C-2 Step 2: per-row project recognition stamped during auto_split, and the
-识别项目名称/识别收款单位 columns surfaced (live master name + yellow)."""
+识别项目名称/识别供应商名称 columns surfaced (live master name + yellow)."""
 
 import os
 import tempfile

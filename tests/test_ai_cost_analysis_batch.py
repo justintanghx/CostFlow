@@ -340,7 +340,7 @@ class _Eng:
 
 
 def test_flow_info_collects_rich_fields(qapp):
-    """Bug2: _v2_ai_cost_flow_info 汇集编号/详情/收款单位/识别收款单位/金额/识别拆分/状态。"""
+    """Bug2: _v2_ai_cost_flow_info 汇集编号/详情/收款单位/识别供应商名称/金额/识别拆分/状态。"""
     from costflow.app.controllers.analysis import AnalysisMixin
 
     rec = _Rec(
@@ -386,7 +386,7 @@ def test_flow_label_distinguishes_same_project(qapp):
 
 
 def test_select_dialog_shows_rich_columns(qapp):
-    """Bug2: 选流程窗渲染富列(编号/详情/收款单位/识别收款单位/状态/附件)。"""
+    """Bug2: 选流程窗渲染富列(编号/详情/收款单位/识别供应商名称/状态/附件)。"""
     from costflow.views.ai_cost_batch_dialog import AICostBatchSelectDialog
 
     flows = [
@@ -534,7 +534,7 @@ def test_read_digital_text_pdf_via_pymupdf(tmp_path):
 
 
 def test_confirm_dialog_shows_flow_context(qapp):
-    """Bug3-1: 确认窗顶部显示本流程上下文(编号/详情/收款单位/识别收款单位/金额)。"""
+    """Bug3-1: 确认窗顶部显示本流程上下文(编号/详情/收款单位/识别供应商名称/金额)。"""
     from costflow.views.ai_cost_analysis_dialog import AICostAnalysisDialog
 
     dlg = AICostAnalysisDialog(

@@ -37,9 +37,10 @@ from costflow.project_map import (
     make_project,
     make_vendor,
 )
-from costflow.schema import COLUMN_KEYS, Record, record_id_for_key, split_multi_token
+from costflow.schema import Record, record_id_for_key, split_multi_token
 from costflow.services.contract_index import ContractIndex, _dedup_ledger_contracts
 from costflow.services.contract_matching import LedgerContract
+from costflow.services.worker_attribution import attribute_code
 from costflow.split_engine import SplitEngine, SplitRow
 
 from .job_control import checkpoint_job
@@ -62,6 +63,7 @@ _PROJECTION_RUN_WAITERS = 0
 _WORKER_ENGINE: SplitEngine | None = None
 _WORKER_VENDOR_RESOLVER: VendorResolver | None = None
 _WORKER_PROJECT_IDENTITIES: dict[str, dict[str, Any]] = {}
+_WORKER_WORKER_CODES: dict[str, list[str]] = {}
 _WORKER_CANCEL_EVENT: Any = None
 _WORKER_PROGRESS_VALUE: Any = None
 
@@ -172,6 +174,7 @@ async def rebuild_flow_leaf_projection(
     _project_index, project_identities = _project_recognition_authority_from_rows(project_rows)
     cost_code_rows = await _cost_code_rows(cur)
     vendor_rows = await _vendor_authority_rows(cur)
+    worker_rows = await _worker_authority_rows(cur)
     contract_rows = await _contract_authority_rows(cur)
     manual_sources: list[tuple[int, dict[str, Any]]] = []
     manual_rows_by_index: dict[int, list[dict[str, Any]]] = {}
@@ -211,6 +214,7 @@ async def rebuild_flow_leaf_projection(
             project_rows=project_rows,
             cost_code_rows=cost_code_rows,
             vendor_rows=vendor_rows,
+            worker_rows=worker_rows,
             contract_rows=contract_rows,
             project_identities=project_identities,
             output_revision=output_revision,
@@ -241,6 +245,7 @@ async def rebuild_flow_leaf_projection(
                 project_rows=project_rows,
                 cost_code_rows=cost_code_rows,
                 vendor_rows=vendor_rows,
+                worker_rows=worker_rows,
                 contract_rows=contract_rows,
                 project_identities=project_identities,
                 output_revision=output_revision,
@@ -516,12 +521,14 @@ async def stage_cost_code_projection_candidates(
     _project_index, project_identities = _project_recognition_authority_from_rows(project_rows)
     cost_code_rows = await _cost_code_rows(cur)
     vendor_rows = await _vendor_authority_rows(cur)
+    worker_rows = await _worker_authority_rows(cur)
     contract_rows = await _contract_authority_rows(cur)
     projected, copy_batches = await _automatic_projection_batches(
         automatic_sources,
         project_rows=project_rows,
         cost_code_rows=cost_code_rows,
         vendor_rows=vendor_rows,
+        worker_rows=worker_rows,
         contract_rows=contract_rows,
         project_identities=project_identities,
         output_revision=0,
@@ -561,6 +568,7 @@ async def _automatic_projection_batches(
     progress_total: int | None = None,
     progress_state: dict[str, Any] | None = None,
     copy_batch_sink: Callable[[ProjectionCopyBatch], Awaitable[None]] | None = None,
+    worker_rows: list[dict[str, Any]] | None = None,
 ) -> tuple[dict[int, list[FlowLeafProjectionRow]], tuple[ProjectionCopyBatch, ...]]:
     if not sources:
         return {}, ()
@@ -607,6 +615,7 @@ async def _automatic_projection_batches(
                         output_revision,
                         sequential_engine,
                         sequential_vendor_resolver,
+                        list(worker_rows or ()),
                     )
                 )
             )
@@ -655,6 +664,7 @@ async def _automatic_projection_batches(
                 project_rows=project_rows,
                 cost_code_rows=cost_code_rows,
                 vendor_rows=vendor_rows,
+                worker_rows=list(worker_rows or ()),
                 contract_rows=contract_rows,
                 project_identities=project_identities,
             )
@@ -667,6 +677,7 @@ async def _automatic_projection_batches(
                     vendor_rows,
                     contract_rows,
                     project_identities,
+                    list(worker_rows or ()),
                 ),
             )
             _reset_projection_controls()
@@ -864,6 +875,7 @@ def _projection_authority_key(
     vendor_rows: list[dict[str, Any]],
     contract_rows: list[dict[str, Any]],
     project_identities: dict[str, dict[str, Any]],
+    worker_rows: list[dict[str, Any]] | None = None,
 ) -> str:
     payload = (
         project_rows,
@@ -871,6 +883,7 @@ def _projection_authority_key(
         vendor_rows,
         contract_rows,
         project_identities,
+        list(worker_rows or ()),
     )
     encoded = json.dumps(
         payload,
@@ -1010,11 +1023,19 @@ def _initialize_projection_worker(
     vendor_rows: list[dict[str, Any]],
     contract_rows: list[dict[str, Any]],
     project_identities: dict[str, dict[str, Any]],
+    worker_rows: list[dict[str, Any]] | None = None,
     cancel_event: Any = None,
     progress_value: Any = None,
 ) -> None:
+    # Older in-process callers pass ``cancel_event, progress_value`` directly
+    # after project identities.  Keep that test/extension seam compatible while
+    # the process-pool initializer includes the additive worker authority list.
+    if worker_rows is not None and not isinstance(worker_rows, list):
+        progress_value = cancel_event
+        cancel_event = worker_rows
+        worker_rows = None
     global _WORKER_CANCEL_EVENT, _WORKER_ENGINE, _WORKER_PROGRESS_VALUE
-    global _WORKER_PROJECT_IDENTITIES, _WORKER_VENDOR_RESOLVER
+    global _WORKER_PROJECT_IDENTITIES, _WORKER_VENDOR_RESOLVER, _WORKER_WORKER_CODES
     _WORKER_ENGINE, _WORKER_VENDOR_RESOLVER = _projection_engine_from_rows(
         project_rows=project_rows,
         cost_code_rows=cost_code_rows,
@@ -1022,6 +1043,10 @@ def _initialize_projection_worker(
         contract_rows=contract_rows,
     )
     _WORKER_PROJECT_IDENTITIES = project_identities
+    _WORKER_WORKER_CODES = _worker_codes_by_vendor_name(
+        list(worker_rows or ()),
+        vendor_rows,
+    )
     _WORKER_CANCEL_EVENT = cancel_event
     _WORKER_PROGRESS_VALUE = progress_value
 
@@ -1070,9 +1095,9 @@ def _project_initialized_copy_lane(
         if offset % PROJECTION_MAX_SHARD_ROWS == 0:
             if _WORKER_CANCEL_EVENT is not None and _WORKER_CANCEL_EVENT.is_set():
                 raise RuntimeError("projection worker cancelled")
+        record = _record_from_source(source)
+        _stamp_record_vendor(record, _WORKER_VENDOR_RESOLVER)
         if manual_rows_by_index is None:
-            record = _record_from_source(source)
-            _stamp_record_vendor(record, _WORKER_VENDOR_RESOLVER)
             completed_rows = _automatic_projection_rows(
                 source,
                 _WORKER_ENGINE.auto_split(record),
@@ -1080,7 +1105,6 @@ def _project_initialized_copy_lane(
                 project_identities=_WORKER_PROJECT_IDENTITIES,
             )
         else:
-            record = _record_from_source(source)
             manual_rows = _manual_projection_rows(
                 source,
                 record_id=record.record_id,
@@ -1088,7 +1112,6 @@ def _project_initialized_copy_lane(
                 output_revision=output_revision,
             )
             if _manual_tree_needs_automatic_overlay(record.record_id, manual_rows):
-                _stamp_record_vendor(record, _WORKER_VENDOR_RESOLVER)
                 automatic_rows = _automatic_projection_rows(
                     source,
                     _WORKER_ENGINE.auto_split(record),
@@ -1101,6 +1124,13 @@ def _project_initialized_copy_lane(
                 )
             else:
                 completed_rows = manual_rows
+        if _WORKER_WORKER_CODES:
+            completed_rows = _apply_worker_cost_codes(
+                record,
+                completed_rows,
+                worker_codes_by_name=_WORKER_WORKER_CODES,
+                cost_code_index=_WORKER_ENGINE.cost_code_index,
+            )
         for row in completed_rows:
             encoded = _copy_line(row)
             if buffer and len(buffer) + len(encoded) > COPY_BUFFER_BYTES:
@@ -1132,8 +1162,10 @@ def _project_automatic_chunk(
         int,
         SplitEngine | None,
         VendorResolver | None,
+        list[dict[str, Any]],
     ],
 ) -> list[tuple[int, list[FlowLeafProjectionRow]]]:
+    worker_rows: list[dict[str, Any]] = []
     (
         sources,
         project_rows,
@@ -1144,7 +1176,10 @@ def _project_automatic_chunk(
         output_revision,
         engine,
         vendor_resolver,
+        *optional_worker_rows,
     ) = payload
+    if optional_worker_rows:
+        worker_rows = optional_worker_rows[0]
     if engine is None:
         engine, vendor_resolver = _projection_engine_from_rows(
             project_rows=project_rows,
@@ -1154,19 +1189,26 @@ def _project_automatic_chunk(
         )
     if vendor_resolver is None:
         raise RuntimeError("projection vendor resolver is unavailable")
+    worker_codes_by_name = _worker_codes_by_vendor_name(worker_rows, vendor_rows)
     projected: list[tuple[int, list[FlowLeafProjectionRow]]] = []
     for source_index, source in sources:
         record = _record_from_source(source)
         _stamp_record_vendor(record, vendor_resolver)
         split_rows = engine.auto_split(record)
+        projection_rows = _automatic_projection_rows(
+            source,
+            split_rows,
+            output_revision=output_revision,
+            project_identities=project_identities,
+        )
         projected.append(
             (
                 source_index,
-                _automatic_projection_rows(
-                    source,
-                    split_rows,
-                    output_revision=output_revision,
-                    project_identities=project_identities,
+                _apply_worker_cost_codes(
+                    record,
+                    projection_rows,
+                    worker_codes_by_name=worker_codes_by_name,
+                    cost_code_index=engine.cost_code_index,
                 ),
             )
         )
@@ -1194,6 +1236,7 @@ def _project_automatic_copy_chunk(
     shard before opening COPY, so a failed/cancelled shard still publishes
     nothing and the caller transaction remains the authority boundary.
     """
+    worker_rows: list[dict[str, Any]] = []
     (
         sources,
         project_rows,
@@ -1204,7 +1247,10 @@ def _project_automatic_copy_chunk(
         output_revision,
         engine,
         vendor_resolver,
+        *optional_worker_rows,
     ) = payload
+    if optional_worker_rows:
+        worker_rows = optional_worker_rows[0]
     if engine is None:
         engine, vendor_resolver = _projection_engine_from_rows(
             project_rows=project_rows,
@@ -1214,6 +1260,7 @@ def _project_automatic_copy_chunk(
         )
     if vendor_resolver is None:
         raise RuntimeError("projection vendor resolver is unavailable")
+    worker_codes_by_name = _worker_codes_by_vendor_name(worker_rows, vendor_rows)
     row_count = 0
     chunks: list[bytes] = []
     buffer = bytearray()
@@ -1221,11 +1268,16 @@ def _project_automatic_copy_chunk(
         record = _record_from_source(source)
         _stamp_record_vendor(record, vendor_resolver)
         split_rows = engine.auto_split(record)
-        rows = _automatic_projection_rows(
-            source,
-            split_rows,
-            output_revision=output_revision,
-            project_identities=project_identities,
+        rows = _apply_worker_cost_codes(
+            record,
+            _automatic_projection_rows(
+                source,
+                split_rows,
+                output_revision=output_revision,
+                project_identities=project_identities,
+            ),
+            worker_codes_by_name=worker_codes_by_name,
+            cost_code_index=engine.cost_code_index,
         )
         for row in rows:
             encoded = _copy_line(row)
@@ -1537,7 +1589,13 @@ async def _apply_source_overrides(
             where org_id=%s and coalesce(is_deleted,0)=0 and record_id=any(%s)""",
             (ORG_ID, record_ids),
         )
-    editable_fields = frozenset(COLUMN_KEYS)
+    # CellState is an override layer, not permission authority. Historical
+    # clients could write arbitrary source column names here, so applying every
+    # physical column would silently replace Speed/Payment/Ramp facts before
+    # recognition. Recognition edits have dedicated split-row/vendor
+    # authorities. The only source-value exception is the explicit
+    # administrator flow-amount override.
+    editable_fields = frozenset({"amount"})
     for raw in await cur.fetchall():
         row = dict(raw)
         field = _text(row.get("column"))
@@ -1777,10 +1835,23 @@ async def _vendor_authority_rows(cur: Any) -> list[dict[str, Any]]:
     return [dict(row) for row in await cur.fetchall()]
 
 
+async def _worker_authority_rows(cur: Any) -> list[dict[str, Any]]:
+    await cur.execute(
+        """select id,worker_name,labor_trade,scope_cost_code,raw_json
+        from cloud_worker_master
+        where org_id=%s and coalesce(is_deleted,0)=0
+        order by worker_name,labor_trade,id""",
+        (ORG_ID,),
+    )
+    return [dict(row) for row in await cur.fetchall()]
+
+
 async def _contract_authority_rows(cur: Any) -> list[dict[str, Any]]:
     await cur.execute(
         """select contract.id as contract_id,contract.contract_name,
-          contract.vendor_name,contract.project_id,contract.contract_amount,
+          coalesce(override_vendor.vendor_name,imported_vendor.vendor_name,
+                   contract.vendor_name) as vendor_name,
+          contract.project_id,contract.contract_amount,
           contract.signed_date,contract.contracting_method,contract.award_status,
           line.id as line_id,line.project_id as line_project_id,
           line.scope_cost_code,line.split_amount,
@@ -1789,6 +1860,20 @@ async def _contract_authority_rows(cur: Any) -> list[dict[str, Any]]:
         left join cloud_contract_ledger_lines line
           on line.org_id=contract.org_id and line.contract_id=contract.id
          and coalesce(line.is_deleted,0)=0
+        left join cloud_custom_cell_values vendor_override
+          on vendor_override.org_id=contract.org_id
+         and vendor_override.view_key='contract_ledger'
+         and vendor_override.row_key=contract.id
+         and vendor_override.column_key='recognized_vendor_id'
+         and coalesce(vendor_override.is_deleted,0)=0
+        left join cloud_vendor_master override_vendor
+          on override_vendor.org_id=contract.org_id
+         and override_vendor.vendor_id=vendor_override.value
+         and coalesce(override_vendor.is_deleted,0)=0
+        left join cloud_vendor_master imported_vendor
+          on imported_vendor.org_id=contract.org_id
+         and imported_vendor.vendor_id=contract.vendor_id
+         and coalesce(imported_vendor.is_deleted,0)=0
         where contract.org_id=%s and coalesce(contract.is_deleted,0)=0
         order by contract.id,line.id""",
         (ORG_ID,),
@@ -1811,6 +1896,84 @@ def _vendor_resolver_from_rows(rows: list[dict[str, Any]]) -> VendorResolver:
         for row in rows
     ]
     return VendorResolver(VendorIndex(vendors))
+
+
+def _worker_codes_by_vendor_name(
+    worker_rows: list[dict[str, Any]],
+    vendor_rows: list[dict[str, Any]],
+) -> dict[str, list[str]]:
+    """Return worker codes keyed only by one authoritative supplier name.
+
+    Worker recognition is a master-data relationship, never a free-text join.
+    A persisted recognized name is accepted only when exactly one active
+    supplier has that name.  Without an override, the original worker name is
+    resolved by the same exact unique-name rule.  Ambiguous or unmatched names
+    intentionally contribute no automatic cost code.
+    """
+
+    vendor_names: dict[str, list[str]] = {}
+    for vendor in vendor_rows:
+        name = _text(vendor.get("vendor_name"))
+        if name:
+            vendor_names.setdefault(name.casefold(), []).append(name)
+    unique_vendor_names = {
+        key: names[0] for key, names in vendor_names.items() if len(names) == 1
+    }
+    codes_by_name: dict[str, list[str]] = {}
+    for worker in worker_rows:
+        raw = _json_dict(worker.get("raw_json"))
+        requested_name = _text(raw.get("recognized_name")) or _text(
+            worker.get("worker_name")
+        )
+        canonical_name = unique_vendor_names.get(requested_name.casefold())
+        if not canonical_name:
+            continue
+        code = _text(worker.get("scope_cost_code"))
+        if code:
+            codes_by_name.setdefault(canonical_name.casefold(), []).append(code)
+    return codes_by_name
+
+
+def _apply_worker_cost_codes(
+    record: Record,
+    rows: list[FlowLeafProjectionRow],
+    *,
+    worker_codes_by_name: Mapping[str, list[str]],
+    cost_code_index: CostCodeIndex,
+) -> list[FlowLeafProjectionRow]:
+    """Fill blank Total Flow leaf codes from one unambiguous worker code."""
+
+    recognized_vendor_name = _text(
+        (getattr(record, "derived", None) or {}).get("recognized_vendor_name")
+    )
+    worker_codes = worker_codes_by_name.get(recognized_vendor_name.casefold(), ())
+    if not worker_codes:
+        return rows
+    normalized_codes = []
+    for raw_code in worker_codes:
+        entry = cost_code_index.get(raw_code)
+        normalized_codes.append(
+            entry.code
+            if entry is not None and _text(entry.description)
+            else _text(raw_code)
+        )
+    code, ambiguous = attribute_code("", normalized_codes)
+    entry = cost_code_index.get(code)
+    if ambiguous or entry is None or not _text(entry.description):
+        return rows
+    return [
+        replace(
+            row,
+            recognized_cost_code=entry.code,
+            recognized_cost_code_state="confirmed",
+            recognized_cost_code_desc=entry.desc_zh or entry.description,
+        )
+        if row.is_leaf
+        and not row.recognized_cost_code
+        and row.recognized_cost_code_state != "user"
+        else row
+        for row in rows
+    ]
 
 
 def _contract_index_from_rows(
@@ -2123,11 +2286,15 @@ def _merge_manual_projection_rows(
         automatic = automatic_by_id.get(manual.row_id)
         if automatic is None:
             continue
-        project_is_manual = manual.is_user_modified or manual.recognized_project_state in {
+        # ``is_user_modified`` is deliberately row-scoped because it also
+        # protects user-entered topology and split amounts.  It is not
+        # recognition provenance: editing only an amount must still allow a
+        # later project/cost master refresh to update automatic recognition.
+        project_is_manual = manual.recognized_project_state in {
             "user",
             "manual_override",
         }
-        cost_code_is_manual = manual.is_user_modified or manual.recognized_cost_code_state == "user"
+        cost_code_is_manual = manual.recognized_cost_code_state == "user"
         merged[manual.row_id] = replace(
             manual,
             recognized_project_id=(

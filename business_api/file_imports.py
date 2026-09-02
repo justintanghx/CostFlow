@@ -1103,12 +1103,17 @@ async def _apply_project_master(cur: Any, rows: list[dict[str, Any]]) -> int:
 
 
 async def _apply_vendor_master(cur: Any, rows: list[dict[str, Any]]) -> int:
+    # Supplier numbers are identifiers, never display-name fallbacks.  Validate
+    # the complete batch before the first write so a missing direct name cannot
+    # partially import and later leak e.g. ``VEN-0681`` into recognition cells.
+    if any(not _text(row.get("vendor_name")) for row in rows):
+        raise ValueError("vendor_name_required")
     count = 0
     now = _now()
     for row in rows:
-        name = _text(row.get("vendor_name") or row.get("vendor_id"))
+        name = _text(row.get("vendor_name"))
         vendor_id = _text(row.get("vendor_id")) or _normalized_id(name)
-        if not vendor_id or not name:
+        if not vendor_id:
             continue
         number = _text(row.get("vendor_number") or row.get("vendor_id") or vendor_id)
         await cur.execute(

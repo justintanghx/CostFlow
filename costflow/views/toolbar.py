@@ -123,16 +123,8 @@ class TopToolbar(QWidget):
         self.btn_hide_splits = QToolButton(self)
         self.btn_hide_splits.setProperty("costflow_action_id", "splits.menu")
         self.btn_hide_splits.setCheckable(True)
-        self.btn_hide_splits.setChecked(False)
+        self.btn_hide_splits.setChecked(True)
         split_menu = QMenu(self.btn_hide_splits)
-        self._i18n_actions.append(
-            (
-                split_menu.addAction(
-                    _ui_t('tb.splits.show'), lambda: self.triggered.emit("splits.show", {})
-                ),
-                "tb.splits.show",
-            )
-        )
         self._i18n_actions.append(
             (
                 split_menu.addAction(
@@ -168,7 +160,7 @@ class TopToolbar(QWidget):
         btn.setCheckable(True)
         btn.setAutoExclusive(True)
         btn.clicked.connect(lambda: self.triggered.emit(f"view.{mode}", {}))
-        setattr(btn, "_costflow_i18n_key", text_key)
+        btn._costflow_i18n_key = text_key
         return btn
 
     def _mk_menu_button(self, text: str, entries) -> QToolButton:
@@ -219,12 +211,11 @@ class TopToolbar(QWidget):
     def set_split_rows_hidden(self, hidden: bool) -> None:
         from costflow.services.i18n import t
 
+        del hidden
         self.btn_hide_splits.blockSignals(True)
-        self.btn_hide_splits.setChecked(hidden)
+        self.btn_hide_splits.setChecked(True)
         self.btn_hide_splits.setText(t("tb.splits"))
-        self.btn_hide_splits.setToolTip(
-            t("tb.splits.tip_hidden") if hidden else t("tb.splits.tip_shown")
-        )
+        self.btn_hide_splits.setToolTip(t("tb.splits.tip_hidden"))
         self.btn_hide_splits.blockSignals(False)
 
     def retranslate(self) -> None:

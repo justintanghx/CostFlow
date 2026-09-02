@@ -1,4 +1,4 @@
-"""查证(2026-06-24): 用户手改的识别收款单位 (vendor) 不会被加载链冲掉。
+"""查证(2026-06-24): 用户手改的识别供应商名称 (vendor) 不会被加载链冲掉。
 
 Q3 对抗验证的一个 REJECT 顺带提出疑点: hydrate_recognition_from_db(loader.py:378) 盲目
 ``d.update(_recognition_derived(row))`` 可能把用户手改的供应商冲回自动识别值。**查证结论: 不是 bug**。

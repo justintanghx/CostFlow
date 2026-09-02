@@ -2018,27 +2018,6 @@ class AnalysisMixin:
                 return
             self._v2_refresh_grid()
             return
-        if action_id == "splits.show":
-            from costflow.views.grid_columns import ViewMode
-
-            if self._v2_view_mode != ViewMode.FLOW:
-                return
-            self._v2_hide_split_rows = False
-            if self._v2_top_toolbar is not None and hasattr(
-                self._v2_top_toolbar, "set_split_rows_hidden"
-            ):
-                self._v2_top_toolbar.set_split_rows_hidden(False)
-            apply_local = getattr(self, "_v2_apply_current_cloud_flow_presentation", None)
-            if callable(apply_local) and apply_local():
-                return
-            cloud_active = getattr(self, "_v2_cloud_authority_active", None)
-            if callable(cloud_active) and cloud_active():
-                publish_error = getattr(self, "_v2_publish_local_presentation_error", None)
-                if callable(publish_error):
-                    publish_error(_ui_t("status.cloud.local_display_failed"))
-                return
-            self._v2_refresh_grid()
-            return
         if action_id == "splits.open_parents":
             self._v2_open_current_project_split_parents()
             return
@@ -5183,8 +5162,8 @@ class AnalysisMixin:
 
         owner 报障(2026-06-26): 批量选流程窗只有「流程(项目地址)/金额/附件」, 无法分辨同项目多条
         流程。本助手汇集: 流程编号(request_no) / 流程详情(desc_details) / 项目地址 / 收款单位(payee) /
-        识别收款单位(derived.recognized_vendor_name) / 流程金额 / 识别拆分金额(取数叶子求和, 需 engine) /
-        状态。``Record.get`` 只读 effective, 故识别收款单位从 ``rec.derived`` 取。
+        识别供应商名称(derived.recognized_vendor_name) / 流程金额 / 识别拆分金额(取数叶子求和, 需 engine) /
+        状态。``Record.get`` 只读 effective, 故识别供应商名称从 ``rec.derived`` 取。
         """
         if rec is None:
             return {}
@@ -5300,7 +5279,7 @@ class AnalysisMixin:
             if rid <= 0:
                 continue
             rec_by_id[rid] = rec
-            # 富信息(编号/详情/收款单位/识别收款单位/金额/识别拆分/状态/附件)给选流程窗多列显示。
+            # 富信息(编号/详情/收款单位/识别供应商名称/金额/识别拆分/状态/附件)给选流程窗多列显示。
             flows.append(
                 self._v2_ai_cost_flow_info(
                     rec, engine=engine, downloaded=self._v2_ai_cost_is_downloaded(rec, di)

@@ -544,7 +544,7 @@ def test_view_operation_binding_uses_exact_real_controller_entry(
         backend="postgres_staging",
     )
 
-    expected = {"expand": "grid.splits.show"}
+    expected = {"expand": "grid.splits.open_parents"}
     for operation, control_id in expected.items():
         binding = probe.operation_binding({"operation_id": f"view:project_info:{operation}"})
         assert binding["control_id"] == control_id
@@ -555,7 +555,7 @@ def test_view_operation_binding_uses_exact_real_controller_entry(
         i18n.set_language("en")
         real_main_window._v2_top_toolbar.retranslate()
         binding = probe.operation_binding({"operation_id": "view:project_info:expand"})
-        assert binding["target"].text() == "Show Split Rows"
+        assert binding["target"].text() == "Open All Split Rows of Current Project"
     finally:
         i18n.set_language(original_language)
         real_main_window._v2_top_toolbar.retranslate()
@@ -827,7 +827,6 @@ def test_static_qaction_uses_modal_safe_trigger(real_main_window, tmp_path: Path
         "panels.combined.toggle",
         "splits.hide",
         "splits.open_parents",
-        "splits.show",
         "translate.cell",
         "update.check",
     }

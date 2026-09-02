@@ -111,6 +111,11 @@ def _flow_leaf(cur: Any) -> None:
         (ORG,),
     )
     cur.execute(
+        """delete from business_flow_projection_leaf_rows
+        where org_id=%s and record_id=920001""",
+        (ORG,),
+    )
+    cur.execute(
         """insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,
         record_id,row_id,level,sort_order,is_leaf,project_name,cost_code,
         recognized_project_id,recognized_project_state,recognized_project_name,
@@ -198,6 +203,23 @@ def _domain(cur: Any, fixture: dict[str, Any], user_id: str) -> None:
     elif entity_type == "project_cost_override":
         _project(cur)
         cur.execute("delete from cloud_project_cost_overrides where org_id=%s and project_id=%s and field_key='override_pending_cost'", (ORG, PROJECT))
+    elif entity_type == "cost_code_override":
+        _project(cur)
+        cur.execute(
+            """insert into cloud_cost_code_dict(
+            org_id,code,description,level,updated_at,revision,is_deleted,deleted_at
+            ) values(%s,'01-10-0000','Authority framing group',2,now(),1,0,null)
+            on conflict(org_id,code) do update set
+            description=excluded.description,level=excluded.level,updated_at=now(),
+            revision=1,is_deleted=0,deleted_at=null""",
+            (ORG,),
+        )
+        cur.execute(
+            """delete from cloud_cost_code_overrides
+            where org_id=%s and project_id=%s and cost_code='01-10-0000'
+              and field_key='unincurred'""",
+            (ORG, PROJECT),
+        )
     elif entity_type == "custom_column":
         cur.execute("delete from cloud_custom_columns where org_id=%s and view_key='project_info' and column_key='custom_authority_note'", (ORG,))
     elif entity_type == "custom_cell_value":
@@ -225,6 +247,52 @@ def _domain(cur: Any, fixture: dict[str, Any], user_id: str) -> None:
             updated_at,is_user_modified,revision,is_deleted,deleted_at)
             values(%s,920001,'include_in_dynamic','yes','user',extract(epoch from now()),
             1,1,%s,case when %s then now() else null end)""", (ORG, int(deleted), deleted))
+    elif entity_type == "vendor_resolution_override":
+        _flow_leaf(cur)
+        cur.execute(
+            """insert into cloud_vendor_master(org_id,vendor_id,vendor_number,vendor_name,
+            updated_at,revision,is_deleted,deleted_at)
+            values(%s,'authority-vendor','VEN-AUTH','Authority Vendor',now(),1,0,null)
+            on conflict(org_id,vendor_id) do update set
+            vendor_number=excluded.vendor_number,vendor_name=excluded.vendor_name,
+            updated_at=now(),revision=1,is_deleted=0,deleted_at=null""",
+            (ORG,),
+        )
+        cur.execute(
+            """delete from cell_state where org_id=%s and record_id=920001
+            and "column"=any(%s::text[])""",
+            (ORG, ["recognized_vendor_id", "recognized_vendor_name"]),
+        )
+    elif entity_type == "contract_vendor_resolution_override":
+        cur.execute(
+            """delete from cloud_contract_ledger_lines
+            where org_id=%s and contract_id='authority-contract'""",
+            (ORG,),
+        )
+        _contract(cur)
+        cur.execute(
+            """insert into cloud_vendor_master(org_id,vendor_id,vendor_number,vendor_name,
+            updated_at,revision,is_deleted,deleted_at)
+            values(%s,'authority-vendor','VEN-AUTH','Authority Vendor',now(),1,0,null)
+            on conflict(org_id,vendor_id) do update set
+            vendor_number=excluded.vendor_number,vendor_name=excluded.vendor_name,
+            updated_at=now(),revision=1,is_deleted=0,deleted_at=null""",
+            (ORG,),
+        )
+        cur.execute(
+            """delete from cloud_custom_cell_values
+            where org_id=%s and view_key='contract_ledger'
+              and row_key='authority-contract'
+              and column_key='recognized_vendor_id'""",
+            (ORG,),
+        )
+    elif entity_type == "flow_amount_override":
+        _flow_leaf(cur)
+        cur.execute(
+            """delete from cell_state where org_id=%s and record_id=920001
+            and "column"='amount'""",
+            (ORG,),
+        )
     elif entity_type == "cost_report_snapshot":
         _project(cur)
         cur.execute("delete from cloud_cost_snapshots where org_id=%s and id='authority-report-snapshot'", (ORG,))

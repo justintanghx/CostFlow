@@ -1,7 +1,7 @@
 """READ-ONLY 验收: 合同口径「改前 → 改后」已发生对比(owner 2026-06-20 承诺口径)。
 
 不碰生产: 拷贝真实库副本只读打开, 不启 Qt MainWindow。复用 diag_view_consistency 的加载机制。
-应用: ①ContractIndex(合同识别叶子码+识别收款单位+已签承诺额) ②流程向合同对齐(就地重识别) ③新承诺
+应用: ①ContractIndex(合同识别叶子码+识别供应商名称+已签承诺额) ②流程向合同对齐(就地重识别) ③新承诺
 口径 per(项目,叶子码)=max(承诺,实付)。对比旧口径(现生产)。给 owner 看数字认了才改产线(S5)。
 
 用法: python scripts/diag_contract_caliber.py [DB_PATH]   (缺省 %APPDATA%\\CostFlow\\costflow.db)

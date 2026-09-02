@@ -738,7 +738,7 @@ COLUMNS: List[GridColumn] = [
         "sw_cost_code",
         "流程Cost Code",
         G_DYN_CODE,
-        editable=True,
+        editable=False,
         width=220,
         dropdown="cost_codes",
         multi_select=True,
@@ -814,10 +814,10 @@ COLUMNS: List[GridColumn] = [
         width=140,
         visible_modes={ViewMode.COST_CODE, ViewMode.FLOW, ViewMode.SUPPLIER},
     ),
-    # 识别收款单位紧跟流程收款单位，便于核对 (owner 2026-06-06)。双击可人工确认/修改(②)。
+    # 识别供应商名称紧跟流程收款单位，便于核对源值与供应商名单。
     GridColumn(
         "recognized_vendor_name",
-        "识别收款单位",
+        "识别供应商名称",
         G_PAYMENT,
         editable=True,
         width=160,
@@ -828,7 +828,7 @@ COLUMNS: List[GridColumn] = [
         "project_name",
         "流程项目名称",
         G_PAYMENT,
-        editable=True,
+        editable=False,
         width=200,
         dropdown="projects",
         visible_modes={ViewMode.COST_CODE, ViewMode.FLOW, ViewMode.SUPPLIER},
@@ -1639,14 +1639,16 @@ COLUMNS: List[GridColumn] = [
         dropdown="vendors",
         visible_modes={ViewMode.CONTRACT_LEDGER},
     ),
-    # 合同口径(owner 2026-06-20): 供应商名右加「识别收款单位」, 与流程/科目视角同一套
-    # VendorResolver 归一(标准供应商), 才能与流程「识别收款单位」同基准比对(R3 对齐硬前提)。只读 DERIVED。
+    # 合同口径(owner 2026-06-20): 供应商名右加「识别供应商名称」, 与流程/科目视角同一套
+    # VendorResolver 归一(标准供应商), 才能与流程「识别供应商名称」同基准比对(R3 对齐硬前提)。
+    # 人工选择保存为独立识别覆盖，不改左侧合同原始供应商名称。
     GridColumn(
         "led_recognized_vendor",
-        "识别收款单位",
+        "识别供应商名称",
         G_LEDGER,
-        editable=False,
+        editable=True,
         width=180,
+        dropdown="vendors",
         visible_modes={ViewMode.CONTRACT_LEDGER},
     ),
     GridColumn(
@@ -1739,7 +1741,7 @@ COLUMNS: List[GridColumn] = [
     ),
     # ----- 工人名单视角 (动态成本大改造 II, R2) -----
     # 一名工人多工种 = 多行 Cost Code(姓名/已申请金额跨其多行竖向合并); 工人对应Cost Code
-    # 据工种自动识别(可手改单选); 已申请支付金额 = 流程视角识别收款单位=工人姓名 的拆分额合计。
+    # 据工种自动识别(可手改单选); 已申请支付金额 = 流程视角识别供应商名称=工人姓名 的拆分额合计。
     GridColumn(
         "wk_name",
         "工人姓名",
@@ -1748,8 +1750,8 @@ COLUMNS: List[GridColumn] = [
         width=140,
         visible_modes={ViewMode.WORKER_ROSTER},
     ),
-    # 条11-3(owner 设计①): 识别工人名称 = 把工人姓名归一到标准供应商(同识别收款单位的
-    # VendorIndex + vendors 下拉单选)。已申请支付金额据此匹配流程「识别收款单位」统计。
+    # 条11-3(owner 设计①): 识别工人名称 = 把工人姓名归一到标准供应商(同识别供应商名称的
+    # VendorIndex + vendors 下拉单选)。已申请支付金额据此匹配流程「识别供应商名称」统计。
     GridColumn(
         "wk_recognized_name",
         "识别工人名称",
@@ -2238,15 +2240,43 @@ def cost_code_column_level_keys(level: int, custom: Optional[Dict[int, List[str]
     return column_level_keys(ViewMode.COST_CODE, level, custom)
 
 
-# ② 管理员放开的「数据列」白名单：默认 editable=False、但属于可手改的原始流程数据、
-# 且 _v2_write_cell 有对应写回逻辑的列。管理员模式下这些列变可编辑（其它默认可编辑列
-# 不受影响）。采用白名单（而非"除计算列外全开"）以确保只放开有写回链路的数据列，
-# 不会把流程详情/附件/状态等合成或派生列变成"假可编辑"。
-# 识别项目名称(recognized_project_name) 的写回在 1C-2 提交5 接好后再加入本集合。
+# Speed/Payment/Ramp 原始流程列的页面级不变量。识别/拆分列是人工修正
+# seam；这些源事实不能被过期 UI、undo 命令或直接 controller 调用覆盖。
+SOURCE_AUTHORITY_READONLY_GRID_KEYS = frozenset(
+    {
+        "sw_cost_code",
+        "project_name",
+        "flow_detail",
+        "payer",
+        "payee",
+        "flow_type",
+        "request_no",
+        "flow_status",
+        "attachment",
+        "split_row_type",
+        "split_basis",
+        # Internal schema aliases are included for defense in depth even though
+        # current grids publish the visible keys above.
+        "desc_cost_code",
+        "desc_project",
+        "desc_project_addr",
+        "sw_project_addr",
+        "desc_reason",
+        "desc_details",
+        "flow_split_amount",
+        "status",
+        "has_attachment",
+        "url",
+        "attachment_count",
+        "d_door_numbers",
+        "fg_door_numbers",
+    }
+)
+
+
+# 管理员可人工覆盖的原始流程例外白名单。
 ADMIN_EDITABLE_KEYS = {
-    "flow_amount",  # 流程金额 → schema amount（owner 要改源数据脏值，如 23万亿→26500）
-    "payer",  # 流程付款单位
-    "payee",  # 流程收款单位（原本仅在为空时可补充，管理员可随时改）
+    "flow_amount",  # 用户明确规定的唯一例外：管理员可修改流程金额。
 }
 
 

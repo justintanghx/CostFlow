@@ -188,15 +188,47 @@ class PaymentRowsTest(unittest.TestCase):
             self._timeline(),
             {"06-11-0010": "钢筋"},
             None,
-            {"06-11-0010": "06-11-0010 Rebar"},
+            {
+                "06-00-0000": "06-00-0000 Rough Carpentry",
+                "06-11-0000": "06-11-0000 Wood Framing",
+                "06-11-0010": "06-11-0010 Rebar",
+            },
         )
         by = self._by_token(rows)
         # L3 叶子: 4 空格缩进 + combined。
         self.assertEqual(by["06-11-0010"].cells["pay_code"], "    06-11-0010 Rebar")
-        # L1 父级无缩进; 字典没 combined → 退回裸码。
-        self.assertEqual(by["06-00-0000"].cells["pay_code"], "06-00-0000")
+        # L1 父级无缩进，也严格使用 code + 英文描述。
+        self.assertEqual(
+            by["06-00-0000"].cells["pay_code"],
+            "06-00-0000 Rough Carpentry",
+        )
         # L2 父级 2 空格缩进。
-        self.assertEqual(by["06-11-0000"].cells["pay_code"], "  06-11-0000")
+        self.assertEqual(
+            by["06-11-0000"].cells["pay_code"],
+            "  06-11-0000 Wood Framing",
+        )
+
+    def test_code_missing_english_description_keeps_raw_code_and_marks_yellow(self):
+        from costflow import ui_colors
+
+        rows = build_payment_rows(self._timeline(), combined_by_code={})
+        leaf = self._by_token(rows)["06-11-0010"]
+        self.assertEqual(leaf.cells["pay_code"], "    06-11-0010")
+        self.assertEqual(
+            leaf.cell_backgrounds["pay_code"],
+            ui_colors.RECOGNITION_UNMATCHED,
+        )
+
+        chinese_only = build_payment_rows(
+            self._timeline(),
+            combined_by_code={"06-11-0010": "06-11-0010 钢筋"},
+        )
+        chinese_leaf = self._by_token(chinese_only)["06-11-0010"]
+        self.assertEqual(chinese_leaf.cells["pay_code"], "    06-11-0010")
+        self.assertEqual(
+            chinese_leaf.cell_backgrounds["pay_code"],
+            ui_colors.RECOGNITION_UNMATCHED,
+        )
 
     def test_budget_dynamic_columns_from_amounts(self):
         # owner 2026-06-26 (560 报障): pay_dynamic 取 dynamic_display(层级口径), 逐码直接显示(不再卷 own)。

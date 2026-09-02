@@ -349,7 +349,7 @@ class RedesignPhase789Test(unittest.TestCase):
 
         self.assertIn("01-00-0010", [row.values["scope_cost_code"] for row in cost_code_view.rows])
         self.assertEqual(unmatched[0].children[0].values["flow_cost_code"], "99-99-9999")
-        # 两层: 供应商按识别收款单位归类(去映射), vendor_id 取识别 V1, 名取识别名。
+        # 两层: 供应商按识别供应商名称归类(去映射), vendor_id 取识别 V1, 名取识别名。
         self.assertIn("V1", [row.values["vendor_id"] for row in supplier_view.rows])
         self.assertIn(
             "Recognized Vendor", [row.values["vendor_name"] for row in supplier_view.rows]

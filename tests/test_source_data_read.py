@@ -68,6 +68,25 @@ class _Runner:
         return list(self.rows)
 
 
+class _MixedLeafRevisionRunner:
+    """Simulate a valid current leaf retained from before a scoped rebuild."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, tuple[Any, ...]]] = []
+        self.latest_revision = 42
+        self.rows = [_source_row()]
+
+    def __call__(self, query: str, params: tuple[Any, ...]):
+        self.calls.append((query, params))
+        if "max(output_revision)" in query:
+            return [{"projection_revision": self.latest_revision}]
+        if "leaf.output_revision=%s" in query:
+            if "left join lateral" in query.lower():
+                return [_source_row(recognition_rows=[])]
+            return []
+        return list(self.rows)
+
+
 def test_provider_returns_authoritative_row_with_raw_canonical_and_provenance() -> None:
     runner = _Runner([_source_row()])
     provider = PostgresSourceDataProvider(query_runner=runner)
@@ -97,6 +116,69 @@ def test_provider_returns_authoritative_row_with_raw_canonical_and_provenance() 
     assert payload["content_hash"] == "d" * 64
     assert payload["fingerprint_revision"] == 12
     assert "source.org_id=%s" in runner.calls[-1][0]
+
+
+def test_source_row_recognition_keeps_a_current_leaf_from_a_prior_revision() -> None:
+    runner = _MixedLeafRevisionRunner()
+
+    payload = PostgresSourceDataProvider(query_runner=runner).source_row(
+        source_key="speed_lark",
+        record_key="speed_lark:request:cf-1",
+    )
+
+    assert payload["projection_revision"] == 42
+    assert payload["recognized_project_ids"] == ["p-1"]
+    query, params = runner.calls[-1]
+    assert "leaf.is_leaf=true" in query
+    assert "leaf.output_revision=%s" not in query
+    assert 42 not in params
+    assert params == (
+        "local",
+        "local",
+        "speed_lark",
+        "speed_lark:request:cf-1",
+    )
+    assert query.count("%s") == len(params)
+
+
+def test_project_source_page_keeps_a_current_leaf_from_a_prior_revision() -> None:
+    runner = _MixedLeafRevisionRunner()
+
+    payload = PostgresSourceDataProvider(query_runner=runner).project_source_rows(
+        project_id="p-1",
+    )
+
+    assert payload["projection_revision"] == 42
+    assert [row["record_key"] for row in payload["rows"]] == [
+        "speed_lark:request:cf-1"
+    ]
+    query, params = runner.calls[-1]
+    assert "leaf.is_leaf=true" in query
+    assert "leaf.recognized_project_id=%s" in query
+    assert "leaf.output_revision=%s" not in query
+    assert 42 not in params
+    assert params == ("local", "local", "p-1", 201)
+    assert query.count("%s") == len(params)
+
+
+def test_project_source_cursor_remains_bound_to_the_latest_projection_identity() -> None:
+    runner = _MixedLeafRevisionRunner()
+    runner.rows = [
+        _source_row(record_key="speed_lark:request:cf-1"),
+        _source_row(record_key="speed_lark:request:cf-2"),
+    ]
+    provider = PostgresSourceDataProvider(query_runner=runner)
+
+    first = provider.project_source_rows(project_id="p-1", limit=1)
+
+    assert first["next_cursor"]
+    runner.latest_revision = 43
+    with pytest.raises(ValueError, match="revision changed"):
+        provider.project_source_rows(
+            project_id="p-1",
+            limit=1,
+            cursor=first["next_cursor"],
+        )
 
 
 def test_provider_reuses_existing_bounded_read_model_query_path() -> None:

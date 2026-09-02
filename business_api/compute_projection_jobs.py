@@ -403,9 +403,11 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
             (select count(*) from business_source_fingerprint_rows fingerprint
              where fingerprint.org_id='local'
                and fingerprint.source_key=manifest.source_key) as fingerprint_row_count,
-            (select count(*) from business_flow_projection_rows flow
+            (select count(distinct flow.record_key)
+             from business_flow_projection_leaf_rows flow
              where flow.org_id='local'
-               and flow.source_key=manifest.source_key) as flow_row_count,
+               and flow.source_key=manifest.source_key
+               and flow.is_leaf=true) as flow_row_count,
             (select output.source_batch_id
              from business_source_fingerprint_outputs output
              where output.source_key=manifest.source_key
@@ -431,11 +433,36 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
                and source.source_key=manifest.source_key
                and coalesce(source.is_deleted,0)=0
                and not exists (
-                 select 1 from business_flow_projection_rows flow
-                 where flow.org_id='local'
+                 select 1 from business_flow_projection_leaf_rows flow
+                 where flow.org_id=source.org_id
                    and flow.source_key=source.source_key
                    and flow.record_key=source.record_key
-               )) as flow_missing_count
+                   and flow.is_leaf=true
+               )) as flow_missing_count,
+            (select count(distinct flow.record_key)
+             from business_flow_projection_leaf_rows flow
+             where flow.org_id='local'
+               and flow.source_key=manifest.source_key
+               and flow.is_leaf=true
+               and not exists (
+                 select 1 from source_transactions source
+                 where source.org_id=flow.org_id
+                   and source.source_key=flow.source_key
+                   and source.record_key=flow.record_key
+                   and coalesce(source.is_deleted,0)=0
+               )) as flow_extra_count,
+            (select count(distinct flow.record_key)
+             from business_flow_projection_leaf_rows flow
+             join source_transactions source
+               on source.org_id=flow.org_id
+              and source.source_key=flow.source_key
+              and source.record_key=flow.record_key
+              and coalesce(source.is_deleted,0)=0
+             where flow.org_id='local'
+               and flow.source_key=manifest.source_key
+               and flow.is_leaf=true
+               and flow.source_batch_id is distinct from source.source_batch_id
+            ) as flow_stale_count
           from business_source_snapshot_manifests manifest
         )
         select source_key,source_batch_id,row_count
@@ -448,6 +475,8 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
           or flow_batch_id is distinct from source_batch_id
           or fingerprint_missing_count<>0
           or flow_missing_count<>0
+          or flow_extra_count<>0
+          or flow_stale_count<>0
         )
         order by source_key
         """
@@ -474,13 +503,46 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
           from business_projection_revisions
         ), coverage as (
           select
+            (select count(*) from source_transactions source
+             where source.org_id='local' and coalesce(source.is_deleted,0)=0)
+              as active_source_count,
             (select count(distinct (leaf.source_key,leaf.record_key))
              from business_flow_projection_leaf_rows leaf
              join source_transactions source
-               on source.source_key=leaf.source_key
+               on source.org_id=leaf.org_id
+              and source.source_key=leaf.source_key
               and source.record_key=leaf.record_key
               and coalesce(source.is_deleted,0)=0
              where leaf.org_id='local' and leaf.is_leaf=true) as active_leaf_count,
+            (select count(*) from source_transactions source
+             where source.org_id='local' and coalesce(source.is_deleted,0)=0
+               and not exists (
+                 select 1 from business_flow_projection_leaf_rows leaf
+                 where leaf.org_id=source.org_id
+                   and leaf.source_key=source.source_key
+                   and leaf.record_key=source.record_key
+                   and leaf.is_leaf=true
+               )) as leaf_missing_count,
+            (select count(distinct (leaf.source_key,leaf.record_key))
+             from business_flow_projection_leaf_rows leaf
+             where leaf.org_id='local' and leaf.is_leaf=true
+               and not exists (
+                 select 1 from source_transactions source
+                 where source.org_id=leaf.org_id
+                   and source.source_key=leaf.source_key
+                   and source.record_key=leaf.record_key
+                   and coalesce(source.is_deleted,0)=0
+               )) as leaf_extra_count,
+            (select count(distinct (leaf.source_key,leaf.record_key))
+             from business_flow_projection_leaf_rows leaf
+             join source_transactions source
+               on source.org_id=leaf.org_id
+              and source.source_key=leaf.source_key
+              and source.record_key=leaf.record_key
+              and coalesce(source.is_deleted,0)=0
+             where leaf.org_id='local' and leaf.is_leaf=true
+               and leaf.source_batch_id is distinct from source.source_batch_id)
+              as leaf_stale_count,
             (select count(*) from business_vendor_resolution_rows
              where org_id='local') as vendor_row_count,
             (select count(distinct (resolution.source_key,resolution.record_key))
@@ -535,7 +597,11 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
               and (job.status in ('queued','leased','running')
                 or (job.status='failed' and job.attempts < job.max_attempts))
           ) as foundational_job_active,
-          active_leaf_count<>vendor_row_count
+          active_source_count<>active_leaf_count
+            or leaf_missing_count<>0
+            or leaf_extra_count<>0
+            or leaf_stale_count<>0
+            or active_leaf_count<>vendor_row_count
             or active_leaf_count<>current_vendor_count
             or vendor_revision is distinct from vendor_output_revision
             or vendor_row_count is distinct from vendor_output_rows as vendor_missing,

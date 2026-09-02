@@ -13,6 +13,7 @@ from PyQt6.QtWidgets import QMessageBox, QPushButton
 
 from business_api.financial_consistency import build_financial_contract
 from costflow.app.controllers.cloud_authority import (
+    CloudAuthorityMixin,
     _budget_allocation_warning_identity,
     _budget_allocation_warning_message,
 )
@@ -33,6 +34,7 @@ from costflow.services.runtime_presentation import (
     COST_CODE_BUDGET_SPAN_FIELDS,
     COST_CODE_FOOTER_FIELDS,
     COST_CODE_SHARED_COLUMNS,
+    COST_CODE_SOURCE_SHARED_COLUMNS,
     LEGACY_PRESENTATION_CONTRACT_VERSION,
     PRESENTATION_CONTRACT_VERSION,
     RUNTIME_PRESENTATION_SCHEMA,
@@ -539,6 +541,132 @@ def _editable_flow_envelope(scope: _Scope) -> _Envelope:
         "content_hash": canonical_content_hash(footer_identity),
     }
     return _Envelope(_Manifest(scope, "flow:r1", _hash(payload), 7), payload)
+
+
+def _editable_recognized_project_envelope(scope: _Scope) -> _Envelope:
+    from business_api.runtime_snapshots import normalize_runtime_snapshot
+    from costflow.services.cloud_runtime import (
+        canonical_content_hash,
+        canonical_flow_content_hash,
+    )
+
+    runtime = normalize_runtime_snapshot(
+        "flow",
+        {
+            "details": [
+                {
+                    "row_id": "flow-1",
+                    "record_id": 7,
+                    "recognized_project_id": "project",
+                    "project_ids": ["project"],
+                    "project_name": "Raw Project Token",
+                    "recognized_project_name": "Old",
+                    "row_revision": 1,
+                }
+            ]
+        },
+    )
+    payload = _payload(scope, rows=[runtime["rows"][0]])
+    full_hash = canonical_flow_content_hash(payload["rows"])
+    logical_hash = canonical_content_hash(
+        {
+            "schema_version": "flow_projection.logical.v1",
+            "output_revision": "r1",
+            "scope_hash": "test-flow-scope",
+            "total_count": 1,
+        }
+    )
+    footer_identity = {
+        "schema_version": "flow_footer.v1",
+        "projection_revision": "flow:r1",
+        "scope_hash": "test-flow-scope",
+        "query_hash": "",
+        "total_count": 1,
+        "result_content_hash": full_hash,
+        "values": {"flow_amount": 0.0, "split_amount": 0.0},
+    }
+    payload["paging"] = {
+        "cursor": "",
+        "next_cursor": "",
+        "has_more": False,
+        "page_count": 1,
+        "total_count": 1,
+        "logical_hash": logical_hash,
+        "base_total_count": 1,
+        "base_logical_hash": logical_hash,
+        "query_hash": "",
+        "full_content_hash": full_hash,
+        "result_content_hash": full_hash,
+    }
+    payload["presentation"]["metadata"]["authoritative_footer"] = {
+        **footer_identity,
+        "content_hash": canonical_content_hash(footer_identity),
+    }
+    return _Envelope(_Manifest(scope, "flow:r1", _hash(payload), 7), payload)
+
+
+def _editable_cost_code_split_envelope(scope: _Scope) -> _Envelope:
+    spans = {field: "budget" for field in COST_CODE_BUDGET_SPAN_FIELDS}
+    payload = _payload(
+        scope,
+        rows=[
+            _row(
+                "cost-l3",
+                values={
+                    "row_kind": "header",
+                    "row_id": "cost-l3",
+                    "cc_code": "01-10-0010",
+                    "level": 0,
+                    "is_group": True,
+                    "cost_code_level": 3,
+                    "merge_group": "cost-l3",
+                    "shared_columns": sorted(COST_CODE_SHARED_COLUMNS),
+                    "span_overrides": spans,
+                    "footer_own": {
+                        field: 0 for field in COST_CODE_FOOTER_FIELDS
+                    },
+                },
+            ),
+            _row(
+                "projection-detail-1",
+                entity_type="projection_row",
+                entity_id="projection-detail-1",
+                row_revision="projection-r1",
+                values={
+                    "row_kind": "detail",
+                    "row_id": "split-row-1",
+                    "record_id": 7,
+                    "source_key": "speed_lark",
+                    "record_key": "record-1",
+                    "level": 3,
+                    "cost_code_level": 4,
+                    "parent_row_key": "cost-l3",
+                    "merge_group": "cost-l3",
+                    "shared_columns": sorted(
+                        COST_CODE_SHARED_COLUMNS | COST_CODE_SOURCE_SHARED_COLUMNS
+                    ),
+                    "span_overrides": spans,
+                    "split_amount": 0,
+                },
+                editable_fields=("split_amount",),
+                field_mutations={
+                    "split_amount": {
+                        "operation": "update",
+                        "entity_type": "split_row",
+                        "entity_id": "split-row-1",
+                        "field_key": "split_amount",
+                        "revision_scope": "row",
+                        "expected_revision": "field-r1",
+                        "payload": {
+                            "row_id": "split-row-1",
+                            "field_key": "split_amount",
+                        },
+                    }
+                },
+            )
+        ],
+    )
+    return _Envelope(_Manifest(scope, "cost-code:r1", _hash(payload), 7), payload)
 
 
 def _populated_composite_envelope(scope: _Scope) -> _Envelope:
@@ -1953,6 +2081,87 @@ def test_late_sse_for_previous_project_cannot_reload_current_scope(
     assert requests == []
 
 
+def test_same_scope_sse_reread_keeps_verified_rows_without_applying_event_payload(
+    loaded_window,
+    qapp,
+    monkeypatch,
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+
+    class BlockingRefreshRuntime(_Runtime):
+        def __init__(self, envelopes):
+            super().__init__(envelopes)
+            self.refresh_started = threading.Event()
+            self.release_refresh = threading.Event()
+
+        def load_authoritative_snapshot(self, requested_scope):
+            self.scopes.append(requested_scope)
+            if len(self.scopes) > 1:
+                self.refresh_started.set()
+                if not self.release_refresh.wait(5.0):
+                    raise RuntimeError("timed out waiting to release SSE refresh")
+            return self.envelopes[requested_scope.view_key]
+
+    runtime = BlockingRefreshRuntime({"flow": _envelope(scope)})
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    verified_snapshot = window._v2_cloud_snapshot
+    verified_rows = tuple(window._v2_dyn_grid.grid_model().rows())
+    empty_publications = []
+    original_publish_empty = window._v2_publish_cloud_empty_state
+
+    def capture_empty_publication(*args, **kwargs):
+        empty_publications.append((args, kwargs))
+        return original_publish_empty(*args, **kwargs)
+
+    monkeypatch.setattr(
+        window,
+        "_v2_publish_cloud_empty_state",
+        capture_empty_publication,
+    )
+    window._v2_cloud_change_generation = 17
+    window._v2_cloud_change_scope = scope
+
+    try:
+        window._v2_on_cloud_scope_changed(
+            17,
+            scope,
+            SimpleNamespace(
+                scope=scope,
+                sequence=8,
+                event_type="changed",
+                entity_type="cell_state",
+                entity_id="7:remark",
+                field_key="remark",
+                payload={"value": "must-not-be-applied"},
+            ),
+        )
+        assert _wait_until(qapp, runtime.refresh_started.is_set)
+        qapp.processEvents()
+
+        assert window._v2_cloud_snapshot is verified_snapshot
+        assert tuple(window._v2_dyn_grid.grid_model().rows()) == verified_rows
+        assert empty_publications == []
+    finally:
+        runtime.release_refresh.set()
+
+    assert _wait_until(
+        qapp,
+        lambda: window.__dict__.get("_v2_cloud_loading_scope") is None,
+        timeout=8.0,
+    )
+
+
 def test_cloud_grid_fails_closed_when_financial_contract_is_missing(
     loaded_window,
     qapp,
@@ -3239,8 +3448,9 @@ def test_flow_group_and_split_visibility_are_local_and_zero_download(
 
     window._v2_on_flow_group_cost_toggled(False)
     ungrouped_ids = [row.row_id for row in window._v2_dyn_grid.grid_model().rows()]
-    window._v2_on_toolbar_action("splits.show", {})
+    assert window._v2_hide_split_rows is True
     window._v2_on_toolbar_action("splits.hide", {})
+    assert window._v2_hide_split_rows is True
     window._v2_on_flow_group_cost_toggled(True)
     qapp.processEvents()
 
@@ -3401,8 +3611,9 @@ def test_cloud_flow_local_presentation_hides_parents_then_groups_leaves(
         level=2,
         parent_row_key="parent",
         raw_cells={
+            "recognized_cost_code_key": "01-00-0000",
             "_source_recognized_cost_code": "01-00-0000",
-            "recognized_cost_code_desc": "General",
+            "recognized_cost_code_description": "General",
             "flow_amount": 100,
             "split_amount": 40,
         },
@@ -3413,8 +3624,9 @@ def test_cloud_flow_local_presentation_hides_parents_then_groups_leaves(
         level=2,
         parent_row_key="parent",
         raw_cells={
+            "recognized_cost_code_key": "01-00-0000",
             "_source_recognized_cost_code": "01-00-0000",
-            "recognized_cost_code_desc": "General",
+            "recognized_cost_code_description": "General",
             "flow_amount": 100,
             "split_amount": 60,
         },
@@ -3439,6 +3651,8 @@ def test_cloud_flow_local_presentation_hides_parents_then_groups_leaves(
     assert [row.row_id for row in canonical] == ["parent", "leaf-1", "leaf-2"]
     assert all("::local-cost-code::" in row.row_id for row in display[1:])
     assert display[0].is_group is True
+    assert display[0].cells["sw_cost_code"] == "01-00-0000 General"
+    assert display[0].cells["recognized_cost_code"] == "01-00-0000 General"
     assert display[0].cells["flow_amount"] == "100.00"
     assert display[0].cells["split_amount"] == "100.00"
     assert all(row.parent_row_key == display[0].row_id for row in display[1:])
@@ -3676,6 +3890,1203 @@ def test_grid_cell_edit_entry_submits_cloud_mutation_and_never_writes_local_busi
     assert stats.p95_limit_ms == 50
     assert stats.maximum_limit_ms == 150
     assert stats.within_budget is True
+
+
+def _split_amount_edit_metadata() -> dict:
+    entity_id = "split-row-1"
+
+    def descriptor(field_key: str, *, revision_scope: str = "row") -> dict:
+        return {
+            "operation": "upsert",
+            "entity_type": "split_row",
+            "entity_id": entity_id,
+            "field_key": field_key,
+            "revision_scope": revision_scope,
+            "expected_revision": "1" if revision_scope == "row" else "cell-r7",
+            "payload": {"row_id": entity_id, "field_key": field_key},
+        }
+
+    return {
+        "entity_type": "split_row",
+        "entity_id": entity_id,
+        "row_revision": "1",
+        "field_revisions": {
+            "split_amount": "1",
+            "project_name": "1",
+            "cost_code": "1",
+            "include_in_dynamic": "cell-r7",
+        },
+        "field_mutations": {
+            "split_amount": descriptor("split_amount"),
+            "project_name": descriptor("project_name"),
+            "cost_code": descriptor("cost_code"),
+            "include_in_dynamic": descriptor(
+                "include_in_dynamic",
+                revision_scope="field",
+            ),
+        },
+    }
+
+
+def _flow_amount_edit_metadata() -> dict:
+    return {
+        "entity_type": "split_row",
+        "entity_id": "split-row-1",
+        "row_revision": "1",
+        "field_revisions": {
+            "flow_amount": "4",
+            "split_amount": "1",
+        },
+        "field_mutations": {
+            "flow_amount": {
+                "operation": "upsert",
+                "entity_type": "flow_amount_override",
+                "entity_id": "7",
+                "field_key": "amount",
+                "revision_scope": "row",
+                "expected_revision": "4",
+                "payload": {
+                    "record_id": 7,
+                    "source_key": "speed_lark",
+                    "record_key": "record-1",
+                    "field_key": "amount",
+                },
+            },
+            "split_amount": {
+                "operation": "update",
+                "entity_type": "split_row",
+                "entity_id": "split-row-1",
+                "field_key": "split_amount",
+                "revision_scope": "row",
+                "expected_revision": "1",
+                "payload": {
+                    "row_id": "split-row-1",
+                    "field_key": "split_amount",
+                },
+            },
+        },
+    }
+
+
+def _prepare_split_amount_edit(window, qapp, monkeypatch, runtime, scope):
+    empty_publications = []
+    original_publish_empty = window._v2_publish_cloud_empty_state
+
+    def capture_empty_publication(*args, **kwargs):
+        empty_publications.append((args, kwargs))
+        return original_publish_empty(*args, **kwargs)
+
+    monkeypatch.setattr(
+        window,
+        "_v2_publish_cloud_empty_state",
+        capture_empty_publication,
+    )
+    window._v2_flow_group_by_cost_code = False
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+        mutation_factory=SimpleNamespace,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None), (
+        window.__dict__.get("_v2_cloud_publication_error"),
+        window.lbl_table_hint.text(),
+    )
+
+    current = window._v2_dyn_grid.grid_model().rows()[0]
+    split_row = replace(
+        current,
+        row_id="split-row-1",
+        cells={**current.cells, "split_amount": "0.00"},
+        raw_cells={**current.raw_cells, "split_amount": 0},
+        semantic_edit_values={**current.semantic_edit_values, "split_amount": 0},
+        editable_override=set(current.editable_override) | {"split_amount"},
+    )
+    window._v2_dyn_grid.apply_authoritative_rows(
+        rows=[split_row],
+        mode=ViewMode.FLOW,
+        flat_layout=True,
+    )
+    window._v2_base_grid_rows = [split_row]
+    window._v2_cloud_flow_base_rows = [split_row]
+    window._v2_cloud_row_metadata = {
+        "split-row-1": _split_amount_edit_metadata()
+    }
+    return SimpleNamespace(
+        initial_load_count=len(runtime.scopes),
+        initial_empty_count=len(empty_publications),
+        initial_snapshot=window._v2_cloud_snapshot,
+        empty_publications=empty_publications,
+    )
+
+
+def _prepare_flow_amount_edit(window, qapp, monkeypatch, runtime, scope):
+    probe = _prepare_split_amount_edit(
+        window,
+        qapp,
+        monkeypatch,
+        runtime,
+        scope,
+    )
+    current = window._v2_dyn_grid.grid_model().rows()[0]
+    amount_row = replace(
+        current,
+        record_id=7,
+        source_key="speed_lark",
+        record_key="record-1",
+        cells={**current.cells, "flow_amount": "100.00"},
+        raw_cells={**current.raw_cells, "flow_amount": "100.00"},
+        semantic_edit_values={**current.semantic_edit_values, "flow_amount": "100.00"},
+        editable_override=set(current.editable_override) | {"flow_amount"},
+    )
+    window._v2_dyn_grid.apply_authoritative_rows(
+        rows=[amount_row],
+        mode=ViewMode.FLOW,
+        flat_layout=True,
+    )
+    window._v2_base_grid_rows = [amount_row]
+    window._v2_cloud_flow_base_rows = [amount_row]
+    window._v2_cloud_flow_presentation_source_rows = [amount_row]
+    window._v2_cloud_row_metadata = {
+        "split-row-1": _flow_amount_edit_metadata()
+    }
+    return probe
+
+
+def _optimistic_split_amount_edit(window, new_value: str):
+    return _optimistic_amount_edit(window, "split_amount", new_value)
+
+
+def _optimistic_amount_edit(window, field_key: str, new_value: str):
+    model = window._v2_dyn_grid.grid_model()
+    row = model.rows()[0]
+    old_value = str(row.cells.get(field_key) or "")
+    row.cells[field_key] = str(new_value)
+    row.semantic_edit_values[field_key] = str(new_value)
+    window._v2_dyn_grid.cellEdited.emit(
+        row.row_id,
+        field_key,
+        old_value,
+        str(new_value),
+    )
+    return model
+
+
+def _wait_for_cloud_mutations_to_drain(window, qapp) -> bool:
+    return _wait_until(
+        qapp,
+        lambda: (
+            window._v2_cloud_mutation_worker is None
+            and not window._v2_cloud_mutation_queue
+        ),
+        timeout=8.0,
+    )
+
+
+def test_split_amount_ack_patches_server_value_without_reloading_snapshot(
+    loaded_window, qapp, monkeypatch
+) -> None:
+    from costflow.services.cloud_runtime import canonical_content_hash
+
+    scope = _Scope("acct", "org", "project", "flow")
+
+    class ReceiptRuntime(_Runtime):
+        def submit_mutation(self, command):
+            self.mutations.append(command)
+            payload = {
+                "row_id": "split-row-1",
+                "split_amount": 25.0,
+                "revision": 2,
+            }
+            return SimpleNamespace(
+                revision="2",
+                content_hash=canonical_content_hash(payload),
+                event_sequence=8,
+                payload=payload,
+            )
+
+    runtime = ReceiptRuntime({"flow": _editable_flow_envelope(scope)})
+    probe = _prepare_split_amount_edit(
+        loaded_window,
+        qapp,
+        monkeypatch,
+        runtime,
+        scope,
+    )
+    alias_metadata = copy.deepcopy(_split_amount_edit_metadata())
+    loaded_window._v2_cloud_row_metadata["flow-1-alias"] = alias_metadata
+    model = _optimistic_split_amount_edit(loaded_window, "25")
+
+    assert _wait_for_cloud_mutations_to_drain(loaded_window, qapp)
+
+    row = model.rows()[0]
+    assert row.raw_cells["split_amount"] == 25.0
+    assert isinstance(row.raw_cells["split_amount"], float)
+    assert row.cells["split_amount"] == "25.00"
+    assert len(runtime.scopes) == probe.initial_load_count
+    assert len(probe.empty_publications) == probe.initial_empty_count
+    assert loaded_window._v2_cloud_snapshot is probe.initial_snapshot
+    for row_id in ("split-row-1", "flow-1-alias"):
+        metadata = loaded_window._v2_cloud_row_metadata[row_id]
+        assert metadata["row_revision"] == "2"
+        for field_key in ("split_amount", "project_name", "cost_code"):
+            assert metadata["field_revisions"][field_key] == "2"
+            assert (
+                metadata["field_mutations"][field_key]["expected_revision"]
+                == "2"
+            )
+        assert metadata["field_revisions"]["include_in_dynamic"] == "cell-r7"
+        assert (
+            metadata["field_mutations"]["include_in_dynamic"][
+                "expected_revision"
+            ]
+            == "cell-r7"
+        )
+
+
+def test_admin_flow_amount_ack_patches_server_value_without_reloading_snapshot(
+    loaded_window, qapp, monkeypatch
+) -> None:
+    from costflow.services.cloud_runtime import canonical_content_hash
+
+    scope = _Scope("acct", "org", "project", "flow")
+
+    class ReceiptRuntime(_Runtime):
+        def submit_mutation(self, command):
+            self.mutations.append(command)
+            payload = {
+                "record_id": 7,
+                "flow_amount": "125.00",
+                "authoritative_revision": 5,
+            }
+            return SimpleNamespace(
+                revision="5",
+                content_hash=canonical_content_hash(payload),
+                event_sequence=8,
+                payload=payload,
+            )
+
+    runtime = ReceiptRuntime({"flow": _editable_flow_envelope(scope)})
+    probe = _prepare_flow_amount_edit(
+        loaded_window,
+        qapp,
+        monkeypatch,
+        runtime,
+        scope,
+    )
+
+    model = _optimistic_amount_edit(loaded_window, "flow_amount", "125")
+    assert _wait_for_cloud_mutations_to_drain(loaded_window, qapp)
+
+    row = model.rows()[0]
+    metadata = loaded_window._v2_cloud_row_metadata["split-row-1"]
+    assert row.raw_cells["flow_amount"] == "125.00"
+    assert row.cells["flow_amount"] == "125.00"
+    assert (
+        loaded_window._v2_cloud_flow_presentation_source_rows[0].raw_cells[
+            "flow_amount"
+        ]
+        == "125.00"
+    )
+    assert metadata["field_revisions"]["flow_amount"] == "5"
+    assert metadata["field_revisions"]["split_amount"] == "1"
+    assert runtime.mutations[0].entity_type == "flow_amount_override"
+    assert runtime.mutations[0].field_key == "flow_amount"
+    assert runtime.mutations[0].expected_revision == "4"
+    assert runtime.mutations[0].payload["field_key"] == "amount"
+    assert len(runtime.scopes) == probe.initial_load_count
+    assert loaded_window._v2_cloud_snapshot is probe.initial_snapshot
+    assert not loaded_window._v2_cloud_last_mutation_error
+    assert not loaded_window._v2_cloud_publication_error
+
+
+def test_admin_flow_amount_ack_recomputes_group_and_footer_without_blank_reload(
+    loaded_window, qapp, monkeypatch
+) -> None:
+    from costflow.services.cloud_runtime import canonical_content_hash
+
+    scope = _Scope("acct", "org", "project", "flow")
+
+    class ReceiptRuntime(_Runtime):
+        def submit_mutation(self, command):
+            self.mutations.append(command)
+            payload = {
+                "record_id": 7,
+                "flow_amount": "125.00",
+                "authoritative_revision": 5,
+            }
+            return SimpleNamespace(
+                revision="5",
+                content_hash=canonical_content_hash(payload),
+                event_sequence=8,
+                payload=payload,
+            )
+
+    runtime = ReceiptRuntime({"flow": _editable_flow_envelope(scope)})
+    probe = _prepare_flow_amount_edit(
+        loaded_window,
+        qapp,
+        monkeypatch,
+        runtime,
+        scope,
+    )
+    loaded_window._v2_flow_group_by_cost_code = True
+    assert loaded_window._v2_apply_current_cloud_rows_locally()
+    model = loaded_window._v2_dyn_grid.grid_model()
+    leaf = next(row for row in model.rows() if not row.is_group)
+    old_value = str(leaf.cells.get("flow_amount") or "")
+    leaf.cells["flow_amount"] = "125"
+    leaf.semantic_edit_values["flow_amount"] = "125"
+
+    loaded_window._v2_dyn_grid.cellEdited.emit(
+        leaf.row_id,
+        "flow_amount",
+        old_value,
+        "125",
+    )
+    assert _wait_for_cloud_mutations_to_drain(loaded_window, qapp)
+
+    rows = model.rows()
+    header = next(row for row in rows if row.is_group)
+    patched_leaf = next(row for row in rows if not row.is_group)
+    footer = loaded_window._v2_dyn_grid._footer_model.rows()[0]
+    assert header.cells["flow_amount"] == "125.00"
+    assert patched_leaf.cells["flow_amount"] == "125.00"
+    assert footer.cells["flow_amount"] == "125.00"
+    assert len(runtime.scopes) == probe.initial_load_count
+    assert len(probe.empty_publications) == probe.initial_empty_count
+    assert loaded_window._v2_cloud_snapshot is probe.initial_snapshot
+
+
+def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_reload(
+    loaded_window, qapp, monkeypatch
+) -> None:
+    from costflow.services.cloud_runtime import (
+        canonical_content_hash,
+        canonical_flow_content_hash,
+    )
+
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    seed = _envelope(scope)
+    payload = copy.deepcopy(seed.payload)
+    row = payload["rows"][0]
+    row["row_key"] = "split-row-1"
+    row["entity_type"] = "split_row"
+    row["entity_id"] = "split-row-1"
+    row["row_revision"] = 1
+    row["values"].update(
+        {
+            "row_id": "split-row-1",
+            "record_id": 7,
+            "source_key": "speed_lark",
+            "record_key": "record-1",
+            "flow_amount": "100.00",
+            "split_amount": "100.00",
+            "recognized_cost_code": "01-00-0000",
+            "recognized_cost_code_key": "01-00-0000",
+            "recognized_cost_code_description": "General",
+            "flow_amount_override_revision": 4,
+        }
+    )
+    for structure_field in ("source_key", "record_key", "row_id", "record_id"):
+        row[structure_field] = row["values"][structure_field]
+    row["field_revisions"] = {"flow_amount": 4}
+    row["field_mutations"] = {
+        "flow_amount": {
+            "operation": "upsert",
+            "entity_type": "flow_amount_override",
+            "entity_id": "7",
+            "field_key": "amount",
+            "revision_scope": "row",
+            "expected_revision": 4,
+            "payload": {
+                "record_id": 7,
+                "source_key": "speed_lark",
+                "record_key": "record-1",
+                "field_key": "amount",
+            },
+        }
+    }
+    row["editable_fields"] = ["flow_amount"]
+    initial_hash = canonical_flow_content_hash(payload["rows"])
+    logical_hash = canonical_content_hash(
+        {
+            "schema_version": "flow_projection.logical.v1",
+            "output_revision": "r1",
+            "scope_hash": "test-flow-scope",
+            "total_count": 1,
+        }
+    )
+    footer_identity = {
+        "schema_version": "flow_footer.v1",
+        "projection_revision": "flow:r1",
+        "scope_hash": "test-flow-scope",
+        "query_hash": "",
+        "total_count": 1,
+        "result_content_hash": initial_hash,
+        "values": {"flow_amount": 100.0, "split_amount": 100.0},
+    }
+    payload["paging"] = {
+        **dict(payload["paging"]),
+        "logical_hash": logical_hash,
+        "base_logical_hash": logical_hash,
+        "full_content_hash": initial_hash,
+        "result_content_hash": initial_hash,
+    }
+    payload["presentation"]["metadata"]["authoritative_footer"] = {
+        **footer_identity,
+        "content_hash": canonical_content_hash(footer_identity),
+    }
+    envelope = _Envelope(_Manifest(scope, "flow:r1", _hash(payload), 7), payload)
+    from costflow.services.cloud_view_authority import validate_view_snapshot
+
+    validate_view_snapshot(envelope, expected_scope=scope)
+    runtime = _Runtime({"flow": envelope})
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    window._v2_flow_group_by_cost_code = True
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None), (
+        window.__dict__.get("_v2_cloud_publication_error"),
+        window.lbl_table_hint.text(),
+    )
+    assert window._v2_apply_current_cloud_rows_locally()
+
+    changed_row = copy.deepcopy(payload["rows"][0])
+    changed_row["values"]["flow_amount"] = "125.00"
+    changed_row["values"]["flow_amount_override_revision"] = 5
+    changed_row["field_revisions"]["flow_amount"] = 5
+    changed_row["field_mutations"]["flow_amount"]["expected_revision"] = 5
+    updated_hash = canonical_flow_content_hash([changed_row])
+    updated_footer_identity = {
+        **footer_identity,
+        "projection_revision": "flow:r2",
+        "result_content_hash": updated_hash,
+        "values": {"flow_amount": 125.0, "split_amount": 100.0},
+    }
+    updated_presentation = copy.deepcopy(payload["presentation"])
+    updated_presentation["metadata"]["authoritative_footer"] = {
+        **updated_footer_identity,
+        "content_hash": canonical_content_hash(updated_footer_identity),
+    }
+    event_payload = {
+        "incremental_verified": True,
+        "incremental_rows": [changed_row],
+        "paging": {
+            **dict(payload["paging"]),
+            "logical_hash": updated_hash,
+            "base_logical_hash": updated_hash,
+            "full_content_hash": updated_hash,
+            "result_content_hash": updated_hash,
+        },
+        "state": "ready",
+        "presentation_contract_version": PRESENTATION_CONTRACT_VERSION,
+        "missing_requirements": [],
+        "presentation": updated_presentation,
+    }
+    published_empty = []
+    reloaded = []
+    monkeypatch.setattr(
+        window,
+        "_v2_publish_cloud_empty_state",
+        lambda *args, **kwargs: published_empty.append((args, kwargs)),
+    )
+    monkeypatch.setattr(
+        window,
+        "_v2_request_authoritative_view",
+        lambda *args, **kwargs: reloaded.append((args, kwargs)),
+    )
+    window._v2_cloud_change_generation = 17
+    window._v2_cloud_change_scope = scope
+    event = SimpleNamespace(
+        sequence=8,
+        scope=scope,
+        revision="flow:r2",
+        content_hash="flow-payload-r2",
+        event_type="snapshot_reloaded",
+        entity_type="flow_amount_override",
+        entity_id="7",
+        field_key="flow_amount",
+        payload=event_payload,
+    )
+
+    window._v2_on_cloud_scope_changed(17, scope, event)
+
+    rows = window._v2_dyn_grid.grid_model().rows()
+    header = next(candidate for candidate in rows if candidate.is_group)
+    leaf = next(candidate for candidate in rows if not candidate.is_group)
+    footer = window._v2_dyn_grid._footer_model.rows()[0]
+    assert header.cells["flow_amount"] == "125.00"
+    assert leaf.cells["flow_amount"] == "125.00"
+    assert footer.cells["flow_amount"] == "125.00"
+    assert window._v2_cloud_snapshot.event_sequence == 8
+    assert published_empty == []
+    assert reloaded == []
+    assert runtime.scopes == [scope]
+
+
+def test_rapid_admin_flow_amount_acks_rebase_without_reloading_snapshot(
+    loaded_window, qapp, monkeypatch
+) -> None:
+    from costflow.services.cloud_runtime import canonical_content_hash
+
+    scope = _Scope("acct", "org", "project", "flow")
+
+    class BlockingReceiptRuntime(_Runtime):
+        def __init__(self, envelopes):
+            super().__init__(envelopes)
+            self.first_mutation_started = threading.Event()
+            self.release_first_mutation = threading.Event()
+
+        def submit_mutation(self, command):
+            self.mutations.append(command)
+            mutation_number = len(self.mutations)
+            if mutation_number == 1:
+                self.first_mutation_started.set()
+                if not self.release_first_mutation.wait(5.0):
+                    raise RuntimeError("timed out waiting to release first mutation")
+            revision = mutation_number + 4
+            payload = {
+                "record_id": 7,
+                "flow_amount": f"{100 + mutation_number * 25}.00",
+                "authoritative_revision": revision,
+            }
+            return SimpleNamespace(
+                revision=str(revision),
+                content_hash=canonical_content_hash(payload),
+                event_sequence=7 + mutation_number,
+                payload=payload,
+            )
+
+    runtime = BlockingReceiptRuntime({"flow": _editable_flow_envelope(scope)})
+    probe = _prepare_flow_amount_edit(
+        loaded_window,
+        qapp,
+        monkeypatch,
+        runtime,
+        scope,
+    )
+    model = _optimistic_amount_edit(loaded_window, "flow_amount", "125")
+    assert _wait_until(qapp, runtime.first_mutation_started.is_set)
+    try:
+        _optimistic_amount_edit(loaded_window, "flow_amount", "150")
+        assert not _wait_until(
+            qapp,
+            lambda: len(runtime.mutations) > 1,
+            timeout=0.2,
+        )
+    finally:
+        runtime.release_first_mutation.set()
+
+    assert _wait_until(qapp, lambda: len(runtime.mutations) == 2)
+    assert _wait_for_cloud_mutations_to_drain(loaded_window, qapp)
+
+    first, second = runtime.mutations
+    assert [first.expected_revision, second.expected_revision] == ["4", "5"]
+    assert first.idempotency_key == first.client_mutation_id
+    assert second.idempotency_key == second.client_mutation_id
+    assert first.idempotency_key != second.idempotency_key
+    assert [command.payload["new_value"] for command in (first, second)] == [
+        "125",
+        "150",
+    ]
+    row = model.rows()[0]
+    metadata = loaded_window._v2_cloud_row_metadata["split-row-1"]
+    assert row.raw_cells["flow_amount"] == "150.00"
+    assert row.cells["flow_amount"] == "150.00"
+    assert metadata["row_revision"] == "1"
+    assert metadata["field_revisions"]["flow_amount"] == "6"
+    assert metadata["field_mutations"]["flow_amount"]["expected_revision"] == "6"
+    assert metadata["field_revisions"]["split_amount"] == "1"
+    assert len(runtime.scopes) == probe.initial_load_count
+    assert len(probe.empty_publications) == probe.initial_empty_count
+    assert loaded_window._v2_cloud_snapshot is probe.initial_snapshot
+    assert not loaded_window._v2_cloud_last_mutation_error
+    assert not loaded_window._v2_cloud_publication_error
+
+
+def test_invalid_admin_flow_amount_ack_restores_without_reloading_snapshot(
+    loaded_window, qapp, monkeypatch
+) -> None:
+    scope = _Scope("acct", "org", "project", "flow")
+
+    class InvalidReceiptRuntime(_Runtime):
+        def submit_mutation(self, command):
+            self.mutations.append(command)
+            payload = {
+                "record_id": 7,
+                "flow_amount": "125.00",
+                "authoritative_revision": 5,
+            }
+            return SimpleNamespace(
+                revision="5",
+                content_hash="not-the-payload-hash",
+                event_sequence=8,
+                payload=payload,
+            )
+
+    runtime = InvalidReceiptRuntime({"flow": _editable_flow_envelope(scope)})
+    probe = _prepare_flow_amount_edit(
+        loaded_window,
+        qapp,
+        monkeypatch,
+        runtime,
+        scope,
+    )
+    model = _optimistic_amount_edit(loaded_window, "flow_amount", "125")
+
+    assert _wait_for_cloud_mutations_to_drain(loaded_window, qapp)
+
+    row = model.rows()[0]
+    assert row.raw_cells["flow_amount"] == "100.00"
+    assert row.cells["flow_amount"] == "100.00"
+    assert loaded_window._v2_cloud_row_metadata["split-row-1"] == (
+        _flow_amount_edit_metadata()
+    )
+    assert len(runtime.scopes) == probe.initial_load_count
+    assert len(probe.empty_publications) == probe.initial_empty_count
+    assert loaded_window._v2_cloud_snapshot is probe.initial_snapshot
+    assert loaded_window._v2_cloud_last_mutation_error
+    assert loaded_window._v2_cloud_publication_error
+
+
+def test_split_amount_ack_patches_visible_aliases_and_flow_presentation_source(
+    loaded_window, qapp, monkeypatch
+) -> None:
+    from costflow.services.cloud_runtime import canonical_content_hash
+
+    scope = _Scope("acct", "org", "project", "flow")
+
+    class ReceiptRuntime(_Runtime):
+        def submit_mutation(self, command):
+            self.mutations.append(command)
+            payload = {
+                "row_id": "split-row-1",
+                "split_amount": 25.0,
+                "revision": 2,
+            }
+            return SimpleNamespace(
+                revision="2",
+                content_hash=canonical_content_hash(payload),
+                event_sequence=8,
+                payload=payload,
+            )
+
+    runtime = ReceiptRuntime({"flow": _editable_flow_envelope(scope)})
+    _prepare_split_amount_edit(
+        loaded_window,
+        qapp,
+        monkeypatch,
+        runtime,
+        scope,
+    )
+    original = loaded_window._v2_dyn_grid.grid_model().rows()[0]
+    alias = replace(original, row_id="split-row-1-alias")
+    loaded_window._v2_dyn_grid.apply_authoritative_rows(
+        rows=[original, alias],
+        mode=ViewMode.FLOW,
+        flat_layout=True,
+    )
+    loaded_window._v2_base_grid_rows = copy.deepcopy([original, alias])
+    loaded_window._v2_cloud_flow_base_rows = copy.deepcopy([original, alias])
+    loaded_window._v2_cloud_flow_presentation_source_rows = copy.deepcopy(
+        [original, alias]
+    )
+    loaded_window._v2_cloud_row_metadata = {
+        "split-row-1": _split_amount_edit_metadata(),
+        "split-row-1-alias": copy.deepcopy(_split_amount_edit_metadata()),
+    }
+
+    model = _optimistic_split_amount_edit(loaded_window, "25")
+    assert _wait_for_cloud_mutations_to_drain(loaded_window, qapp)
+
+    assert {
+        row.row_id: row.raw_cells["split_amount"] for row in model.rows()
+    } == {
+        "split-row-1": 25.0,
+        "split-row-1-alias": 25.0,
+    }
+    assert {
+        row.row_id: row.raw_cells["split_amount"]
+        for row in loaded_window._v2_cloud_flow_presentation_source_rows
+    } == {
+        "split-row-1": 25.0,
+        "split-row-1-alias": 25.0,
+    }
+
+
+def test_cost_code_split_amount_ack_uses_field_descriptor_identity(
+    loaded_window, qapp
+) -> None:
+    from costflow.services.cloud_runtime import canonical_content_hash
+
+    scope = _Scope("acct", "org", "project", "cost_code")
+
+    class ReceiptRuntime(_Runtime):
+        def submit_mutation(self, command):
+            self.mutations.append(command)
+            payload = {
+                "row_id": "split-row-1",
+                "split_amount": "25.00",
+                "revision": "field-r2",
+            }
+            return SimpleNamespace(
+                revision="field-r2",
+                content_hash=canonical_content_hash(payload),
+                event_sequence=8,
+                payload=payload,
+            )
+
+    runtime = ReceiptRuntime(
+        {"cost_code": _editable_cost_code_split_envelope(scope)}
+    )
+    loaded_window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+        mutation_factory=SimpleNamespace,
+    )
+    loaded_window._v2_view_mode = ViewMode.COST_CODE
+    assert loaded_window._v2_request_authoritative_view()
+    assert _wait_until(
+        qapp, lambda: loaded_window._v2_cloud_snapshot is not None
+    ), loaded_window.lbl_table_hint.text()
+    initial_load_count = len(runtime.scopes)
+    model = loaded_window._v2_dyn_grid.grid_model()
+    row = next(
+        candidate
+        for candidate in model.rows()
+        if candidate.row_id == "projection-detail-1"
+    )
+    old_value = str(row.cells.get("split_amount") or "")
+    row.cells["split_amount"] = "25"
+    row.semantic_edit_values["split_amount"] = "25"
+    loaded_window._v2_dyn_grid.cellEdited.emit(
+        row.row_id,
+        "split_amount",
+        old_value,
+        "25",
+    )
+
+    assert _wait_for_cloud_mutations_to_drain(loaded_window, qapp)
+
+    row = next(
+        candidate
+        for candidate in model.rows()
+        if candidate.row_id == "projection-detail-1"
+    )
+    metadata = loaded_window._v2_cloud_row_metadata["projection-detail-1"]
+    assert row.raw_cells["split_amount"] == "25.00"
+    assert row.cells["split_amount"] == "25.00"
+    assert metadata["entity_type"] == "projection_row"
+    assert metadata["entity_id"] == "projection-detail-1"
+    assert metadata["row_revision"] == "projection-r1"
+    assert metadata["field_revisions"]["split_amount"] == "field-r2"
+    assert (
+        metadata["field_mutations"]["split_amount"]["expected_revision"]
+        == "field-r2"
+    )
+    assert len(runtime.scopes) == initial_load_count
+    assert not loaded_window._v2_cloud_last_mutation_error
+    assert not loaded_window._v2_cloud_publication_error
+
+
+def test_scoped_split_amount_ack_refreshes_its_own_authority_surface(
+    loaded_window, qapp, monkeypatch
+) -> None:
+    from costflow.services.cloud_runtime import canonical_content_hash
+
+    scope = _Scope("acct", "org", "project", "flow")
+
+    class ReceiptRuntime(_Runtime):
+        def submit_mutation(self, command):
+            self.mutations.append(command)
+            payload = {
+                "row_id": "split-row-1",
+                "split_amount": "25.00",
+                "revision": "2",
+            }
+            return SimpleNamespace(
+                revision="2",
+                content_hash=canonical_content_hash(payload),
+                event_sequence=8,
+                payload=payload,
+            )
+
+    runtime = ReceiptRuntime({})
+    loaded_window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+        mutation_factory=SimpleNamespace,
+    )
+    scoped_snapshot = SimpleNamespace(scope=scope, event_sequence=7)
+    scoped_metadata = {"split-row-1": _split_amount_edit_metadata()}
+    dialog = SimpleNamespace(
+        current_mode=ViewMode.FLOW,
+        authority_context=lambda _mode: {
+            "snapshot": scoped_snapshot,
+            "row_metadata": scoped_metadata,
+        },
+    )
+    refreshed = []
+    monkeypatch.setattr(
+        loaded_window,
+        "_v2_request_scoped_workbench_bundle",
+        lambda candidate: refreshed.append(candidate),
+    )
+    loaded_window._v2_cloud_snapshot = None
+    loaded_window._v2_cloud_row_metadata = {}
+
+    assert loaded_window._v2_submit_scoped_authoritative_cell_edit(
+        dialog,
+        "split-row-1",
+        "split_amount",
+        "0.00",
+        "25",
+    )
+    assert _wait_for_cloud_mutations_to_drain(loaded_window, qapp)
+
+    assert refreshed == [dialog]
+    assert len(runtime.mutations) == 1
+    assert not loaded_window._v2_cloud_last_mutation_error
+    assert not loaded_window._v2_cloud_publication_error
+
+
+@pytest.mark.parametrize(
+    "invalid_receipt",
+    ("missing_payload", "missing_hash", "hash_mismatch", "entity_mismatch"),
+)
+def test_split_amount_invalid_ack_restores_cell_without_reloading_snapshot(
+    loaded_window,
+    qapp,
+    monkeypatch,
+    invalid_receipt,
+) -> None:
+    from costflow.services.cloud_runtime import (
+        SnapshotVerificationError,
+        canonical_content_hash,
+    )
+
+    scope = _Scope("acct", "org", "project", "flow")
+
+    class InvalidReceiptRuntime(_Runtime):
+        def submit_mutation(self, command):
+            self.mutations.append(command)
+            if invalid_receipt in {"missing_payload", "missing_hash"}:
+                raise SnapshotVerificationError(
+                    f"mutation response omitted authoritative {invalid_receipt}"
+                )
+            payload = {
+                "row_id": (
+                    "other-split-row"
+                    if invalid_receipt == "entity_mismatch"
+                    else "split-row-1"
+                ),
+                "split_amount": 25.0,
+                "revision": 2,
+            }
+            return SimpleNamespace(
+                revision="2",
+                content_hash=(
+                    "not-the-payload-hash"
+                    if invalid_receipt == "hash_mismatch"
+                    else canonical_content_hash(payload)
+                ),
+                event_sequence=8,
+                payload=payload,
+            )
+
+    runtime = InvalidReceiptRuntime({"flow": _editable_flow_envelope(scope)})
+    probe = _prepare_split_amount_edit(
+        loaded_window,
+        qapp,
+        monkeypatch,
+        runtime,
+        scope,
+    )
+    model = _optimistic_split_amount_edit(loaded_window, "25")
+
+    assert _wait_for_cloud_mutations_to_drain(loaded_window, qapp)
+
+    row = model.rows()[0]
+    assert row.raw_cells["split_amount"] == 0
+    assert row.cells["split_amount"] == "0.00"
+    assert loaded_window._v2_cloud_row_metadata["split-row-1"] == (
+        _split_amount_edit_metadata()
+    )
+    assert len(runtime.scopes) == probe.initial_load_count
+    assert len(probe.empty_publications) == probe.initial_empty_count
+    assert loaded_window._v2_cloud_snapshot is probe.initial_snapshot
+    assert loaded_window._v2_cloud_last_mutation_error
+    assert loaded_window._v2_cloud_publication_error
+
+
+def test_invalid_split_ack_preserves_independent_queued_mutation(
+    loaded_window, qapp, monkeypatch
+) -> None:
+    scope = _Scope("acct", "org", "project", "flow")
+
+    class BlockingInvalidSplitRuntime(_Runtime):
+        def __init__(self, envelopes):
+            super().__init__(envelopes)
+            self.first_mutation_started = threading.Event()
+            self.release_first_mutation = threading.Event()
+
+        def submit_mutation(self, command):
+            self.mutations.append(command)
+            if len(self.mutations) == 1:
+                self.first_mutation_started.set()
+                if not self.release_first_mutation.wait(5.0):
+                    raise RuntimeError("timed out waiting to release first mutation")
+                payload = {
+                    "row_id": "split-row-1",
+                    "split_amount": 25.0,
+                    "revision": 2,
+                }
+                return SimpleNamespace(
+                    revision="2",
+                    content_hash="not-the-payload-hash",
+                    event_sequence=8,
+                    payload=payload,
+                )
+            return SimpleNamespace(
+                revision="project-r2",
+                content_hash="project-hash-r2",
+                event_sequence=9,
+                payload={"project_name": "New"},
+            )
+
+    runtime = BlockingInvalidSplitRuntime(
+        {"flow": _editable_flow_envelope(scope)}
+    )
+    _prepare_split_amount_edit(
+        loaded_window,
+        qapp,
+        monkeypatch,
+        runtime,
+        scope,
+    )
+    _optimistic_split_amount_edit(loaded_window, "25")
+    assert _wait_until(qapp, runtime.first_mutation_started.is_set)
+    project_metadata = {
+        "entity_type": "project_profile",
+        "entity_id": "project-2",
+        "row_revision": "project-r1",
+        "field_revisions": {"project_name": "project-r1"},
+        "field_mutations": {
+            "project_name": {
+                "operation": "upsert",
+                "entity_type": "project_profile",
+                "entity_id": "project-2",
+                "field_key": "project_name",
+                "revision_scope": "row",
+                "payload": {"field_key": "project_name"},
+            }
+        },
+    }
+    assert loaded_window._v2_submit_authoritative_cell_edit(
+        "project-row-2",
+        "project_name",
+        "Old",
+        "New",
+        authority_snapshot=loaded_window._v2_cloud_snapshot,
+        authority_meta=project_metadata,
+        authority_mode=ViewMode.FLOW,
+    )
+    runtime.release_first_mutation.set()
+
+    assert _wait_until(qapp, lambda: len(runtime.mutations) == 2)
+    assert _wait_for_cloud_mutations_to_drain(loaded_window, qapp)
+    assert [command.entity_type for command in runtime.mutations] == [
+        "split_row",
+        "project_profile",
+    ]
+    assert runtime.mutations[1].payload["new_value"] == "New"
+
+
+def test_split_amount_ack_already_published_by_sse_is_superseded_success(
+    loaded_window, qapp, monkeypatch
+) -> None:
+    from costflow.services.cloud_runtime import canonical_content_hash
+
+    scope = _Scope("acct", "org", "project", "flow")
+
+    class BlockingReceiptRuntime(_Runtime):
+        def __init__(self, envelopes):
+            super().__init__(envelopes)
+            self.mutation_started = threading.Event()
+            self.release_mutation = threading.Event()
+
+        def submit_mutation(self, command):
+            self.mutations.append(command)
+            if len(self.mutations) == 1:
+                self.mutation_started.set()
+                if not self.release_mutation.wait(5.0):
+                    raise RuntimeError("timed out waiting to release mutation")
+            revision = 2 if len(self.mutations) == 1 else 4
+            payload = {
+                "row_id": "split-row-1",
+                "split_amount": 25.0 if len(self.mutations) == 1 else 30.0,
+                "revision": revision,
+            }
+            return SimpleNamespace(
+                revision=str(payload["revision"]),
+                content_hash=canonical_content_hash(payload),
+                event_sequence=8 if len(self.mutations) == 1 else 10,
+                payload=payload,
+            )
+
+    runtime = BlockingReceiptRuntime({"flow": _editable_flow_envelope(scope)})
+    probe = _prepare_split_amount_edit(
+        loaded_window,
+        qapp,
+        monkeypatch,
+        runtime,
+        scope,
+    )
+    model = _optimistic_split_amount_edit(loaded_window, "25")
+    assert _wait_until(qapp, runtime.mutation_started.is_set)
+    _optimistic_split_amount_edit(loaded_window, "30")
+
+    loaded_window._v2_cloud_snapshot = replace(
+        loaded_window._v2_cloud_snapshot,
+        revision="flow:r3",
+        event_sequence=9,
+    )
+    row = model.rows()[0]
+    row.raw_cells["split_amount"] = 28.0
+    row.cells["split_amount"] = "28.00"
+    row.semantic_edit_values["split_amount"] = 28.0
+    metadata = loaded_window._v2_cloud_row_metadata["split-row-1"]
+    metadata["row_revision"] = "3"
+    for field_key in ("split_amount", "project_name", "cost_code"):
+        metadata["field_revisions"][field_key] = "3"
+        metadata["field_mutations"][field_key]["expected_revision"] = "3"
+    runtime.release_mutation.set()
+
+    assert _wait_for_cloud_mutations_to_drain(loaded_window, qapp)
+    row = model.rows()[0]
+    metadata = loaded_window._v2_cloud_row_metadata["split-row-1"]
+    assert [command.expected_revision for command in runtime.mutations] == ["1", "3"]
+    assert row.raw_cells["split_amount"] == 30.0
+    assert row.cells["split_amount"] == "30.00"
+    assert metadata["row_revision"] == "4"
+    assert len(runtime.scopes) == probe.initial_load_count
+    assert not loaded_window._v2_cloud_last_mutation_error
+    assert not loaded_window._v2_cloud_publication_error
+
+
+@pytest.mark.parametrize("second_ack_valid", (True, False))
+def test_rapid_split_amount_acks_are_exactly_once_and_rebase_without_reload(
+    loaded_window,
+    qapp,
+    monkeypatch,
+    second_ack_valid,
+) -> None:
+    from costflow.services.cloud_runtime import canonical_content_hash
+
+    scope = _Scope("acct", "org", "project", "flow")
+
+    class BlockingSplitRuntime(_Runtime):
+        def __init__(self, envelopes):
+            super().__init__(envelopes)
+            self.first_mutation_started = threading.Event()
+            self.release_first_mutation = threading.Event()
+
+        def submit_mutation(self, command):
+            self.mutations.append(command)
+            mutation_number = len(self.mutations)
+            if mutation_number == 1:
+                self.first_mutation_started.set()
+                if not self.release_first_mutation.wait(5.0):
+                    raise RuntimeError("timed out waiting to release first mutation")
+            payload = {
+                "row_id": "split-row-1",
+                "split_amount": float(mutation_number * 10),
+                "revision": mutation_number + 1,
+            }
+            return SimpleNamespace(
+                revision=str(mutation_number + 1),
+                content_hash=(
+                    canonical_content_hash(payload)
+                    if mutation_number == 1 or second_ack_valid
+                    else "not-the-payload-hash"
+                ),
+                event_sequence=7 + mutation_number,
+                payload=payload,
+            )
+
+    runtime = BlockingSplitRuntime({"flow": _editable_flow_envelope(scope)})
+    probe = _prepare_split_amount_edit(
+        loaded_window,
+        qapp,
+        monkeypatch,
+        runtime,
+        scope,
+    )
+    model = _optimistic_split_amount_edit(loaded_window, "10")
+
+    assert _wait_until(qapp, runtime.first_mutation_started.is_set)
+    try:
+        _optimistic_split_amount_edit(loaded_window, "20")
+        assert not _wait_until(
+            qapp,
+            lambda: len(runtime.mutations) > 1,
+            timeout=0.2,
+        )
+    finally:
+        runtime.release_first_mutation.set()
+
+    assert _wait_until(qapp, lambda: len(runtime.mutations) == 2)
+    assert _wait_for_cloud_mutations_to_drain(loaded_window, qapp)
+
+    first, second = runtime.mutations
+    assert [first.expected_revision, second.expected_revision] == ["1", "2"]
+    assert first.idempotency_key == first.client_mutation_id
+    assert second.idempotency_key == second.client_mutation_id
+    assert first.idempotency_key != second.idempotency_key
+    assert [command.payload["new_value"] for command in (first, second)] == [
+        "10",
+        "20",
+    ]
+    final_revision = "3" if second_ack_valid else "2"
+    final_amount = 20.0 if second_ack_valid else 10.0
+    row = model.rows()[0]
+    assert row.raw_cells["split_amount"] == final_amount
+    assert row.cells["split_amount"] == f"{final_amount:.2f}"
+    metadata = loaded_window._v2_cloud_row_metadata["split-row-1"]
+    assert metadata["row_revision"] == final_revision
+    for field_key in ("split_amount", "project_name", "cost_code"):
+        assert metadata["field_revisions"][field_key] == final_revision
+        assert (
+            metadata["field_mutations"][field_key]["expected_revision"]
+            == final_revision
+        )
+    assert metadata["field_revisions"]["include_in_dynamic"] == "cell-r7"
+    assert len(runtime.scopes) == probe.initial_load_count
+    assert len(probe.empty_publications) == probe.initial_empty_count
+    assert loaded_window._v2_cloud_snapshot is probe.initial_snapshot
+    assert bool(loaded_window._v2_cloud_publication_error) is not second_ack_valid
 
 
 def test_cloud_system_display_edit_submits_language_neutral_semantic_value(
@@ -4972,6 +6383,53 @@ def test_cloud_numeric_cells_reach_grid_model_through_column_contracts(loaded_wi
     assert model.data(paid_index, Qt.ItemDataRole.FontRole).bold() is True
 
 
+def test_flow_amount_cloud_edit_metadata_is_admin_only() -> None:
+    snapshot = SimpleNamespace(
+        rows=[
+            {
+                "row_key": "flow-amount-1",
+                "record_id": 7,
+                "values": {"flow_amount": "125.00"},
+                "editable_fields": ["flow_amount"],
+                "field_mutations": {
+                    "flow_amount": {
+                        "operation": "upsert",
+                        "entity_type": "flow_amount_override",
+                        "entity_id": "7",
+                        "field_key": "flow_amount",
+                    }
+                },
+            }
+        ],
+        presentation={"contract": {"field_aliases": {}}},
+        revision="flow:r1",
+    )
+    editor = SimpleNamespace(
+        _v2_hidden_keys=set(),
+        _v2_is_admin_user=lambda: False,
+    )
+    admin = SimpleNamespace(
+        _v2_hidden_keys=set(),
+        _v2_is_admin_user=lambda: True,
+    )
+
+    editor_rows, _flat, editor_metadata = (
+        CloudAuthorityMixin._v2_cloud_grid_rows_with_metadata(
+            editor, snapshot, ViewMode.FLOW
+        )
+    )
+    admin_rows, _flat, admin_metadata = (
+        CloudAuthorityMixin._v2_cloud_grid_rows_with_metadata(
+            admin, snapshot, ViewMode.FLOW
+        )
+    )
+
+    assert "flow_amount" not in editor_rows[0].editable_override
+    assert "flow_amount" not in editor_metadata["flow-amount-1"]["field_mutations"]
+    assert "flow_amount" in admin_rows[0].editable_override
+    assert "flow_amount" in admin_metadata["flow-amount-1"]["field_mutations"]
+
+
 def test_released_flow_wire_url_survives_localized_attachment_display(loaded_window) -> None:
     url = "https://www.larksuite.com/base/authoritative-row"
     snapshot = SimpleNamespace(
@@ -5143,7 +6601,8 @@ def test_flow_hash_accepts_native_and_compatible_runtime_display_rows() -> None:
         "level": 3,
         "cost_code": "04-10-0010",
         "recognized_cost_code": "04-10-0010",
-        "recognized_cost_code_desc": "Concrete",
+        "flow_cost_code_description": "Concrete",
+        "recognized_cost_code_description": "Concrete",
         "payee": "",
         "recognized_vendor_name": "Vendor",
         "project_name": "Project",
@@ -5170,6 +6629,31 @@ def test_flow_hash_accepts_native_and_compatible_runtime_display_rows() -> None:
     assert runtime_values["recognized_cost_code"] == "04-10-0010 Concrete"
     assert runtime_values["_source_recognized_cost_code"] == "04-10-0010"
     assert canonical_flow_content_hash([runtime]) == canonical_flow_content_hash([native])
+
+
+def test_flow_hash_uses_live_english_cost_code_description_not_stale_snapshot() -> None:
+    from costflow.services.cloud_runtime import canonical_flow_content_hash
+
+    base = {
+        "row_key": "detail-1",
+        "row_id": "detail-1",
+        "record_id": 1,
+        "level": 3,
+        "cost_code": "04-10-0010",
+        "recognized_cost_code": "04-10-0010",
+        "flow_cost_code_description": "Concrete",
+        "recognized_cost_code_description": "Concrete",
+    }
+    stale_a = {**base, "recognized_cost_code_desc": "旧中文甲"}
+    stale_b = {**base, "recognized_cost_code_desc": "旧中文乙"}
+    renamed = {
+        **base,
+        "flow_cost_code_description": "Concrete Work",
+        "recognized_cost_code_description": "Concrete Work",
+    }
+
+    assert canonical_flow_content_hash([stale_a]) == canonical_flow_content_hash([stale_b])
+    assert canonical_flow_content_hash([base]) != canonical_flow_content_hash([renamed])
 
 
 def test_cloud_flow_summary_never_falls_back_to_unscoped_legacy_financial_totals() -> None:
@@ -6623,6 +8107,86 @@ def test_rapid_cloud_edits_are_serial_exactly_once_and_refresh_after_queue_drain
     assert first.expected_revision == "field-r1"
     assert second.expected_revision == "field-r2"
     assert first.revision_scope == second.revision_scope == "field"
+
+
+def test_recognized_project_ack_keeps_verified_rows_visible_while_refresh_loads(
+    loaded_window, qapp, monkeypatch
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+
+    class BlockingRefreshRuntime(_Runtime):
+        def __init__(self, envelopes):
+            super().__init__(envelopes)
+            self.refresh_started = threading.Event()
+            self.release_refresh = threading.Event()
+
+        def load_authoritative_snapshot(self, requested_scope):
+            self.scopes.append(requested_scope)
+            if len(self.scopes) > 1:
+                self.refresh_started.set()
+                if not self.release_refresh.wait(5.0):
+                    raise RuntimeError("timed out waiting to release refreshed snapshot")
+            return self.envelopes[requested_scope.view_key]
+
+    runtime = BlockingRefreshRuntime(
+        {"flow": _editable_recognized_project_envelope(scope)}
+    )
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+        mutation_factory=SimpleNamespace,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    verified_snapshot = window._v2_cloud_snapshot
+    verified_row_ids = [
+        row.row_id for row in window._v2_dyn_grid.grid_model().rows()
+    ]
+    empty_publications = []
+    original_publish_empty = window._v2_publish_cloud_empty_state
+
+    def capture_empty_publication(*args, **kwargs):
+        empty_publications.append((args, kwargs))
+        return original_publish_empty(*args, **kwargs)
+
+    monkeypatch.setattr(
+        window,
+        "_v2_publish_cloud_empty_state",
+        capture_empty_publication,
+    )
+
+    try:
+        window._v2_on_cell_edited(
+            "flow-1",
+            "recognized_project_name",
+            "Old",
+            "New",
+        )
+        assert _wait_until(qapp, runtime.refresh_started.is_set)
+        qapp.processEvents()
+
+        assert window._v2_cloud_snapshot is verified_snapshot
+        assert [
+            row.row_id for row in window._v2_dyn_grid.grid_model().rows()
+        ] == verified_row_ids
+        assert empty_publications == []
+    finally:
+        runtime.release_refresh.set()
+
+    assert _wait_until(
+        qapp,
+        lambda: (
+            window.__dict__.get("_v2_cloud_loading_scope") is None
+            and window._v2_cloud_mutation_worker is None
+        ),
+        timeout=8.0,
+    )
 
 
 def test_rapid_cloud_edits_do_not_rebase_a_different_field_revision(
