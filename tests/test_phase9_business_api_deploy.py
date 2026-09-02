@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import phase9_business_api_deploy as deploy  # noqa: E402
+import production_deploy_gate as deploy_gate  # noqa: E402
 from phase9_business_api_deploy import (  # noqa: E402
     _compose_patched,
     _deploy_env_updates,
@@ -21,6 +22,10 @@ from phase9_business_api_deploy import (  # noqa: E402
     _mask_sensitive_diff,
     _upsert_env_lines,
 )
+
+CURRENT_IMAGE = "sha256:" + "a" * 64
+ROLLBACK_IMAGE = "sha256:" + "b" * 64
+BACKUP_TARGET = "9" * 64
 
 
 def _sha256(path: Path) -> str:
@@ -133,6 +138,75 @@ def _write_production_backup_evidence(
         encoding="utf-8",
     )
     return path
+
+
+def _write_deploy_gate(tmp_path: Path) -> tuple[Path, str]:
+    path = tmp_path / "production-deploy-gate.json"
+    payload = {
+        "schema": deploy_gate.SCHEMA,
+        "captured_at": "2026-07-14T01:55:00+00:00",
+        "root_total_bytes": 40 * 1024**3,
+        "root_free_bytes": 23 * 1024**3,
+        "root_usage_percent": 43,
+        "projected_deploy_bytes": 2 * 1024**3,
+        "projected_post_deploy_free_bytes": 21 * 1024**3,
+        "backup_dir_bytes": 200 * 1024**2,
+        "backups": {
+            "hourly": {
+                "kind": "export",
+                "target_sha256": BACKUP_TARGET,
+                "completed_at": "2026-07-14T01:00:00+00:00",
+                "reference": "/opt/costflow/backups/hourly/current.dump",
+                "bytes": 123,
+                "sha256": "4" * 64,
+                "readback_verified": True,
+                "complete": True,
+            },
+            "daily_secondary": {
+                "kind": "export",
+                "target_sha256": BACKUP_TARGET,
+                "completed_at": "2026-07-13T01:30:00+00:00",
+                "reference": "onedrive:CostFlow/daily/current.dump",
+                "bytes": 456,
+                "sha256": "5" * 64,
+                "readback_verified": True,
+                "complete": True,
+            },
+        },
+        "images": {
+            "current": [CURRENT_IMAGE],
+            "rollback": [ROLLBACK_IMAGE],
+            "installed": [CURRENT_IMAGE, ROLLBACK_IMAGE],
+        },
+        "service_images": dict.fromkeys(deploy._MANAGED_PRODUCTION_SERVICES, CURRENT_IMAGE),
+        "rollback_service_images": dict.fromkeys(
+            deploy._MANAGED_PRODUCTION_SERVICES, ROLLBACK_IMAGE
+        ),
+        "ready": True,
+    }
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return path, _sha256(path)
+
+
+def _deploy_gate_kwargs(tmp_path: Path) -> dict[str, object]:
+    path, digest = _write_deploy_gate(tmp_path)
+    return {
+        "production_deploy_gate": path,
+        "expected_production_deploy_gate_sha256": digest,
+        "expected_backup_target_sha256": BACKUP_TARGET,
+        "expected_current_image_ids": {CURRENT_IMAGE},
+        "expected_rollback_image_ids": {ROLLBACK_IMAGE},
+        "expected_business_image_id": CURRENT_IMAGE,
+        "expected_business_rollback_image_id": ROLLBACK_IMAGE,
+    }
+
+
+def _loaded_gate_summary() -> dict[str, object]:
+    return {
+        "images": {"current": [CURRENT_IMAGE], "rollback": [ROLLBACK_IMAGE]},
+        "sha256": "8" * 64,
+        "captured_at": "2026-07-14T01:55:00+00:00",
+    }
 
 
 def _write_public_reopen_evidence(tmp_path: Path) -> Path:
@@ -250,8 +324,7 @@ services:
     assert patched.index("  business_api:") < patched.index("  studio:")
     assert patched.count("  business_api:\n") == 1
     assert (
-        'BUSINESS_API_TRUSTED_PROXY_IPS: "${BUSINESS_API_TRUSTED_PROXY_IPS:-172.18.0.3}"'
-        in patched
+        'BUSINESS_API_TRUSTED_PROXY_IPS: "${BUSINESS_API_TRUSTED_PROXY_IPS:-172.18.0.3}"' in patched
     )
 
 
@@ -269,8 +342,7 @@ services:
     assert 'DIAGNOSTICS_RETENTION_DAYS: "${DIAGNOSTICS_RETENTION_DAYS:-180}"' in patched
     assert 'AUDIT_RETENTION_DAYS: "${AUDIT_RETENTION_DAYS:-3650}"' in patched
     assert (
-        'BUSINESS_API_TRUSTED_PROXY_IPS: "${BUSINESS_API_TRUSTED_PROXY_IPS:-172.18.0.3}"'
-        in patched
+        'BUSINESS_API_TRUSTED_PROXY_IPS: "${BUSINESS_API_TRUSTED_PROXY_IPS:-172.18.0.3}"' in patched
     )
     assert patched.count("  business_api:\n") == 1
     assert _compose_patched(patched) == patched
@@ -288,8 +360,7 @@ services:
 
     assert 'BUSINESS_API_TRUSTED_PROXY_IPS: "172.18.0.30"' not in patched
     assert (
-        'BUSINESS_API_TRUSTED_PROXY_IPS: "${BUSINESS_API_TRUSTED_PROXY_IPS:-172.18.0.3}"'
-        in patched
+        'BUSINESS_API_TRUSTED_PROXY_IPS: "${BUSINESS_API_TRUSTED_PROXY_IPS:-172.18.0.3}"' in patched
     )
     assert _compose_patched(patched) == patched
 
@@ -402,9 +473,7 @@ def test_deploy_env_updates_pick_prod_dsn_and_defaults():
 
 
 def test_trusted_proxy_boundary_is_a_fail_closed_ingress_and_kong_subshell():
-    command = deploy._trusted_proxy_topology_command(
-        "compose -f docker-compose.yml"
-    )
+    command = deploy._trusted_proxy_topology_command("compose -f docker-compose.yml")
     snippet = deploy.NGINX_FORWARDING_SNIPPET.read_text(encoding="utf-8")
 
     assert command.startswith("(set -eu; ")
@@ -424,15 +493,11 @@ def test_trusted_proxy_boundary_is_a_fail_closed_ingress_and_kong_subshell():
     assert "proxy_add_x_forwarded_for" not in snippet
 
 
-def test_trusted_proxy_boundary_executes_with_real_bash_command_substitution(
-    tmp_path, monkeypatch
-):
+def test_trusted_proxy_boundary_executes_with_real_bash_command_substitution(tmp_path, monkeypatch):
     token = hashlib.sha256(str(tmp_path).encode("utf-8")).hexdigest()[:12]
     nginx_path = f"/tmp/costflow-proxy-boundary-{token}.conf"
     monkeypatch.setattr(deploy, "PRODUCTION_NGINX_SITE_PATH", nginx_path)
-    command = deploy._trusted_proxy_topology_command(
-        "compose -f docker-compose.yml"
-    )
+    command = deploy._trusted_proxy_topology_command("compose -f docker-compose.yml")
     script = f"""
 set -eu
 trap 'rm -f {nginx_path}' EXIT
@@ -654,9 +719,13 @@ def test_min_client_floor_apply_changes_only_after_feed_and_reads_back(
         lambda **_kwargs: ({"binding": binding}, feed),
     )
     remote_state = {
-        "env": "ANON_KEY=secret\nMIN_CLIENT_VERSION=2.2.1\n",
+        "env": (
+            f"ANON_KEY=secret\nCOSTFLOW_BUSINESS_IMAGE={CURRENT_IMAGE}\n"
+            "MIN_CLIENT_VERSION=2.2.1\n"
+        ),
     }
     events: list[str] = []
+    ssh_commands: list[str] = []
 
     def read_remote(_values, _path):
         events.append("read-env")
@@ -670,7 +739,23 @@ def test_min_client_floor_apply_changes_only_after_feed_and_reads_back(
         remote_state["env"] = text
 
     def run_ssh(_values, command, *, timeout):
-        if "trusted-proxy-ready" in command:
+        ssh_commands.append(command)
+        if "image inspect --format" in command:
+            stdout = CURRENT_IMAGE + "\n"
+        elif "inspect --format '{{json .}}'" in command:
+            stdout = json.dumps(
+                {
+                    "Image": CURRENT_IMAGE,
+                    "State": {"Running": True},
+                    "HostConfig": {
+                        "LogConfig": {
+                            "Type": "json-file",
+                            "Config": {"max-size": "10m", "max-file": "3"},
+                        }
+                    },
+                }
+            )
+        elif "trusted-proxy-ready" in command:
             events.append("proxy-preflight")
             stdout = "trusted-proxy-ready\n"
         elif "force-recreate" in command:
@@ -690,11 +775,14 @@ def test_min_client_floor_apply_changes_only_after_feed_and_reads_back(
         {
             "PHASE9_SERVER_SUPABASE_DIR": "/srv/supabase/docker",
             "PHASE9_SERVER_COMPOSE_FILE": "docker-compose.yml",
+            "PHASE9_COSTFLOW_BUSINESS_IMAGE": CURRENT_IMAGE,
         },
         prepared_manifest_path=prepared_path,
         feed_promotion_readback_path=feed_path,
         operator_identity="release-operator",
         business_api_base_url="https://api.costflowx.com/business-api",
+        production_deploy_gate=_loaded_gate_summary(),
+        expected_business_image_id=CURRENT_IMAGE,
         read_remote=read_remote,
         copy_remote=copy_remote,
         upload_remote=upload_remote,
@@ -703,6 +791,8 @@ def test_min_client_floor_apply_changes_only_after_feed_and_reads_back(
     )
 
     assert events[:4] == ["read-env", "proxy-preflight", "backup-env", "upload-env"]
+    assert any("--no-build --pull never --force-recreate" in item for item in ssh_commands)
+    assert not any(" up -d --build " in item for item in ssh_commands)
     assert report["schema"] == "costflow.min_client_floor_promotion.v1"
     assert report["ready"] is True
     assert report["binding"] == binding
@@ -738,7 +828,10 @@ def test_min_client_floor_failure_restores_prior_environment(
             },
         ),
     )
-    original = "MIN_CLIENT_VERSION=2.2.1\nPRIVATE_VALUE=must-not-leak\n"
+    original = (
+        f"COSTFLOW_BUSINESS_IMAGE={CURRENT_IMAGE}\n"
+        "MIN_CLIENT_VERSION=2.2.1\nPRIVATE_VALUE=must-not-leak\n"
+    )
     remote_state = {"env": original}
     uploads: list[str] = []
     restarts = 0
@@ -749,10 +842,28 @@ def test_min_client_floor_failure_restores_prior_environment(
 
     def run_ssh(_values, command, *, timeout):
         nonlocal restarts
-        if "trusted-proxy-ready" in command:
+        if "image inspect --format" in command:
+            return subprocess.CompletedProcess([], 0, stdout=CURRENT_IMAGE + "\n", stderr="")
+        if "inspect --format '{{json .}}'" in command:
             return subprocess.CompletedProcess(
-                [], 0, stdout="trusted-proxy-ready\n", stderr=""
+                [],
+                0,
+                stdout=json.dumps(
+                    {
+                        "Image": CURRENT_IMAGE,
+                        "State": {"Running": True},
+                        "HostConfig": {
+                            "LogConfig": {
+                                "Type": "json-file",
+                                "Config": {"max-size": "10m", "max-file": "3"},
+                            }
+                        },
+                    }
+                ),
+                stderr="",
             )
+        if "trusted-proxy-ready" in command:
+            return subprocess.CompletedProcess([], 0, stdout="trusted-proxy-ready\n", stderr="")
         if "force-recreate" in command:
             restarts += 1
         if "printenv MIN_CLIENT_VERSION" in command:
@@ -768,11 +879,14 @@ def test_min_client_floor_failure_restores_prior_environment(
             {
                 "PHASE9_SERVER_SUPABASE_DIR": "/srv/supabase/docker",
                 "PHASE9_SERVER_COMPOSE_FILE": "docker-compose.yml",
+                "PHASE9_COSTFLOW_BUSINESS_IMAGE": CURRENT_IMAGE,
             },
             prepared_manifest_path=prepared_path,
             feed_promotion_readback_path=feed_path,
             operator_identity="release-operator",
             business_api_base_url="https://api.costflowx.com/business-api",
+            production_deploy_gate=_loaded_gate_summary(),
+            expected_business_image_id=CURRENT_IMAGE,
             read_remote=lambda _values, _path: remote_state["env"],
             copy_remote=lambda _values, _source, _destination: None,
             upload_remote=upload_remote,
@@ -856,7 +970,7 @@ def test_release_source_binding_requires_clean_exact_checkout_and_archive(
         )
 
 
-def test_deploy_build_restart_and_readback_are_all_required(
+def test_deploy_prebuilt_restart_and_readback_are_all_required(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     binding = {
@@ -875,7 +989,7 @@ def test_deploy_build_restart_and_readback_are_all_required(
     def fake_ssh(_values, command: str, *, timeout: int = 60):
         commands.append(command)
         if "config --services" in command:
-            stdout = "business_api\ndiagnostics_retention\nkong\n"
+            stdout = "business_api\nprojection_job_executor\ndiagnostics_retention\nkong\n"
         elif "trusted-proxy-ready" in command:
             stdout = "trusted-proxy-ready\n"
         elif "select migration_version" in command:
@@ -895,28 +1009,56 @@ def test_deploy_build_restart_and_readback_are_all_required(
                     json.dumps(
                         {
                             "Id": "container-business",
-                            "Image": "sha256:image-business",
+                            "Image": CURRENT_IMAGE,
                             "Config": {
                                 "Labels": {
                                     "com.docker.compose.service": "business_api",
                                 },
-                                "Env": [
-                                    "BUSINESS_API_TRUSTED_PROXY_IPS=172.18.0.3"
-                                ],
+                                "Env": ["BUSINESS_API_TRUSTED_PROXY_IPS=172.18.0.3"],
                             },
                             "State": {"Running": True},
+                            "HostConfig": {
+                                "LogConfig": {
+                                    "Type": "json-file",
+                                    "Config": {"max-size": "10m", "max-file": "3"},
+                                }
+                            },
+                        }
+                    ),
+                    json.dumps(
+                        {
+                            "Id": "container-projection",
+                            "Image": CURRENT_IMAGE,
+                            "Config": {
+                                "Labels": {
+                                    "com.docker.compose.service": "projection_job_executor",
+                                }
+                            },
+                            "State": {"Running": True},
+                            "HostConfig": {
+                                "LogConfig": {
+                                    "Type": "json-file",
+                                    "Config": {"max-size": "10m", "max-file": "3"},
+                                }
+                            },
                         }
                     ),
                     json.dumps(
                         {
                             "Id": "container-retention",
-                            "Image": "sha256:image-retention",
+                            "Image": CURRENT_IMAGE,
                             "Config": {
                                 "Labels": {
                                     "com.docker.compose.service": "diagnostics_retention",
                                 }
                             },
                             "State": {"Running": True},
+                            "HostConfig": {
+                                "LogConfig": {
+                                    "Type": "json-file",
+                                    "Config": {"max-size": "10m", "max-file": "3"},
+                                }
+                            },
                         }
                     ),
                 ]
@@ -927,10 +1069,11 @@ def test_deploy_build_restart_and_readback_are_all_required(
 
     monkeypatch.setattr(deploy, "_ssh", fake_ssh)
 
-    steps, readback = deploy._deploy_build_restart_readback(
+    steps, readback = deploy._deploy_restart_readback(
         {},
         plan,
         release_source_binding=binding,
+        expected_business_image_id=CURRENT_IMAGE,
     )
 
     assert [step.name for step in steps] == [
@@ -938,31 +1081,31 @@ def test_deploy_build_restart_and_readback_are_all_required(
         "verify:trusted-proxy-topology",
         "migration:apply-042-044",
         "migration:readback",
-        "deploy:build",
         "deploy:quiesce-business-api",
         "upgrade:vendor-match-keys",
         "deploy:restart",
         "readback:trusted-proxy-topology",
         "readback:vendor-match-keys",
-        "readback:release-binding",
+        "evidence:local-release-source",
         "readback:containers",
     ]
-    assert any(" build --pull business_api diagnostics_retention" in item for item in commands)
-    assert any(" up -d --no-deps business_api diagnostics_retention" in item for item in commands)
+    assert not any(" build " in item or "--build" in item for item in commands)
+    assert any(
+        " up -d --no-deps --no-build --pull never business_api "
+        "projection_job_executor diagnostics_retention" in item
+        for item in commands
+    )
     assert any(" restart kong" in item for item in commands)
     assert readback["release_source"] == binding
     assert readback["migration"]["verified"] is True
     assert readback["migration"]["ordered_versions"] == ["042", "043", "044"]
     assert readback["migration"]["schema_identity_count"] == 29
     assert readback["vendor_match_key_upgrade"]["before_restart"]["updated_count"] == 2
-    assert set(readback["services"]) == {"business_api", "diagnostics_retention"}
+    assert set(readback["services"]) == set(deploy._MANAGED_PRODUCTION_SERVICES)
     assert all(item["running"] is True for item in readback["services"].values())
     assert readback["trusted_proxy_verified"] is True
     assert readback["services"]["business_api"]["trusted_proxy_verified"] is True
-    assert (
-        readback["services"]["diagnostics_retention"]["trusted_proxy_verified"]
-        is False
-    )
+    assert readback["services"]["diagnostics_retention"]["trusted_proxy_verified"] is False
 
 
 def test_migration_readback_rejects_missing_044_ledger() -> None:
@@ -1014,7 +1157,7 @@ def test_deploy_failure_reports_stage_and_hashes_without_remote_output(
             return subprocess.CompletedProcess(
                 ["ssh"],
                 0,
-                stdout="business_api\ndiagnostics_retention\n",
+                stdout="business_api\nprojection_job_executor\ndiagnostics_retention\n",
                 stderr="",
             )
         if "trusted-proxy-ready" in command:
@@ -1047,7 +1190,7 @@ def test_deploy_failure_reports_stage_and_hashes_without_remote_output(
     monkeypatch.setattr(deploy, "_ssh", fake_ssh)
 
     with pytest.raises(RuntimeError) as captured:
-        deploy._deploy_build_restart_readback(
+        deploy._deploy_restart_readback(
             {},
             {
                 "server_dir": "/srv/supabase/docker",
@@ -1058,10 +1201,11 @@ def test_deploy_failure_reports_stage_and_hashes_without_remote_output(
                 "tree": "b" * 40,
                 "source_archive_sha256": "c" * 64,
             },
+            expected_business_image_id=CURRENT_IMAGE,
         )
 
     message = str(captured.value)
-    assert "deploy:build" in message
+    assert "deploy:quiesce-business-api" in message
     assert "rc=23" in message
     assert "stdout_sha256=" in message
     assert "stderr_sha256=" in message
@@ -1150,7 +1294,12 @@ def test_apply_preserves_hash_bound_source_and_exact_rollback_commands(
 
     def fake_ssh(_values, command: str, *, timeout: int = 60):
         events.append(f"ssh:{command}")
-        stdout = source_archive_sha256 + "\n" if "sha256sum" in command else ""
+        if "image inspect --format" in command:
+            stdout = CURRENT_IMAGE + "\n"
+        elif "sha256sum" in command:
+            stdout = source_archive_sha256 + "\n"
+        else:
+            stdout = ""
         return subprocess.CompletedProcess(["ssh"], 0, stdout=stdout, stderr="")
 
     monkeypatch.setattr(deploy, "_ssh", fake_ssh)
@@ -1171,8 +1320,8 @@ def test_apply_preserves_hash_bound_source_and_exact_rollback_commands(
     )
     monkeypatch.setattr(
         deploy,
-        "_deploy_build_restart_readback",
-        lambda _values, _plan, *, release_source_binding: (
+        "_deploy_restart_readback",
+        lambda _values, _plan, *, release_source_binding, expected_business_image_id: (
             [deploy._step("deploy:mock", "pass", "mocked")],
             {
                 "release_source": release_source_binding,
@@ -1188,6 +1337,7 @@ def test_apply_preserves_hash_bound_source_and_exact_rollback_commands(
         "PHASE9_SSH_HOST": "server.example",
         "PHASE9_SSH_USER": "operator",
         "PHASE9_SSH_KEY_PATH": str(tmp_path / "id_ed25519"),
+        "PHASE9_COSTFLOW_BUSINESS_IMAGE": CURRENT_IMAGE,
     }
     plan = {
         "server_dir": "/srv/supabase/docker",
@@ -1229,6 +1379,7 @@ def test_apply_preserves_hash_bound_source_and_exact_rollback_commands(
         rollback_evidence_out=rollback_out,
         release_source_binding=release_binding,
         generated_at=datetime(2026, 7, 14, 2, 0, tzinfo=UTC),
+        **_deploy_gate_kwargs(tmp_path),
     )
 
     assert steps
@@ -1245,40 +1396,35 @@ def test_apply_preserves_hash_bound_source_and_exact_rollback_commands(
     assert "docker compose" in rollback["commands"]["restart_remote_shell"]
     assert rollback["trusted_proxy_security_overlay"]["expected_kong_ip"] == "172.18.0.3"
     assert len(rollback["trusted_proxy_security_overlay"]["sha256"]) == 64
-    assert "trusted-proxy-security.override.yml" in rollback["commands"][
-        "restore_remote_shell"
-    ]
+    assert "trusted-proxy-security.override.yml" in rollback["commands"]["restore_remote_shell"]
     assert rollback["commands"]["restart_remote_shell"].count(" -f ") >= 2
     assert "trusted-proxy-ready" in rollback["commands"]["restart_remote_shell"]
-    assert (
-        "printenv BUSINESS_API_TRUSTED_PROXY_IPS"
-        in rollback["commands"]["restart_remote_shell"]
-    )
+    assert "printenv BUSINESS_API_TRUSTED_PROXY_IPS" in rollback["commands"]["restart_remote_shell"]
     restart_command = rollback["commands"]["restart_remote_shell"]
     first_preflight = restart_command.index("test -f /etc/nginx/sites-enabled")
-    service_start = restart_command.index(" up -d --build business_api")
+    service_start = restart_command.index(" up -d --no-deps --no-build --pull never business_api")
     kong_restart = restart_command.index(" restart kong")
     second_postcheck = restart_command.index(
         "test -f /etc/nginx/sites-enabled",
         first_preflight + 1,
     )
-    live_env_readback = restart_command.index(
-        "printenv BUSINESS_API_TRUSTED_PROXY_IPS"
-    )
+    live_env_readback = restart_command.index("printenv BUSINESS_API_TRUSTED_PROXY_IPS")
     assert restart_command.startswith("set -eu && ")
     assert first_preflight < service_start < kong_restart < second_postcheck
     assert second_postcheck < live_env_readback
     assert "phase9_business_api_smoke.py" in " ".join(rollback["commands"]["smoke_local"])
     assert deployment_readback["release_source"] == release_binding
-    assert (
-        f"upload:/srv/supabase/docker/business_api/{deploy._RELEASE_BINDING_REMOTE_NAME}" in events
+    assert "sync:business_api" not in events
+    assert not any(deploy._RELEASE_BINDING_REMOTE_NAME in item for item in events)
+    image_preflight = next(
+        index for index, item in enumerate(events) if "image inspect --format" in item
     )
-    assert events.index("sync:business_api") > next(
-        index for index, item in enumerate(events) if "sha256sum" in item
+    first_remote_write = min(
+        index
+        for index, item in enumerate(events)
+        if item.startswith(("copy:", "upload:"))
     )
-    assert events.index("sync:business_api") > max(
-        index for index, item in enumerate(events) if item.startswith("copy:")
-    )
+    assert image_preflight < first_remote_write
 
 
 def test_apply_rejects_existing_rollback_evidence_before_remote_mutation(
@@ -1336,6 +1482,7 @@ def test_apply_rejects_existing_rollback_evidence_before_remote_mutation(
             production_backup_evidence=production_backup,
             rollback_evidence_out=rollback_out,
             release_source_binding=release_binding,
+            **_deploy_gate_kwargs(tmp_path),
         )
 
     assert mutated is False
@@ -1398,6 +1545,7 @@ def test_apply_rejects_incomplete_production_backup_before_remote_mutation(
             production_backup_evidence=production_backup,
             rollback_evidence_out=rollback_out,
             release_source_binding=release_binding,
+            **_deploy_gate_kwargs(tmp_path),
         )
 
     assert mutated is False

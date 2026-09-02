@@ -52,9 +52,11 @@
 5. **把路由加进 Kong**：照 `kong-route.snippet.yml`，粘到 `volumes/api/kong.yml`
    的 `services:` 下（让客户端通过现有的 8443 TLS 访问，不用开新端口/新证书）。
 
-6. **起服务 + 重载 Kong**：
+6. **从运维机通过受控入口起服务，再重载 Kong**：先在非生产环境构建、
+   测试并把不可变镜像预载到服务器，然后按
+   `docs/STORAGE_LIFECYCLE_RUNBOOK.md` 准备门禁证据并运行：
    ```bash
-   docker compose up -d --build admin_service
+   python scripts/phase9_admin_service_hardening.py --apply ...
    docker compose restart kong
    ```
 

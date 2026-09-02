@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import difflib
 import json
+import re
 import shlex
 import subprocess
 import sys
@@ -36,6 +37,10 @@ from phase9_business_api_deploy import (  # noqa: E402
     _upsert_env_lines,
 )
 from phase9_prepare_env import DEFAULT_ENV_PATH, _parse_env  # noqa: E402
+from production_deploy_gate import (  # noqa: E402
+    clean_image_ids,
+    load_production_deploy_gate,
+)
 
 DEFAULT_PLAN_DIR = ROOT / ".planning" / "2026-07-07-cloud-deploy-cutover"
 DEFAULT_ARTIFACT_DIR = DEFAULT_PLAN_DIR / "artifacts"
@@ -51,6 +56,17 @@ ADMIN_COMPOSE_ENV_LINES = {
         '      ALLOW_PUBLIC_ACCOUNT_REQUESTS: "${ALLOW_PUBLIC_ACCOUNT_REQUESTS:-0}"'
     ),
 }
+ADMIN_IMAGE_ENV_KEY = "PHASE9_ADMIN_SERVICE_IMAGE"
+ADMIN_IMAGE_COMPOSE_LINE = (
+    '    image: "${PHASE9_ADMIN_SERVICE_IMAGE:?PHASE9_ADMIN_SERVICE_IMAGE is required}"'
+)
+ADMIN_LOGGING_LINES = (
+    "    logging:",
+    '      driver: "json-file"',
+    "      options:",
+    '        max-size: "10m"',
+    '        max-file: "3"',
+)
 
 
 @dataclass(frozen=True)
@@ -112,11 +128,52 @@ def _find_environment_bounds(lines: list[str], start: int, end: int) -> tuple[in
     return env_start, env_end
 
 
+def _immutable_admin_image_reference(values: dict[str, str]) -> str:
+    reference = (values.get(ADMIN_IMAGE_ENV_KEY) or "").strip()
+    if not reference or not (
+        re.fullmatch(r"sha256:[0-9a-f]{64}", reference)
+        or re.fullmatch(r"[A-Za-z0-9._/-]+@sha256:[0-9a-f]{64}", reference)
+    ):
+        raise RuntimeError("PHASE9_ADMIN_SERVICE_IMAGE must be an immutable sha256 image reference")
+    return reference
+
+
+def _replace_service_build_with_required_image(lines: list[str], start: int, end: int) -> list[str]:
+    updated = list(lines)
+    build_start = next(
+        (index for index in range(start + 1, end) if updated[index].startswith("    build:")),
+        None,
+    )
+    if build_start is not None:
+        build_end = build_start + 1
+        while build_end < end:
+            line = updated[build_end]
+            if line.strip() and len(line) - len(line.lstrip()) <= 4:
+                break
+            build_end += 1
+        del updated[build_start:build_end]
+        end -= build_end - build_start
+    image_indexes = [
+        index for index in range(start + 1, end) if updated[index].startswith("    image:")
+    ]
+    if image_indexes:
+        updated[image_indexes[0]] = ADMIN_IMAGE_COMPOSE_LINE
+        for index in reversed(image_indexes[1:]):
+            del updated[index]
+    else:
+        updated.insert(start + 1, ADMIN_IMAGE_COMPOSE_LINE)
+    return updated
+
+
 def _compose_admin_service_patched(text: str) -> str:
     lines = text.splitlines()
     bounds = _find_service_bounds(lines, "admin_service")
     if bounds is None:
         raise RuntimeError("admin_service service block not found in compose")
+    service_start, service_end = bounds
+    lines = _replace_service_build_with_required_image(lines, service_start, service_end)
+    bounds = _find_service_bounds(lines, "admin_service")
+    assert bounds is not None
     service_start, service_end = bounds
     env_bounds = _find_environment_bounds(lines, service_start, service_end)
     if env_bounds is None:
@@ -137,6 +194,29 @@ def _compose_admin_service_patched(text: str) -> str:
             else:
                 lines.insert(insert_at, rendered)
                 insert_at += 1
+    bounds = _find_service_bounds(lines, "admin_service")
+    assert bounds is not None
+    service_start, service_end = bounds
+    logging_start = next(
+        (
+            index
+            for index in range(service_start + 1, service_end)
+            if lines[index].rstrip() == "    logging:"
+        ),
+        None,
+    )
+    if logging_start is not None:
+        logging_end = logging_start + 1
+        while logging_end < service_end:
+            candidate = lines[logging_end]
+            if candidate.strip() and len(candidate) - len(candidate.lstrip()) <= 4:
+                break
+            logging_end += 1
+        del lines[logging_start:logging_end]
+    bounds = _find_service_bounds(lines, "admin_service")
+    assert bounds is not None
+    _, service_end = bounds
+    lines[service_end:service_end] = list(ADMIN_LOGGING_LINES)
     output = "\n".join(lines)
     if text.endswith("\n") or not output.endswith("\n"):
         output += "\n"
@@ -166,19 +246,26 @@ def _sync_admin_service_dir(values: dict[str, str]) -> None:
             tar_proc.stdout.close()
         tar_proc.wait(timeout=60)
     if ssh_proc.returncode != 0:
-        raise RuntimeError((ssh_proc.stderr or ssh_proc.stdout or "").strip() or "cannot sync admin_service")
+        raise RuntimeError(
+            (ssh_proc.stderr or ssh_proc.stdout or "").strip() or "cannot sync admin_service"
+        )
 
 
 def build_plan(values: dict[str, str]) -> dict[str, Any]:
     paths = _remote_paths(values)
+    image_reference = _immutable_admin_image_reference(values)
     env_text = _read_remote_text(values, paths["env_path"])
     compose_text = _read_remote_text(values, paths["compose_path"])
-    env_new = _upsert_env_lines(env_text, ADMIN_SERVICE_ENV_DEFAULTS)
+    env_new = _upsert_env_lines(
+        env_text,
+        {**ADMIN_SERVICE_ENV_DEFAULTS, ADMIN_IMAGE_ENV_KEY: image_reference},
+    )
     compose_new = _compose_admin_service_patched(compose_text)
     env_changed = env_new != env_text
     compose_changed = compose_new != compose_text
     return {
         **paths,
+        "admin_image_reference": image_reference,
         "env_changed": env_changed,
         "compose_changed": compose_changed,
         "env_diff": "".join(
@@ -219,7 +306,9 @@ done
 """
     completed = _ssh(values, remote, timeout=80)
     if completed.returncode != 0:
-        raise RuntimeError((completed.stderr or completed.stdout or "").strip() or "remote probes failed")
+        raise RuntimeError(
+            (completed.stderr or completed.stdout or "").strip() or "remote probes failed"
+        )
     result: dict[str, str] = {}
     for line in completed.stdout.splitlines():
         if "=" in line:
@@ -228,67 +317,273 @@ done
     return result
 
 
-def apply_plan(values: dict[str, str], plan: dict[str, Any]) -> list[StepResult]:
+def apply_plan(
+    values: dict[str, str],
+    plan: dict[str, Any],
+    *,
+    production_deploy_gate: Path,
+    expected_production_deploy_gate_sha256: str,
+    expected_backup_target_sha256: str,
+    expected_current_image_ids: set[str],
+    expected_rollback_image_ids: set[str],
+    expected_admin_image_id: str,
+    expected_admin_rollback_image_id: str,
+    generated_at: datetime | None = None,
+) -> list[StepResult]:
     steps: list[StepResult] = []
-    timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    created_at = generated_at or datetime.now(UTC)
+    if created_at.tzinfo is None:
+        raise ValueError("generated_at must include a timezone")
+    created_at = created_at.astimezone(UTC)
+    timestamp = created_at.strftime("%Y%m%dT%H%M%SZ")
     env_path = str(plan["env_path"])
     compose_path = str(plan["compose_path"])
     server_dir = str(plan["server_dir"])
     compose_file = str(plan["compose_file"])
-
-    _sync_admin_service_dir(values)
-    steps.append(_step("sync:admin_service", "pass", "admin_service directory synced to server"))
-
-    if plan["env_changed"]:
-        backup = f"{env_path}.bak-phase9-admin-hardening-{timestamp}"
-        _copy_remote_file(values, env_path, backup)
-        _upload_text(values, str(plan["env_new"]), env_path)
-        steps.append(_step("patch:env", "pass", f"updated remote env with backup {backup}"))
-    else:
-        steps.append(_step("patch:env", "skip", "remote env already has Phase 9A admin flags"))
-
-    if plan["compose_changed"]:
-        backup = f"{compose_path}.bak-phase9-admin-hardening-{timestamp}"
-        _copy_remote_file(values, compose_path, backup)
-        _upload_text(values, str(plan["compose_new"]), compose_path)
-        steps.append(_step("patch:compose", "pass", f"updated compose with backup {backup}"))
-    else:
-        steps.append(_step("patch:compose", "skip", "compose already has Phase 9A admin flags"))
-
-    verify = _ssh(
+    approved_admin_image = next(
+        iter(clean_image_ids([expected_admin_image_id], field="expected admin image"))
+    )
+    approved_admin_rollback_image = next(
+        iter(
+            clean_image_ids(
+                [expected_admin_rollback_image_id], field="expected admin rollback image"
+            )
+        )
+    )
+    gate = load_production_deploy_gate(
+        production_deploy_gate,
+        expected_sha256=expected_production_deploy_gate_sha256,
+        expected_current_image_ids=expected_current_image_ids,
+        expected_rollback_image_ids=expected_rollback_image_ids,
+        required_service_images={"admin_service": approved_admin_image},
+        required_rollback_service_images={
+            "admin_service": approved_admin_rollback_image
+        },
+        expected_backup_target_sha256=expected_backup_target_sha256,
+        now=created_at,
+    )
+    steps.append(
+        _step(
+            "verify:production-deploy-gate",
+            "pass",
+            "disk, backup freshness and exact current/rollback images are ready",
+        )
+    )
+    image_reference = str(plan["admin_image_reference"])
+    inspect_image = _ssh(
         values,
-        f"cd {shlex.quote(server_dir)} && {_docker_cmd(f'compose -f {shlex.quote(compose_file)} config --services')}",
+        _docker_cmd("image inspect --format '{{.Id}}' " + shlex.quote(image_reference)),
         timeout=120,
     )
-    if verify.returncode != 0:
-        raise RuntimeError((verify.stderr or verify.stdout or "").strip() or "compose verification failed")
-    steps.append(_step("verify:compose", "pass", "docker compose config --services succeeded"))
-
-    restart = _ssh(
-        values,
-        f"cd {shlex.quote(server_dir)} && {_docker_cmd(f'compose -f {shlex.quote(compose_file)} up -d --build admin_service')}",
-        timeout=240,
+    image_rows = [row.strip().lower() for row in inspect_image.stdout.splitlines() if row.strip()]
+    if inspect_image.returncode != 0 or image_rows != [approved_admin_image]:
+        raise RuntimeError("prebuilt admin image does not match the approved image")
+    steps.append(
+        _step(
+            "verify:prebuilt-admin-image",
+            "pass",
+            "immutable image reference resolves to the approved current image",
+        )
     )
-    if restart.returncode != 0:
-        raise RuntimeError((restart.stderr or restart.stdout or "").strip() or "admin_service rebuild failed")
-    steps.append(_step("restart:admin_service", "pass", "admin_service rebuilt and restarted"))
+    rollback_inspect = _ssh(
+        values,
+        _docker_cmd(
+            "image inspect --format '{{.Id}}' "
+            + shlex.quote(approved_admin_rollback_image)
+        ),
+        timeout=120,
+    )
+    rollback_rows = [
+        row.strip().lower()
+        for row in rollback_inspect.stdout.splitlines()
+        if row.strip()
+    ]
+    if rollback_inspect.returncode != 0 or rollback_rows != [
+        approved_admin_rollback_image
+    ]:
+        raise RuntimeError("prebuilt admin rollback image is unavailable")
+    steps.append(
+        _step(
+            "verify:prebuilt-admin-rollback",
+            "pass",
+            "admin_service rollback is bound to an available approved image",
+        )
+    )
 
-    probes = _probe_remote(values, server_dir)
-    expected = {
-        "/admin-api/docs": "404",
-        "/admin-api/openapi.json": "404",
-        "/admin-api/account-requests": "404",
-        "/admin-api/admin/users": "401",
-        "/business-api/version": "426",
-    }
-    mismatches = [f"{path}={probes.get(path)} expected {code}" for path, code in expected.items() if probes.get(path) != code]
-    if mismatches:
-        raise RuntimeError("post-hardening probes failed: " + "; ".join(mismatches))
-    steps.append(_step("verify:http", "pass", "admin docs/account-requests closed and version gate intact"))
+    env_backup = f"{env_path}.bak-phase9-admin-hardening-{timestamp}"
+    compose_backup = f"{compose_path}.bak-phase9-admin-hardening-{timestamp}"
+    changed = False
+    try:
+        if plan["env_changed"]:
+            _copy_remote_file(values, env_path, env_backup)
+            _upload_text(values, str(plan["env_new"]), env_path)
+            changed = True
+            steps.append(
+                _step("patch:env", "pass", f"updated remote env with backup {env_backup}")
+            )
+        else:
+            steps.append(
+                _step("patch:env", "skip", "remote env already has Phase 9A admin flags")
+            )
+
+        if plan["compose_changed"]:
+            _copy_remote_file(values, compose_path, compose_backup)
+            _upload_text(values, str(plan["compose_new"]), compose_path)
+            changed = True
+            steps.append(
+                _step(
+                    "patch:compose",
+                    "pass",
+                    f"updated compose with backup {compose_backup}",
+                )
+            )
+        else:
+            steps.append(
+                _step("patch:compose", "skip", "compose already has Phase 9A admin flags")
+            )
+
+        compose = f"compose -f {shlex.quote(compose_file)}"
+        verify = _ssh(
+            values,
+            f"cd {shlex.quote(server_dir)} && {_docker_cmd(f'{compose} config --services')}",
+            timeout=120,
+        )
+        if verify.returncode != 0:
+            raise RuntimeError("compose verification failed")
+        steps.append(
+            _step("verify:compose", "pass", "docker compose config --services succeeded")
+        )
+
+        changed = True
+        restart = _ssh(
+            values,
+            f"cd {shlex.quote(server_dir)} && "
+            f"{_docker_cmd(f'{compose} up -d --no-deps --no-build --pull never admin_service')}",
+            timeout=240,
+        )
+        if restart.returncode != 0:
+            raise RuntimeError("admin_service restart failed")
+        steps.append(
+            _step("restart:admin_service", "pass", "prebuilt admin_service restarted")
+        )
+
+        runtime_command = (
+            f"cd {shlex.quote(server_dir)} && "
+            f"cid=$( {_docker_cmd(f'{compose} ps -q admin_service')} ); "
+            'test -n "$cid" && '
+            + _docker_cmd("inspect --format '{{json .}}' \"$cid\"")
+        )
+        runtime = _ssh(values, runtime_command, timeout=120)
+        try:
+            runtime_payload = json.loads(runtime.stdout)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError("admin_service runtime readback is invalid") from exc
+        if not isinstance(runtime_payload, dict):
+            raise RuntimeError("admin_service runtime readback is invalid")
+        host_config = (
+            runtime_payload.get("HostConfig")
+        )
+        log_config = host_config.get("LogConfig") if isinstance(host_config, dict) else {}
+        options = log_config.get("Config") if isinstance(log_config, dict) else {}
+        if (
+            runtime.returncode != 0
+            or runtime_payload.get("Image") != approved_admin_image
+            or runtime_payload.get("State", {}).get("Running") is not True
+            or log_config.get("Type") != "json-file"
+            or options.get("max-size") != "10m"
+            or str(options.get("max-file")) != "3"
+        ):
+            raise RuntimeError("admin_service runtime identity or log rotation is incorrect")
+        steps.append(
+            _step(
+                "verify:runtime",
+                "pass",
+                "approved admin image is running with 10m x 3 log rotation",
+            )
+        )
+
+        probes = _probe_remote(values, server_dir)
+        expected = {
+            "/admin-api/docs": "404",
+            "/admin-api/openapi.json": "404",
+            "/admin-api/account-requests": "404",
+            "/admin-api/admin/users": "401",
+            "/business-api/version": "426",
+        }
+        mismatches = [
+            f"{path}={probes.get(path)} expected {code}"
+            for path, code in expected.items()
+            if probes.get(path) != code
+        ]
+        if mismatches:
+            raise RuntimeError("post-hardening probes failed: " + "; ".join(mismatches))
+        steps.append(
+            _step(
+                "verify:http",
+                "pass",
+                "admin docs/account-requests closed and version gate intact",
+            )
+        )
+    except Exception as exc:
+        if not changed:
+            raise
+        rollback_errors: list[str] = []
+        try:
+            if plan["env_changed"]:
+                _copy_remote_file(values, env_backup, env_path)
+            if plan["compose_changed"]:
+                _copy_remote_file(values, compose_backup, compose_path)
+            overlay_path = f"{server_dir}/.costflow-admin-rollback-{timestamp}.yml"
+            overlay = (
+                "services:\n"
+                "  admin_service:\n"
+                f'    image: "{approved_admin_rollback_image}"\n'
+                "    logging:\n"
+                '      driver: "json-file"\n'
+                "      options:\n"
+                '        max-size: "10m"\n'
+                '        max-file: "3"\n'
+            )
+            _upload_text(values, overlay, overlay_path)
+            rollback_compose = (
+                f"compose -f {shlex.quote(compose_file)} "
+                f"-f {shlex.quote(overlay_path)}"
+            )
+            rollback = _ssh(
+                values,
+                f"cd {shlex.quote(server_dir)} && "
+                f"{_docker_cmd(f'{rollback_compose} up -d --no-deps --no-build --pull never admin_service')} && "
+                f"cid=$( {_docker_cmd(f'{rollback_compose} ps -q admin_service')} ) && "
+                'test -n "$cid" && '
+                f"test \"$( {_docker_cmd('inspect --format \'{{.Image}}\' \"$cid\"')} )\" = "
+                f"{shlex.quote(approved_admin_rollback_image)}",
+                timeout=240,
+            )
+            if rollback.returncode != 0:
+                rollback_errors.append("rollback_restart_failed")
+        except Exception:  # noqa: BLE001 - report recovery state without secrets
+            rollback_errors.append("rollback_files_or_restart_failed")
+        if rollback_errors:
+            raise RuntimeError(
+                "admin_service deployment failed and rollback was incomplete: "
+                + ",".join(rollback_errors)
+            ) from None
+        raise RuntimeError(
+            "admin_service deployment failed; prior files restored and approved rollback image started"
+        ) from exc
+    steps.append(
+        _step(
+            "evidence:production-deploy-gate",
+            "pass",
+            f"validated immutable gate {gate['sha256']}",
+        )
+    )
     return steps
 
 
-def _report(mode: str, steps: list[StepResult], plan: dict[str, Any] | None, error: str = "") -> dict[str, Any]:
+def _report(
+    mode: str, steps: list[StepResult], plan: dict[str, Any] | None, error: str = ""
+) -> dict[str, Any]:
     return {
         "generated_at": datetime.now(UTC).isoformat(),
         "mode": mode,
@@ -308,6 +603,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--path", type=Path, default=DEFAULT_ENV_PATH)
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--json-out", type=Path, default=None)
+    parser.add_argument("--production-deploy-gate", type=Path, default=None)
+    parser.add_argument("--expected-production-deploy-gate-sha256", default="")
+    parser.add_argument("--expected-backup-target-sha256", default="")
+    parser.add_argument("--expected-current-image-id", action="append", default=[])
+    parser.add_argument("--expected-rollback-image-id", action="append", default=[])
+    parser.add_argument("--expected-admin-image-id", default="")
+    parser.add_argument("--expected-admin-rollback-image-id", default="")
     args = parser.parse_args(argv)
 
     values = _parse_env(args.path)
@@ -328,7 +630,36 @@ def main(argv: list[str] | None = None) -> int:
             ]
         )
         if args.apply:
-            steps.extend(apply_plan(values, plan))
+            expected_admin_image_id = next(
+                iter(clean_image_ids([args.expected_admin_image_id], field="expected admin image"))
+            )
+            expected_admin_rollback_image_id = next(
+                iter(
+                    clean_image_ids(
+                        [args.expected_admin_rollback_image_id],
+                        field="expected admin rollback image",
+                    )
+                )
+            )
+            steps.extend(
+                apply_plan(
+                    values,
+                    plan,
+                    production_deploy_gate=args.production_deploy_gate,
+                    expected_production_deploy_gate_sha256=(
+                        args.expected_production_deploy_gate_sha256
+                    ),
+                    expected_backup_target_sha256=args.expected_backup_target_sha256,
+                    expected_current_image_ids=clean_image_ids(
+                        args.expected_current_image_id, field="expected current"
+                    ),
+                    expected_rollback_image_ids=clean_image_ids(
+                        args.expected_rollback_image_id, field="expected rollback"
+                    ),
+                    expected_admin_image_id=expected_admin_image_id,
+                    expected_admin_rollback_image_id=expected_admin_rollback_image_id,
+                )
+            )
         else:
             steps.append(_step("apply", "skip", "dry-run only; no remote files were changed"))
     except Exception as exc:  # noqa: BLE001 - evidence should capture the operational blocker.

@@ -4,6 +4,7 @@
 #
 # Required remote env:
 #   BUSINESS_DB_DSN                         authoritative Postgres DSN
+#   COSTFLOW_BUSINESS_IMAGE                 preloaded immutable image reference
 # Optional remote env / literals:
 #   MIN_CLIENT_VERSION                      defaults to 2.2.1
 #   BUSINESS_API_ENABLE_DOCS                defaults to 0
@@ -20,9 +21,7 @@
 
 services:
   business_api:
-    build:
-      context: .
-      dockerfile: business_api/Dockerfile
+    image: "${COSTFLOW_BUSINESS_IMAGE:?COSTFLOW_BUSINESS_IMAGE is required}"
     container_name: costflow-business-api
     restart: always
     environment:
@@ -43,11 +42,12 @@ services:
       AUDIT_RETENTION_DAYS: "${AUDIT_RETENTION_DAYS:-3650}"
     expose:
       - "8080"
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
 
   projection_job_executor:
-    build:
-      context: .
-      dockerfile: business_api/Dockerfile
+    image: "${COSTFLOW_BUSINESS_IMAGE:?COSTFLOW_BUSINESS_IMAGE is required}"
     container_name: costflow-projection-job-executor
     command:
       - python
@@ -60,11 +60,12 @@ services:
       BUSINESS_DB_DSN: "${BUSINESS_DB_DSN}"
       BUSINESS_API_POSTGRES_ASYNC_POOL_MAX_SIZE: "${BUSINESS_API_POSTGRES_ASYNC_POOL_MAX_SIZE:-8}"
       BUSINESS_API_POSTGRES_ASYNC_POOL_TIMEOUT_SECONDS: "${BUSINESS_API_POSTGRES_ASYNC_POOL_TIMEOUT_SECONDS:-5}"
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
 
   diagnostics_retention:
-    build:
-      context: .
-      dockerfile: business_api/Dockerfile
+    image: "${COSTFLOW_BUSINESS_IMAGE:?COSTFLOW_BUSINESS_IMAGE is required}"
     command:
       - python
       - -m
@@ -87,3 +88,6 @@ services:
     deploy:
       resources:
         limits: {cpus: "0.25", memory: 256M, pids: 64}
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}

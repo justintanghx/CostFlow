@@ -111,6 +111,24 @@ Failure to read the evidence is failure of the preflight. It does not authorize
 creating another backup framework, weakening the gate, or deleting historical
 files.
 
+Before either retained production deploy entry is run with `--apply`, capture a
+read-only `costflow.production_deploy_gate.v1` JSON document and approve its
+exact SHA-256. The document binds a capture time, root total/free/usage,
+projected deployment bytes, `/opt/costflow/backups` bytes, completed hourly and
+daily-secondary references, exact current/rollback/installed image-ID sets, and
+the current and rollback image ID for every service being changed. Every backup
+record carries the approved SHA-256 fingerprint of the exact production database
+target. An export record also includes non-zero bytes, SHA-256, and successful
+readback; a provider record instead includes provider name, backup ID, and the
+provider's verified-completion state. Validate it with
+`scripts/production_deploy_gate.py`; evidence older than 10 minutes is rejected.
+
+The deployment entries require the same evidence path/hash and the same exact
+image IDs. They accept only a preloaded full `sha256:<image-id>` or
+`repository@sha256:<digest>` reference, use Compose `--no-build --pull never`,
+and read back the running image plus `json-file` rotation of `10m` x `3`. A
+failed readback is a failed deployment, not permission to build on production.
+
 ## 7. Replacing the development computer
 
 1. Recover repository access through the separately managed credential process.

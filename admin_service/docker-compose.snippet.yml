@@ -1,5 +1,6 @@
-# Add this service to the Supabase docker-compose.yml (under `services:`), then
-# `docker compose up -d admin_service`. It joins the same network so it can reach
+# Production requires PHASE9_ADMIN_SERVICE_IMAGE to identify a preloaded,
+# immutable image. Add this service under `services:` and deploy it only through
+# the hardening script. It joins the same network so it can reach
 # Kong at http://kong:8000. Clients reach it through Kong's TLS at /admin-api/
 # (see kong-route.snippet.yml + README.md).
 #
@@ -9,7 +10,7 @@
 #                       so the very first admin works before any role is written.
 
   admin_service:
-    build: ./admin_service
+    image: "${PHASE9_ADMIN_SERVICE_IMAGE:?PHASE9_ADMIN_SERVICE_IMAGE is required}"
     container_name: costflow-admin
     restart: always
     environment:
@@ -21,3 +22,8 @@
       ALLOW_PUBLIC_ACCOUNT_REQUESTS: "${ALLOW_PUBLIC_ACCOUNT_REQUESTS:-0}"
     expose:
       - "8080"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

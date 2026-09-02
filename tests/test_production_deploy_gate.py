@@ -1,0 +1,203 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from production_deploy_gate import (  # noqa: E402
+    SCHEMA,
+    load_production_deploy_gate,
+    validate_production_deploy_gate,
+)
+
+NOW = datetime(2026, 9, 2, 8, 0, tzinfo=UTC)
+CURRENT = "sha256:" + "a" * 64
+ROLLBACK = "sha256:" + "b" * 64
+BACKUP_TARGET = "9" * 64
+
+
+def _payload() -> dict[str, object]:
+    return {
+        "schema": SCHEMA,
+        "captured_at": "2026-09-02T07:55:00+00:00",
+        "root_total_bytes": 40 * 1024**3,
+        "root_free_bytes": 23 * 1024**3,
+        "root_usage_percent": 43,
+        "projected_deploy_bytes": 2 * 1024**3,
+        "projected_post_deploy_free_bytes": 21 * 1024**3,
+        "backup_dir_bytes": 200 * 1024**2,
+        "backups": {
+            "hourly": {
+                "kind": "export",
+                "target_sha256": BACKUP_TARGET,
+                "completed_at": "2026-09-02T07:00:00+00:00",
+                "reference": "/opt/costflow/backups/hourly/current.dump",
+                "bytes": 123,
+                "sha256": "1" * 64,
+                "readback_verified": True,
+                "complete": True,
+            },
+            "daily_secondary": {
+                "kind": "export",
+                "target_sha256": BACKUP_TARGET,
+                "completed_at": "2026-09-02T01:30:00+00:00",
+                "reference": "onedrive:CostFlow/daily/current.dump",
+                "bytes": 456,
+                "sha256": "2" * 64,
+                "readback_verified": True,
+                "complete": True,
+            },
+        },
+        "images": {
+            "current": [CURRENT],
+            "rollback": [ROLLBACK],
+            "installed": [CURRENT, ROLLBACK],
+        },
+        "service_images": {"business_api": CURRENT},
+        "rollback_service_images": {"business_api": ROLLBACK},
+        "ready": True,
+    }
+
+
+def test_gate_accepts_fresh_exact_disk_backup_and_image_evidence() -> None:
+    result = validate_production_deploy_gate(
+        _payload(),
+        expected_current_image_ids=[CURRENT],
+        expected_rollback_image_ids=[ROLLBACK],
+        required_service_images={"business_api": CURRENT},
+        required_rollback_service_images={"business_api": ROLLBACK},
+        expected_backup_target_sha256=BACKUP_TARGET,
+        now=NOW,
+    )
+
+    assert result["ready"] is True
+    assert result["images"]["installed"] == [CURRENT, ROLLBACK]
+
+
+def test_gate_accepts_verified_provider_backup_record_without_dump_hash() -> None:
+    payload = _payload()
+    payload["backups"]["hourly"] = {
+        "kind": "provider_record",
+        "target_sha256": BACKUP_TARGET,
+        "completed_at": "2026-09-02T07:00:00+00:00",
+        "reference": "tencent:backup/snapshot-123",
+        "provider": "tencent-cloud",
+        "backup_id": "snapshot-123",
+        "provider_verified": True,
+        "complete": True,
+    }
+
+    result = validate_production_deploy_gate(
+        payload,
+        expected_current_image_ids=[CURRENT],
+        expected_rollback_image_ids=[ROLLBACK],
+        required_service_images={"business_api": CURRENT},
+        required_rollback_service_images={"business_api": ROLLBACK},
+        expected_backup_target_sha256=BACKUP_TARGET,
+        now=NOW,
+    )
+    assert result["backups"]["hourly"]["kind"] == "provider_record"
+
+
+def test_gate_rejects_backup_for_a_different_production_target() -> None:
+    payload = _payload()
+    payload["backups"]["hourly"]["target_sha256"] = "8" * 64
+
+    with pytest.raises(ValueError, match="approved production target"):
+        validate_production_deploy_gate(
+            payload,
+            expected_current_image_ids=[CURRENT],
+            expected_rollback_image_ids=[ROLLBACK],
+            required_service_images={"business_api": CURRENT},
+            required_rollback_service_images={"business_api": ROLLBACK},
+            expected_backup_target_sha256=BACKUP_TARGET,
+            now=NOW,
+        )
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("root_free_bytes", 14 * 1024**3, "root filesystem"),
+        ("root_usage_percent", 66, "root filesystem"),
+        ("projected_post_deploy_free_bytes", 11 * 1024**3, "inconsistent"),
+        ("backup_dir_bytes", 4 * 1024**3, "exceeds 3 GiB"),
+    ],
+)
+def test_gate_rejects_storage_failures(field: str, value: int, message: str) -> None:
+    payload = _payload()
+    payload[field] = value
+    with pytest.raises(ValueError, match=message):
+        validate_production_deploy_gate(
+            payload,
+            expected_current_image_ids=[CURRENT],
+            expected_rollback_image_ids=[ROLLBACK],
+            required_service_images={"business_api": CURRENT},
+            required_rollback_service_images={"business_api": ROLLBACK},
+            expected_backup_target_sha256=BACKUP_TARGET,
+            now=NOW,
+        )
+
+
+def test_gate_rejects_stale_backup_and_wrong_rollback() -> None:
+    payload = _payload()
+    payload["backups"]["hourly"]["completed_at"] = "2026-09-02T05:00:00+00:00"
+    with pytest.raises(ValueError, match="hourly evidence is stale"):
+        validate_production_deploy_gate(
+            payload,
+            expected_current_image_ids=[CURRENT],
+            expected_rollback_image_ids=[ROLLBACK],
+            required_service_images={"business_api": CURRENT},
+            required_rollback_service_images={"business_api": ROLLBACK},
+            expected_backup_target_sha256=BACKUP_TARGET,
+            now=NOW,
+        )
+
+    payload = _payload()
+    with pytest.raises(ValueError, match="does not match approval"):
+        validate_production_deploy_gate(
+            payload,
+            expected_current_image_ids=[CURRENT],
+            expected_rollback_image_ids=["sha256:" + "c" * 64],
+            required_service_images={"business_api": CURRENT},
+            required_rollback_service_images={"business_api": ROLLBACK},
+            expected_backup_target_sha256=BACKUP_TARGET,
+            now=NOW,
+        )
+
+
+def test_loader_binds_exact_evidence_bytes(tmp_path: Path) -> None:
+    path = tmp_path / "gate.json"
+    path.write_text(json.dumps(_payload()), encoding="utf-8")
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+
+    result = load_production_deploy_gate(
+        path,
+        expected_sha256=digest,
+        expected_current_image_ids=[CURRENT],
+        expected_rollback_image_ids=[ROLLBACK],
+        required_service_images={"business_api": CURRENT},
+        required_rollback_service_images={"business_api": ROLLBACK},
+        expected_backup_target_sha256=BACKUP_TARGET,
+        now=NOW,
+    )
+    assert result["sha256"] == digest
+
+    with pytest.raises(ValueError, match="do not match approved"):
+        load_production_deploy_gate(
+            path,
+            expected_sha256="d" * 64,
+            expected_current_image_ids=[CURRENT],
+            expected_rollback_image_ids=[ROLLBACK],
+            required_service_images={"business_api": CURRENT},
+            required_rollback_service_images={"business_api": ROLLBACK},
+            expected_backup_target_sha256=BACKUP_TARGET,
+            now=NOW,
+        )
