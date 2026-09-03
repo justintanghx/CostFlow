@@ -83,7 +83,9 @@ from .repository import (
     _report_generated_at,
     _report_snapshot_version,
     _report_summary,
+    _source_import_payload_with_response,
     _source_import_request_payload,
+    _source_import_response_from_payload,
     _source_meta_record,
     _stored_source_import_request_payload,
     _trusted_compute_job_project_ids,
@@ -1369,6 +1371,9 @@ class PostgresBusinessRepository:
             if isinstance(payload_raw, dict)
             else json.loads(str(payload_raw or "{}"))
         )
+        stored_response = _source_import_response_from_payload(payload)
+        if stored_response is not None:
+            return stored_response
         impact_raw = row["impact"] or {}
         impact = ImpactRule(
             **(
@@ -2185,23 +2190,30 @@ class PostgresBusinessRepository:
                                 Jsonb(job_request_scope),
                             ),
                         )
-        return SourceImportResponse(
-            revision=next_revision,
-            source_kind=body.source_kind,
-            source_key=SOURCE_RAMP,
-            source_batch_id=source_batch_id,
-            rows_imported=rows_imported,
-            rows_skipped=body.rows_skipped,
-            source_meta=source_meta,
-            operation_id=operation_id,
-            diagnostics_id=diagnostics_id,
-            impacted=impact,
-            queued_jobs=queued_jobs,
-            business_changed=business_changed,
-            receipt_status=receipt_status,
-            ramp_reconciliation=receipt,
-            authoritative_readback=authoritative_readback,
-        )
+                response = SourceImportResponse(
+                    revision=next_revision,
+                    source_kind=body.source_kind,
+                    source_key=SOURCE_RAMP,
+                    source_batch_id=source_batch_id,
+                    rows_imported=rows_imported,
+                    rows_skipped=body.rows_skipped,
+                    source_meta=source_meta,
+                    operation_id=operation_id,
+                    diagnostics_id=diagnostics_id,
+                    impacted=impact,
+                    queued_jobs=queued_jobs,
+                    business_changed=business_changed,
+                    receipt_status=receipt_status,
+                    ramp_reconciliation=receipt,
+                    authoritative_readback=authoritative_readback,
+                )
+                payload = _source_import_payload_with_response(payload, response)
+                await cur.execute(
+                    """update business_mutations set payload=%s
+                    where audit_id=%s""",
+                    (Jsonb(payload), audit_id),
+                )
+        return response
 
     async def import_source(
         self,
@@ -2723,19 +2735,26 @@ class PostgresBusinessRepository:
                             Jsonb(job_request_scope),
                         ),
                     )
-        return SourceImportResponse(
-            revision=next_revision,
-            source_kind=body.source_kind,
-            source_key=source_key,
-            source_batch_id=source_batch_id,
-            rows_imported=rows_imported,
-            rows_skipped=body.rows_skipped,
-            source_meta=source_meta,
-            operation_id=operation_id,
-            diagnostics_id=diagnostics_id,
-            impacted=impact,
-            queued_jobs=queued_jobs,
-        )
+                response = SourceImportResponse(
+                    revision=next_revision,
+                    source_kind=body.source_kind,
+                    source_key=source_key,
+                    source_batch_id=source_batch_id,
+                    rows_imported=rows_imported,
+                    rows_skipped=body.rows_skipped,
+                    source_meta=source_meta,
+                    operation_id=operation_id,
+                    diagnostics_id=diagnostics_id,
+                    impacted=impact,
+                    queued_jobs=queued_jobs,
+                )
+                payload = _source_import_payload_with_response(payload, response)
+                await cur.execute(
+                    """update business_mutations set payload=%s
+                    where audit_id=%s""",
+                    (Jsonb(payload), audit_id),
+                )
+        return response
 
     async def source_revision(self, *, source_kind: str, source_key: str) -> int:
 

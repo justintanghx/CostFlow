@@ -323,12 +323,49 @@ _SOURCE_IMPORT_RESULT_PAYLOAD_KEYS = frozenset(
         "business_changed",
         "receipt_status",
         "ramp_reconciliation",
+        "source_import_response",
     }
 )
+
+_SOURCE_IMPORT_RESPONSE_SNAPSHOT_VERSION = 1
 
 
 def _source_import_request_payload(body: SourceImportRequest) -> dict[str, object]:
     return dict(body.model_dump(mode="python"))
+
+
+def _source_import_payload_with_response(
+    payload: Mapping[str, object],
+    response: SourceImportResponse,
+) -> dict[str, object]:
+    stored = dict(payload)
+    stored["source_import_response"] = {
+        "version": _SOURCE_IMPORT_RESPONSE_SNAPSHOT_VERSION,
+        "response": response.model_dump(mode="json"),
+    }
+    return stored
+
+
+def _source_import_response_from_payload(
+    payload: object,
+) -> SourceImportResponse | None:
+    if isinstance(payload, str):
+        payload = json.loads(payload or "{}")
+    if not isinstance(payload, Mapping) or "source_import_response" not in payload:
+        return None
+    snapshot = payload["source_import_response"]
+    if not isinstance(snapshot, Mapping):
+        raise ValueError("source import response snapshot must be an object")
+    version = snapshot.get("version")
+    if (
+        type(version) is not int
+        or version != _SOURCE_IMPORT_RESPONSE_SNAPSHOT_VERSION
+    ):
+        raise ValueError("source import response snapshot version is unsupported")
+    response = snapshot.get("response")
+    if not isinstance(response, Mapping):
+        raise ValueError("source import response snapshot body must be an object")
+    return SourceImportResponse.model_validate(dict(response))
 
 
 def _stored_source_import_request_payload(payload: object) -> dict[str, object]:

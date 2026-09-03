@@ -261,6 +261,111 @@ async def _assert_postgres_usd_source_import(postgres_dsn: str):
         await repository._pool.close()
 
 
+def test_postgres_ramp_idempotent_replay_returns_original_receipt(
+    postgres_dsn: str,
+) -> None:
+    _run_async(_assert_postgres_ramp_idempotent_receipt(postgres_dsn))
+
+
+async def _assert_postgres_ramp_idempotent_receipt(postgres_dsn: str) -> None:
+    from psycopg import AsyncConnection
+    from psycopg.rows import dict_row
+
+    repository = PostgresBusinessRepository(postgres_dsn)
+    idempotency_key = "ramp-receipt-idempotency"
+    request = SourceImportRequest(
+        source_kind="source_rows",
+        source_key="ramp",
+        source_detail="first-ramp.xlsx",
+        base_revision=0,
+        client_import_id=idempotency_key,
+        idempotency_key=idempotency_key,
+        import_mode="snapshot",
+        form_key="other_ramp",
+        snapshot_mode="complete_form",
+        identity_version="ramp.identity.v2",
+        rows=[
+            {
+                "record_key": "ramp:provisional:idempotent-receipt",
+                "amount": "18.50",
+                "transaction_parent_hash": "1" * 64,
+                "canonical_fingerprint": "2" * 64,
+                "canonical_content_hash": "3" * 64,
+                "raw_row_hash": "4" * 64,
+                "canonical_fields": {
+                    "transaction_date": "2026-09-03",
+                    "project": "Project",
+                    "merchant_name": "Vendor",
+                    "user": "User",
+                    "card_last_4": "1234",
+                    "memo": "Memo",
+                    "category": "Category",
+                    "cost_code_id": "cc-id",
+                    "cost_code": "01-100",
+                    "amount": "18.50",
+                },
+            }
+        ],
+    )
+    try:
+        preview = await repository.preview_source_import(
+            source_key="ramp",
+            import_mode="snapshot",
+            incoming_rows=tuple(dict(row) for row in request.rows),
+            form_key="other_ramp",
+        )
+        request = request.model_copy(
+            update={"reconciliation_plan_hash": preview["reconciliation_plan_hash"]}
+        )
+        first = await repository.import_source(
+            request,
+            user=UserContext(user_id="ramp-idempotency-user", org_id="local"),
+            impact=ImpactGraph().resolve("import", "source_rows"),
+            operation_id="ramp-idempotency-first-op",
+            diagnostics_id="ramp-idempotency-first-diag",
+        )
+        first_receipt = first.model_dump(mode="json")
+        revision_before_late_replay = await repository.source_revision(
+            source_kind="source_rows",
+            source_key="ramp",
+        )
+        async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """update business_compute_jobs
+                    set status='cancelled', project_ids='["late-ramp-project"]'::jsonb
+                    where source_batch_id=%s""",
+                    (first.source_batch_id,),
+                )
+                await cur.execute(
+                    """update business_source_metadata
+                    set updated_at=updated_at+1000,
+                        detail='later ramp metadata',
+                        excel_path='later-ramp.xlsx'
+                    where source_key='ramp'"""
+                )
+
+        replay = await repository.import_source(
+            request,
+            user=UserContext(user_id="ramp-idempotency-user", org_id="local"),
+            impact=ImpactGraph().resolve("import", "source_rows"),
+            operation_id="ramp-idempotency-retry-op",
+            diagnostics_id="ramp-idempotency-retry-diag",
+        )
+        assert replay.model_dump(mode="json") == first_receipt
+        assert replay.ramp_reconciliation == first.ramp_reconciliation
+        assert replay.authoritative_readback == first.authoritative_readback
+        assert (
+            await repository.source_revision(
+                source_kind="source_rows",
+                source_key="ramp",
+            )
+            == revision_before_late_replay
+        )
+    finally:
+        await repository._pool.close()
+
+
 @pytest.fixture
 def postgres_dsn():
     base_dsn = os.environ.get(_RUNTIME_DSN_ENV)
@@ -628,6 +733,7 @@ def test_postgres_source_idempotency_serializes_and_rejects_cross_path_reuse(
 async def _assert_postgres_source_idempotency_is_global(postgres_dsn: str) -> None:
     from psycopg import AsyncConnection
     from psycopg.rows import dict_row
+    from psycopg.types.json import Jsonb
 
     repository = PostgresBusinessRepository(postgres_dsn)
     user = UserContext(user_id="source-idempotency-user", org_id="local")
@@ -662,6 +768,90 @@ async def _assert_postgres_source_idempotency_is_global(postgres_dsn: str) -> No
         assert replay == first
         assert first.revision == 1
         assert first.rows_imported == 1
+
+        first_receipt = first.model_dump(mode="json")
+        revision_before_late_replay = await repository.source_revision(
+            source_kind="source_rows",
+            source_key="speed_lark",
+        )
+        async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """update business_compute_jobs
+                    set status='cancelled', project_ids='["late-project"]'::jsonb
+                    where source_batch_id=%s""",
+                    (first.source_batch_id,),
+                )
+                await cur.execute(
+                    """update business_source_metadata
+                    set updated_at=updated_at+1000,
+                        status='success',
+                        detail='later import metadata',
+                        excel_path='later.xlsx'
+                    where source_key='speed_lark'"""
+                )
+
+        late_replay = await import_once("late-replay")
+        assert late_replay.model_dump(mode="json") == first_receipt
+        assert (
+            await repository.source_revision(
+                source_kind="source_rows",
+                source_key="speed_lark",
+            )
+            == revision_before_late_replay
+        )
+
+        async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """select payload->'source_import_response' as response_snapshot
+                    from business_mutations where idempotency_key=%s""",
+                    (idempotency_key,),
+                )
+                stored_snapshot = (await cur.fetchone())["response_snapshot"]
+                assert stored_snapshot == {
+                    "version": 1,
+                    "response": first_receipt,
+                }
+                await cur.execute(
+                    """update business_mutations
+                    set payload=payload-'source_import_response'
+                    where idempotency_key=%s""",
+                    (idempotency_key,),
+                )
+
+        legacy_replay = await import_once("legacy-replay")
+        assert legacy_replay.revision == first.revision
+        assert legacy_replay.source_batch_id == first.source_batch_id
+        assert legacy_replay.source_meta.excel_path == "later.xlsx"
+        assert all(job.status == "cancelled" for job in legacy_replay.queued_jobs)
+
+        for malformed_version in (True, 1.0, 999):
+            async with await AsyncConnection.connect(postgres_dsn) as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """update business_mutations
+                        set payload=jsonb_set(
+                            payload,
+                            '{source_import_response}',
+                            %s
+                        )
+                        where idempotency_key=%s""",
+                        (
+                            Jsonb(
+                                {
+                                    "version": malformed_version,
+                                    "response": first_receipt,
+                                }
+                            ),
+                            idempotency_key,
+                        ),
+                    )
+            with pytest.raises(
+                ValueError,
+                match="source import response snapshot version is unsupported",
+            ):
+                await import_once(f"malformed-{malformed_version!r}-snapshot-replay")
 
         changed = body.model_copy(
             update={
