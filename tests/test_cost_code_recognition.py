@@ -305,9 +305,11 @@ class CostCodeBudgetFromWorkbookTest(unittest.TestCase):
         self.assertEqual(h.cells.get("bg_qty"), "15.0")  # 同单位 m3 → 工程量求和
         self.assertEqual(h.cells.get("bg_unit"), "m3")
         self.assertEqual(h.cells.get("bg_price"), "100.00")  # 派生 1500/15, 非相加 200
-        # owner 2026-06-26 (560 报障): 三级行 04-42-0010 待发生空白; 待发生在**二级行** 04-42-0000 算
-        # = 预算1500 − 已发生(无合同→split 100) = 1400。
-        self.assertEqual(h.cells.get("subject_unincurred_dynamic_cost"), "")  # 三级空白
+        # 三级和二级都展示各自完整范围；这里只有一条叶子，所以两级均为
+        # 预算1500 − 已发生(无合同→split 100) = 1400，不能跨层相加。
+        self.assertEqual(
+            float(h.cells["subject_unincurred_dynamic_cost"].replace(",", "")), 1400.0
+        )
         h2 = headers["04-42-0000"]  # 二级行
         self.assertEqual(
             float(h2.cells["subject_unincurred_dynamic_cost"].replace(",", "")), 1400.0
@@ -430,7 +432,7 @@ class CostCodeBudgetFromWorkbookTest(unittest.TestCase):
 
 
 class SubjectIncurredOverrideTest(unittest.TestCase):
-    """R16: 已发生成本可手改(锁定优先, 参与动态, 清空恢复计算值)。"""
+    """已发生成本是流程+合同台账公式输出，旧覆盖不得篡改它。"""
 
     def _rows(self, overrides=None):
         from costflow.views.presenter import set_contract_match_context
@@ -455,11 +457,10 @@ class SubjectIncurredOverrideTest(unittest.TestCase):
         h = self._header(self._rows())
         self.assertEqual(float(h.cells["subject_incurred_dynamic_cost"].replace(",", "")), 100.0)
 
-    def test_override_replaces_incurred_and_feeds_dynamic(self):
+    def test_legacy_override_is_ignored(self):
         h = self._header(self._rows({"cc-04-42-0010": {"subject_incurred_dynamic_cost": "777"}}))
-        self.assertEqual(h.cells["subject_incurred_dynamic_cost"], "777")
-        # 无预算 → 待发生=0 → 动态=已发生(手改值)=777
-        self.assertEqual(float(h.cells["subject_dynamic_cost"].replace(",", "")), 777.0)
+        self.assertEqual(float(h.cells["subject_incurred_dynamic_cost"].replace(",", "")), 100.0)
+        self.assertEqual(float(h.cells["subject_dynamic_cost"].replace(",", "")), 100.0)
 
     def test_empty_override_restores_computed(self):
         h = self._header(self._rows({"cc-04-42-0010": {"subject_incurred_dynamic_cost": ""}}))

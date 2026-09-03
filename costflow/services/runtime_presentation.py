@@ -918,10 +918,7 @@ COST_CODE_SHARED_COLUMNS = frozenset(
         "cc_desc_zh",
         "subject_dynamic_cost",
         "subject_incurred_dynamic_cost",
-        "subject_unincurred_dynamic_cost",
         "subject_unincurred_remark",
-        "subject_budget_overrun",
-        "subject_budget_surplus",
         "subject_contract_names",
         "subject_contract_amount",
     }

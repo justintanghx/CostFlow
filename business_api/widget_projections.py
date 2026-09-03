@@ -401,8 +401,11 @@ def _p1_financial_amounts(
     dict[str, float],
 ]:
     """Adapt the persisted P1 financial authority to the shipping payment shape."""
+    from business_api.project_rollup_jobs import (
+        COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION,
+    )
     from costflow.cost_logic import classify_fee_category
-    from costflow.cost_rollup import code_ancestors
+    from costflow.cost_rollup import code_ancestors, code_level
 
     rows = fetchall(
         """select project_id,values,output_revision
@@ -434,6 +437,8 @@ def _p1_financial_amounts(
             project_id not in project_ids
             or not isinstance(values, Mapping)
             or values.get("financial_authority_profile") != "calculation_2_2_0_p1"
+            or values.get("financial_by_cost_code_schema_version")
+            != COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION
             or not isinstance(values.get("financial_by_cost_code"), list)
         ):
             return None, {}, {}
@@ -450,6 +455,10 @@ def _p1_financial_amounts(
         fact_codes = [code for code in dictionary_codes if code in facts]
         for code in [*fact_codes, *[value for value in facts if value not in dictionaries]]:
             fact = facts.get(code, {})
+            try:
+                fact_level = int(fact.get("level") or code_level(code))
+            except (TypeError, ValueError):
+                fact_level = code_level(code)
             has_level_value = any(
                 _float(fact.get(field))
                 for field in (
@@ -472,11 +481,14 @@ def _p1_financial_amounts(
                 else bool(budget)
             )
             incurred = _float(fact.get("own_incurred_amount"))
+            pending_display = _optional_float(fact.get("pending_amount"))
+            # Persisted scope facts are authoritative.  ``unincurred`` and
+            # ``dynamic`` are only the non-overlapping ownership shape used by
+            # legacy consumers: pending belongs to L1 once, while L2/L3 expose
+            # their overlapping scope values exclusively through *_display.
             unincurred = (
-                _float(pending_override)
-                if pending_override not in (None, "")
-                else max(0.0, round(budget - incurred, 2))
-                if has_own_budget
+                float(pending_display)
+                if fact_level == 1 and pending_display is not None
                 else 0.0
             )
             description = _text(dictionaries.get(code, {}).get("description"))
@@ -484,9 +496,17 @@ def _p1_financial_amounts(
                 "budget": budget,
                 "incurred": incurred,
                 "unincurred": unincurred,
-                "unincurred_display": _optional_float(fact.get("pending_amount")),
-                "overrun_display": _optional_float(fact.get("budget_overrun")),
-                "surplus_display": _optional_float(fact.get("budget_surplus")),
+                "unincurred_display": pending_display,
+                "overrun_display": (
+                    _optional_float(fact.get("budget_overrun"))
+                    if fact_level == 1
+                    else None
+                ),
+                "surplus_display": (
+                    _optional_float(fact.get("budget_surplus"))
+                    if fact_level == 1
+                    else None
+                ),
                 "dynamic_display": _float(fact.get("dynamic_amount")),
                 "override": (None if pending_override in (None, "") else str(pending_override)),
                 "dynamic": round(incurred + unincurred, 2),

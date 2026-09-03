@@ -1783,7 +1783,7 @@ def test_business_api_sqlite_bridge_project_profile_mutation_updates_project_inf
     assert stale.json()["code"] == "revision_conflict"
 
 
-def test_business_api_sqlite_bridge_project_cost_override_mutation_updates_cost_summary(
+def test_business_api_sqlite_bridge_rejects_project_pending_amount_override(
     tmp_path,
 ) -> None:
     db_path = str(tmp_path / "business-api-project-cost-override-bridge.db")
@@ -1828,44 +1828,14 @@ def test_business_api_sqlite_bridge_project_cost_override_mutation_updates_cost_
         },
     )
 
-    assert response.status_code == 200
-    assert response.json()["revision"] == 1
-
-    cost_summary = client.get(
-        "/read-models/cost-summary",
-        params={"project_ids": ["project-1"]},
-        headers=_headers(),
+    assert response.status_code == 400
+    assert response.json()["code"] == "unsupported_field"
+    stored = db.fetchone(
+        """SELECT override_value FROM cloud_project_cost_overrides
+        WHERE org_id='local' AND project_id='project-1'
+          AND field_key='override_pending_cost'"""
     )
-
-    assert cost_summary.status_code == 200
-    row = cost_summary.json()["payload"]["rows"][0]
-    assert row["values"]["summary_pending_cost"] == 700.0
-    assert cost_summary.json()["payload"]["entity_revisions"] == {
-        "project-1:override_pending_cost": 1,
-        "project-1:override_pending_cost_note": 0,
-    }
-
-    stale = client.post(
-        "/mutations",
-        headers=_headers(),
-        json={
-            "operation": "upsert",
-            "entity_type": "project_cost_override",
-            "entity_id": "project-1:override_pending_cost",
-            "base_revision": 0,
-            "payload": {
-                "project_id": "project-1",
-                "field_key": "override_pending_cost",
-                "new_value": "900",
-                "default_value_at_edit": "500",
-                "reason": "risk",
-            },
-            "client_mutation_id": "client-project-override-2",
-        },
-    )
-
-    assert stale.status_code == 409
-    assert stale.json()["code"] == "revision_conflict"
+    assert stored is None
 
 
 def test_business_api_sqlite_bridge_contract_row_override_mutation_persists_force_empty_state(

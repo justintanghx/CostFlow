@@ -99,7 +99,7 @@ ZH: dict[str, object] = {
         ("V26", "修改记录跨设备汇总，采用追加式同步，云端保留近三个月"),
         ("V27", "录入未走线上流程但确已发生的费用，合成虚拟流程计入动态成本"),
         ("V28", "用户手改的拆分行支持跨设备同步（软删墓碑、跨机唯一键）"),
-        ("V29", "「待发生 / 预算超支 / 预算结余」全软件统一口径：父级=Σ叶子（类 Excel 求和），新增「预算结余」列，待发生支持类 Excel 公式覆盖（父级手改自动清空后代叶子）"),
+        ("V29", "「待发生 / 动态成本」统一为一级、二级、三级各自完整范围；三级修改只向未锁定的二级/一级传播，任何人工修改层级保持锁定，清空仅解锁当前格；超支/结余仅一级显示"),
         ("V30", "AI 造价分析结果持久化并多机同步：一台机器分析的拆分建议，其他机器也能打开查看"),
         ("V31", "同步增量化：为云端镜像表引入内容指纹，仅同步真正变化的数据，避免无谓的重复上传与卡顿；并补强按项目数据恢复与同步失败可视化"),
     ],
@@ -250,9 +250,9 @@ EN: dict[str, object] = {
         ),
         (
             "V29",
-            "Unified pending/overrun/surplus across every view: parent = sum of leaves (Excel-style); "
-            "new \"Budget Surplus\" column; pending cost supports Excel-style override (parent edit "
-            "auto-clears descendant leaves).",
+            "Unified pending and dynamic cost as complete-scope values on L1/L2/L3. A child edit "
+            "cascades upward only through unlocked ancestors; every manually edited level stays "
+            "locked, and clearing unlocks only that cell. Overrun/surplus display on L1 only.",
         ),
         (
             "V30",

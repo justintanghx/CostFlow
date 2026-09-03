@@ -10,10 +10,12 @@ from business_api.analysis_projections import exact_metrics_widget_payload
 from business_api.app import _runtime_org_project_budget_payload
 from business_api.models import MutationDryRunRequest, UserContext
 from business_api.postgres_mutations import apply_typed_mutation
+from business_api.project_rollup_jobs import COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION
 from business_api.runtime_snapshots import merge_runtime_pages, normalize_runtime_snapshot
 from business_api.widget_projections import (
     _dynamic_events,
     _legacy_payment_timeline,
+    _p1_financial_amounts,
     _timelines,
     metrics_widget_payload,
     payment_widget_payload,
@@ -1258,6 +1260,9 @@ def test_payment_p1_amounts_are_sparse_without_losing_dictionary_or_contract_sem
                     "output_revision": 7,
                     "values": {
                         "financial_authority_profile": "calculation_2_2_0_p1",
+                        "financial_by_cost_code_schema_version": (
+                            COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION
+                        ),
                         "summary_budget_amount": 100,
                         "summary_incurred_cost": 20,
                         "financial_by_cost_code": [
@@ -1300,6 +1305,114 @@ def test_payment_p1_amounts_are_sparse_without_losing_dictionary_or_contract_sem
     assert explicit_zero["incurred"] == 25
     assert explicit_zero["has_budget"] is True
     assert not any("contract_ids_json" in query for query in calls)
+
+
+def test_payment_p1_amounts_reject_stale_cost_code_formula_schema() -> None:
+    def fetchall(_query: str, _params: tuple[Any, ...]) -> list[dict[str, Any]]:
+        return [
+            {
+                "project_id": "p1",
+                "output_revision": 7,
+                "values": {
+                    "financial_authority_profile": "calculation_2_2_0_p1",
+                    "financial_by_cost_code_schema_version": "stale-formula",
+                    "financial_by_cost_code": [],
+                },
+            }
+        ]
+
+    assert _p1_financial_amounts(
+        fetchall,
+        org_id="local",
+        project_ids=("p1",),
+        dictionaries={},
+    ) == (None, {}, {})
+
+
+def test_payment_p1_amounts_hide_non_l1_variance_from_historical_facts() -> None:
+    def fetchall(query: str, _params: tuple[Any, ...]) -> list[dict[str, Any]]:
+        normalized = " ".join(query.casefold().split())
+        if "from cloud_cost_code_dict" in normalized:
+            return [
+                {"code": "03-00-0000", "description": "Concrete"},
+                {"code": "03-10-0000", "description": "Concrete Labor"},
+                {"code": "03-10-0010", "description": "Concrete Detail"},
+            ]
+        if "from cloud_project_master" in normalized:
+            return [{"project_id": "p1", "project_name": "Alpha"}]
+        if "from business_project_rollup_rows" in normalized:
+            return [
+                {
+                    "project_id": "p1",
+                    "output_revision": 7,
+                    "values": {
+                        "financial_authority_profile": "calculation_2_2_0_p1",
+                        "financial_by_cost_code_schema_version": (
+                            COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION
+                        ),
+                        "summary_budget_amount": 100,
+                        "summary_incurred_cost": 55,
+                        "financial_by_cost_code": [
+                            {
+                                "cost_code": "03-00-0000",
+                                "level": 1,
+                                "own_budget_amount": 30,
+                                "own_incurred_amount": 20,
+                                "pending_amount": 45,
+                                "budget_overrun": None,
+                                "budget_surplus": 35,
+                                "dynamic_amount": 65,
+                            },
+                            {
+                                "cost_code": "03-10-0000",
+                                "level": 2,
+                                "own_budget_amount": 60,
+                                "own_incurred_amount": 30,
+                                "pending_amount": 30,
+                                "budget_overrun": 999,
+                                "budget_surplus": 888,
+                                "dynamic_amount": 60,
+                            },
+                            {
+                                "cost_code": "03-10-0010",
+                                "level": 3,
+                                "own_budget_amount": 10,
+                                "own_incurred_amount": 5,
+                                "pending_amount": 5,
+                                "budget_overrun": 777,
+                                "budget_surplus": 666,
+                                "dynamic_amount": 10,
+                            },
+                        ],
+                    },
+                }
+            ]
+        if (
+            "from canonical_flow_cost_facts fact" in normalized
+            or "from cloud_off_process_payments" in normalized
+        ):
+            return []
+        raise AssertionError(normalized)
+
+    payment = payment_widget_payload(fetchall, org_id="local", project_ids=("p1",))
+    amounts = payment["amounts_by_project"]["p1"]
+
+    assert amounts["03-00-0000"]["overrun_display"] is None
+    assert amounts["03-00-0000"]["surplus_display"] == 35
+    assert amounts["03-10-0000"]["overrun_display"] is None
+    assert amounts["03-10-0000"]["surplus_display"] is None
+    assert amounts["03-10-0010"]["overrun_display"] is None
+    assert amounts["03-10-0010"]["surplus_display"] is None
+    assert amounts["03-00-0000"]["unincurred"] == 45
+    assert amounts["03-00-0000"]["dynamic"] == 65
+    assert amounts["03-10-0000"]["unincurred"] == 0
+    assert amounts["03-10-0000"]["dynamic"] == 30
+    assert amounts["03-10-0000"]["unincurred_display"] == 30
+    assert amounts["03-10-0000"]["dynamic_display"] == 60
+    assert amounts["03-10-0010"]["unincurred"] == 0
+    assert amounts["03-10-0010"]["dynamic"] == 5
+    assert amounts["03-10-0010"]["unincurred_display"] == 5
+    assert amounts["03-10-0010"]["dynamic_display"] == 10
 
 
 @pytest.mark.parametrize(

@@ -1607,8 +1607,27 @@ class FilteringMixin:
         rows = list(
             getattr(self, "_v2_base_grid_rows", None) or self._v2_dyn_grid.grid_model().rows()
         )
+        filter_scope = None
+        try:
+            from costflow.services.grid_filter_sort import derive_cost_code_filter_scope
+            from costflow.views.grid_columns import ViewMode
+
+            if getattr(self, "_v2_view_mode", None) == ViewMode.COST_CODE:
+                external_check = getattr(
+                    self, "_v2_cost_code_external_filter_active", None
+                )
+                filter_scope = derive_cost_code_filter_scope(
+                    rows,
+                    getattr(self, "_v2_grid_header_filters", {}) or {},
+                    external_filter_active=(
+                        bool(external_check()) if callable(external_check) else False
+                    ),
+                )
+        except Exception as e:
+            print(f"header selection scope warning: {e}")
         rows = self._v2_apply_header_filters_to_rows(rows)
         self._v2_dyn_grid.set_rows(rows)
+        self._v2_dyn_grid.grid_model()._costflow_filter_scope = filter_scope
         try:
             from costflow.views.presenter import build_footer_row
 

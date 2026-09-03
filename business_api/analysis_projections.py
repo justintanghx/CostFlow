@@ -1790,8 +1790,12 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
                         "unincurred_remark",
                     )
                 },
-                "subject_budget_overrun": _fmt_optional_amount(fact.get("budget_overrun")),
-                "subject_budget_surplus": _fmt_optional_amount(fact.get("budget_surplus")),
+                "subject_budget_overrun": _fmt_optional_amount(
+                    fact.get("budget_overrun") if level == 1 else None
+                ),
+                "subject_budget_surplus": _fmt_optional_amount(
+                    fact.get("budget_surplus") if level == 1 else None
+                ),
                 "subject_contract_names": _text(contract.get("names")),
                 "subject_contract_amount": _text(contract.get("amount")),
                 "subject_contract_commitment": _to_float(footer_own.get("subject_contract_amount")),
@@ -1825,10 +1829,10 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
                     ),
                     "subject_unincurred_remark": _text(fact.get("pending_remark")),
                     "subject_budget_overrun": _fmt_optional_amount(
-                        fact.get("budget_overrun")
+                        fact.get("budget_overrun") if level == 1 else None
                     ),
                     "subject_budget_surplus": _fmt_optional_amount(
-                        fact.get("budget_surplus")
+                        fact.get("budget_surplus") if level == 1 else None
                     ),
                     "subject_contract_names": _text(contract.get("names")),
                     "subject_contract_amount": _text(contract.get("amount")),
@@ -1883,12 +1887,10 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
             "bg_amount": parent["bg_amount"],
             "subject_dynamic_cost": parent["subject_dynamic_cost"],
             "subject_incurred_dynamic_cost": parent["subject_incurred_dynamic_cost"],
-            "subject_unincurred_dynamic_cost": parent[
-                "subject_unincurred_dynamic_cost"
-            ],
+            "subject_unincurred_dynamic_cost": "",
             "subject_unincurred_remark": _text(row.cells.get("subject_unincurred_remark")),
-            "subject_budget_overrun": parent["subject_budget_overrun"],
-            "subject_budget_surplus": parent["subject_budget_surplus"],
+            "subject_budget_overrun": "",
+            "subject_budget_surplus": "",
             "subject_contract_names": parent["subject_contract_names"],
             "subject_contract_amount": parent["subject_contract_amount"],
             "subject_contract_commitment": 0.0,
@@ -1968,12 +1970,19 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
                     "bg_amount",
                     "subject_dynamic_cost",
                     "subject_incurred_dynamic_cost",
-                    "subject_unincurred_dynamic_cost",
-                    "subject_budget_overrun",
-                    "subject_budget_surplus",
                     "subject_contract_names",
                     "subject_contract_amount",
                 )
+            }
+        )
+        # Summary-only cells belong to Cost Code headers.  Presenter aliases
+        # and the authoritative parent rebind above must never copy them onto
+        # a Flow or split detail row.
+        values.update(
+            {
+                "subject_unincurred_dynamic_cost": "",
+                "subject_budget_overrun": "",
+                "subject_budget_surplus": "",
             }
         )
         # The frozen presenter can still carry a historical display alias
@@ -2134,8 +2143,12 @@ def _build_empty_flow_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str,
                     "unincurred_remark",
                 )
             },
-            "subject_budget_overrun": _fmt_optional_amount(fact.get("budget_overrun")),
-            "subject_budget_surplus": _fmt_optional_amount(fact.get("budget_surplus")),
+            "subject_budget_overrun": _fmt_optional_amount(
+                fact.get("budget_overrun") if level == 1 else None
+            ),
+            "subject_budget_surplus": _fmt_optional_amount(
+                fact.get("budget_surplus") if level == 1 else None
+            ),
             "subject_contract_names": _text(contract.get("names")),
             "subject_contract_amount": _text(contract.get("amount")),
             "subject_contract_entries": list(contract.get("entries") or ()),
@@ -2174,10 +2187,10 @@ def _build_empty_flow_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str,
                 ),
                 "subject_unincurred_remark": _text(fact.get("pending_remark")),
                 "subject_budget_overrun": _fmt_optional_amount(
-                    fact.get("budget_overrun")
+                    fact.get("budget_overrun") if level == 1 else None
                 ),
                 "subject_budget_surplus": _fmt_optional_amount(
-                    fact.get("budget_surplus")
+                    fact.get("budget_surplus") if level == 1 else None
                 ),
                 "subject_contract_names": _text(contract.get("names")),
                 "subject_contract_amount": _text(contract.get("amount")),
@@ -2481,6 +2494,7 @@ def _build_empty_flow_fee_category_rows(scope: Mapping[str, Any]) -> list[dict[s
         )
         for detail_index, fact in enumerate(code_facts):
             code = _text(fact.get("cost_code"))
+            fact_level = _int(fact.get("level"))
             display_code = "" if code == "(unrecognized)" else code
             entry = entries.get(code, {}) if code in dictionary_codes else {}
             values = {
@@ -2506,8 +2520,12 @@ def _build_empty_flow_fee_category_rows(scope: Mapping[str, Any]) -> list[dict[s
                     fact.get("pending_amount")
                 ),
                 "fee_dynamic_cost": _fmt_amount(fact.get("dynamic_amount")),
-                "fee_budget_overrun": _fmt_optional_amount(fact.get("budget_overrun")),
-                "fee_budget_surplus": _fmt_optional_amount(fact.get("budget_surplus")),
+                "fee_budget_overrun": _fmt_optional_amount(
+                    fact.get("budget_overrun") if fact_level == 1 else None
+                ),
+                "fee_budget_surplus": _fmt_optional_amount(
+                    fact.get("budget_surplus") if fact_level == 1 else None
+                ),
             }
             values["fee_category"] = fee_category_legacy_value(category)
             rows.append(

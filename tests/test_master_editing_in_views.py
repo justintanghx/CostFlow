@@ -905,7 +905,7 @@ def test_cost_summary_profile_edit_uses_business_api_authority_when_flag_enabled
     ]
 
 
-def test_cost_summary_pending_cost_edit_uses_business_api_authority_when_flag_enabled(
+def test_cost_summary_pending_cost_is_not_routed_to_business_api_when_flag_enabled(
     loaded_window, monkeypatch
 ):
     from costflow.db import SettingsDAO
@@ -914,8 +914,6 @@ def test_cost_summary_pending_cost_edit_uses_business_api_authority_when_flag_en
     window = loaded_window
     db, row = _seed_cost_summary_project(window)
     SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
-    expected_default = row.raw_cells.get("default_pending_cost", "")
-
     commits = []
 
     class _Client:
@@ -978,23 +976,7 @@ def test_cost_summary_pending_cost_edit_uses_business_api_authority_when_flag_en
         """
     )
     assert stored is None
-    assert commits == [
-        {
-            "operation": "upsert",
-            "entity_type": "project_cost_override",
-            "entity_id": "project-uid:override_pending_cost",
-            "base_revision": 4,
-            "payload": {
-                "project_id": "project-uid",
-                "field_key": "override_pending_cost",
-                "new_value": "1234",
-                "default_value_at_edit": expected_default,
-                "reason": "",
-                "source_window": "cost_summary",
-            },
-            "client_mutation_id": commits[0]["client_mutation_id"],
-        }
-    ]
+    assert commits == []
 
 
 def test_cost_summary_pending_cost_note_edit_uses_business_api_authority_when_flag_enabled(

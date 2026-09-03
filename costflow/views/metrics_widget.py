@@ -35,9 +35,10 @@ from .metrics_view import (
     G_FIXED,
     MetricTable,
     metric_column_title_for_language,
+    metric_filtered_total_cells,
     metric_group_title_for_language,
 )
-from .table_column_filter import attach_excel_column_filter
+from .table_column_filter import PINNED_TOTAL_ROW_ROLE, attach_excel_column_filter
 
 _EDIT_ROLE = Qt.ItemDataRole.UserRole + 1
 _CONTRACT_ID_ROLE = Qt.ItemDataRole.UserRole + 2  # 条 5: 合同单方行携带 contract_id 供右键
@@ -520,6 +521,9 @@ class MetricsViewWidget(QWidget):
 
     def _build_table_view(self, kind: str, table: MetricTable, two_line: bool) -> QWidget:
         model = QStandardItemModel(len(table.rows), len(table.columns), self)
+        model._costflow_rows = table.rows
+        model._costflow_columns = table.columns
+        model._costflow_view_key = f"metrics_{kind}"
         from costflow.services.i18n import current_language
 
         language = current_language()
@@ -567,6 +571,8 @@ class MetricsViewWidget(QWidget):
                     ids = row.raw_cells.get("contract_ids") or []
                     cid = "" if len(ids) > 1 else str(row.raw_cells.get("contract_id") or "")
                     item.setData(cid, _CONTRACT_ID_ROLE)
+                if str(getattr(row, "row_id", "") or "") == "__metric_total__":
+                    item.setData(True, PINNED_TOTAL_ROW_ROLE)
                 model.setItem(r, ci, item)
         self._suppress = False
         model.itemChanged.connect(self._on_item_changed)
@@ -588,7 +594,44 @@ class MetricsViewWidget(QWidget):
             view.setHorizontalHeader(FreezeAwareHeaderView(Qt.Orientation.Horizontal, view))
         # 每列筛选(item5): 点列头弹**与科目视角完全一致**的 ExcelHeaderMenu(排序+勾选+文本+数值+颜色);
         # 套 ExcelColumnFilterProxy(列序不变, 委托/编辑仍按列生效)。
-        attach_excel_column_filter(view, model)
+        proxy = attach_excel_column_filter(view, model)
+        total_row = next(
+            (
+                index
+                for index, row in enumerate(table.rows)
+                if str(getattr(row, "row_id", "") or "") == "__metric_total__"
+            ),
+            -1,
+        )
+        initial_total = dict(table.rows[total_row].cells) if total_row >= 0 else {}
+
+        def _refresh_filtered_total(source_rows) -> None:
+            if total_row < 0:
+                return
+            cells = (
+                metric_filtered_total_cells(
+                    [
+                        table.rows[index]
+                        for index in source_rows
+                        if 0 <= index < len(table.rows)
+                    ],
+                    table.columns,
+                )
+                if proxy.has_row_filter()
+                else initial_total
+            )
+            for column_index, column in enumerate(table.columns):
+                if (
+                    not bool(getattr(column, "is_amount", False))
+                    or bool(getattr(column, "is_percent", False))
+                    or bool(getattr(column, "no_footer_sum", False))
+                ):
+                    continue
+                item = model.item(total_row, column_index)
+                if item is not None:
+                    item.setText(str(cells.get(column.key, "")))
+
+        proxy.visibleBusinessRowsChanged.connect(_refresh_filtered_total)
         if kind == "contract":  # 条 5: 合同单方一行=一合同, 右键「打开该合同涉及流程…」。
             view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             view.customContextMenuRequested.connect(

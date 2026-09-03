@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from PyQt6.QtCore import QSortFilterProxyModel, Qt
+from PyQt6.QtCore import QModelIndex, QSortFilterProxyModel, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QDialog,
     QFrame,
@@ -30,6 +30,14 @@ from PyQt6.QtWidgets import (
 from costflow.services.i18n import t as _ui_t
 
 _FUNNEL = " ▾"
+PINNED_TOTAL_ROW_ROLE = int(Qt.ItemDataRole.UserRole) + 97
+
+
+def _is_pinned_total_row(source_model, row: int) -> bool:
+    if source_model is None or row < 0 or row >= source_model.rowCount():
+        return False
+    first = source_model.index(row, 0)
+    return bool(source_model.data(first, PINNED_TOTAL_ROW_ROLE))
 
 
 class ColumnFilterProxy(QSortFilterProxyModel):
@@ -249,6 +257,8 @@ class ExcelColumnFilterProxy(QSortFilterProxyModel):
     ``{col: HeaderFilterSpec}``; 多列条件 AND; 颜色取单元格背景。排序用 ``lessThan`` 先按数字、
     退回大小写不敏感字符串。"""
 
+    visibleBusinessRowsChanged = pyqtSignal(object)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self._specs: dict[int, object] = {}
@@ -260,6 +270,7 @@ class ExcelColumnFilterProxy(QSortFilterProxyModel):
         else:
             self._specs[col] = spec
         self.invalidateFilter()
+        self.visibleBusinessRowsChanged.emit(tuple(self.visible_source_rows()))
 
     def spec_for(self, col: int):
         return self._specs.get(col)
@@ -270,9 +281,38 @@ class ExcelColumnFilterProxy(QSortFilterProxyModel):
     def filtered_columns(self) -> set:
         return set(self._specs)
 
+    def has_row_filter(self) -> bool:
+        """Whether any current spec changes row membership (sorting excluded)."""
+
+        return any(
+            getattr(spec, "selected_values", None) is not None
+            or getattr(spec, "selected_colors", None) is not None
+            or bool(getattr(spec, "text_query", ""))
+            or bool(getattr(spec, "text_query2", ""))
+            or getattr(spec, "num_min", None) is not None
+            or getattr(spec, "num_max", None) is not None
+            for spec in self._specs.values()
+        )
+
+    def visible_source_rows(self) -> list[int]:
+        """Return accepted non-total source rows in source order."""
+
+        model = self.sourceModel()
+        if model is None:
+            return []
+        parent = QModelIndex()
+        return [
+            row
+            for row in range(model.rowCount())
+            if not _is_pinned_total_row(model, row)
+            and self.filterAcceptsRow(row, parent)
+        ]
+
     def filterAcceptsRow(self, row, parent):  # Qt override (camelCase required)
         m = self.sourceModel()
         if m is None:
+            return True
+        if _is_pinned_total_row(m, row):
             return True
         for col, spec in self._specs.items():
             idx = m.index(row, col, parent)
@@ -283,6 +323,12 @@ class ExcelColumnFilterProxy(QSortFilterProxyModel):
 
     def lessThan(self, left, right):  # Qt override — 数值感知排序
         m = self.sourceModel()
+        left_total = _is_pinned_total_row(m, left.row())
+        right_total = _is_pinned_total_row(m, right.row())
+        if left_total != right_total:
+            if self.sortOrder() == Qt.SortOrder.DescendingOrder:
+                return left_total and not right_total
+            return not left_total and right_total
         a = str(m.data(left) or "")
         b = str(m.data(right) or "")
         na, nb = _to_number(a), _to_number(b)
@@ -324,6 +370,8 @@ def attach_excel_column_filter(view: QTableView, source_model) -> ExcelColumnFil
     def _rows_passing_others(exclude_col: int) -> list[int]:
         out: list[int] = []
         for r in range(source_model.rowCount()):
+            if _is_pinned_total_row(source_model, r):
+                continue
             ok = True
             for col, spec in proxy._specs.items():
                 if col == exclude_col:

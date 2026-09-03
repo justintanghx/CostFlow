@@ -16,6 +16,7 @@ def _stub_main_window():
     w = MainWindow.__new__(MainWindow)
     w._v2_db_generation = 5
     w._v2_row_id_to_record_id = lambda rid: -1  # cc- 科目汇总行 = 负 record_id → 走 override 分支
+    w._v2_active_scope_single_project_id = lambda: "project-1"
     w._v2_save_analysis_override = lambda *a: None
     w._v2_optimistic_three_cols_patch = lambda *a: None
     w._v2_refresh_grid = lambda *a, **k: None
@@ -23,18 +24,20 @@ def _stub_main_window():
 
 
 def test_unincurred_override_bumps_data_gen():
-    # 删/改待发生(新表路径成功)→ gen 必增, 使 refresh 真重建(不命中陈旧缓存)。
+    # L1 待发生写入(新表路径成功)→ gen 必增, 使 refresh 真重建。
     w = _stub_main_window()
     w._v2_save_cost_code_override = lambda *a: True
-    w._v2_apply_cell_edit("cc-03-31-0010", "subject_unincurred_dynamic_cost", "", "100")
+    w._v2_apply_cell_edit("cc-03-00-0000", "subject_unincurred_dynamic_cost", "", "100")
     assert w._v2_db_generation > 5, "★待发生覆盖写后必 bump data_gen(否则 refresh 缓存命中显旧)"
 
 
-def test_incurred_override_also_bumps():
+def test_incurred_formula_output_is_not_saved_or_bumped():
     w = _stub_main_window()
-    w._v2_save_cost_code_override = lambda *a: True
-    w._v2_apply_cell_edit("cc-03-31-0010", "subject_incurred_dynamic_cost", "200", "")
-    assert w._v2_db_generation > 5
+    calls = []
+    w._v2_save_cost_code_override = lambda *a: calls.append(a) or True
+    w._v2_apply_cell_edit("cc-03-00-0000", "subject_incurred_dynamic_cost", "200", "")
+    assert w._v2_db_generation == 5
+    assert calls == []
 
 
 def test_legacy_fallback_path_also_bumps():

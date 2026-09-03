@@ -18,6 +18,10 @@ from ..cost_rollup import (
     code_level,
     hierarchy_rollup,
 )
+from ..services.grid_amounts import (
+    highest_visible_cost_code_rows,
+    parse_amount_decimal,
+)
 from ..services.outline import classify_cost_code_level
 from ..services.payment_timeline import MonthlyPaymentTimeline, period_label_for_language
 from .grid import GridRow
@@ -34,6 +38,28 @@ PAYMENT_TOTAL_ROW_PREFIX = "__pay_total__"
 def is_payment_total_row(row: GridRow) -> bool:
     """该行是否付款视角底部合计行(供 widget 加粗渲染)。条18。"""
     return str(getattr(row, "row_id", "") or "").startswith(PAYMENT_TOTAL_ROW_PREFIX)
+
+
+def payment_filtered_total_cells(
+    rows: list[GridRow], columns: list[GridColumn]
+) -> dict[str, str]:
+    """Aggregate the currently visible payment scopes without hierarchy overlap."""
+
+    scope_rows = highest_visible_cost_code_rows(rows)
+    totals: dict[str, str] = {}
+    for column in columns:
+        if not bool(getattr(column, "is_amount", False)):
+            continue
+        value = 0
+        has_value = False
+        for row in scope_rows:
+            parsed = parse_amount_decimal((getattr(row, "cells", {}) or {}).get(column.key))
+            if parsed is None:
+                continue
+            value += parsed
+            has_value = True
+        totals[column.key] = _fmt_amount(value) if has_value else ""
+    return totals
 
 
 def _fmt_amount(x: float) -> str:
@@ -147,9 +173,8 @@ def build_payment_rows(
 
     rolled = hierarchy_rollup(own, columns=mkeys + [PAID, DYN])  # 含父级(祖先)层级小计行
 
-    # owner 2026-06-26 (560 报障): 待发生/超支/结余/动态 = 「二级算·一级汇总二级·三级空」, 直接取
-    # subject_amounts_by_code 的**层级口径** display 字段(它已统一走 cost_rollup.three_cols_by_level,
-    # 与科目视角同源同结果), 本视角不再自行卷动。父级集合仍留作合计行的已发生去重。
+    # 动态成本直接取科目视角的层级 display 事实，本视角不自行卷动；超支/结余
+    # 只在一级科目显示。父级集合仍留作合计行的已发生去重。
     _parent_set: set[str] = set()
     for _c in own:
         for _anc in code_ancestors(_c):
@@ -191,8 +216,13 @@ def build_payment_rows(
         lvl = classify_cost_code_level(code)
         indent = "  " * (lvl - 1) if lvl > 1 else ""  # 按层级缩进显出树形
         _ainfo = amounts_by_code.get(code, {}) if amounts_by_code else {}
-        _ovr_disp = _ainfo.get("overrun_display")
-        _sur_disp = _ainfo.get("surplus_display")
+        _row_budget = (
+            _ainfo.get("budget_display")
+            if lvl in {1, 2, 3} and "budget_display" in _ainfo
+            else budget_own.get(code, 0.0)
+        )
+        _ovr_disp = _ainfo.get("overrun_display") if lvl == 1 else None
+        _sur_disp = _ainfo.get("surplus_display") if lvl == 1 else None
         if code == UNCATEGORIZED_COST_CODE_BUCKET_ID:
             code_display = _ui_t_for_language("bucket.cost_code.uncategorized", lang)
             code_matched = True
@@ -202,8 +232,10 @@ def build_payment_rows(
             # item6: Code 列显 combined(code␠英文描述), 与科目视角一致(不再只显数字码)。
             "pay_code": indent + code_display,
             "pay_desc": _desc(code),
-            "pay_budget": _fmt_amount(budget_own.get(code, 0.0)),  # own, 不卷
-            # owner 2026-06-26: 动态/超支/结余 取层级口径(二级算·一级汇总二级·三级空), 与科目视角同源。
+            # L1/L2/L3 都显示科目视角已经算好的本级范围预算；各级范围
+            # 相互重叠，因此底部合计仍只取 L1 一次。
+            "pay_budget": _fmt_amount(_row_budget),
+            # 动态取层级口径；超支/结余仅一级显示。
             "pay_dynamic": _fmt_amount(_ainfo.get("dynamic_display", 0.0)),
             "pay_overrun": _fmt_amount(_ovr_disp) if _ovr_disp is not None else "",
             "pay_surplus": _fmt_amount(_sur_disp) if _sur_disp is not None else "",
@@ -219,6 +251,7 @@ def build_payment_rows(
             cost_code_level=lvl,
             # 与科目视角一致: 按 Cost Code 层级上清爽底色(L1深/L2中/L3浅, 共享调色板)。
             background=ui_colors.COST_CODE_LEVEL_BG.get(lvl, "#FFFFFF"),
+            raw_cells={"cost_code": code},
         )
         if code and not code_matched:
             row.cell_backgrounds["pay_code"] = ui_colors.RECOGNITION_UNMATCHED
@@ -232,11 +265,16 @@ def build_payment_rows(
             budget_total if budget_total is not None else sum(budget_own[c] for c in leaves)
         )
         # 合计已发生 = Σ 各码 own 已发生(各码不重叠, 含挂在二级/一级的 own; 不排父级——own 本身去重了)。
-        _tot_incurred = sum(
-            float((_a or {}).get("incurred") or 0.0) for _a in (amounts_by_code or {}).values()
+        _tot_incurred = (
+            float(incurred_total)
+            if incurred_total is not None
+            else sum(
+                float((_a or {}).get("incurred") or 0.0)
+                for _a in (amounts_by_code or {}).values()
+            )
         )
-        # The L1 display tuple is the single owner for pending, overrun and
-        # surplus.  Pending is already the L2 sum or a direct-L1 calculation.
+        # Consume the current financial contract's L1 footer facts without
+        # recalculating their upstream hierarchy in the payment view.
         _tot_un = _tot_ovr = _tot_sur = 0.0
         _tot_un_has = _tot_ovr_has = _tot_sur_has = False
         for _c, _ai in (amounts_by_code or {}).items():

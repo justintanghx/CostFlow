@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from costflow.services.grid_filter_sort import CostCodeFilterScope
+
 FINANCIAL_CONTRACT_SCHEMA = "financial_contract.v1"
 FINANCIAL_CONTRACT_CURRENCY = "USD"
 
@@ -64,6 +66,8 @@ class CloudFinancialDisplay:
     detail_amount_key: str
     detail_amount_total: float
     summary_text: str
+    scope_flow_count: int | None
+    fixed_summary_text: str
     budget_warnings: tuple[dict[str, Any], ...] = ()
     contract_count: int = 0
     contract_line_count: int = 0
@@ -82,6 +86,8 @@ def build_cloud_financial_display(
     expected_total_count: int | None = None,
     expected_result_content_hash: str = "",
     language: str = "en",
+    footer_scope: CostCodeFilterScope | None = None,
+    scope_status_summary: Mapping[str, Any] | None = None,
 ) -> CloudFinancialDisplay:
     """Validate the server contract and bind one complete authoritative total.
 
@@ -128,17 +134,86 @@ def build_cloud_financial_display(
         str(key): _float(_decimal(value))
         for key, value in _mapping(contract.get("metrics")).items()
     }
-    # Financial summary cells in the Cost Code/Fee Category footers describe
+    status_contract = (
+        _validated_scope_status_summary(
+            scope_status_summary,
+            scope_key=scope_key,
+            financial_contract=contract,
+        )
+        if scope_status_summary is not None
+        else None
+    )
+    scope_flow_count = (
+        int(status_contract["flow_count"]) if status_contract is not None else None
+    )
+    fixed_summary = (
+        cloud_fixed_scope_summary_text(
+            flow_count=scope_flow_count,
+            budget=float(metrics.get("budget_amount", 0.0)),
+            dynamic=float(metrics.get("dynamic_cost", 0.0)),
+            language=language,
+        )
+        if scope_flow_count is not None
+        else ""
+    )
+    cost_code_scope = footer_scope if view_key == "cost_code" else None
+    if cost_code_scope is not None and cost_code_scope.kind == "flow_subset":
+        totals = {
+            key: totals.get(key, Decimal())
+            for key in ("flow_amount", "split_amount")
+            if key in amount_keys
+        }
+    elif cost_code_scope is not None and cost_code_scope.kind == "cost_code_subset":
+        row_by_id = {
+            str(getattr(row, "row_id", "") or ""): row
+            for row in rows
+            if str(getattr(row, "row_id", "") or "")
+        }
+        scoped_totals = {
+            key: totals.get(key, Decimal())
+            for key in ("flow_amount", "split_amount")
+            if key in amount_keys
+        }
+        for key in ("bg_amount", "subject_contract_amount"):
+            if key not in amount_keys:
+                continue
+            scoped_totals[key] = sum(
+                (
+                    _decimal(_footer_own(row_by_id[row_id]).get(key))
+                    for row_id in cost_code_scope.owner_row_ids
+                    if row_id in row_by_id and key in _footer_own(row_by_id[row_id])
+                ),
+                Decimal(),
+            ).quantize(Decimal("0.01"))
+        if cost_code_scope.all_roots_l1:
+            for key in (
+                "subject_unincurred_dynamic_cost",
+                "subject_budget_overrun",
+                "subject_budget_surplus",
+            ):
+                if key not in amount_keys:
+                    continue
+                scoped_totals[key] = sum(
+                    (
+                        _decimal(_footer_own(row_by_id[row_id]).get(key))
+                        for row_id in cost_code_scope.selected_root_ids
+                        if row_id in row_by_id and key in _footer_own(row_by_id[row_id])
+                    ),
+                    Decimal(),
+                ).quantize(Decimal("0.01"))
+        totals = scoped_totals
+    # Financial summary cells in unfiltered Cost Code/Fee Category footers describe
     # the selected project scope, not a second sum of hierarchical presenter
     # rows.  Parent/child ownership and uncategorized amounts can make that
     # row-derived sum diverge from the one persisted financial contract.  Bind
     # these six user-facing totals to the same project authority used by cards,
     # widgets and Cost Summary; detail ``split_amount`` remains row-derived.
-    for footer_key, metric_key in _PROJECT_METRIC_FOOTER_FIELDS.get(
-        str(view_key or ""), {}
-    ).items():
-        if footer_key in amount_keys and metric_key in metrics:
-            totals[footer_key] = _decimal(metrics[metric_key])
+    if cost_code_scope is None or cost_code_scope.kind == "project":
+        for footer_key, metric_key in _PROJECT_METRIC_FOOTER_FIELDS.get(
+            str(view_key or ""), {}
+        ).items():
+            if footer_key in amount_keys and metric_key in metrics:
+                totals[footer_key] = _decimal(metrics[metric_key])
     footer_cells = {key: _format_amount(value) for key, value in totals.items()}
     footer_raw = {key: _float(value) for key, value in totals.items()}
     primary_key = _PRIMARY_DETAIL_AMOUNT.get(str(view_key or ""), "")
@@ -170,6 +245,8 @@ def build_cloud_financial_display(
         detail_amount_key=primary_key,
         detail_amount_total=detail_total,
         summary_text=summary,
+        scope_flow_count=scope_flow_count,
+        fixed_summary_text=fixed_summary,
         budget_warnings=tuple(
             dict(item)
             for item in contract.get("warnings") or ()
@@ -178,6 +255,24 @@ def build_cloud_financial_display(
         ),
         contract_count=contract_count,
         contract_line_count=contract_line_count,
+    )
+
+
+def cloud_fixed_scope_summary_text(
+    *,
+    flow_count: int,
+    budget: float,
+    dynamic: float,
+    language: str = "en",
+) -> str:
+    """Format the filter-invariant status for one verified scope revision."""
+
+    from costflow.services.i18n import t_for_language
+
+    return t_for_language("status.fixed_scope_summary", language).format(
+        flows=flow_count,
+        budget=budget,
+        dynamic=dynamic,
     )
 
 
@@ -302,6 +397,71 @@ def _validated_contract(
         or not isinstance(identity["metrics"], Mapping)
     ):
         raise CloudFinancialDisplayError("financial contract identity is invalid")
+    return bound
+
+
+def _validated_scope_status_summary(
+    summary: Mapping[str, Any],
+    *,
+    scope_key: str,
+    financial_contract: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Validate the fixed status identity without importing the server package."""
+
+    if not isinstance(summary, Mapping):
+        raise CloudFinancialDisplayError("scope status summary is missing")
+    bound = dict(summary)
+    scope = _mapping(bound.get("scope"))
+    clean_scope_key = str(scope.get("scope_key") or "").strip()
+    project_ids = [
+        str(value or "").strip()
+        for value in scope.get("authorized_project_ids") or ()
+        if str(value or "").strip()
+    ]
+    canonical_project_ids = sorted(set(project_ids))
+    flow_revision = str(bound.get("flow_projection_revision") or "").strip()
+    financial_revision = str(bound.get("financial_contract_revision") or "").strip()
+    financial_hash = str(bound.get("financial_contract_content_hash") or "").strip()
+    flow_count = bound.get("flow_count")
+    if isinstance(flow_count, bool):
+        raise CloudFinancialDisplayError("scope status summary identity is invalid")
+    try:
+        clean_flow_count = int(flow_count)
+    except (TypeError, ValueError) as exc:
+        raise CloudFinancialDisplayError(
+            "scope status summary identity is invalid"
+        ) from exc
+    identity = {
+        "schema_version": bound.get("schema_version"),
+        "scope": {
+            "scope_key": clean_scope_key,
+            "authorized_project_ids": canonical_project_ids,
+        },
+        "flow_projection_revision": flow_revision,
+        "financial_contract_revision": financial_revision,
+        "financial_contract_content_hash": financial_hash,
+        "flow_count": clean_flow_count,
+    }
+    project_scope_valid = (
+        clean_scope_key == "__org__"
+        or canonical_project_ids == [clean_scope_key]
+    )
+    if (
+        identity["schema_version"] != "scope_status_summary.v1"
+        or clean_scope_key != str(scope_key or "").strip()
+        or project_ids != canonical_project_ids
+        or not project_scope_valid
+        or not flow_revision
+        or flow_revision == "0"
+        or financial_revision != str(financial_contract.get("revision") or "")
+        or financial_hash != str(financial_contract.get("content_hash") or "")
+        or len(financial_hash) != 64
+        or clean_flow_count < 0
+        or str(flow_count).strip() != str(clean_flow_count)
+        or bound.get("scope") != identity["scope"]
+        or str(bound.get("content_hash") or "") != _canonical_hash(identity)
+    ):
+        raise CloudFinancialDisplayError("scope status summary identity is invalid")
     return bound
 
 

@@ -1,48 +1,31 @@
-"""owner 2026-06-24 大改造: 科目码级覆盖三态切换服务。
+"""Project-scoped cost-code pending override persistence.
 
-# 大白话
-科目视角的「待发生成本」单元格允许用户手改; 父级行也允许手改(整组 Excel 公式覆盖语义)。
-本服务把三态切换的级联逻辑统一在一处:
+L1, L2, and L3 pending values are independent sticky locks.  A write changes
+only its target node; ancestor and descendant locks remain stored so the
+shared calculator can propagate a child delta upward until it reaches a
+manually locked parent.  Clearing soft-deletes only the target override and
+restores its formula; numeric zero remains a valid lock.  Incurred is a
+formula output and is never writable through this service.
 
-  * **叶子手改** → 写叶子覆盖; 若该叶子的任一祖先(父级 / 一级)有同字段覆盖, 一并清掉
-    (祖先覆盖作废, 父级重回 Σ 叶子求和)。
-  * **父级手改** → 写父级覆盖; 该父级所有后代叶子的同字段覆盖**全部软删清空**(否则
-    "叶子=3000/2000 但父级=1000" 会自相矛盾, owner 2026-06-24 明确)。
-  * **清除手改** → 软删该格覆盖; 不动祖先/后代(其它格各自独立)。
-
-# 与现有体系的关系
-持久化走 ``CostCodeOverrideDAO`` (新表 cloud_cost_code_overrides, 主键 项目×科目码×字段),
-替代旧的 settings.analysis_overrides JSON blob(按 cc-{code} 索引、**无 project_id 跨项目串错**)。
-迁移采取 lazy per-project: 首次某项目调 ``snapshot_overrides_for_project`` 时, 若该项目尚未
-迁移 + 旧 blob 里有按 cc-{code} 索引的旧条目 → 把它们一次性按该 project_id 写进新表 + 在 settings
-表打个 ``cost_code_override_migrated_<project>`` 标记防重复迁移。整体目标: 旧表零硬删, 新表是
-新写入唯一目的地; 显示层从新表读 + 旧 blob 当兜底(过渡期, M5 阶段彻底切干净)。
-
-字段约定 (field_key):
-  * ``unincurred`` —— 待发生成本 (M2 起的核心)
-  * ``incurred``   —— 已发生成本 (科目视角原本就支持手改, 一并迁入)
-  * ``unincurred_remark`` —— 待发生备注
-
-cost_code 维度:
-  * 叶子码 (如 "09-02-0010") —— 与叶子行 1:1
-  * 父级码 (如 "09-02-0000" / "09-00-0000") —— 与父级小计行 1:1
-  * 哨兵 "*" —— 过渡期承载成本汇总的 summary_pending_cost 整项目级语义 (M5 阶段统一)
+Persistence uses ``CostCodeOverrideDAO`` with project + cost-code + field
+identity.  The lazy per-project migration keeps the historical settings blob
+readable while moving effective pending and pending-remark values into the
+authoritative override table.
 """
 
 from __future__ import annotations
 
-import json
 import time
+from decimal import Decimal, InvalidOperation
 from typing import Dict, List, Optional
 
-from ..cost_rollup import code_ancestors
+from ..cost_rollup import code_level
 from ..db import (
     AuditLogDAO,
     CostCodeOverrideDAO,
     Database,
     SettingsDAO,
 )
-
 
 # 旧 JSON blob 里的列名 → 新表 field_key 的映射 (键随 owner 2026-06-24 改造前的 cc-{code} 内嵌格式)
 _LEGACY_FIELD_MAP: Dict[str, str] = {
@@ -55,6 +38,43 @@ _LEGACY_FIELD_MAP: Dict[str, str] = {
 _MIGRATED_FLAG_PREFIX = "cost_code_override_migrated_"
 
 
+def _effective_override_field(cost_code: str, field_key: str) -> bool:
+    """Whether a historical row may participate in current calculations."""
+    if field_key == "unincurred":
+        return code_level(cost_code) in {1, 2, 3}
+    if field_key == "unincurred_remark":
+        return True
+    return False
+
+
+def _validate_writable_override(cost_code: str, field_key: str) -> None:
+    if field_key == "incurred":
+        raise ValueError("incurred is a formula output and is not editable")
+    if field_key == "unincurred" and code_level(cost_code) not in {1, 2, 3}:
+        raise ValueError(
+            "pending cost is editable only on a standard L1/L2/L3 cost-code row"
+        )
+    if field_key not in {"unincurred", "unincurred_remark"}:
+        raise ValueError(f"unsupported cost-code override field: {field_key}")
+
+
+def _blank_override_value(value: object) -> bool:
+    """Blank clears an override; numeric zero is a valid explicit value."""
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def _normalize_pending_override_value(value: object) -> str:
+    """Validate and canonicalize a non-blank pending amount like PostgreSQL."""
+    text = str(value).replace(",", "").strip()
+    try:
+        amount = Decimal(text)
+    except (InvalidOperation, ValueError) as exc:
+        raise ValueError("pending cost override must be numeric") from exc
+    if not amount.is_finite():
+        raise ValueError("pending cost override must be finite")
+    return format(amount, "f")
+
+
 def _to_float(v) -> float:
     try:
         return float(str(v or "0").replace(",", "").strip() or 0.0)
@@ -63,7 +83,7 @@ def _to_float(v) -> float:
 
 
 class CostCodeOverrideService:
-    """覆盖三态切换服务。所有读写都走它, 不要绕过直接 DAO upsert/delete (会丢级联与审计)。
+    """Override service with target-only writes, sync, audit, and cache invalidation.
 
     构造时只需 ``Database`` 句柄; 同步入队 (``enqueue_sync``) 与审计记录 (``log_change``) 通过
     可选回调注入, 这样测试不依赖 Qt main_window 也能跑(回调留空时仅本地落库 + 缓存失效)。
@@ -110,6 +130,8 @@ class CostCodeOverrideService:
         for code, fields in by_code.items():
             row: Dict[str, str] = {}
             for fk, val in fields.items():
+                if not _effective_override_field(code, fk):
+                    continue
                 col = reverse_map.get(fk, fk)
                 row[col] = val
             if row:
@@ -117,8 +139,10 @@ class CostCodeOverrideService:
         return out
 
     def get(self, project_id: str, cost_code: str, field_key: str) -> Optional[str]:
+        if not _effective_override_field(cost_code, field_key):
+            return None
         rec = self.dao.get(self.org_id, project_id, cost_code, field_key)
-        if not rec:
+        if not rec or int(rec.get("is_deleted", 0) or 0):
             return None
         return rec.get("override_value")
 
@@ -134,14 +158,13 @@ class CostCodeOverrideService:
         default_value_at_edit=None,
         reason: Optional[str] = None,
     ) -> List[str]:
-        """叶子手改: 写本叶子, 顺手把祖先父级同字段的覆盖一律软删(三态切换之 "叶子改 → 父级公式
-        覆盖作废 → 父级回归 Σ 叶子求和")。返回被作废的祖先码列表(可能空)。"""
-        ancestors = code_ancestors(cost_code)
-        cleared_ancestors = (
-            self.dao.soft_delete_many(self.org_id, project_id, ancestors, field_key)
-            if ancestors
-            else []
-        )
+        """Write one pending lock without deleting any ancestor lock."""
+        _validate_writable_override(cost_code, field_key)
+        if field_key == "unincurred" and _blank_override_value(value):
+            self.clear(project_id, cost_code, field_key, user_id=user_id)
+            return []
+        if field_key == "unincurred":
+            value = _normalize_pending_override_value(value)
         self.dao.upsert(
             self.org_id,
             project_id,
@@ -158,10 +181,10 @@ class CostCodeOverrideService:
             value,
             user_id=user_id,
             old_value=default_value_at_edit,
-            extra_cleared=cleared_ancestors,
+            extra_cleared=[],
             kind="set_leaf",
         )
-        return cleared_ancestors
+        return []
 
     def set_parent(
         self,
@@ -175,24 +198,20 @@ class CostCodeOverrideService:
         default_value_at_edit=None,
         reason: Optional[str] = None,
     ) -> List[str]:
-        """父级手改: 写本父级, 同时**软删该父级所有后代叶子的同字段覆盖**(三态切换之 "父级改 →
-        所有后代叶子覆盖清空", owner 2026-06-24 明确"否则叶子=3000/2000 vs 父级=1000 自相矛盾")。
+        """Write one pending lock without deleting descendant or ancestor locks.
 
-        ``all_descendants`` = 该父级下所有后代叶子码列表(由调用方按 cost_code 字典传入, 服务不
-        自己反推 cost_code 树)。返回被清空的后代码列表。
+        ``all_descendants`` is retained in the API for compatibility with
+        existing callers.  Upward propagation is a calculation concern; the
+        store must retain every manually locked node so a child edit cannot
+        overwrite a locked parent and a parent edit never writes downward.
         """
-        cleared_descendants = (
-            self.dao.soft_delete_many(self.org_id, project_id, all_descendants, field_key)
-            if all_descendants
-            else []
-        )
-        # 同时清祖先 (父级覆盖也作废祖先公式覆盖, 防多级公式互踩)
-        ancestors = code_ancestors(cost_code)
-        cleared_ancestors = (
-            self.dao.soft_delete_many(self.org_id, project_id, ancestors, field_key)
-            if ancestors
-            else []
-        )
+        del all_descendants
+        _validate_writable_override(cost_code, field_key)
+        if field_key == "unincurred" and _blank_override_value(value):
+            self.clear(project_id, cost_code, field_key, user_id=user_id)
+            return []
+        if field_key == "unincurred":
+            value = _normalize_pending_override_value(value)
         self.dao.upsert(
             self.org_id,
             project_id,
@@ -209,10 +228,10 @@ class CostCodeOverrideService:
             value,
             user_id=user_id,
             old_value=default_value_at_edit,
-            extra_cleared=cleared_descendants + cleared_ancestors,
+            extra_cleared=[],
             kind="set_parent",
         )
-        return cleared_descendants + cleared_ancestors
+        return []
 
     def clear(
         self,
@@ -223,6 +242,7 @@ class CostCodeOverrideService:
         user_id: Optional[str] = None,
     ) -> bool:
         """清除单格覆盖 (软删)。不动祖先/后代——其它格各自独立。返回是否真清掉。"""
+        _validate_writable_override(cost_code, field_key)
         was_present = self.dao.soft_delete(self.org_id, project_id, cost_code, field_key)
         if was_present:
             self._post_write(
@@ -239,16 +259,13 @@ class CostCodeOverrideService:
 
     # ------------------------------------------------------------------ undo 支持
     def export_project(self, project_id: str) -> List[Dict]:
-        """编辑前快照: 该项目所有覆盖行(含软删态), 供 SnapshotOverrideEditCommand 撤销时整体恢复。
-
-        父级手改会级联软删后代叶子覆盖, 回写旧值救不回 → 必须先整体快照、撤销时整体写回。
-        """
+        """Snapshot all project overrides for ``SnapshotOverrideEditCommand``."""
         return list(self.dao.list_for_project(self.org_id, project_id, include_deleted=True))
 
     def restore_project(self, project_id: str, snapshot: List[Dict]) -> None:
         """把 ``export_project`` 的快照原样写回(撤销用):
           * 快照里活跃的 → upsert 回原值(重新激活);
-          * 快照里软删 / 快照里根本没有(=这次编辑后新建/级联清的) 且当前仍活跃 → 软删。
+          * 快照里软删 / 快照里根本没有(=这次编辑后新建的) 且当前仍活跃 → 软删。
         每条真正改动同样入队同步 + 失效成本缓存, 跨机收敛与正常写入一致。"""
         snap_by_key: Dict[tuple, Dict] = {}
         for row in snapshot or []:
@@ -407,7 +424,11 @@ class CostCodeOverrideService:
                 continue
             for col, val in fields.items():
                 fk = _LEGACY_FIELD_MAP.get(str(col))
-                if not fk or val in (None, ""):
+                if (
+                    not fk
+                    or val in (None, "")
+                    or not _effective_override_field(code, fk)
+                ):
                     continue
                 try:
                     self.dao.upsert(

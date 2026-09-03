@@ -685,28 +685,31 @@ def _pco_q(db):
     )["n"]
 
 
-def test_project_cost_override_noop_skips_sync_keeps_audit(tmp_path):
+def test_project_cost_note_override_noop_skips_sync_keeps_audit(tmp_path):
     from costflow.db import AuditLogDAO
-    from costflow.services.project_views import FIELD_OVERRIDE_PENDING_COST, ProjectProfileService
+    from costflow.services.project_views import (
+        FIELD_OVERRIDE_PENDING_COST_NOTE,
+        ProjectProfileService,
+    )
 
     db = open_db(str(tmp_path / "t.db"))
     svc = ProjectProfileService(db, org_id="local")
     audit = AuditLogDAO(db)
-    ek = f"S0001:{FIELD_OVERRIDE_PENDING_COST}"
+    ek = f"S0001:{FIELD_OVERRIDE_PENDING_COST_NOTE}"
     sql = (
         "SELECT revision, content_hash FROM cloud_project_cost_overrides "
         "WHERE org_id='local' AND project_id='S0001' AND field_key=?"
     )
 
-    svc.set_pending_cost_override("S0001", "1500", note="")
-    r1 = db.fetchone(sql, (FIELD_OVERRIDE_PENDING_COST,))
+    svc.set_pending_cost_note("S0001", "forecast", user_id="local")
+    r1 = db.fetchone(sql, (FIELD_OVERRIDE_PENDING_COST_NOTE,))
     assert r1["content_hash"], "服务层接闸后写时应存 content_hash"
     aud1 = len(audit.for_entity("project_cost_override", ek))
 
     # no-op: 清队列后同值再写 → 不重盖 revision、不入队, 但审计照旧 +1。
     db.execute("DELETE FROM sync_queue")
-    svc.set_pending_cost_override("S0001", "1500", note="")
-    r2 = db.fetchone(sql, (FIELD_OVERRIDE_PENDING_COST,))
+    svc.set_pending_cost_note("S0001", "forecast", user_id="local")
+    r2 = db.fetchone(sql, (FIELD_OVERRIDE_PENDING_COST_NOTE,))
     assert r2["revision"] == r1["revision"], "★服务层覆盖 no-op 不应自增 revision"
     assert _pco_q(db) == 0, "★no-op 不应入 sync 队列(去 churn)"
     assert len(audit.for_entity("project_cost_override", ek)) == aud1 + 1, (
@@ -714,8 +717,8 @@ def test_project_cost_override_noop_skips_sync_keeps_audit(tmp_path):
     )
 
     # 真改 → 重写 + 入队。
-    svc.set_pending_cost_override("S0001", "2000", note="")
-    r3 = db.fetchone(sql, (FIELD_OVERRIDE_PENDING_COST,))
+    svc.set_pending_cost_note("S0001", "updated forecast", user_id="local")
+    r3 = db.fetchone(sql, (FIELD_OVERRIDE_PENDING_COST_NOTE,))
     assert r3["revision"] == r1["revision"] + 1, "真改覆盖值应重写"
     assert _pco_q(db) >= 1, "真改应入队"
     db.close()

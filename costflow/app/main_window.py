@@ -2757,10 +2757,13 @@ class MainWindow(
 
     @staticmethod
     def _selection_amount_values(model, indexes, cols, grid=None) -> list:
-        """选中单元格的数值列表(选区合计纯逻辑, 易测): ``cols`` 非 None(主网格 GridModel) 只取
-        ``is_amount`` 金额列; ``cols`` None(widget QStandardItemModel 无列元数据) 取**任何能解析成数字**
-        的单元格(Excel 式, 文本/非数字自然跳过)。主网格的父级小计与叶子同时被选中时只计叶子，
-        同一流程拆成多叶时 ``flow_amount`` 只计一次。去千分位/货币/百分号符号后 float。"""
+        """Return selected business amounts with hierarchy/total de-duplication.
+
+        Main-grid columns are supplied directly.  Payment/metrics widgets put
+        the same row/column metadata on their source model; proxy indexes are
+        mapped back to that source before the shared reducer runs.  Generic
+        models without business metadata retain Excel-like numeric selection.
+        """
         from PyQt6.QtCore import Qt as _Qt
 
         span_origin = {}
@@ -2769,7 +2772,7 @@ class MainWindow(
                 span_origin = grid.span_origin_map() or {}
             except Exception:  # noqa: BLE001
                 span_origin = {}
-        selected_cells: list[tuple[int, int, object]] = []
+        selected_cells: list[tuple[int, int, object, object]] = []
         counted_cells: set[tuple[int, int]] = set()
         for ix in indexes:
             if not ix.isValid():
@@ -2787,40 +2790,66 @@ class MainWindow(
             if cell_key in counted_cells:
                 continue
             counted_cells.add(cell_key)
-            if cols is not None:
-                col = cols[col_idx] if 0 <= col_idx < len(cols) else None
-                if col is None or not getattr(col, "is_amount", False):
-                    continue
-            selected_cells.append((row, col_idx, ix))
+            data_ix = model.index(row, col_idx) if (row, col_idx) != (ix.row(), ix.column()) else ix
+            data_model = model
+            while hasattr(data_model, "sourceModel"):
+                source = data_model.sourceModel()
+                if source is None:
+                    break
+                mapper = getattr(data_model, "mapToSource", None)
+                if not callable(mapper):
+                    break
+                data_ix = mapper(data_ix)
+                data_model = source
+            selected_cells.append((data_ix.row(), data_ix.column(), data_ix, data_model))
 
-        grid_rows = []
-        if cols is not None and hasattr(model, "rows"):
+        source_model = selected_cells[0][3] if selected_cells else model
+        effective_cols = cols
+        if effective_cols is None:
+            effective_cols = getattr(source_model, "_costflow_columns", None)
+        grid_rows = list(getattr(source_model, "_costflow_rows", ()) or ())
+        if not grid_rows and effective_cols is not None and hasattr(source_model, "rows"):
             try:
-                grid_rows = list(model.rows() or ())
+                grid_rows = list(source_model.rows() or ())
             except Exception:  # noqa: BLE001
                 grid_rows = []
         amount_cells = []
         vals: list = []
-        for row, col_idx, ix in selected_cells:
-            data_ix = model.index(row, col_idx) if (row, col_idx) != (ix.row(), ix.column()) else ix
-            raw = model.data(data_ix, _Qt.ItemDataRole.DisplayRole) or ""
-            if cols is None or not (0 <= row < len(grid_rows)):
+        for row, col_idx, data_ix, data_model in selected_cells:
+            column = (
+                effective_cols[col_idx]
+                if effective_cols is not None and 0 <= col_idx < len(effective_cols)
+                else None
+            )
+            if effective_cols is not None and (
+                column is None or not bool(getattr(column, "is_amount", False))
+            ):
+                continue
+            raw = data_model.data(data_ix, _Qt.ItemDataRole.DisplayRole) or ""
+            if effective_cols is None or not (0 <= row < len(grid_rows)):
                 parsed = parse_amount_decimal(raw)
                 if parsed is not None:
                     vals.append(float(parsed))
                 continue
             amount_cells.append(
-                (grid_rows[row], str(getattr(cols[col_idx], "key", "") or ""), raw)
+                (grid_rows[row], str(getattr(column, "key", "") or ""), raw)
             )
         if amount_cells:
-            mode = getattr(model, "_mode", "")
-            view_key = str(getattr(mode, "value", mode) or "")
+            mode = getattr(source_model, "_mode", "")
+            view_key = str(
+                getattr(source_model, "_costflow_view_key", "")
+                or getattr(mode, "value", mode)
+                or ""
+            )
             vals.extend(
                 float(value)
                 for value in selected_business_amount_decimals(
                     amount_cells,
                     all_rows=grid_rows,
                     view_key=view_key,
+                    filter_scope=getattr(
+                        source_model, "_costflow_filter_scope", None
+                    ),
                 )
             )
         return vals
@@ -4907,16 +4936,17 @@ class MainWindow(
             v = getattr(r, "values", None) or {}
             budget += _f(v.get("summary_budget_amount"))
             incurred += _f(v.get("summary_incurred_cost"))
-            # owner 2026-06-26 (560 报障): 待发生 = Σ 各项目 summary_pending_cost(现已是该项目 Σ二级,
-            # 见 _summary_row level_three), 取代旧 max(0, 总预算−总已发生)——整体超支项目会被夹成 0。
+            # 每个项目的 summary_pending_cost 已只合计独立 L1 权威事实一次；
+            # L2/L3 是重叠范围，不能再次进入项目合计。
             unincurred += _f(v.get("summary_pending_cost"))
         unincurred = round(unincurred, 2)
         return budget, incurred, unincurred, round(incurred + unincurred, 2)
 
     def _v2_cost_totals_note_from_footer(self, rows, footer=None) -> str:
-        """owner 2026-06-26 (560 报障): 科目/费用类别视角 状态栏 预算/已发生/待发生/动态 直接取**已算好的
-        合计行**(= Σ二级, 与界面合计行逐字一致), 不再用 CostSummaryPresenter 的项目总额
-        ``max(0, 总预算−总已发生)`` —— 那会把整体超支(已发生 > 预算)的项目待发生夹成 0(560 报障根因)。
+        """科目/费用类别视角状态栏直接取已经绑定权威范围的固定合计行。
+
+        科目合计只消费独立 L1 事实一次；L2/L3 是重叠的完整范围，不能相加。不得再用项目总额
+        ``max(0, 总预算−总已发生)`` 重算，否则会丢失逐 L1 人工锁及独立超支/结余。
         合计行是 build_footer_row 现成产物(零额外计算, 不违卡顿根治)。其它视角返回 "" → 回退 scope 口径。"""
         from costflow.views.grid_columns import ViewMode
 
@@ -4973,6 +5003,17 @@ class MainWindow(
         from costflow.services.i18n import t
 
         if not hasattr(self, "_v2_grid_summary_bar") or self._v2_grid_summary_bar is None:
+            return
+        if self.__dict__.get("_v2_cloud_runtime") is not None:
+            display = self.__dict__.get("_v2_cloud_financial_display")
+            current_view = str(getattr(getattr(self, "_v2_view_mode", None), "value", "") or "")
+            display_view = str(getattr(display, "view_key", "") or "")
+            fixed_text = (
+                str(getattr(display, "fixed_summary_text", "") or "")
+                if display is not None and display_view == current_view
+                else ""
+            )
+            self._v2_grid_summary_bar.setText(fixed_text)
             return
         try:
             from costflow.views.grid_columns import ViewMode
@@ -5061,8 +5102,8 @@ class MainWindow(
                     failed=failed,
                     skipped=skipped,
                 )
-            # owner 2026-06-26 (560 报障): 科目/费用类别视角优先取合计行(Σ二级, 待发生不再被夹成 0);
-            # 其它视角回退 scope 口径(CostSummaryPresenter 缓存)。
+            # 科目/费用类别视角优先取已经绑定范围的固定合计行；其它视角
+            # 回退同一 CostSummaryPresenter scope 事实。
             if self.__dict__.get("_v2_cloud_runtime") is not None:
                 # Cloud mode is fail-closed: only the scope/view-bound financial
                 # contract may populate totals.  A missing or stale cloud

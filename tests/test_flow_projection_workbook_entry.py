@@ -98,6 +98,7 @@ def _projection_envelope(record_key: str = "source-r-1") -> dict:
                     "recognized_project_id": "P-1",
                     "source_key": "speed_lark",
                     "record_key": record_key,
+                    "row_id": "split-r-1",
                     "recognized_cost_code": "03-01",
                     "split_amount": "12.50",
                     "source_batch_id": "batch-7",
@@ -112,6 +113,7 @@ def _projection_envelope(record_key: str = "source-r-1") -> dict:
                     "output_revision": 7,
                 }
             ],
+            "total_count": 1,
             "has_more": False,
             "next_cursor": "",
             "canonical_hash": "page-hash-7",

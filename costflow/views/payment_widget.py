@@ -37,21 +37,48 @@ from .payment_view import (
     build_payment_rows,
     is_payment_total_row,
     payment_column_title_for_language,
+    payment_filtered_total_cells,
 )
-from .table_column_filter import attach_excel_column_filter
+from .table_column_filter import PINNED_TOTAL_ROW_ROLE, attach_excel_column_filter
 
 SUMMARY_TAB_LABEL = "汇总"
-PAYMENT_TOTAL_ROW_ROLE = int(Qt.ItemDataRole.UserRole) + 1
+PAYMENT_TOTAL_ROW_ROLE = PINNED_TOTAL_ROW_ROLE
 
 
 def _merge_amounts(amounts_by_project: dict) -> dict:
     """跨项目把科目口径金额按 Cost Code 相加(汇总标签的预算/动态成本列)。"""
+
+    own_keys = ("budget", "incurred", "unincurred", "dynamic")
+    display_keys = (
+        "budget_display",
+        "unincurred_display",
+        "dynamic_display",
+        "overrun_display",
+        "surplus_display",
+    )
     out: dict = {}
     for amounts in (amounts_by_project or {}).values():
         for code, rec in (amounts or {}).items():
-            o = out.setdefault(code, {"budget": 0.0, "dynamic": 0.0, "desc": rec.get("desc", "")})
-            o["budget"] += rec.get("budget", 0.0) or 0.0
-            o["dynamic"] += rec.get("dynamic", 0.0) or 0.0
+            o = out.setdefault(code, {"desc": rec.get("desc", "")})
+            for key in own_keys:
+                if key in rec:
+                    o[key] = float(o.get(key) or 0.0) + float(rec.get(key) or 0.0)
+            for key in display_keys:
+                if key not in rec:
+                    continue
+                value = rec.get(key)
+                if value is not None:
+                    o[key] = float(o.get(key) or 0.0) + float(value)
+                elif key not in o:
+                    # None-aware: all-project None stays blank; a later numeric
+                    # project promotes the merged fact to its numeric sum.
+                    o[key] = None
+            if "has_budget" in rec:
+                o["has_budget"] = bool(o.get("has_budget")) or bool(rec.get("has_budget"))
+            if "has_budget_display" in rec:
+                o["has_budget_display"] = bool(o.get("has_budget_display")) or bool(
+                    rec.get("has_budget_display")
+                )
             if not o.get("desc"):
                 o["desc"] = rec.get("desc", "")
     return out
@@ -61,6 +88,16 @@ class PaymentViewWidget(QWidget):
     """付款视角: 汇总 + 各项目子标签, 每标签 = 按月表 + 柱线图; 顶部可切时间粒度。"""
 
     MAX_PROJECT_TABS = 24  # 防止项目过多时建几百个表+图卡死; 超出请用项目筛选
+
+    def _project_or_portfolio_total(self, totals: dict, project_id: str):
+        """Resolve a project anchor, or sum project anchors for the summary tab."""
+        if project_id in (totals or {}):
+            return totals[project_id]
+        timelines = (getattr(self, "_loaded", None) or ({}, {}, {}))[0]
+        if len(timelines or {}) > 1 and project_id not in timelines:
+            values = [totals[pid] for pid in timelines if pid in (totals or {})]
+            return sum(values) if values else None
+        return None
 
     # 时间粒度切换(月/周/半月/季度); 控制器据此按新粒度重新聚合。
     granularity_changed = pyqtSignal(str)
@@ -427,11 +464,13 @@ class PaymentViewWidget(QWidget):
         # 付款合计预算用项目预算工作簿合计(锚, 与科目 footer 同源); 汇总标签的合并时间轴查不到 pid →
         # None 退回叶子去重和。
         _pid = getattr(timeline, "project_id", "") or ""
-        budget_total = self._budget_total_by_project.get(_pid)
+        budget_total = self._project_or_portfolio_total(
+            self._budget_total_by_project, _pid
+        )
         # 已发生锚 = 该项目承诺口径(与状态栏/科目同源); 汇总标签(合并时间轴无 pid)→ 各项目之和。
-        incurred_total = self._incurred_total_by_project.get(_pid)
-        if incurred_total is None and not _pid and self._incurred_total_by_project:
-            incurred_total = sum(self._incurred_total_by_project.values())
+        incurred_total = self._project_or_portfolio_total(
+            self._incurred_total_by_project, _pid
+        )
         rows = build_payment_rows(
             timeline,
             desc_by_code,
@@ -442,6 +481,9 @@ class PaymentViewWidget(QWidget):
             incurred_total=incurred_total,
         )
         model = QStandardItemModel(len(rows), len(cols), self)
+        model._costflow_rows = rows
+        model._costflow_columns = cols
+        model._costflow_view_key = "payment"
         from costflow.services.i18n import current_language
 
         language = current_language()
@@ -473,7 +515,32 @@ class PaymentViewWidget(QWidget):
                 model.setItem(r, c, item)
         view = QTableView(self)
         # 每列筛选(item5): 点列头弹**与科目视角完全一致**的 ExcelHeaderMenu(排序+勾选+文本+数值+颜色)。
-        attach_excel_column_filter(view, model)
+        proxy = attach_excel_column_filter(view, model)
+        total_row = next(
+            (index for index, row in enumerate(rows) if is_payment_total_row(row)),
+            -1,
+        )
+        initial_total = dict(rows[total_row].cells) if total_row >= 0 else {}
+
+        def _refresh_filtered_total(source_rows) -> None:
+            if total_row < 0:
+                return
+            cells = (
+                payment_filtered_total_cells(
+                    [rows[index] for index in source_rows if 0 <= index < len(rows)],
+                    cols,
+                )
+                if proxy.has_row_filter()
+                else initial_total
+            )
+            for column_index, column in enumerate(cols):
+                if not bool(getattr(column, "is_amount", False)):
+                    continue
+                item = model.item(total_row, column_index)
+                if item is not None:
+                    item.setText(str(cells.get(column.key, "")))
+
+        proxy.visibleBusinessRowsChanged.connect(_refresh_filtered_total)
         # 按层级底色后不再要斑马纹(否则与层级色相互干扰), 与科目视角一致。
         view.setAlternatingRowColors(False)
         # owner 2026-06-26 (560 后续): 单元格区域选择(与科目视角一致) → 选区合计可拖选某列金额求和。
@@ -523,8 +590,12 @@ class PaymentViewWidget(QWidget):
             cols = build_payment_columns(
                 timeline.months, language=lang, granularity=self.current_granularity()
             )
-            budget_total = self._budget_total_by_project.get(
-                getattr(timeline, "project_id", "") or ""
+            project_id = getattr(timeline, "project_id", "") or ""
+            budget_total = self._project_or_portfolio_total(
+                self._budget_total_by_project, project_id
+            )
+            incurred_total = self._project_or_portfolio_total(
+                self._incurred_total_by_project, project_id
             )
             rows = build_payment_rows(
                 timeline,
@@ -533,6 +604,7 @@ class PaymentViewWidget(QWidget):
                 getattr(self, "_combined_by_code", None),
                 getattr(self, "_all_codes", None),
                 budget_total=budget_total,
+                incurred_total=incurred_total,
                 language=lang,
             )
             ecols = [

@@ -118,7 +118,7 @@ def test_total_only_budget_survives_cost_code_projection_enrichment() -> None:
     assert all(row["budget_surplus"] is None for row in enriched.cost_codes)
 
 
-def test_zero_total_without_l1_allocation_does_not_fabricate_overrun() -> None:
+def test_zero_budget_l1_uses_formula_overrun() -> None:
     facts = calculate_p1_project_financial_facts(
         budget_amount=Decimal("0"),
         budget_by_code={},
@@ -133,13 +133,13 @@ def test_zero_total_without_l1_allocation_does_not_fabricate_overrun() -> None:
         budget_allocation_state="verified_total_only",
     )
 
-    assert enriched.overrun == Decimal("0")
+    assert enriched.overrun == Decimal("100")
     assert enriched.surplus == Decimal("0")
-    assert all(row["budget_overrun"] is None for row in enriched.cost_codes)
+    assert sum(float(row["budget_overrun"] or 0) for row in enriched.cost_codes) == 100.0
     assert all(row["budget_surplus"] is None for row in enriched.cost_codes)
 
 
-def test_total_only_leaf_override_reconciles_summary_incurred() -> None:
+def test_historical_incurred_override_is_retained_but_does_not_change_facts() -> None:
     facts = calculate_p1_project_financial_facts(
         budget_amount=Decimal("200"),
         budget_by_code={},
@@ -161,14 +161,110 @@ def test_total_only_leaf_override_reconciles_summary_incurred() -> None:
     leaf = next(
         row for row in enriched.cost_codes if row["cost_code"] == "01-10-0010"
     )
-    assert leaf["own_incurred_amount"] == 70.0
-    assert leaf["footer_incurred_amount"] == 70.0
-    assert enriched.incurred == Decimal("70.0")
-    assert enriched.pending == Decimal("130.0")
+    assert leaf["incurred_override_value"] == "70"
+    assert leaf["incurred_override_revision"] == 3
+    assert leaf["own_incurred_amount"] == 100.0
+    assert leaf["footer_incurred_amount"] == 100.0
+    assert enriched.incurred == Decimal("100.0")
+    assert enriched.pending == Decimal("100.0")
     assert enriched.dynamic == Decimal("200.0")
     assert enriched.remaining == Decimal("200.0")
-    assert enriched.overrun == Decimal("0")
+    assert enriched.overrun == Decimal("0.0")
     assert enriched.surplus == Decimal("0")
+
+
+def test_project_rollup_passes_l1_l2_l3_pending_overrides_to_shared_calculator(
+    monkeypatch,
+) -> None:
+    facts = calculate_p1_project_financial_facts(
+        budget_amount=Decimal("1000"),
+        budget_by_code={"01-10-0010": Decimal("1000")},
+        incurred_by_code={"01-10-0010": Decimal("200")},
+        paid_by_code={},
+    )
+    captured: dict[str, object] = {}
+
+    def _capture_three_cols(
+        displayed_incurred,
+        displayed_budget,
+        *,
+        unincurred_override_by_code,
+        target_codes,
+        **_kwargs,
+    ):
+        captured["overrides"] = dict(unincurred_override_by_code)
+        return {
+            code: (None, None, None, float(displayed_incurred.get(code, 0)))
+            for code in target_codes
+        }
+
+    monkeypatch.setattr(
+        "costflow.cost_rollup.three_cols_by_level",
+        _capture_three_cols,
+    )
+    enriched = _apply_p1_cost_code_overrides(
+        facts,
+        {
+            "01-00-0000": {"unincurred": {"value": "150", "revision": 1}},
+            "01-10-0000": {"unincurred": {"value": "600", "revision": 2}},
+            "01-10-0010": {"unincurred": {"value": 0, "revision": 3}},
+        },
+        parent_codes={"01-00-0000", "01-10-0000"},
+    )
+
+    assert captured["overrides"] == {
+        "01-00-0000": "150",
+        "01-10-0000": "600",
+        "01-10-0010": 0,
+    }
+    by_code = {row["cost_code"]: row for row in enriched.cost_codes}
+    assert by_code["01-00-0000"]["pending_override_value"] == "150"
+    assert by_code["01-10-0000"]["pending_override_value"] == "600"
+    assert by_code["01-10-0010"]["pending_override_value"] == 0
+
+
+@pytest.mark.parametrize(
+    ("cost_code", "override", "expected_pending", "expected_dynamic", "expected_overrun"),
+    [
+        ("01-00-0000", "150", Decimal("150"), Decimal("2050"), Decimal("50")),
+        ("01-10-0000", "700", Decimal("700"), Decimal("2600"), Decimal("600")),
+        ("01-10-0010", "900", Decimal("900"), Decimal("2800"), Decimal("800")),
+    ],
+)
+def test_total_only_budget_pending_lock_uses_project_budget_for_variance(
+    cost_code: str,
+    override: str,
+    expected_pending: Decimal,
+    expected_dynamic: Decimal,
+    expected_overrun: Decimal,
+) -> None:
+    facts = calculate_p1_project_financial_facts(
+        budget_amount=Decimal("2000"),
+        budget_by_code={},
+        incurred_by_code={
+            "01-00-0000": Decimal("400"),
+            "01-10-0000": Decimal("300"),
+            "01-10-0010": Decimal("1200"),
+        },
+        paid_by_code={},
+    )
+
+    enriched = _apply_p1_cost_code_overrides(
+        facts,
+        {cost_code: {"unincurred": {"value": override, "revision": 1}}},
+        parent_codes={"01-00-0000", "01-10-0000"},
+        budget_allocation_state="verified_total_only",
+    )
+
+    assert enriched.incurred == Decimal("1900.0")
+    assert enriched.pending == expected_pending
+    assert enriched.dynamic == expected_dynamic
+    assert enriched.overrun == expected_overrun
+    assert enriched.surplus == Decimal("0")
+    # The project budget is exact, but its L1 allocation is not.  Do not
+    # fabricate a row-level balance merely to display the project variance.
+    assert all(row["budget_overrun"] is None for row in enriched.cost_codes)
+    assert all(row["budget_surplus"] is None for row in enriched.cost_codes)
 
 
 class _CursorContext:
@@ -1234,7 +1330,7 @@ def test_project_rollup_persists_exact_cost_summary_values_and_revision() -> Non
     assert "max(budget_amount)" not in sql
     assert "speed request" in sql
     assert "'speed lark','ramp','payment - project expense (hard cost)'" in sql
-    assert "not in ('rejected','recalled')" in sql
+    assert "not in ('rejected','recalled')" not in sql
     assert "'confirmed','suggested','manual_override','user'" in sql
     assert "from cloud_contract_ledger c" in sql
     assert "cloud_contract_ledger_lines l" in sql
@@ -1561,6 +1657,8 @@ def test_project_rollup_applies_cost_code_overrides_with_exact_l1_precedence() -
                 {"code": "01-10-0010", "level": 3, "sort_index": 3},
                 {"code": "01-20-0000", "level": 2, "sort_index": 4},
                 {"code": "01-20-0010", "level": 3, "sort_index": 5},
+                {"code": "02-30-0010", "level": 3, "sort_index": 6},
+                {"code": "03-40-0000", "level": 2, "sort_index": 7},
             ],
             [],
             [
@@ -1592,6 +1690,20 @@ def test_project_rollup_applies_cost_code_overrides_with_exact_l1_precedence() -
                     "override_value": "25",
                     "revision": 6,
                 },
+                {
+                    "project_id": "project-1",
+                    "cost_code": "02-30-0010",
+                    "field_key": "unincurred",
+                    "override_value": "0",
+                    "revision": 7,
+                },
+                {
+                    "project_id": "project-1",
+                    "cost_code": "03-40-0000",
+                    "field_key": "unincurred",
+                    "override_value": "0",
+                    "revision": 8,
+                },
             ],
             [{"project_id": "project-1", "values": {"summary_project_id": "project-1"}}],
         ],
@@ -1610,16 +1722,16 @@ def test_project_rollup_applies_cost_code_overrides_with_exact_l1_precedence() -
         values["financial_by_cost_code_schema_version"]
         == COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION
     )
-    assert values["summary_incurred_cost"] == 80.0
+    assert values["summary_incurred_cost"] == 50.0
     assert values["summary_pending_cost"] == 300.0
-    assert values["summary_dynamic_cost"] == 380.0
-    assert values["summary_remaining_payment"] == 330.0
-    assert values["summary_budget_overrun"] == 180.0
+    assert values["summary_dynamic_cost"] == 350.0
+    assert values["summary_remaining_payment"] == 300.0
+    assert values["summary_budget_overrun"] == 150.0
     assert values["summary_budget_surplus"] == 0.0
     by_code = {row["cost_code"]: row for row in values["financial_by_cost_code"]}
     leaf = by_code["01-10-0010"]
-    assert leaf["incurred_amount"] == 70.0
-    assert leaf["own_incurred_amount"] == 70.0
+    assert leaf["incurred_amount"] == 40.0
+    assert leaf["own_incurred_amount"] == 40.0
     assert leaf["incurred_override_value"] == "70"
     assert leaf["incurred_override_revision"] == 3
     l1 = by_code["01-00-0000"]
@@ -1629,17 +1741,22 @@ def test_project_rollup_applies_cost_code_overrides_with_exact_l1_precedence() -
     assert l1["pending_remark_override_value"] == "Owner plan"
     assert l1["pending_footer_owner"] is True
     assert l1["footer_pending_amount"] == 300.0
-    # The leaf override is re-rolled into the L1 amount.  Balance is then
-    # computed once at L1: (70 + 10 + 300 pending) - 200 budget = 180.
-    assert l1["budget_overrun"] == 180.0
+    # Formula-incurred history remains audit-only.  The locked L1 amount is a
+    # cascade boundary, so the independently retained L2 lock stays visible
+    # without replacing its locked ancestor.
+    assert l1["budget_overrun"] == 150.0
     assert l1["budget_surplus"] is None
-    assert l1["footer_budget_overrun"] == 180.0
+    assert l1["footer_budget_overrun"] == 150.0
     assert l1["footer_budget_surplus"] == 0.0
     l2 = by_code["01-10-0000"]
     assert l2["pending_override_value"] == "25"
-    assert l2["pending_amount"] is None
+    assert l2["pending_amount"] == 25.0
     assert l2["pending_footer_owner"] is False
     assert l2["footer_pending_amount"] == 0.0
+    assert by_code["02-30-0010"]["pending_override_value"] == "0"
+    assert by_code["02-30-0010"]["pending_override_revision"] == 7
+    assert by_code["03-40-0000"]["pending_override_value"] == "0"
+    assert by_code["03-40-0000"]["pending_override_revision"] == 8
     override_query = next(
         sql.lower()
         for sql, params in cursor.calls
@@ -1720,13 +1837,13 @@ def test_project_rollup_preserves_blank_pending_override_with_l1_footer() -> Non
     values = json.loads(row_insert[1][3])
     by_code = {row["cost_code"]: row for row in values["financial_by_cost_code"]}
     assert by_code["01-10-0000"]["pending_override_value"] == ""
-    assert by_code["01-10-0000"]["pending_amount"] is None
+    assert by_code["01-10-0000"]["pending_amount"] == 60.0
     assert by_code["01-10-0000"]["footer_pending_amount"] == 0.0
     assert by_code["01-00-0000"]["pending_override_value"] == ""
-    assert by_code["01-00-0000"]["pending_amount"] == 90.0
+    assert by_code["01-00-0000"]["pending_amount"] == 150.0
     assert by_code["01-00-0000"]["pending_footer_owner"] is True
-    assert by_code["01-00-0000"]["footer_pending_amount"] == 90.0
-    assert values["summary_pending_cost"] == 90.0
+    assert by_code["01-00-0000"]["footer_pending_amount"] == 150.0
+    assert values["summary_pending_cost"] == 150.0
 
 
 def test_project_rollup_restores_blank_incurred_and_rolls_pending_to_l1() -> None:
@@ -1842,7 +1959,7 @@ def test_project_rollup_rejects_cross_project_cost_code_override_rows() -> None:
     )
 
 
-def test_project_rollup_preserves_manual_pending_cost_and_note() -> None:
+def test_project_rollup_ignores_project_pending_amount_but_preserves_note() -> None:
     source = _project_source_row()
     source.update(
         override_pending_cost="125.50",
@@ -1916,10 +2033,10 @@ def test_project_rollup_preserves_manual_pending_cost_and_note() -> None:
         and "values(%s" in call[0].lower()
     )
     values = json.loads(row_insert[1][3])
-    assert values["summary_pending_cost"] == 125.5
+    assert values["summary_pending_cost"] == 10.0
     assert values["summary_pending_cost_note"] == "User forecast"
-    assert values["summary_dynamic_cost"] == 265.5
-    assert values["summary_remaining_payment"] == 125.5
+    assert values["summary_dynamic_cost"] == 150.0
+    assert values["summary_remaining_payment"] == 10.0
     assert values["summary_budget_overrun"] == 20.0
     assert values["summary_budget_surplus"] == 70.0
     by_code = {row["cost_code"]: row for row in values["financial_by_cost_code"]}

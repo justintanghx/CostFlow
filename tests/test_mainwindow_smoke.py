@@ -674,7 +674,7 @@ def test_cost_summary_redesign_service_edit_filter_and_custom_column(loaded_wind
     window._v2_on_view_mode_changed(ViewMode.COST_SUMMARY)
     row = next(r for r in _grid_rows(window) if r.raw_cells.get("project_id") == "UI-P1")
     assert row.cells["summary_cost_owner"] == "Owner A"
-    assert "summary_pending_cost" in row.editable_override
+    assert "summary_pending_cost" not in row.editable_override
 
     window._v2_on_cell_edited(row.row_id, "summary_pending_cost", "", "1234")
     saved = db.fetchone(
@@ -683,7 +683,7 @@ def test_cost_summary_redesign_service_edit_filter_and_custom_column(loaded_wind
         WHERE org_id='local' AND project_id='UI-P1' AND field_key='override_pending_cost'
         """
     )
-    assert saved["override_value"] == "1234"
+    assert saved is None
 
     window._v2_apply_summary_display_filter(cost_owners={"Owner A"}, persist=False)
     assert any(r.raw_cells.get("project_id") == "UI-P1" for r in _grid_rows(window))
@@ -2039,7 +2039,7 @@ def test_scoped_window_and_right_click_service_integration(loaded_window, sample
         """,
         (edited_project_id,),
     )
-    assert saved_override["override_value"] == "777"
+    assert saved_override is None
 
     selected = [
         row.raw_cells.get("summary_project_id")

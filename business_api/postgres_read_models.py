@@ -1634,6 +1634,84 @@ class PostgresReadModelProvider:
             exact_record=(clean_source_key, clean_record_key),
         )
 
+    def scope_status_flow_identity(
+        self,
+        *,
+        scope_key: str,
+        authorized_project_ids: tuple[str, ...],
+    ) -> dict[str, Any]:
+        """Count source workflows once for the fixed, filter-independent status bar."""
+
+        clean_scope = _text(scope_key)
+        clean_projects = tuple(
+            sorted(
+                {
+                    _text(project_id)
+                    for project_id in authorized_project_ids
+                    if _text(project_id)
+                }
+            )
+        )
+        if not clean_scope or (clean_scope != "__org__" and clean_projects != (clean_scope,)):
+            raise ReadModelUnavailable("scope status flow identity is unavailable")
+        project_clause = ""
+        params: tuple[Any, ...] = (self._org_id,)
+        if clean_scope != "__org__":
+            project_clause = "and leaf.recognized_project_id=any(%s::text[])"
+            params = (self._org_id, list(clean_projects))
+        try:
+            rows = self._fetchall(
+                f"""
+                select latest.output_revision,
+                       (
+                         select count(distinct (leaf.source_key, leaf.record_key))::bigint
+                         from business_flow_projection_leaf_rows leaf
+                         join source_transactions source
+                           on source.source_key=leaf.source_key
+                          and source.record_key=leaf.record_key
+                          and coalesce(source.is_deleted,0)=0
+                         where leaf.org_id=%s
+                           and leaf.is_leaf=true
+                           {project_clause}
+                       ) as flow_count
+                from (
+                  select output_revision
+                  from business_flow_projection_outputs
+                  order by output_revision desc
+                  limit 1
+                ) latest
+                """,
+                params,
+            )
+        except Exception as exc:
+            if _is_projection_schema_unavailable(exc):
+                raise ReadModelUnavailable(
+                    "scope status flow projection is unavailable"
+                ) from exc
+            raise
+        if len(rows) != 1:
+            raise ReadModelUnavailable("scope status flow identity is unavailable")
+        output_revision = _int(rows[0].get("output_revision"))
+        raw_flow_count = rows[0].get("flow_count")
+        if isinstance(raw_flow_count, bool) or raw_flow_count is None:
+            raise ReadModelUnavailable("scope status flow identity is unavailable")
+        try:
+            flow_count = int(raw_flow_count)
+        except (TypeError, ValueError) as exc:
+            raise ReadModelUnavailable("scope status flow identity is unavailable") from exc
+        if (
+            output_revision <= 0
+            or flow_count < 0
+            or str(raw_flow_count).strip() != str(flow_count)
+        ):
+            raise ReadModelUnavailable("scope status flow identity is unavailable")
+        return {
+            "scope_key": clean_scope,
+            "authorized_project_ids": list(clean_projects),
+            "flow_projection_revision": str(output_revision),
+            "flow_count": flow_count,
+        }
+
     def complete_flow_projection(
         self,
         *,

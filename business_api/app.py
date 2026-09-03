@@ -117,6 +117,7 @@ from .runtime_snapshots import (
     merge_runtime_pages,
     normalize_runtime_snapshot,
 )
+from .scope_status_summary import build_scope_status_summary
 from .secure_file_import_router import create_secure_file_import_router
 from .secure_file_imports import ImportConflictError, ImportRequest, SecureImportService
 from .security import LoginLockoutStore
@@ -1358,6 +1359,21 @@ async def _runtime_complete_snapshot_payload(
         scope_key=scope_key,
         project_ids=project_ids,
         allow_financial_project_subset=implicit_org_scope,
+    )
+    scope_status_reader = getattr(provider, "scope_status_flow_identity", None)
+    if not callable(scope_status_reader):
+        raise ReadModelUnavailable("scope status flow identity is unavailable")
+    flow_identity = await run_in_threadpool(
+        lambda: scope_status_reader(
+            scope_key=scope_key,
+            authorized_project_ids=project_ids,
+        )
+    )
+    merged["scope_status_summary"] = build_scope_status_summary(
+        scope_key=scope_key,
+        authorized_project_ids=project_ids,
+        flow_identity=flow_identity,
+        financial_contract=financial,
     )
     if preferences is None:
         preference_reader = getattr(provider, "user_column_preferences", None)

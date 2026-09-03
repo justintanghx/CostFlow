@@ -15,12 +15,12 @@ import time
 import uuid
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from costflow.db import open_db
 from costflow.master_data_sync import LOCAL_ORG_ID
 from costflow.services.project_views import (
-    FIELD_OVERRIDE_PENDING_COST,
     FIELD_OVERRIDE_PENDING_COST_NOTE,
     PROFILE_EDITABLE_FIELDS,
     _normalize_area_type,
@@ -957,6 +957,9 @@ class SQLiteBusinessRepository:
         if entity_type == "project_cost_override":
             self._apply_project_cost_override(body, user=user)
             return
+        if entity_type == "cost_code_override":
+            self._apply_cost_code_override(body, user=user)
+            return
         if entity_type == "project_budget_version":
             self._apply_project_budget_version(body, user=user)
             return
@@ -1178,7 +1181,11 @@ class SQLiteBusinessRepository:
             )
         if self.projects.get_project(project_uid) is None:
             raise MutationRejected(404, "entity_not_found", "project row no longer exists")
-        if field_key not in {FIELD_OVERRIDE_PENDING_COST, FIELD_OVERRIDE_PENDING_COST_NOTE}:
+        # Pending amounts are owned by L1 cost-code facts.  The retired
+        # project-level amount row may remain for audit/history, but new bridge
+        # mutations cannot create or reactivate it.  The free-text note stays
+        # independently editable.
+        if field_key != FIELD_OVERRIDE_PENDING_COST_NOTE:
             raise MutationRejected(
                 400,
                 "unsupported_field",
@@ -1190,6 +1197,95 @@ class SQLiteBusinessRepository:
             value=body.payload.get("new_value"),
             default_value_at_edit=body.payload.get("default_value_at_edit"),
             reason=body.payload.get("reason"),
+        )
+
+    def _apply_cost_code_override(
+        self, body: MutationDryRunRequest, *, user: UserContext
+    ) -> None:
+        from costflow.cost_rollup import code_level
+
+        project_uid, cost_code, field_key = _canonical_entity_parts(
+            body, "project_id", "cost_code", "field_key"
+        )
+        if field_key not in {"unincurred", "unincurred_remark"}:
+            raise MutationRejected(
+                400,
+                "unsupported_field",
+                "unsupported cost-code override field",
+            )
+        if not _user_can_edit_project(user, project_uid):
+            raise MutationRejected(
+                403,
+                "project_access_denied",
+                "user cannot edit the requested project",
+            )
+        if self.projects.get_project(project_uid) is None:
+            raise MutationRejected(404, "entity_not_found", "project row no longer exists")
+
+        dictionary_row = self.db.fetchone(
+            """
+            SELECT code, description, level
+            FROM cloud_cost_code_dict
+            WHERE org_id=? AND code=? AND COALESCE(is_deleted,0)=0
+              AND NULLIF(TRIM(COALESCE(description,'')),'') IS NOT NULL
+            """,
+            (self.org_id, cost_code),
+        )
+        if dictionary_row is None:
+            raise MutationRejected(
+                404,
+                "cost_code_not_found",
+                "cost code and English description are not authoritative",
+            )
+        authoritative_level = int(dictionary_row["level"] or code_level(cost_code) or 0)
+        try:
+            claimed_level = int(body.payload.get("cost_code_level") or 0)
+        except (TypeError, ValueError) as exc:
+            raise MutationRejected(
+                400,
+                "invalid_cost_code_level",
+                "cost code level must be an integer",
+            ) from exc
+        if claimed_level != authoritative_level:
+            raise MutationRejected(
+                409,
+                "cost_code_level_changed",
+                "cost code level changed; refresh and retry",
+            )
+        if field_key == "unincurred" and authoritative_level not in {1, 2, 3}:
+            raise MutationRejected(
+                400,
+                "unsupported_cost_code_level",
+                "pending cost is editable only on standard level 1, 2, or 3 headers",
+            )
+
+        value = _stringify(body.payload.get("new_value"))
+        if field_key == "unincurred" and value.strip():
+            try:
+                amount = Decimal(value.replace(",", "").strip())
+            except (InvalidOperation, ValueError) as exc:
+                raise MutationRejected(
+                    400,
+                    "invalid_amount",
+                    "cost override must be numeric",
+                ) from exc
+            if not amount.is_finite():
+                raise MutationRejected(
+                    400,
+                    "invalid_amount",
+                    "cost override must be finite",
+                )
+            value = format(amount, "f")
+
+        self._set_cost_code_override_row(
+            project_uid=project_uid,
+            cost_code=cost_code,
+            field_key=field_key,
+            cost_code_level=authoritative_level,
+            value=value,
+            default_value_at_edit=body.payload.get("default_value_at_edit"),
+            reason=body.payload.get("reason"),
+            actor_id=user.user_id,
         )
 
     def _apply_project_budget_version(
@@ -2617,6 +2713,73 @@ class SQLiteBusinessRepository:
             ),
         )
 
+    def _set_cost_code_override_row(
+        self,
+        *,
+        project_uid: str,
+        cost_code: str,
+        field_key: str,
+        cost_code_level: int,
+        value: str,
+        default_value_at_edit: Any,
+        reason: Any,
+        actor_id: str,
+    ) -> None:
+        now = _sqlite_now()
+        is_deleted = int(not value.strip())
+        deleted_at = now if is_deleted else None
+        payload = {
+            "project_id": project_uid,
+            "cost_code": cost_code,
+            "field_key": field_key,
+            "cost_code_level": cost_code_level,
+            "value": value,
+            "cascaded_codes": [],
+            "actor_id": actor_id,
+        }
+        self.db.execute(
+            """
+            INSERT INTO cloud_cost_code_overrides(
+                org_id,
+                project_id,
+                cost_code,
+                field_key,
+                override_value,
+                default_value_at_edit,
+                reason,
+                created_at,
+                updated_at,
+                revision,
+                is_deleted,
+                deleted_at,
+                raw_json
+            ) VALUES(?,?,?,?,?,?,?,?,?,1,?,?,?)
+            ON CONFLICT(org_id, project_id, cost_code, field_key) DO UPDATE SET
+                override_value=excluded.override_value,
+                default_value_at_edit=excluded.default_value_at_edit,
+                reason=excluded.reason,
+                updated_at=excluded.updated_at,
+                revision=cloud_cost_code_overrides.revision + 1,
+                is_deleted=excluded.is_deleted,
+                deleted_at=excluded.deleted_at,
+                raw_json=excluded.raw_json
+            """,
+            (
+                self.org_id,
+                project_uid,
+                cost_code,
+                field_key,
+                value,
+                _stringify(default_value_at_edit),
+                _stringify(reason),
+                now,
+                now,
+                is_deleted,
+                deleted_at,
+                _json(payload),
+            ),
+        )
+
     def _set_custom_cell_value_row(
         self,
         *,
@@ -3346,6 +3509,26 @@ class SQLiteBusinessRepository:
 
 def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _canonical_entity_parts(
+    body: MutationDryRunRequest, *payload_keys: str
+) -> tuple[str, ...]:
+    entity_id = str(body.entity_id or "").strip()
+    parts = tuple(part.strip() for part in entity_id.split(":"))
+    if len(parts) != len(payload_keys) or any(not part for part in parts):
+        raise MutationRejected(400, "invalid_entity_id", "entity_id is not canonical")
+    for payload_key, canonical_value in zip(payload_keys, parts, strict=True):
+        if payload_key not in body.payload:
+            continue
+        payload_value = str(body.payload.get(payload_key) or "").strip()
+        if payload_value != canonical_value:
+            raise MutationRejected(
+                400,
+                "entity_id_mismatch",
+                f"payload {payload_key} does not match canonical entity_id",
+            )
+    return parts
 
 
 def _flow_text(value: object) -> str:

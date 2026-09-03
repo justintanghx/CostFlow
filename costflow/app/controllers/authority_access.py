@@ -521,7 +521,6 @@ class AuthorityAccessMixin:
             "summary_cost_owner",
             "summary_latest_progress",
             "summary_area_type",
-            "summary_pending_cost",
             "summary_pending_cost_note",
         }
         self._v2_apply_row_permission_snapshot(

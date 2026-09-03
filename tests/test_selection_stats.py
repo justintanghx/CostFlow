@@ -145,6 +145,157 @@ class SelectionAmountValuesTest(unittest.TestCase):
 
         self.assertEqual(values, [40.0, 60.0])
 
+    def test_cost_code_hierarchy_selection_keeps_highest_subject_amount_without_parent_keys(self):
+        from costflow.app.main_window import MainWindow
+        from costflow.views.grid import Grid, GridRow
+        from costflow.views.grid_columns import GridColumn, ViewMode
+
+        dynamic = GridColumn(
+            "subject_dynamic_cost",
+            "Dynamic cost",
+            "g",
+            is_amount=True,
+        )
+        rows = [
+            GridRow(
+                row_id="cc-01-00-0000",
+                record_id=-1,
+                level=0,
+                is_group=True,
+                cells={"subject_dynamic_cost": "2,000.00"},
+                raw_cells={
+                    "cc_code": "01-00-0000",
+                    "subject_dynamic_cost": 2000.0,
+                    "row_kind": "header",
+                },
+                cost_code_level=1,
+            ),
+            GridRow(
+                row_id="cc-01-10-0000",
+                record_id=-1,
+                level=0,
+                is_group=True,
+                cells={"subject_dynamic_cost": "2,000.00"},
+                raw_cells={
+                    "cc_code": "01-10-0000",
+                    "subject_dynamic_cost": 2000.0,
+                    "row_kind": "header",
+                },
+                cost_code_level=2,
+            ),
+            GridRow(
+                row_id="__totals__",
+                record_id=-1,
+                level=0,
+                is_group=True,
+                cells={"subject_dynamic_cost": "2,000.00"},
+                raw_cells={"subject_dynamic_cost": 2000.0},
+            ),
+        ]
+        grid = Grid()
+        grid.apply_state(
+            rows=rows,
+            matrix_columns=[dynamic],
+            mode=ViewMode.COST_CODE,
+        )
+        grid.grid_model()._mode = ViewMode.COST_CODE
+
+        selected_all = [grid.grid_model().index(row, 0) for row in range(3)]
+        all_values = MainWindow._selection_amount_values(
+            grid.grid_model(), selected_all, [dynamic], grid
+        )
+        l2_only = MainWindow._selection_amount_values(
+            grid.grid_model(), [grid.grid_model().index(1, 0)], [dynamic], grid
+        )
+
+        self.assertEqual(all_values, [2000.0])
+        self.assertEqual(l2_only, [2000.0])
+
+    def test_cost_code_filtered_context_parent_does_not_own_selection_total(self):
+        from costflow.app.main_window import MainWindow
+        from costflow.services.grid_filter_sort import CostCodeFilterScope
+        from costflow.views.grid import Grid, GridRow
+        from costflow.views.grid_columns import GridColumn, ViewMode
+
+        dynamic = GridColumn(
+            "subject_dynamic_cost", "Dynamic cost", "g", is_amount=True
+        )
+        rows = [
+            GridRow(
+                row_id="cc-06-00-0000",
+                record_id=-1,
+                level=0,
+                is_group=True,
+                cells={"subject_dynamic_cost": "2,000.00"},
+                raw_cells={"cc_code": "06-00-0000", "row_kind": "header"},
+                cost_code_level=1,
+            ),
+            GridRow(
+                row_id="cc-06-11-0000",
+                record_id=-1,
+                level=0,
+                is_group=True,
+                cells={"subject_dynamic_cost": "1,000.00"},
+                raw_cells={"cc_code": "06-11-0000", "row_kind": "header"},
+                cost_code_level=2,
+            ),
+            GridRow(
+                row_id="cc-06-11-0010",
+                record_id=-1,
+                level=0,
+                is_group=True,
+                cells={"subject_dynamic_cost": "1,000.00"},
+                raw_cells={"cc_code": "06-11-0010", "row_kind": "header"},
+                cost_code_level=3,
+            ),
+        ]
+        grid = Grid()
+        grid.apply_state(rows=rows, matrix_columns=[dynamic], mode=ViewMode.COST_CODE)
+        model = grid.grid_model()
+        model._mode = ViewMode.COST_CODE
+        model._costflow_filter_scope = CostCodeFilterScope(
+            kind="cost_code_subset",
+            selected_root_ids=("cc-06-11-0000",),
+            owner_row_ids=("cc-06-11-0000", "cc-06-11-0010"),
+        )
+
+        values = MainWindow._selection_amount_values(
+            model,
+            [model.index(row, 0) for row in range(model.rowCount())],
+            [dynamic],
+            grid,
+        )
+
+        self.assertEqual(values, [1000.0])
+
+    def test_payment_widget_ctrl_a_uses_one_measure_and_skips_total_row(self):
+        from PyQt6.QtWidgets import QTableView
+
+        from costflow.app.main_window import MainWindow
+        from costflow.services.payment_timeline import MonthlyPaymentTimeline
+        from costflow.views.payment_widget import PaymentViewWidget
+
+        timeline = MonthlyPaymentTimeline(
+            project_id="P1",
+            months=["24M4"],
+            by_code={"A": {"24M4": 40.0}, "B": {"24M4": 60.0}},
+            code_total={"A": 40.0, "B": 60.0},
+        )
+        widget = PaymentViewWidget()
+        self.addCleanup(widget.deleteLater)
+        widget.load({"P1": timeline})
+        table = widget._tabs.widget(0).findChild(QTableView)
+        model = table.model()
+        indexes = [
+            model.index(row, column)
+            for row in range(model.rowCount())
+            for column in range(model.columnCount())
+        ]
+
+        values = MainWindow._selection_amount_values(model, indexes, None, table)
+
+        self.assertEqual(sorted(values), [40.0, 60.0])
+
     def test_flow_amount_selection_dedupes_split_siblings_by_source_record(self):
         from costflow.app.main_window import MainWindow
         from costflow.views.grid import Grid, GridRow

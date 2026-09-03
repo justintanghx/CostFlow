@@ -2431,13 +2431,13 @@ class Database:
     def _apply_v29(self) -> None:
         """v29 — 新增 cloud_cost_code_overrides 表(2026-06-24 owner 大改造)。
 
-        全软件「待发生成本/已发生覆盖/待发生备注」按 (项目 × 科目码 × 字段) 行级持久化。
+        全软件「待发生成本/历史已发生覆盖/待发生备注」按 (项目 × 科目码 × 字段) 行级持久化。
         替代旧的 settings.analysis_overrides JSON blob(按 cc-{code} 索引, 无 project_id →
-        跨项目串错)。父级行(cost_code 为 L1/L2 父级码) 与叶子行共表; 父级写入时由
-        CostCodeOverrideService 级联软删后代叶子的同 field_key 行(三态切换语义)。
+        跨项目串错)。父级行(cost_code 为 L1/L2 父级码) 与叶子行共表；当前 L1/L2/L3
+        待发生采用独立人工锁，写入或清空只改变目标科目码，不删除祖先或后代锁。
 
-        与现有 cloud_project_cost_overrides 共存: 旧表仍服务于成本汇总「项目级 summary_pending_cost」
-        过渡期, 新表 cost_code='*' 等价表达可后续替代; M5 阶段统一。纯增量、CREATE IF NOT EXISTS, 幂等。
+        与现有 cloud_project_cost_overrides 共存；旧项目级待发生金额只作历史审计，不参与
+        财务计算。纯增量、CREATE IF NOT EXISTS, 幂等。
         """
         self._conn.executescript(
             """
@@ -5301,9 +5301,9 @@ class CostCodeOverrideDAO:
 
     主键 (org_id, project_id, cost_code, field_key)。每行 = 「某项目某科目码某字段被用户手改」。
     替代旧的 settings.analysis_overrides JSON blob(无 project_id 串错隐患)。
-    field_key ∈ {'unincurred', 'incurred', 'unincurred_remark'}; cost_code 可为叶子码、父级合成
-    键('cc-{code}' 的 code 部分, 即 cost_code 本身)、或 '*' 表项目级整体(过渡期承载旧
-    summary_pending_cost)。三态切换的级联清空由 CostCodeOverrideService 负责, 本 DAO 只做基础 CRUD。
+    活跃业务字段为 {'unincurred', 'unincurred_remark'}；历史 ``incurred`` / ``*`` 项目级记录仅供审计，
+    不进入计算。unincurred 只允许标准 L1/L2/L3；每一级人工值独立锁定，向上级联由共享计算器完成，
+    不删除祖先或后代覆盖。本 DAO 只做基础 CRUD。
 
     软删 + revision + raw_json + TEXT(epoch) 时间戳, 与其它 cloud_* 同口径。
     """
@@ -5424,8 +5424,8 @@ class CostCodeOverrideDAO:
     ) -> "List[str]":
         """批量软删一组 cost_code 的同 field_key 覆盖, 返回真正命中的 cost_code 列表。
 
-        用于父级写入时级联清后代叶子('父级 override → 后代叶子 override 自动清空'第二态),
-        或叶子写入时级联清祖先父级('叶子改 → 祖先父级 override 自动作废'第三态)。
+        仅供显式批量管理或历史兼容调用。当前待发生编辑不会调用它级联清理祖先/后代；
+        清空单元格只软删该目标覆盖，其余人工锁保持不变。
         软删而非硬删: 同步引擎按软删标记 LWW 推到其它机器, 别机看到的也是「该格清空」, 跨机一致。
         """
         cleared: List[str] = []

@@ -587,7 +587,11 @@ class GridMixin:
         也灌进来(850/S0198 视角冒出 S0054 的 01-00-0000=22,180.90, 合计虚高近 10 倍)。修复=
         跳过被隐藏的子行, 让预算项目集**只含可见(在册)叶子的项目**, 与动态成本列(已按 ``flat``
         排除隐藏叶子)口径完全一致。``hide_split_row_ids`` 缺省(None/无筛选)时行为不变。"""
-        if getattr(self._v2_view_mode, "value", "") not in ("cost_code", "fee_category"):
+        if getattr(self._v2_view_mode, "value", "") not in (
+            "cost_code",
+            "fee_category",
+            "cost_summary",
+        ):
             return {}
         engine = self._costflow_split_engine
         if engine is None:
@@ -4127,6 +4131,8 @@ class GridMixin:
             rows = rows0
         self._v2_base_grid_rows = list(rows)
         filtered = self._v2_apply_header_filters_to_rows(rows)
+        if hasattr(self, "_v2_apply_cost_code_pending_edit_scope"):
+            self._v2_apply_cost_code_pending_edit_scope(filtered)
         self._v2_apply_business_api_source_read_only(filtered)
         # 缓存锚值给「仅列状态变更」快速路径(_v2_apply_grid_column_state_only)复用——该路径不改
         # 数据/范围/筛选, 锚值不变; 否则它退回逐码求和致合计与状态栏漂移(owner 报「时对时错」根因)。

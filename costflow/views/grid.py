@@ -676,7 +676,8 @@ class GridModel(QAbstractTableModel):
         _lvl = getattr(row, "level", None)
         if col.key in ("sw_cost_code", "recognized_cost_code", "attributed_contract") and _lvl == 1:
             return False
-        # owner 2026-06-26 (560 报障): 强制只读列(如三级行的待发生 —— 三级不算这三列)胜过列级 editable。
+        # 强制只读列胜过列级 editable；流程/拆分明细的待发生属于汇总事实，
+        # 不能成为独立编辑目标。L1/L2/L3 科目头由 editable_override 放行。
         if col.key in getattr(row, "readonly_override", ()):
             return False
         if col.editable or col.key in row.editable_override:
@@ -915,18 +916,26 @@ class GridModel(QAbstractTableModel):
     def columns(self) -> List[GridColumn]:
         return list(self._cols)
 
-    def patch_cells(self, updates: "Dict[GridRow, Dict[str, str]]") -> None:
-        """owner 2026-06-26 (560 报障 Bug6): 乐观更新 —— 就地改若干行的若干单元格 + 发 dataChanged,
-        **不重建整表**(无卡顿)。供编辑待发生后, 父级行像 Excel 般瞬间跟随求和; 随后异步 build_rows
-        会用同一公式重算覆盖(值一致, 不闪)。``updates`` = ``{行对象: {列key: 文本值}}``。"""
+    def patch_cells(self, updates: dict[str, dict[str, str]]) -> None:
+        """Patch cells by stable row id and emit the smallest repaint signal.
+
+        ``GridRow`` is a mutable dataclass and therefore deliberately
+        unhashable; accepting row objects as dictionary keys made the former
+        optimistic edit path fail before it could repaint anything.  Stable
+        row ids also survive callers rebuilding their own row references.
+        """
         if not self._rows or not self._cols:
             return
         ncol = len(self._cols) - 1
-        for row, cells in (updates or {}).items():
-            try:
-                ri = self._rows.index(row)
-            except ValueError:
+        row_index = {
+            str(getattr(row, "row_id", "")): (index, row)
+            for index, row in enumerate(self._rows)
+        }
+        for row_id, cells in (updates or {}).items():
+            found = row_index.get(str(row_id))
+            if found is None:
                 continue
+            ri, row = found
             row.cells.update(cells)
             self.dataChanged.emit(
                 self.index(ri, 0),

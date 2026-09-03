@@ -3548,11 +3548,15 @@ class CloudAuthorityMixin:
         rows,
         *,
         complete_local_result: bool = False,
+        footer_scope=None,
     ):
         """Bind one verified snapshot to footer/status/cards/export surfaces."""
         presentation = getattr(snapshot, "presentation", {}) or {}
         metadata = presentation.get("metadata") if isinstance(presentation, dict) else None
         contract = metadata.get("financial_contract") if isinstance(metadata, dict) else None
+        scope_status_summary = (
+            metadata.get("scope_status_summary") if isinstance(metadata, dict) else None
+        )
         authoritative_footer = (
             metadata.get("authoritative_footer")
             if mode == ViewMode.FLOW
@@ -3579,23 +3583,107 @@ class CloudAuthorityMixin:
                 getattr(snapshot, "result_content_hash", "") or ""
             ),
             language=current_language(),
+            footer_scope=footer_scope,
+            scope_status_summary=scope_status_summary,
         )
         columns = visible_columns(mode, getattr(self, "_v2_hidden_keys", set()))
         footer = None
         if display.footer_cells and columns:
+            footer_label_key = (
+                "status.filtered_total"
+                if footer_scope is not None
+                and str(getattr(footer_scope, "kind", "project")) != "project"
+                else "status.authoritative_total"
+            )
             footer = GridRow(
                 row_id="__totals__",
                 record_id=-1,
                 level=0,
                 is_group=True,
                 cells={
-                    columns[0].key: t("status.authoritative_total"),
+                    columns[0].key: t(footer_label_key),
                     **display.footer_cells,
                 },
                 raw_cells=dict(display.footer_raw_cells),
                 cell_bold={columns[0].key, *display.footer_cells},
             )
         return display, footer
+
+    def _v2_cost_code_external_filter_active(self) -> bool:
+        """Return whether a non-header detail filter owns the current result."""
+
+        project_filter = getattr(self, "_v2_project_filter", None)
+        if project_filter is not None:
+            try:
+                state = project_filter.state()
+                if state is not None and not state.is_empty():
+                    return True
+            except Exception:
+                pass
+        panel = getattr(self, "_v2_combo_panel", None)
+        if panel is not None:
+            try:
+                if any(not condition.is_empty() for condition in panel.conditions()):
+                    return True
+            except Exception:
+                pass
+        for method_name in ("selected_sources", "selected_statuses"):
+            method = getattr(self, method_name, None)
+            if callable(method):
+                try:
+                    if set(method() or ()):
+                        return True
+                except Exception:
+                    pass
+        return bool(
+            getattr(self, "_v2_summary_drilldown_active", False)
+            or getattr(self, "_v2_project_drilldown_key", "")
+        )
+
+    def _v2_cloud_filtered_rows_and_footer_scope(
+        self,
+        rows,
+        mode: ViewMode,
+        *,
+        external_filter_active: bool = False,
+    ):
+        """Apply cloud header state and retain its explicit financial scope."""
+
+        if mode != ViewMode.COST_CODE:
+            return self._v2_apply_header_filters_to_rows(rows), None
+        from costflow.services.grid_filter_sort import (
+            apply_cost_code_filter_scope,
+            apply_header_state_to_hierarchy,
+            derive_cost_code_filter_scope,
+        )
+
+        filters = getattr(self, "_v2_grid_header_filters", {}) or {}
+        sorts = getattr(self, "_v2_grid_header_sorts", {}) or {}
+        footer_scope = derive_cost_code_filter_scope(
+            rows,
+            filters,
+            external_filter_active=(
+                external_filter_active or self._v2_cost_code_external_filter_active()
+            ),
+        )
+        if footer_scope.kind != "cost_code_subset":
+            return self._v2_apply_header_filters_to_rows(rows), footer_scope
+        projected = apply_cost_code_filter_scope(rows, footer_scope)
+        if sorts:
+            columns = self._v2_dyn_grid.grid_model().columns() if self._v2_dyn_grid else []
+            projected = apply_header_state_to_hierarchy(
+                projected,
+                {},
+                sorts,
+                column_keys={column.key for column in columns} or None,
+                aggregate_keys={
+                    column.key
+                    for column in columns
+                    if bool(getattr(column, "is_amount", False))
+                    and not bool(getattr(column, "is_percent", False))
+                },
+            )
+        return projected, footer_scope
 
     @staticmethod
     def _v2_snapshot_is_locally_complete(snapshot) -> bool:
@@ -3653,7 +3741,7 @@ class CloudAuthorityMixin:
         """Publish only values already present in ``display``; never recalculate."""
         summary = getattr(self, "_v2_grid_summary_bar", None)
         if summary is not None:
-            summary.setText(display.summary_text)
+            summary.setText(display.fixed_summary_text)
         strip = getattr(self, "_v2_metric_strip", None)
         if strip is None:
             return
@@ -3744,7 +3832,10 @@ class CloudAuthorityMixin:
             if mode == ViewMode.FLOW
             else list(self.__dict__.get("_v2_base_grid_rows") or ())
         )
-        rows = self._v2_apply_header_filters_to_rows(source_rows)
+        rows, footer_scope = self._v2_cloud_filtered_rows_and_footer_scope(
+            source_rows,
+            mode,
+        )
         local_filter_active = bool(
             getattr(self, "_v2_grid_header_filters", {}) or {}
         )
@@ -3757,6 +3848,7 @@ class CloudAuthorityMixin:
                     mode == ViewMode.FLOW
                     and (source_complete or local_filter_active)
                 ),
+                footer_scope=footer_scope,
             )
         except CloudFinancialDisplayError as exc:
             self._v2_publish_local_presentation_error(
@@ -3811,6 +3903,7 @@ class CloudAuthorityMixin:
             ),
             collapsed_groups=self._v2_collapsed_groups_for_mode(mode),
         )
+        grid.grid_model()._costflow_filter_scope = footer_scope
         _restore_cloud_grid_repaint_state(grid, captured)
         self._v2_clear_local_presentation_error(snapshot, mode, rows)
         self._v2_cloud_financial_display = display
@@ -5509,7 +5602,11 @@ class CloudAuthorityMixin:
             if callable(filter_rows):
                 rows = list(filter_rows(rows))
 
-        rows = self._v2_apply_header_filters_to_rows(rows)
+        rows, footer_scope = self._v2_cloud_filtered_rows_and_footer_scope(
+            rows,
+            mode,
+            external_filter_active=(record_ids is not None or row_ids is not None),
+        )
         complete = self._v2_snapshot_is_locally_complete(snapshot)
         if mode == ViewMode.FLOW:
             complete = complete and self._v2_flow_base_is_complete()
@@ -5522,6 +5619,7 @@ class CloudAuthorityMixin:
                 mode,
                 rows,
                 complete_local_result=(mode == ViewMode.FLOW and complete),
+                footer_scope=footer_scope,
             )
         except CloudFinancialDisplayError as exc:
             self._v2_publish_local_presentation_error(
@@ -5567,6 +5665,7 @@ class CloudAuthorityMixin:
             ),
             collapsed_groups=self._v2_collapsed_groups_for_mode(mode),
         )
+        grid.grid_model()._costflow_filter_scope = footer_scope
         _restore_cloud_grid_repaint_state(grid, captured)
         self._v2_clear_local_presentation_error(snapshot, mode, rows)
         self._v2_cloud_financial_display = display
@@ -7472,6 +7571,14 @@ def _display_value(
             if is_percent:
                 display_percent = numeric if already_percent else numeric * Decimal(100)
                 return f"{display_percent:.2f}%"
+            if numeric == 0 and field_key in {
+                "summary_pending_cost",
+                "subject_unincurred_dynamic_cost",
+                "fee_unincurred_dynamic_cost",
+            }:
+                # Pending zero is an authoritative numeric fact, but dense row
+                # surfaces render it blank for readability. raw_cells retains 0.
+                return ""
             return f"{numeric:,.2f}"
     text_value = str(value)
     # Synthetic supplier buckets are system semantics, but an arbitrary field

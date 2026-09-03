@@ -31,7 +31,8 @@ projections corresponding to:
 - `budget_rows`
 - `contract_ledger`
 - `contract_ledger_lines`
-- `project_cost_overrides`
+- `project_cost_overrides` (non-financial summary fields and notes only)
+- `cost_code_overrides` (L1/L2/L3 pending locks and pending notes)
 - source filters: `source_key`, `flow_type`, `status`
 
 Parent split rows are display structure only. Amount rollups must use leaf rows.
@@ -138,32 +139,29 @@ migration-time “incurred equals paid” cloud-read formula.
 
 ### Pending Cost
 
-Default:
+For each standard Cost Code scope `c` (L1, L2, or L3):
 
-`pending_by_code = max(budget_by_code - incurred_by_code, 0)`
+`default_pending(c) = max(scope_budget(c) - scope_incurred(c), 0)`
 
-`default_pending_cost = sum(pending_by_code)`
+`dynamic(c) = scope_incurred(c) + effective_pending(c)`
 
-Displayed value:
+Budgets are de-duplicated hierarchy envelopes and incurred facts roll upward
+additively. Therefore L1/L2/L3 values describe overlapping complete scopes and
+must never be added to one another. Project pending is the sum of independent
+L1 facts once; the retired project-level pending override is audit history only.
 
-`summary_pending_cost = project_override if present else default_pending_cost`
+`unincurred` is an organization/project/code-scoped manual lock. Editing L3
+propagates its delta from default to unlocked L2/L1; editing L2 propagates only
+to unlocked L1; editing L1 locks only L1. A manually edited ancestor is never
+changed by a later descendant edit. There is no downward allocation. Clearing
+an override unlocks only that cell and rejoins the automatic upward cascade;
+numeric zero remains a valid lock. `unincurred_remark` changes only the note.
+Incurred and dynamic are calculated fields and cannot be directly overridden.
 
-Lineage must show both the default and override when an override exists.
-
-Cost Code-level manual fields are independent, organization/project/code-scoped
-PostgreSQL facts:
-
-- `incurred` replaces the displayed incurred value; an explicit blank resets it
-  to the calculated default.
-- `unincurred` replaces the displayed pending value and may intentionally remain
-  blank.
-- `unincurred_remark` replaces only the pending explanation.
-
-Duplicate identities, unknown field keys, cross-project rows or invalid numeric
-values fail closed. Footer ownership follows exact 2.2.0 P1 hierarchy: an
-applicable L1 pending override owns the rollup ahead of L2; otherwise the
-eligible L2/leaf owner contributes once. The override receipt records its
-revision and `footer_own` amounts rather than asking the desktop to infer them.
+Duplicate identities, unknown field keys, cross-project rows, non-standard
+levels, and non-numeric or non-finite values fail closed. The override receipt
+records its revision and `footer_own` amounts rather than asking the desktop to
+infer them.
 The Cost Code contract-amount cell is deliberately an `X / Y` display value;
 its numeric footer comes only from the authoritative `footer_own` fact.
 Display-only detail copies are not parsed as currency when such an owner
@@ -358,7 +356,8 @@ confirmation; it uses the 2.2.0 Decimal rounding/residual rule.
 
 - A flow split across three projects contributes only each project's leaf
   `split_amount`.
-- Parent L1/L2 rows never contribute to totals when children exist.
+- Direct incurred facts attached to L1/L2 contribute once and roll upward; a
+  project/footer total consumes only independent L1 envelopes.
 - A missing project token remains visible in the unconfirmed section.
 - A missing area does not crash metric formulas.
 - A manually overridden pending cost still shows the default pending cost in

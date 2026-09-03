@@ -21,6 +21,7 @@ from business_api.config import Settings
 from business_api.models import ChangeEventItem, ComputeJobStartRequest, TokenResponse, UserContext
 from business_api.read_models import ReadModelUnavailable
 from business_api.repository import InMemoryBusinessRepository, MutationRejected
+from business_api.scope_status_summary import validate_scope_status_summary
 from costflow.services.cloud_runtime import CloudScope, _iter_sse_events
 from costflow.services.runtime_presentation import (
     LEGACY_PRESENTATION_CONTRACT_VERSION,
@@ -192,6 +193,57 @@ class _Provider:
             ],
             scope_key=scope_key,
         )
+
+    def scope_status_flow_identity(
+        self,
+        *,
+        scope_key: str,
+        authorized_project_ids: tuple[str, ...],
+    ) -> dict:
+        return {
+            "scope_key": scope_key,
+            "authorized_project_ids": list(authorized_project_ids),
+            "flow_projection_revision": "1",
+            "flow_count": 0,
+        }
+
+
+def test_runtime_snapshot_metadata_carries_verified_scope_status_summary() -> None:
+    store = InMemoryChangeEventStore([_event(41)])
+    response = _client(store).get(
+        "/runtime/snapshots",
+        params={"scope_key": "p1", "view_key": "flow"},
+        headers=_headers(),
+    )
+
+    assert response.status_code == 200
+    metadata = response.json()["payload"]["presentation"]["metadata"]
+    summary = validate_scope_status_summary(metadata["scope_status_summary"])
+    financial = metadata["financial_contract"]
+    assert summary["scope"] == {
+        "scope_key": "p1",
+        "authorized_project_ids": ["p1"],
+    }
+    assert summary["flow_count"] == 0
+    assert summary["financial_contract_revision"] == financial["revision"]
+    assert summary["financial_contract_content_hash"] == financial["content_hash"]
+
+
+def test_runtime_snapshot_fails_closed_without_scope_status_flow_identity() -> None:
+    class MissingIdentityProvider(_Provider):
+        scope_status_flow_identity = None
+
+    response = _client(
+        InMemoryChangeEventStore([_event(41)]),
+        provider=MissingIdentityProvider(),
+    ).get(
+        "/runtime/snapshots",
+        params={"scope_key": "p1", "view_key": "flow"},
+        headers=_headers(),
+    )
+
+    assert response.status_code == 503
+    assert response.json()["code"] == "runtime_snapshot_unavailable"
 
 
 def _event(sequence: int = 41, *, scope_key: str = "p1") -> ChangeEventItem:

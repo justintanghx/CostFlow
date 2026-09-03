@@ -6,7 +6,7 @@
   * 撤销历史限 10 步;
   * 撤销/重做后跳到那一格并高亮, 跨表自动切视图;
   * 撤销下拉只列最近 ≤10 步、最新在上、点第 k 项一次撤到那一步;
-  * 科目码级覆盖父级级联软删的撤销靠快照整体恢复(回写旧值救不回)。
+  * 科目码级覆盖的撤销靠快照恢复，同时保留其它层级的手工锁。
 """
 
 from __future__ import annotations
@@ -193,7 +193,7 @@ def test_undo_history_footer_uses_active_language(loaded_window):
 
 
 def test_override_service_snapshot_restore_roundtrip(loaded_window):
-    """科目码级覆盖父级手改会级联软删后代叶子覆盖, 回写旧值救不回 → 快照整体恢复必须把后代救回。
+    """父子待发生锁可共存；撤销父级编辑不会破坏既有子级锁。
 
     注意: ``CostCodeOverrideService.get``/DAO.get 不过滤软删, 故这里以「活跃覆盖」(include_deleted=False)
     判断 —— 这正是显示层(snapshot_overrides_for_project → by_code)看到的口径。"""
@@ -217,13 +217,17 @@ def test_override_service_snapshot_restore_roundtrip(loaded_window):
         ("09-02-0020", "unincurred"): "200",
     }
 
-    # 父级手改 → 两个后代叶子覆盖被级联软删, 父级写 1000。
+    # 父级手改只锁定父级；两个后代锁继续保留，供向上计算识别边界。
     svc.set_parent(
         pid, "09-02-0000", "unincurred", "1000", all_descendants=["09-02-0010", "09-02-0020"]
     )
-    assert _active() == {("09-02-0000", "unincurred"): "1000"}
+    assert _active() == {
+        ("09-02-0000", "unincurred"): "1000",
+        ("09-02-0010", "unincurred"): "100",
+        ("09-02-0020", "unincurred"): "200",
+    }
 
-    # 撤销 = 整体恢复快照: 后代救回原值, 父级这次新建的覆盖被软删。
+    # 撤销 = 整体恢复快照: 子级不变，父级这次新建的锁被软删。
     svc.restore_project(pid, before)
     assert _active() == {
         ("09-02-0010", "unincurred"): "100",

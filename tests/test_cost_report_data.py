@@ -153,7 +153,7 @@ class FeeCategoryAggTest(unittest.TestCase):
 
 
 class SubjectViewCaliberTest(unittest.TestCase):
-    """报告、快照与科目视角共享冻结金额；一级是待发生/超支/结余的唯一汇总所有者。"""
+    """报告、快照与科目视角共享冻结金额且不叠加层级范围。"""
 
     def _snap_mixed(self):
         # 两个二级码同属人工费; 06-11-0000 在预算内(待发生 800, 动态=预算 1000); 06-12-0000 超支(动态 500)。
@@ -198,36 +198,36 @@ class SubjectViewCaliberTest(unittest.TestCase):
         return build_cost_snapshot("P", "x", amounts)
 
     def test_snapshot_totals_use_l1_owner_once(self):
-        # 合计 = 已发生 + 一级待发生 = 700 + 800 = 1500；超支只在一级拥有。
+        # 同一 L1 范围预算 1100、已发生 700，只剩 400；不能把某个 L2
+        # 的 800 待发生与另一个 L2 的 500 超支重复叠加。
         snap = self._snap_mixed()
         self.assertEqual(snap["totals"]["incurred"], 700.0)
-        self.assertEqual(snap["totals"]["unincurred"], 800.0)
-        self.assertEqual(snap["totals"]["overrun"], 400.0)
-        self.assertEqual(snap["totals"]["dynamic"], 1500.0)
+        self.assertEqual(snap["totals"]["unincurred"], 400.0)
+        self.assertEqual(snap["totals"]["overrun"], 0.0)
+        self.assertEqual(snap["totals"]["dynamic"], 1100.0)
 
     def test_total_dynamic_helper_takes_snapshot_total(self):
-        # owner 2026-06-26: total_dynamic = 快照 totals['dynamic'](已是 Σ二级口径) = 1500。
+        # total_dynamic 直接取快照冻结的 L1 范围结果，不再汇总 L2 动态。
         snap = self._snap_mixed()
-        self.assertEqual(total_dynamic(snap["totals"]), 1500.0)
+        self.assertEqual(total_dynamic(snap["totals"]), 1100.0)
 
     def test_l1_dynamic_uses_rolled_incurred_and_pending(self):
-        # 一级 06-00-0000: 已发生 700，动态 = 700 + 待发生800 = 1500。
+        # 一级 06-00-0000: 已发生 700，待发生 400，动态 = 1100。
         agg = aggregate_by_l1(self._snap_mixed())
         self.assertEqual(agg["06-00-0000"]["incurred"], 700.0)
-        self.assertEqual(agg["06-00-0000"]["dynamic"], 1500.0)
+        self.assertEqual(agg["06-00-0000"]["dynamic"], 1100.0)
 
     def test_fee_category_is_category_caliber(self):
-        # 费用类别求和冻结的 own dynamic；一级 display 行 own dynamic 为 0，不重复计数。
+        # 单一费用类别范围同样只使用 own 预算/已发生一次。
         agg = aggregate_by_fee_category(self._snap_mixed())
-        self.assertEqual(agg["人工费"], 1500.0)
+        self.assertEqual(agg["人工费"], 1100.0)
 
 
 class LargeDeviationTest(unittest.TestCase):
     def test_top_deviation_sorted_abs(self):
-        # owner 2026-06-26 (560): 偏差按**二级**算(二级算·一级汇总)。二级待发生填到预算 → 在预算内的
-        # 二级动态=预算、偏差 0(不列); 只 33-70-0000 超支(已发生 90 > 预算 50)→ 偏差 +40。
+        # 偏差与超支都只按 L1 权威行展示。
         rows = large_deviation_rows(_snap(), top_n=2)
-        self.assertEqual(rows[0]["code"], "33-70-0000")
+        self.assertEqual(rows[0]["code"], "33-00-0000")
         self.assertEqual(rows[0]["deviation"], 40.0)
         self.assertEqual(len(rows), 1)
 
@@ -329,6 +329,9 @@ class FB6DataLayerTest(unittest.TestCase):
         self.assertEqual(l1_06["budget"], 180.0)  # 子叶求和
         self.assertEqual(l1_06["desc"], "框架")
         self.assertTrue(l1_06["analysis"])  # 总结分析非空
+        for detail in (row for row in rows if row["level"] in {2, 3}):
+            self.assertEqual(detail["reason"], "")
+            self.assertEqual(detail["analysis"], "")
         self.assertEqual(len({(r["level"], r["code"]) for r in rows}), len(rows))
 
 

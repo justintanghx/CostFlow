@@ -208,12 +208,12 @@ class FieldEditCommand(QUndoCommand):
 
 
 class SnapshotOverrideEditCommand(QUndoCommand):
-    """科目码级覆盖(待发生/已发生/备注)的可撤销命令(owner 2026-06-26)。
+    """科目码级覆盖(待发生/备注)的可撤销命令(owner 2026-06-26)。
 
-    父级码手改会**级联软删后代叶子的同字段覆盖**(CostCodeOverrideService.set_parent),
-    回写旧值救不回那些被清空的后代 → 不能用 FieldEditCommand。改用「编辑前对该项目所有
-    覆盖行做快照 → undo 时整体恢复」:
-      redo: 首次 no-op(保存已在 _v2_on_cell_edited 跑过); 再 redo 重跑保存(重新级联)。
+    L1/L2/L3 待发生锁彼此独立；保存和清空都只改变目标格。这里保留项目级快照式 undo，
+    让一次撤销能够原样恢复目标 revision、软删状态及同项目其它独立锁，而不靠当前页面
+    重新推导：
+      redo: 首次 no-op(保存已在 _v2_on_cell_edited 跑过); 再 redo 重跑目标保存。
       undo: service.restore_project(project_id, before) 把快照原样写回 + 刷新。
     project_id 在构造时锁定(撤销时不依赖当前导航 scope)。"""
 
@@ -421,19 +421,17 @@ class EditingMixin:
         return {}
 
     def _v2_optimistic_three_cols_patch(self, row_id, col_key, new) -> None:
-        """owner 2026-06-26 (560 报障 Bug6): 改科目视角待发生后, **瞬间**就地更新该行 动态/超支/结余 +
-        父级行(一级=Σ二级)三列/动态, 像 Excel 实时计算; 随后异步 build_rows 用**同一公式**重算覆盖
-        (值一致, 不闪)。只处理 COST_CODE 视角的待发生编辑(二级/一级)。失败静默 → 回退异步重建。"""
+        """Immediately repaint the edited scope, unlocked ancestors and footer.
+
+        Every manual L1/L2/L3 pending value is a sticky lock.  Reusing the
+        shared calculator here gives the optimistic frame exactly the same
+        upward-only behavior as the authoritative rebuild: descendants may
+        change an unlocked parent, but can never overwrite a locked parent.
+        """
         try:
-            from costflow.cost_rollup import (
-                _overrun_surplus_from_dynamic,
-                code_ancestors,
-                code_level,
-                compute_three_cols,
-                sum_three_cols,
-            )
-            from costflow.views.grid_columns import ViewMode
-            from costflow.views.presenter import _fmt_amount, _to_float
+            from costflow.cost_rollup import code_level, three_cols_by_level
+            from costflow.views.grid_columns import ViewMode, visible_columns
+            from costflow.views.presenter import _fmt_amount, _to_float, build_footer_row
 
             if getattr(self, "_v2_view_mode", None) != ViewMode.COST_CODE:
                 return
@@ -443,8 +441,7 @@ class EditingMixin:
             if not rid.startswith("cc-"):
                 return
             code = rid[3:]
-            lvl = code_level(code)
-            if lvl not in (1, 2):
+            if code_level(code) not in {1, 2, 3}:
                 return
             model = self._v2_dyn_grid.grid_model()
             by_code = {}
@@ -455,59 +452,90 @@ class EditingMixin:
             edited = by_code.get(code)
             if edited is None:
                 return
-            new_ov = new if str(new or "").strip() else None
+            new_ov = None if new is None or (isinstance(new, str) and not new.strip()) else new
+
+            budgets = {}
+            incurred = {}
+            budget_presence = {}
+            pending_overrides = {}
+            for current_code, row in by_code.items():
+                if code_level(current_code) not in {1, 2, 3}:
+                    continue
+                budget_text = row.cells.get("bg_amount")
+                budgets[current_code] = _to_float(budget_text)
+                incurred[current_code] = _to_float(
+                    row.cells.get("subject_incurred_dynamic_cost")
+                )
+                budget_presence[current_code] = bool(str(budget_text or "").strip())
+                locked = (getattr(row, "raw_cells", None) or {}).get(
+                    "pending_override_value"
+                )
+                if locked is not None and str(locked).strip() != "":
+                    pending_overrides[current_code] = locked
+
+            if new_ov is None:
+                pending_overrides.pop(code, None)
+            else:
+                pending_overrides[code] = new_ov
+            edited.raw_cells["pending_override_value"] = new_ov
+
+            calculated = three_cols_by_level(
+                incurred,
+                budgets,
+                budget_presence_by_code=budget_presence,
+                unincurred_override_by_code=pending_overrides,
+                target_codes=by_code,
+            )
 
             def _disp(un, over, sur, dyn):
                 return {
-                    "subject_unincurred_dynamic_cost": _fmt_amount(un) if un is not None else "",
+                    "subject_unincurred_dynamic_cost": _fmt_amount(un),
                     "subject_budget_overrun": _fmt_amount(over) if over is not None else "",
                     "subject_budget_surplus": _fmt_amount(sur) if sur is not None else "",
                     "subject_dynamic_cost": _fmt_amount(dyn),
                 }
 
-            def _three_of(row):  # 从行显示单元格读三列(None=空白)
-                def p(k):
-                    t = row.cells.get(k) or ""
-                    return _to_float(t) if str(t).strip() else None
-
-                return (
-                    p("subject_unincurred_dynamic_cost"),
-                    p("subject_budget_overrun"),
-                    p("subject_budget_surplus"),
+            updates: dict[str, dict[str, str]] = {}
+            for current_code, row in by_code.items():
+                level = code_level(current_code)
+                if level not in {1, 2, 3}:
+                    continue
+                un, over, sur, dyn = calculated.get(
+                    current_code,
+                    (None, None, None, incurred.get(current_code, 0.0)),
                 )
-
-            updates: dict = {}
-            b_edit = _to_float(edited.cells.get("bg_amount"))
-            i_edit = _to_float(edited.cells.get("subject_incurred_dynamic_cost"))
-            un, over, sur = compute_three_cols(i_edit, b_edit, new_ov, has_budget=bool(b_edit))
-            updates[edited] = _disp(un, over, sur, round(i_edit + (un or 0.0), 2))
-            l1 = (code_ancestors(code)[-1:] or [None])[0] if lvl == 2 else code
-            if lvl == 2 and l1 is not None and l1 in by_code:
-                # 一级 = Σ 其下二级(编辑后的本二级 + 其它二级当前显示值)。
-                trips = []
-                for c2, r2 in by_code.items():
-                    if code_level(c2) != 2:
-                        continue
-                    if (code_ancestors(c2)[-1:] or [None])[0] != l1:
-                        continue
-                    trips.append((un, over, sur) if c2 == code else _three_of(r2))
-                lun, _lover, _lsur = sum_three_cols(trips)
-                l1row = by_code[l1]
-                li = _to_float(l1row.cells.get("subject_incurred_dynamic_cost"))
-                lbud = _to_float(l1row.cells.get("bg_amount"))
-                ldyn = round(li + (lun or 0.0), 2)
-                lover, lsur = _overrun_surplus_from_dynamic(lbud, ldyn, has_budget=bool(lbud))
-                updates[l1row] = _disp(lun, lover, lsur, ldyn)
-            elif lvl == 1 and new_ov is not None:
-                # 一级手改 → 其下二级三列清空(三态: 父改→子空), 动态=已发生。
-                for c2, r2 in by_code.items():
-                    if code_level(c2) != 2:
-                        continue
-                    if (code_ancestors(c2)[-1:] or [None])[0] != code:
-                        continue
-                    i2 = _to_float(r2.cells.get("subject_incurred_dynamic_cost"))
-                    updates[r2] = _disp(None, None, None, round(i2, 2))
+                updates[str(row.row_id)] = _disp(un, over, sur, dyn)
+                footer_own = (getattr(row, "raw_cells", None) or {}).get("__footer_own")
+                if isinstance(footer_own, dict):
+                    owner_pending = float(un or 0.0) if level == 1 else 0.0
+                    footer_own["subject_unincurred_dynamic_cost"] = round(owner_pending, 2)
+                    footer_own["subject_budget_overrun"] = (
+                        round(float(over or 0.0), 2) if level == 1 else 0.0
+                    )
+                    footer_own["subject_budget_surplus"] = (
+                        round(float(sur or 0.0), 2) if level == 1 else 0.0
+                    )
+                    own_incurred = _to_float(
+                        footer_own.get("subject_incurred_dynamic_cost")
+                    )
+                    footer_own["subject_dynamic_cost"] = round(
+                        own_incurred + owner_pending, 2
+                    )
             model.patch_cells(updates)
+
+            # The pinned footer and fixed left summary are separate models;
+            # repaint them from the same patched rows so the user never sees
+            # a transient old total while the asynchronous rebuild runs.
+            current_rows = model.rows()
+            footer = build_footer_row(
+                current_rows,
+                visible_columns(ViewMode.COST_CODE, getattr(self, "_v2_hidden_keys", None)),
+                ViewMode.COST_CODE,
+            )
+            self._v2_dyn_grid.set_footer_row(footer)
+            update_summary = getattr(self, "_v2_update_grid_summary_bar", None)
+            if callable(update_summary):
+                update_summary(None, current_rows, footer=footer)
         except Exception as e:
             print(f"_v2_optimistic_three_cols_patch warning: {e}")
 
@@ -604,7 +632,8 @@ class EditingMixin:
         if branch is not None:
             label = self._v2_edit_command_label(row_id, col_key)
             if branch == "override":
-                # 科目码级覆盖: 单项目 scope 走新表(父级级联软删后代)→ 编辑前快照, undo 整体恢复;
+                # 科目码级覆盖: 单项目 scope 走独立的 L1/L2/L3 锁表；编辑前快照使 undo
+                # 能精确恢复目标 revision/软删态，同时保留其它层级锁；
                 # 跨项目 scope 回退旧 analysis_overrides blob(单值 JSON 合并)→ 回写旧值即可还原。
                 project_id = self._v2_active_scope_single_project_id()
                 service = self._v2_cost_code_override_service() if project_id else None
@@ -651,6 +680,80 @@ class EditingMixin:
         # push() calls redo() once which writes the value.
         self._v2_push_undo(cmd)
 
+    def _v2_cost_code_override_edit_allowed(self, row_id, col_key) -> bool:
+        """Allow pending only on standard L1/L2/L3 cost-code headers."""
+        key = str(col_key or "")
+        if key == "subject_incurred_dynamic_cost":
+            return False
+        if key == "subject_unincurred_remark":
+            return True
+        if key != "subject_unincurred_dynamic_cost":
+            return False
+        rid = str(row_id or "")
+        if not rid.startswith("cc-"):
+            return False
+        try:
+            from costflow.cost_rollup import code_level
+
+            if code_level(rid[3:]) not in {1, 2, 3}:
+                return False
+            return bool(self._v2_active_scope_single_project_id())
+        except Exception:
+            return False
+
+    def _v2_apply_cost_code_pending_edit_scope(self, rows) -> None:
+        """Expose pending edits only when one project owns the target fact."""
+        try:
+            from costflow.cost_rollup import code_level
+            from costflow.views.grid_columns import ViewMode
+
+            if getattr(self, "_v2_view_mode", None) != ViewMode.COST_CODE:
+                return
+            editable = bool(self._v2_active_scope_single_project_id())
+            tooltip = _ui_t("ui.edit.pending.single_project_required")
+            for row in rows or ():
+                code = str((getattr(row, "raw_cells", None) or {}).get("cc_code") or "")
+                if not getattr(row, "is_group", False) or code_level(code) not in {1, 2, 3}:
+                    continue
+                key = "subject_unincurred_dynamic_cost"
+                if editable:
+                    row.readonly_override.discard(key)
+                    row.editable_override.add(key)
+                    if row.tooltips.get(key) == tooltip:
+                        row.tooltips.pop(key, None)
+                else:
+                    row.editable_override.discard(key)
+                    row.readonly_override.add(key)
+                    row.tooltips[key] = tooltip
+        except Exception as e:
+            print(f"_v2_apply_cost_code_pending_edit_scope warning: {e}")
+
+    def _v2_reject_cost_code_override_edit(self, row_id, col_key, old_value) -> None:
+        """Restore the visible cell and show a sanitized, actionable failure."""
+        try:
+            model = self._v2_dyn_grid.grid_model() if self._v2_dyn_grid is not None else None
+            if model is not None:
+                model.patch_cells({str(row_id): {str(col_key): str(old_value or "")}})
+        except Exception as e:
+            print(f"_v2_reject_cost_code_override_edit repaint warning: {e}")
+        reason = str(
+            getattr(self, "_v2_last_cost_code_override_error", "")
+            or "single_project_required"
+        )
+        message_key = (
+            "ui.edit.pending.single_project_required"
+            if reason == "single_project_required"
+            else "ui.edit.pending.save_failed"
+        )
+        try:
+            QMessageBox.warning(
+                self,
+                _ui_t("ui.edit.pending.title"),
+                _ui_t(message_key),
+            )
+        except Exception as e:
+            print(f"_v2_reject_cost_code_override_edit message warning: {e}")
+
     def _v2_field_edit_branch(self, row_id, col_key, record_id):
         """把一次非结构性、非引擎拆分值的编辑归类(撤销路由用), 与 ``_v2_apply_cell_edit`` 的
         派发一一对应:
@@ -659,6 +762,8 @@ class EditingMixin:
           None       — 不是字段分支(=主网格引擎拆分值格, 走 CellEditCommand)。
         """
         rid = str(row_id or "")
+        if rid.startswith("summary-") and str(col_key) == "summary_pending_cost":
+            return None
         if rid.startswith(
             (
                 "project-info-",
@@ -686,7 +791,7 @@ class EditingMixin:
                 "subject_incurred_dynamic_cost",
                 "subject_unincurred_dynamic_cost",
                 "subject_unincurred_remark",
-            }:
+            } and self._v2_cost_code_override_edit_allowed(row_id, col_key):
                 return "override"
             if col_key in {"metric_qty", "metric_unit", "metric_area_type", "metric_area"}:
                 return "field"
@@ -724,6 +829,8 @@ class EditingMixin:
             self._v2_refresh_grid()
             return
         if rid.startswith("summary-"):
+            if str(col_key) == "summary_pending_cost":
+                return
             self._v2_save_cost_summary_field(row_id, col_key, value)
             self._v2_refresh_grid()
             return
@@ -768,8 +875,23 @@ class EditingMixin:
                 "subject_unincurred_dynamic_cost",
                 "subject_unincurred_remark",
             }:
-                if not self._v2_save_cost_code_override(row_id, col_key, value):
+                if not self._v2_cost_code_override_edit_allowed(row_id, col_key):
+                    if str(col_key) == "subject_unincurred_dynamic_cost":
+                        self._v2_last_cost_code_override_error = "single_project_required"
+                        self._v2_reject_cost_code_override_edit(
+                            row_id, col_key, prev_value
+                        )
+                    return
+                saved = self._v2_save_cost_code_override(row_id, col_key, value)
+                # Numeric financial edits require an unambiguous project scope;
+                # never fall back to the old project-less JSON blob.
+                if not saved and str(col_key) == "subject_unincurred_remark":
                     self._v2_save_analysis_override(row_id, col_key, value)
+                if not saved and str(col_key) != "subject_unincurred_remark":
+                    self._v2_reject_cost_code_override_edit(
+                        row_id, col_key, prev_value
+                    )
+                    return
                 # bug#3(perf·正确性·owner 2026-06-27 删待发生): 科目码覆盖(待发生/已发生/备注)写后**必 bump
                 # data_gen**, 否则 grid_sig 不变(内容指纹 grid_controller.py:1844 只含 flow/split, **不含**
                 # cloud_cost_code_overrides 表)→ _v2_refresh_grid 命中 base-rows 缓存 → 返回旧行**盖掉乐观补丁**
@@ -3044,16 +3166,18 @@ class EditingMixin:
         )
 
     def _v2_save_cost_summary_field(self, row_id: str, col_key: str, value) -> None:
+        # Pending amounts belong to L1 cost-code rows.  Cost summary is a
+        # formula projection and cannot persist a project-level amount override.
+        if str(col_key) == "summary_pending_cost":
+            return
         if self._costflow_db is None:
             return
         row = self._v2_grid_row_by_id(row_id) if hasattr(self, "_v2_grid_row_by_id") else None
         project_id = ""
-        default_pending = ""
         if row is not None:
             project_id = str(
                 row.raw_cells.get("project_id") or row.raw_cells.get("summary_project_id") or ""
             )
-            default_pending = row.raw_cells.get("default_pending_cost", "")
         if not project_id and str(row_id or "").startswith("summary-"):
             project_id = str(row_id)[len("summary-") :]
         if not project_id or project_id.startswith("unconfirmed"):
@@ -3147,30 +3271,6 @@ class EditingMixin:
                             source_window="cost_summary",
                         )
                     saved = True
-                elif col_key == "summary_pending_cost":
-                    note = ""
-                    if row is not None:
-                        note = str(row.raw_cells.get("summary_pending_cost_note") or "")
-                    if business_api_mode:
-                        BusinessApiProjectCostOverrideMutationAdapter(
-                            self._costflow_db,
-                            getattr(self, "_costflow_cloud", None),
-                        ).set_pending_cost_override(
-                            project_uid=project_id,
-                            value=value,
-                            note=note,
-                            default_value_at_edit=default_pending,
-                            source_window="cost_summary",
-                        )
-                    else:
-                        service.set_pending_cost_override(
-                            project_id,
-                            value,
-                            note=note,
-                            default_value_at_edit=default_pending,
-                            user_id=self._current_user_id(),
-                        )
-                    saved = True
                 elif col_key == "summary_pending_cost_note":
                     if business_api_mode:
                         BusinessApiProjectCostOverrideMutationAdapter(
@@ -3200,6 +3300,42 @@ class EditingMixin:
             except Exception as e:  # pragma: no cover - defensive
                 print(f"cost_summary cache invalidate warning: {e}")
 
+    def _v2_record_has_manual_split_tree(self, record_id) -> bool:
+        """Return whether an active manual split row freezes this record's tree.
+
+        Check both the live engine and persisted cache.  The latter matters when
+        a recovery snapshot has not hydrated every record into the current view:
+        changing the flow total must still leave its authoritative manual tree
+        byte-for-byte alone.
+        """
+        try:
+            rid = int(record_id)
+        except (TypeError, ValueError):
+            return False
+        engine = getattr(self, "_costflow_split_engine", None)
+        if engine is not None and any(
+            bool(getattr(row, "is_user_modified", False))
+            for row in (getattr(engine, "rows_by_record", {}) or {}).get(rid, ())
+        ):
+            return True
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return False
+        try:
+            return (
+                db.fetchone_ro(
+                    "SELECT 1 FROM split_rows WHERE record_id=? "
+                    "AND is_user_modified=1 AND COALESCE(is_deleted,0)=0 LIMIT 1",
+                    (rid,),
+                )
+                is not None
+            )
+        except Exception as e:
+            print(f"manual split tree lookup failed for record {rid}: {e}")
+            # Fail closed: an uncertain cache state must never authorize a
+            # destructive automatic replacement of a potentially manual tree.
+            return True
+
     def _v2_write_cell(self, record_id, col_key, value, row_id=None, old_value=None):
         """Persist a single cell value and refresh the affected row.
 
@@ -3211,7 +3347,7 @@ class EditingMixin:
         from costflow.schema import EDITABLE_KEYS
 
         # ② 管理员放开的额外数据列（schema 名）。走与 EDITABLE_KEYS 相同的持久化分支
-        # （CellStateDAO override + 标记 user-modified；amount 还会触发该行重算拆分）。
+        # （CellStateDAO override + 标记 user-modified；amount 仅在没有人工拆分树时触发重算）。
         # 不直接改 schema.EDITABLE_KEYS，避免波及 local_save 等其它消费方。
         admin_data_schema_keys = {"amount"}
 
@@ -3372,8 +3508,14 @@ class EditingMixin:
                 # the edit too.
                 self._mirror_record_to_legacy(rec)
                 # The administrator amount exception changes the effective
-                # amount used by automatic split calculation.
-                if schema_key == "amount" and self._costflow_split_engine is not None:
+                # amount used by automatic split calculation.  Any active
+                # user-modified row freezes the whole split tree: only the flow
+                # total override changes in that case.
+                if (
+                    schema_key == "amount"
+                    and self._costflow_split_engine is not None
+                    and not self._v2_record_has_manual_split_tree(record_id)
+                ):
                     try:
                         self._costflow_split_engine.auto_split(rec)
                         if self._costflow_split_cache is not None:

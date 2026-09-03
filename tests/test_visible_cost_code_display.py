@@ -45,6 +45,36 @@ def test_shared_cost_code_display_combines_one_code_with_english_description() -
 
 
 @pytest.mark.parametrize(
+    "legacy_value",
+    [
+        "001-2100 预留金",
+        "01-21-0000 预留金",
+        "01-21-0000 Stale wording",
+    ],
+)
+def test_shared_cost_code_display_replaces_legacy_suffix_with_authoritative_identity(
+    legacy_value: str,
+) -> None:
+    display = format_cost_code_display(
+        legacy_value,
+        descriptions_by_code={"01-21-0000": "Allowances"},
+    )
+
+    assert display.text == "01-21-0000 Allowances"
+    assert display.matched is True
+
+
+def test_shared_cost_code_display_preserves_unknown_source_text_for_yellow_review() -> None:
+    display = format_cost_code_display(
+        "ABC 原始值",
+        descriptions_by_code={"01-21-0000": "Allowances"},
+    )
+
+    assert display.text == "ABC 原始值"
+    assert display.unmatched is True
+
+
+@pytest.mark.parametrize(
     ("code", "description", "expected_text", "expected_matched"),
     [
         (
@@ -260,6 +290,70 @@ def test_scoped_workbench_cost_code_cells_use_dictionary_display_and_raw_identit
     assert displayed.raw_cells["scope_cost_code"] == "06-11-0010"
     assert displayed.raw_cells["flow_cost_code"] == "06-11-0010"
     assert "cc_code" not in displayed.cell_backgrounds
+
+
+def test_flow_process_columns_stay_record_level_when_split_leaf_has_allocations() -> None:
+    cost_codes = CostCodeIndex(
+        [
+            CostCodeEntry("06-11-0010", "Framing Labor"),
+            CostCodeEntry("09-10-0010", "Gypsum Board"),
+        ]
+    )
+    source = {
+        "amount": "200",
+        "status": "Approved",
+        "flow_type": "Speed Lark",
+        "sw_project_addr": "Source Project A | Source Project B",
+        "sw_cost_code": "06-11-0010 | 09-10-0010",
+    }
+    record = Record(
+        record_id=33,
+        excel_row=33,
+        raw=dict(source),
+        effective=dict(source),
+        derived={},
+    )
+    engine = SplitEngine(ProjectIndex([]), cost_codes)
+    engine.rows_by_record[33] = [
+        SplitRow(
+            row_id="33-L3-0",
+            record_id=33,
+            parent_row_id="33-L1",
+            level=3,
+            sort_order=1,
+            project_name="Allocated Project A",
+            cost_code="06-11-0010",
+            recognized_project_name="Allocated Project A",
+            recognized_cost_code="06-11-0010",
+            split_amount=100,
+        ),
+        SplitRow(
+            row_id="33-L3-1",
+            record_id=33,
+            parent_row_id="33-L1",
+            level=3,
+            sort_order=2,
+            project_name="Allocated Project B",
+            cost_code="09-10-0010",
+            recognized_project_name="Allocated Project B",
+            recognized_cost_code="09-10-0010",
+            split_amount=100,
+        ),
+    ]
+    engine.all_rows.update({row.row_id: row for row in engine.rows_by_record[33]})
+
+    rows = build_rows([record], engine, cost_codes, view_mode=ViewMode.FLOW)
+
+    assert len(rows) == 2
+    assert {row.cells["project_name"] for row in rows} == {
+        "Source Project A | Source Project B"
+    }
+    assert {row.cells["sw_cost_code"] for row in rows} == {
+        "06-11-0010 Framing Labor | 09-10-0010 Gypsum Board"
+    }
+    assert {row.raw_cells["sw_cost_code"] for row in rows} == {
+        "06-11-0010 | 09-10-0010"
+    }
 
 
 def test_scoped_workbench_unmatched_cost_code_keeps_source_and_is_yellow() -> None:

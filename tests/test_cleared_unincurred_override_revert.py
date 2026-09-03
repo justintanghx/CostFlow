@@ -1,11 +1,4 @@
-"""守卫: 科目视角清空「待发生」后绝不被重算还原(owner 2026-06-28 复报「删待发生, 十几秒又变回来」根治)。
-
-根因(presenter 层, 非 cost_rollup 层): `_build_cost_code_view` 构建 `_un_override_by_code` 时把
-override_value=""(用户清空)当"无覆盖" `not in (None,"")` 丢弃 → 不传给 three_cols_by_level →
-build_rows 重算 预算−已发生 = 旧值回来。修: 仅 None(真没覆盖)跳过, 空串(用户清空)保留 → 经
-compute_three_cols honor-empty → 待发生空白。本测走**完整 build_rows 路径**(覆盖 presenter 那层,
-test_three_cols_unified_rule 只覆盖 cost_rollup 纯函数, 漏了这条真实读取路)。
-"""
+"""Guard L1/L2/L3 pending locks, formula restore, and explicit numeric zero."""
 
 import unittest
 
@@ -67,27 +60,40 @@ class ClearedUnincurredNoRevertTest(unittest.TestCase):
         )
         return {r.raw_cells.get("cc_code"): r for r in rows if r.is_group}
 
-    def test_default_computes_700(self):
-        # 基线(无覆盖): 二级 待发生 = 预算 1000 − 已发生 300 = 700。
-        l2 = self._headers()["07-24-0000"]
+    def test_default_computes_700_on_each_available_scope(self):
+        headers = self._headers()
+        l1 = headers["07-00-0000"]
+        l2 = headers["07-24-0000"]
+        self.assertEqual(_amt(l1.cells["subject_unincurred_dynamic_cost"]), 700.0)
         self.assertEqual(_amt(l2.cells["subject_unincurred_dynamic_cost"]), 700.0)
+        self.assertIn("subject_unincurred_dynamic_cost", l1.editable_override)
+        self.assertIn("subject_unincurred_dynamic_cost", l2.editable_override)
+        self.assertIn("subject_incurred_dynamic_cost", l1.readonly_override)
 
-    def test_cleared_stays_blank_not_reverted(self):
-        # ★核心: 用户清空 L2 待发生(override_value="") → 必须空白, 绝不还原成 700。
-        ov = {"cc-07-24-0000": {"subject_unincurred_dynamic_cost": ""}}
+    def test_cleared_l1_override_restores_default(self):
+        ov = {"cc-07-00-0000": {"subject_unincurred_dynamic_cost": ""}}
         h = self._headers(ov)
-        self.assertEqual(h["07-24-0000"].cells["subject_unincurred_dynamic_cost"], "")
-        # 动态 = 已发生 + 0 = 300(不含被清空的待发生; 还原前 bug 会是 1000)。
-        self.assertEqual(_amt(h["07-24-0000"].cells["subject_dynamic_cost"]), 300.0)
-        # 一级汇总二级: 二级空 → 一级也空白。
-        self.assertEqual(h["07-00-0000"].cells["subject_unincurred_dynamic_cost"], "")
+        self.assertEqual(_amt(h["07-00-0000"].cells["subject_unincurred_dynamic_cost"]), 700.0)
+        self.assertEqual(_amt(h["07-00-0000"].cells["subject_dynamic_cost"]), 1000.0)
 
-    def test_explicit_value_still_honored(self):
-        # 回归: 明确手改值仍按字面生效(不被"保留空串"逻辑误伤)。
-        ov = {"cc-07-24-0000": {"subject_unincurred_dynamic_cost": "250"}}
-        l2 = self._headers(ov)["07-24-0000"]
-        self.assertEqual(_amt(l2.cells["subject_unincurred_dynamic_cost"]), 250.0)
-        self.assertEqual(_amt(l2.cells["subject_dynamic_cost"]), 550.0)  # 300 + 250
+    def test_explicit_l1_zero_is_honored(self):
+        ov = {"cc-07-00-0000": {"subject_unincurred_dynamic_cost": "0"}}
+        l1 = self._headers(ov)["07-00-0000"]
+        self.assertEqual(_amt(l1.cells["subject_unincurred_dynamic_cost"]), 0.0)
+        self.assertEqual(_amt(l1.cells["subject_dynamic_cost"]), 300.0)
+
+    def test_l2_pending_lock_cascades_to_unlocked_l1_while_incurred_is_ignored(self):
+        ov = {
+            "cc-07-24-0000": {"subject_unincurred_dynamic_cost": "250"},
+            "cc-07-00-0000": {"subject_incurred_dynamic_cost": "999"},
+        }
+        headers = self._headers(ov)
+        self.assertEqual(
+            _amt(headers["07-24-0000"].cells["subject_unincurred_dynamic_cost"]),
+            250.0,
+        )
+        self.assertEqual(_amt(headers["07-00-0000"].cells["subject_incurred_dynamic_cost"]), 300.0)
+        self.assertEqual(_amt(headers["07-00-0000"].cells["subject_unincurred_dynamic_cost"]), 250.0)
 
 
 if __name__ == "__main__":

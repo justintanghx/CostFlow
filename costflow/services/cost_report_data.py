@@ -45,10 +45,12 @@ def _ratio(num: float, den: float):
 
 
 def _level_three_cols(snapshot: dict) -> dict:
-    """从快照 codes(own 预算/已发生)算每码**层级口径**三列+动态 —— 与科目视角完全同源
-    (cost_rollup.three_cols_by_level: 二级算·一级汇总二级·三级空)。返回 ``{code: (待发生, 超支, 结余,
-    动态)}``(None=空白)。owner 2026-06-26 (560 报障): 报告全程改用此口径, 不再各级 max(0,预算−已发生)
-    自算(旧法一级≠Σ二级、与科目视角对不上)。own 预算已按 budget_leaf 去重, 卷起即各级显示预算。"""
+    """读取快照中已冻结的科目层级金额，不在报告层重算。
+
+    返回 ``{code: (待发生, 超支, 结余, 动态)}``。快照装配时已经使用与
+    科目视角相同的单一计算规则；报告只做投影，避免同一科目在不同视角中得到
+    不同结果。
+    """
     from costflow.services.cost_snapshot import upgrade_snapshot_in_place
 
     normalized = upgrade_snapshot_in_place(deepcopy(snapshot or {}))
@@ -78,12 +80,16 @@ def level_dynamic(incurred, budget) -> float:
 def total_dynamic(totals: dict) -> float:
     """报告总动态成本(=科目视角合计行/状态栏口径)。
 
-    owner 2026-06-26 (560 报障): 快照 ``totals['dynamic']`` 现已是「已发生 + Σ二级待发生」(见
-    build_cost_snapshot, 二级算·一级汇总), 与科目视角合计一致 → 直接取它。缺失(极老快照)才回退
-    级别口径 level_dynamic(总已发生 + max(0,总预算−总已发生))。"""
+    优先使用快照冻结的 ``dynamic``。若早期快照只冻结了已发生与待发生，
+    则使用恒等式 ``dynamic = incurred + pending``；只有连待发生都不存在的极早
+    格式才使用兼容性回退公式。"""
     t = totals or {}
     if t.get("dynamic") is not None:
         return _f(t.get("dynamic"))
+    if "unincurred" in t:
+        return round(_f(t.get("incurred")) + _f(t.get("unincurred")), 2)
+    if "pending" in t:
+        return round(_f(t.get("incurred")) + _f(t.get("pending")), 2)
     return level_dynamic(t.get("incurred"), t.get("budget"))
 
 
@@ -176,7 +182,8 @@ def code_hierarchy_rows(
     """逐 一级/二级/三级 科目明细(后评估§三): L1 汇总行 → 其 L2 汇总行 → 其 L3 叶子行。
 
     每行 ``{level(1/2/3), code, desc, budget, budget_per_area, dynamic, dynamic_per_area,
-    deviation, reason, analysis}``。L1/L2 行金额 = 其下叶子求和; L3 = 叶子本身。按码升序。
+    deviation, reason, analysis}``。金额直接取快照冻结的层级值；超支/结余及其
+    原因文案只由 L1 行展示。按码升序。
     """
     from costflow.cost_rollup import code_level
     from costflow.services.cost_snapshot import upgrade_snapshot_in_place
@@ -206,7 +213,8 @@ def code_hierarchy_rows(
             if level == 3
             else source.get("budget_display", source.get("budget"))
         )
-        un, overrun, surplus, d = three.get(code, (None, None, None, 0.0))
+        _un, overrun, surplus, d = three.get(code, (None, None, None, 0.0))
+        show_variance = level == 1
         return {
             "level": level,
             "code": code,
@@ -216,10 +224,18 @@ def code_hierarchy_rows(
             "dynamic": round(_f(d), 2),
             "dynamic_per_area": _ratio(_f(d), area),
             "deviation": round(_f(d) - b, 2),  # 保留旧字段 (向后兼容; 带符号 = 动态-预算)
-            "overrun": overrun,  # 严格 > 显, 否则 None(三级恒 None)
-            "surplus": surplus,  # 同上
-            "reason": deviation_reason(b, _f(d), has_budget=b > 0),
-            "analysis": summary_analysis(b, _f(d), has_budget=b > 0),
+            "overrun": overrun if show_variance else None,
+            "surplus": surplus if show_variance else None,
+            "reason": (
+                deviation_reason(b, _f(d), has_budget=b > 0)
+                if show_variance
+                else ""
+            ),
+            "analysis": (
+                summary_analysis(b, _f(d), has_budget=b > 0)
+                if show_variance
+                else ""
+            ),
         }
 
     out: list = []
@@ -238,7 +254,7 @@ def aggregate_by_l1(snapshot: dict, desc_by_code: dict | None = None) -> dict:
     ``desc_by_code`` 可给 L1 中文名(当前字典, 仅标签非金额, 不破坏定格); 缺省用 L1 码本身。
     """
     desc_by_code = desc_by_code or {}
-    # owner 2026-06-26 (560 报障): 一级动态 = 一级汇总二级(three_cols_by_level), 非该级 max(0,预算−已发生)。
+    # 一级动态取快照已冻结的层级口径，报告不另行重算。
     three = _level_three_cols(snapshot)
     out: dict = {}
     for c in (snapshot or {}).get("codes", []) or []:
@@ -264,53 +280,55 @@ def aggregate_by_fee_category(snapshot: dict) -> dict:
     费用类别用快照**冻结的** ``fee_category``(拍照时 subject_amounts_by_code 已按合同台账拆分额
     判分包商/否则按码判人工材料其他, 与费用类别视角同口径)。旧快照无 fee_category 时退回按码/描述
     分类(此时不据 incurred 判分包商——incurred 含无合同付款, 据它判会把直付码误判分包商)。
+
+    层级 ``dynamic_display`` 在 L1/L2/L3 间范围重叠，禁止直接求和。费用类别只汇总
+    不重叠的 own 预算/已发生，再在该类别范围使用同一恒等式得到动态。
     """
-    dynamic = {cat: 0.0 for cat in FEE_CATEGORIES}
+    amounts = {
+        cat: {"budget": 0.0, "incurred": 0.0}
+        for cat in FEE_CATEGORIES
+    }
     for c in (snapshot or {}).get("codes", []) or []:
         cat = str(c.get("fee_category") or "") or classify_fee_category(
             str(c.get("code") or ""), str(c.get("desc") or ""), 0.0
         )
-        dynamic[cat] = dynamic.get(cat, 0.0) + _f(c.get("dynamic"))
-    return {category: round(amount, 2) for category, amount in dynamic.items()}
+        bucket = amounts.setdefault(cat, {"budget": 0.0, "incurred": 0.0})
+        bucket["budget"] += _f(c.get("budget"))
+        bucket["incurred"] += _f(c.get("incurred"))
+    return {
+        category: level_dynamic(values["incurred"], values["budget"])
+        for category, values in amounts.items()
+    }
 
 
 def large_deviation_rows(snapshot: dict, top_n: int = 10) -> list:
-    """关键明细: **二级科目**中有预算且 动态≠预算 的, 按 |动态-预算| 降序取前 ``top_n``。
+    """关键明细: **一级科目**中有预算且 动态≠预算 的, 按 |动态-预算| 降序取前 ``top_n``。
 
-    owner 2026-06-26 (560 报障): 偏差按**二级**口径(二级算·一级汇总), 不再逐码混级(那会一级/二级/三级
-    重叠重复)。二级预算 = 其下 own 预算求和(已去重); 二级动态 = three_cols_by_level。每行
+    超支与结余的业务所有者只是 L1，因此报告的偏差明细也只读 L1，不再将
+    L1/L2/L3 重叠列示。每行
     ``{code, desc, budget, dynamic, deviation}``(deviation = 动态-预算, 正=超/负=省)。``top_n<=0`` 全返。
     """
     from costflow.cost_rollup import code_level
+    from costflow.services.cost_snapshot import upgrade_snapshot_in_place
 
-    three = _level_three_cols(snapshot)
-    bud_by_l2: dict = {}
-    desc_by_l2: dict = {}
-    for c in (snapshot or {}).get("codes", []) or []:
-        code = str(c.get("code") or "")
-        if code_level(code) == 0:  # 非标准/未识别码无层级偏差(不并入任何二级)
-            continue
-        l2 = l2_of(code)
-        if not l2:
-            continue
-        bud_by_l2[l2] = bud_by_l2.get(l2, 0.0) + _f(c.get("budget"))
-        if code_level(code) == 2 and c.get("desc"):
-            desc_by_l2[l2] = str(c.get("desc"))
+    normalized = upgrade_snapshot_in_place(deepcopy(snapshot or {}))
+    three = _level_three_cols(normalized)
     rows: list = []
-    for l2, b in bud_by_l2.items():
-        if code_level(l2) != 2:  # 只二级(防 l2_of 把一级/非标带进来)
+    for c in normalized.get("codes", []) or []:
+        code = str(c.get("code") or "")
+        if code_level(code) != 1:
             continue
-        b = round(b, 2)
+        b = _f(c.get("budget_display", c.get("budget")))
         if b <= 0:  # 无预算基准不计
             continue
-        dynamic = round(_f(three.get(l2, (None, None, None, 0.0))[3]), 2)
+        dynamic = round(_f(three.get(code, (None, None, None, 0.0))[3]), 2)
         dev = round(dynamic - b, 2)
         if dev == 0:
             continue
         rows.append(
             {
-                "code": l2,
-                "desc": desc_by_l2.get(l2, l2),
+                "code": code,
+                "desc": str(c.get("desc") or code),
                 "budget": b,
                 "dynamic": dynamic,
                 "deviation": dev,

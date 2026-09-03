@@ -228,34 +228,94 @@ def rollup_subject_amounts(own_amounts: dict, desc_by_code: dict | None = None) 
     """把 ``subject_amounts_by_code`` 的「每码 own 金额」按 Cost Code 层级卷成含父级层级小计的逐码金额。
 
     指标矩阵(建面/基准单方)owner 2026-06-12 拍板「全码表 + 缩进 + 父级显求和小计」(像科目视角)。
-    口径与科目视角 ``_build_cost_code_view`` 完全一致(不另算):
-    - **成本列**(budget/incurred/unincurred/dynamic)按层级**纯求和**: 一级=Σ二级=Σ三级、直接挂父级的也算
-      (走 SUMFIX 统一引擎 ``cost_rollup.hierarchy_rollup``, 各列独立, 不双计)。
+    口径与科目视角 ``_build_cost_code_view`` 完全一致: 已发生只从每码 own 原子向上求和；预算先
+    去掉父子重复的小计预算，再向上展示；L1/L2/L3 分别按自己的完整卷起范围计算待发生与动态成本。
+    三层结果范围重叠，不得相加。输入中的历史待发生和历史动态成本均不参与计算。
     父级行(层级小计)自动出现——即便字典里父级本期无 own 数据。
 
     ``own_amounts`` = ``{code: {budget, incurred, unincurred, dynamic, has_budget, desc, ...}}``
     (subject_amounts_by_code 输出, 已 scoped 单项目); ``desc_by_code`` 给纯父级补中文描述。
     返回 ``{code: {budget, incurred, unincurred, dynamic, has_budget, desc, fee_category}}``。纯函数。
     """
-    from ..cost_rollup import hierarchy_rollup
+    from ..cost_rollup import budget_leaf_codes, hierarchy_rollup, three_cols_by_level
 
     own_amounts = own_amounts or {}
     desc_by_code = desc_by_code or {}
-    cost_cols = ("budget", "incurred", "unincurred", "dynamic")
-    own_cost = {
-        code: {k: float(v.get(k) or 0.0) for k in cost_cols} for code, v in own_amounts.items()
+    own_incurred = {
+        str(code): {"incurred": float(values.get("incurred") or 0.0)}
+        for code, values in own_amounts.items()
     }
-    rolled = hierarchy_rollup(own_cost, columns=cost_cols)  # 含父级(祖先)行; 预算不传入(不卷)
+    budget_by_code = {
+        str(code): float(values.get("budget") or 0.0)
+        for code, values in own_amounts.items()
+    }
+    declared_budget_codes = {
+        str(code)
+        for code, values in own_amounts.items()
+        if bool(values.get("has_budget", float(values.get("budget") or 0.0) != 0.0))
+    }
+    budget_codes = budget_leaf_codes(
+        budget_by_code,
+        declared_codes=declared_budget_codes,
+    )
+    target_codes = set(own_incurred) | set(budget_by_code)
+    rolled_incurred = hierarchy_rollup(
+        own_incurred,
+        target_codes=target_codes,
+        columns=("incurred",),
+    )
+    rolled_budget = hierarchy_rollup(
+        {
+            code: {"budget": budget_by_code.get(code, 0.0), "present": 1.0}
+            for code in budget_codes
+        },
+        target_codes=target_codes,
+        columns=("budget", "present"),
+    )
+    incurred_by_code = {
+        code: float(values.get("incurred") or 0.0)
+        for code, values in rolled_incurred.items()
+    }
+    budget_display_by_code = {
+        code: float(values.get("budget") or 0.0)
+        for code, values in rolled_budget.items()
+    }
+    budget_presence_by_code = {
+        code: bool(values.get("present")) for code, values in rolled_budget.items()
+    }
+    override_by_code = {
+        str(code): values.get("override")
+        for code, values in own_amounts.items()
+        if values.get("override") is not None
+        and str(values.get("override")).strip() != ""
+    }
+    display_by_code = three_cols_by_level(
+        incurred_by_code,
+        budget_display_by_code,
+        budget_presence_by_code=budget_presence_by_code,
+        unincurred_override_by_code=override_by_code,
+        target_codes=target_codes,
+    )
+
     out: dict = {}
-    for code, costs in rolled.items():
+    for code in set(rolled_incurred) | set(rolled_budget) | set(display_by_code):
         src = own_amounts.get(code, {})
-        budget = float(costs.get("budget") or 0.0)
+        budget = budget_display_by_code.get(code, 0.0)
+        incurred = incurred_by_code.get(code, 0.0)
+        unincurred, overrun, surplus, dynamic = display_by_code.get(
+            code,
+            (None, None, None, incurred),
+        )
         out[code] = {
             "budget": budget,
-            "incurred": costs.get("incurred", 0.0),
-            "unincurred": costs.get("unincurred", 0.0),
-            "dynamic": costs.get("dynamic", 0.0),
-            "has_budget": bool(budget),
+            "incurred": incurred,
+            "unincurred": round(float(unincurred or 0.0), 2),
+            "unincurred_display": unincurred,
+            "overrun_display": overrun,
+            "surplus_display": surplus,
+            "dynamic": dynamic,
+            "dynamic_display": dynamic,
+            "has_budget": budget_presence_by_code.get(code, False),
             "desc": src.get("desc") or desc_by_code.get(code, ""),
             "fee_category": src.get("fee_category", ""),
         }

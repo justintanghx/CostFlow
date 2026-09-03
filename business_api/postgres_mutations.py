@@ -740,7 +740,7 @@ async def apply_project_cost_override_mutation(
     cur, body: MutationDryRunRequest, user: UserContext
 ) -> None:
     project_id, field_key = _canonical_entity_parts(body, "project_id", "field_key")
-    if field_key not in {"override_pending_cost", "override_pending_cost_note"}:
+    if field_key != "override_pending_cost_note":
         raise MutationRejected(400, "unsupported_field", "unsupported project cost override field")
     await _require_project(cur, project_id, user)
     await cur.execute(
@@ -1106,12 +1106,12 @@ async def apply_cost_code_override_mutation(
     body: MutationDryRunRequest,
     user: UserContext,
 ) -> None:
-    from costflow.cost_rollup import code_ancestors, code_level
+    from costflow.cost_rollup import code_level
 
     project_id, cost_code, field_key = _canonical_entity_parts(
         body, "project_id", "cost_code", "field_key"
     )
-    if field_key not in {"incurred", "unincurred", "unincurred_remark"}:
+    if field_key not in {"unincurred", "unincurred_remark"}:
         raise MutationRejected(400, "unsupported_field", "unsupported cost-code override field")
     await _require_project(cur, project_id, user)
     await cur.execute(
@@ -1143,15 +1143,15 @@ async def apply_cost_code_override_mutation(
             "cost_code_level_changed",
             "cost code level changed; refresh and retry",
         )
-    if field_key == "unincurred" and authoritative_level not in {1, 2}:
+    if field_key == "unincurred" and authoritative_level not in {1, 2, 3}:
         raise MutationRejected(
             400,
             "unsupported_cost_code_level",
-            "pending cost is editable only on level 1 or level 2 headers",
+            "pending cost is editable only on standard level 1, 2, or 3 headers",
         )
 
     value = _stringify(body.payload.get("new_value"))
-    if field_key in {"incurred", "unincurred"} and value.strip():
+    if field_key == "unincurred" and value.strip():
         try:
             amount = Decimal(value.replace(",", "").strip())
         except (InvalidOperation, ValueError) as exc:
@@ -1160,104 +1160,56 @@ async def apply_cost_code_override_mutation(
             raise MutationRejected(400, "invalid_amount", "cost override must be finite")
         value = format(amount, "f")
 
-    await cur.execute(
-        """select code from cloud_cost_code_dict
-        where org_id=%s and coalesce(is_deleted,0)=0
-        order by code""",
-        (ORG_ID,),
-    )
-    dictionary_codes = [
-        str(row.get("code") or "").strip()
-        for row in await cur.fetchall()
-        if str(row.get("code") or "").strip()
-    ]
-    if authoritative_level == 1:
-        cascade_codes = sorted(
-            other
-            for other in dictionary_codes
-            if other != cost_code and cost_code in code_ancestors(other)
-        )
-    else:
-        cascade_codes = sorted(
-            ancestor for ancestor in code_ancestors(cost_code) if ancestor != cost_code
-        )
-    active_cascades: list[dict[str, Any]] = []
-    if cascade_codes:
-        await cur.execute(
-            """select cost_code,revision from cloud_cost_code_overrides
-            where org_id=%s and project_id=%s and field_key=%s
-              and cost_code=any(%s::text[]) and coalesce(is_deleted,0)=0
-            order by cost_code for update""",
-            (ORG_ID, project_id, field_key, cascade_codes),
-        )
-        active_cascades = [dict(row) for row in await cur.fetchall()]
-    for cascade in active_cascades:
-        cascade_code = str(cascade.get("cost_code") or "").strip()
-        cascade_revision = int(cascade.get("revision") or 0)
-        cascade_key = (
-            f"cost_code_override:{project_id}:{cascade_code}:{field_key}"
-        )
-        await cur.execute(
-            """insert into business_revisions(entity_key,revision)
-            values(%s,%s) on conflict(entity_key) do nothing""",
-            (cascade_key, cascade_revision),
-        )
-        await cur.execute(
-            "select revision from business_revisions where entity_key=%s for update",
-            (cascade_key,),
-        )
-        revision_row = await cur.fetchone()
-        if revision_row is None or int(revision_row.get("revision") or 0) != cascade_revision:
-            raise MutationRejected(
-                409,
-                "cost_code_override_revision_drift",
-                "cost-code override authority changed; refresh and retry",
-            )
-        await cur.execute(
-            """update cloud_cost_code_overrides
-            set is_deleted=1,deleted_at=now(),updated_at=now(),revision=revision+1
-            where org_id=%s and project_id=%s and cost_code=%s and field_key=%s
-              and coalesce(is_deleted,0)=0""",
-            (ORG_ID, project_id, cascade_code, field_key),
-        )
-        await cur.execute(
-            """update business_revisions set revision=%s,updated_at=now()
-            where entity_key=%s""",
-            (cascade_revision + 1, cascade_key),
-        )
-
     raw = {
         "project_id": project_id,
         "cost_code": cost_code,
         "field_key": field_key,
         "cost_code_level": authoritative_level,
         "value": value,
-        "cascaded_codes": [
-            str(row.get("cost_code") or "") for row in active_cascades
-        ],
+        "cascaded_codes": [],
         "actor_id": user.user_id,
     }
+    params = (
+        ORG_ID,
+        project_id,
+        cost_code,
+        field_key,
+        value,
+        _stringify(body.payload.get("default_value_at_edit")),
+        _stringify(body.payload.get("reason")),
+        _json_payload(raw),
+    )
+    if value.strip():
+        await cur.execute(
+            """insert into cloud_cost_code_overrides(
+                org_id,project_id,cost_code,field_key,override_value,
+                default_value_at_edit,reason,created_at,updated_at,revision,
+                is_deleted,deleted_at,raw_json
+            ) values(%s,%s,%s,%s,%s,%s,%s,now(),now(),1,0,null,%s)
+            on conflict(org_id,project_id,cost_code,field_key) do update set
+                override_value=excluded.override_value,
+                default_value_at_edit=excluded.default_value_at_edit,
+                reason=excluded.reason,updated_at=now(),revision=cloud_cost_code_overrides.revision+1,
+                is_deleted=0,deleted_at=null,raw_json=excluded.raw_json""",
+            params,
+        )
+        return
+
+    # A blank edit means "remove this manual lock", not "store an active blank
+    # lock".  Keep a target-only tombstone so revisions and cross-client sync
+    # remain authoritative; numeric zero follows the active branch above.
     await cur.execute(
         """insert into cloud_cost_code_overrides(
             org_id,project_id,cost_code,field_key,override_value,
             default_value_at_edit,reason,created_at,updated_at,revision,
             is_deleted,deleted_at,raw_json
-        ) values(%s,%s,%s,%s,%s,%s,%s,now(),now(),1,0,null,%s)
+        ) values(%s,%s,%s,%s,%s,%s,%s,now(),now(),1,1,now(),%s)
         on conflict(org_id,project_id,cost_code,field_key) do update set
             override_value=excluded.override_value,
             default_value_at_edit=excluded.default_value_at_edit,
             reason=excluded.reason,updated_at=now(),revision=cloud_cost_code_overrides.revision+1,
-            is_deleted=0,deleted_at=null,raw_json=excluded.raw_json""",
-        (
-            ORG_ID,
-            project_id,
-            cost_code,
-            field_key,
-            value,
-            _stringify(body.payload.get("default_value_at_edit")),
-            _stringify(body.payload.get("reason")),
-            _json_payload(raw),
-        ),
+            is_deleted=1,deleted_at=now(),raw_json=excluded.raw_json""",
+        params,
     )
 
 

@@ -988,7 +988,6 @@ def _cost_summary_mutations(
     }
     revisions = native.get("entity_revisions") or {}
     for column, field in {
-        "summary_pending_cost": "override_pending_cost",
         "summary_pending_cost_note": "override_pending_cost_note",
     }.items():
         override_id = f"{project_id}:{field}"
@@ -1201,20 +1200,22 @@ def _cost_code_header_mutations(
     revisions = values.get("cost_code_override_revisions")
     revisions = revisions if isinstance(revisions, Mapping) else {}
     fields = {
-        "subject_incurred_dynamic_cost": "incurred",
         "subject_unincurred_dynamic_cost": "unincurred",
         "subject_unincurred_remark": "unincurred_remark",
     }
-    if level not in {1, 2}:
-        # Released semantics make the calculated pending cell on L3 and
-        # non-standard codes read-only.  Incurred and its note keep their
-        # established direct-override behavior.
+    if level not in {1, 2, 3}:
+        # Pending is editable only on a standard cost-code header.  Incurred
+        # and dynamic remain formula outputs at every level; the free-text
+        # pending note remains independently usable.
         fields.pop("subject_unincurred_dynamic_cost", None)
     return {
         column: _descriptor(
             entity_type="cost_code_override",
             entity_id=f"{project_id}:{cost_code}:{field_key}",
-            field_key=field_key,
+            # The snapshot/desktop contract keys mutation authority by the
+            # visible grid column.  The canonical persistence field remains
+            # explicit in payload, just like project/vendor alias mutations.
+            field_key=column,
             expected_revision=_int(revisions.get(field_key)),
             payload={
                 "project_id": project_id,

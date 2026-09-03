@@ -8,9 +8,11 @@ cascading_rows(rows, filters, col_key) = 应用"除 col_key 自己以外"的所�
 
 from costflow.services.grid_amounts import business_amount_identity
 from costflow.services.grid_filter_sort import (
+    apply_cost_code_filter_scope,
     apply_header_state_to_hierarchy,
     apply_header_state_to_rows,
     cascading_rows,
+    derive_cost_code_filter_scope,
 )
 from costflow.views.excel_header_menu import HeaderFilterSpec
 from costflow.views.grid import GridRow
@@ -390,3 +392,160 @@ def test_cost_code_filter_does_not_treat_shared_subject_values_as_leaf_contribut
     assert {key: by_id["l3-a"].raw_cells[key] for key in amount_keys} == {
         key: float(value) for key, value in visible_values.items()
     }
+
+
+def _subject_header(
+    row_id: str,
+    code: str,
+    level: int,
+    *,
+    parent: str = "",
+    budget: float = 0.0,
+) -> GridRow:
+    own = {"bg_amount": budget, "subject_contract_amount": budget / 2}
+    if level == 1:
+        own.update(
+            {
+                "subject_unincurred_dynamic_cost": 25.0,
+                "subject_budget_overrun": 5.0,
+                "subject_budget_surplus": 0.0,
+            }
+        )
+    return GridRow(
+        row_id=row_id,
+        record_id=-1,
+        level=level,
+        is_group=True,
+        parent_row_key=parent,
+        cost_code_level=level,
+        cells={"cc_code": code, "cc_desc_zh": f"desc-{code}"},
+        raw_cells={
+            "row_kind": "header",
+            "scope_cost_code_key": code,
+            "scope_cost_code": code,
+        },
+        footer_own=own,
+    )
+
+
+def _subject_filter_rows() -> list[GridRow]:
+    return [
+        _subject_header("l1-a", "01-00-0000", 1, budget=10.0),
+        _subject_header("l2-a", "01-10-0000", 2, parent="l1-a", budget=20.0),
+        _subject_header("l3-a", "01-10-0010", 3, parent="l2-a", budget=30.0),
+        GridRow(
+            row_id="leaf-a",
+            record_id=1,
+            level=4,
+            parent_row_key="l3-a",
+            cost_code_level=4,
+            cells={"cc_code": "01-10-0010", "vendor": "A"},
+            raw_cells={"row_kind": "detail", "split_amount": 30.0},
+            source_key="speed",
+            record_key="record-a",
+            source_row_id="split-a",
+        ),
+        _subject_header("l1-b", "02-00-0000", 1, budget=40.0),
+        _subject_header("l2-b", "02-10-0000", 2, parent="l1-b", budget=50.0),
+        GridRow(
+            row_id="leaf-b",
+            record_id=2,
+            level=4,
+            parent_row_key="l2-b",
+            cost_code_level=4,
+            cells={"cc_code": "02-10-0000", "vendor": "B"},
+            raw_cells={"row_kind": "detail", "split_amount": 50.0},
+            source_key="speed",
+            record_key="record-b",
+            source_row_id="split-b",
+        ),
+    ]
+
+
+def test_subject_filter_selecting_l2_keeps_complete_subtree_and_context_ancestor():
+    rows = _subject_filter_rows()
+    scope = derive_cost_code_filter_scope(
+        rows,
+        {
+            "cc_code": HeaderFilterSpec(
+                column_key="cc_code", selected_values={"01-10-0000"}
+            )
+        },
+    )
+
+    assert scope.kind == "cost_code_subset"
+    assert scope.selected_root_ids == ("l2-a",)
+    assert scope.owner_row_ids == ("l2-a", "l3-a")
+    assert not scope.all_roots_l1
+    projected = apply_cost_code_filter_scope(rows, scope)
+    assert [row.row_id for row in projected] == ["l1-a", "l2-a", "l3-a", "leaf-a"]
+
+
+def test_subject_filter_normalizes_selected_parent_and_child_to_one_l1_root():
+    rows = _subject_filter_rows()
+    scope = derive_cost_code_filter_scope(
+        rows,
+        {
+            "cc_code": HeaderFilterSpec(
+                column_key="cc_code",
+                selected_values={"01-00-0000", "01-10-0000"},
+            )
+        },
+    )
+
+    assert scope.selected_root_ids == ("l1-a",)
+    assert scope.owner_row_ids == ("l1-a", "l2-a", "l3-a")
+    assert scope.all_roots_l1
+
+
+def test_subject_filter_selecting_two_l1_roots_excludes_every_other_subject_tree():
+    rows = [
+        *_subject_filter_rows(),
+        _subject_header("l1-c", "03-00-0000", 1, budget=60.0),
+        _subject_header("l2-c", "03-10-0000", 2, parent="l1-c", budget=70.0),
+        GridRow(
+            row_id="leaf-c",
+            record_id=3,
+            level=4,
+            parent_row_key="l2-c",
+            cost_code_level=4,
+            cells={"cc_code": "03-10-0000", "vendor": "C"},
+            raw_cells={"row_kind": "detail", "split_amount": 70.0},
+            source_key="speed",
+            record_key="record-c",
+            source_row_id="split-c",
+        ),
+    ]
+    scope = derive_cost_code_filter_scope(
+        rows,
+        {
+            "cc_code": HeaderFilterSpec(
+                column_key="cc_code",
+                selected_values={"01-00-0000", "02-00-0000"},
+            )
+        },
+    )
+
+    projected = apply_cost_code_filter_scope(rows, scope)
+    projected_ids = {row.row_id for row in projected}
+    assert scope.selected_root_ids == ("l1-a", "l1-b")
+    assert {"l1-a", "l2-a", "l3-a", "leaf-a", "l1-b", "l2-b", "leaf-b"} == (
+        projected_ids
+    )
+    assert projected_ids.isdisjoint({"l1-c", "l2-c", "leaf-c"})
+
+
+def test_subject_filter_mixed_with_flow_condition_is_flow_subset():
+    scope = derive_cost_code_filter_scope(
+        _subject_filter_rows(),
+        {
+            "cc_code": HeaderFilterSpec(
+                column_key="cc_code", selected_values={"01-10-0000"}
+            )
+        },
+        external_filter_active=True,
+    )
+
+    assert scope.kind == "flow_subset"
+    assert scope.selected_root_ids == ()
+    assert scope.owner_row_ids == ()

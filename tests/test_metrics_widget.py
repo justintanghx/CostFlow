@@ -167,6 +167,54 @@ class MetricsWidgetSmokeTest(unittest.TestCase):
         by_code = {r.cells["mx_code"]: r for r in building.rows}
         self.assertEqual(by_code["06-11-0010"].cells["mx_code"], "06-11-0010")
 
+    def test_filter_keeps_total_and_uses_highest_visible_subject_scope(self):
+        from costflow.views.excel_header_menu import HeaderFilterSpec
+        from costflow.views.table_column_filter import PINNED_TOTAL_ROW_ROLE
+
+        building = build_building_matrix(
+            {
+                "P1": {
+                    "06-00-0000": {"budget": 2000, "dynamic": 2000},
+                    "06-11-0000": {"budget": 1000, "dynamic": 1000},
+                    "06-11-0010": {"budget": 1000, "dynamic": 1000},
+                }
+            },
+            ["P1"],
+            code_list=[
+                ("06-00-0000", 1),
+                ("06-11-0000", 2),
+                ("06-11-0010", 3),
+            ],
+        )
+        w = MetricsViewWidget()
+        self.addCleanup(w.deleteLater)
+        w.load(building, None, None)
+        view = w.table_view("building")
+        proxy = view.model()
+        source = proxy.sourceModel()
+        dynamic_col = next(
+            i
+            for i, column in enumerate(source._costflow_columns)
+            if column.key == "P1::dynamic"
+        )
+        total_row = source.rowCount() - 1
+
+        proxy.set_spec(
+            dynamic_col,
+            HeaderFilterSpec(
+                column_key=str(dynamic_col), selected_values={"1,000.00"}
+            ),
+        )
+
+        self.assertEqual(proxy.rowCount(), 3)  # L2 + L3 + 永久合计
+        self.assertEqual(source.item(total_row, dynamic_col).text(), "1,000.00")
+        self.assertTrue(
+            proxy.index(proxy.rowCount() - 1, 0).data(PINNED_TOTAL_ROW_ROLE)
+        )
+
+        proxy.set_spec(dynamic_col, HeaderFilterSpec(column_key=str(dynamic_col)))
+        self.assertEqual(source.item(total_row, dynamic_col).text(), "2,000.00")
+
     def test_measure_toggle_filters_columns_and_header_level(self):
         # owner 2026-06-12 验收答复②: 建面单方 预算/动态/全部 列切换。全部=6列/项目(三级表头);
         # 预算/动态各 3列/项目(退二级表头, 无建筑/生活中间行)。

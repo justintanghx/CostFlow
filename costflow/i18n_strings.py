@@ -1314,6 +1314,14 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "zh": "合计（全部筛选结果）",
         "en": "Total (all filtered results)",
     },
+    "status.filtered_total": {
+        "zh": "合计（当前筛选范围）",
+        "en": "Total (current filtered scope)",
+    },
+    "status.fixed_scope_summary": {
+        "zh": "流程总数 {flows:,} | 预算金额 {budget:,.2f} | 动态成本 {dynamic:,.2f}",
+        "en": "Flows {flows:,} | Budget {budget:,.2f} | Dynamic Cost {dynamic:,.2f}",
+    },
     "status.scope_suffix": {"zh": "范围：{scope}", "en": "Scope: {scope}"},
     "status.scope_project_name_unavailable": {
         "zh": "项目名称未加载",
@@ -3894,6 +3902,9 @@ REMAINING_UI_TEMPLATES: dict[str, dict[str, str]] = {
     "ui.edit.custom_column.save_failed": {"zh": "无法保存自定义列，请稍后重试。", "en": "Could not save the custom column. Please try again."},
     "ui.edit.include_in_dynamic.save_failed": {"zh": "无法保存“是否计入动态”设置，请稍后重试。", "en": "Could not save the Include in Dynamic setting. Please try again."},
     "ui.edit.off_process_cost.save_failed": {"zh": "无法保存无流程成本，请稍后重试。", "en": "Could not save the off-process cost. Please try again."},
+    "ui.edit.pending.title": {"zh": "待发生成本", "en": "Pending Cost"},
+    "ui.edit.pending.single_project_required": {"zh": "待发生成本属于“项目 × 科目”数据。请先进入单个项目的科目视角后再修改；多项目汇总值不能直接分摊。", "en": "Pending cost belongs to a project and Cost Code. Open the Cost Code view for one project before editing; a multi-project total cannot be allocated directly."},
+    "ui.edit.pending.save_failed": {"zh": "待发生成本未保存，原值已恢复。请稍后重试。", "en": "Pending cost was not saved and the previous value was restored. Please try again."},
     "ui.edit.permission.check_failed": {"zh": "无法验证编辑权限，请稍后重试。", "en": "Could not verify edit permission. Please try again."},
     "ui.edit.permission.denied": {"zh": "当前用户没有编辑权限。", "en": "You do not have permission to edit this item."},
     "ui.edit.project.create_failed": {"zh": "无法新增项目，请稍后重试。", "en": "Could not add the project. Please try again."},

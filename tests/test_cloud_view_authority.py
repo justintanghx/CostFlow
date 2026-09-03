@@ -12,6 +12,7 @@ from PyQt6.QtCore import QEvent, QItemSelectionModel, QObject, QPoint, Qt
 from PyQt6.QtWidgets import QMessageBox, QPushButton
 
 from business_api.financial_consistency import build_financial_contract
+from business_api.scope_status_summary import build_scope_status_summary
 from costflow.app.controllers.cloud_authority import (
     CloudAuthorityMixin,
     _budget_allocation_warning_identity,
@@ -988,6 +989,37 @@ def test_cloud_financial_display_uses_one_authoritative_result_for_footer_and_su
     assert "revision" not in zh_display.summary_text.casefold()
 
 
+def test_cloud_fixed_scope_summary_rejects_tampered_flow_identity() -> None:
+    scope = _Scope("acct", "org", "project", "cost_summary")
+    financial = _financial_contract(scope, budget=1000.0, dynamic=300.0)
+    status = build_scope_status_summary(
+        scope_key="project",
+        authorized_project_ids=("project",),
+        flow_identity={
+            "scope_key": "project",
+            "authorized_project_ids": ["project"],
+            "flow_projection_revision": "flow:r1",
+            "flow_count": 12,
+        },
+        financial_contract=financial,
+    )
+    status["flow_count"] = 13
+
+    with pytest.raises(
+        CloudFinancialDisplayError,
+        match="scope status summary identity is invalid",
+    ):
+        build_cloud_financial_display(
+            rows=[],
+            columns=[],
+            view_key="cost_summary",
+            scope_key="project",
+            snapshot_revision="cost-summary:r1",
+            financial_contract=financial,
+            scope_status_summary=status,
+        )
+
+
 def test_budget_source_mismatch_is_preserved_and_localized_for_the_ui() -> None:
     from costflow.services.i18n import current_language, set_language
 
@@ -1101,6 +1133,200 @@ def test_cost_code_footer_uses_project_financial_contract_for_summary_metrics() 
         "subject_unincurred_dynamic_cost": 30.0,
         "subject_budget_overrun": 50.0,
         "subject_budget_surplus": 0.0,
+    }
+
+
+def test_cost_code_flow_filter_footer_contains_only_filtered_flow_amounts() -> None:
+    from costflow.services.grid_filter_sort import CostCodeFilterScope
+
+    contract = _financial_contract(
+        _Scope("acct", "org", "project", "cost_code"),
+        budget=1000.0,
+        dynamic=300.0,
+        incurred=200.0,
+        pending=100.0,
+    )
+    row = GridRow(
+        row_id="leaf-a",
+        record_id=1,
+        level=4,
+        cells={"flow_amount": "30.00", "split_amount": "20.00"},
+        raw_cells={"flow_amount": 30.0, "split_amount": 20.0},
+        source_key="speed",
+        record_key="record-a",
+        source_row_id="split-a",
+    )
+    keys = (
+        "flow_amount",
+        "split_amount",
+        "bg_amount",
+        "subject_contract_amount",
+        "subject_incurred_dynamic_cost",
+        "subject_unincurred_dynamic_cost",
+        "subject_dynamic_cost",
+        "subject_budget_overrun",
+        "subject_budget_surplus",
+    )
+    display = build_cloud_financial_display(
+        rows=[row],
+        columns=[
+            SimpleNamespace(
+                key=key, is_amount=True, is_percent=False, no_footer_sum=False
+            )
+            for key in keys
+        ],
+        view_key="cost_code",
+        scope_key="project",
+        snapshot_revision="cost-code:r7",
+        financial_contract=contract,
+        footer_scope=CostCodeFilterScope(kind="flow_subset"),
+    )
+
+    assert display.footer_raw_cells == {"flow_amount": 30.0, "split_amount": 20.0}
+    assert display.project_metrics["dynamic_cost"] == 300.0
+
+
+def test_cost_code_l1_filter_footer_sums_subject_owners_without_double_counting() -> None:
+    from costflow.services.grid_filter_sort import CostCodeFilterScope
+
+    contract = _financial_contract(
+        _Scope("acct", "org", "project", "cost_code"),
+        budget=1000.0,
+        dynamic=300.0,
+        incurred=200.0,
+        pending=100.0,
+    )
+
+    def header(row_id: str, level: int, own: dict[str, float]) -> GridRow:
+        return GridRow(
+            row_id=row_id,
+            record_id=-1,
+            level=level,
+            is_group=True,
+            cost_code_level=level,
+            raw_cells={"row_kind": "header"},
+            footer_own=own,
+        )
+
+    rows = [
+        header(
+            "l1",
+            1,
+            {
+                "bg_amount": 10.0,
+                "subject_contract_amount": 5.0,
+                "subject_unincurred_dynamic_cost": 25.0,
+                "subject_budget_overrun": 5.0,
+                "subject_budget_surplus": 0.0,
+                "subject_incurred_dynamic_cost": 90.0,
+                "subject_dynamic_cost": 115.0,
+            },
+        ),
+        header("l2", 2, {"bg_amount": 20.0, "subject_contract_amount": 10.0}),
+        header("l3", 3, {"bg_amount": 30.0, "subject_contract_amount": 15.0}),
+        GridRow(
+            row_id="leaf",
+            record_id=1,
+            level=4,
+            raw_cells={"flow_amount": 30.0, "split_amount": 20.0},
+            source_key="speed",
+            record_key="record-a",
+            source_row_id="split-a",
+        ),
+    ]
+    keys = (
+        "flow_amount",
+        "split_amount",
+        "bg_amount",
+        "subject_contract_amount",
+        "subject_incurred_dynamic_cost",
+        "subject_unincurred_dynamic_cost",
+        "subject_dynamic_cost",
+        "subject_budget_overrun",
+        "subject_budget_surplus",
+    )
+    display = build_cloud_financial_display(
+        rows=rows,
+        columns=[
+            SimpleNamespace(
+                key=key, is_amount=True, is_percent=False, no_footer_sum=False
+            )
+            for key in keys
+        ],
+        view_key="cost_code",
+        scope_key="project",
+        snapshot_revision="cost-code:r7",
+        financial_contract=contract,
+        footer_scope=CostCodeFilterScope(
+            kind="cost_code_subset",
+            selected_root_ids=("l1",),
+            owner_row_ids=("l1", "l2", "l3"),
+            all_roots_l1=True,
+        ),
+    )
+
+    assert display.footer_raw_cells == {
+        "flow_amount": 30.0,
+        "split_amount": 20.0,
+        "bg_amount": 60.0,
+        "subject_contract_amount": 30.0,
+        "subject_unincurred_dynamic_cost": 25.0,
+        "subject_budget_overrun": 5.0,
+        "subject_budget_surplus": 0.0,
+    }
+    assert "subject_incurred_dynamic_cost" not in display.footer_raw_cells
+    assert "subject_dynamic_cost" not in display.footer_raw_cells
+
+
+def test_cost_code_l2_filter_footer_hides_l1_only_balance_fields() -> None:
+    from costflow.services.grid_filter_sort import CostCodeFilterScope
+
+    contract = _financial_contract(
+        _Scope("acct", "org", "project", "cost_code"),
+        budget=1000.0,
+        dynamic=300.0,
+    )
+    rows = [
+        GridRow(
+            row_id="l2",
+            record_id=-1,
+            level=2,
+            is_group=True,
+            cost_code_level=2,
+            raw_cells={"row_kind": "header"},
+            footer_own={"bg_amount": 20.0, "subject_contract_amount": 10.0},
+        )
+    ]
+    keys = (
+        "bg_amount",
+        "subject_contract_amount",
+        "subject_unincurred_dynamic_cost",
+        "subject_budget_overrun",
+        "subject_budget_surplus",
+    )
+    display = build_cloud_financial_display(
+        rows=rows,
+        columns=[
+            SimpleNamespace(
+                key=key, is_amount=True, is_percent=False, no_footer_sum=False
+            )
+            for key in keys
+        ],
+        view_key="cost_code",
+        scope_key="project",
+        snapshot_revision="cost-code:r7",
+        financial_contract=contract,
+        footer_scope=CostCodeFilterScope(
+            kind="cost_code_subset",
+            selected_root_ids=("l2",),
+            owner_row_ids=("l2",),
+            all_roots_l1=False,
+        ),
+    )
+
+    assert display.footer_raw_cells == {
+        "bg_amount": 20.0,
+        "subject_contract_amount": 10.0,
     }
 
 
@@ -1430,6 +1656,26 @@ def test_cloud_header_filter_reuses_authoritative_footer_and_keeps_project_metri
 ) -> None:
     window = loaded_window
     scope = _Scope("acct", "org", "project", "cost_summary")
+    financial_contract = _financial_contract(
+        scope,
+        budget=1000.0,
+        dynamic=300.0,
+        incurred=200.0,
+        pending=100.0,
+        surplus=700.0,
+        remaining_unpaid=250.0,
+    )
+    scope_status = build_scope_status_summary(
+        scope_key=scope.project_id,
+        authorized_project_ids=(scope.project_id,),
+        flow_identity={
+            "scope_key": scope.project_id,
+            "authorized_project_ids": [scope.project_id],
+            "flow_projection_revision": "flow:projection-r1",
+            "flow_count": 2,
+        },
+        financial_contract=financial_contract,
+    )
     payload = _payload(
         scope,
         rows=[
@@ -1450,15 +1696,8 @@ def test_cloud_header_filter_reuses_authoritative_footer_and_keeps_project_metri
         ],
         presentation={
             "metadata": {
-                "financial_contract": _financial_contract(
-                    scope,
-                    budget=1000.0,
-                    dynamic=300.0,
-                    incurred=200.0,
-                    pending=100.0,
-                    surplus=700.0,
-                    remaining_unpaid=250.0,
-                )
+                "financial_contract": financial_contract,
+                "scope_status_summary": scope_status,
             }
         },
     )
@@ -1489,8 +1728,8 @@ def test_cloud_header_filter_reuses_authoritative_footer_and_keeps_project_metri
     assert loaded, window.lbl_table_hint.text()
     first_contract = dict(window._v2_cloud_financial_display.project_metrics)
     assert window._v2_dyn_grid._footer_model.rows()[0].raw_cells["summary_dynamic_cost"] == 300.0
-    assert "全部筛选结果" in window._v2_grid_summary_bar.text()
-    assert "revision" not in window._v2_grid_summary_bar.text().casefold()
+    fixed_summary = "流程总数 2 | 预算金额 1,000.00 | 动态成本 300.00"
+    assert window._v2_grid_summary_bar.text() == fixed_summary
 
     window._v2_grid_header_filters = {
         "summary_project_name": HeaderFilterSpec(
@@ -1503,6 +1742,7 @@ def test_cloud_header_filter_reuses_authoritative_footer_and_keeps_project_metri
     assert window._v2_dyn_grid.grid_model().rowCount() == 1
     assert window._v2_dyn_grid._footer_model.rows()[0].raw_cells["summary_dynamic_cost"] == 100.0
     assert window._v2_cloud_financial_display.project_metrics == first_contract
+    assert window._v2_grid_summary_bar.text() == fixed_summary
     assert window._v2_metric_strip._cards[1].val.text() == "$1,000"
     assert window._v2_metric_strip._cards[2].val.text() == "$300"
     exported = window._v2_dyn_grid.export_snapshot("Cost Summary", language="en")
@@ -8705,7 +8945,7 @@ def test_flow_hash_uses_live_english_cost_code_description_not_stale_snapshot() 
     assert canonical_flow_content_hash([base]) != canonical_flow_content_hash([renamed])
 
 
-def test_cloud_flow_summary_never_falls_back_to_unscoped_legacy_financial_totals() -> None:
+def test_cloud_flow_summary_uses_only_verified_fixed_scope_status() -> None:
     from costflow.app.main_window import MainWindow
 
     class _Summary:
@@ -8723,6 +8963,9 @@ def test_cloud_flow_summary_never_falls_back_to_unscoped_legacy_financial_totals
         _v2_cloud_runtime=object(),
         _v2_cloud_financial_display=SimpleNamespace(
             view_key="flow",
+            fixed_summary_text=(
+                "Flows 12 | Budget 1,630,774.02 | Dynamic Cost 2,579,102.30"
+            ),
             project_metrics={
                 "budget_amount": 1_630_774.02,
                 "incurred_cost": 1_947_518.65,
@@ -8743,10 +8986,11 @@ def test_cloud_flow_summary_never_falls_back_to_unscoped_legacy_financial_totals
 
     MainWindow._v2_update_grid_summary_bar(fake, rows=[])
 
-    assert "1,630,774.02" in summary.value
-    assert "1,947,518.65" in summary.value
-    assert "631,583.65" in summary.value
-    assert "2,579,102.30" in summary.value
+    assert summary.value == (
+        "Flows 12 | Budget 1,630,774.02 | Dynamic Cost 2,579,102.30"
+    )
+    assert "1,947,518.65" not in summary.value
+    assert "631,583.65" not in summary.value
     assert "37,157,682.13" not in summary.value
     assert "299,579,122.26" not in summary.value
 
@@ -10398,6 +10642,79 @@ def test_cloud_change_log_uses_authoritative_recoverable_delete_and_uuid_restore
         "project-1",
     )
     assert command.expected_revision == "7"
+
+
+@pytest.mark.parametrize(
+    ("level", "cost_code", "visible_field", "canonical_field", "new_value"),
+    [
+        (1, "01-00-0000", "subject_unincurred_dynamic_cost", "unincurred", "150"),
+        (2, "01-10-0000", "subject_unincurred_dynamic_cost", "unincurred", "700"),
+        (3, "01-10-0010", "subject_unincurred_dynamic_cost", "unincurred", "900"),
+        (1, "01-00-0000", "subject_unincurred_remark", "unincurred_remark", "Owner plan"),
+    ],
+)
+def test_cost_code_cloud_edit_dispatches_visible_field_with_canonical_payload(
+    level,
+    cost_code,
+    visible_field,
+    canonical_field,
+    new_value,
+) -> None:
+    from business_api.runtime_snapshots import _cost_code_header_mutations
+
+    class Harness(CloudAuthorityMixin):
+        def __init__(self):
+            self._v2_cloud_runtime = object()
+            self._v2_cloud_mutation_factory = SimpleNamespace
+            self._v2_view_mode = ViewMode.COST_CODE
+            self._v2_cloud_mutation_context = {}
+            self.commands = []
+
+        def _v2_dispatch_authoritative_mutation(self, command):
+            self.commands.append(command)
+            return True
+
+    descriptors = _cost_code_header_mutations(
+        {
+            "scope_cost_code": cost_code,
+            "cost_code_description": "Authoritative description",
+            "cost_code_level": level,
+            "cost_code_override_revisions": {canonical_field: 7},
+        },
+        {"project_ids": ["project"]},
+    )
+    harness = Harness()
+    snapshot = SimpleNamespace(
+        scope=_Scope("acct", "org", "project", "cost_code")
+    )
+    metadata = {
+        "row_revision": "7",
+        "field_revisions": {visible_field: "7"},
+        "field_mutations": descriptors,
+    }
+
+    assert harness._v2_submit_authoritative_cell_edit(
+        "scope-row",
+        visible_field,
+        "old",
+        new_value,
+        authority_snapshot=snapshot,
+        authority_meta=metadata,
+        authority_mode=ViewMode.COST_CODE,
+    )
+
+    assert len(harness.commands) == 1
+    command = harness.commands[0]
+    assert command.entity_type == "cost_code_override"
+    assert command.field_key == visible_field
+    assert command.expected_revision == "7"
+    assert command.payload == {
+        "project_id": "project",
+        "cost_code": cost_code,
+        "field_key": canonical_field,
+        "cost_code_level": level,
+        "new_value": new_value,
+    }
 
 
 def test_rapid_server_job_entry_rejects_second_without_cancelling_active_poller(

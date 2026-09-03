@@ -7,19 +7,11 @@ should format the returned numbers, not recalculate them independently.
 
 from __future__ import annotations
 
-import os
 import re
 from dataclasses import dataclass
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 _CODE_RE = re.compile(r"^\s*(\d+)-(\d+)-(\d+)\s*$")
-
-#: bug#4 场景2(owner 铁律「用户改过的单元格永不被重算覆盖」): 用户把"待发生"清空(override_value='')是
-#: **用户值**(=该码无待发生), 必须当覆盖 honored、绝不当"无覆盖"去重 derive b-i(否则删了过会又被重算补回
-#: =还原)。纯函数判定改动、**零额外查询/循环**(O(1) 比较, 不增任何卡顿)。默认开; 置
-#: ``COSTFLOW_HONOR_EMPTY_OVERRIDE=0`` 回退旧"空串=无覆盖"语义。
-_HONOR_EMPTY_OVERRIDE = os.environ.get("COSTFLOW_HONOR_EMPTY_OVERRIDE", "1") != "0"
-
 
 def to_float(value) -> float:
     try:
@@ -199,7 +191,8 @@ def hierarchy_rollup(
     ``target_codes`` 额外要出现在结果里的码（如字典里存在但本期无数据的父级码, 用于科目视角
     显示其层级小计行）; 结果码集合 = ``own_by_code`` 的码 ∪ ``target_codes``。
     ``columns`` 限定参与求和的列; 省略则取 ``own_by_code`` 中出现过的全部列。
-    **纯函数, 无 Qt 依赖。预算金额不要传进来——owner: 预算不参与层级汇总。**"""
+    **纯函数, 无 Qt 依赖。原始重复预算不能直接传入；预算必须先经
+    ``budget_leaf_codes`` 去重为互不重复的 own 贡献后再卷动。**"""
     if columns is None:
         cols: Set[str] = set()
         for vals in own_by_code.values():
@@ -287,50 +280,31 @@ def compute_three_cols(
     *,
     has_budget: Optional[bool] = None,
 ) -> Tuple[Optional[float], Optional[float], Optional[float]]:
-    """owner 2026-06-24 大改造统一公式: 返叶子的 (待发生, 预算超支, 预算结余) 三元组。
+    """Return the L1 ``(pending, overrun, surplus)`` formula result.
 
-    显示层口径(与数值层 ``dynamic_cost`` 区分):
-      * **待发生** = ``budget - incurred`` 当且仅当 ``budget > incurred``(严格 >), 否则 ``None``(空白)
-        ——除非 override 非空, 则待发生 = 用户手改值(允许 0、负数也按字面值)。
-      * **预算超支** = ``dynamic - budget`` 当且仅当 ``dynamic > budget`` 严格 >, 否则 ``None``;
-        ``dynamic`` = ``incurred + (unincurred or 0)``。覆盖 unincurred 后, 超支按新 dynamic 算
-        (owner 第3条「超支不允许改」: 用户改的是待发生, 超支永远跟随重算)。
-      * **预算结余** = ``budget - dynamic`` 当且仅当 ``budget > dynamic`` 严格 >, 否则 ``None``。
-      * **超支 / 结余 严格互斥**: ``budget == dynamic`` 时两者都 ``None``(空白)。
+    Pending defaults to ``max(budget - incurred, 0)`` and therefore remains a
+    numeric value for equal, over-budget, and zero-budget cases.  A non-blank
+    manual value replaces the default; a blank value means the override was
+    cleared and restores the formula.  Numeric zero is a valid override.
 
-    ``has_budget`` 为 False(明确传入)且无 override → 三列全 ``None``(无预算的码不显示这些列, 防
-    噪音)。``has_budget=None`` 时自动按 ``budget > 0`` 推断, 与旧逻辑兼容。
-
-    None 语义 ≠ 0: presenter 用 None 显空白, 父级求和把 None 当 0 加但若全 None 父级保 None
-    (见 ``sum_three_cols`` / ``rollup_three_cols_by_level``)。纯函数, 无 Qt 依赖, 无副作用。
+    Overrun and surplus are immutable formula outputs derived from
+    ``dynamic = incurred + pending`` and the same budget.  ``has_budget`` is
+    retained only for call compatibility; a missing allocation is represented
+    by numeric budget zero under the current financial contract.
     """
     i = round(to_float(incurred), 2)
     b = round(to_float(budget), 2)
-    if has_budget is None:
-        has_budget = bool(b)
-    # bug#4 场景2: 用户清空待发生(override='')= 用户值(空), honored、不重 derive(见 _HONOR_EMPTY_OVERRIDE)。
-    if _HONOR_EMPTY_OVERRIDE:
-        has_override = override_unincurred is not None
-    else:
-        has_override = override_unincurred not in (None, "")
-
-    if has_override and str(override_unincurred).strip() == "":
-        un_val: Optional[float] = None  # 用户显式清空待发生 → 空白, 绝不回退 b-i 重算
-    elif has_override:
-        un_val = round(to_float(override_unincurred), 2)
-    elif not has_budget:
-        un_val = None
-    elif b > i:
-        un_val = round(b - i, 2)
-    else:
-        un_val = None  # budget <= incurred → 待发生空白(严格 >)
-
-    dyn = round(i + (un_val if un_val is not None else 0.0), 2)
-
-    # 无预算且待发生空(无覆盖 or 用户清空)→ 三列全空。``un_val is None`` 在旧逻辑下恒等于 ``not has_override``
-    # (旧非空覆盖 un_val 必为 float), 仅在"用户清空覆盖"时额外命中 → 防 honor-empty 给无预算码造出假超支。
-    if not has_budget and un_val is None:
-        return (un_val, None, None)
+    del has_budget
+    has_override = (
+        override_unincurred is not None
+        and str(override_unincurred).strip() != ""
+    )
+    un_val = (
+        round(to_float(override_unincurred), 2)
+        if has_override
+        else round(max(b - i, 0.0), 2)
+    )
+    dyn = round(i + un_val, 2)
 
     overrun: Optional[float] = round(dyn - b, 2) if dyn > b else None
     surplus: Optional[float] = round(b - dyn, 2) if b > dyn else None
@@ -357,7 +331,8 @@ def sum_three_cols(
 ) -> Tuple[Optional[float], Optional[float], Optional[float]]:
     """None-aware 求和三元组 (待发生, 超支, 结余): None 当 0 加, 但某列**全** None → 该列保 None(空白)。
 
-    供「一级 = Σ 二级」「合计 = Σ 二级」「状态栏/成本汇总 = Σ 项目」复用。纯函数, 无副作用。"""
+    供「项目合计 = Σ 一级权威值」等**互不重叠范围**的 None-aware
+    汇总复用。不得用它把同一棵树的父子完整范围相加。纯函数, 无副作用。"""
     accs: List[List[float]] = [[0.0, False], [0.0, False], [0.0, False]]  # type: ignore[list-item]
     for triple in triples:
         if not triple:
@@ -370,19 +345,6 @@ def sum_three_cols(
     return tuple(round(a[0], 2) if a[1] else None for a in accs)  # type: ignore[return-value]
 
 
-def _overrun_surplus_from_dynamic(
-    budget: float,
-    dynamic: float,
-    *,
-    has_budget: bool,
-) -> Tuple[Optional[float], Optional[float]]:
-    if not has_budget:
-        return (None, None)
-    overrun = round(dynamic - budget, 2) if dynamic > budget else None
-    surplus = round(budget - dynamic, 2) if budget > dynamic else None
-    return (overrun, surplus)
-
-
 def three_cols_by_level(
     rolled_incurred_by_code: Dict[str, float],
     rolled_budget_by_code: Dict[str, float],
@@ -391,40 +353,32 @@ def three_cols_by_level(
     unincurred_override_by_code: Optional[Dict[str, object]] = None,
     target_codes: Optional[Iterable[str]] = None,
 ) -> Dict[str, Tuple[Optional[float], Optional[float], Optional[float], float]]:
-    """Return pending at L2 and overrun/surplus only at L1.
+    """Return the authoritative subject-level forecast and variance tuple.
 
-    替代旧的「叶子(三级)各自算 → 父级 Σ 叶子」(``rollup_three_cols_from_leaves`` 已退役) —— 真实库
-    实测旧法对「已发生挂二级、预算挂三级(或反之)」的科目算错(虚高待发生、漏报超支): 同一二级下
-    「超支的三级」与「省钱的三级」各算各不对冲、且已发生挂二级时三级看到 ``预算−0=全额预算``。
+    Inputs are already-rolled incurred and de-duplicated budget values.  L1,
+    L2, and L3 each describe their *own complete scope*: pending is calculated from
+    that row's rolled budget and rolled incurred, so direct costs attached at
+    either parent level consume the same budget envelope.  Parent and child
+    results overlap and must never be summed together; project/footer totals
+    take L1 once.
 
-    **输入为已卷好(rolled, 与科目视角逐行显示完全同口径)的每码已发生与预算**(已发生 override 由调用方
-    预先应用进 ``rolled_incurred_by_code``)。本函数只做层级逻辑, **不再内部卷动/去重** —— 预算与
-    已发生口径全由调用方提供, 从根上杜绝「待发生 ≠ 显示预算 − 显示已发生」的视觉错位(owner: 别动预算/
-    已发生逻辑)。
-
-      * **二级**: 计算待发生供一级汇总；超支/结余不展示；动态 = 已发生 + (待发生 or 0)。
-      * **三级 / 非标准码**: 待发生/超支/结余 恒 None(空白); 动态 = 该行已发生(待发生空=0)。
-      * **一级**: 待发生 = Σ 其下二级；超支/结余只按一级预算与一级动态成本计算；
-        动态 = 已发生(L1)+ (待发生_L1 or 0)。项目合计分别汇总各一级的超支与结余，
-        因而两列可以同时非零。
-        - 一级自身被手改待发生(override) → 用一级预算 + override 算, 且**其下二级三列清空**(三态: 父改→子空)。
-        - **Bug1 兜底**: 一级有预算但其下无任何参与计算的二级(极少见) → 退回用一级自己预算−已发生 算
-          (honor「预算直接写父级行则父级行运算」)。
-
-    返回 ``{code: (待发生, 超支, 结余, 动态)}``: 前三 ``Optional[float]``(None=空白); **动态恒为浮点**。
-    ``budget_presence_by_code`` preserves the difference between an explicit
-    zero budget and a missing budget.  When omitted, legacy callers keep the
-    old non-zero inference until they can provide the authoritative presence
-    map. ``unincurred_override_by_code`` = 用户手改待发生(键 = 去 ``cc-`` 前缀后的码; 空串/None 视为无)。
-    ``target_codes`` 让无数据的父级码也出现(科目视角显小计行)。纯函数, 无 Qt 依赖。
+    Overrun and surplus are exposed only on L1.  Manual pending values are
+    sticky scope locks.  Their delta from the default scope formula propagates
+    upward through unlocked parents; a manually locked parent ignores later
+    descendant deltas.  Propagation is never pushed downward because a parent
+    amount cannot be allocated among children without another business rule.
     """
     un_ov = unincurred_override_by_code or {}
     budget_presence = budget_presence_by_code
+
+    def _nonblank(value: object) -> bool:
+        return value is not None and str(value).strip() != ""
+
     codes: Set[str] = (
         set(rolled_incurred_by_code)
         | set(rolled_budget_by_code)
         | set(budget_presence or {})
-        | set(un_ov)
+        | {str(code) for code, value in un_ov.items() if _nonblank(value)}
         | set(target_codes or ())
     )
     for c in list(codes):
@@ -441,72 +395,56 @@ def three_cols_by_level(
             return bool(_bud(c))
         return bool(budget_presence.get(c, False))
 
-    l1_override = {c for c in codes if code_level(c) == 1 and un_ov.get(c) not in (None, "")}
+    standard_codes = {c for c in codes if code_level(c) in {1, 2, 3}}
+    children_by_code: dict[str, list[str]] = {c: [] for c in standard_codes}
+    for child in standard_codes:
+        ancestors = code_ancestors(child)
+        if ancestors and ancestors[0] in children_by_code:
+            children_by_code[ancestors[0]].append(child)
 
-    # ① 二级三列 + 收集二级到其一级(被一级 override 清空的二级不参与一级求和)。
-    l2_three: Dict[str, Tuple[Optional[float], Optional[float], Optional[float]]] = {}
-    l1_children: Dict[str, List[str]] = {}
-    for c in codes:
-        if code_level(c) != 2:
-            continue
-        anc = code_ancestors(c)
-        l1 = anc[0] if anc else None
-        if l1 is not None and l1 in l1_override:
-            l2_three[c] = (None, None, None)  # 父级一级被手改 → 二级三列清空(三态)
-            continue
-        b = _bud(c)
-        has_budget = _has_budget(c)
-        l2_three[c] = compute_three_cols(
+    base_pending: dict[str, float] = {}
+    effective_pending: dict[str, float] = {}
+    for c in standard_codes:
+        base, _over, _sur = compute_three_cols(
             _inc(c),
-            b,
-            un_ov.get(c),
-            has_budget=has_budget,
+            _bud(c),
+            has_budget=_has_budget(c),
         )
-        if l1 is not None and (has_budget or c in un_ov):
-            l1_children.setdefault(l1, []).append(c)
+        base_pending[c] = round(float(base or 0.0), 2)
 
-    # ② 逐码出结果。
+    # Descendant overrides reach a parent as a delta against the descendant's
+    # own automatic scope formula.  Processing deepest-first makes a manually
+    # locked node a stable cascade boundary while keeping every default scope
+    # calculation based on the same de-duplicated budget envelope.
+    for lvl in (3, 2, 1):
+        for c in sorted(code for code in standard_codes if code_level(code) == lvl):
+            override = un_ov.get(c)
+            if _nonblank(override):
+                pending = round(to_float(override), 2)
+            else:
+                descendant_delta = sum(
+                    effective_pending[child] - base_pending[child]
+                    for child in children_by_code.get(c, ())
+                )
+                pending = round(max(base_pending[c] + descendant_delta, 0.0), 2)
+            effective_pending[c] = pending
+
     out: Dict[str, Tuple[Optional[float], Optional[float], Optional[float], float]] = {}
     for c in codes:
         lvl = code_level(c)
         inc = _inc(c)
-        if lvl == 2:
-            un, _over, _sur = l2_three.get(c, (None, None, None))
-            over, sur = (None, None)
-        elif lvl == 1:
-            b = _bud(c)
-            if c in l1_override:
-                un, over, sur = compute_three_cols(
-                    inc,
-                    b,
-                    un_ov.get(c),
-                    has_budget=_has_budget(c),
-                )
-            else:
-                kids = l1_children.get(c, [])
-                if not kids:
-                    # Direct L1 authority (including explicit zero) compares
-                    # the rolled L1 incurred amount against that L1 budget.
-                    # With no budget authority, the row remains unbudgeted and
-                    # must not manufacture overrun/surplus from incurred data.
-                    un, over, sur = compute_three_cols(
-                        inc,
-                        b,
-                        None,
-                        has_budget=_has_budget(c),
-                    )
-                else:
-                    un, _child_over, _child_sur = sum_three_cols(l2_three[k] for k in kids)
-                    dyn = round(inc + (un if un is not None else 0.0), 2)
-                    over, sur = _overrun_surplus_from_dynamic(
-                        b,
-                        dyn,
-                        has_budget=_has_budget(c),
-                    )
-                    out[c] = (un, over, sur, dyn)
-                    continue
-        else:  # 三级 / 非标准码
-            un, over, sur = (None, None, None)
+        if lvl in {1, 2, 3}:
+            un = effective_pending[c]
+            _same_un, over, sur = compute_three_cols(
+                inc,
+                _bud(c),
+                un,
+                has_budget=_has_budget(c),
+            )
+            if lvl != 1:
+                over = sur = None
+        else:
+            un, over, sur = None, None, None
         dyn = round(inc + (un if un is not None else 0.0), 2)
         out[c] = (un, over, sur, dyn)
     return out

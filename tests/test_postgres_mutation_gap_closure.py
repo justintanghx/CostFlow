@@ -557,7 +557,7 @@ def test_unrecognized_flow_cell_override_accepts_exact_empty_project_scope(
     assert all("cloud_project_master" not in sql.lower() for sql, _ in cursor.calls)
 
 
-def test_cost_code_header_override_uses_single_project_cascade_authority() -> None:
+def test_cost_code_header_override_preserves_historical_descendant_rows() -> None:
     body = _body(
         "upsert",
         "cost_code_override",
@@ -574,23 +574,16 @@ def test_cost_code_header_override_uses_single_project_cascade_authority() -> No
         fetchones=[
             {"exists": 1},
             {"code": "01-00-0000", "description": "General", "level": 1},
-            {"revision": 2},
-        ],
-        fetchalls=[
-            [{"code": "01-00-0000"}, {"code": "01-10-0000"}],
-            [{"cost_code": "01-10-0000", "revision": 2}],
         ],
     )
 
     asyncio.run(apply_typed_mutation(cursor, body, USER))
 
-    cascade_sql = next(
-        sql
-        for sql, _params in cursor.calls
-        if "update cloud_cost_code_overrides" in sql.lower()
+    assert not any(
+        "update cloud_cost_code_overrides" in sql.lower()
         and "is_deleted=1" in sql.lower()
+        for sql, _params in cursor.calls
     )
-    assert "revision=revision+1" in cascade_sql.lower()
     write_params = next(
         params
         for sql, params in cursor.calls
@@ -620,6 +613,93 @@ def test_cost_code_header_override_uses_single_project_cascade_authority() -> No
     )
     authoritative = asyncio.run(read_authoritative_mutation(reread, body, user=USER))
     assert authoritative["override_value"] == "1200.50"
+
+
+@pytest.mark.parametrize(
+    ("cost_code", "level", "new_value", "stored_value", "is_deleted"),
+    [
+        ("01-10-0000", 2, "25", "25", False),
+        ("01-10-0010", 3, "0", "0", False),
+        ("01-20-0010", 3, "", "", True),
+    ],
+)
+def test_l2_l3_pending_override_mutations_persist_target_lock_state(
+    cost_code: str,
+    level: int,
+    new_value: str,
+    stored_value: str,
+    is_deleted: bool,
+) -> None:
+    body = _body(
+        "upsert",
+        "cost_code_override",
+        f"p1:{cost_code}:unincurred",
+        {
+            "project_id": "p1",
+            "cost_code": cost_code,
+            "field_key": "unincurred",
+            "cost_code_level": level,
+            "new_value": new_value,
+        },
+    )
+    cursor = _Cursor(
+        fetchones=[
+            {"exists": 1},
+            {"code": cost_code, "description": "Framing", "level": level},
+        ]
+    )
+
+    asyncio.run(apply_typed_mutation(cursor, body, USER))
+
+    write_params = next(
+        params
+        for sql, params in cursor.calls
+        if "insert into cloud_cost_code_overrides" in sql.lower()
+    )
+    assert write_params[:5] == (
+        "local",
+        "p1",
+        cost_code,
+        "unincurred",
+        stored_value,
+    )
+    write_sql = next(
+        sql.lower()
+        for sql, _params in cursor.calls
+        if "insert into cloud_cost_code_overrides" in sql.lower()
+    )
+    assert ("is_deleted=1" in write_sql) is is_deleted
+    assert "cost_code like" not in write_sql
+
+
+def test_non_header_pending_override_mutation_is_rejected() -> None:
+    body = _body(
+        "upsert",
+        "cost_code_override",
+        "p1:detail-row:unincurred",
+        {
+            "project_id": "p1",
+            "cost_code": "detail-row",
+            "field_key": "unincurred",
+            "cost_code_level": 4,
+            "new_value": "25",
+        },
+    )
+    cursor = _Cursor(
+        fetchones=[
+            {"exists": 1},
+            {"code": "detail-row", "description": "Flow detail", "level": 4},
+        ]
+    )
+
+    with pytest.raises(MutationRejected) as rejected:
+        asyncio.run(apply_typed_mutation(cursor, body, USER))
+
+    assert rejected.value.code == "unsupported_cost_code_level"
+    assert not any(
+        "insert into cloud_cost_code_overrides" in sql.lower()
+        for sql, _params in cursor.calls
+    )
 
 
 def test_record_level_dynamic_override_requires_every_split_project() -> None:
@@ -1183,7 +1263,6 @@ def test_cost_code_header_override_descriptors_require_one_project_scope() -> No
 
     descriptors = single["field_mutations"]
     assert set(descriptors) == {
-        "subject_incurred_dynamic_cost",
         "subject_unincurred_dynamic_cost",
         "subject_unincurred_remark",
     }
@@ -1191,9 +1270,14 @@ def test_cost_code_header_override_descriptors_require_one_project_scope() -> No
         field: descriptor["expected_revision"]
         for field, descriptor in descriptors.items()
     } == {
-        "subject_incurred_dynamic_cost": 3,
         "subject_unincurred_dynamic_cost": 4,
         "subject_unincurred_remark": 5,
+    }
+    assert {
+        field: descriptor["field_key"] for field, descriptor in descriptors.items()
+    } == {
+        "subject_unincurred_dynamic_cost": "subject_unincurred_dynamic_cost",
+        "subject_unincurred_remark": "subject_unincurred_remark",
     }
     assert descriptors["subject_unincurred_dynamic_cost"]["payload"] == {
         "project_id": "p1",
@@ -1206,6 +1290,9 @@ def test_cost_code_header_override_descriptors_require_one_project_scope() -> No
         and descriptor["entity_id"].startswith("p1:01:")
         for descriptor in descriptors.values()
     )
+    from costflow.services.cloud_runtime import _validate_cloud_ui_row
+
+    _validate_cloud_ui_row(single)
 
     combined = normalize_runtime_snapshot(
         "cost_code",
@@ -1213,6 +1300,108 @@ def test_cost_code_header_override_descriptors_require_one_project_scope() -> No
     )["rows"][0]
     assert combined["field_mutations"] == {}
     assert combined["editable_fields"] == []
+
+    level_two_header = {
+        **header,
+        "values": {
+            **header["values"],
+            "scope_cost_code": "01-10-0000",
+            "cost_code_level": 2,
+        },
+    }
+    level_two = normalize_runtime_snapshot(
+        "cost_code",
+        {"project_ids": ["p1"], "rows": [level_two_header]},
+    )["rows"][0]
+    assert set(level_two["field_mutations"]) == {
+        "subject_unincurred_dynamic_cost",
+        "subject_unincurred_remark",
+    }
+    assert level_two["field_mutations"]["subject_unincurred_dynamic_cost"][
+        "payload"
+    ]["cost_code_level"] == 2
+
+    level_three_header = {
+        **header,
+        "values": {
+            **header["values"],
+            "scope_cost_code": "01-10-0010",
+            "cost_code_level": 3,
+        },
+    }
+    level_three = normalize_runtime_snapshot(
+        "cost_code",
+        {"project_ids": ["p1"], "rows": [level_three_header]},
+    )["rows"][0]
+    assert set(level_three["field_mutations"]) == {
+        "subject_unincurred_dynamic_cost",
+        "subject_unincurred_remark",
+    }
+    assert level_three["field_mutations"]["subject_unincurred_dynamic_cost"][
+        "payload"
+    ]["cost_code_level"] == 3
+
+
+def test_cost_summary_does_not_expose_project_pending_amount_mutation() -> None:
+    row = {
+        "row_key": "p1",
+        "values": {
+            "summary_project_id": "p1",
+            "summary_pending_cost": 75,
+            "summary_pending_cost_note": "Forecast note",
+        },
+    }
+
+    normalized = normalize_runtime_snapshot(
+        "cost_summary",
+        {"rows": [row], "entity_revisions": {"p1:override_pending_cost_note": 8}},
+    )["rows"][0]
+
+    assert "summary_pending_cost" not in normalized["field_mutations"]
+    assert normalized["field_mutations"]["summary_pending_cost_note"]["field_key"] == (
+        "summary_pending_cost_note"
+    )
+
+
+@pytest.mark.parametrize(
+    ("entity_type", "entity_id", "payload", "expected_code"),
+    [
+        (
+            "cost_code_override",
+            "p1:01-00-0000:incurred",
+            {
+                "project_id": "p1",
+                "cost_code": "01-00-0000",
+                "field_key": "incurred",
+                "cost_code_level": 1,
+                "new_value": "10",
+            },
+            "unsupported_field",
+        ),
+        (
+            "project_cost_override",
+            "p1:override_pending_cost",
+            {
+                "project_id": "p1",
+                "field_key": "override_pending_cost",
+                "new_value": "10",
+            },
+            "unsupported_field",
+        ),
+    ],
+)
+def test_derived_financial_amount_mutations_are_rejected(
+    entity_type: str,
+    entity_id: str,
+    payload: dict[str, object],
+    expected_code: str,
+) -> None:
+    body = _body("upsert", entity_type, entity_id, payload)
+
+    with pytest.raises(MutationRejected) as rejected:
+        asyncio.run(apply_typed_mutation(_Cursor(), body, USER))
+
+    assert rejected.value.code == expected_code
 
 
 def test_split_recognition_mutations_update_only_recognized_columns() -> None:

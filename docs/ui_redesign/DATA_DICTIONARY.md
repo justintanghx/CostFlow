@@ -206,11 +206,12 @@ Allowed `project_area_type` values:
 | `summary_budget_amount` | 预算金额 | Current workbook budget by project/cost code; if absent, active legacy budget rows; if neither exists, zero | No |
 | `summary_budget_unit_metric` | 预算单方指标 | `summary_budget_amount / summary_area` | No |
 | `summary_incurred_cost` | 已发生成本 | Per cost code: `max(contract commitment, attributed paid)` when contracted; otherwise attributed paid | No |
-| `summary_pending_cost` | 待发生成本 | Project override, else sum per-code `max(budget - incurred, 0)` | Yes override |
+| `summary_pending_cost` | 待发生成本 | Sum authoritative L1 pending facts once; L1/L2/L3 pending edits use Cost Code overrides | No direct project override |
 | `summary_pending_cost_note` | 待发生成本说明 | Auto detail + user note | Yes |
 | `summary_dynamic_cost` | 动态成本 | `summary_incurred_cost + summary_pending_cost` | No |
 | `summary_dynamic_unit_metric` | 动态成本单方指标 | `summary_dynamic_cost / summary_area` | No |
 | `summary_budget_overrun` | 预算超支金额 | `max(summary_dynamic_cost - summary_budget_amount, 0)` | No |
+| `summary_budget_surplus` | 预算结余金额 | Authoritative L1 surplus total; blank when zero | No |
 | `summary_paid_amount` | 已支付金额 | Sum eligible attributed leaf payment net amount, including refunds | No |
 | `summary_paid_dynamic_ratio` | 已支付金额占动态成本比例 | `summary_paid_amount / summary_dynamic_cost` | No |
 | `summary_remaining_payment` | 剩余待支付金额 | `max(summary_dynamic_cost - summary_paid_amount, 0)` | No |

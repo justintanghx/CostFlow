@@ -127,7 +127,8 @@ class SubjectAmountsParentInclusionTest(unittest.TestCase):
         self.assertEqual(out["06-11-0000"]["incurred"], 100.0)
         self.assertIn("06-00-0000", out)  # L1 仍显示下级动态成本
         self.assertEqual(out["06-00-0000"]["dynamic_display"], 100.0)
-        self.assertIsNone(out["06-00-0000"]["overrun_display"])
+        # 零预算下 L1 动态 100 超支 100；L2/L3 不拥有超支列。
+        self.assertEqual(out["06-00-0000"]["overrun_display"], 100.0)
 
     def test_budget_deduped_parent_subtotal_zero(self):
         # 二级段小计预算 600(下有三级 400)→ 父级 budget 去重置 0; 三级保留 400; 合计 400 非 1000。
@@ -146,7 +147,7 @@ class SubjectAmountsParentInclusionTest(unittest.TestCase):
         total_budget = sum(v["budget"] for v in out.values())
         self.assertEqual(total_budget, 400.0)  # 不双计小计
 
-    def test_cleared_pending_override_is_not_recomputed(self):
+    def test_cleared_pending_override_unlocks_the_level_formula(self):
         r = _rec(52, "100", "06-11-0000")
         out = subject_amounts_by_code(
             flat=_flat(self.eng, [r]),
@@ -160,10 +161,12 @@ class SubjectAmountsParentInclusionTest(unittest.TestCase):
         )
 
         row = out["06-11-0000"]
+        # ``unincurred``/``dynamic`` are non-overlapping project-total owner
+        # values, while display fields are this L2 row's overlapping scope.
         self.assertEqual(row["unincurred"], 0.0)
-        self.assertIsNone(row["unincurred_display"])
+        self.assertEqual(row["unincurred_display"], 300.0)
         self.assertEqual(row["dynamic"], 100.0)
-        self.assertEqual(row["dynamic_display"], 100.0)
+        self.assertEqual(row["dynamic_display"], 400.0)
 
 
 if __name__ == "__main__":

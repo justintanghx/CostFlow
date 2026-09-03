@@ -520,22 +520,23 @@ COLUMNS: List[GridColumn] = [
         visible_modes={ViewMode.COST_CODE},
         is_amount=True,
     ),
-    # 已发生成本 (R16): 默认=每(合同,码)取大求和+无合同付款; 可手改(锁定优先, 重算不覆盖, 可清空恢复)。
+    # 已发生成本由流程与合同台账计算，是公式输出，任何角色都不能直接改数。
     GridColumn(
         "subject_incurred_dynamic_cost",
         "已发生成本",
         G_SUBJECT_DYNAMIC,
-        editable=True,
+        editable=False,
         align="right",
         width=140,
         visible_modes={ViewMode.COST_CODE},
         is_amount=True,
     ),
+    # 待发生只在 L1/L2/L3 科目头开放；presenter 通过行级 editable_override 精确放行。
     GridColumn(
         "subject_unincurred_dynamic_cost",
         "待发生成本",
         G_SUBJECT_DYNAMIC,
-        editable=True,
+        editable=False,
         align="right",
         width=140,
         visible_modes={ViewMode.COST_CODE},

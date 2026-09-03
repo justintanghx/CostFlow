@@ -130,6 +130,87 @@ class PaymentWidgetTest(unittest.TestCase):
         w.load({"P1": qtl})
         self.assertIn("时间粒度 季度", w.summary_text())
 
+    def test_multi_project_summary_preserves_l1_financial_display_facts(self):
+        def timeline(project_id: str, paid: float) -> MonthlyPaymentTimeline:
+            return MonthlyPaymentTimeline(
+                project_id=project_id,
+                months=["24M4"],
+                by_code={"06-11-0010": {"24M4": paid}},
+                code_total={"06-11-0010": paid},
+            )
+
+        amounts = {
+            "P1": {
+                "06-00-0000": {
+                    "budget": 0.0,
+                    "budget_display": 1_000.0,
+                    "incurred": 0.0,
+                    "dynamic": 0.0,
+                    "dynamic_display": 600.0,
+                    "unincurred_display": None,
+                    "overrun_display": None,
+                    "surplus_display": 400.0,
+                    "desc": "一级科目",
+                },
+                "06-11-0010": {
+                    "budget": 0.0,
+                    "incurred": 600.0,
+                    "dynamic": 600.0,
+                    "dynamic_display": 600.0,
+                    "unincurred_display": None,
+                    "overrun_display": None,
+                    "surplus_display": None,
+                },
+            },
+            "P2": {
+                "06-00-0000": {
+                    "budget": 0.0,
+                    "budget_display": 1_500.0,
+                    "incurred": 0.0,
+                    "dynamic": 0.0,
+                    "dynamic_display": 1_900.0,
+                    "unincurred_display": None,
+                    "overrun_display": 400.0,
+                    "surplus_display": None,
+                    "desc": "一级科目",
+                },
+                "06-11-0010": {
+                    "budget": 0.0,
+                    "incurred": 1_900.0,
+                    "dynamic": 1_900.0,
+                    "dynamic_display": 1_900.0,
+                    "unincurred_display": None,
+                    "overrun_display": None,
+                    "surplus_display": None,
+                },
+            },
+        }
+
+        w = PaymentViewWidget()
+        self.addCleanup(w.deleteLater)
+        w.load(
+            {"P1": timeline("P1", 600.0), "P2": timeline("P2", 1_900.0)},
+            amounts_by_project=amounts,
+        )
+        table = w._tabs.widget(0).findChild(QTableView)
+        self.assertIsNotNone(table)
+        model = table.model().sourceModel()
+        by_code = {}
+        for row in range(model.rowCount()):
+            label = model.item(row, 0).text().strip()
+            by_code["合计" if label == "合计" else label.split()[0]] = row
+
+        l1 = by_code["06-00-0000"]
+        l3 = by_code["06-11-0010"]
+        total = by_code["合计"]
+        self.assertEqual(model.item(l1, 2).text(), "2,500.00")
+        self.assertEqual(model.item(l1, 3).text(), "2,500.00")
+        self.assertEqual(model.item(l1, 4).text(), "400.00")
+        self.assertEqual(model.item(l1, 5).text(), "400.00")
+        self.assertEqual(model.item(l3, 3).text(), "2,500.00")
+        # 无权威项目锚时，合计动态使用合并后的 own 已发生 2,500。
+        self.assertEqual(model.item(total, 3).text(), "2,500.00")
+
     def test_summary_text_empty(self):
         w = PaymentViewWidget()
         self.addCleanup(w.deleteLater)
@@ -197,6 +278,99 @@ class PaymentWidgetTest(unittest.TestCase):
         ch = sheets[0].charts[0]
         self.assertTrue(ch.categories)  # 期间(月份)
         self.assertEqual(len(ch.categories), len(ch.values))  # 每期一个值
+
+    def test_export_sheets_uses_authoritative_incurred_total_for_dynamic_footer(self):
+        timeline = MonthlyPaymentTimeline(
+            project_id="P1",
+            months=["24M4"],
+            by_code={"06-11-0010": {"24M4": 1.0}},
+            code_total={"06-11-0010": 1.0},
+        )
+        amounts = {
+            "P1": {
+                "06-00-0000": {
+                    "budget": 0.0,
+                    "budget_display": 100.0,
+                    "incurred": 0.0,
+                    "dynamic": 0.0,
+                    "dynamic_display": 80.0,
+                    "unincurred_display": None,
+                    "overrun_display": None,
+                    "surplus_display": None,
+                },
+                "06-11-0010": {
+                    "budget": 0.0,
+                    "incurred": 1.0,
+                    "dynamic": 1.0,
+                    "dynamic_display": 1.0,
+                },
+            }
+        }
+        w = PaymentViewWidget()
+        self.addCleanup(w.deleteLater)
+        w.load(
+            {"P1": timeline},
+            amounts_by_project=amounts,
+            incurred_total_by_project={"P1": 80.0},
+        )
+
+        project_sheet = w.export_sheets()[-1]
+        self.assertEqual(project_sheet.rows[-1][3].value, "80.00")
+
+    def test_multi_project_summary_and_export_sum_every_project_budget_anchor(self):
+        def timeline(project_id: str) -> MonthlyPaymentTimeline:
+            return MonthlyPaymentTimeline(
+                project_id=project_id,
+                months=["24M4"],
+                by_code={"06-11-0010": {"24M4": 1.0}},
+                code_total={"06-11-0010": 1.0},
+            )
+
+        w = PaymentViewWidget()
+        self.addCleanup(w.deleteLater)
+        w.load(
+            {"P1": timeline("P1"), "P2": timeline("P2")},
+            amounts_by_project={
+                "P1": {"06-00-0000": {"budget": 100.0, "budget_display": 100.0}},
+                "P2": {"06-11-0000": {"budget": 100.0, "budget_display": 100.0}},
+            },
+            budget_total_by_project={"P1": 100.0, "P2": 100.0},
+        )
+
+        summary_table = w._tabs.widget(0).findChild(QTableView)
+        source = summary_table.model().sourceModel()
+        self.assertEqual(source.item(source.rowCount() - 1, 2).text(), "200.00")
+        self.assertEqual(w.export_sheets()[0].rows[-1][2].value, "200.00")
+
+    def test_filter_keeps_total_and_recomputes_it_from_visible_scope(self):
+        from PyQt6.QtCore import Qt
+
+        from costflow.views.excel_header_menu import HeaderFilterSpec
+        from costflow.views.payment_widget import PAYMENT_TOTAL_ROW_ROLE
+
+        w = PaymentViewWidget()
+        self.addCleanup(w.deleteLater)
+        w.load({"P1": _p1(), "P2": _p2()})
+        table = w._tabs.widget(0).findChild(QTableView)
+        proxy = table.model()
+        source = proxy.sourceModel()
+        paid_col = next(
+            i for i, column in enumerate(source._costflow_columns) if column.key == "pay_paid"
+        )
+        total_row = source.rowCount() - 1
+
+        proxy.set_spec(0, HeaderFilterSpec(column_key="0", selected_values={"A"}))
+
+        self.assertEqual(proxy.rowCount(), 2)  # A + 永久合计
+        self.assertEqual(source.item(total_row, paid_col).text(), "380.00")
+        for order in (Qt.SortOrder.AscendingOrder, Qt.SortOrder.DescendingOrder):
+            proxy.sort(paid_col, order)
+            self.assertTrue(
+                proxy.index(proxy.rowCount() - 1, 0).data(PAYMENT_TOTAL_ROW_ROLE)
+            )
+
+        proxy.set_spec(0, HeaderFilterSpec(column_key="0"))
+        self.assertEqual(source.item(total_row, paid_col).text(), "410.00")
 
     def test_export_native_chart_writes_to_xlsx(self):
         # 端到端: 原生图写进 .xlsx 后, openpyxl 读回该 sheet 里确实有图对象。

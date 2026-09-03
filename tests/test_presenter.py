@@ -105,7 +105,7 @@ class PresenterSmokeTest(unittest.TestCase):
 
         self.assertEqual(rows[0].cells["attachment"], "有/2")
 
-    def test_uncategorized_cost_code_keeps_identity_out_of_visible_cells(self):
+    def test_uncategorized_split_identity_never_replaces_empty_process_cost_code(self):
         self.split_row.cost_code = UNCATEGORIZED_COST_CODE_BUCKET_ID
         original_language = current_language()
         try:
@@ -121,11 +121,9 @@ class PresenterSmokeTest(unittest.TestCase):
 
                     row = rows[0]
                     expected = t("bucket.cost_code.uncategorized")
-                    self.assertEqual(row.cells["sw_cost_code"], expected)
+                    self.assertEqual(row.cells["sw_cost_code"], "")
                     self.assertEqual(row.cells["recognized_cost_code"], expected)
-                    self.assertEqual(
-                        row.raw_cells["sw_cost_code"], UNCATEGORIZED_COST_CODE_BUCKET_ID
-                    )
+                    self.assertEqual(row.raw_cells["sw_cost_code"], "")
                     self.assertEqual(
                         row.raw_cells["recognized_cost_code"],
                         UNCATEGORIZED_COST_CODE_BUCKET_ID,

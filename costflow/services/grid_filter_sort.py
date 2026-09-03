@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
@@ -14,6 +15,184 @@ from costflow.services.grid_amounts import (
     row_amount_decimal,
 )
 from costflow.views.excel_header_menu import SORT_DESC, HeaderFilterSpec
+
+_COST_CODE_IDENTITY_FILTER_KEYS = frozenset({"cc_code", "cc_desc_zh"})
+
+
+@dataclass(frozen=True)
+class CostCodeFilterScope:
+    """Explicit footer/display scope for a Cost Code header filter.
+
+    ``project`` means no filter is active, ``flow_subset`` means a detail-level
+    condition owns the result, and ``cost_code_subset`` means the user selected
+    one or more Cost Code headers whose complete subtrees are the result.
+    """
+
+    kind: str = "project"
+    selected_root_ids: tuple[str, ...] = ()
+    owner_row_ids: tuple[str, ...] = ()
+    all_roots_l1: bool = False
+
+
+def derive_cost_code_filter_scope(
+    rows: Sequence[Any],
+    filters: Mapping[str, HeaderFilterSpec],
+    *,
+    external_filter_active: bool = False,
+) -> CostCodeFilterScope:
+    """Classify filter intent and bind selected subject roots by row identity.
+
+    A subject-only filter matches authoritative header rows, never the copied
+    Cost Code text carried by detail leaves.  Mixing it with a project, vendor,
+    workflow, status, or other detail condition deliberately becomes a
+    ``flow_subset`` so financial group values cannot leak into a detail result.
+    """
+
+    active = {str(key): spec for key, spec in (filters or {}).items()}
+    if external_filter_active or any(
+        key not in _COST_CODE_IDENTITY_FILTER_KEYS for key in active
+    ):
+        return CostCodeFilterScope(kind="flow_subset")
+    if not active:
+        return CostCodeFilterScope()
+
+    row_list = list(rows)
+    row_by_id = {
+        str(getattr(row, "row_id", "") or ""): row
+        for row in row_list
+        if str(getattr(row, "row_id", "") or "")
+    }
+
+    def is_subject_header(row: Any) -> bool:
+        raw = getattr(row, "raw_cells", {}) or {}
+        try:
+            level = int(getattr(row, "cost_code_level", 0) or 0)
+        except (TypeError, ValueError):
+            return False
+        return (
+            bool(getattr(row, "is_group", False))
+            and str(raw.get("row_kind") or "").strip().casefold() == "header"
+            and level in {1, 2, 3}
+        )
+
+    matched_ids: list[str] = []
+    for row in row_list:
+        if not is_subject_header(row):
+            continue
+        cells = getattr(row, "cells", {}) or {}
+        backgrounds = getattr(row, "cell_backgrounds", {}) or {}
+        if all(
+            spec.matches(str(cells.get(key, "")), str(backgrounds.get(key, "")))
+            for key, spec in active.items()
+        ):
+            matched_ids.append(str(getattr(row, "row_id", "") or ""))
+
+    matched_set = set(matched_ids)
+    selected_roots: list[str] = []
+    for row_id in matched_ids:
+        parent_id = str(getattr(row_by_id[row_id], "parent_row_key", "") or "")
+        seen: set[str] = set()
+        shadowed = False
+        while parent_id and parent_id not in seen:
+            seen.add(parent_id)
+            if parent_id in matched_set:
+                shadowed = True
+                break
+            parent = row_by_id.get(parent_id)
+            if parent is None:
+                break
+            parent_id = str(getattr(parent, "parent_row_key", "") or "")
+        if not shadowed:
+            selected_roots.append(row_id)
+
+    root_set = set(selected_roots)
+    owner_ids: list[str] = []
+    seen_cost_codes: set[str] = set()
+    for row in row_list:
+        if not is_subject_header(row):
+            continue
+        row_id = str(getattr(row, "row_id", "") or "")
+        cursor = row_id
+        seen: set[str] = set()
+        in_selected_subtree = False
+        while cursor and cursor not in seen:
+            seen.add(cursor)
+            if cursor in root_set:
+                in_selected_subtree = True
+                break
+            parent = row_by_id.get(cursor)
+            if parent is None:
+                break
+            cursor = str(getattr(parent, "parent_row_key", "") or "")
+        if not in_selected_subtree:
+            continue
+        raw = getattr(row, "raw_cells", {}) or {}
+        identity = str(
+            raw.get("scope_cost_code_key") or raw.get("scope_cost_code") or row_id
+        ).strip()
+        if identity in seen_cost_codes:
+            continue
+        seen_cost_codes.add(identity)
+        owner_ids.append(row_id)
+
+    return CostCodeFilterScope(
+        kind="cost_code_subset",
+        selected_root_ids=tuple(selected_roots),
+        owner_row_ids=tuple(owner_ids),
+        all_roots_l1=bool(selected_roots)
+        and all(
+            int(getattr(row_by_id[row_id], "cost_code_level", 0) or 0) == 1
+            for row_id in selected_roots
+        ),
+    )
+
+
+def apply_cost_code_filter_scope(
+    rows: Sequence[Any],
+    scope: CostCodeFilterScope,
+) -> list[Any]:
+    """Project complete selected subject subtrees plus context ancestors."""
+
+    row_list = list(rows)
+    if scope.kind != "cost_code_subset":
+        return row_list
+    if not scope.selected_root_ids:
+        return []
+    row_by_id = {
+        str(getattr(row, "row_id", "") or ""): row
+        for row in row_list
+        if str(getattr(row, "row_id", "") or "")
+    }
+    root_ids = set(scope.selected_root_ids)
+    keep_ids: set[str] = set()
+    for row in row_list:
+        row_id = str(getattr(row, "row_id", "") or "")
+        cursor = row_id
+        seen: set[str] = set()
+        while cursor and cursor not in seen:
+            seen.add(cursor)
+            if cursor in root_ids:
+                keep_ids.add(row_id)
+                break
+            parent = row_by_id.get(cursor)
+            if parent is None:
+                break
+            cursor = str(getattr(parent, "parent_row_key", "") or "")
+    for root_id in root_ids:
+        cursor = root_id
+        seen: set[str] = set()
+        while cursor and cursor not in seen:
+            seen.add(cursor)
+            keep_ids.add(cursor)
+            row = row_by_id.get(cursor)
+            if row is None:
+                break
+            cursor = str(getattr(row, "parent_row_key", "") or "")
+    return [
+        row
+        for row in row_list
+        if str(getattr(row, "row_id", "") or "") in keep_ids
+    ]
 
 
 def serialize_header_filters(filters: Mapping[str, Any]) -> dict[str, dict]:

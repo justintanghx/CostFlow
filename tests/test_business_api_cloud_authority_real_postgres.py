@@ -808,6 +808,145 @@ def test_existing_row_revision_bootstraps_real_postgres_occ_guard() -> None:
     asyncio.run(scenario())
 
 
+def test_cost_code_pending_locks_are_independent_in_real_postgres() -> None:
+    """A blank pending edit unlocks only its exact Cost Code node."""
+    if os.name == "nt":
+        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+
+    async def scenario() -> None:
+        token = uuid.uuid4().hex
+        project_id = f"pg-pending-locks-{token}"
+        code_prefix = str(int(token[:16], 16))
+        codes = (
+            (f"{code_prefix}-00-0000", 1, "150"),
+            (f"{code_prefix}-10-0000", 2, "600"),
+            (f"{code_prefix}-10-0010", 3, "0"),
+        )
+        user = UserContext(
+            user_id=f"pg-pending-locks-user-{token}",
+            role="admin",
+            project_ids=[project_id],
+        )
+        conn = await AsyncConnection.connect(POSTGRES_ADMIN_DSN, row_factory=dict_row)
+        try:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """insert into cloud_project_master(
+                      org_id,project_id,project_name,project_number,raw_json,revision,is_deleted
+                    ) values('local',%s,%s,%s,'{}',1,0)""",
+                    (project_id, f"PG pending locks {token}", project_id),
+                )
+                for sort_index, (cost_code, level, _value) in enumerate(codes, start=1):
+                    await cur.execute(
+                        """insert into cloud_cost_code_dict(
+                          org_id,code,description,desc_zh,scope_en,scope_zh,level,
+                          sort_index,revision,is_deleted
+                        ) values('local',%s,%s,'','','',%s,%s,1,0)""",
+                        (cost_code, f"PG pending level {level} {token}", level, sort_index),
+                    )
+
+                for cost_code, level, value in codes:
+                    await apply_typed_mutation(
+                        cur,
+                        _body(
+                            "upsert",
+                            "cost_code_override",
+                            f"{project_id}:{cost_code}:unincurred",
+                            {
+                                "project_id": project_id,
+                                "cost_code": cost_code,
+                                "field_key": "unincurred",
+                                "cost_code_level": level,
+                                "new_value": value,
+                            },
+                        ),
+                        user,
+                    )
+
+                cost_code_values = [cost_code for cost_code, _level, _value in codes]
+                await cur.execute(
+                    """select cost_code,override_value,revision,is_deleted,deleted_at
+                    from cloud_cost_code_overrides
+                    where org_id='local' and project_id=%s and field_key='unincurred'
+                      and cost_code=any(%s::text[])
+                    order by cost_code""",
+                    (project_id, cost_code_values),
+                )
+                initial = {row["cost_code"]: dict(row) for row in await cur.fetchall()}
+                assert initial == {
+                    cost_code: {
+                        "cost_code": cost_code,
+                        "override_value": value,
+                        "revision": 1,
+                        "is_deleted": 0,
+                        "deleted_at": None,
+                    }
+                    for cost_code, _level, value in codes
+                }
+
+                l2_code, l2_level, _l2_value = codes[1]
+                await apply_typed_mutation(
+                    cur,
+                    _body(
+                        "upsert",
+                        "cost_code_override",
+                        f"{project_id}:{l2_code}:unincurred",
+                        {
+                            "project_id": project_id,
+                            "cost_code": l2_code,
+                            "field_key": "unincurred",
+                            "cost_code_level": l2_level,
+                            "new_value": "",
+                        },
+                    ),
+                    user,
+                )
+
+                await cur.execute(
+                    """select cost_code,override_value,revision,is_deleted,deleted_at
+                    from cloud_cost_code_overrides
+                    where org_id='local' and project_id=%s and field_key='unincurred'
+                      and cost_code=any(%s::text[])
+                    order by cost_code""",
+                    (project_id, cost_code_values),
+                )
+                after_clear = {row["cost_code"]: dict(row) for row in await cur.fetchall()}
+
+                l1_code, _l1_level, l1_value = codes[0]
+                l3_code, _l3_level, l3_value = codes[2]
+                assert (
+                    after_clear[l1_code]
+                    == initial[l1_code]
+                    == {
+                        "cost_code": l1_code,
+                        "override_value": l1_value,
+                        "revision": 1,
+                        "is_deleted": 0,
+                        "deleted_at": None,
+                    }
+                )
+                assert (
+                    after_clear[l3_code]
+                    == initial[l3_code]
+                    == {
+                        "cost_code": l3_code,
+                        "override_value": l3_value,
+                        "revision": 1,
+                        "is_deleted": 0,
+                        "deleted_at": None,
+                    }
+                )
+                assert after_clear[l2_code]["override_value"] == initial[l2_code]["override_value"]
+                assert after_clear[l2_code]["revision"] == 2
+                assert after_clear[l2_code]["is_deleted"] == 1
+                assert after_clear[l2_code]["deleted_at"] is not None
+        finally:
+            await conn.rollback()
+            await conn.close()
+
+    asyncio.run(scenario())
+
+
 def test_contract_project_edit_resolves_authoritative_name_in_real_postgres() -> None:
     if os.name == "nt":
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())

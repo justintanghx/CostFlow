@@ -19,7 +19,10 @@ from costflow.services.i18n import t_for_language as _ui_t_for_language
 from .. import ui_colors
 from ..cost_code_display import format_cost_code_display
 from ..cost_logic import area_value, compute_area_metric
-from ..cost_rollup import code_ancestors
+from ..services.grid_amounts import (
+    highest_visible_cost_code_rows,
+    parse_amount_decimal,
+)
 from ..services.outline import classify_cost_code_level
 from .grid_columns import GridColumn
 
@@ -178,7 +181,8 @@ def _append_metric_total(rows: list, columns: list) -> None:
     """条7(owner): 指标矩阵尾部加固定合计行(只合计绝对金额列 no_footer_sum=False)。
 
     复用经测试的 build_footer_row(延迟导入避免 presenter↔metrics_view 循环); 合计行 is_group=True
-    (widget 据此置不可编辑)、cost_code_level=0(永不折叠)。无金额列则不加。"""
+    (widget 据此置不可编辑)、cost_code_level=0(永不折叠)。层级预算/动态是重叠的展示范围，按项目
+    只取 L1 一次；无标准 L1 展示值的旧调用夹具退回最细可用科目。无金额列则不加。"""
     if not rows:
         return
     amount_keys = {
@@ -205,41 +209,41 @@ def _append_metric_total(rows: list, columns: list) -> None:
         footer.cell_bold.add(first_key)
         footer.cell_fg[first_key] = ui_colors.FOOTER_FG
 
-    codes = {
-        str(row.raw_cells.get("cost_code") or "")
-        for row in rows
-        if row.row_id != "__metric_total__"
-    }
-    codes.discard("")
-    parent_codes = {
-        ancestor
-        for code in codes
-        for ancestor in code_ancestors(code)
-        if ancestor in codes
-    }
-    for key in amount_keys:
-        total = 0.0
-        has_value = False
-        for row in rows:
-            if row.row_id == "__metric_total__":
-                continue
-            if key.endswith("::dynamic"):
-                code = str(row.raw_cells.get("cost_code") or "")
-                if code and code in parent_codes:
-                    continue
-            value = row.cells.get(key, "")
-            if value in ("", None):
-                continue
-            try:
-                total += float(str(value).replace(",", ""))
-            except (TypeError, ValueError):
-                continue
-            has_value = True
-        if has_value:
-            footer.cells[key] = f"{total:,.2f}"
+    for key, value in metric_filtered_total_cells(rows, columns).items():
+        if key in amount_keys:
+            footer.cells[key] = value
             footer.cell_bold.add(key)
             footer.cell_fg[key] = ui_colors.FOOTER_FG
     rows.append(footer)
+
+
+def metric_filtered_total_cells(rows: list, columns: list) -> dict[str, str]:
+    """Return visible-scope totals for metric matrices and contract details."""
+
+    totals: dict[str, str] = {}
+    for column in columns:
+        if (
+            not bool(getattr(column, "is_amount", False))
+            or bool(getattr(column, "is_percent", False))
+            or bool(getattr(column, "no_footer_sum", False))
+        ):
+            continue
+        value_rows = [
+            row
+            for row in rows
+            if str(getattr(row, "row_id", "") or "") != "__metric_total__"
+            and parse_amount_decimal((getattr(row, "cells", {}) or {}).get(column.key))
+            is not None
+        ]
+        scope_rows = highest_visible_cost_code_rows(value_rows)
+        parsed_values = [
+            parse_amount_decimal((getattr(row, "cells", {}) or {}).get(column.key))
+            for row in scope_rows
+        ]
+        parsed_values = [value for value in parsed_values if value is not None]
+        if parsed_values:
+            totals[column.key] = f"{sum(parsed_values):,.2f}"
+    return totals
 
 
 def build_building_matrix(

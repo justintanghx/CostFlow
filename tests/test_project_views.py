@@ -431,24 +431,22 @@ class ProjectViewsTest(unittest.TestCase):
         self.assertEqual(row.values["summary_paid_amount"], 500)  # 排除被软删的 100
         self.assertNotIn("1-L1", row.lineage["summary_paid_amount"].included_split_row_ids)
 
-    def test_pending_cost_override_updates_formula_and_audit_log(self):
+    def test_project_pending_cost_override_is_rejected(self):
         self.seed_cost_summary_data()
         service = ProjectProfileService(self.db)
 
-        service.set_pending_cost_override(
-            "P1", 700, note="risk", default_value_at_edit=500, user_id="tester"
-        )
+        with self.assertRaisesRegex(ValueError, "L1"):
+            service.set_pending_cost_override(
+                "P1", 700, note="risk", default_value_at_edit=500, user_id="tester"
+            )
         row = self.cost_summary_row("P1")
         audits = AuditLogDAO(self.db).for_entity(
             "project_cost_override", "P1:override_pending_cost"
         )
 
-        self.assertEqual(row.values["summary_pending_cost"], 700)
-        self.assertEqual(row.values["summary_pending_cost_note"], "risk")
-        # 承诺口径已发生 600 + 待发生覆盖 700 = 动态 1300; 超支 = max(0, 1300 − 预算 1000) = 300。
-        self.assertEqual(row.values["summary_dynamic_cost"], 1300)
-        self.assertEqual(row.values["summary_budget_overrun"], 300)
-        self.assertEqual(audits[-1]["new_value"], "700")
+        self.assertEqual(row.values["summary_pending_cost"], 400)
+        self.assertEqual(row.values["summary_dynamic_cost"], 1000)
+        self.assertEqual(audits, [])
 
     def test_project_profile_service_queues_change_envelopes(self):
         service = ProjectProfileService(self.db)
@@ -799,7 +797,7 @@ class ProjectViewsTest(unittest.TestCase):
 
 
 class ProjLevelThreeTest(unittest.TestCase):
-    """项目汇总：待发生汇总二级，超支和结余分别汇总一级。"""
+    """项目汇总：待发生、超支和结余都汇总一级科目公式。"""
 
     def test_sum_l2_not_clamped_when_project_over_budget(self):
         from costflow.services.project_views import _proj_level_three
@@ -824,7 +822,43 @@ class ProjLevelThreeTest(unittest.TestCase):
 
         result = _proj_level_three({}, {"01-10-0000": 0.0})
         self.assertIsNotNone(result)
-        self.assertEqual(result, (None, None, None))
+        self.assertEqual(result, (0.0, None, None))
+
+    def test_manual_pending_locks_cascade_upward_without_overwriting_parents(self):
+        from costflow.services.project_views import _proj_level_three
+
+        own_inc = {
+            "01-00-0000": 400.0,
+            "01-10-0000": 300.0,
+            "01-10-0010": 1200.0,
+        }
+        own_bud = {"01-10-0010": 2000.0}
+
+        self.assertEqual(_proj_level_three(own_inc, own_bud), (100.0, None, None))
+        self.assertEqual(
+            _proj_level_three(own_inc, own_bud, {"01-10-0010": 900.0}),
+            (200.0, 100.0, None),
+        )
+        self.assertEqual(
+            _proj_level_three(
+                own_inc,
+                own_bud,
+                {"01-10-0010": 900.0, "01-10-0000": 700.0},
+            ),
+            (300.0, 200.0, None),
+        )
+        self.assertEqual(
+            _proj_level_three(
+                own_inc,
+                own_bud,
+                {
+                    "01-10-0010": 900.0,
+                    "01-10-0000": 700.0,
+                    "01-00-0000": 150.0,
+                },
+            ),
+            (150.0, 50.0, None),
+        )
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@ from PyQt6.QtWidgets import QApplication, QTableView
 
 from costflow.views.excel_header_menu import HeaderFilterSpec
 from costflow.views.table_column_filter import (
+    PINNED_TOTAL_ROW_ROLE,
     ColumnFilterProxy,
     ExcelColumnFilterProxy,
     _ColumnFilterPopup,
@@ -129,6 +130,25 @@ class ExcelColumnFilterProxyTest(unittest.TestCase):
         proxy.set_spec(0, HeaderFilterSpec(column_key="0", selected_values={"甲"}))
         source.setHeaderData(0, Qt.Orientation.Horizontal, "Project")
         self.assertEqual(source.headerData(0, Qt.Orientation.Horizontal), "Project ▾")
+
+    def test_pinned_total_is_not_filtered_and_stays_last_for_both_sorts(self):
+        source = _model()
+        source.appendRow([QStandardItem("合计"), QStandardItem("650")])
+        for column in range(source.columnCount()):
+            source.item(source.rowCount() - 1, column).setData(
+                True, PINNED_TOTAL_ROW_ROLE
+            )
+        proxy = ExcelColumnFilterProxy()
+        proxy.setSourceModel(source)
+
+        proxy.set_spec(0, HeaderFilterSpec(column_key="0", selected_values={"甲"}))
+
+        self.assertEqual(proxy.visible_source_rows(), [0, 2])
+        self.assertEqual(proxy.rowCount(), 3)
+        for order in (Qt.SortOrder.AscendingOrder, Qt.SortOrder.DescendingOrder):
+            proxy.sort(1, order)
+            last = proxy.index(proxy.rowCount() - 1, 0)
+            self.assertTrue(last.data(PINNED_TOTAL_ROW_ROLE))
 
 
 if __name__ == "__main__":

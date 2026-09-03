@@ -29,6 +29,20 @@ def test_a1_cost_summary_fingerprint_tracks_overrides_and_profile(tmp_path):
     db.close()
 
 
+def test_cost_summary_fingerprint_tracks_cost_code_pending_locks(tmp_path):
+    db = open_db(str(tmp_path / "cost-code-lock-fingerprint.db"))
+    fp0 = _presenter_namespace_revision(db, "cost_summary")
+    db.execute(
+        "INSERT INTO cloud_cost_code_overrides("
+        "org_id, project_id, cost_code, field_key, override_value, "
+        "created_at, updated_at, revision, is_deleted, raw_json) "
+        "VALUES('local','P1','01-10-0010','unincurred','900','1','1',1,0,'{}')"
+    )
+    fp1 = _presenter_namespace_revision(db, "cost_summary")
+    assert fp1 != fp0
+    db.close()
+
+
 def _split_mirror():
     from costflow.services.sync_engine import MIRROR_ENTITIES
 

@@ -498,7 +498,8 @@ def test_cost_code_v1_wire_keeps_released_display_while_v2_uses_semantics() -> N
 
     for status, override, legacy_flag, current_flag in (
         ("Rejected", "", "否", "no"),
-        ("Rejected", "yes", "否", "no"),
+        ("Rejected", "yes", "是", "yes"),
+        ("Recalled", "yes", "是", "yes"),
         ("Approved", "no", "否", "no"),
         ("Approved", "", "是", "yes"),
     ):
@@ -1308,7 +1309,10 @@ def test_supplier_projection_is_scoped_keyset_revisioned_and_cacheable() -> None
     assert "canonical_flow_cost_facts.v1" in supplier_sql
     assert "fact.include_in_dynamic='yes'" in supplier_sql
     assert "dynamic.column='include_in_dynamic'" not in supplier_sql
-    assert "not in ('rejected','recalled')" in supplier_sql
+    # Rejected/Recalled default to no, but an explicit user override may opt
+    # them back in.  The canonical effective flag is the only membership gate;
+    # a second hard-coded status exclusion would silently discard that choice.
+    assert "not in ('rejected','recalled')" not in supplier_sql
     assert "sum(split_amount)" in supplier_sql
     assert "fact.project_id=any(%s)" in supplier_sql
     assert " offset " not in f" {supplier_sql} "
@@ -1884,8 +1888,10 @@ def test_fee_category_uses_l2_pending_and_l1_variance_owners() -> None:
             "own_budget_amount": 400,
             "own_incurred_amount": 100,
             "pending_amount": 300,
-            "budget_overrun": None,
-            "budget_surplus": None,
+            # Historical snapshots may carry stale non-L1 variance values.
+            # They are audit data, not a display authority.
+            "budget_overrun": 999,
+            "budget_surplus": 888,
             "row_count": 1,
         },
         "06-00-0000": {
@@ -1917,6 +1923,13 @@ def test_fee_category_uses_l2_pending_and_l1_variance_owners() -> None:
     assert total("fee_unincurred_dynamic_cost") == 300.0
     assert total("fee_budget_overrun") == 50.0
     assert total("fee_budget_surplus") == 50.0
+    l2 = next(
+        row["values"]
+        for row in rows
+        if row["values"].get("scope_cost_code") == "03-10-0000"
+    )
+    assert l2["fee_budget_overrun"] == ""
+    assert l2["fee_budget_surplus"] == ""
 
 
 def test_uncategorized_cost_code_keeps_legacy_display_and_adds_semantic_identity() -> None:
@@ -2724,6 +2737,81 @@ def test_cost_scope_reads_total_flow_contract_ids_without_secondary_query() -> N
     assert not any(
         "with candidate_row_ids as materialized" in query
         for query, _params in runner.calls
+    )
+
+
+def test_cost_code_financial_headers_do_not_leak_summary_values_into_details() -> None:
+    runner = _AnalysisRunner()
+    facts = {
+        str(fact["cost_code"]): fact
+        for fact in runner.project_financial_rows["project-1"]["values"][
+            "financial_by_cost_code"
+        ]
+    }
+    facts["01"].update(
+        {
+            "budget_overrun": 6,
+            "budget_surplus": 4,
+        }
+    )
+    facts["01-00-0010"].update(
+        {
+            "pending_amount": 8,
+            "dynamic_amount": 38,
+            # Non-L1 variance values can survive in historical facts, but
+            # they never own a visible Cost Code variance cell.
+            "budget_overrun": 9,
+            "budget_surplus": 7,
+        }
+    )
+
+    payload = read_analysis_projection(
+        runner,
+        org_id="local",
+        view_key="cost_code",
+        project_ids=("project-1",),
+        limit=250,
+        cursor="",
+    )
+    rows = [row["values"] for row in payload["rows"]]
+    l1_header = next(
+        row
+        for row in rows
+        if row["row_kind"] == "header" and row["scope_cost_code"] == "01"
+    )
+    l3_header = next(
+        row
+        for row in rows
+        if row["row_kind"] == "header"
+        and row["scope_cost_code"] == "01-00-0010"
+    )
+    l3_details = [
+        row
+        for row in rows
+        if row["row_kind"] == "detail"
+        and row["parent_row_key"] == "scope:01-00-0010"
+    ]
+
+    assert l1_header["subject_budget_overrun"] == "6.00"
+    assert l1_header["subject_budget_surplus"] == "4.00"
+    assert l3_header["subject_unincurred_dynamic_cost"] == "8.00"
+    assert l3_header["subject_dynamic_cost"] == "38.00"
+    assert l3_header["subject_budget_overrun"] == ""
+    assert l3_header["subject_budget_surplus"] == ""
+    assert l3_details
+    assert all(row["subject_unincurred_dynamic_cost"] == "" for row in l3_details)
+    assert all(row["subject_budget_overrun"] == "" for row in l3_details)
+    assert all(row["subject_budget_surplus"] == "" for row in l3_details)
+    assert all(row["subject_dynamic_cost"] == "38.00" for row in l3_details)
+    detail_only_fields = {
+        "subject_unincurred_dynamic_cost",
+        "subject_budget_overrun",
+        "subject_budget_surplus",
+    }
+    assert detail_only_fields.isdisjoint(COST_CODE_SHARED_COLUMNS)
+    assert all(
+        detail_only_fields.isdisjoint(row["shared_columns"])
+        for row in (l1_header, l3_header, *l3_details)
     )
 
 

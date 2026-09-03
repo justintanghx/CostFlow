@@ -153,6 +153,56 @@ class PaymentRowsTest(unittest.TestCase):
         self.assertEqual(by["合计"].cells["pay_overrun"], "200.00")
         self.assertEqual(by["合计"].cells["pay_surplus"], "200.00")
 
+    def test_l1_financial_display_uses_authoritative_facts_and_hides_non_l1_overrun_surplus(self):
+        """付款行与科目视角同口径，合计已发生以权威项目锚为准。"""
+
+        amounts = {
+            "06-00-0000": {
+                "budget": 0.0,
+                "budget_display": 1_000.0,
+                "incurred": 10.0,
+                "dynamic": 0.0,
+                "dynamic_display": 1_050.0,
+                "unincurred_display": None,
+                "overrun_display": 50.0,
+                "surplus_display": None,
+            },
+            "06-11-0000": {
+                "budget": 600.0,
+                "incurred": 20.0,
+                "dynamic": 600.0,
+                "dynamic_display": 600.0,
+                # 旧快照可能残留非一级超支/结余；付款视角不得显示。
+                "overrun_display": 111.0,
+                "surplus_display": 222.0,
+            },
+            "06-11-0010": {
+                "budget": 400.0,
+                "incurred": 30.0,
+                "dynamic": 400.0,
+                "dynamic_display": 400.0,
+                "overrun_display": 333.0,
+                "surplus_display": 444.0,
+            },
+        }
+
+        rows = build_payment_rows(
+            self._timeline(),
+            amounts_by_code=amounts,
+            budget_total=1_000.0,
+            incurred_total=1_050.0,
+        )
+        by = self._by_token(rows)
+
+        self.assertEqual(by["06-00-0000"].cells["pay_budget"], "1,000.00")
+        self.assertEqual(by["06-00-0000"].cells["pay_overrun"], "50.00")
+        self.assertEqual(by["06-11-0000"].cells["pay_overrun"], "")
+        self.assertEqual(by["06-11-0000"].cells["pay_surplus"], "")
+        self.assertEqual(by["06-11-0010"].cells["pay_overrun"], "")
+        self.assertEqual(by["06-11-0010"].cells["pay_surplus"], "")
+        # 合计优先使用权威已发生 1,050；不重加各层 incurred。
+        self.assertEqual(by["合计"].cells["pay_dynamic"], "1,050.00")
+
     def test_all_codes_shows_full_dict_including_empty(self):
         # owner 2026-06-15: 传整套科目释义(all_codes) → 没金额的码也排上(空), 与科目视角口径一致。
         rows = build_payment_rows(
@@ -257,6 +307,33 @@ class PaymentRowsTest(unittest.TestCase):
         total = by["合计"]
         self.assertEqual(total.cells["pay_budget"], "5,000.00")
         self.assertEqual(total.cells["pay_dynamic"], "6,000.00")
+
+    def test_l2_l3_budget_uses_same_scope_display_as_cost_code_view(self):
+        amounts = {
+            "06-00-0000": {
+                "budget": 0.0,
+                "budget_display": 2000.0,
+                "dynamic_display": 2000.0,
+            },
+            "06-11-0000": {
+                "budget": 0.0,
+                "budget_display": 2000.0,
+                "dynamic_display": 2000.0,
+            },
+            "06-11-0010": {
+                "budget": 2000.0,
+                "budget_display": 2000.0,
+                "dynamic_display": 2000.0,
+            },
+        }
+
+        rows = build_payment_rows(self._timeline(), {}, amounts)
+        by = self._by_token(rows)
+
+        self.assertEqual(by["06-00-0000"].cells["pay_budget"], "2,000.00")
+        self.assertEqual(by["06-11-0000"].cells["pay_budget"], "2,000.00")
+        self.assertEqual(by["06-11-0010"].cells["pay_budget"], "2,000.00")
+        self.assertEqual(by["合计"].cells["pay_budget"], "2,000.00")
 
 
 if __name__ == "__main__":

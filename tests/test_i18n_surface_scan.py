@@ -92,6 +92,16 @@ def test_empty_supplier_semantic_identity_is_translated_only_at_display_boundary
         set_language(original)
 
 
+def test_cloud_pending_zero_is_visually_blank_but_other_zero_amounts_are_explicit() -> None:
+    for key in (
+        "summary_pending_cost",
+        "subject_unincurred_dynamic_cost",
+        "fee_unincurred_dynamic_cost",
+    ):
+        assert _display_value(0, field_key=key, is_amount=True) == ""
+    assert _display_value(0, field_key="flow_amount", is_amount=True) == "0.00"
+
+
 def test_final_cloud_surface_terms_are_registered_in_both_languages() -> None:
     expected = {
         "view.cost_code": ("科目视角", "Dynamic Cost"),

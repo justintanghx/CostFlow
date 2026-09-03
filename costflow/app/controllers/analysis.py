@@ -6292,24 +6292,27 @@ class AnalysisMixin:
             return None
 
     def _v2_save_cost_code_override(self, row_id: str, col_key: str, value: str) -> bool:
-        """owner 2026-06-24 大改造: 把科目视角的待发生/已发生/备注手改路由到新表 + 三态切换。
+        """把科目视角的待发生/备注手改路由到项目×科目节点覆盖表。
 
         row_id 形如 ``cc-{code}``; col_key ∈ {subject_unincurred_dynamic_cost,
         subject_incurred_dynamic_cost, subject_unincurred_remark}。返回 True 表示已落新表;
         False 表示项目 scope 不唯一无法归属, 调用方应回退到 ``_v2_save_analysis_override``。
 
-        若该码在 cost_codes 字典里有后代 → set_parent(级联软删后代叶子覆盖); 否则 set_leaf
-        (顺手作废祖先覆盖)。两者在 CostCodeOverrideService 内部统一审计 + 同步入队。
+        L1/L2/L3 均走单节点 ``set_leaf`` 写入；清空值也只解锁当前科目节点。
+        控制器不枚举或删除祖先/后代锁，向上重算由共享科目计算函数负责。
         """
+        self._v2_last_cost_code_override_error = ""
         self._v2_assert_local_analysis_authority_allowed(
             "write local cost-code override"
         )
         try:
             rid = str(row_id or "")
             if not rid.startswith("cc-"):
+                self._v2_last_cost_code_override_error = "unsupported_target"
                 return False
             cost_code = rid[3:]
             if not cost_code:
+                self._v2_last_cost_code_override_error = "unsupported_target"
                 return False
             field_map = {
                 "subject_unincurred_dynamic_cost": "unincurred",
@@ -6318,52 +6321,30 @@ class AnalysisMixin:
             }
             fk = field_map.get(str(col_key))
             if not fk:
+                self._v2_last_cost_code_override_error = "unsupported_field"
                 return False
             project_id = self._v2_active_scope_single_project_id()
             if not project_id:
-                return False  # 跨项目 scope, 回退到旧 blob 兜底
+                self._v2_last_cost_code_override_error = "single_project_required"
+                return False
             service = self._v2_cost_code_override_service()
             if service is None:
+                self._v2_last_cost_code_override_error = "save_failed"
                 return False
-            from costflow.cost_rollup import code_ancestors, code_level
-
-            # 后代集合: 字典里所有 code 的祖先链含本 code 的, 都是后代
-            cc_idx = getattr(self, "_costflow_cost_codes", None)
-            descendants: list[str] = []
-            if cc_idx is not None:
-                for ent in getattr(cc_idx, "ordered", []) or []:
-                    other = str(getattr(ent, "code", "") or "")
-                    if not other or other == cost_code:
-                        continue
-                    if cost_code in code_ancestors(other):
-                        descendants.append(other)
             user_id = ""
             try:
                 user_id = self._current_user_id() or ""
             except Exception:
                 pass
-            # owner 2026-06-26 (560 报障): 待发生可编辑层 = 二级 + 一级(三级只读)。**按层级路由**(不再按
-            # 有无后代 —— 二级有三级后代会被误判成父级):
-            #   一级 → set_parent: 清空其下后代(二级)的同字段覆盖(三态: 父改→子空)。
-            #   二级 → set_leaf: 作废一级祖先覆盖(三态: 改子→父回归 Σ二级)。三级只读不应到达。
-            if code_level(cost_code) == 1:
-                service.set_parent(
-                    project_id,
-                    cost_code,
-                    fk,
-                    value,
-                    all_descendants=descendants,
-                    user_id=user_id,
-                )
-            else:
-                service.set_leaf(
-                    project_id,
-                    cost_code,
-                    fk,
-                    value,
-                    user_id=user_id,
-                )
+            service.set_leaf(
+                project_id,
+                cost_code,
+                fk,
+                value,
+                user_id=user_id,
+            )
             return True
         except Exception as e:
+            self._v2_last_cost_code_override_error = "save_failed"
             print(f"_v2_save_cost_code_override warning: {e}")
             return False

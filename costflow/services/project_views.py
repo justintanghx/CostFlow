@@ -372,8 +372,8 @@ class CostSummaryPresenter:
 
         # P1 财务单一口径(#5/#7): 逐项目算**承诺口径已发生**(复用上面已按 计入动态+已确认 过滤好的
         # assignments_by_project), 传给 _summary_row 替换旧"签约+未签直付"口径, 使成本汇总/状态栏与科目一致。
-        # owner 2026-06-26 (560 报障): per_code_out 顺手收每(项目,码)已发生 + 加载每(项目,码) own 预算 →
-        # 逐项目 Σ二级 待发生/超支/结余(与科目视角同口径), 取代旧项目总额 max(0,预算−已发生)。
+        # per_code_out 收集每(项目,码) own 已发生并加载 own 预算；共享计算器生成
+        # L1/L2/L3 完整范围，项目汇总只消费独立 L1 待发生/超支/结余一次。
         incurred_by_code: dict = {}
         commitment_incurred = _commitment_incurred_by_project(
             self.db,
@@ -393,11 +393,15 @@ class CostSummaryPresenter:
             if _cc_idx is not None
             else {}
         )
+        pending_overrides_by_project = _pending_overrides_by_project(self.db, self.org_id)
         rows: list[PresentedRow] = []
         for project in projects:
             project_id = str(project["project_id"])
+            project_own_budget = budget_own_by_code.get(project_id, {})
             _l3 = _proj_level_three(
-                incurred_by_code.get(project_id, {}), budget_own_by_code.get(project_id, {})
+                incurred_by_code.get(project_id, {}),
+                project_own_budget,
+                pending_overrides_by_project.get(project_id, {}),
             )
             values, lineage = self._summary_row(
                 project,
@@ -412,6 +416,7 @@ class CostSummaryPresenter:
                 ui_row_overrides=ui_overrides_by_project.get(project_id, {}),
                 commitment_incurred=commitment_incurred.get(project_id),
                 level_three=_l3,
+                total_only_pending_override=not project_own_budget and _l3 is not None,
             )
             if filters.matches(values):
                 rows.append(
@@ -458,6 +463,7 @@ class CostSummaryPresenter:
         ui_row_overrides: Mapping[str, str] | None = None,
         commitment_incurred: float | None = None,
         level_three: "tuple | None" = None,
+        total_only_pending_override: bool = False,
     ) -> tuple[dict[str, Any], dict[str, FormulaLineage]]:
         project_id = str(project["project_id"])
         ui_row_overrides = ui_row_overrides or {}
@@ -478,30 +484,20 @@ class CostSummaryPresenter:
             incurred_cost = round(commitment_incurred, 2)
         else:
             incurred_cost = round(signed_contract_amount + uncontracted, 2)
-        pending_override = overrides.get(FIELD_OVERRIDE_PENDING_COST)
         pending_note_override = overrides.get(FIELD_OVERRIDE_PENDING_COST_NOTE)
-        _has_pending_override = bool(pending_override and not pending_override.get("is_deleted"))
-        # owner 2026-06-26 (560 报障): 待发生/超支/结余 = **Σ二级**(level_three, 与科目视角同口径), 取代旧
-        # 项目总额 max(0,预算−已发生)——整体超支(已发生>预算)的项目会被夹成 0(560 根因)。level_three=None
-        # (老调用/无逐码数据) → 回退旧项目总额口径。项目级待发生手改只替换待发生，
-        # 不得把一级科目的独立超支/结余重新净额化。
-        _use_l3_pending = level_three is not None and not _has_pending_override
-        if _use_l3_pending:
+        # Pending is owned by L1 cost-code rows.  Retired project-level amount
+        # overrides remain persisted for history but never enter calculations.
+        if level_three is not None:
             default_pending_cost = round(_to_float(level_three[0]), 2)
         else:
             default_pending_cost = round(max(budget_amount - incurred_cost, 0.0), 2)
-        pending_cost = (
-            _to_float(pending_override.get("override_value"))
-            if _has_pending_override
-            else default_pending_cost
-        )
-        pending_cost = round(pending_cost, 2)
+        pending_cost = default_pending_cost
         dynamic_cost = round(incurred_cost + pending_cost, 2)
         dynamic_unit_metric = _metric_or_none(dynamic_cost, area)
         # owner 2026-06-24 规则 3+4: 超支/结余 严格 > 拆两列(数值版便于卡片/状态栏求和)。
         # 560: 只要逐码权威存在，超支/结余始终取独立一级科目结果；
         # 手改项目级待发生不改变这两个权威值。
-        if level_three is not None:
+        if level_three is not None and not total_only_pending_override:
             budget_overrun = round(_to_float(level_three[1]), 2)
             budget_surplus = round(_to_float(level_three[2]), 2)
         else:
@@ -559,7 +555,7 @@ class CostSummaryPresenter:
         )
         override_ids = tuple(
             str(row.get("id"))
-            for row in (pending_override, pending_note_override)
+            for row in (pending_note_override,)
             if row and row.get("id")
         )
         lineage = {
@@ -587,15 +583,12 @@ class CostSummaryPresenter:
             "summary_pending_cost": FormulaLineage(
                 "summary_pending_cost",
                 "Pending Cost",
-                "override_pending_cost else max(summary_budget_amount - summary_incurred_cost, 0)",
+                "sum(L1 pending cost)",
                 pending_cost,
                 {
                     "budget_amount": budget_amount,
                     "incurred_cost": incurred_cost,
                     "default_pending_cost": default_pending_cost,
-                    "override_pending_cost": pending_override.get("override_value")
-                    if pending_override
-                    else None,
                 },
                 included_override_ids=override_ids,
             ),
@@ -745,23 +738,8 @@ class ProjectProfileService:
         default_value_at_edit: Any = "",
         user_id: str = "local",
     ) -> None:
-        self._upsert_override(
-            project_id,
-            FIELD_OVERRIDE_PENDING_COST,
-            value,
-            default_value_at_edit=default_value_at_edit,
-            reason=note,
-            user_id=user_id,
-        )
-        if note:
-            self._upsert_override(
-                project_id,
-                FIELD_OVERRIDE_PENDING_COST_NOTE,
-                note,
-                default_value_at_edit="",
-                reason=note,
-                user_id=user_id,
-            )
+        del project_id, value, note, default_value_at_edit, user_id
+        raise ValueError("pending cost is editable only on an L1 cost-code row")
 
     def set_pending_cost_note(self, project_id: str, note: str, *, user_id: str = "local") -> None:
         self._upsert_override(
@@ -783,6 +761,8 @@ class ProjectProfileService:
         reason: str,
         user_id: str,
     ) -> None:
+        if field_key == FIELD_OVERRIDE_PENDING_COST:
+            raise ValueError("pending cost is editable only on an L1 cost-code row")
         old_row = self.db.fetchone(
             """
             SELECT override_value, revision FROM cloud_project_cost_overrides
@@ -1655,6 +1635,29 @@ def _cost_overrides(db: Database, org_id: str) -> dict[str, dict[str, Mapping[st
     return out
 
 
+def _pending_overrides_by_project(db: Database, org_id: str) -> dict[str, dict[str, Any]]:
+    """Load every active L1/L2/L3 pending lock in one query.
+
+    Cost Summary is a projection of the same cost-code facts shown in the
+    subject view.  Loading the locks in one batch keeps that projection both
+    consistent with the grid and free of one-query-per-project behavior.
+    """
+    out: dict[str, dict[str, Any]] = {}
+    for row in db.fetchall(
+        """
+        SELECT project_id, cost_code, override_value
+        FROM cloud_cost_code_overrides
+        WHERE org_id=? AND field_key='unincurred' AND is_deleted=0
+        """,
+        (org_id,),
+    ):
+        code = str(row["cost_code"] or "").strip()
+        if not code:
+            continue
+        out.setdefault(str(row["project_id"]), {})[code] = row["override_value"]
+    return out
+
+
 def _legacy_contract_row_ids(db: Database) -> set[str]:
     return {str(row["row_id"]) for row in db.fetchall("SELECT row_id FROM contract_rows")}
 
@@ -1747,7 +1750,7 @@ def _commitment_incurred_by_project(
 ) -> dict[str, float]:
     """承诺口径「已发生」(每项目) —— P1 财务单一口径(#5/#7)。
 
-    ``per_code_out`` 非 None(owner 2026-06-26 560 报障 成本汇总待发生改 Σ二级): 顺手填**每(项目,码)
+    ``per_code_out`` 非 None 时顺手填**每(项目,码)
     承诺口径已发生** ``{pid: {code: incurred}}``——与 ``contract_incurred_amount`` 内部逐码口径完全一致
     (max(承诺,实付) 有承诺/实付净额 无承诺), 供成本汇总按二级算待发生。不传则只返每项目总额(零回归)。
 
@@ -1910,7 +1913,7 @@ def _commitment_incurred_by_project(
 def _budget_own_by_project_code(db: Database, org_id: str, cost_codes) -> dict:
     """每(项目,科目码)的 own 预算 ``{pid: {code: own_budget}}`` —— 与科目视角逐码预算同口径
     (复用 project_budget_projection 的工作簿归一化与三态去重)。owner 2026-06-26 (560 报障):
-    成本汇总待发生改 Σ二级需逐码预算；服务层与桌面控制器共享同一纯业务函数。失败静默 {}。"""
+    成本汇总构造 L1/L2/L3 完整范围需逐码预算；服务层与桌面控制器共享同一纯业务函数。失败静默 {}。"""
     try:
         from costflow.db import ProjectBudgetVersionDAO
         from costflow.services.project_budget_projection import (
@@ -1954,12 +1957,18 @@ def _budget_own_by_project_code(db: Database, org_id: str, cost_codes) -> dict:
     return out
 
 
-def _proj_level_three(own_inc: dict, own_bud: dict):
+def _proj_level_three(
+    own_inc: dict,
+    own_bud: dict,
+    pending_overrides: Mapping[str, object] | None = None,
+):
     """Return one project's pending and independent L1 overrun/surplus totals.
 
-    待发生汇总二级结果；预算超支和预算结余只汇总一级科目结果。同一项目可以同时存在
+    待发生、预算超支和预算结余都汇总一级科目结果。同一项目可以同时存在
     超支的一级科目和结余的一级科目，两列互不抵销。own 预算经 budget_leaf 去重后卷；
-    无逐码预算时返回 ``None``，由调用方走项目总额回退。
+    无逐码预算且没有人工锁时返回 ``None``，由调用方走项目总额回退。若存在
+    任一级人工锁，仍用共享计算器把子级 delta 向未锁祖先传播；调用方保留项目
+    总预算边界来计算超支/结余，不虚构科目预算分配。
     """
     from costflow.cost_rollup import (
         budget_leaf_codes,
@@ -1969,11 +1978,19 @@ def _proj_level_three(own_inc: dict, own_bud: dict):
         three_cols_by_level,
     )
 
-    # 无逐码预算(测试/旧数据/该项目无工作簿版本) → 返 None, 调用方回退项目总额口径(max(0,预算−已发生));
-    # 否则按二级算会把待发生强行算成 0(忽略了 _budget_totals 的合计行预算)。
-    if not own_bud:
+    effective_overrides = {
+        str(code): value
+        for code, value in (pending_overrides or {}).items()
+        if code_level(str(code)) in {1, 2, 3}
+        and value is not None
+        and str(value).strip()
+    }
+    # 无逐码预算(测试/旧数据/该项目无工作簿版本)且没有人工锁 → 返 None，
+    # 调用方回退项目总额口径(max(0,预算−已发生))。数字 0 是有效人工锁，
+    # 因而字符串非空检查必须保留它。
+    if not own_bud and not effective_overrides:
         return None
-    all_codes = set(own_inc or {}) | set(own_bud or {})
+    all_codes = set(own_inc or {}) | set(own_bud or {}) | set(effective_overrides)
     leaves = budget_leaf_codes(
         own_bud or {},
         declared_codes=(own_bud or {}).keys(),
@@ -2004,6 +2021,7 @@ def _proj_level_three(own_inc: dict, own_bud: dict):
         budget_presence_by_code={
             c: bool(values.get("present")) for c, values in rp.items()
         },
+        unincurred_override_by_code=effective_overrides,
         target_codes=set(rinc) | set(rbud),
     )
     pending, overrun, surplus = sum_three_cols(

@@ -52,6 +52,32 @@ class BuildingMatrixTest(unittest.TestCase):
         self.assertEqual(total.cells["P1::budget"], "400,000.00")  # 单行求和=本身
         self.assertNotIn("P1::budget_per_building", total.cells)  # 单方不进合计
 
+    def test_hierarchy_footer_uses_l1_scope_once(self):
+        per_project = {
+            "P1": area_unit_rates_for_project(
+                {
+                    "01-00-0000": {"budget": 2000.0, "dynamic": 2100.0},
+                    "01-10-0000": {"budget": 2000.0, "dynamic": 2000.0},
+                    "01-10-0010": {"budget": 2000.0, "dynamic": 2000.0},
+                },
+                {"building_area": 1000.0, "living_area": 800.0},
+            )
+        }
+
+        table = build_building_matrix(
+            per_project,
+            ["P1"],
+            code_list=[
+                ("01-00-0000", 1),
+                ("01-10-0000", 2),
+                ("01-10-0010", 3),
+            ],
+        )
+
+        total = table.rows[-1]
+        self.assertEqual(total.cells["P1::budget"], "2,000.00")
+        self.assertEqual(total.cells["P1::dynamic"], "2,100.00")
+
     def test_code_column_shows_combined_keeps_bare_in_raw(self):
         # item6: 建面/基准矩阵 Code 列显 combined(与科目视角一致); 裸码留 raw_cells 供编辑/定位。
         combined = {"01-11-0010": "01-11-0010 Rebar"}
