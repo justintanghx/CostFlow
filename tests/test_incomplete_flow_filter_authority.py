@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
+
 from costflow.app.controllers.filtering import FilteringMixin
 from costflow.views.excel_header_menu import HeaderFilterSpec
 from costflow.views.grid import GridRow
@@ -122,6 +124,63 @@ def test_incomplete_flow_header_display_value_is_compiled_to_server_semantics():
 
     assert filters is not None
     assert filters["include_in_dynamic"].selected_values == {"yes"}
+
+
+@pytest.mark.parametrize(
+    ("key", "display_value"),
+    [
+        ("flow_type", "Speed Lark"),
+        ("flow_type", "速度飞书"),
+        ("flow_status", "已批准"),
+    ],
+)
+def test_unseen_flow_header_display_alias_is_not_guessed_as_server_raw(
+    key,
+    display_value,
+):
+    window = _FlowFilterHarness()
+    window._v2_grid_header_filters = {
+        key: HeaderFilterSpec(
+            column_key=key,
+            selected_values={display_value},
+        )
+    }
+
+    assert window._v2_flow_server_query_filters() is None
+    assert window.banners
+
+
+@pytest.mark.parametrize("query_attr", ["text_query", "text_query2"])
+def test_unseen_flow_header_text_alias_waits_for_complete_cache(query_attr):
+    window = _FlowFilterHarness()
+    spec = HeaderFilterSpec(column_key="flow_type")
+    setattr(spec, query_attr, "Speed Lark")
+    window._v2_grid_header_filters = {"flow_type": spec}
+
+    assert window._v2_flow_server_query_filters() is None
+    assert window.banners
+
+
+def test_seen_flow_header_alias_does_not_assume_first_page_inverse_is_complete():
+    window = _FlowFilterHarness()
+    window._v2_cloud_flow_base_rows = [
+        GridRow(
+            row_id="speed-first-page",
+            record_id=1,
+            level=3,
+            cells={"flow_type": "Speed Lark"},
+            raw_cells={"flow_type": "Speed Request1"},
+        )
+    ]
+    window._v2_grid_header_filters = {
+        "flow_type": HeaderFilterSpec(
+            column_key="flow_type",
+            selected_values={"Speed Lark"},
+        )
+    }
+
+    assert window._v2_flow_server_query_filters() is None
+    assert window.banners
 
 
 def test_incomplete_flow_color_filter_preserves_verified_surface_and_blocks_query():

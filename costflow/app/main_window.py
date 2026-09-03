@@ -88,8 +88,8 @@ from costflow.services.error_guard import (
     safe_error_message as _ui_error_message,
 )
 from costflow.services.grid_amounts import (
-    business_amount_identity,
     parse_amount_decimal,
+    selected_business_amount_decimals,
 )
 from costflow.services.i18n import t as _ui_t
 from costflow.services.i18n import t_for_language as _ui_t_for_language
@@ -2799,52 +2799,30 @@ class MainWindow(
                 grid_rows = list(model.rows() or ())
             except Exception:  # noqa: BLE001
                 grid_rows = []
-        row_by_id = {
-            str(getattr(row, "row_id", "") or ""): row
-            for row in grid_rows
-            if str(getattr(row, "row_id", "") or "")
-        }
-
-        def _is_descendant(candidate, ancestor_id: str) -> bool:
-            seen: set[str] = set()
-            parent_id = str(getattr(candidate, "parent_row_key", "") or "")
-            while parent_id and parent_id not in seen:
-                if parent_id == ancestor_id:
-                    return True
-                seen.add(parent_id)
-                parent = row_by_id.get(parent_id)
-                parent_id = str(getattr(parent, "parent_row_key", "") or "")
-            return False
-
-        selected_rows_by_column: dict[int, list[object]] = {}
-        for row_index, col_idx, _ix in selected_cells:
-            if 0 <= row_index < len(grid_rows):
-                selected_rows_by_column.setdefault(col_idx, []).append(grid_rows[row_index])
-
+        amount_cells = []
         vals: list = []
-        counted_business_values: set[tuple[object, ...]] = set()
         for row, col_idx, ix in selected_cells:
-            row_object = grid_rows[row] if 0 <= row < len(grid_rows) else None
-            if row_object is not None and bool(getattr(row_object, "is_group", False)):
-                row_id = str(getattr(row_object, "row_id", "") or "")
-                if row_id and any(
-                    candidate is not row_object and _is_descendant(candidate, row_id)
-                    for candidate in selected_rows_by_column.get(col_idx, ())
-                ):
-                    continue
-
-            if row_object is not None and cols is not None:
-                column_key = str(getattr(cols[col_idx], "key", "") or "")
-                business_marker = business_amount_identity(row_object, column_key)
-                if business_marker in counted_business_values:
-                    continue
-                counted_business_values.add(business_marker)
-
             data_ix = model.index(row, col_idx) if (row, col_idx) != (ix.row(), ix.column()) else ix
             raw = model.data(data_ix, _Qt.ItemDataRole.DisplayRole) or ""
-            parsed = parse_amount_decimal(raw)
-            if parsed is not None:
-                vals.append(float(parsed))
+            if cols is None or not (0 <= row < len(grid_rows)):
+                parsed = parse_amount_decimal(raw)
+                if parsed is not None:
+                    vals.append(float(parsed))
+                continue
+            amount_cells.append(
+                (grid_rows[row], str(getattr(cols[col_idx], "key", "") or ""), raw)
+            )
+        if amount_cells:
+            mode = getattr(model, "_mode", "")
+            view_key = str(getattr(mode, "value", mode) or "")
+            vals.extend(
+                float(value)
+                for value in selected_business_amount_decimals(
+                    amount_cells,
+                    all_rows=grid_rows,
+                    view_key=view_key,
+                )
+            )
         return vals
 
     def _v2_update_selection_stats(self, grid=None) -> None:

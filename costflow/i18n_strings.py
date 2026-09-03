@@ -1355,6 +1355,38 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "zh": "当前筛选包含颜色、跨列组合或其他仅能在完整缓存中可靠计算的条件；为避免错误或不完整结果，表格保持现有已验证内容。完整流程缓存补齐后会自动应用。",
         "en": "This filter contains colors, cross-column logic, or another condition that can only be evaluated safely with the complete cache. The last verified table remains visible and the filter will apply when the complete workflow cache is ready.",
     },
+    "grid.dropdown.candidates.unavailable": {
+        "zh": "候选数据源暂不可用，请稍后重试。",
+        "en": "The candidate source is unavailable. Try again later.",
+    },
+    "grid.dropdown.candidates.empty": {
+        "zh": "尚未配置可选项。",
+        "en": "No candidates are configured.",
+    },
+    "grid.dropdown.candidates.project.unavailable": {
+        "zh": "项目候选数据源暂不可用，请稍后重试。",
+        "en": "The project candidate source is unavailable. Try again later.",
+    },
+    "grid.dropdown.candidates.project.empty": {
+        "zh": "尚未配置项目候选项。",
+        "en": "No project candidates are configured.",
+    },
+    "grid.dropdown.candidates.supplier.unavailable": {
+        "zh": "供应商候选数据源暂不可用，请稍后重试。",
+        "en": "The supplier candidate source is unavailable. Try again later.",
+    },
+    "grid.dropdown.candidates.supplier.empty": {
+        "zh": "尚未配置供应商候选项。",
+        "en": "No supplier candidates are configured.",
+    },
+    "grid.dropdown.candidates.cost_code.unavailable": {
+        "zh": "科目代码候选数据源暂不可用，请稍后重试。",
+        "en": "The Cost Code candidate source is unavailable. Try again later.",
+    },
+    "grid.dropdown.candidates.cost_code.empty": {
+        "zh": "尚未配置科目代码候选项。",
+        "en": "No Cost Code candidates are configured.",
+    },
     "status.loaded_rows_subtotal": {
         "zh": "已加载行暂计",
         "en": "Loaded rows subtotal",

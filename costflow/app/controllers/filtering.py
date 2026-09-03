@@ -46,6 +46,20 @@ _FLOW_SERVER_QUERY_COLUMNS = frozenset(
     }
 )
 
+# These columns can render a value that is not a one-to-one server value.  A
+# paged first screen cannot prove the inverse mapping: for example every raw
+# ``Speed Request*`` value may be displayed as ``Speed Lark``, and a semantic
+# flow detail may gain localized labels.  Header/combo text filters for these
+# fields therefore wait for the verified complete cache instead of guessing a
+# raw query from whichever aliases happened to occur on page one.
+_FLOW_QUERY_ALIAS_PRONE_TEXT_COLUMNS = frozenset(
+    {
+        "flow_detail",
+        "flow_status",
+        "flow_type",
+    }
+)
+
 
 class FilteringMixin:
     """Project / combo / source / header filters, persistence and search."""
@@ -196,6 +210,25 @@ class FilteringMixin:
         """
 
         apply_rows = getattr(self, "_v2_apply_current_cloud_rows_locally", None)
+        view_key = str(getattr(getattr(self, "_v2_view_mode", None), "value", "") or "")
+        flow_base_complete = getattr(self, "_v2_flow_base_is_complete", None)
+        flow_query_active = bool(
+            self.__dict__.get("_v2_cloud_flow_query_hash")
+            or self.__dict__.get("_v2_cloud_flow_pending_query_hash")
+        )
+        if (
+            view_key == "flow"
+            and flow_query_active
+            and callable(flow_base_complete)
+            and flow_base_complete()
+        ):
+            restore = getattr(
+                self,
+                "_v2_restore_complete_flow_base_for_local_action",
+                None,
+            )
+            if not callable(restore) or not restore():
+                return False
         base_rows = list(getattr(self, "_v2_base_grid_rows", None) or ())
         if not callable(apply_rows) or not base_rows:
             # An initial snapshot may already be loading. A local filter click
@@ -207,7 +240,6 @@ class FilteringMixin:
             if getattr(self, "_v2_project_filter", None) is not None
             else None
         )
-        view_key = str(getattr(getattr(self, "_v2_view_mode", None), "value", "") or "")
         from costflow.services.runtime_presentation import (
             presentation_filter_values,
             view_presentation_contract,
@@ -301,7 +333,6 @@ class FilteringMixin:
         # Conditions that have a lossless server representation are compiled
         # onto the revision-bound FLOW query; local-only conditions leave the
         # last verified surface intact until background prefetch completes.
-        flow_base_complete = getattr(self, "_v2_flow_base_is_complete", None)
         if (
             view_key == "flow"
             and callable(flow_base_complete)
@@ -698,7 +729,10 @@ class FilteringMixin:
                     return "no"
                 if text:
                     return None
-            return text
+            # Other columns have no locale-independent display-to-storage
+            # contract here.  They are safe only when a loaded row below
+            # proves the exact display/raw pair.
+            return None
 
         display_to_raw: dict[str, set[str]] = {}
         display_raw_pairs: list[tuple[str, str]] = []
@@ -727,13 +761,19 @@ class FilteringMixin:
             display_raw_pairs.append((display.casefold(), raw_text.casefold()))
 
         if spec.selected_values is not None:
+            if key in _FLOW_QUERY_ALIAS_PRONE_TEXT_COLUMNS:
+                return False
             selected: set[str] = set()
             for value in spec.selected_values:
                 text = str(value)
                 semantic = known_semantic(text)
-                if key == "attachment" and semantic is None:
+                proven = display_to_raw.get(text)
+                if proven:
+                    selected.update(proven)
+                elif semantic is not None:
+                    selected.add(semantic)
+                else:
                     return False
-                selected.update(display_to_raw.get(text) or {semantic if semantic is not None else text})
             spec.selected_values = selected
 
         for query_attr in ("text_query", "text_query2"):
@@ -746,6 +786,8 @@ class FilteringMixin:
                     return False
                 setattr(spec, query_attr, semantic)
                 continue
+            if key in _FLOW_QUERY_ALIAS_PRONE_TEXT_COLUMNS:
+                return False
             needle = query.casefold()
             if any(needle in display and needle not in raw for display, raw in display_raw_pairs):
                 return False
@@ -1376,6 +1418,12 @@ class FilteringMixin:
     def _v2_owner_base_rows(self, owner, grid) -> list:
         if hasattr(owner, "_base_rows"):
             return list(owner._base_rows)
+        if str(getattr(getattr(self, "_v2_view_mode", None), "value", "")) == "flow":
+            complete = getattr(self, "_v2_flow_base_is_complete", None)
+            if callable(complete) and complete():
+                return list(
+                    getattr(self, "_v2_cloud_flow_base_rows", None) or ()
+                )
         cached = getattr(self, "_v2_base_grid_rows", None)
         if cached is not None:
             return list(cached)
@@ -1403,6 +1451,17 @@ class FilteringMixin:
         target_grid = grid if grid is not None else self._v2_dyn_grid
         if target_grid is None:
             return
+        if state_owner is None:
+            require_complete = getattr(self, "_v2_require_complete_flow", None)
+            if callable(require_complete) and require_complete(
+                lambda: self._v2_show_grid_header_menu(
+                    col_key,
+                    global_pos,
+                    grid=grid,
+                    state_owner=state_owner,
+                )
+            ):
+                return
         owner = self._v2_resolve_header_owner(state_owner)
         try:
             from costflow.views.excel_header_menu import SORT_NONE, ExcelHeaderMenu

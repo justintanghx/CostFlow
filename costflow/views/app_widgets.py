@@ -463,12 +463,25 @@ class RecordTableModel(QAbstractTableModel):
 
 
 class SearchDialog(QDialog):
-    def __init__(self, parent, target_grid=None):
+    def __init__(
+        self,
+        parent,
+        target_grid=None,
+        *,
+        authority_owner=None,
+        target_refresh=None,
+    ):
         super().__init__(parent)
         self.parent_window = parent
         # 当 target_grid 不为 None 时，搜索/跳转/替换都绑定在该 Grid 上；
         # 否则回落到主窗口的 _v2_dyn_grid，保持旧行为。
         self._target_grid = target_grid
+        self._authority_owner = (
+            authority_owner
+            if authority_owner is not None
+            else (parent if target_grid is None else None)
+        )
+        self._target_refresh = target_refresh
         self.matches = []
         self.match_index = -1
         self._matches_context = None
@@ -608,13 +621,16 @@ class SearchDialog(QDialog):
         )
         if ready_query == query:
             self._authoritative_search_ready_query = ""
-        elif self._target_grid is None:
+        elif self._authority_owner is not None:
             self.btn_replace_all.setEnabled(True)
             self.btn_replace_all.setToolTip("")
-            prepare = getattr(self.parent_window, "_v2_prepare_search_rows", None)
+            prepare = getattr(self._authority_owner, "_v2_prepare_search_rows", None)
             if callable(prepare) and prepare(query, self):
                 self.lst_results.addItem(_ui_t("ui.view.app_widgets.search_all.item_3"))
                 return
+        refresh_target = self._target_refresh
+        if callable(refresh_target):
+            refresh_target()
         grid = self._resolve_target_grid()
         if grid is not None:
             model = grid.grid_model()
@@ -1013,11 +1029,11 @@ class CollapsiblePanel(QWidget):
 
 
 class V2GridDetachedDialog(QDialog):
-    """Phase 12 — pop-out window sharing the main v2 grid's model.
+    """Phase 12 — pop-out window mirroring the main v2 grid's authority.
 
-    A second :class:`Grid` widget is bound to the *same* QAbstractTableModel
-    as the embedded grid, so edits propagate live without any extra
-    synchronization layer. Selection is local to this dialog.
+    Selection stays local to this dialog. Searches first use the main window's
+    complete-cache authority, then refresh the detached grid from the exact
+    authoritative result before scanning or reporting no matches.
     """
 
     def __init__(self, parent_window):
@@ -1050,20 +1066,22 @@ class V2GridDetachedDialog(QDialog):
                 dropdown_provider=getattr(parent_window, "_dropdown_options", None),
                 parent=self,
             )
-            # Reuse the same row/column payload through Grid's public API so
+            # Reuse the current row/column payload through Grid's public API so
             # headers, spans, hidden columns, and frozen panes stay aligned.
-            src_model = parent_window._v2_dyn_grid.grid_model()
-            self.grid.set_view_mode(
-                parent_window._v2_view_mode,
-                hidden_keys=getattr(parent_window, "_v2_hidden_keys", set()),
-            )
-            self.grid.set_rows(src_model.rows())
+            self._sync_grid_from_authority()
             try:
                 self.grid.set_frozen_count(parent_window._v2_dyn_grid.frozen_count())
             except Exception:
                 pass
             try:
-                self.grid.contextRequest.connect(parent_window._v2_grid_context_stub)
+                self.grid.contextRequest.connect(
+                    lambda row_id, col_key, global_pos: parent_window._v2_grid_context_stub(
+                        row_id,
+                        col_key,
+                        global_pos,
+                        grid=self.grid,
+                    )
+                )
             except Exception:
                 pass
             try:
@@ -1085,7 +1103,12 @@ class V2GridDetachedDialog(QDialog):
             def _open_local_search(self=self):
                 sd = getattr(self, "_search_dialog", None)
                 if sd is None:
-                    sd = SearchDialog(self, target_grid=self.grid)
+                    sd = SearchDialog(
+                        self,
+                        target_grid=self.grid,
+                        authority_owner=self.parent_window,
+                        target_refresh=self._sync_grid_from_authority,
+                    )
                     self._search_dialog = sd
                 sd.show()
                 sd.raise_()
@@ -1096,6 +1119,28 @@ class V2GridDetachedDialog(QDialog):
             err = QLabel(_ui_error_message('ui.view.app_widgets.init.text_5', e, context='app_widgets.__init__'))
             err.setStyleSheet("color:#d93025;")
             layout.addWidget(err)
+
+    def _sync_grid_from_authority(self) -> None:
+        """Refresh this detached presentation from the current main-grid authority."""
+
+        source_grid = getattr(self.parent_window, "_v2_dyn_grid", None)
+        target_grid = getattr(self, "grid", None)
+        mode = getattr(self.parent_window, "_v2_view_mode", None)
+        if source_grid is None or target_grid is None or mode is None:
+            return
+        source_model = source_grid.grid_model()
+        target_grid.set_view_mode(
+            mode,
+            hidden_keys=getattr(self.parent_window, "_v2_hidden_keys", set()),
+        )
+        target_grid.set_rows(source_model.rows())
+        footer_model = getattr(source_grid, "_footer_model", None)
+        footer_rows = footer_model.rows() if footer_model is not None else []
+        target_grid.set_footer_row(footer_rows[0] if footer_rows else None)
+        try:
+            target_grid.set_frozen_count(source_grid.frozen_count())
+        except Exception:
+            pass
 
     def retranslate(self) -> None:
         """Refresh detached system chrome while preserving shared row data."""

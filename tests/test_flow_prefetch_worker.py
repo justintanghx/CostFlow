@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+from costflow.services.cloud_view_authority import SnapshotValidationError
 from costflow.workers.cloud_runtime_worker import CloudFlowPrefetchWorker
 
 
@@ -78,6 +79,7 @@ def test_flow_prefetch_rejects_a_repeated_cursor_without_looping(monkeypatch) ->
 
     assert runtime.calls == 1
     assert len(failures) == 1
+    assert isinstance(failures[0], SnapshotValidationError)
     assert "cursor did not advance" in str(failures[0])
 
 
@@ -127,4 +129,5 @@ def test_flow_prefetch_rejects_an_empty_continuation_page(monkeypatch) -> None:
     assert runtime.calls == 1
     assert runtime.complete_calls == 0
     assert len(failures) == 1
+    assert isinstance(failures[0], SnapshotValidationError)
     assert "continuation page is empty" in str(failures[0])

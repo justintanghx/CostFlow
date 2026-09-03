@@ -19,8 +19,9 @@ from PyQt6.QtWidgets import QStyleOptionViewItem
 from business_api.app import _runtime_dropdown_candidate_source
 from costflow.app.controllers.cloud_authority import CloudAuthorityMixin
 from costflow.services.cloud_dropdown_candidates import source_key_for_field
+from costflow.services.i18n import current_language, set_language, t
 from costflow.views.grid import Grid, GridDelegate
-from costflow.views.grid_columns import ViewMode
+from costflow.views.grid_columns import GridRow, ViewMode
 
 _CASES = (
     (
@@ -250,6 +251,34 @@ def _editor_for_cloud_row(qapp, *, mode: ViewMode, contract: dict):
 
 
 @pytest.mark.parametrize(
+    ("state", "expected_message_key"),
+    (
+        ("ready_empty", "grid.dropdown.candidates.project.empty"),
+        ("unavailable", "grid.dropdown.candidates.project.unavailable"),
+    ),
+)
+def test_cloud_candidate_failure_wire_uses_stable_message_key(
+    state: str,
+    expected_message_key: str,
+) -> None:
+    source = asyncio.run(
+        _runtime_dropdown_candidate_source(
+            _CandidateProvider(
+                source_key="project_info",
+                label="",
+                semantic_value="",
+                state=state,
+            ),
+            "project_info",
+        )
+    )
+
+    assert source["state"] == state
+    assert source["message_key"] == expected_message_key
+    assert "message" not in source
+
+
+@pytest.mark.parametrize(
     ("mode", "field_key", "source_key", "label", "semantic_value"),
     _CASES,
     ids=(
@@ -305,13 +334,23 @@ def test_cloud_mutation_dropdown_options_reach_qt_editor_and_submit_value(
         qapp.processEvents()
 
 
-def test_cloud_dropdown_candidate_failure_is_visible_instead_of_silent_empty(
+@pytest.mark.parametrize("language", ("zh", "en"))
+@pytest.mark.parametrize(
+    ("state", "message_key"),
+    (
+        ("ready_empty", "grid.dropdown.candidates.project.empty"),
+        ("unavailable", "grid.dropdown.candidates.project.unavailable"),
+    ),
+)
+def test_cloud_dropdown_candidate_failure_is_localized_instead_of_silent_empty(
     qapp,
+    language: str,
+    state: str,
+    message_key: str,
 ) -> None:
-    for state, message in (
-        ("ready_empty", "No project candidates are configured"),
-        ("unavailable", "Project candidate source unavailable"),
-    ):
+    previous = current_language()
+    try:
+        set_language(language)
         contract = _cloud_row(
             field_key="recognized_project_name",
             source_key="project_info",
@@ -319,12 +358,17 @@ def test_cloud_dropdown_candidate_failure_is_visible_instead_of_silent_empty(
             semantic_value="",
             options_state=state,
         )
-        grid, _model, _index, _delegate, editor = _editor_for_cloud_row(
+        grid, model, _index, _delegate, editor = _editor_for_cloud_row(
             qapp,
             mode=ViewMode.FLOW,
             contract=contract,
         )
         try:
+            row_contract = model.rows()[0].raw_cells["__cloud_dropdown_sources"][
+                "recognized_project_name"
+            ]
+            assert row_contract["message_key"] == message_key
+            assert "message" not in row_contract
             visible_text = " ".join(
                 [
                     editor.toolTip(),
@@ -335,10 +379,48 @@ def test_cloud_dropdown_candidate_failure_is_visible_instead_of_silent_empty(
                     ],
                 ]
             )
-            assert message in visible_text
+            assert t(message_key) in visible_text
+            assert message_key not in visible_text
             assert not editor._search.isEnabled()
             assert not editor._list.isEnabled()
         finally:
             editor.deleteLater()
             grid.deleteLater()
             qapp.processEvents()
+    finally:
+        set_language(previous)
+
+
+def test_cloud_authoritative_dropdown_never_falls_back_to_device_candidates(qapp) -> None:
+    row = GridRow(
+        row_id="cloud-row",
+        record_id=7,
+        level=0,
+        cells={"recognized_project_name": ""},
+        raw_cells={"__cloud_authoritative": True},
+        editable_override={"recognized_project_name"},
+    )
+    grid = Grid(dropdown_provider=lambda _key, _row: ["DEVICE LOCAL PROJECT"])
+    grid.apply_state(rows=[row], mode=ViewMode.FLOW)
+    model = grid.grid_model()
+    column = next(
+        index
+        for index, item in enumerate(model.columns())
+        if item.key == "recognized_project_name"
+    )
+    index = model.index(0, column)
+    delegate = grid.itemDelegate()
+    assert isinstance(delegate, GridDelegate)
+    editor = delegate.createEditor(grid, QStyleOptionViewItem(), index)
+    qapp.processEvents()
+    try:
+        visible_text = " ".join((editor.toolTip(), editor._summary.text()))
+        assert "DEVICE LOCAL PROJECT" not in visible_text
+        assert editor._list.count() == 0
+        assert not editor._search.isEnabled()
+        assert not editor._list.isEnabled()
+        assert t("grid.dropdown.candidates.project.unavailable") in visible_text
+    finally:
+        editor.deleteLater()
+        grid.deleteLater()
+        qapp.processEvents()

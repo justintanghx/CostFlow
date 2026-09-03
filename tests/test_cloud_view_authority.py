@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from types import SimpleNamespace
 
 import pytest
-from PyQt6.QtCore import QEvent, QItemSelectionModel, QObject, Qt
+from PyQt6.QtCore import QEvent, QItemSelectionModel, QObject, QPoint, Qt
 from PyQt6.QtWidgets import QMessageBox, QPushButton
 
 from business_api.financial_consistency import build_financial_contract
@@ -1574,6 +1574,7 @@ def test_paged_cloud_flow_presentation_is_local_but_filter_search_request_server
                     "desc_details": "Source details",
                     "flow_details": "Stable details",
                     "flow_detail": "Visible details",
+                    "request_no": "REQ-1",
                     "cost_code": "alias-code",
                     "sw_cost_code": "canonical-code",
                     "flow_type": "Speed Lark",
@@ -1585,6 +1586,7 @@ def test_paged_cloud_flow_presentation_is_local_but_filter_search_request_server
                 values={
                     "desc_details": "Alias must not replace this",
                     "flow_details": "Stable details",
+                    "request_no": "REQ-2",
                     "cost_code": "alias-code",
                     "sw_cost_code": "canonical-code",
                     "flow_type": "Ramp",
@@ -1782,9 +1784,9 @@ def test_paged_cloud_flow_presentation_is_local_but_filter_search_request_server
     assert page_requests == []
 
     window._v2_grid_header_filters = {
-        "flow_detail": HeaderFilterSpec(
-            column_key="flow_detail",
-            selected_values={"Visible details"},
+        "request_no": HeaderFilterSpec(
+            column_key="request_no",
+            selected_values={"REQ-1"},
         )
     }
     window._v2_apply_header_filters()
@@ -1797,9 +1799,9 @@ def test_paged_cloud_flow_presentation_is_local_but_filter_search_request_server
         {
             "search": "",
             "header_filters": {
-                "flow_detail": HeaderFilterSpec(
-                    column_key="flow_detail",
-                    selected_values={"Visible details"},
+                "request_no": HeaderFilterSpec(
+                    column_key="request_no",
+                    selected_values={"REQ-1"},
                 )
             },
         }
@@ -1829,13 +1831,18 @@ def test_paged_cloud_flow_presentation_is_local_but_filter_search_request_server
 
     window.show_search_dialog()
     window.search_dialog.txt_query.setText("visible details")
+    requests_before_search = list(query_requests)
     window.search_dialog.btn_search.click()
     qapp.processEvents()
-    assert query_requests[-1] == {
-        "search": "visibledetails",
-        "search_dialog": window.search_dialog,
-    }
+    # Free text is defined over localized display cells, so it waits for the
+    # complete verified cache instead of pretending SQL storage semantics are
+    # equivalent.  Header/sort filters still use revision-bound server queries.
+    assert query_requests == requests_before_search
     assert window.search_dialog.matches == []
+    assert all(
+        window.search_dialog.lst_results.item(index).text() != t("search.no_matches")
+        for index in range(window.search_dialog.lst_results.count())
+    )
     window.search_dialog.close()
 
     window._v2_grid_header_sorts = {}
@@ -1896,7 +1903,80 @@ def test_paged_cloud_flow_presentation_is_local_but_filter_search_request_server
     assert page_requests == [False]
 
 
-def test_incomplete_flow_filter_keeps_footer_and_requests_revision_bound_aggregate(
+def test_detached_flow_search_uses_authority_before_reporting_no_match(
+    loaded_window,
+    monkeypatch,
+) -> None:
+    """Detached Ctrl+F must not treat its copied first page as the full dataset."""
+
+    from costflow.views.app_widgets import SearchDialog, V2GridDetachedDialog
+
+    window = loaded_window
+    window._v2_view_mode = ViewMode.FLOW
+    window._v2_dyn_grid.set_view_mode(ViewMode.FLOW)
+    window._v2_dyn_grid.set_rows(
+        [
+            GridRow(
+                row_id="first-page",
+                record_id="first-page",
+                level=0,
+                cells={"flow_detail": "other"},
+            )
+        ]
+    )
+    context_calls = []
+    monkeypatch.setattr(
+        window,
+        "_v2_grid_context_stub",
+        lambda row_id, col_key, global_pos, *, grid=None: context_calls.append(
+            (row_id, col_key, global_pos, grid)
+        ),
+    )
+    detached = V2GridDetachedDialog(window)
+    detached.grid.contextRequest.emit("first-page", "flow_detail", QPoint(10, 20))
+    assert context_calls == [
+        ("first-page", "flow_detail", QPoint(10, 20), detached.grid)
+    ]
+    dialog = SearchDialog(
+        detached,
+        target_grid=detached.grid,
+        authority_owner=window,
+        target_refresh=detached._sync_grid_from_authority,
+    )
+    prepared = []
+    monkeypatch.setattr(
+        window,
+        "_v2_prepare_search_rows",
+        lambda query, owner: prepared.append((query, owner)) or True,
+    )
+    dialog.txt_query.setText("needle")
+
+    dialog.search_all()
+    assert prepared == [("needle", dialog)]
+    assert dialog.matches == []
+    assert dialog.lst_results.item(0).text() != t("search.no_matches")
+
+    window._v2_dyn_grid.set_rows(
+        [
+            GridRow(
+                row_id="server-result",
+                record_id="server-result",
+                level=0,
+                cells={"flow_detail": "needle"},
+            )
+        ]
+    )
+    dialog._authoritative_search_ready_query = "needle"
+    dialog.search_all()
+    assert dialog.matches == [("v2", "server-result", "flow_detail")]
+    assert [row.row_id for row in detached.grid.grid_model().rows()] == [
+        "server-result"
+    ]
+    dialog.close()
+    detached.close()
+
+
+def test_incomplete_flow_unproven_header_value_keeps_verified_footer(
     loaded_window,
     qapp,
     monkeypatch,
@@ -1938,17 +2018,12 @@ def test_incomplete_flow_filter_keeps_footer_and_requests_revision_bound_aggrega
 
     window._v2_apply_header_filters()
 
-    assert query_requests == [
-        {
-            "search": "",
-            "header_filters": {
-                "flow_detail": HeaderFilterSpec(
-                    column_key="flow_detail",
-                    selected_values={"not-on-the-loaded-page"},
-                )
-            },
-        }
-    ]
+    assert query_requests == []
+    assert window._v2_cloud_publication_error == ""
+    assert not window._v2_data_state_banner.isHidden()
+    assert window._v2_data_state_banner.text() == t(
+        "status.cloud.flow_filter_requires_complete"
+    )
     assert window._v2_dyn_grid._footer_active is True
     footer = window._v2_dyn_grid._footer_model.rows()[0]
     assert footer.raw_cells["flow_amount"] == 0.0
@@ -2030,7 +2105,11 @@ def test_superseded_flow_query_callback_cannot_retire_newer_query_authority(
     first_worker = workers[-1]
     dialog = SearchDialog(window)
     dialog.txt_query.setText("second")
-    dialog.search_all()
+    # This test exercises the internal server-query lifecycle directly.  The
+    # user-facing free-text path now waits for the complete display cache, so
+    # seed the pending row that SearchDialog would otherwise own itself.
+    dialog.lst_results.addItem("loading")
+    assert window._v2_request_flow_query(search="second", search_dialog=dialog)
     second_worker = workers[-1]
     assert len(workers) == 2
     assert dialog.lst_results.count() == 1
@@ -2074,7 +2153,7 @@ def test_superseded_flow_query_callback_cannot_retire_newer_query_authority(
     assert dialog.lst_results.count() == 1
     assert t("status.cloud.flow_query_unavailable") in dialog.lst_results.item(0).text()
 
-    dialog.search_all()
+    assert window._v2_request_flow_query(search="second", search_dialog=dialog)
     assert len(workers) == 3
     retry_worker = workers[-1]
     assert retry_worker is not second_worker
@@ -2265,12 +2344,989 @@ def test_flow_first_page_prefetches_verified_complete_cache_and_paints_once(
     assert window._v2_data_state_progress.isHidden()
 
 
-def test_preference_sse_retires_old_prefetch_without_revision_regression(
+def test_incomplete_flow_load_starts_prefetch_after_persisted_filter_query(
     loaded_window,
     qapp,
     monkeypatch,
 ) -> None:
-    """Same-generation preference authority supersedes a queued prefetch."""
+    """A persisted filter may advance the foreground generation, not drop cache fill."""
+
+    from costflow.app.controllers import cloud_authority as cloud_authority_module
+
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _envelope(scope, marker="base-first-page")})
+    runtime.load_authoritative_page = lambda *_args, **_kwargs: None
+    runtime.load_cached_complete_snapshot = lambda *_args, **_kwargs: None
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+
+    state = window._v2_cloud_authority_state
+    first = state.current(scope)
+    display = window._v2_cloud_financial_display
+    paged = replace(
+        first,
+        next_cursor="cursor-2",
+        has_more=True,
+        total_count=2,
+        base_total_count=2,
+    )
+    generation = state.begin(scope)
+    state.restore(scope, paged, generation=generation)
+    window._v2_cloud_flow_scope = scope
+    window._v2_cloud_flow_generation = generation
+    window._v2_grid_header_filters = {
+        "include_in_dynamic": HeaderFilterSpec(
+            column_key="include_in_dynamic",
+            selected_values={"是"},
+        )
+    }
+    monkeypatch.setattr(
+        window,
+        "_v2_cloud_financial_binding",
+        lambda *_args, **_kwargs: (display, None),
+    )
+    monkeypatch.setattr(window, "_v2_ensure_cloud_change_listener", lambda *_args: None)
+
+    class _Signal:
+        def __init__(self) -> None:
+            self.callbacks = []
+
+        def connect(self, callback) -> None:
+            self.callbacks.append(callback)
+
+    query_workers = []
+    prefetch_workers = []
+
+    class _QueryWorker:
+        def __init__(self, **kwargs) -> None:
+            self._generation = kwargs["generation"]
+            self._cursor = kwargs["cursor"]
+            self.loaded = _Signal()
+            self.failed = _Signal()
+            self.finished = _Signal()
+            self.cancelled = False
+            query_workers.append(self)
+
+        def start(self) -> None:
+            return None
+
+        def isRunning(self) -> bool:  # noqa: N802 - Qt-compatible fake
+            return not self.cancelled
+
+        def cancel(self) -> None:
+            self.cancelled = True
+
+    class _PrefetchWorker:
+        def __init__(self, **kwargs) -> None:
+            self._generation = kwargs["generation"]
+            self._base_snapshot = kwargs["base_snapshot"]
+            self.progress = _Signal()
+            self.loaded = _Signal()
+            self.failed = _Signal()
+            self.finished = _Signal()
+            self.cancelled = False
+            prefetch_workers.append(self)
+
+        def start(self) -> None:
+            return None
+
+        def isRunning(self) -> bool:  # noqa: N802 - Qt-compatible fake
+            return not self.cancelled
+
+        def cancel(self) -> None:
+            self.cancelled = True
+
+    monkeypatch.setattr(cloud_authority_module, "CloudSnapshotWorker", _QueryWorker)
+    monkeypatch.setattr(
+        cloud_authority_module,
+        "CloudFlowPrefetchWorker",
+        _PrefetchWorker,
+    )
+
+    window._v2_on_authoritative_view_loaded(generation, scope, paged)
+
+    assert len(query_workers) == 1
+    assert len(prefetch_workers) == 1
+    query = query_workers[0]
+    prefetch = prefetch_workers[0]
+    assert query._generation > generation
+    assert prefetch._generation == query._generation
+    assert prefetch._base_snapshot is window._v2_cloud_flow_base_snapshot
+    assert window._v2_cloud_flow_prefetch_worker is prefetch
+
+
+def test_flow_query_keeps_same_revision_prefetch_and_does_not_replace_query_surface(
+    loaded_window,
+    qapp,
+    monkeypatch,
+) -> None:
+    """A server query and the base-cache fill own independent UI terminals."""
+
+    from costflow.app.controllers import cloud_authority as cloud_authority_module
+
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _envelope(scope, marker="base-first-page")})
+    runtime.load_authoritative_page = lambda *_args, **_kwargs: None
+    runtime.load_cached_complete_snapshot = lambda *_args, **_kwargs: None
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+
+    state = window._v2_cloud_authority_state
+    generation = window._v2_cloud_flow_generation
+    first = state.current(scope)
+    paged = replace(
+        first,
+        next_cursor="cursor-2",
+        has_more=True,
+        total_count=2,
+        base_total_count=2,
+    )
+    state.restore(scope, paged, generation=generation)
+    window._v2_cloud_snapshot = paged
+    window._v2_cloud_flow_base_snapshot = paged
+    window._v2_cloud_flow_base_rows = list(window._v2_base_grid_rows)
+    window._v2_cloud_flow_base_next_cursor = "cursor-2"
+    window._v2_cloud_flow_base_total_count = 2
+    window._v2_cloud_flow_base_verified_complete = False
+
+    class _Signal:
+        def __init__(self) -> None:
+            self.callbacks = []
+
+        def connect(self, callback) -> None:
+            self.callbacks.append(callback)
+
+        def emit(self, *args) -> None:
+            for callback in tuple(self.callbacks):
+                callback(*args)
+
+    prefetch_workers = []
+    query_workers = []
+
+    class _PrefetchWorker:
+        def __init__(self, **kwargs) -> None:
+            self._generation = kwargs["generation"]
+            self._scope = kwargs["scope"]
+            self.progress = _Signal()
+            self.loaded = _Signal()
+            self.failed = _Signal()
+            self.finished = _Signal()
+            self.cancelled = False
+            prefetch_workers.append(self)
+
+        def start(self) -> None:
+            return None
+
+        def isRunning(self) -> bool:  # noqa: N802 - Qt-compatible fake
+            return not self.cancelled
+
+        def cancel(self) -> None:
+            self.cancelled = True
+
+    class _QueryWorker:
+        def __init__(self, **kwargs) -> None:
+            self._generation = kwargs["generation"]
+            self._scope = kwargs["scope"]
+            self._cursor = kwargs["cursor"]
+            self.loaded = _Signal()
+            self.failed = _Signal()
+            self.finished = _Signal()
+            self.cancelled = False
+            query_workers.append(self)
+
+        def start(self) -> None:
+            return None
+
+        def isRunning(self) -> bool:  # noqa: N802 - Qt-compatible fake
+            return not self.cancelled
+
+        def cancel(self) -> None:
+            self.cancelled = True
+
+    monkeypatch.setattr(
+        cloud_authority_module,
+        "CloudFlowPrefetchWorker",
+        _PrefetchWorker,
+    )
+    monkeypatch.setattr(cloud_authority_module, "CloudSnapshotWorker", _QueryWorker)
+
+    assert window._v2_start_flow_prefetch(scope, generation, paged)
+    prefetch = prefetch_workers[-1]
+    query_surface = [row.row_id for row in window._v2_dyn_grid.grid_model().rows()]
+
+    assert window._v2_request_flow_query(search="needle")
+    query = query_workers[-1]
+    query_hash = window._v2_cloud_flow_pending_query_hash
+    assert window._v2_cloud_snapshot_worker is query
+    assert prefetch.cancelled is False
+    assert window._v2_cloud_flow_prefetch_worker is prefetch
+
+    from costflow.services.cloud_runtime import (
+        canonical_content_hash,
+        canonical_flow_content_hash,
+    )
+
+    second_row = _row("flow-2", values={"flow_detail": "needle"})
+    complete_rows = (*paged.rows, second_row)
+    complete_hash = canonical_flow_content_hash(complete_rows)
+    complete_footer_identity = {
+        "schema_version": "flow_footer.v1",
+        "projection_revision": paged.revision,
+        "scope_hash": "base-scope",
+        "query_hash": "",
+        "total_count": 2,
+        "result_content_hash": complete_hash,
+        "values": {"flow_amount": 0.0, "split_amount": 0.0},
+    }
+    complete_presentation = copy.deepcopy(paged.presentation)
+    complete_presentation["metadata"]["authoritative_footer"] = {
+        **complete_footer_identity,
+        "content_hash": canonical_content_hash(complete_footer_identity),
+    }
+    complete = replace(
+        paged,
+        rows=complete_rows,
+        presentation=complete_presentation,
+        next_cursor="",
+        has_more=False,
+        result_content_hash=complete_hash,
+        full_content_hash=complete_hash,
+    )
+    prefetch.loaded.emit(generation, scope, complete)
+
+    assert window._v2_flow_base_is_complete()
+    assert [row.row_id for row in window._v2_dyn_grid.grid_model().rows()] == query_surface
+    assert window._v2_cloud_snapshot_worker is query
+    assert query.cancelled is False
+
+    result_hash = canonical_flow_content_hash([second_row])
+    footer_identity = {
+        "schema_version": "flow_footer.v1",
+        "projection_revision": paged.revision,
+        "scope_hash": "query-scope",
+        "query_hash": query_hash,
+        "total_count": 1,
+        "result_content_hash": result_hash,
+        "values": {"flow_amount": 0.0, "split_amount": 0.0},
+    }
+    presentation = copy.deepcopy(paged.presentation)
+    presentation["metadata"]["authoritative_footer"] = {
+        **footer_identity,
+        "content_hash": canonical_content_hash(footer_identity),
+    }
+    query_snapshot = replace(
+        paged,
+        rows=(second_row,),
+        presentation=presentation,
+        page_cursor=query._cursor,
+        next_cursor="",
+        has_more=False,
+        total_count=1,
+        query_hash=query_hash,
+        logical_hash=result_hash,
+        result_content_hash=result_hash,
+    )
+    state.restore(scope, query_snapshot, generation=query._generation)
+    query.loaded.emit(query._generation, scope, query_snapshot)
+
+    assert window._v2_cloud_flow_pending_query_cursor == ""
+    assert window._v2_cloud_flow_query_hash == query_hash
+    assert [
+        str(row.raw_cells.get("_canonical_row_id") or row.row_id)
+        for row in window._v2_dyn_grid.grid_model().rows()
+        if not row.is_group
+    ] == ["flow-2"]
+
+    # A second search after the cache fill must leave query A's subset and
+    # scan the complete verified base, where only flow-1 contains this text.
+    from costflow.views.app_widgets import SearchDialog
+
+    dialog = SearchDialog(window)
+    dialog.txt_query.setText("base-first-page")
+    dialog.search_all()
+    assert _wait_until(qapp, lambda: bool(dialog.matches))
+    assert window._v2_cloud_flow_query_hash == ""
+    assert {
+        str(row.raw_cells.get("_canonical_row_id") or row.row_id)
+        for row in window._v2_dyn_grid.grid_model().rows()
+        if not row.is_group
+    } == {"flow-row", "flow-2"}
+    dialog.close()
+
+    # The same transition applies to panel/header filters: re-establish query
+    # A's surface, then select a value present only in the completed base.
+    from costflow.views.excel_header_menu import HeaderFilterSpec
+
+    window._v2_cloud_flow_pending_query_hash = query_hash
+    window._v2_on_authoritative_flow_query_loaded(query_snapshot)
+    assert window._v2_cloud_flow_query_hash == query_hash
+    window._v2_grid_header_filters = {
+        "flow_detail": HeaderFilterSpec(
+            column_key="flow_detail",
+            selected_values={"base-first-page"},
+        )
+    }
+    assert window._v2_apply_cloud_filters_locally()
+    assert window._v2_cloud_flow_query_hash == ""
+    assert [
+        str(row.raw_cells.get("_canonical_row_id") or row.row_id)
+        for row in window._v2_dyn_grid.grid_model().rows()
+        if not row.is_group
+    ] == ["flow-row"]
+
+
+def test_flow_query_failure_uses_complete_base_that_finished_during_request(
+    loaded_window,
+    qapp,
+) -> None:
+    """A late server failure must not strand a search once local authority is complete."""
+
+    from costflow.views.app_widgets import SearchDialog
+
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _envelope(scope, marker="local needle")})
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, window._v2_flow_base_is_complete)
+
+    class _Worker:
+        def __init__(self) -> None:
+            self.cancelled = False
+
+        def isRunning(self) -> bool:  # noqa: N802 - Qt-compatible fake
+            return True
+
+        def cancel(self) -> None:
+            self.cancelled = True
+
+    state = window._v2_cloud_authority_state
+    generation = state.begin(scope)
+    window._v2_cloud_flow_generation = generation
+    worker = _Worker()
+    token = "fq1.query-token"
+    query_hash = "query-hash"
+    worker._state = state
+    worker._scope = scope
+    worker._generation = generation
+    worker._cursor = token
+    worker._query_first_page = True
+    dialog = SearchDialog(window)
+    dialog.txt_query.setText("local needle")
+    window._v2_cloud_snapshot_worker = worker
+    window._v2_cloud_flow_pending_query_cursor = token
+    window._v2_cloud_flow_pending_query_hash = query_hash
+    window._v2_cloud_flow_search_dialog = dialog
+    window._v2_cloud_flow_search_query = "local needle"
+
+    window._v2_on_flow_query_request_failed(
+        worker,
+        state,
+        window._v2_cloud_transport_epoch,
+        token,
+        query_hash,
+        generation,
+        scope,
+        OSError("late transient query failure"),
+    )
+    qapp.processEvents()
+
+    assert window._v2_cloud_snapshot_worker is None
+    assert window._v2_cloud_flow_pending_query_cursor == ""
+    assert window._v2_cloud_flow_pending_query_hash == ""
+    assert dialog.matches
+    assert all(
+        t("status.cloud.flow_query_unavailable") not in dialog.lst_results.item(index).text()
+        for index in range(dialog.lst_results.count())
+    )
+    dialog.close()
+
+
+def test_query_continuation_is_not_discarded_when_base_prefetch_finishes_first(
+    loaded_window,
+    qapp,
+    monkeypatch,
+) -> None:
+    """Complete base authority must not swallow a live query's next page."""
+
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _envelope(scope, marker="base row")})
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, window._v2_flow_base_is_complete)
+
+    state = window._v2_cloud_authority_state
+    generation = state.begin(scope)
+    base = window._v2_cloud_flow_base_snapshot
+    query_first = replace(
+        base,
+        page_cursor="fq1.query",
+        next_cursor="fq2.query",
+        has_more=True,
+        total_count=2,
+        logical_hash="query-logical",
+        query_hash="query-hash",
+        base_total_count=base.total_count,
+        base_logical_hash=base.logical_hash,
+    )
+    state.restore(scope, query_first, generation=generation)
+    window._v2_cloud_snapshot = query_first
+    window._v2_cloud_flow_generation = generation
+    window._v2_cloud_flow_query_hash = "query-hash"
+    window._v2_cloud_flow_pending_cursor = "fq2.query"
+    window._v2_cloud_flow_pending_query_cursor = ""
+    query_page = replace(
+        query_first,
+        rows=(),
+        page_cursor="fq2.query",
+        next_cursor="",
+        has_more=False,
+    )
+    dispatched = []
+    monkeypatch.setattr(
+        window,
+        "_v2_on_authoritative_flow_page_loaded",
+        lambda snapshot: dispatched.append(snapshot),
+    )
+
+    window._v2_on_authoritative_view_loaded(generation, scope, query_page)
+    assert dispatched == [query_page]
+
+    # The stale ordinary-page case that motivated the guard remains ignored.
+    dispatched.clear()
+    ordinary_page = replace(query_page, query_hash="")
+    window._v2_on_authoritative_view_loaded(generation, scope, ordinary_page)
+    assert dispatched == []
+
+
+def test_restoring_flow_base_retires_queued_query_continuation(
+    loaded_window,
+    qapp,
+) -> None:
+    """A queued fq2 terminal cannot overwrite a user-restored full base."""
+
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _envelope(scope, marker="base row")})
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, window._v2_flow_base_is_complete)
+
+    state = window._v2_cloud_authority_state
+    base = window._v2_cloud_flow_base_snapshot
+    old_generation = state.begin(scope)
+    query = replace(
+        base,
+        page_cursor="fq1.query",
+        next_cursor="fq2.query",
+        has_more=True,
+        query_hash="query-hash",
+    )
+    state.restore(scope, query, generation=old_generation)
+    window._v2_cloud_snapshot = query
+    window._v2_cloud_flow_generation = old_generation
+    window._v2_cloud_flow_query_hash = "query-hash"
+    window._v2_cloud_flow_pending_cursor = "fq2.query"
+
+    class _Worker:
+        def __init__(self) -> None:
+            self.cancelled = False
+
+        def cancel(self) -> None:
+            self.cancelled = True
+
+    worker = _Worker()
+    window._v2_cloud_snapshot_worker = worker
+    request_epoch = window._v2_cloud_transport_epoch
+
+    assert window._v2_restore_flow_base_page()
+    replacement_generation = window._v2_cloud_flow_generation
+    assert replacement_generation > old_generation
+    assert worker.cancelled is True
+    assert window._v2_cloud_snapshot_worker is None
+    assert window._v2_cloud_flow_pending_cursor == ""
+    assert window._v2_cloud_snapshot is base
+    assert state.current(scope) is base
+
+    window._v2_on_flow_page_request_loaded(
+        worker,
+        state,
+        request_epoch,
+        "fq2.query",
+        "query-hash",
+        old_generation,
+        scope,
+        SimpleNamespace(),
+    )
+    window._v2_on_flow_page_request_failed(
+        worker,
+        state,
+        request_epoch,
+        "fq2.query",
+        "query-hash",
+        old_generation,
+        scope,
+        RuntimeError("queued stale failure"),
+    )
+    assert window._v2_cloud_flow_generation == replacement_generation
+    assert window._v2_cloud_snapshot is base
+    assert state.current(scope) is base
+
+
+def test_query_continuation_failure_restores_base_and_finishes_search(
+    loaded_window,
+    qapp,
+) -> None:
+    """A failed fq2 page is explicit and never scans a partial query result."""
+
+    from costflow.views.app_widgets import SearchDialog
+
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _envelope(scope, marker="base row")})
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, window._v2_flow_base_is_complete)
+
+    state = window._v2_cloud_authority_state
+    base = window._v2_cloud_flow_base_snapshot
+    window._v2_cloud_flow_base_verified_complete = False
+    generation = state.begin(scope)
+    query = replace(
+        base,
+        page_cursor="fq1.query",
+        next_cursor="fq2.query",
+        has_more=True,
+        query_hash="query-hash",
+    )
+    state.restore(scope, query, generation=generation)
+    window._v2_cloud_snapshot = query
+    window._v2_cloud_flow_generation = generation
+    window._v2_cloud_flow_query_hash = "query-hash"
+    window._v2_cloud_flow_pending_cursor = "fq2.query"
+    window._v2_cloud_flow_load_all = True
+    dialog = SearchDialog(window)
+    dialog.txt_query.setText("needle")
+    dialog._authoritative_search_ready_query = "needle"
+    window._v2_cloud_flow_search_dialog = dialog
+    window._v2_cloud_flow_search_query = "needle"
+
+    class _Worker:
+        def cancel(self) -> None:
+            return None
+
+    worker = _Worker()
+    window._v2_cloud_snapshot_worker = worker
+    window._v2_on_flow_page_request_failed(
+        worker,
+        state,
+        window._v2_cloud_transport_epoch,
+        "fq2.query",
+        "query-hash",
+        generation,
+        scope,
+        RuntimeError("continuation transport failed"),
+    )
+
+    assert window._v2_cloud_snapshot_worker is None
+    assert window._v2_cloud_snapshot is base
+    assert window._v2_cloud_flow_query_hash == ""
+    assert window._v2_cloud_flow_pending_cursor == ""
+    assert dialog.matches == []
+    assert dialog.txt_query.isEnabled()
+    assert dialog.btn_search.isEnabled()
+    assert t("status.cloud.flow_query_unavailable") in dialog.lst_results.item(0).text()
+    dialog.close()
+
+
+@pytest.mark.parametrize("failure_kind", ["permission", "verification"])
+def test_nontransient_flow_query_failure_never_restores_old_complete_base(
+    loaded_window,
+    qapp,
+    failure_kind,
+) -> None:
+    """A 403 or invalid candidate must fail closed even after prefetch completes."""
+
+    from costflow.services.cloud_runtime import CloudRuntimeError
+    from costflow.services.cloud_view_authority import SnapshotValidationError
+    from costflow.views.app_widgets import SearchDialog
+
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _envelope(scope, marker="old verified base")})
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, window._v2_flow_base_is_complete)
+
+    state = window._v2_cloud_authority_state
+    generation = state.begin(scope)
+    window._v2_cloud_flow_generation = generation
+    token = "fq1.denied-query"
+    query_hash = "denied-query-hash"
+
+    class _Worker:
+        def __init__(self) -> None:
+            self._state = state
+            self._scope = scope
+            self._generation = generation
+            self._cursor = token
+            self._query_first_page = True
+
+        @staticmethod
+        def isRunning() -> bool:  # noqa: N802 - Qt-compatible fake
+            return True
+
+        @staticmethod
+        def cancel() -> None:
+            return None
+
+    worker = _Worker()
+    dialog = SearchDialog(window)
+    dialog.txt_query.setText("needle")
+    window._v2_cloud_snapshot_worker = worker
+    window._v2_cloud_flow_pending_query_cursor = token
+    window._v2_cloud_flow_pending_query_hash = query_hash
+    window._v2_cloud_flow_search_dialog = dialog
+    window._v2_cloud_flow_search_query = "needle"
+    if failure_kind == "permission":
+        error = CloudRuntimeError("business permission denied")
+        error.status_code = 403
+        error.code = "business_permission_denied"
+    else:
+        error = SnapshotValidationError("query candidate is invalid")
+
+    window._v2_on_flow_query_request_failed(
+        worker,
+        state,
+        window._v2_cloud_transport_epoch,
+        token,
+        query_hash,
+        generation,
+        scope,
+        error,
+    )
+    qapp.processEvents()
+
+    assert state.current(scope) is None
+    assert window._v2_cloud_snapshot is None
+    assert window._v2_base_grid_rows == []
+    assert dialog.matches == []
+    assert dialog.txt_query.isEnabled()
+    assert dialog.btn_search.isEnabled()
+    dialog.close()
+
+
+def test_flow_prefetch_failure_does_not_replace_active_query_state(
+    loaded_window,
+    monkeypatch,
+) -> None:
+    """An ancillary cache failure must not overwrite query-owned feedback."""
+
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    window._v2_view_mode = ViewMode.FLOW
+    window._v2_cloud_flow_query_hash = "active-query"
+    window._v2_cloud_flow_pending_query_hash = "pending-query"
+    banners = []
+    monkeypatch.setattr(
+        window,
+        "_v2_set_data_state_banner",
+        lambda *args, **kwargs: banners.append((args, kwargs)),
+    )
+
+    window._v2_on_flow_prefetch_failed(
+        1,
+        scope,
+        RuntimeError("background cache failed"),
+    )
+
+    assert banners == []
+    assert window._v2_cloud_flow_query_hash == "active-query"
+    assert window._v2_cloud_flow_pending_query_hash == "pending-query"
+
+
+def test_flow_prefetch_auth_failure_is_never_hidden_by_active_query(
+    loaded_window,
+    monkeypatch,
+) -> None:
+    from costflow.services.cloud_runtime import CloudRuntimeAuthError
+    from costflow.views.app_widgets import SearchDialog
+
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    window._v2_view_mode = ViewMode.FLOW
+    window._v2_cloud_flow_query_hash = "active-query"
+    window._v2_cloud_flow_pending_query_hash = "pending-query"
+    window._v2_cloud_flow_pending_query_cursor = "fq1.pending-query"
+    dialog = SearchDialog(window)
+    dialog.txt_query.setText("needle")
+    window._v2_cloud_flow_search_dialog = dialog
+    window._v2_cloud_flow_search_query = "needle"
+    query_worker = SimpleNamespace(cancelled=False)
+
+    def cancel_query() -> None:
+        query_worker.cancelled = True
+
+    query_worker.cancel = cancel_query
+    window._v2_cloud_snapshot_worker = query_worker
+    auth_failures = []
+    banners = []
+    monkeypatch.setattr(
+        window,
+        "_v2_handle_cloud_auth_failure",
+        lambda error: auth_failures.append(error),
+    )
+    monkeypatch.setattr(
+        window,
+        "_v2_set_data_state_banner",
+        lambda *args, **kwargs: banners.append((args, kwargs)),
+    )
+    error = CloudRuntimeAuthError("session revoked", code="session_revoked")
+
+    window._v2_on_flow_prefetch_failed(1, scope, error)
+
+    assert auth_failures == [error]
+    assert banners == []
+    assert query_worker.cancelled is True
+    assert window._v2_cloud_snapshot_worker is None
+    assert dialog.txt_query.isEnabled()
+    assert dialog.btn_search.isEnabled()
+    assert t("status.cloud.flow_query_unavailable") in dialog.lst_results.item(0).text()
+    dialog.close()
+
+
+@pytest.mark.parametrize("failure_kind", ["permission", "validation"])
+def test_flow_prefetch_authority_failure_invalidates_active_query_authority(
+    loaded_window,
+    qapp,
+    failure_kind,
+) -> None:
+    from costflow.services.cloud_runtime import CloudRuntimeError
+    from costflow.services.cloud_view_authority import SnapshotValidationError
+    from costflow.views.app_widgets import SearchDialog
+
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _envelope(scope, marker="old authorized row")})
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    state = window._v2_cloud_authority_state
+    old_prefetch_generation = window._v2_cloud_flow_generation
+    query_generation = state.begin(scope)
+    window._v2_cloud_flow_generation = query_generation
+    window._v2_cloud_flow_query_hash = "active-query"
+    window._v2_cloud_flow_pending_query_hash = "pending-query"
+    window._v2_cloud_flow_pending_query_cursor = "fq1.pending-query"
+    dialog = SearchDialog(window)
+    dialog.txt_query.setText("needle")
+    window._v2_cloud_flow_search_dialog = dialog
+    window._v2_cloud_flow_search_query = "needle"
+    query_worker = SimpleNamespace(cancelled=False)
+
+    def cancel_query() -> None:
+        query_worker.cancelled = True
+
+    query_worker.cancel = cancel_query
+    window._v2_cloud_snapshot_worker = query_worker
+    if failure_kind == "permission":
+        error = CloudRuntimeError("business permission denied")
+        error.status_code = 403
+        error.code = "business_permission_denied"
+    else:
+        error = SnapshotValidationError("prefetch content hash mismatch")
+
+    window._v2_on_flow_prefetch_failed(
+        old_prefetch_generation,
+        scope,
+        error,
+    )
+
+    assert state.current(scope) is None
+    assert window._v2_cloud_snapshot is None
+    assert window._v2_base_grid_rows == []
+    assert query_worker.cancelled is True
+    assert window._v2_cloud_snapshot_worker is None
+    assert dialog.txt_query.isEnabled()
+    assert dialog.btn_search.isEnabled()
+    assert t("status.cloud.flow_query_unavailable") in dialog.lst_results.item(0).text()
+    dialog.close()
+
+
+def test_query_active_prefetch_terminal_clears_only_owned_cache_progress(
+    loaded_window,
+    monkeypatch,
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    window._v2_view_mode = ViewMode.FLOW
+    window._v2_cloud_flow_query_hash = "active-query"
+    window._v2_cloud_flow_prefetch_banner_active = True
+    banners = []
+    monkeypatch.setattr(
+        window,
+        "_v2_set_data_state_banner",
+        lambda *args, **kwargs: banners.append((args, kwargs)),
+    )
+
+    window._v2_on_flow_prefetch_failed(
+        1,
+        scope,
+        RuntimeError("ancillary cache failed"),
+    )
+
+    assert banners == [(('',), {})]
+    assert window._v2_cloud_flow_query_hash == "active-query"
+
+
+def test_complete_flow_reread_runs_deferred_value_enumeration_action(
+    loaded_window,
+    qapp,
+) -> None:
+    """A complete SSE replacement replays a filter-menu action exactly once."""
+
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _envelope(scope, marker="complete-replacement")})
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, window._v2_flow_base_is_complete)
+
+    complete = window._v2_cloud_snapshot
+    state = window._v2_cloud_authority_state
+    actions = []
+    assert window._v2_flow_base_is_complete()
+    window._v2_cloud_loading_scope = scope
+    assert window._v2_require_complete_flow(lambda: actions.append("opened"))
+    assert actions == []
+
+    generation = state.begin(scope)
+    state.restore(scope, complete, generation=generation)
+    window._v2_cloud_flow_generation = generation
+    window._v2_on_authoritative_view_loaded(generation, scope, complete)
+
+    assert _wait_until(qapp, lambda: actions == ["opened"])
+    assert window._v2_cloud_flow_complete_action is None
+
+
+def test_failed_flow_reread_discards_deferred_value_enumeration_action(
+    loaded_window,
+    qapp,
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _envelope(scope, marker="verified-base")})
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    verified = window._v2_cloud_snapshot
+    generation = window._v2_cloud_authority_state.current_generation(scope)
+    assert generation is not None
+    window._v2_cloud_flow_complete_action = lambda: None
+
+    window._v2_on_authoritative_view_failed(
+        generation,
+        scope,
+        ConnectionError("replacement transport failed"),
+    )
+
+    assert window._v2_cloud_snapshot is verified
+    assert window._v2_cloud_flow_complete_action is None
+
+
+@pytest.mark.parametrize("query_active", [False, True])
+def test_preference_sse_retires_old_prefetch_without_revision_regression(
+    loaded_window,
+    qapp,
+    monkeypatch,
+    query_active,
+) -> None:
+    """Preference authority supersedes prefetch with or without a query."""
 
     from costflow.app.controllers import cloud_authority as cloud_authority_module
 
@@ -2302,6 +3358,10 @@ def test_preference_sse_retires_old_prefetch_without_revision_regression(
     )
     state.restore(scope, paged, generation=generation)
     window._v2_cloud_snapshot = paged
+    window._v2_cloud_flow_base_snapshot = paged
+    window._v2_cloud_flow_base_next_cursor = "cursor-2"
+    window._v2_cloud_flow_base_total_count = 2
+    window._v2_cloud_flow_base_verified_complete = False
 
     class _Signal:
         def __init__(self) -> None:
@@ -2350,26 +3410,471 @@ def test_preference_sse_retires_old_prefetch_without_revision_regression(
 
     assert window._v2_start_flow_prefetch(scope, generation, paged)
     old_worker = workers[-1]
-    updated = state.apply_preference_update(
+    old_worker.progress.emit(generation, scope, 1, 2)
+    assert window._v2_cloud_flow_prefetch_banner_active is True
+    assert window._v2_cloud_flow_prefetch_banner_owner is old_worker
+    if query_active:
+        query_generation = state.begin(scope)
+        query_snapshot = replace(
+            paged,
+            page_cursor="fq1.active-query",
+            next_cursor="",
+            has_more=False,
+            query_hash="active-query",
+            base_total_count=paged.total_count,
+            base_logical_hash=paged.logical_hash,
+        )
+        state.restore(scope, query_snapshot, generation=query_generation)
+        window._v2_cloud_snapshot = query_snapshot
+        window._v2_cloud_flow_query_hash = "active-query"
+
+    change_generation = int(window._v2_cloud_change_generation)
+    window._v2_cloud_change_scope = scope
+    window._v2_on_cloud_scope_changed(
+        change_generation,
         scope,
-        preferences={"hidden_keys": ["flow_detail"]},
-        revision="prefs-r2",
-        event_sequence=paged.event_sequence + 1,
+        SimpleNamespace(
+            scope=scope,
+            sequence=paged.event_sequence + 1,
+            event_type="changed",
+            entity_type="user_column_pref",
+            entity_id="flow",
+            revision="prefs-r2",
+            payload={
+                "preferences": {"hidden_keys": ["flow_detail"]},
+                "revision": "prefs-r2",
+            },
+        ),
     )
+    updated = state.current(scope)
     assert updated is not None
-    window._v2_cloud_snapshot = updated
+    assert old_worker.cancelled is True
+    assert len(workers) == 2
+    assert window._v2_cloud_flow_prefetch_banner_active is False
+    assert window._v2_cloud_flow_prefetch_banner_owner is None
 
     old_worker.loaded.emit(generation, scope, replace(paged, next_cursor=""))
     old_worker.failed.emit(generation, scope, RuntimeError("queued stale failure"))
     old_worker.progress.emit(generation, scope, 2, 2)
 
     assert published == []
-    assert old_worker.cancelled is True
     assert len(workers) == 2
     assert window._v2_cloud_flow_prefetch_worker is workers[-1]
     assert state.current(scope) is updated
     assert state.current(scope).preferences_revision == "prefs-r2"
     assert window._v2_cloud_snapshot.preferences_revision == "prefs-r2"
+    assert window._v2_cloud_flow_base_snapshot.preferences_revision == "prefs-r2"
+    assert workers[-1]._generation == state.current_generation(scope)
+
+
+def test_preference_sse_restarts_pending_flow_query_with_new_authority(
+    loaded_window,
+    qapp,
+    monkeypatch,
+) -> None:
+    """A pending query may not publish against the pre-update preference event."""
+
+    from costflow.app.controllers import cloud_authority as cloud_authority_module
+    from costflow.views.app_widgets import SearchDialog
+
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _envelope(scope, marker="authoritative-base")})
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+
+    state = window._v2_cloud_authority_state
+    generation = state.current_generation(scope)
+    assert generation is not None
+    paged = replace(
+        state.current(scope),
+        next_cursor="cursor-2",
+        has_more=True,
+        total_count=2,
+        base_total_count=2,
+    )
+    state.restore(scope, paged, generation=generation)
+    window._v2_cloud_snapshot = paged
+    window._v2_cloud_flow_scope = scope
+    window._v2_cloud_flow_generation = generation
+    window._v2_cloud_flow_base_snapshot = paged
+    window._v2_cloud_flow_base_rows = list(window._v2_base_grid_rows)
+    window._v2_cloud_flow_base_next_cursor = "cursor-2"
+    window._v2_cloud_flow_base_total_count = 2
+    window._v2_cloud_flow_base_logical_hash = paged.logical_hash
+    window._v2_cloud_flow_base_verified_complete = False
+
+    class _Signal:
+        def __init__(self) -> None:
+            self.callbacks = []
+
+        def connect(self, callback) -> None:
+            self.callbacks.append(callback)
+
+        def emit(self, *args) -> None:
+            for callback in tuple(self.callbacks):
+                callback(*args)
+
+    workers = []
+
+    class _QueryWorker:
+        def __init__(self, **kwargs) -> None:
+            self._state = kwargs["state"]
+            self._scope = kwargs["scope"]
+            self._generation = kwargs["generation"]
+            self._cursor = kwargs["cursor"]
+            self._query_first_page = kwargs["query_first_page"]
+            self.expected_event_sequence = kwargs["expected_event_sequence"]
+            self.loaded = _Signal()
+            self.failed = _Signal()
+            self.finished = _Signal()
+            self.cancelled = False
+            workers.append(self)
+
+        def start(self) -> None:
+            return None
+
+        def isRunning(self) -> bool:  # noqa: N802 - Qt-compatible fake
+            return not self.cancelled
+
+        def cancel(self) -> None:
+            self.cancelled = True
+
+    monkeypatch.setattr(cloud_authority_module, "CloudSnapshotWorker", _QueryWorker)
+    dialog = SearchDialog(window)
+    dialog.txt_query.setText("needle")
+    assert window._v2_request_flow_query(search="needle", search_dialog=dialog)
+    old_worker = workers[-1]
+    old_generation = old_worker._generation
+
+    window._v2_cloud_change_scope = scope
+    window._v2_on_cloud_scope_changed(
+        int(window._v2_cloud_change_generation),
+        scope,
+        SimpleNamespace(
+            scope=scope,
+            sequence=paged.event_sequence + 1,
+            event_type="changed",
+            entity_type="user_column_pref",
+            entity_id="flow",
+            revision="prefs-r2",
+            payload={
+                "preferences": {"hidden_keys": ["flow_detail"]},
+                "revision": "prefs-r2",
+            },
+        ),
+    )
+
+    assert len(workers) == 2
+    new_worker = workers[-1]
+    assert old_worker.cancelled is True
+    assert new_worker is window._v2_cloud_snapshot_worker
+    assert new_worker._generation > old_generation
+    assert new_worker.expected_event_sequence == paged.event_sequence + 1
+    assert window._v2_cloud_flow_search_dialog is dialog
+    assert window._v2_cloud_flow_search_query == "needle"
+    assert window._v2_cloud_flow_base_snapshot.preferences_revision == "prefs-r2"
+
+    old_worker.failed.emit(old_generation, scope, RuntimeError("stale query failed"))
+    old_worker.loaded.emit(old_generation, scope, SimpleNamespace())
+    assert window._v2_cloud_snapshot_worker is new_worker
+    assert window._v2_cloud_flow_pending_query_cursor == new_worker._cursor
+    dialog.close()
+
+
+def test_preference_sse_restarts_active_flow_query_continuation(
+    loaded_window,
+    qapp,
+    monkeypatch,
+) -> None:
+    """A preference update retires fq2 and restarts the query from fq1."""
+
+    from costflow.app.controllers import cloud_authority as cloud_authority_module
+    from costflow.views.app_widgets import SearchDialog
+
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _envelope(scope, marker="authoritative-base")})
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+
+    state = window._v2_cloud_authority_state
+    generation = state.current_generation(scope)
+    assert generation is not None
+    paged_base = replace(
+        state.current(scope),
+        next_cursor="base-next",
+        has_more=True,
+        total_count=2,
+        base_total_count=2,
+    )
+    query_snapshot = replace(
+        paged_base,
+        page_cursor="fq1.active",
+        next_cursor="fq2.active",
+        query_hash="active-query",
+        base_logical_hash=paged_base.logical_hash,
+    )
+    state.restore(scope, query_snapshot, generation=generation)
+    window._v2_cloud_snapshot = query_snapshot
+    window._v2_cloud_flow_scope = scope
+    window._v2_cloud_flow_generation = generation
+    window._v2_cloud_flow_base_snapshot = paged_base
+    window._v2_cloud_flow_base_rows = list(window._v2_base_grid_rows)
+    window._v2_cloud_flow_base_next_cursor = "base-next"
+    window._v2_cloud_flow_base_total_count = 2
+    window._v2_cloud_flow_base_logical_hash = paged_base.logical_hash
+    window._v2_cloud_flow_base_verified_complete = False
+    window._v2_cloud_flow_query_hash = "active-query"
+    window._v2_cloud_flow_pending_query_cursor = ""
+    window._v2_cloud_flow_pending_query_hash = ""
+    window._v2_cloud_flow_pending_cursor = "fq2.active"
+
+    class _Signal:
+        def __init__(self) -> None:
+            self.callbacks = []
+
+        def connect(self, callback) -> None:
+            self.callbacks.append(callback)
+
+        def emit(self, *args) -> None:
+            for callback in tuple(self.callbacks):
+                callback(*args)
+
+    workers = []
+
+    class _QueryWorker:
+        def __init__(self, **kwargs) -> None:
+            self._state = kwargs["state"]
+            self._scope = kwargs["scope"]
+            self._generation = kwargs["generation"]
+            self._cursor = kwargs["cursor"]
+            self._query_first_page = kwargs["query_first_page"]
+            self.expected_event_sequence = kwargs["expected_event_sequence"]
+            self.loaded = _Signal()
+            self.failed = _Signal()
+            self.finished = _Signal()
+            self.cancelled = False
+            workers.append(self)
+
+        def start(self) -> None:
+            return None
+
+        def isRunning(self) -> bool:  # noqa: N802 - Qt-compatible fake
+            return not self.cancelled
+
+        def cancel(self) -> None:
+            self.cancelled = True
+
+    monkeypatch.setattr(cloud_authority_module, "CloudSnapshotWorker", _QueryWorker)
+    dialog = SearchDialog(window)
+    dialog.txt_query.setText("needle")
+    window._v2_cloud_flow_search_dialog = dialog
+    window._v2_cloud_flow_search_query = "needle"
+    old_worker = _QueryWorker(
+        state=state,
+        scope=scope,
+        generation=generation,
+        cursor="fq2.active",
+        query_first_page=False,
+        expected_event_sequence=paged_base.event_sequence,
+    )
+    window._v2_cloud_snapshot_worker = old_worker
+
+    window._v2_cloud_change_scope = scope
+    window._v2_on_cloud_scope_changed(
+        int(window._v2_cloud_change_generation),
+        scope,
+        SimpleNamespace(
+            scope=scope,
+            sequence=paged_base.event_sequence + 1,
+            event_type="changed",
+            entity_type="user_column_pref",
+            entity_id="flow",
+            revision="prefs-r2",
+            payload={
+                "preferences": {"hidden_keys": ["flow_detail"]},
+                "revision": "prefs-r2",
+            },
+        ),
+    )
+
+    assert len(workers) == 2
+    new_worker = workers[-1]
+    assert old_worker.cancelled is True
+    assert new_worker is window._v2_cloud_snapshot_worker
+    assert new_worker._query_first_page is True
+    assert new_worker._generation > generation
+    assert new_worker.expected_event_sequence == paged_base.event_sequence + 1
+    assert window._v2_cloud_flow_pending_cursor == ""
+    assert window._v2_cloud_flow_pending_query_cursor == new_worker._cursor
+    assert window._v2_cloud_flow_base_snapshot.preferences_revision == "prefs-r2"
+
+    # A queued fq2 terminal from the retired generation cannot clear fq1.
+    window._v2_on_flow_page_request_failed(
+        old_worker,
+        state,
+        int(window._v2_cloud_transport_epoch),
+        "fq2.active",
+        "active-query",
+        generation,
+        scope,
+        RuntimeError("retired continuation failed"),
+    )
+    assert window._v2_cloud_snapshot_worker is new_worker
+    assert window._v2_cloud_flow_pending_query_cursor == new_worker._cursor
+    dialog.close()
+
+
+def test_preference_sse_restarts_active_base_page_request(
+    loaded_window,
+    qapp,
+    monkeypatch,
+) -> None:
+    """A preference update retires an ordinary page worker before replaying it."""
+
+    from costflow.app.controllers import cloud_authority as cloud_authority_module
+
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _envelope(scope, marker="authoritative-base")})
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+
+    state = window._v2_cloud_authority_state
+    generation = state.current_generation(scope)
+    assert generation is not None
+    paged_base = replace(
+        state.current(scope),
+        next_cursor="cursor-2",
+        has_more=True,
+        total_count=2,
+        base_total_count=2,
+    )
+    state.restore(scope, paged_base, generation=generation)
+    window._v2_cloud_snapshot = paged_base
+    window._v2_cloud_flow_scope = scope
+    window._v2_cloud_flow_generation = generation
+    window._v2_cloud_flow_next_cursor = "cursor-2"
+    window._v2_cloud_flow_logical_hash = paged_base.logical_hash
+    window._v2_cloud_flow_total_count = 2
+    window._v2_cloud_flow_base_snapshot = paged_base
+    window._v2_cloud_flow_base_rows = list(window._v2_base_grid_rows)
+    window._v2_cloud_flow_base_next_cursor = "cursor-2"
+    window._v2_cloud_flow_base_total_count = 2
+    window._v2_cloud_flow_base_logical_hash = paged_base.logical_hash
+    window._v2_cloud_flow_base_verified_complete = False
+    window._v2_cloud_flow_query_hash = ""
+    window._v2_cloud_flow_pending_query_cursor = ""
+    window._v2_cloud_flow_pending_query_hash = ""
+    window._v2_cloud_flow_pending_cursor = "cursor-2"
+    window._v2_cloud_flow_prefetch_worker = None
+
+    class _Signal:
+        def __init__(self) -> None:
+            self.callbacks = []
+
+        def connect(self, callback) -> None:
+            self.callbacks.append(callback)
+
+    workers = []
+
+    class _PageWorker:
+        def __init__(self, **kwargs) -> None:
+            self._state = kwargs["state"]
+            self._scope = kwargs["scope"]
+            self._generation = kwargs["generation"]
+            self._cursor = kwargs["cursor"]
+            self.loaded = _Signal()
+            self.failed = _Signal()
+            self.finished = _Signal()
+            self.cancelled = False
+            workers.append(self)
+
+        def start(self) -> None:
+            return None
+
+        def isRunning(self) -> bool:  # noqa: N802 - Qt-compatible fake
+            return not self.cancelled
+
+        def cancel(self) -> None:
+            self.cancelled = True
+
+    monkeypatch.setattr(cloud_authority_module, "CloudSnapshotWorker", _PageWorker)
+    old_worker = _PageWorker(
+        state=state,
+        scope=scope,
+        generation=generation,
+        cursor="cursor-2",
+    )
+    window._v2_cloud_snapshot_worker = old_worker
+    window._v2_cloud_change_scope = scope
+
+    window._v2_on_cloud_scope_changed(
+        int(window._v2_cloud_change_generation),
+        scope,
+        SimpleNamespace(
+            scope=scope,
+            sequence=paged_base.event_sequence + 1,
+            event_type="changed",
+            entity_type="user_column_pref",
+            entity_id="flow",
+            revision="prefs-r2",
+            payload={
+                "preferences": {"hidden_keys": ["flow_detail"]},
+                "revision": "prefs-r2",
+            },
+        ),
+    )
+
+    assert len(workers) == 2
+    new_worker = workers[-1]
+    assert old_worker.cancelled is True
+    assert new_worker is window._v2_cloud_snapshot_worker
+    assert new_worker._generation == generation
+    assert new_worker._cursor == "cursor-2"
+    assert window._v2_cloud_flow_pending_cursor == "cursor-2"
+    assert state.current(scope).preferences_revision == "prefs-r2"
+
+    window._v2_on_flow_page_request_failed(
+        old_worker,
+        state,
+        int(window._v2_cloud_transport_epoch),
+        "cursor-2",
+        "",
+        generation,
+        scope,
+        RuntimeError("retired base page failed"),
+    )
+    assert window._v2_cloud_snapshot_worker is new_worker
+    assert state.current(scope).preferences_revision == "prefs-r2"
 
 
 def test_same_view_project_scope_uses_exact_cache_or_loads_once(
@@ -2569,6 +4074,8 @@ def test_same_scope_sse_reread_keeps_verified_rows_without_applying_event_payloa
     qapp,
     monkeypatch,
 ) -> None:
+    from costflow.views.app_widgets import SearchDialog
+
     window = loaded_window
     scope = _Scope("acct", "org", "project", "flow")
 
@@ -2614,6 +4121,9 @@ def test_same_scope_sse_reread_keeps_verified_rows_without_applying_event_payloa
     )
     window._v2_cloud_change_generation = 17
     window._v2_cloud_change_scope = scope
+    window._v2_cloud_flow_query_hash = "old-query-surface"
+    dialog = SearchDialog(window)
+    dialog.txt_query.setText("needle")
 
     try:
         window._v2_on_cloud_scope_changed(
@@ -2635,6 +4145,33 @@ def test_same_scope_sse_reread_keeps_verified_rows_without_applying_event_payloa
         assert window._v2_cloud_snapshot is verified_snapshot
         assert tuple(window._v2_dyn_grid.grid_model().rows()) == verified_rows
         assert empty_publications == []
+        refresh_worker = window._v2_cloud_snapshot_worker
+        assert refresh_worker is not None
+        assert window._v2_cloud_authority_state.current(scope) is None
+
+        # Local interactions must wait for the SSE-owned authoritative reread;
+        # they may not cancel it and restore the old complete base under the
+        # replacement generation.
+        assert not window._v2_restore_complete_flow_base_for_local_action()
+        dialog.search_all()
+        assert dialog.lst_results.count() == 1
+        assert dialog.lst_results.item(0).text() != t("search.no_matches")
+        assert window._v2_cloud_flow_deferred_search_dialog is dialog
+        assert not window._v2_request_flow_query(
+            search="needle",
+            search_dialog=dialog,
+        )
+        assert not window._v2_apply_cloud_filters_locally(only_if_active=True)
+        window._v2_grid_header_filters = {
+            "request_no": HeaderFilterSpec(
+                column_key="request_no",
+                selected_values={"REQ-1"},
+            )
+        }
+        window._v2_apply_header_filters()
+        assert window._v2_cloud_snapshot_worker is refresh_worker
+        assert refresh_worker.isRunning()
+        assert window._v2_cloud_authority_state.current(scope) is None
     finally:
         runtime.release_refresh.set()
 
@@ -2643,6 +4180,16 @@ def test_same_scope_sse_reread_keeps_verified_rows_without_applying_event_payloa
         lambda: window.__dict__.get("_v2_cloud_loading_scope") is None,
         timeout=8.0,
     )
+    assert _wait_until(
+        qapp,
+        lambda: (
+            dialog.lst_results.count() == 1
+            and dialog.lst_results.item(0).text() == t("search.no_matches")
+        ),
+        timeout=8.0,
+    )
+    assert window._v2_cloud_flow_deferred_search_dialog is None
+    dialog.close()
 
 
 def test_cloud_grid_fails_closed_when_financial_contract_is_missing(
@@ -7019,8 +8566,21 @@ def test_hierarchical_flow_continuation_rebuilds_verified_cumulative_snapshot(
     loaded_window._v2_cloud_snapshot = current
     loaded_window._v2_base_grid_rows = list(first_grid_rows)
     loaded_window._v2_cloud_row_metadata = first_metadata
+    state = CloudAuthorityState()
+    generation = state.begin(scope)
+    state.restore(scope, current, generation=generation)
+    loaded_window._v2_cloud_authority_state = state
+    loaded_window._v2_cloud_flow_scope = scope
+    loaded_window._v2_cloud_flow_generation = generation
+    loaded_window._v2_cloud_flow_pending_cursor = "cursor-2"
     loaded_window._v2_cloud_flow_total_count = 3
     loaded_window._v2_cloud_flow_logical_hash = "logical-r1"
+    loaded_window._v2_cloud_flow_base_snapshot = current
+    loaded_window._v2_cloud_flow_base_rows = list(first_grid_rows)
+    loaded_window._v2_cloud_flow_base_next_cursor = "cursor-2"
+    loaded_window._v2_cloud_flow_base_total_count = 3
+    loaded_window._v2_cloud_flow_base_logical_hash = "logical-r1"
+    loaded_window._v2_cloud_flow_base_verified_complete = False
     loaded_window._v2_cloud_flow_load_all = False
     monkeypatch.setattr(
         loaded_window,
@@ -7033,6 +8593,12 @@ def test_hierarchical_flow_continuation_rebuilds_verified_cumulative_snapshot(
     loaded_window._v2_on_authoritative_flow_page_loaded(page)
 
     assert loaded_window._v2_cloud_snapshot.rows == all_rows
+    assert state.current(scope) is loaded_window._v2_cloud_snapshot
+    assert loaded_window._v2_cloud_flow_base_snapshot is loaded_window._v2_cloud_snapshot
+    assert loaded_window._v2_cloud_flow_pending_cursor == ""
+    assert loaded_window._v2_cloud_flow_next_cursor == ""
+    assert loaded_window._v2_cloud_flow_base_next_cursor == ""
+    assert loaded_window._v2_cloud_flow_base_verified_complete is True
     assert loaded_window._v2_dyn_grid.grid_model().rowCount() == 3
     assert [row.row_id for row in loaded_window._v2_base_grid_rows] == [
         "group-1",

@@ -969,15 +969,16 @@ class GridInteractionMixin:
         )
         return False
 
-    def _v2_grid_context_stub(self, row_id, col_key, global_pos):
+    def _v2_grid_context_stub(self, row_id, col_key, global_pos, *, grid=None):
         """Phase 11+ — unified right-click menu for the main v2 grid."""
+        target_grid = grid if grid is not None else self._v2_dyn_grid
         extra = self._v2_build_grid_context_extra_sections(
             row_id,
             col_key,
-            grid=self._v2_dyn_grid,
+            grid=target_grid,
         )
         self._v2_show_standard_grid_context_menu(
-            self._v2_dyn_grid,
+            target_grid,
             row_id,
             col_key,
             global_pos,

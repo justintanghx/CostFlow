@@ -47,15 +47,25 @@ VIEW_SOURCE_KEYS = {
     "off_process_cost": (PROJECT_SOURCE, VENDOR_SOURCE, COST_CODE_SOURCE),
 }
 
-_UNAVAILABLE_MESSAGES = {
-    PROJECT_SOURCE: "Project candidate source unavailable",
-    VENDOR_SOURCE: "Supplier candidate source unavailable",
-    COST_CODE_SOURCE: "Cost Code candidate source unavailable",
+_UNAVAILABLE_MESSAGE_KEYS = {
+    PROJECT_SOURCE: "grid.dropdown.candidates.project.unavailable",
+    VENDOR_SOURCE: "grid.dropdown.candidates.supplier.unavailable",
+    COST_CODE_SOURCE: "grid.dropdown.candidates.cost_code.unavailable",
 }
-_EMPTY_MESSAGES = {
-    PROJECT_SOURCE: "No project candidates are configured",
-    VENDOR_SOURCE: "No supplier candidates are configured",
-    COST_CODE_SOURCE: "No Cost Code candidates are configured",
+_EMPTY_MESSAGE_KEYS = {
+    PROJECT_SOURCE: "grid.dropdown.candidates.project.empty",
+    VENDOR_SOURCE: "grid.dropdown.candidates.supplier.empty",
+    COST_CODE_SOURCE: "grid.dropdown.candidates.cost_code.empty",
+}
+_LEGACY_MESSAGE_KEYS = {
+    "Project candidate source unavailable": _UNAVAILABLE_MESSAGE_KEYS[PROJECT_SOURCE],
+    "Supplier candidate source unavailable": _UNAVAILABLE_MESSAGE_KEYS[VENDOR_SOURCE],
+    "Cost Code candidate source unavailable": _UNAVAILABLE_MESSAGE_KEYS[COST_CODE_SOURCE],
+    "Candidate source unavailable": "grid.dropdown.candidates.unavailable",
+    "No project candidates are configured": _EMPTY_MESSAGE_KEYS[PROJECT_SOURCE],
+    "No supplier candidates are configured": _EMPTY_MESSAGE_KEYS[VENDOR_SOURCE],
+    "No Cost Code candidates are configured": _EMPTY_MESSAGE_KEYS[COST_CODE_SOURCE],
+    "No candidates are configured": "grid.dropdown.candidates.empty",
 }
 
 
@@ -70,7 +80,7 @@ class DropdownCandidateSource:
     source_key: str
     state: str
     options: tuple[DropdownCandidate, ...]
-    message: str = ""
+    message_key: str = ""
     revision: str = ""
 
 
@@ -82,12 +92,22 @@ def source_keys_for_view(view_key: object) -> tuple[str, ...]:
     return VIEW_SOURCE_KEYS.get(str(view_key or "").strip(), ())
 
 
-def unavailable_source_payload(source_key: str, *, message: str = "") -> dict[str, Any]:
+def unavailable_source_payload(
+    source_key: str,
+    *,
+    message_key: str = "",
+) -> dict[str, Any]:
     return {
         "state": UNAVAILABLE,
         "options": [],
         "revision": "",
-        "message": str(message or _UNAVAILABLE_MESSAGES.get(source_key, "Candidate source unavailable")),
+        "message_key": str(
+            message_key
+            or _UNAVAILABLE_MESSAGE_KEYS.get(
+                source_key,
+                "grid.dropdown.candidates.unavailable",
+            )
+        ),
     }
 
 
@@ -111,7 +131,10 @@ def build_candidate_source_payload(
             "state": READY_EMPTY,
             "options": [],
             "revision": str(revision or ""),
-            "message": _EMPTY_MESSAGES.get(source_key, "No candidates are configured"),
+            "message_key": _EMPTY_MESSAGE_KEYS.get(
+                source_key,
+                "grid.dropdown.candidates.empty",
+            ),
         }
 
     options: list[dict[str, str]] = []
@@ -139,13 +162,16 @@ def build_candidate_source_payload(
             "state": READY_EMPTY,
             "options": [],
             "revision": str(revision or ""),
-            "message": _EMPTY_MESSAGES.get(source_key, "No candidates are configured"),
+            "message_key": _EMPTY_MESSAGE_KEYS.get(
+                source_key,
+                "grid.dropdown.candidates.empty",
+            ),
         }
     return {
         "state": READY,
         "options": options,
         "revision": str(revision or ""),
-        "message": "",
+        "message_key": "",
     }
 
 
@@ -164,7 +190,24 @@ def parse_candidate_source(
     raw_options = raw.get("options")
     if state not in SOURCE_STATES or not isinstance(raw_options, list):
         return _unavailable_source(key)
-    message = str(raw.get("message") or "").strip()
+    if state == READY:
+        message_key = ""
+    else:
+        default_message_key = (
+            _EMPTY_MESSAGE_KEYS.get(key, "grid.dropdown.candidates.empty")
+            if state == READY_EMPTY
+            else _UNAVAILABLE_MESSAGE_KEYS.get(
+                key,
+                "grid.dropdown.candidates.unavailable",
+            )
+        )
+        supplied_message_key = str(raw.get("message_key") or "").strip()
+        legacy_message = str(raw.get("message") or "").strip()
+        message_key = (
+            supplied_message_key
+            if supplied_message_key == default_message_key
+            else _LEGACY_MESSAGE_KEYS.get(legacy_message, default_message_key)
+        )
     revision = str(raw.get("revision") or "").strip()
     options: list[DropdownCandidate] = []
     seen_labels: set[str] = set()
@@ -187,15 +230,11 @@ def parse_candidate_source(
         return _unavailable_source(key)
     if state in {READY_EMPTY, UNAVAILABLE} and options:
         return _unavailable_source(key)
-    if state == READY_EMPTY and not message:
-        message = _EMPTY_MESSAGES.get(key, "No candidates are configured")
-    elif state == UNAVAILABLE and not message:
-        message = _UNAVAILABLE_MESSAGES.get(key, "Candidate source unavailable")
     return DropdownCandidateSource(
         source_key=key,
         state=state,
         options=tuple(options),
-        message=message,
+        message_key=message_key,
         revision=revision,
     )
 
@@ -233,7 +272,10 @@ def _unavailable_source(source_key: str) -> DropdownCandidateSource:
         source_key=source_key,
         state=UNAVAILABLE,
         options=(),
-        message=_UNAVAILABLE_MESSAGES.get(source_key, "Candidate source unavailable"),
+        message_key=_UNAVAILABLE_MESSAGE_KEYS.get(
+            source_key,
+            "grid.dropdown.candidates.unavailable",
+        ),
     )
 
 

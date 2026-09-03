@@ -27,7 +27,11 @@ from costflow.services.cloud_runtime import (
     canonical_content_hash,
     canonical_flow_content_hash,
 )
-from costflow.services.cloud_view_authority import CloudAuthorityState
+from costflow.services.cloud_view_authority import (
+    CloudAuthorityState,
+    SnapshotValidationError,
+    canonical_snapshot_content_hash,
+)
 from costflow.services.error_guard import (
     log_exception,
     record_error_diagnostic,
@@ -1281,6 +1285,9 @@ class CloudAuthorityMixin:
         self._v2_cloud_flow_pending_query_hash = ""
         self._v2_cloud_flow_search_dialog = None
         self._v2_cloud_flow_search_query = ""
+        self._v2_cloud_flow_deferred_search_dialog = None
+        self._v2_cloud_flow_deferred_search_query = ""
+        self._v2_cloud_flow_complete_action = None
 
     def _v2_cancel_flow_prefetch(self) -> None:
         worker = self.__dict__.get("_v2_cloud_flow_prefetch_worker")
@@ -1288,6 +1295,7 @@ class CloudAuthorityMixin:
             cancel = getattr(worker, "cancel", None)
             if callable(cancel):
                 cancel()
+        self._v2_clear_flow_prefetch_progress_banner(owner=worker)
         self._v2_cloud_flow_prefetch_worker = None
 
     def _v2_start_flow_prefetch(self, scope, generation: int, snapshot) -> bool:
@@ -1310,6 +1318,12 @@ class CloudAuthorityMixin:
         ):
             return False
         current = state.current(scope)
+        if current is not None and str(getattr(current, "query_hash", "") or ""):
+            # A foreground query may own CloudAuthorityState while the
+            # independent base-cache fill continues.  In that state the exact
+            # current base snapshot, not the query page, is the launch
+            # authority for a replacement prefetch.
+            current = self.__dict__.get("_v2_cloud_flow_base_snapshot")
         request_identity = _flow_prefetch_snapshot_identity(snapshot)
         if _flow_prefetch_snapshot_identity(current) != request_identity:
             # The caller may have queued this start immediately before an SSE
@@ -1319,6 +1333,8 @@ class CloudAuthorityMixin:
         prior = self.__dict__.get("_v2_cloud_flow_prefetch_worker")
         if prior is not None and prior.isRunning():
             return True
+        if prior is not None:
+            self._v2_clear_flow_prefetch_progress_banner(owner=prior)
         transport_epoch = int(self.__dict__.get("_v2_cloud_transport_epoch") or 0)
         worker = CloudFlowPrefetchWorker(
             state=state,
@@ -1404,8 +1420,6 @@ class CloudAuthorityMixin:
             request_epoch
         ):
             return None
-        if not request_state.is_current(scope, generation):
-            return None
         if getattr(self, "_v2_view_mode", None) != ViewMode.FLOW:
             return None
         if _cloud_scope_identity(scope) != _cloud_scope_identity(
@@ -1413,6 +1427,11 @@ class CloudAuthorityMixin:
         ):
             return None
         current = request_state.current(scope)
+        if current is not None and str(getattr(current, "query_hash", "") or ""):
+            # Foreground server queries are independent projections of the
+            # same base revision.  Keep validating this worker against the
+            # unfiltered base page rather than the query surface.
+            current = self.__dict__.get("_v2_cloud_flow_base_snapshot")
         if _flow_prefetch_snapshot_identity(current) == request_identity:
             return current
 
@@ -1423,9 +1442,11 @@ class CloudAuthorityMixin:
         cancel = getattr(worker, "cancel", None)
         if callable(cancel):
             cancel()
+        self._v2_clear_flow_prefetch_progress_banner(owner=worker)
         self._v2_cloud_flow_prefetch_worker = None
-        if current is not None:
-            self._v2_start_flow_prefetch(scope, generation, current)
+        current_generation = request_state.current_generation(scope)
+        if current is not None and current_generation is not None:
+            self._v2_start_flow_prefetch(scope, current_generation, current)
         return None
 
     def _v2_on_flow_prefetch_request_progress(
@@ -1448,7 +1469,13 @@ class CloudAuthorityMixin:
             scope,
         ) is None:
             return
-        self._v2_on_flow_prefetch_progress(generation, scope, loaded, total)
+        self._v2_on_flow_prefetch_progress(
+            generation,
+            scope,
+            loaded,
+            total,
+            owner=worker,
+        )
 
     def _v2_on_flow_prefetch_request_failed(
         self,
@@ -1469,7 +1496,12 @@ class CloudAuthorityMixin:
             scope,
         ) is None:
             return
-        self._v2_on_flow_prefetch_failed(generation, scope, error)
+        self._v2_on_flow_prefetch_failed(
+            generation,
+            scope,
+            error,
+            owner=worker,
+        )
 
     def _v2_on_flow_prefetch_request_loaded(
         self,
@@ -1490,7 +1522,12 @@ class CloudAuthorityMixin:
             scope,
         ) is None:
             return
-        self._v2_on_flow_prefetch_loaded(generation, scope, snapshot)
+        self._v2_on_flow_prefetch_loaded(
+            generation,
+            scope,
+            snapshot,
+            owner=worker,
+        )
 
     def _v2_on_flow_prefetch_progress(
         self,
@@ -1498,33 +1535,94 @@ class CloudAuthorityMixin:
         scope,
         loaded: int,
         total: int,
+        *,
+        owner=None,
     ) -> None:
-        state = self.__dict__.get("_v2_cloud_authority_state")
         if (
-            state is None
-            or not state.is_current(scope, generation)
-            or getattr(self, "_v2_view_mode", None) != ViewMode.FLOW
+            getattr(self, "_v2_view_mode", None) != ViewMode.FLOW
             or _cloud_scope_identity(scope)
             != _cloud_scope_identity(self._v2_cloud_scope_for_mode(ViewMode.FLOW))
+            or self.__dict__.get("_v2_cloud_flow_query_hash")
+            or self.__dict__.get("_v2_cloud_flow_pending_query_hash")
         ):
             return
         clean_total = max(1, int(total or 0))
         clean_loaded = max(0, min(int(loaded or 0), clean_total))
-        self._v2_set_data_state_banner(
-            t("status.cloud.flow_cache_progress").format(
+        message = t("status.cloud.flow_cache_progress").format(
                 loaded=clean_loaded,
                 total=int(total or 0),
-            ),
+            )
+        self._v2_set_data_state_banner(
+            message,
             tone="loading",
             progress_value=(clean_loaded, clean_total),
         )
+        self._v2_cloud_flow_prefetch_banner_active = True
+        self._v2_cloud_flow_prefetch_banner_owner = (
+            owner or self.__dict__.get("_v2_cloud_flow_prefetch_worker")
+        )
 
-    def _v2_on_flow_prefetch_failed(self, generation: int, scope, error) -> None:
-        state = self.__dict__.get("_v2_cloud_authority_state")
-        if state is None or not state.is_current(scope, generation):
+    def _v2_clear_flow_prefetch_progress_banner(self, *, owner=None) -> None:
+        """Clear only a progress banner still owned by FLOW cache warming."""
+
+        if not bool(
+            self.__dict__.get("_v2_cloud_flow_prefetch_banner_active")
+        ):
             return
-        self._v2_cloud_flow_prefetch_worker = None
+        current_owner = self.__dict__.get("_v2_cloud_flow_prefetch_banner_owner")
+        if owner is not None and current_owner is not owner:
+            return
+        self._v2_set_data_state_banner("")
+
+    def _v2_on_flow_prefetch_failed(
+        self,
+        generation: int,
+        scope,
+        error,
+        *,
+        owner=None,
+    ) -> None:
+        terminal_worker = owner or self.__dict__.get("_v2_cloud_flow_prefetch_worker")
+        self._v2_clear_flow_prefetch_progress_banner(owner=terminal_worker)
+        self._v2_cloud_flow_complete_action = None
+        if (
+            owner is None
+            or self.__dict__.get("_v2_cloud_flow_prefetch_worker") is owner
+        ):
+            self._v2_cloud_flow_prefetch_worker = None
+        if _flow_query_failure_requires_fail_closed(error):
+            self._v2_retire_flow_query_for_authority_failure(error)
+            if _is_cloud_auth_failure(error):
+                self._v2_handle_cloud_auth_failure(error)
+                return
+            state = self.__dict__.get("_v2_cloud_authority_state")
+            current_generation = (
+                state.current_generation(scope) if state is not None else None
+            )
+            if current_generation is not None:
+                self._v2_on_authoritative_view_failed(
+                    current_generation,
+                    scope,
+                    error,
+                )
+            return
         log_exception(error, context="cloud_authority.flow_prefetch")
+        if (
+            self.__dict__.get("_v2_cloud_flow_search_dialog") is not None
+            or self.__dict__.get("_v2_cloud_flow_deferred_search_dialog") is not None
+        ):
+            message = _ui_error_message(
+                "status.cloud.flow_query_unavailable",
+                error,
+                context="cloud_authority.flow_prefetch_search",
+            )
+            self._v2_finish_flow_query_search_failure(message)
+        if self.__dict__.get("_v2_cloud_flow_query_hash") or self.__dict__.get(
+            "_v2_cloud_flow_pending_query_hash"
+        ):
+            # Cache warming is ancillary to the revision-bound query currently
+            # owning the visible loading/result state.
+            return
         self._v2_set_data_state_banner(
             t("status.cloud.flow_cache_failed"),
             tone="warning",
@@ -1533,17 +1631,61 @@ class CloudAuthorityMixin:
         if progress is not None:
             progress.setTextVisible(False)
 
-    def _v2_on_flow_prefetch_loaded(self, generation: int, scope, snapshot) -> None:
+    def _v2_on_flow_prefetch_loaded(
+        self,
+        generation: int,
+        scope,
+        snapshot,
+        *,
+        owner=None,
+    ) -> None:
         state = self.__dict__.get("_v2_cloud_authority_state")
         if (
             state is None
-            or not state.is_current(scope, generation)
             or getattr(self, "_v2_view_mode", None) != ViewMode.FLOW
             or _cloud_scope_identity(scope)
             != _cloud_scope_identity(self._v2_cloud_scope_for_mode(ViewMode.FLOW))
         ):
             return
-        self._v2_cloud_flow_prefetch_worker = None
+        terminal_worker = owner or self.__dict__.get("_v2_cloud_flow_prefetch_worker")
+        self._v2_clear_flow_prefetch_progress_banner(owner=terminal_worker)
+        if (
+            owner is None
+            or self.__dict__.get("_v2_cloud_flow_prefetch_worker") is owner
+        ):
+            self._v2_cloud_flow_prefetch_worker = None
+        query_active = bool(
+            self.__dict__.get("_v2_cloud_flow_query_hash")
+            or self.__dict__.get("_v2_cloud_flow_pending_query_hash")
+        )
+        if query_active:
+            rows, _flat_layout, metadata = self._v2_cloud_grid_rows_with_metadata(
+                snapshot,
+                ViewMode.FLOW,
+            )
+            self._v2_cloud_flow_base_snapshot = snapshot
+            self._v2_cloud_flow_base_rows = list(rows)
+            self._v2_cloud_flow_base_next_cursor = ""
+            self._v2_cloud_flow_base_total_count = int(
+                getattr(snapshot, "base_total_count", len(rows)) or len(rows)
+            )
+            self._v2_cloud_flow_base_logical_hash = str(
+                getattr(snapshot, "base_logical_hash", "")
+                or getattr(snapshot, "logical_hash", "")
+            )
+            self._v2_cloud_flow_base_verified_complete = bool(
+                len(rows) == self._v2_cloud_flow_base_total_count
+                and str(getattr(snapshot, "result_content_hash", "") or "")
+                == str(getattr(snapshot, "full_content_hash", "") or "")
+            )
+            self.__dict__.setdefault("_v2_cloud_row_metadata", {}).update(metadata)
+            if (
+                self.__dict__.get("_v2_cloud_flow_search_dialog") is not None
+                and self.__dict__.get("_v2_cloud_flow_search_query")
+            ):
+                self._v2_finish_flow_query_from_complete_base()
+            self._v2_run_flow_complete_action()
+            return
         active = self.__dict__.get("_v2_cloud_snapshot_worker")
         if active is not None and active.isRunning():
             active.cancel()
@@ -1553,8 +1695,11 @@ class CloudAuthorityMixin:
         search = str(self.__dict__.get("_v2_cloud_flow_search_query") or "")
         self._v2_cloud_flow_pending_cursor = ""
         self._v2_cloud_flow_pending_query_cursor = ""
-        state.restore(scope, snapshot, generation=generation)
-        self._v2_on_authoritative_view_loaded(generation, scope, snapshot)
+        current_generation = state.current_generation(scope)
+        if current_generation is None:
+            return
+        state.restore(scope, snapshot, generation=current_generation)
+        self._v2_on_authoritative_view_loaded(current_generation, scope, snapshot)
         if dialog is not None and search:
             from PyQt6.QtCore import QTimer
 
@@ -1562,6 +1707,7 @@ class CloudAuthorityMixin:
             self._v2_cloud_flow_search_dialog = None
             self._v2_cloud_flow_search_query = ""
             QTimer.singleShot(0, dialog.search_all)
+        self._v2_run_flow_complete_action()
 
     def _v2_maybe_request_flow_page(self, value: int) -> None:
         if getattr(self, "_v2_view_mode", None) != ViewMode.FLOW:
@@ -1621,6 +1767,8 @@ class CloudAuthorityMixin:
             load_all or self.__dict__.get("_v2_cloud_flow_load_all")
         )
         self._v2_cloud_flow_pending_cursor = cursor
+        transport_epoch = int(self.__dict__.get("_v2_cloud_transport_epoch") or 0)
+        expected_query_hash = str(getattr(snapshot, "query_hash", "") or "")
         worker = CloudSnapshotWorker(
             state=state,
             runtime=runtime,
@@ -1633,16 +1781,177 @@ class CloudAuthorityMixin:
             ),
             parent=self,
         )
-        worker.loaded.connect(self._v2_on_authoritative_view_loaded)
-        worker.failed.connect(self._v2_on_authoritative_view_failed)
+        worker.loaded.connect(
+            lambda callback_generation, callback_scope, page,
+            request_worker=worker,
+            request_state=state,
+            request_epoch=transport_epoch,
+            request_cursor=cursor,
+            request_query_hash=expected_query_hash: self._v2_on_flow_page_request_loaded(
+                request_worker,
+                request_state,
+                request_epoch,
+                request_cursor,
+                request_query_hash,
+                callback_generation,
+                callback_scope,
+                page,
+            )
+        )
+        worker.failed.connect(
+            lambda callback_generation, callback_scope, error,
+            request_worker=worker,
+            request_state=state,
+            request_epoch=transport_epoch,
+            request_cursor=cursor,
+            request_query_hash=expected_query_hash: self._v2_on_flow_page_request_failed(
+                request_worker,
+                request_state,
+                request_epoch,
+                request_cursor,
+                request_query_hash,
+                callback_generation,
+                callback_scope,
+                error,
+            )
+        )
         self._v2_retain_cloud_worker(worker)
         self._v2_cloud_snapshot_worker = worker
         worker.start()
         return True
 
+    def _v2_flow_page_request_is_current(
+        self,
+        worker,
+        request_state,
+        request_epoch: int,
+        request_cursor: str,
+        expected_query_hash: str,
+        generation: int,
+        scope,
+    ) -> bool:
+        """Admit only the exact ordinary/query continuation that owns the UI."""
+
+        if self.__dict__.get("_v2_cloud_snapshot_worker") is not worker:
+            return False
+        if self.__dict__.get("_v2_cloud_authority_state") is not request_state:
+            return False
+        if int(self.__dict__.get("_v2_cloud_transport_epoch") or 0) != int(
+            request_epoch
+        ):
+            return False
+        if str(self.__dict__.get("_v2_cloud_flow_pending_cursor") or "") != str(
+            request_cursor or ""
+        ):
+            return False
+        if not request_state.is_current(scope, generation):
+            return False
+        if getattr(self, "_v2_view_mode", None) != ViewMode.FLOW:
+            return False
+        if _cloud_scope_identity(scope) != _cloud_scope_identity(
+            self._v2_cloud_scope_for_mode(ViewMode.FLOW)
+        ):
+            return False
+        current_query_hash = str(
+            getattr(self.__dict__.get("_v2_cloud_snapshot"), "query_hash", "") or ""
+        )
+        return current_query_hash == str(expected_query_hash or "")
+
+    def _v2_on_flow_page_request_loaded(
+        self,
+        worker,
+        request_state,
+        request_epoch: int,
+        request_cursor: str,
+        expected_query_hash: str,
+        generation: int,
+        scope,
+        page,
+    ) -> None:
+        if not self._v2_flow_page_request_is_current(
+            worker,
+            request_state,
+            request_epoch,
+            request_cursor,
+            expected_query_hash,
+            generation,
+            scope,
+        ):
+            return
+        self._v2_on_authoritative_view_loaded(generation, scope, page)
+
+    def _v2_on_flow_page_request_failed(
+        self,
+        worker,
+        request_state,
+        request_epoch: int,
+        request_cursor: str,
+        expected_query_hash: str,
+        generation: int,
+        scope,
+        error,
+    ) -> None:
+        if not self._v2_flow_page_request_is_current(
+            worker,
+            request_state,
+            request_epoch,
+            request_cursor,
+            expected_query_hash,
+            generation,
+            scope,
+        ):
+            return
+        if expected_query_hash:
+            self._v2_on_flow_query_continuation_failed(
+                worker,
+                generation,
+                scope,
+                error,
+            )
+            return
+        self._v2_on_authoritative_view_failed(generation, scope, error)
+
     def _v2_require_complete_flow(self, action) -> bool:
-        del action
-        return False
+        """Defer value-enumerating UI until all FLOW filter candidates exist."""
+
+        if getattr(self, "_v2_view_mode", None) != ViewMode.FLOW:
+            return False
+        loading_scope = self.__dict__.get("_v2_cloud_loading_scope")
+        if loading_scope is None and self._v2_flow_base_is_complete():
+            return False
+        self._v2_cloud_flow_complete_action = action if callable(action) else None
+        self._v2_set_data_state_banner(
+            t("status.cloud.loading_complete_flow"),
+            tone="loading",
+        )
+        if loading_scope is not None:
+            return True
+        worker = self.__dict__.get("_v2_cloud_flow_prefetch_worker")
+        if worker is None or not worker.isRunning():
+            scope = self.__dict__.get("_v2_cloud_flow_scope")
+            state = self.__dict__.get("_v2_cloud_authority_state")
+            base = self.__dict__.get("_v2_cloud_flow_base_snapshot")
+            generation = state.current_generation(scope) if state is not None else None
+            if not (
+                scope is not None
+                and base is not None
+                and generation is not None
+                and self._v2_start_flow_prefetch(scope, generation, base)
+            ):
+                self._v2_cloud_flow_complete_action = None
+                self._v2_set_data_state_banner(
+                    t("status.cloud.flow_cache_failed"),
+                    tone="warning",
+                )
+        return True
+
+    def _v2_run_flow_complete_action(self) -> None:
+        action = self.__dict__.get("_v2_cloud_flow_complete_action")
+        self._v2_cloud_flow_complete_action = None
+        if callable(action):
+            from PyQt6.QtCore import QTimer
+
+            QTimer.singleShot(0, action)
 
     def _v2_show_grid_header_menu(self, *args, **kwargs) -> None:
         super()._v2_show_grid_header_menu(*args, **kwargs)
@@ -1669,6 +1978,10 @@ class CloudAuthorityMixin:
         header_filters=None,
     ) -> bool:
         if getattr(self, "_v2_view_mode", None) != ViewMode.FLOW:
+            return False
+        if self.__dict__.get("_v2_cloud_loading_scope") is not None:
+            # A mandatory SSE/revision reread owns this scope.  A query against
+            # the older first page must never cancel that replacement worker.
             return False
         if self._v2_flow_base_is_complete():
             return False
@@ -1709,7 +2022,6 @@ class CloudAuthorityMixin:
         prior = self.__dict__.get("_v2_cloud_snapshot_worker")
         if prior is not None and prior.isRunning():
             prior.cancel()
-        self._v2_cancel_flow_prefetch()
         # Queries for one scope can overlap while a cancelled worker's Qt
         # terminal signal is already queued.  Give every query a fresh state
         # generation so the superseded worker cannot publish into the shared
@@ -1720,8 +2032,11 @@ class CloudAuthorityMixin:
         self._v2_cloud_flow_pending_query_cursor = token
         self._v2_cloud_flow_pending_query_hash = expected_query_hash
         self._v2_cloud_flow_pending_cursor = ""
+        self._v2_cloud_flow_pending_action = None
+        self._v2_cloud_flow_load_all = False
         self._v2_cloud_flow_search_dialog = search_dialog
         self._v2_cloud_flow_search_query = str(search or "")
+        self._v2_clear_flow_prefetch_progress_banner()
         worker = CloudSnapshotWorker(
             state=state,
             runtime=runtime,
@@ -1787,15 +2102,59 @@ class CloudAuthorityMixin:
         if getattr(self, "_v2_view_mode", None) != ViewMode.FLOW:
             return False
         if self._v2_flow_base_is_complete():
+            # A background fill can finish while a server-query subset owns
+            # the grid.  A new search must scan the verified full base, not
+            # that stale subset.
+            if (
+                self.__dict__.get("_v2_cloud_flow_query_hash")
+                or self.__dict__.get("_v2_cloud_flow_pending_query_hash")
+            ):
+                if not self._v2_restore_complete_flow_base_for_local_action():
+                    # A concurrent SSE/revision refresh owns the surface.  Keep
+                    # SearchDialog pending instead of scanning the stale query
+                    # subset or reporting a local false miss.
+                    self._v2_cloud_flow_search_dialog = dialog
+                    self._v2_cloud_flow_search_query = str(query or "")
+                    self._v2_cloud_flow_deferred_search_dialog = dialog
+                    self._v2_cloud_flow_deferred_search_query = str(query or "")
+                    return True
+                reapply = getattr(self, "_v2_apply_cloud_filters_locally", None)
+                if callable(reapply):
+                    reapply(only_if_active=True)
             return False
-        if self._v2_request_flow_query(search=query, search_dialog=dialog):
+        # Free-text search is defined over the displayed cells.  Several cells
+        # are localized/derived (for example split-row labels and attachment
+        # counts), so a language-neutral SQL LIKE query cannot be proven
+        # equivalent.  Wait for the verified complete cache, then run the exact
+        # same local display search used after loading; never turn a server-side
+        # semantic mismatch into a false "no matches" result.
+        self._v2_cloud_flow_search_dialog = dialog
+        self._v2_cloud_flow_search_query = str(query or "")
+        if self.__dict__.get("_v2_cloud_loading_scope") is not None:
+            self._v2_cloud_flow_deferred_search_dialog = dialog
+            self._v2_cloud_flow_deferred_search_query = str(query or "")
             return True
-        self._v2_set_data_state_banner(
-            t("status.cloud.flow_query_unavailable"),
-            tone="error",
-        )
-        # ``True`` keeps SearchDialog in a pending/error state instead of
-        # publishing the false statement "no matches" from one loaded page.
+        prefetch = self.__dict__.get("_v2_cloud_flow_prefetch_worker")
+        if prefetch is None or not prefetch.isRunning():
+            scope = self.__dict__.get("_v2_cloud_flow_scope")
+            state = self.__dict__.get("_v2_cloud_authority_state")
+            base = self.__dict__.get("_v2_cloud_flow_base_snapshot")
+            generation = state.current_generation(scope) if state is not None else None
+            started = bool(
+                scope is not None
+                and base is not None
+                and generation is not None
+                and self._v2_start_flow_prefetch(scope, generation, base)
+            )
+            if not started:
+                from PyQt6.QtCore import QTimer
+
+                QTimer.singleShot(
+                    0,
+                    lambda: self._v2_finish_flow_query_search_failure(
+                        t("status.cloud.flow_query_unavailable")
+                    ),
+                )
         return True
 
     def _v2_flow_query_request_is_current(
@@ -1878,38 +2237,147 @@ class CloudAuthorityMixin:
             scope,
         ):
             return
+        if (
+            not _flow_query_failure_requires_fail_closed(error)
+            and self._v2_finish_flow_query_from_complete_base()
+        ):
+            return
         message = _ui_error_message(
             "status.cloud.flow_query_unavailable",
             error,
             context="cloud_authority.flow_query_request",
         )
-        # A query candidate cannot invalidate the already verified base page.
-        # Retire only this query and leave that base available for an immediate
-        # retry (or for continued read-only inspection).
+        self._v2_finish_flow_query_search_failure(message)
         if self.__dict__.get("_v2_cloud_snapshot_worker") is worker:
             self._v2_cloud_snapshot_worker = None
-        self._v2_cloud_loading_scope = None
-        self._v2_finish_flow_query_search_failure(message)
-        if _is_cloud_auth_failure(error):
-            self._v2_handle_cloud_auth_failure(error)
+        if _flow_query_failure_requires_fail_closed(error):
+            # A conclusive authentication/permission denial or an invalid
+            # candidate invalidates the visible authority.  Never downgrade it
+            # into a successful restore merely because base prefetch completed.
+            self._v2_on_authoritative_view_failed(generation, scope, error)
             return
+        # The query candidate failed, not the already verified base page.  Keep
+        # that page visible and read-only, make the failure explicit, and allow
+        # SearchDialog/header filters to retry immediately.
+        self._v2_cloud_loading_scope = None
         self._v2_cloud_page_unavailable_reason = dict(
-            getattr(message, "error_state", {})
-        )
+            getattr(message, "error_state", {}) or {}
+        ) or {"message_key": "status.cloud.flow_query_unavailable"}
         self._v2_update_transient_read_only_state()
-        self._v2_set_data_state_banner(message, tone="error")
+
+    def _v2_on_flow_query_continuation_failed(
+        self,
+        worker,
+        generation: int,
+        scope,
+        error,
+    ) -> None:
+        """Finish a multi-page query without scanning its partial first page."""
+
+        if (
+            not _flow_query_failure_requires_fail_closed(error)
+            and self._v2_finish_flow_query_from_complete_base()
+        ):
+            return
+        message = _ui_error_message(
+            "status.cloud.flow_query_unavailable",
+            error,
+            context="cloud_authority.flow_query_continuation",
+        )
+        self._v2_finish_flow_query_search_failure(message)
+        if self.__dict__.get("_v2_cloud_snapshot_worker") is worker:
+            self._v2_cloud_snapshot_worker = None
+        if _flow_query_failure_requires_fail_closed(error):
+            self._v2_on_authoritative_view_failed(generation, scope, error)
+            return
+        self._v2_cloud_flow_pending_cursor = ""
+        self._v2_cloud_flow_load_all = False
+        self._v2_cloud_flow_pending_action = None
+        self._v2_restore_flow_base_page()
+        self._v2_cloud_page_unavailable_reason = dict(
+            getattr(message, "error_state", {}) or {}
+        ) or {"message_key": "status.cloud.flow_query_unavailable"}
+        self._v2_update_transient_read_only_state()
+
+    def _v2_retire_flow_query_for_authority_failure(self, error) -> None:
+        """Terminate pending query UI before a prefetch failure closes authority."""
+
+        message = _ui_error_message(
+            "status.cloud.flow_query_unavailable",
+            error,
+            context="cloud_authority.flow_prefetch_authority_failure",
+        )
+        self._v2_finish_flow_query_search_failure(message)
+        worker = self.__dict__.get("_v2_cloud_snapshot_worker")
+        if worker is not None:
+            cancel = getattr(worker, "cancel", None)
+            if callable(cancel):
+                cancel()
+        self._v2_cloud_snapshot_worker = None
+
+    def _v2_defer_flow_search_for_reload(self) -> None:
+        """Preserve a pending free-text search across one mandatory reread."""
+
+        dialog = self.__dict__.get("_v2_cloud_flow_search_dialog")
+        search = str(self.__dict__.get("_v2_cloud_flow_search_query") or "")
+        if dialog is not None and search:
+            dialog._authoritative_search_ready_query = ""
+            self._v2_cloud_flow_deferred_search_dialog = dialog
+            self._v2_cloud_flow_deferred_search_query = search
+        self._v2_cloud_flow_search_dialog = None
+        self._v2_cloud_flow_search_query = ""
+        self._v2_cloud_flow_pending_query_cursor = ""
+        self._v2_cloud_flow_pending_query_hash = ""
+        self._v2_cloud_flow_pending_cursor = ""
+        self._v2_cloud_flow_pending_action = None
+        self._v2_cloud_flow_load_all = False
+
+    def _v2_resume_deferred_flow_search(self) -> bool:
+        """Resume a deferred search only against the replacement authority."""
+
+        dialog = self.__dict__.get("_v2_cloud_flow_deferred_search_dialog")
+        search = str(
+            self.__dict__.get("_v2_cloud_flow_deferred_search_query") or ""
+        )
+        if dialog is None or not search:
+            return False
+        self._v2_cloud_flow_deferred_search_dialog = None
+        self._v2_cloud_flow_deferred_search_query = ""
+        self._v2_cloud_flow_search_dialog = dialog
+        self._v2_cloud_flow_search_query = search
+        if self._v2_flow_base_is_complete():
+            from PyQt6.QtCore import QTimer
+
+            self._v2_cloud_flow_search_dialog = None
+            self._v2_cloud_flow_search_query = ""
+            dialog._authoritative_search_ready_query = search
+            QTimer.singleShot(0, dialog.search_all)
+            return True
+        # Free-text display semantics require the complete verified cache.
+        # ``_v2_prepare_search_rows`` starts/reuses that fill and owns failure.
+        self._v2_prepare_search_rows(search, dialog)
+        return True
 
     def _v2_finish_flow_query_search_failure(self, message: str | None = None) -> None:
         """Make a failed authoritative FLOW search explicit and retryable."""
 
-        dialog = self.__dict__.get("_v2_cloud_flow_search_dialog")
-        search = str(self.__dict__.get("_v2_cloud_flow_search_query") or "")
+        dialog = self.__dict__.get("_v2_cloud_flow_search_dialog") or self.__dict__.get(
+            "_v2_cloud_flow_deferred_search_dialog"
+        )
+        search = str(
+            self.__dict__.get("_v2_cloud_flow_search_query")
+            or self.__dict__.get("_v2_cloud_flow_deferred_search_query")
+            or ""
+        )
         self._v2_cloud_flow_pending_query_cursor = ""
         self._v2_cloud_flow_pending_query_hash = ""
+        self._v2_cloud_flow_pending_cursor = ""
         self._v2_cloud_flow_pending_action = None
         self._v2_cloud_flow_load_all = False
         self._v2_cloud_flow_search_dialog = None
         self._v2_cloud_flow_search_query = ""
+        self._v2_cloud_flow_deferred_search_dialog = None
+        self._v2_cloud_flow_deferred_search_query = ""
         if dialog is None or not search:
             return
         dialog._authoritative_search_ready_query = ""
@@ -1926,13 +2394,70 @@ class CloudAuthorityMixin:
         if search_button is not None:
             search_button.setEnabled(True)
 
+    def _v2_finish_flow_query_from_complete_base(self) -> bool:
+        """Finish a late failed query from the now-complete verified base."""
+
+        if not self._v2_flow_base_is_complete():
+            return False
+        if not self._v2_restore_complete_flow_base_for_local_action():
+            return False
+        reapply = getattr(self, "_v2_apply_cloud_filters_locally", None)
+        if callable(reapply):
+            reapply(only_if_active=True)
+        return True
+
+    def _v2_restore_complete_flow_base_for_local_action(self) -> bool:
+        """Retire a query subset and expose the verified full FLOW base."""
+
+        if not self._v2_flow_base_is_complete():
+            return False
+        # An SSE/revision refresh owns the authority state while this marker is
+        # present.  A local search/filter must wait for that replacement rather
+        # than cancel its worker and restore an older base under the new
+        # generation.
+        if self.__dict__.get("_v2_cloud_loading_scope") is not None:
+            return False
+        return self._v2_restore_flow_base_page()
+
     def _v2_restore_flow_base_page(self) -> bool:
+        if self.__dict__.get("_v2_cloud_loading_scope") is not None:
+            return False
         base = self.__dict__.get("_v2_cloud_flow_base_snapshot")
         scope = self.__dict__.get("_v2_cloud_flow_scope")
         state = self.__dict__.get("_v2_cloud_authority_state")
         generation = int(self.__dict__.get("_v2_cloud_flow_generation") or 0)
-        if base is None or scope is None or state is None:
+        if (
+            base is None
+            or scope is None
+            or state is None
+            or not state.is_current(scope, generation)
+        ):
             return False
+        dialog = self.__dict__.get("_v2_cloud_flow_search_dialog")
+        search = str(self.__dict__.get("_v2_cloud_flow_search_query") or "")
+        current = self.__dict__.get("_v2_cloud_snapshot")
+        retiring_query = bool(
+            self.__dict__.get("_v2_cloud_flow_query_hash")
+            or self.__dict__.get("_v2_cloud_flow_pending_query_hash")
+            or str(getattr(current, "query_hash", "") or "")
+        )
+        if retiring_query:
+            worker = self.__dict__.get("_v2_cloud_snapshot_worker")
+            if worker is not None:
+                cancel = getattr(worker, "cancel", None)
+                if callable(cancel):
+                    cancel()
+            # Cancellation cannot retract an already queued Qt terminal. Move
+            # authority generation before restoring the base so every prior
+            # query first/continuation callback is unconditionally stale.
+            generation = state.begin(scope)
+            self._v2_cloud_flow_generation = generation
+            self._v2_cloud_snapshot_worker = None
+        self._v2_cloud_flow_pending_cursor = ""
+        self._v2_cloud_flow_pending_query_cursor = ""
+        self._v2_cloud_flow_pending_query_hash = ""
+        self._v2_cloud_flow_pending_action = None
+        self._v2_cloud_flow_load_all = False
         state.restore(scope, base, generation=generation)
         rows, flat_layout = self._v2_cloud_grid_rows(base, ViewMode.FLOW)
         display, footer = self._v2_cloud_financial_binding(base, ViewMode.FLOW, rows)
@@ -1987,6 +2512,13 @@ class CloudAuthorityMixin:
                 )
             )
             hint.setStyleSheet("color: #107c41; font-weight: bold;")
+        if dialog is not None and search:
+            from PyQt6.QtCore import QTimer
+
+            self._v2_cloud_flow_search_dialog = None
+            self._v2_cloud_flow_search_query = ""
+            dialog._authoritative_search_ready_query = search
+            QTimer.singleShot(0, dialog.search_all)
         return True
 
     def _v2_request_authoritative_view(
@@ -2342,20 +2874,22 @@ class CloudAuthorityMixin:
             self._v2_cloud_snapshot_state_descriptor = {}
         if (
             mode == ViewMode.FLOW
-            and str(getattr(snapshot, "page_cursor", "") or "")
-            and self._v2_flow_base_is_complete()
-        ):
-            # A cancelled query/page worker may already have queued its signal.
-            # Once the complete base is installed, older page publications are
-            # redundant and must not replace it or raise a false cursor error.
-            return
-        if (
-            mode == ViewMode.FLOW
             and pending_query_cursor
             and str(getattr(snapshot, "page_cursor", "") or "")
             == pending_query_cursor
         ):
             self._v2_on_authoritative_flow_query_loaded(snapshot)
+            return
+        if (
+            mode == ViewMode.FLOW
+            and str(getattr(snapshot, "page_cursor", "") or "")
+            and self._v2_flow_base_is_complete()
+            and not str(getattr(snapshot, "query_hash", "") or "")
+        ):
+            # A cancelled ordinary page worker may already have queued its
+            # signal.  Query terminals were admitted above because they still
+            # own a search/filter UI even after the independent base prefetch
+            # became complete.
             return
         if mode == ViewMode.FLOW and str(getattr(snapshot, "page_cursor", "") or ""):
             if str(getattr(snapshot, "page_cursor", "") or "") != pending_cursor:
@@ -2665,6 +3199,8 @@ class CloudAuthorityMixin:
             # preserve every local filter/sort state.  This reprojects the
             # verified in-memory rows and never issues a request.
             reapply_local_filters(only_if_active=True)
+        if not local_repaint and mode == ViewMode.FLOW:
+            self._v2_resume_deferred_flow_search()
         if not local_repaint and mode == ViewMode.FLOW and self.__dict__.pop(
             "_v2_cloud_flow_resume_load_all",
             False,
@@ -2686,7 +3222,30 @@ class CloudAuthorityMixin:
             if callable(complete_branch):
                 complete_branch()
         if not local_repaint and mode == ViewMode.FLOW:
-            self._v2_start_flow_prefetch(scope, generation, snapshot)
+            if self._v2_flow_base_is_complete():
+                self._v2_run_flow_complete_action()
+            else:
+                # Reapplying a persisted, server-compilable filter above may
+                # have started a foreground query and advanced the authority
+                # generation.  Cache warming is independent of that query, so
+                # bind it to the current generation and the retained base page
+                # instead of silently dropping it under the stale load token.
+                current_generation = state.current_generation(scope)
+                base_snapshot = self.__dict__.get(
+                    "_v2_cloud_flow_base_snapshot"
+                )
+                if current_generation is not None and base_snapshot is not None:
+                    self._v2_start_flow_prefetch(
+                        scope,
+                        current_generation,
+                        base_snapshot,
+                    )
+
+    def _v2_publish_flow_query_candidate_error(self, message: str) -> None:
+        """Fail closed and terminate every query-owned SearchDialog state."""
+
+        self._v2_finish_flow_query_search_failure(message)
+        self._v2_publish_cloud_candidate_error(ViewMode.FLOW, message)
 
     def _v2_on_authoritative_flow_query_loaded(self, snapshot) -> None:
         """Publish a server query first page, then fill its verified cursor chain."""
@@ -2704,9 +3263,8 @@ class CloudAuthorityMixin:
             or snapshot.query_hash
             != str(self.__dict__.get("_v2_cloud_flow_pending_query_hash") or "")
         ):
-            self._v2_publish_cloud_candidate_error(
-                ViewMode.FLOW,
-                _semantic_cloud_message("status.cloud.flow_base_changed"),
+            self._v2_publish_flow_query_candidate_error(
+                _semantic_cloud_message("status.cloud.flow_base_changed")
             )
             return
         rows, flat_layout = self._v2_cloud_grid_rows(snapshot, ViewMode.FLOW)
@@ -2741,8 +3299,7 @@ class CloudAuthorityMixin:
                 footer=footer,
             )
         except (CloudFinancialDisplayError, ValueError) as exc:
-            self._v2_publish_cloud_candidate_error(
-                ViewMode.FLOW,
+            self._v2_publish_flow_query_candidate_error(
                 _ui_error_message(
                     "status.cloud.flow_query_invalid",
                     exc,
@@ -2793,13 +3350,20 @@ class CloudAuthorityMixin:
 
             QTimer.singleShot(0, lambda: self._v2_request_next_flow_page(load_all=True))
 
+    def _v2_publish_flow_page_candidate_error(self, message: str) -> None:
+        """Reject a bad continuation and finish any query-owned search UI."""
+
+        current = self.__dict__.get("_v2_cloud_snapshot")
+        if str(getattr(current, "query_hash", "") or ""):
+            self._v2_finish_flow_query_search_failure(message)
+        self._v2_publish_cloud_candidate_error(ViewMode.FLOW, message)
+
     def _v2_on_authoritative_flow_page_loaded(self, page) -> None:
         """Append one verified same-revision flow page without recomputing prior rows."""
         mode = ViewMode.FLOW
         current = self.__dict__.get("_v2_cloud_snapshot")
         if current is None:
-            self._v2_publish_cloud_candidate_error(
-                mode,
+            self._v2_publish_flow_page_candidate_error(
                 _semantic_cloud_message("status.cloud.flow_continuation_without_base"),
             )
             return
@@ -2812,16 +3376,14 @@ class CloudAuthorityMixin:
             or page.total_count != expected_total
             or page.logical_hash != expected_hash
         ):
-            self._v2_publish_cloud_candidate_error(
-                mode,
+            self._v2_publish_flow_page_candidate_error(
                 _semantic_cloud_message("status.cloud.flow_page_changed"),
             )
             return
         current_keys = {str(row.get("row_key") or "") for row in current.rows}
         page_keys = [str(row.get("row_key") or "") for row in page.rows]
         if len(set(page_keys)) != len(page_keys) or current_keys.intersection(page_keys):
-            self._v2_publish_cloud_candidate_error(
-                mode,
+            self._v2_publish_flow_page_candidate_error(
                 _semantic_cloud_message("status.cloud.flow_continuation_duplicate"),
             )
             return
@@ -2829,8 +3391,7 @@ class CloudAuthorityMixin:
         for row, row_key in zip(page.rows, page_keys, strict=True):
             parent_key = str(row.get("parent_row_key") or "")
             if parent_key and (parent_key == row_key or parent_key not in known_keys):
-                self._v2_publish_cloud_candidate_error(
-                    mode,
+                self._v2_publish_flow_page_candidate_error(
                     _semantic_cloud_message(
                         "status.cloud.flow_continuation_parent_missing"
                     ),
@@ -2841,8 +3402,7 @@ class CloudAuthorityMixin:
         if len(combined_rows) > expected_total or (
             not page.has_more and len(combined_rows) != expected_total
         ):
-            self._v2_publish_cloud_candidate_error(
-                mode,
+            self._v2_publish_flow_page_candidate_error(
                 _semantic_cloud_message("status.cloud.flow_continuation_count_mismatch"),
             )
             return
@@ -2852,8 +3412,7 @@ class CloudAuthorityMixin:
             else str(getattr(page, "full_content_hash", "") or "")
         )
         if not page.has_more and canonical_flow_content_hash(combined_rows) != closing_hash:
-            self._v2_publish_cloud_candidate_error(
-                mode,
+            self._v2_publish_flow_page_candidate_error(
                 _semantic_cloud_message("status.cloud.flow_continuation_hash_mismatch"),
             )
             return
@@ -2919,8 +3478,7 @@ class CloudAuthorityMixin:
                     footer=footer,
                 )
         except (CloudFinancialDisplayError, ValueError) as exc:
-            self._v2_publish_cloud_candidate_error(
-                mode,
+            self._v2_publish_flow_page_candidate_error(
                 _ui_error_message(
                     "status.cloud.flow_continuation_invalid",
                     exc,
@@ -2928,6 +3486,12 @@ class CloudAuthorityMixin:
                 ),
             )
             return
+        state = self.__dict__.get("_v2_cloud_authority_state")
+        scope = self.__dict__.get("_v2_cloud_flow_scope")
+        generation = int(self.__dict__.get("_v2_cloud_flow_generation") or 0)
+        if state is None or scope is None or not state.is_current(scope, generation):
+            return
+        state.restore(scope, assembled, generation=generation)
         self._v2_cloud_snapshot = assembled
         self._v2_cloud_page_unavailable_reason = ""
         self._v2_base_grid_rows = base_rows
@@ -3138,7 +3702,10 @@ class CloudAuthorityMixin:
         """Filter verified cloud rows without re-entering legacy presenters/DAO."""
         mode = getattr(self, "_v2_view_mode", None)
         if mode == ViewMode.FLOW and self.__dict__.get("_v2_cloud_flow_query_hash"):
-            self._v2_restore_flow_base_page()
+            if not self._v2_restore_flow_base_page():
+                self._v2_update_header_markers()
+                self._v2_update_filter_status_label()
+                return
         snapshot = self.__dict__.get("_v2_cloud_snapshot")
         if not self._v2_cloud_authority_active():
             super()._v2_apply_header_filters()
@@ -3342,6 +3909,21 @@ class CloudAuthorityMixin:
                 if not isinstance(preferences, dict):
                     preferences = raw.get("preferences")
                 if isinstance(preferences, dict):
+                    flow_page_request_active = bool(
+                        mode == ViewMode.FLOW
+                        and self.__dict__.get("_v2_cloud_flow_pending_cursor")
+                        and self.__dict__.get("_v2_cloud_snapshot_worker") is not None
+                    )
+                    flow_query_request_active = bool(
+                        mode == ViewMode.FLOW
+                        and (
+                            self.__dict__.get("_v2_cloud_flow_pending_query_hash")
+                            or (
+                                self.__dict__.get("_v2_cloud_flow_query_hash")
+                                and self.__dict__.get("_v2_cloud_flow_pending_cursor")
+                            )
+                        )
+                    )
                     revision = str(raw.get("revision") or getattr(event, "revision", "") or "")
                     updated = state.apply_preference_update(
                         scope,
@@ -3351,6 +3933,87 @@ class CloudAuthorityMixin:
                     )
                     if updated is not None:
                         self._v2_cloud_snapshot = updated
+                        if mode == ViewMode.FLOW:
+                            base = self.__dict__.get(
+                                "_v2_cloud_flow_base_snapshot"
+                            )
+                            if base is not None:
+                                self._v2_cloud_flow_base_snapshot = (
+                                    _flow_snapshot_with_preference_authority(
+                                        base,
+                                        updated,
+                                    )
+                                )
+                            old_prefetch = self.__dict__.get(
+                                "_v2_cloud_flow_prefetch_worker"
+                            )
+                            if old_prefetch is not None:
+                                self._v2_cancel_flow_prefetch()
+                                current_generation = state.current_generation(scope)
+                                refreshed_base = self.__dict__.get(
+                                    "_v2_cloud_flow_base_snapshot"
+                                )
+                                if (
+                                    refreshed_base is not None
+                                    and current_generation is not None
+                                ):
+                                    self._v2_start_flow_prefetch(
+                                        scope,
+                                        current_generation,
+                                        refreshed_base,
+                                    )
+                            if flow_query_request_active:
+                                search = str(
+                                    self.__dict__.get(
+                                        "_v2_cloud_flow_search_query"
+                                    )
+                                    or ""
+                                )
+                                dialog = self.__dict__.get(
+                                    "_v2_cloud_flow_search_dialog"
+                                )
+                                if self._v2_flow_base_is_complete():
+                                    if self._v2_finish_flow_query_from_complete_base():
+                                        return
+                                elif self._v2_request_flow_query(
+                                    search=search,
+                                    search_dialog=dialog,
+                                ):
+                                    return
+                                message = t("status.cloud.flow_query_unavailable")
+                                worker = self.__dict__.get(
+                                    "_v2_cloud_snapshot_worker"
+                                )
+                                if worker is not None:
+                                    cancel = getattr(worker, "cancel", None)
+                                    if callable(cancel):
+                                        cancel()
+                                self._v2_cloud_snapshot_worker = None
+                                self._v2_finish_flow_query_search_failure(message)
+                                self._v2_set_data_state_banner(
+                                    message,
+                                    tone="error",
+                                )
+                            elif flow_page_request_active:
+                                old_worker = self.__dict__.get(
+                                    "_v2_cloud_snapshot_worker"
+                                )
+                                if old_worker is not None:
+                                    cancel = getattr(old_worker, "cancel", None)
+                                    if callable(cancel):
+                                        cancel()
+                                self._v2_cloud_snapshot_worker = None
+                                self._v2_cloud_flow_pending_cursor = ""
+                                if self._v2_request_next_flow_page(
+                                    load_all=bool(
+                                        self.__dict__.get("_v2_cloud_flow_load_all")
+                                    )
+                                ):
+                                    return
+                                self._v2_cloud_page_unavailable_reason = {
+                                    "message_key": "status.cloud.page_unavailable"
+                                }
+                                self._v2_update_transient_read_only_state()
                     return
         current = self.__dict__.get("_v2_cloud_snapshot")
         if (
@@ -3470,6 +4133,8 @@ class CloudAuthorityMixin:
                     hint.setStyleSheet("color: #107c41; font-weight: bold;")
                 if footer_valid:
                     return
+        if mode == ViewMode.FLOW:
+            self._v2_defer_flow_search_for_reload()
         state.invalidate(scope)
         clear_scoped_workbenches = getattr(
             self,
@@ -4094,6 +4759,14 @@ class CloudAuthorityMixin:
                 error_state=error_state,
             )
             return
+        if self.__dict__.get("_v2_cloud_flow_deferred_search_dialog") is not None:
+            self._v2_finish_flow_query_search_failure(
+                _ui_error_message(
+                    "status.cloud.flow_query_unavailable",
+                    error,
+                    context="cloud_authority.deferred_flow_search",
+                )
+            )
         if _is_cloud_auth_failure(error):
             self._v2_handle_cloud_auth_failure(error)
             return
@@ -4103,6 +4776,11 @@ class CloudAuthorityMixin:
         target_scope = self._v2_cloud_scope_for_mode(mode)
         if _cloud_scope_identity(scope) != _cloud_scope_identity(target_scope):
             return
+        if mode == ViewMode.FLOW:
+            # A value-enumerating UI action is meaningful only for the exact
+            # successful cache fill that queued it.  Never replay a stale menu
+            # click after a failed refresh or a later unrelated revision.
+            self._v2_cloud_flow_complete_action = None
         pending_cursor = str(self.__dict__.get("_v2_cloud_flow_pending_cursor") or "")
         current = self.__dict__.get("_v2_cloud_snapshot")
         if (
@@ -4337,6 +5015,11 @@ class CloudAuthorityMixin:
     ) -> None:
         """Publish loading, empty, or failure state inside the data card."""
 
+        # Any general banner publication supersedes ownership of the prior
+        # FLOW-cache progress.  The progress publisher marks itself active
+        # again only after this method returns.
+        self._v2_cloud_flow_prefetch_banner_active = False
+        self._v2_cloud_flow_prefetch_banner_owner = None
         banner = getattr(self, "_v2_data_state_banner", None)
         if banner is None:
             return
@@ -4982,7 +5665,7 @@ class CloudAuthorityMixin:
                             {"label": option.label, "value": option.value}
                             for option in parsed_source.options
                         ],
-                        message=parsed_source.message,
+                        message_key=parsed_source.message_key,
                         revision=parsed_source.revision,
                     )
                     parsed_candidate_sources[source_key] = shared_source
@@ -6894,6 +7577,30 @@ def _flow_prefetch_snapshot_identity(snapshot: Any) -> tuple[Any, ...] | None:
     )
 
 
+def _flow_snapshot_with_preference_authority(base: Any, updated: Any):
+    """Apply one validated preference revision to the independent FLOW base."""
+
+    payload = dict(getattr(base, "payload", {}) or {})
+    updated_payload = dict(getattr(updated, "payload", {}) or {})
+    preference_envelope = updated_payload.get("preferences")
+    if not isinstance(preference_envelope, dict):
+        raise SnapshotVerificationError("validated cloud preferences are malformed")
+    payload["preferences"] = copy.deepcopy(preference_envelope)
+    return replace(
+        base,
+        payload=payload,
+        preferences=dict(getattr(updated, "preferences", {}) or {}),
+        preferences_revision=str(
+            getattr(updated, "preferences_revision", "") or ""
+        ),
+        content_hash=canonical_snapshot_content_hash(payload),
+        event_sequence=max(
+            int(getattr(base, "event_sequence", 0) or 0),
+            int(getattr(updated, "event_sequence", 0) or 0),
+        ),
+    )
+
+
 def _cloud_scope_identity(scope: Any) -> tuple[str, str, str, str, tuple[str, ...]]:
     identity = tuple(
         str(getattr(scope, field, "") or "")
@@ -7324,6 +8031,22 @@ def _is_cloud_auth_failure(error: object) -> bool:
     from costflow.services.cloud_runtime import CloudRuntimeAuthError
 
     return isinstance(error, CloudRuntimeAuthError)
+
+
+def _is_cloud_permission_failure(error: object) -> bool:
+    """Return true when the server conclusively denied this business read."""
+
+    return int(getattr(error, "status_code", 0) or 0) == 403
+
+
+def _flow_query_failure_requires_fail_closed(error: object) -> bool:
+    """Classify query failures that revoke or invalidate visible authority."""
+
+    return bool(
+        _is_cloud_auth_failure(error)
+        or _is_cloud_permission_failure(error)
+        or isinstance(error, (SnapshotVerificationError, SnapshotValidationError))
+    )
 
 
 def _is_terminal_cloud_session_error(error: object) -> bool:

@@ -208,13 +208,6 @@ class SourceDataMixin:
             if int(getattr(dialog, "_source_data_generation", 0)) == generation
             else None
         )
-        worker.failed.connect(
-            lambda error: print(
-                "source_data_read parent full row failed "
-                f"source_key={identity.source_key} record_key={identity.record_key} "
-                f"error={error}"
-            )
-        )
         self._v2_retain_source_data_objects(worker)
         retain_cloud_worker = getattr(self, "_v2_retain_cloud_worker", None)
         if callable(retain_cloud_worker):

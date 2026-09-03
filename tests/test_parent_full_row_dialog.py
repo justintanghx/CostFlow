@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -459,6 +460,64 @@ def test_controller_opens_exact_record_and_edits_from_dialog_owned_revision(qapp
     dialog.set_authority_unavailable(RuntimeError("offline"))
     assert [row.row_id for row in dialog.grid.grid_model().rows()] == visible_ids
     assert dialog.grid.isEnabled() is False
+    dialog.close()
+
+
+def test_parent_full_row_failure_exposes_only_a_diagnostic_reference(
+    qapp,
+    capsys,
+    monkeypatch,
+) -> None:
+    gate = threading.Event()
+    record_key = "record-secret-identity"
+    raw_error = "backend-secret-failure"
+
+    class _FailingService:
+        def read_flow_record(self, **_identity):
+            assert gate.wait(2)
+            raise RuntimeError(raw_error)
+
+    monkeypatch.setattr(
+        "costflow.views.parent_full_row_dialog.record_error_diagnostic",
+        lambda *_args, **_kwargs: "diag-safe-123",
+    )
+    window = _ParentControllerWindow(_flow_record_payload())
+    window._service = _FailingService()
+    leaf = GridRow(
+        row_id="leaf-failure",
+        record_id=7,
+        level=3,
+        source_key="speed_lark",
+        record_key=record_key,
+        source_row_id="leaf-failure",
+        raw_cells={
+            "source_key": "speed_lark",
+            "record_key": record_key,
+            "row_id": "leaf-failure",
+            "is_leaf": True,
+            "__cloud_authoritative": True,
+        },
+    )
+
+    dialog = window._v2_open_parent_full_row_data(
+        leaf.row_id,
+        grid=_Grid([leaf]),
+    )
+
+    assert dialog is not None
+    loop = QEventLoop()
+    dialog._source_data_worker.finished.connect(loop.quit)
+    gate.set()
+    QTimer.singleShot(3000, loop.quit)
+    loop.exec()
+    qapp.processEvents()
+
+    captured = capsys.readouterr()
+    terminal_output = captured.out + captured.err
+    assert record_key not in terminal_output
+    assert raw_error not in terminal_output
+    assert t("dlg.parent_full_row.unavailable") in dialog.status_label.text()
+    assert "diag-safe-123" in dialog.status_label.text()
     dialog.close()
 
 

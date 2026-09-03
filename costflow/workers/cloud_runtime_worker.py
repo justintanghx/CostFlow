@@ -7,6 +7,8 @@ from typing import Any
 
 from PyQt6.QtCore import QThread, pyqtSignal
 
+from costflow.services.cloud_view_authority import SnapshotValidationError
+
 
 class CloudSnapshotWorker(QThread):
     loaded = pyqtSignal(int, object, object)
@@ -197,10 +199,12 @@ class CloudFlowPrefetchWorker(QThread):
         self._cancelled.set()
 
     def _current(self) -> bool:
-        return not self._cancelled.is_set() and self._state.is_current(
-            self._scope,
-            self._generation,
-        )
+        # A revision-bound server query advances the foreground authority
+        # generation but must not abort this independent base-cache fill.  The
+        # controller owns scope/session/base-identity admission for callbacks;
+        # this worker only owns explicit cancellation while reading one exact
+        # revision/hash cursor chain.
+        return not self._cancelled.is_set()
 
     @staticmethod
     def _require_same_base(base, page, cursor: str) -> None:
@@ -222,7 +226,9 @@ class CloudFlowPrefetchWorker(QThread):
             or page.full_content_hash != base.full_content_hash
             or page.result_content_hash != base.result_content_hash
         ):
-            raise RuntimeError("FLOW prefetch page changed logical revision")
+            raise SnapshotValidationError(
+                "FLOW prefetch page changed logical revision"
+            )
 
     @staticmethod
     def _require_complete_base(base, complete) -> None:
@@ -247,7 +253,9 @@ class CloudFlowPrefetchWorker(QThread):
             or complete.has_more
             or len(complete.rows) != base.total_count
         ):
-            raise RuntimeError("completed FLOW cache changed logical revision")
+            raise SnapshotValidationError(
+                "completed FLOW cache changed logical revision"
+            )
 
     def run(self) -> None:
         if not self._current():
@@ -269,7 +277,9 @@ class CloudFlowPrefetchWorker(QThread):
                 or len(seen_row_keys) != loaded_count
                 or loaded_count >= total
             ):
-                raise RuntimeError("FLOW prefetch base page identity is invalid")
+                raise SnapshotValidationError(
+                    "FLOW prefetch base page identity is invalid"
+                )
             self.progress.emit(self._generation, self._scope, loaded_count, total)
             cursor = str(base.next_cursor or "")
             seen_cursors = {str(base.page_cursor or "")}
@@ -277,7 +287,9 @@ class CloudFlowPrefetchWorker(QThread):
                 if not self._current():
                     return
                 if cursor in seen_cursors:
-                    raise RuntimeError("FLOW prefetch cursor did not advance")
+                    raise SnapshotValidationError(
+                        "FLOW prefetch cursor did not advance"
+                    )
                 seen_cursors.add(cursor)
                 envelope = self._runtime.load_authoritative_page(
                     self._scope,
@@ -290,17 +302,23 @@ class CloudFlowPrefetchWorker(QThread):
                 self._require_same_base(base, page, cursor)
                 page_keys = [str(row.get("row_key") or "") for row in page.rows]
                 if not page_keys:
-                    raise RuntimeError("FLOW prefetch continuation page is empty")
+                    raise SnapshotValidationError(
+                        "FLOW prefetch continuation page is empty"
+                    )
                 if (
                     any(not key for key in page_keys)
                     or len(set(page_keys)) != len(page_keys)
                     or seen_row_keys.intersection(page_keys)
                 ):
-                    raise RuntimeError("FLOW prefetch page identity is duplicated")
+                    raise SnapshotValidationError(
+                        "FLOW prefetch page identity is duplicated"
+                    )
                 seen_row_keys.update(page_keys)
                 loaded_count += len(page.rows)
                 if loaded_count > total or (not page.has_more and loaded_count != total):
-                    raise RuntimeError("FLOW prefetch row count does not close")
+                    raise SnapshotValidationError(
+                        "FLOW prefetch row count does not close"
+                    )
                 self.progress.emit(
                     self._generation,
                     self._scope,
@@ -309,9 +327,13 @@ class CloudFlowPrefetchWorker(QThread):
                 )
                 next_cursor = str(page.next_cursor or "")
                 if bool(page.has_more) != bool(next_cursor):
-                    raise RuntimeError("FLOW prefetch continuation state is inconsistent")
+                    raise SnapshotValidationError(
+                        "FLOW prefetch continuation state is inconsistent"
+                    )
                 if page.has_more and loaded_count >= total:
-                    raise RuntimeError("FLOW prefetch continuation exceeds declared row count")
+                    raise SnapshotValidationError(
+                        "FLOW prefetch continuation exceeds declared row count"
+                    )
                 cursor = next_cursor
             loader = getattr(self._runtime, "load_cached_complete_snapshot", None)
             if not callable(loader):

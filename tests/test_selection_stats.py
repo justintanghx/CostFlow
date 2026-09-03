@@ -191,6 +191,101 @@ class SelectionAmountValuesTest(unittest.TestCase):
 
         self.assertEqual(values, [100.0])
 
+    def test_flow_select_all_uses_split_amount_without_adding_flow_total(self):
+        from costflow.app.main_window import MainWindow
+        from costflow.views.grid import Grid, GridRow
+        from costflow.views.grid_columns import GridColumn, ViewMode
+
+        columns = [
+            GridColumn("flow_amount", "Flow amount", "g", is_amount=True),
+            GridColumn("split_amount", "Split amount", "g", is_amount=True),
+        ]
+        rows = [
+            GridRow(
+                row_id="leaf-a",
+                record_id=7,
+                level=3,
+                cells={"flow_amount": "100.00", "split_amount": "40.00"},
+                raw_cells={
+                    "flow_amount": 100.0,
+                    "split_amount": 40.0,
+                    "source_key": "speed_lark",
+                    "record_key": "record-7",
+                },
+                source_key="speed_lark",
+                record_key="record-7",
+            ),
+            GridRow(
+                row_id="leaf-b",
+                record_id=7,
+                level=3,
+                cells={"flow_amount": "100.00", "split_amount": "60.00"},
+                raw_cells={
+                    "flow_amount": 100.0,
+                    "split_amount": 60.0,
+                    "source_key": "speed_lark",
+                    "record_key": "record-7",
+                },
+                source_key="speed_lark",
+                record_key="record-7",
+            ),
+        ]
+        grid = Grid()
+        grid.apply_state(rows=rows, matrix_columns=columns, mode=ViewMode.FLOW)
+        grid.grid_model()._mode = ViewMode.FLOW
+        indexes = [
+            grid.grid_model().index(row, column)
+            for row in range(2)
+            for column in range(2)
+        ]
+
+        values = MainWindow._selection_amount_values(
+            grid.grid_model(), indexes, columns, grid
+        )
+
+        self.assertEqual(values, [40.0, 60.0])
+
+    def test_flow_select_all_falls_back_to_flow_amount_when_splits_are_blank(self):
+        from costflow.app.main_window import MainWindow
+        from costflow.views.grid import Grid, GridRow
+        from costflow.views.grid_columns import GridColumn, ViewMode
+
+        columns = [
+            GridColumn("flow_amount", "Flow amount", "g", is_amount=True),
+            GridColumn("split_amount", "Split amount", "g", is_amount=True),
+        ]
+        rows = [
+            GridRow(
+                row_id=f"leaf-{suffix}",
+                record_id=7,
+                level=3,
+                cells={"flow_amount": "100.00", "split_amount": ""},
+                raw_cells={
+                    "flow_amount": 100.0,
+                    "split_amount": "",
+                    "source_key": "speed_lark",
+                    "record_key": "record-7",
+                },
+                source_key="speed_lark",
+                record_key="record-7",
+            )
+            for suffix in ("a", "b")
+        ]
+        grid = Grid()
+        grid.apply_state(rows=rows, matrix_columns=columns, mode=ViewMode.FLOW)
+        grid.grid_model()._mode = ViewMode.FLOW
+        indexes = [
+            grid.grid_model().index(row, column)
+            for row in range(2)
+            for column in range(2)
+        ]
+
+        values = MainWindow._selection_amount_values(
+            grid.grid_model(), indexes, columns, grid
+        )
+
+        self.assertEqual(values, [100.0])
+
     def test_v2_stats_entry_uses_visible_grid_cells_only(self):
         from costflow.app.main_window import MainWindow
         from costflow.views.grid import Grid, GridRow

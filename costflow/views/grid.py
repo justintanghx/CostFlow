@@ -25,6 +25,10 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
+from costflow.services.cloud_dropdown_candidates import (
+    parse_candidate_source,
+    source_key_for_field,
+)
 from costflow.services.i18n import t as _ui_t
 from costflow.services.i18n import t_for_language as _ui_t_for_language
 
@@ -599,30 +603,23 @@ def _cloud_dropdown_contract(
 ) -> tuple[list[GridChoice], str, str] | None:
     raw_cells = getattr(row, "raw_cells", None) or {}
     sources = raw_cells.get("__cloud_dropdown_sources")
-    if not isinstance(sources, dict) or field_key not in sources:
+    source_key = source_key_for_field(field_key)
+    if not source_key:
         return None
-    source = sources.get(field_key)
-    if not isinstance(source, dict):
-        return [], "unavailable", "Candidate source unavailable"
-    state = str(source.get("state") or "unavailable").strip()
-    message = str(source.get("message") or "").strip()
-    raw_options = source.get("options")
-    if not isinstance(raw_options, list):
-        return [], "unavailable", message or "Candidate source unavailable"
-    choices: list[GridChoice] = []
-    for raw_option in raw_options:
-        if not isinstance(raw_option, dict):
-            return [], "unavailable", message or "Candidate source unavailable"
-        label = str(raw_option.get("label") or "").strip()
-        semantic_value = str(raw_option.get("value") or "").strip()
-        if not label or not semantic_value:
-            return [], "unavailable", message or "Candidate source unavailable"
-        choices.append(GridChoice(label, semantic_value))
-    if state == "ready" and choices:
-        return choices, state, ""
-    if state == "ready_empty" and not choices:
-        return [], state, message or "No candidates are configured"
-    return [], "unavailable", message or "Candidate source unavailable"
+    cloud_authoritative = raw_cells.get("__cloud_authoritative") is True
+    if not isinstance(sources, dict) or field_key not in sources:
+        if not cloud_authoritative:
+            return None
+        source = None
+    else:
+        source = sources.get(field_key)
+    parsed = parse_candidate_source({source_key: source}, source_key)
+    choices = [
+        GridChoice(option.label, option.value)
+        for option in parsed.options
+    ]
+    message = _ui_t(parsed.message_key) if parsed.message_key else ""
+    return choices, parsed.state, message
 
 
 class GridModel(QAbstractTableModel):
@@ -1517,7 +1514,9 @@ class MultiSelectComboBox(QComboBox):
 def _apply_dropdown_candidate_state(editor: QWidget, state: str, message: str) -> None:
     if state == "ready":
         return
-    visible_message = str(message or "Candidate source unavailable").strip()
+    visible_message = str(
+        message or _ui_t("grid.dropdown.candidates.unavailable")
+    ).strip()
     editor.setToolTip(visible_message)
     editor._summary.setText(visible_message)
     editor._summary.setToolTip(visible_message)
