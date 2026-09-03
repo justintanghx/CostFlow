@@ -70,8 +70,8 @@ SEMANTIC_CORRECTNESS_FIELDS = {
     ),
     "supplier": ("split_amount",),
     "fee_category": (
+        "fee_budget_amount",
         "fee_incurred_dynamic_cost",
-        "fee_dynamic_cost",
     ),
 }
 CORRECTNESS_FOOTER_FIELDS = {
@@ -270,6 +270,7 @@ COMPOSITE_WIDGET_FIELDS = {
             "tabs",
             "current_version_id",
             "current_version",
+            "current_versions",
             "summary",
         }
     ),
@@ -1157,6 +1158,19 @@ def _validate_required_values(view_key: str, rows: list[dict[str, Any]]) -> None
         if view_key in CORRECTNESS_VALUE_FIELDS:
             for field in row_required:
                 _display_decimal_text(values[field])
+        if view_key == "fee_category":
+            for field in (
+                "fee_unincurred_dynamic_cost",
+                "fee_dynamic_cost",
+                "fee_budget_overrun",
+                "fee_budget_surplus",
+            ):
+                value = values.get(field)
+                if value is not None and str(value).strip():
+                    _fail(
+                        "actual_view_fee_category_unallocated_value_present",
+                        evidence={"row_key": row.get("row_key"), "field": field},
+                    )
 
 
 def _semantic_details(
@@ -1181,7 +1195,6 @@ def _semantic_details(
                 records.append(_metric_record(f"{identity}:{field}", field, values[field]))
             optional_overrun = {
                 "cost_code": "subject_budget_overrun",
-                "fee_category": "fee_budget_overrun",
             }.get(view_key)
             if optional_overrun and _display_decimal_text(values.get(optional_overrun)) != "0":
                 records.append(
@@ -1620,12 +1633,25 @@ def _validate_composite_widget(
         current_id = str(widget.get("current_version_id") or "")
         current = widget.get("current_version")
         matches = [row for row in versions if str(row.get("version_id") or "") == current_id]
+        source_versions = [
+            {
+                key: value
+                for key, value in row.items()
+                if key
+                not in {
+                    "source_declared_budget_amount",
+                    "authoritative_budget_amount",
+                    "budget_total_difference",
+                }
+            }
+            for row in versions
+        ]
         if (
             not versions
             or len(tabs) != 1
             or len(matches) != 1
             or current != matches[0]
-            or _widget_source_values(rows) != versions
+            or _widget_source_values(rows) != source_versions
         ):
             _fail("actual_view_widget_source_mismatch:project_budget")
     elif view_key == "payment":

@@ -1171,8 +1171,8 @@ def build_rows(
         # 仍要清空 TLS, 防上次 build (FLOW) 的残留被本次 (别视角) 误读
         _TLS.l1_recognized_by_row = {}
 
-    # owner 2026-06-23: 「是否计入动态成本=否」的流程不计入动态成本 → 科目/费用类别/指标(逐码动态
-    # 成本口径)视角**整行隐去且不计金额**, 与状态栏/成本汇总/收款单位/付款统一口径(成本汇总
+    # owner 2026-06-23: 「是否计入动态成本=否」的流程不进入成本事实 → 科目/费用类别/指标视角
+    # **整行隐去且不计金额**, 与状态栏/成本汇总/收款单位/付款统一口径(成本汇总
     # _build_cost_summary_view、供应商 _build_supplier_view 早按 record_in_dynamic 排除; 此前科目/费用
     # 类别/指标/成本报告漏排, 致这些视角比状态栏虚高 Recalled/Rejected 等非动态流程额)。流程视角
     # (FLOW)仍显示全部——是/否 开关就在那一列改。报告/指标矩阵在 _v2_subject_amounts_by_project 同步排除。
@@ -1292,7 +1292,8 @@ def build_footer_row(
     ``_v2_incurred_grand_total_for_records``)。不为 ``None`` 时, 科目/费用类别合计行的「已发生」直接
     用它(而非逐码行加总), 使**合计行 == 状态栏 by construction**——杜绝两条求和路径漂移(逐码路径会
     ①丢未识别/空码叶子, ②合同跨多码时 max(承诺,实付) 逐码相加虚高)。``None``(有表头筛选/别视角)→
-    维持逐码求和统计可见子集。待发生/动态/超支仍按合计口径与预算总额对账(不变)。"""
+    维持逐码求和统计可见子集。费用类别的待发生/动态/超支/结余无分配依据，
+    始终留空且不进入 footer。"""
     if not rows:
         return None
 
@@ -1376,9 +1377,7 @@ def build_footer_row(
                 if row.is_group:
                     continue
             elif view_mode == ViewMode.FEE_CATEGORY:
-                # 合计只加类别行。类别行从科目层已算好的 L1 待发生/
-                # 超支/结余取数，并对 own 预算和 own 已发生分类汇总。若再加明细行，
-                # 会把类别小计与科目明细重复计入。
+                # 合计只加类别行的 own 预算/已发生，避免与科目明细重复。
                 if not row.is_group:
                     continue
             elif view_mode == ViewMode.METRICS:
@@ -1451,7 +1450,8 @@ def build_footer_row(
         and budget_grand_total is not None
         and "fee_budget_amount" in amount_keys
     ):
-        # 同 bg_amount 思路: 费用类别 合计预算也锚 Excel 合计行 (与科目同源)。其它 fee_* 列依 row 自然求和。
+        # 同 bg_amount 思路: 费用类别合计预算也锚 Excel 合计行；已发生按 own 行求和，
+        # 没有分配依据的预测字段保持空白。
         footer.cells["fee_budget_amount"] = _ff(budget_grand_total)
         footer.cell_bold.add("fee_budget_amount")
         footer.cell_fg["fee_budget_amount"] = ui_colors.FOOTER_FG
@@ -2383,14 +2383,15 @@ def _build_cost_code_view(
             _fmt_amount(budget_amount, zero_blank=False) if has_budget else ""
         )
         # 三列不在此逐码重算；收集层级预算/已发生后统一由
-        # three_cols_by_level 回填。记录所有标准科目层级的待发生覆盖；空串表示恢复默认公式。
+        # three_cols_by_level 回填。新写入的清空操作在持久化边界已转换为数字 0；
+        # 这里只把历史空串当作没有有效覆盖，以兼容旧数据。
         _disp_inc_by_code[code] = round(incurred, 2)
         _disp_bud_by_code[code] = round(budget_amount, 2)
         _row_by_code[code] = header
         _ovr_un_cell = (
             (analysis_overrides or {}).get(header.row_id, {}).get("subject_unincurred_dynamic_cost")
         )
-        # L1/L2/L3 待发生都允许人工输入；空串表示撤销覆盖并恢复默认公式。
+        # L1/L2/L3 待发生都允许人工输入；历史空串不参与计算，新清空值为活跃 0 锁。
         if cost_rollup.code_level(code) in {1, 2, 3} and _ovr_un_cell not in (None, ""):
             _un_override_by_code[code] = _ovr_un_cell
         header.cells["subject_unincurred_remark"] = (
@@ -3883,10 +3884,10 @@ def _build_fee_category_view(
     analysis_overrides: Optional[Dict[str, Dict[str, str]]] = None,
     project_budgets_by_code: Optional[Dict[str, list]] = None,
 ) -> List[GridRow]:
-    """费用类别视角（动态成本大改造 II, R8）。
+    """费用类别成本视角。
 
-    Cost Code+描述合并一列; 删合同金额列; 留预算/已发生/待发生/动态(逐码金额经
-    ``subject_amounts_for_code`` 与科目视角完全一致); 四项金额全为 0 的行不渲染。
+    Cost Code+描述合并一列；预算和已发生按互不重叠的科目 own 事实归类。
+    待发生及动态/超支/结余没有权威的费用类别分配依据，表头和明细均留空。
 
     owner 2026-06-12 求和修复: **不再跳过父级码**——挂在一/二级的取数行(已发生/动态)也要计入
     (旧版跳过父级 → 真实库 94 个挂父级的码数据被丢)。预算用 ``budget_leaf_codes`` 去重:
@@ -3914,26 +3915,14 @@ def _build_fee_category_view(
         category: {
             "budget": 0.0,
             "incurred": 0.0,
-            "unincurred": 0.0,  # 数值版(展示走 unincurred_display None=空白)
-            "dynamic": 0.0,
-            "overrun_sum": 0.0,
-            "surplus_sum": 0.0,
-            "has_overrun": False,
-            "has_surplus": False,
-            "has_unincurred": False,
             "codes": 0,
             "rows": [],
-            "pending_owner_codes": set(),
-            "variance_owner_codes": set(),
         }
         for category in FEE_CATEGORIES
     }
 
-    # 费用类别只分组科目视角已算好的事实：budget/incurred 按 own 码分类，
-    # 待发生/超支/结余只取 L1 owner，不再以费用类别为单元重新计算。
-    _fee_own_inc: Dict[str, float] = {}
-    _fee_own_bud: Dict[str, float] = {}
-    _fee_category_by_code: dict[str, str] = {}
+    # 费用类别只归类可直接加总的 own 预算/已发生。层级待发生是重叠范围事实，
+    # 不得分派到任何费用类别，也不得由类别二次重算。
     seen_codes: Set[str] = set()
     for code in iter_order:
         if code in seen_codes:
@@ -3958,20 +3947,9 @@ def _build_fee_category_view(
         )
         budget_amount = info["budget"]
         incurred = info["incurred"]
-        unincurred = info["unincurred"]
-        dynamic = info["dynamic"]
-        _fee_own_inc[code] = incurred
-        _fee_own_bud[code] = ded_budget
         _desc = ent.description if ent else ""
         category = classify_fee_category(code, _desc, contract_by_code.get(code, 0.0))
-        _fee_category_by_code[code] = category
-        if not (
-            budget_amount
-            or incurred
-            or unincurred
-            or dynamic
-            or info["has_budget"]
-        ):
+        if not (budget_amount or incurred or info["has_budget"]):
             continue  # 金额全空且没有显式零预算的行默认隐藏
         bucket = buckets[category]
         bucket["budget"] += budget_amount
@@ -3990,77 +3968,10 @@ def _build_fee_category_view(
                 "incurred": incurred,
             }
         )
-    # 逐码层级三列(与科目视角同源同结果)。
-    _fee_rolled_inc = cost_rollup.hierarchy_rollup(
-        {c: {"i": v} for c, v in _fee_own_inc.items()}, target_codes=iter_order
-    )
-    _fee_rolled_bud = cost_rollup.hierarchy_rollup(
-        {c: {"b": v} for c, v in _fee_own_bud.items()}, target_codes=iter_order
-    )
-    _fee_rolled_budget_presence = cost_rollup.hierarchy_rollup(
-        {
-            code: {"present": 1.0 if code in budget_leaves else 0.0}
-            for code in set(iter_order) | set(budget_leaves)
-        },
-        target_codes=iter_order,
-    )
-    _fee_un_overrides = {
-        str(key)[3:]: values.get("subject_unincurred_dynamic_cost")
-        for key, values in (analysis_overrides or {}).items()
-        if str(key).startswith("cc-")
-        and isinstance(values, dict)
-        and cost_rollup.code_level(str(key)[3:]) in {1, 2, 3}
-        and values.get("subject_unincurred_dynamic_cost") not in (None, "")
-    }
-    _fee_three = cost_rollup.three_cols_by_level(
-        {c: _fee_rolled_inc.get(c, {}).get("i", 0.0) for c in iter_order},
-        {c: _fee_rolled_bud.get(c, {}).get("b", 0.0) for c in iter_order},
-        budget_presence_by_code={
-            code: bool(values.get("present"))
-            for code, values in _fee_rolled_budget_presence.items()
-        },
-        unincurred_override_by_code=_fee_un_overrides,
-        target_codes=iter_order,
-    )
-
-    def _category_for_code(code: str) -> str:
-        category = _fee_category_by_code.get(code)
-        if category:
-            return category
-        ent = cost_codes.get(code)
-        category = classify_fee_category(
-            code,
-            ent.description if ent else "",
-            contract_by_code.get(code, 0.0),
-        )
-        _fee_category_by_code[code] = category
-        return category
-
-    # Pending, overrun and surplus share one owner set: financially participating
-    # L1 rows.  This is a direct aggregation of Cost Code facts, never a second
-    # L2/category-level formula.  Empty dictionary-only L1 rows stay hidden.
-    for code in _fee_three:
-        if cost_rollup.code_level(code) != 1:
-            continue
-        has_financial_fact = (
-            bool(_fee_rolled_budget_presence.get(code, {}).get("present"))
-            or bool(_to_float(_fee_rolled_inc.get(code, {}).get("i")))
-            or code in _fee_un_overrides
-        )
-        if not has_financial_fact:
-            continue
-        category_bucket = buckets[_category_for_code(code)]
-        category_bucket["pending_owner_codes"].add(code)
-        category_bucket["variance_owner_codes"].add(code)
-
     out: List[GridRow] = []
     for category in FEE_CATEGORIES:
         bucket = buckets[category]
-        if not (
-            bucket["rows"]
-            or bucket["pending_owner_codes"]
-            or bucket["variance_owner_codes"]
-        ):
+        if not bucket["rows"]:
             continue  # 整类无叶子 → 不出空类
         category_key = fee_category_key(category)
         row = GridRow(
@@ -4071,30 +3982,22 @@ def _build_fee_category_view(
             background="#F1F8FE",
             cost_code_level=1,  # 大改造III: 费用类别表头行 = 一级, 左上角行 outline 可折成「只看类别」
         )
-        # 类别行对 L1 权威事实分类求和；不用类别预算/已发生再算一次待发生。
+        # 类别行只求和可直接归类的 own 预算/已发生。
         row.cells["fee_category"] = _ui_t(fee_category_translation_key(category_key))
         row.raw_cells["fee_category"] = category_key
         row.cells["fee_budget_amount"] = _fmt_amount(round(bucket["budget"], 2))
         row.cells["fee_incurred_dynamic_cost"] = _fmt_amount(round(bucket["incurred"], 2))
-        _cat_un, _unused_overrun, _unused_surplus = cost_rollup.sum_three_cols(
-            (_fee_three.get(code, (None, None, None, 0.0))[0], None, None)
-            for code in bucket["pending_owner_codes"]
+        _unallocated_fields = (
+            "fee_unincurred_dynamic_cost",
+            "fee_dynamic_cost",
+            "fee_budget_overrun",
+            "fee_budget_surplus",
         )
-        _unused_pending, _cat_ovr, _cat_sur = cost_rollup.sum_three_cols(
-            (
-                None,
-                _fee_three.get(code, (None, None, None, 0.0))[1],
-                _fee_three.get(code, (None, None, None, 0.0))[2],
+        for field in _unallocated_fields:
+            row.cells[field] = ""
+            row.tooltips[field] = _ui_t(
+                "grid.tooltip.fee_category.unallocated_financial"
             )
-            for code in bucket["variance_owner_codes"]
-        )
-        _cat_dyn = round(bucket["incurred"] + (float(_cat_un) if _cat_un is not None else 0.0), 2)
-        row.cells["fee_unincurred_dynamic_cost"] = (
-            _fmt_amount(_cat_un) if _cat_un is not None else ""
-        )
-        row.cells["fee_dynamic_cost"] = _fmt_amount(_cat_dyn)
-        row.cells["fee_budget_overrun"] = _fmt_amount(_cat_ovr) if _cat_ovr is not None else ""
-        row.cells["fee_budget_surplus"] = _fmt_amount(_cat_sur) if _cat_sur is not None else ""
         row.cells["fee_notes"] = _ui_t("fee_category.notes.leaf_count").format(
             count=int(bucket["codes"])
         )
@@ -4119,6 +4022,7 @@ def _build_fee_category_view(
                 is_group=False,
                 background="#FFFFFF",
                 cost_code_level=2,  # 大改造III: 费用类别明细行 = 二级(类别下的码)
+                parent_row_key=row.row_id,
             )
             detail.cells["fee_category"] = _ui_t(
                 fee_category_translation_key(category_key)
@@ -4128,17 +4032,11 @@ def _build_fee_category_view(
             detail.cells["fee_cc_desc_zh"] = item["desc_zh"]
             detail.cells["fee_budget_amount"] = _fmt_amount(round(item["budget"], 2))
             detail.cells["fee_incurred_dynamic_cost"] = _fmt_amount(round(item["incurred"], 2))
-            # 逐码显示直接复用科目口径：各标准层级显示待发生/动态，
-            # 但超支/结余仍只由 L1 拥有。
-            _it_un, _it_ovr, _it_sur, _it_dyn = _fee_three.get(
-                item["code"], (None, None, None, item["incurred"])
-            )
-            detail.cells["fee_unincurred_dynamic_cost"] = (
-                _fmt_amount(_it_un) if _it_un is not None else ""
-            )
-            detail.cells["fee_dynamic_cost"] = _fmt_amount(_it_dyn)
-            detail.cells["fee_budget_overrun"] = _fmt_amount(_it_ovr) if _it_ovr is not None else ""
-            detail.cells["fee_budget_surplus"] = _fmt_amount(_it_sur) if _it_sur is not None else ""
+            for field in _unallocated_fields:
+                detail.cells[field] = ""
+                detail.tooltips[field] = _ui_t(
+                    "grid.tooltip.fee_category.unallocated_financial"
+                )
             detail.raw_cells["fee_cc_code"] = item["code"]
             _mark_unmatched_cost_code(
                 detail,

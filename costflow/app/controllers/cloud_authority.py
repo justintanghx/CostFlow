@@ -3612,29 +3612,41 @@ class CloudAuthorityMixin:
     def _v2_cost_code_external_filter_active(self) -> bool:
         """Return whether a non-header detail filter owns the current result."""
 
+        self._v2_cloud_filter_state_error = ""
+
+        def fail_closed(error: Exception, *, source: str) -> bool:
+            message = _ui_error_message(
+                "status.cloud.filter_state_invalid",
+                error,
+                context=f"cloud_authority.cost_code_filter_state.{source}",
+            )
+            self._v2_cloud_filter_state_error = message
+            self._v2_publish_local_presentation_error(message)
+            return True
+
         project_filter = getattr(self, "_v2_project_filter", None)
         if project_filter is not None:
             try:
                 state = project_filter.state()
                 if state is not None and not state.is_empty():
                     return True
-            except Exception:
-                pass
+            except Exception as exc:
+                return fail_closed(exc, source="project")
         panel = getattr(self, "_v2_combo_panel", None)
         if panel is not None:
             try:
                 if any(not condition.is_empty() for condition in panel.conditions()):
                     return True
-            except Exception:
-                pass
+            except Exception as exc:
+                return fail_closed(exc, source="combo")
         for method_name in ("selected_sources", "selected_statuses"):
             method = getattr(self, method_name, None)
             if callable(method):
                 try:
                     if set(method() or ()):
                         return True
-                except Exception:
-                    pass
+                except Exception as exc:
+                    return fail_closed(exc, source=method_name)
         return bool(
             getattr(self, "_v2_summary_drilldown_active", False)
             or getattr(self, "_v2_project_drilldown_key", "")
@@ -3650,6 +3662,7 @@ class CloudAuthorityMixin:
         """Apply cloud header state and retain its explicit financial scope."""
 
         if mode != ViewMode.COST_CODE:
+            self._v2_cloud_filter_state_error = ""
             return self._v2_apply_header_filters_to_rows(rows), None
         from costflow.services.grid_filter_sort import (
             apply_cost_code_filter_scope,
@@ -4990,6 +5003,11 @@ class CloudAuthorityMixin:
 
     def _v2_clear_local_presentation_error(self, snapshot, mode, rows) -> None:
         """Clear only a recovered local display error, preserving cloud state."""
+
+        filter_state_error = self.__dict__.get("_v2_cloud_filter_state_error")
+        if filter_state_error:
+            self._v2_publish_local_presentation_error(filter_state_error)
+            return
 
         previous = str(
             self.__dict__.get("_v2_cloud_local_presentation_error") or ""

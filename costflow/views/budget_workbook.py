@@ -602,7 +602,7 @@ class ProjectBudgetWorkbookWidget(QWidget):
             elif not dao.set_current(LOCAL_ORG, str(project_id), str(version_id)):
                 return None
             self.reload()
-            # R10: 预算调整(切换当前版)→ 通知主窗口重算所有视角(科目/费用类别等动态成本视图)。
+            # R10: 预算调整(切换当前版)→ 通知主窗口重算科目动态成本和费用类别预算等视角。
             win = self._window
             if win is not None and hasattr(win, "_v2_recalc_and_refresh"):
                 try:

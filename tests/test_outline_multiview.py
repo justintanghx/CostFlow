@@ -12,9 +12,11 @@ from PyQt6.QtWidgets import QApplication
 
 from costflow.views.grid import Grid, GridRow
 from costflow.views.grid_columns import (
+    G_FEE_DYNAMIC,
     ViewMode,
     column_level_keys,
     view_has_column_levels,
+    visible_groups,
 )
 
 _app = QApplication.instance() or QApplication([])
@@ -83,8 +85,26 @@ class ColumnLevelsPerViewTest(unittest.TestCase):
         l1 = column_level_keys(ViewMode.FEE_CATEGORY, 1)
         self.assertIn("fee_category", l1)
         self.assertIn("fee_cc_code", l1)
+        self.assertIn("fee_incurred_dynamic_cost", l1)
+        self.assertNotIn("fee_dynamic_cost", l1)
+        self.assertNotIn("fee_unincurred_dynamic_cost", l1)
         self.assertNotIn("fee_notes", l1)  # L1 不含口径说明
         self.assertIsNone(column_level_keys(ViewMode.FEE_CATEGORY, 4))  # 全部列
+        for level in (1, 2, 3):
+            keys = column_level_keys(ViewMode.FEE_CATEGORY, level)
+            self.assertIn("fee_incurred_dynamic_cost", keys)
+            self.assertNotIn("fee_dynamic_cost", keys)
+            self.assertNotIn("fee_unincurred_dynamic_cost", keys)
+            self.assertNotIn("fee_budget_overrun", keys)
+            self.assertNotIn("fee_budget_surplus", keys)
+
+    def test_fee_dynamic_group_collapses_to_incurred(self):
+        group = next(
+            item
+            for item in visible_groups(ViewMode.FEE_CATEGORY)
+            if item.group_id == G_FEE_DYNAMIC
+        )
+        self.assertEqual(group.collapse_total_key, "fee_incurred_dynamic_cost")
 
     def test_dict_level_sets_and_mandatory(self):
         l1 = column_level_keys(ViewMode.COST_CODE_DICT, 1)

@@ -452,7 +452,10 @@ class EditingMixin:
             edited = by_code.get(code)
             if edited is None:
                 return
-            new_ov = None if new is None or (isinstance(new, str) and not new.strip()) else new
+            # Product contract: clearing pending cost means an explicit zero
+            # lock.  Keep the cell visually blank via the amount formatter,
+            # but never make the optimistic frame briefly restore a formula.
+            new_ov = "0" if new is None or (isinstance(new, str) and not new.strip()) else new
 
             budgets = {}
             incurred = {}
@@ -473,10 +476,7 @@ class EditingMixin:
                 if locked is not None and str(locked).strip() != "":
                     pending_overrides[current_code] = locked
 
-            if new_ov is None:
-                pending_overrides.pop(code, None)
-            else:
-                pending_overrides[code] = new_ov
+            pending_overrides[code] = new_ov
             edited.raw_cells["pending_override_value"] = new_ov
 
             calculated = three_cols_by_level(
@@ -2188,7 +2188,7 @@ class EditingMixin:
             )
         elif _saved_ok:
             self._v2_enqueue_contract_sync(cid)  # M4.1c: 合同头 + 其全部明细一起入队
-        # R10: 合同改动影响科目/费用类别等动态成本视图 → 重算刷新所有视角。
+        # R10: 合同改动影响科目动态成本及费用类别已发生等成本视图 → 重算刷新所有视角。
         self._v2_recalc_and_refresh()
         # ★Bug1 修改记录补漏(owner 2026-06-24): 合同台账编辑(头列/明细列)进「修改记录」。多项目合同的
         # project_id 取首项目(对话框能在该项目本项目视图里见到一次, 全局视图始终能看到)。仅保存成功才记。
@@ -2854,7 +2854,7 @@ class EditingMixin:
             QMessageBox.warning(self, _ui_t("grid.group.off_process_band"), _ui_error_message('ui.edit.off_process_cost.save_failed', e, context='editing._v2_save_off_process_field'))
             self._v2_refresh_grid()
             return
-        # 改动影响动态成本 → 重算刷新所有视角(科目/供应商/费用类别/付款/工人即时跟随)。
+        # 改动影响成本事实 → 重算刷新所有视角；费用类别只跟随预算/已发生。
         self._v2_recalc_and_refresh()
 
     def _v2_contract_options_for_project(self, project_id):

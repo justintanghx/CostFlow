@@ -19,7 +19,7 @@ _PRIMARY_DETAIL_AMOUNT = {
     "flow": "split_amount",
     "cost_code": "split_amount",
     "supplier": "split_amount",
-    "fee_category": "fee_dynamic_cost",
+    "fee_category": "fee_incurred_dynamic_cost",
     "cost_summary": "summary_dynamic_cost",
     "contract_ledger": "led_contract_amount",
     "off_process_cost": "op_amount",
@@ -36,11 +36,7 @@ _PROJECT_METRIC_FOOTER_FIELDS = {
     },
     "fee_category": {
         "fee_budget_amount": "budget_amount",
-        "fee_dynamic_cost": "dynamic_cost",
         "fee_incurred_dynamic_cost": "incurred_cost",
-        "fee_unincurred_dynamic_cost": "pending_cost",
-        "fee_budget_overrun": "budget_overrun",
-        "fee_budget_surplus": "budget_surplus",
     },
 }
 
@@ -139,6 +135,11 @@ def build_cloud_financial_display(
             scope_status_summary,
             scope_key=scope_key,
             financial_contract=contract,
+            expected_flow_revision=(
+                str(snapshot_revision or "").strip()
+                if str(view_key or "").strip() in {"flow", "flow_projection"}
+                else ""
+            ),
         )
         if scope_status_summary is not None
         else None
@@ -405,6 +406,7 @@ def _validated_scope_status_summary(
     *,
     scope_key: str,
     financial_contract: Mapping[str, Any],
+    expected_flow_revision: str = "",
 ) -> dict[str, Any]:
     """Validate the fixed status identity without importing the server package."""
 
@@ -453,6 +455,10 @@ def _validated_scope_status_summary(
         or not project_scope_valid
         or not flow_revision
         or flow_revision == "0"
+        or (
+            bool(str(expected_flow_revision or "").strip())
+            and flow_revision != str(expected_flow_revision or "").strip()
+        )
         or financial_revision != str(financial_contract.get("revision") or "")
         or financial_hash != str(financial_contract.get("content_hash") or "")
         or len(financial_hash) != 64

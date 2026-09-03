@@ -173,6 +173,126 @@ def test_historical_incurred_override_is_retained_but_does_not_change_facts() ->
     assert enriched.surplus == Decimal("0")
 
 
+@pytest.mark.parametrize(
+    "invalid_value",
+    ["not-a-number", "NaN", "Infinity", "1,2"],
+)
+def test_persisted_pending_override_must_be_finite_numeric(invalid_value: str) -> None:
+    facts = calculate_p1_project_financial_facts(
+        budget_amount=Decimal("100"),
+        budget_by_code={"01-00-0000": Decimal("100")},
+        incurred_by_code={"01-00-0000": Decimal("20")},
+        paid_by_code={},
+    )
+
+    with pytest.raises(ValueError, match="pending override must be a finite number"):
+        _apply_p1_cost_code_overrides(
+            facts,
+            {
+                "01-00-0000": {
+                    "unincurred": {"value": invalid_value, "revision": 1},
+                }
+            },
+            parent_codes=set(),
+        )
+
+
+def test_pending_parent_lock_marks_only_nonzero_direct_child_mismatches() -> None:
+    facts = calculate_p1_project_financial_facts(
+        budget_amount=Decimal("100"),
+        budget_by_code={"01-10-0010": Decimal("100")},
+        incurred_by_code={},
+        paid_by_code={},
+    )
+
+    mismatched = _apply_p1_cost_code_overrides(
+        facts,
+        {
+            "01-00-0000": {"unincurred": {"value": "90", "revision": 1}},
+            "01-10-0000": {"unincurred": {"value": "80", "revision": 2}},
+        },
+        parent_codes={"01-00-0000", "01-10-0000"},
+    )
+    by_code = {row["cost_code"]: row for row in mismatched.cost_codes}
+    assert by_code["01-00-0000"]["pending_children_mismatch"] is True
+    assert by_code["01-10-0000"]["pending_children_mismatch"] is True
+    assert by_code["01-10-0010"]["pending_children_mismatch"] is False
+
+    cleared = _apply_p1_cost_code_overrides(
+        facts,
+        {
+            "01-00-0000": {"unincurred": {"value": "90", "revision": 1}},
+            "01-10-0000": {"unincurred": {"value": "0", "revision": 2}},
+            "01-10-0010": {"unincurred": {"value": "0", "revision": 3}},
+        },
+        parent_codes={"01-00-0000", "01-10-0000"},
+    )
+    cleared_by_code = {row["cost_code"]: row for row in cleared.cost_codes}
+    assert cleared_by_code["01-00-0000"]["pending_children_mismatch"] is False
+    assert cleared_by_code["01-10-0000"]["pending_children_mismatch"] is False
+    assert cleared_by_code["01-00-0000"]["pending_amount"] == 90.0
+    assert cleared_by_code["01-10-0000"]["pending_amount"] == 0.0
+    assert cleared_by_code["01-10-0010"]["pending_amount"] == 0.0
+
+
+def test_pending_parent_lock_compares_only_remaining_nonzero_direct_children() -> None:
+    facts = calculate_p1_project_financial_facts(
+        budget_amount=Decimal("100"),
+        budget_by_code={
+            "01-10-0010": Decimal("60"),
+            "01-10-0020": Decimal("40"),
+        },
+        incurred_by_code={},
+        paid_by_code={},
+    )
+
+    matching = _apply_p1_cost_code_overrides(
+        facts,
+        {
+            "01-10-0000": {"unincurred": {"value": "30", "revision": 1}},
+            "01-10-0010": {"unincurred": {"value": "0", "revision": 2}},
+            "01-10-0020": {"unincurred": {"value": "30", "revision": 3}},
+        },
+        parent_codes={"01-00-0000", "01-10-0000"},
+    )
+    matching_by_code = {row["cost_code"]: row for row in matching.cost_codes}
+    assert matching_by_code["01-10-0000"]["pending_children_mismatch"] is False
+
+    mismatched = _apply_p1_cost_code_overrides(
+        facts,
+        {
+            "01-10-0000": {"unincurred": {"value": "30", "revision": 1}},
+            "01-10-0010": {"unincurred": {"value": "0", "revision": 2}},
+            "01-10-0020": {"unincurred": {"value": "35", "revision": 4}},
+        },
+        parent_codes={"01-00-0000", "01-10-0000"},
+    )
+    mismatched_by_code = {row["cost_code"]: row for row in mismatched.cost_codes}
+    assert mismatched_by_code["01-10-0000"]["pending_children_mismatch"] is True
+
+
+def test_explicit_zero_parent_lock_warns_when_direct_children_remain_nonzero() -> None:
+    facts = calculate_p1_project_financial_facts(
+        budget_amount=Decimal("100"),
+        budget_by_code={"01-10-0010": Decimal("100")},
+        incurred_by_code={"01-10-0010": Decimal("25")},
+        paid_by_code={},
+    )
+
+    locked = _apply_p1_cost_code_overrides(
+        facts,
+        {"01-00-0000": {"unincurred": {"value": "0", "revision": 1}}},
+        parent_codes={"01-00-0000", "01-10-0000"},
+    )
+    by_code = {row["cost_code"]: row for row in locked.cost_codes}
+    assert by_code["01-00-0000"]["pending_override_value"] == "0"
+    assert by_code["01-00-0000"]["pending_amount"] == 0.0
+    assert by_code["01-00-0000"]["dynamic_amount"] == 25.0
+    assert by_code["01-00-0000"]["pending_children_mismatch"] is True
+    assert locked.pending == Decimal("0")
+    assert locked.dynamic == Decimal("25")
+
+
 def test_project_rollup_passes_l1_l2_l3_pending_overrides_to_shared_calculator(
     monkeypatch,
 ) -> None:

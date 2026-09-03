@@ -7,7 +7,7 @@ import re
 import time
 import uuid
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
@@ -1363,12 +1363,45 @@ async def _runtime_complete_snapshot_payload(
     scope_status_reader = getattr(provider, "scope_status_flow_identity", None)
     if not callable(scope_status_reader):
         raise ReadModelUnavailable("scope status flow identity is unavailable")
+    expected_flow_output_revision = (
+        str(
+            merged.get("output_revision")
+            or merged.get("projection_revision")
+            or ""
+        ).strip()
+        if clean_view == "flow"
+        else ""
+    )
+    if clean_view == "flow" and not expected_flow_output_revision:
+        raise ReadModelUnavailable("flow snapshot revision is unavailable")
     flow_identity = await run_in_threadpool(
         lambda: scope_status_reader(
             scope_key=scope_key,
             authorized_project_ids=project_ids,
+            **(
+                {"expected_output_revision": expected_flow_output_revision}
+                if clean_view == "flow"
+                else {}
+            ),
         )
     )
+    if clean_view == "flow":
+        actual_flow_output_revision = str(
+            flow_identity.get("flow_projection_revision")
+            if isinstance(flow_identity, Mapping)
+            else ""
+        ).strip()
+        if actual_flow_output_revision != expected_flow_output_revision:
+            raise ReadModelUnavailable(
+                "flow projection revision changed during scope status read"
+            )
+        # The output revision proves the database count and page came from the
+        # same durable FLOW output. Bind the public summary to the complete
+        # runtime revision as well, including any event-sequence suffix.
+        flow_identity = dict(flow_identity)
+        flow_identity["flow_projection_revision"] = str(
+            merged.get("projection_revision") or ""
+        ).strip()
     merged["scope_status_summary"] = build_scope_status_summary(
         scope_key=scope_key,
         authorized_project_ids=project_ids,

@@ -32,7 +32,7 @@ ORG_ID = "local"
 PROJECT_ROLLUP_JOB_TYPE = "recalculate_project_rollups"
 PROJECT_ROLLUP_KEY = "project_rollup"
 COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION = (
-    "costflow.project_cost_code_financial_fact.v8"
+    "costflow.project_cost_code_financial_fact.v9"
 )
 _COST_CODE_OVERRIDE_FIELDS = frozenset(
     {"incurred", "unincurred", "unincurred_remark"}
@@ -886,6 +886,7 @@ def _apply_p1_cost_code_overrides(
     from costflow.cost_rollup import (
         code_level,
         hierarchy_rollup,
+        pending_override_mismatch_codes,
         three_cols_by_level,
     )
 
@@ -939,6 +940,10 @@ def _apply_p1_cost_code_overrides(
         displayed_budget,
         unincurred_override_by_code=pending_overrides,
         target_codes=target_codes,
+    )
+    pending_mismatch_codes = pending_override_mismatch_codes(
+        {code: values[0] for code, values in three_columns.items()},
+        pending_overrides,
     )
 
     footer_pending_total = Decimal("0")
@@ -1018,6 +1023,7 @@ def _apply_p1_cost_code_overrides(
                     if pending_override is None
                     else pending_override["revision"]
                 ),
+                "pending_children_mismatch": code in pending_mismatch_codes,
                 "pending_remark": (
                     ""
                     if remark_override is None

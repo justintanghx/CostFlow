@@ -1216,6 +1216,7 @@ def _financial_facts_by_code(
         *numeric_fields,
         *optional_fields,
         *boolean_fields,
+        "pending_children_mismatch",
     }
     out: dict[str, dict[str, Any]] = {}
     single_project = len(project_ids) == 1
@@ -1261,6 +1262,7 @@ def _financial_facts_by_code(
                     **{field: 0.0 for field in numeric_fields},
                     **{field: None for field in optional_fields},
                     **{field: False for field in boolean_fields},
+                    "pending_children_mismatch": False,
                 },
             )
             for field in numeric_fields:
@@ -1282,6 +1284,9 @@ def _financial_facts_by_code(
                 # carried only for the one-project Cost Code editing surface;
                 # multi-project views intentionally remain read-only.
                 fact["pending_remark"] = _text(raw_fact.get("pending_remark"))
+                fact["pending_children_mismatch"] = bool(
+                    raw_fact.get("pending_children_mismatch")
+                )
     if seen_projects != set(project_ids):
         raise ReadModelUnavailable("project rollup scope is incomplete")
     # A project may legitimately have neither a current budget nor Flow rows.
@@ -1300,6 +1305,7 @@ def _financial_facts_by_code(
                 **{field: 0.0 for field in numeric_fields},
                 **{field: None for field in optional_fields},
                 **{field: False for field in boolean_fields},
+                "pending_children_mismatch": False,
             },
         )
     return out
@@ -1782,6 +1788,9 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
                     fact.get("pending_amount")
                 ),
                 "subject_unincurred_remark": _text(fact.get("pending_remark")),
+                "pending_children_mismatch": bool(
+                    fact.get("pending_children_mismatch")
+                ),
                 "cost_code_override_revisions": {
                     field_key: _int(override_revisions.get((code, field_key)))
                     for field_key in (
@@ -2135,6 +2144,9 @@ def _build_empty_flow_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str,
                 fact.get("pending_amount")
             ),
             "subject_unincurred_remark": _text(fact.get("pending_remark")),
+            "pending_children_mismatch": bool(
+                fact.get("pending_children_mismatch")
+            ),
             "cost_code_override_revisions": {
                 field_key: _int(override_revisions.get((code, field_key)))
                 for field_key in (
@@ -2355,8 +2367,6 @@ def _build_empty_flow_fee_category_rows(scope: Mapping[str, Any]) -> list[dict[s
         fee_category_key,
         fee_category_legacy_value,
     )
-    from costflow.cost_rollup import code_ancestors, sum_three_cols
-
     entries = dict(scope.get("entries") or {})
     dictionary_codes = {
         _text(row.get("code"))
@@ -2364,8 +2374,6 @@ def _build_empty_flow_fee_category_rows(scope: Mapping[str, Any]) -> list[dict[s
         if _text(row.get("code"))
     }
     buckets: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    facts_by_code: dict[str, dict[str, Any]] = {}
-    category_by_code: dict[str, str] = {}
     for code, raw_fact in dict(scope.get("facts") or {}).items():
         fact = dict(raw_fact)
         # Recognition snapshots can carry a descriptive hint for a raw code,
@@ -2378,8 +2386,6 @@ def _build_empty_flow_fee_category_rows(scope: Mapping[str, Any]) -> list[dict[s
                 fact.get("own_contract_amount"),
             )
         )
-        facts_by_code[code] = fact
-        category_by_code[code] = category
         if not bool(fact.get("has_own_budget")) and not any(
             _to_float(fact.get(field))
             for field in (
@@ -2393,26 +2399,6 @@ def _build_empty_flow_fee_category_rows(scope: Mapping[str, Any]) -> list[dict[s
             continue
         buckets[category].append(fact)
 
-    pending_by_category: dict[str, list[Any]] = defaultdict(list)
-    variance_by_category: dict[str, list[tuple[Any, Any]]] = defaultdict(list)
-    l2_pending_by_l1: dict[str, list[str]] = defaultdict(list)
-    for code, fact in facts_by_code.items():
-        if _int(fact.get("level")) != 2 or fact.get("pending_amount") is None:
-            continue
-        ancestors = code_ancestors(code)
-        if ancestors:
-            l2_pending_by_l1[ancestors[0]].append(code)
-        pending_by_category[category_by_code[code]].append(fact.get("pending_amount"))
-    for code, fact in facts_by_code.items():
-        if _int(fact.get("level")) != 1:
-            continue
-        category = category_by_code[code]
-        variance_by_category[category].append(
-            (fact.get("budget_overrun"), fact.get("budget_surplus"))
-        )
-        if not l2_pending_by_l1.get(code) and fact.get("pending_amount") is not None:
-            pending_by_category[category].append(fact.get("pending_amount"))
-
     rows: list[dict[str, Any]] = []
     for category_index, legacy_category in enumerate(FEE_CATEGORIES):
         category = fee_category_key(legacy_category)
@@ -2420,24 +2406,12 @@ def _build_empty_flow_fee_category_rows(scope: Mapping[str, Any]) -> list[dict[s
             buckets.get(category, ()),
             key=lambda fact: _cost_code_sort_key(_text(fact.get("cost_code")), entries),
         )
-        if not (
-            code_facts
-            or pending_by_category.get(category)
-            or variance_by_category.get(category)
-        ):
+        if not code_facts:
             continue
         budget = round(sum(_to_float(f.get("own_budget_amount")) for f in code_facts), 2)
         incurred = round(
             sum(_to_float(f.get("own_incurred_amount")) for f in code_facts), 2
         )
-        pending, _unused_overrun, _unused_surplus = sum_three_cols(
-            (value, None, None) for value in pending_by_category.get(category, ())
-        )
-        _unused_pending, overrun, surplus = sum_three_cols(
-            (None, values[0], values[1])
-            for values in variance_by_category.get(category, ())
-        )
-        dynamic = round(incurred + (pending or 0.0), 2)
         header_key = f"fee:{category}"
         header_values = {
             "row_kind": "header",
@@ -2462,10 +2436,10 @@ def _build_empty_flow_fee_category_rows(scope: Mapping[str, Any]) -> list[dict[s
             "cost_code_description_zh": "",
             "fee_budget_amount": _fmt_amount(budget),
             "fee_incurred_dynamic_cost": _fmt_amount(incurred),
-            "fee_unincurred_dynamic_cost": _fmt_optional_amount(pending),
-            "fee_dynamic_cost": _fmt_amount(dynamic),
-            "fee_budget_overrun": _fmt_optional_amount(overrun),
-            "fee_budget_surplus": _fmt_optional_amount(surplus),
+            "fee_unincurred_dynamic_cost": "",
+            "fee_dynamic_cost": "",
+            "fee_budget_overrun": "",
+            "fee_budget_surplus": "",
             **{field: "" for field in FEE_CATEGORY_DISPLAY_FIELDS},
             "_exact_p1_display": True,
         }
@@ -2476,10 +2450,10 @@ def _build_empty_flow_fee_category_rows(scope: Mapping[str, Any]) -> list[dict[s
                 "fee_leaf_code_count": len(code_facts),
                 "fee_budget_amount": _fmt_amount(budget),
                 "fee_incurred_dynamic_cost": _fmt_amount(incurred),
-                "fee_unincurred_dynamic_cost": _fmt_optional_amount(pending),
-                "fee_dynamic_cost": _fmt_amount(dynamic),
-                "fee_budget_overrun": _fmt_optional_amount(overrun),
-                "fee_budget_surplus": _fmt_optional_amount(surplus),
+                "fee_unincurred_dynamic_cost": "",
+                "fee_dynamic_cost": "",
+                "fee_budget_overrun": "",
+                "fee_budget_surplus": "",
                 "fee_notes": _legacy_fee_leaf_note(len(code_facts)),
             }
         )
@@ -2494,7 +2468,6 @@ def _build_empty_flow_fee_category_rows(scope: Mapping[str, Any]) -> list[dict[s
         )
         for detail_index, fact in enumerate(code_facts):
             code = _text(fact.get("cost_code"))
-            fact_level = _int(fact.get("level"))
             display_code = "" if code == "(unrecognized)" else code
             entry = entries.get(code, {}) if code in dictionary_codes else {}
             values = {
@@ -2516,16 +2489,10 @@ def _build_empty_flow_fee_category_rows(scope: Mapping[str, Any]) -> list[dict[s
                 "fee_incurred_dynamic_cost": _fmt_amount(
                     fact.get("own_incurred_amount")
                 ),
-                "fee_unincurred_dynamic_cost": _fmt_optional_amount(
-                    fact.get("pending_amount")
-                ),
-                "fee_dynamic_cost": _fmt_amount(fact.get("dynamic_amount")),
-                "fee_budget_overrun": _fmt_optional_amount(
-                    fact.get("budget_overrun") if fact_level == 1 else None
-                ),
-                "fee_budget_surplus": _fmt_optional_amount(
-                    fact.get("budget_surplus") if fact_level == 1 else None
-                ),
+                "fee_unincurred_dynamic_cost": "",
+                "fee_dynamic_cost": "",
+                "fee_budget_overrun": "",
+                "fee_budget_surplus": "",
             }
             values["fee_category"] = fee_category_legacy_value(category)
             rows.append(

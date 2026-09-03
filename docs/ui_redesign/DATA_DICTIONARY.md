@@ -224,11 +224,18 @@ Allowed `project_area_type` values:
   and eligible attributed payment; it is not their sum.
 - For an uncontracted cost code, incurred is its eligible attributed payment
   net amount.
-- Default pending is clamped per cost code before aggregation; a project-level
-  manual pending override wins.
-- “Include in dynamic cost = no”, rejected and recalled parents and their
-  payment children remain queryable but are excluded from every financial and
-  report total.
+- Default pending is clamped per Cost Code before aggregation. L1/L2/L3 may
+  each have an independent Cost Code-scoped manual lock; descendant deltas
+  propagate only through unlocked ancestors, parent edits never allocate
+  downward, and clearing persists a zero lock that is rendered blank. A locked
+  L1/L2 that differs from its remaining non-zero direct-child pending total is
+  visibly warned without blocking the write; all-zero children suppress the
+  warning. Project totals count authoritative L1 facts once. The retired
+  project-level pending override is audit history only.
+- Rejected/recalled and `Payment - Project Expense (Soft Cost)` facts default
+  to “include in dynamic cost = no”. An explicit user yes/no choice overrides
+  that default. Effective “no” parents and their payment children remain
+  queryable but are excluded from every financial and report total.
 - At most one current budget version is allowed. Multiple current versions fail
   closed; no current version falls back to active legacy budget rows, then zero.
   A lone current version with only a project total remains authoritative at the

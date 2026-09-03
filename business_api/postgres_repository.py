@@ -71,6 +71,8 @@ from .repository import (
     RevisionConflict,
     StoredReportSnapshot,
     UnknownImpact,
+    _assert_idempotent_replay_matches,
+    _assert_idempotent_request_matches,
     _entity_key,
     _expected_revision_value,
     _expected_revisions,
@@ -81,12 +83,15 @@ from .repository import (
     _report_generated_at,
     _report_snapshot_version,
     _report_summary,
+    _source_import_request_payload,
     _source_meta_record,
+    _stored_source_import_request_payload,
     _trusted_compute_job_project_ids,
     _user_can_access_compute_job,
     _user_can_access_report,
     _user_can_cancel_compute_job,
     _user_can_observe_compute_job,
+    _validate_typed_mutation_revision_contract,
 )
 from .source_identity import (
     RAMP_IDENTITY_VERSION,
@@ -963,6 +968,7 @@ class PostgresBusinessRepository:
     ) -> MutationCommitResponse:
         if impact.operation == "*":
             raise UnknownImpact
+        _validate_typed_mutation_revision_contract(body)
         entity_key = _entity_key(body, user_id=user.user_id)
         # Reject every unimplemented operation/entity pair before revisions, audit, or jobs.
         # The registry performs the same check again inside the transaction.
@@ -981,11 +987,16 @@ class PostgresBusinessRepository:
         conn = await self._pool.acquire()
         async with conn:
             async with conn.cursor() as cur:
+                idempotency_key = str(
+                    body.idempotency_key or body.client_mutation_id or ""
+                ).strip()
+                await self._lock_mutation_idempotency_key(cur, idempotency_key)
                 existing = await self._mutation_by_idempotency_key(
                     cur,
-                    str(body.idempotency_key or body.client_mutation_id or "").strip(),
+                    idempotency_key,
                 )
                 if existing is not None:
+                    _assert_idempotent_replay_matches(existing, body, user=user)
                     return await self._mutation_response_from_row(cur, existing)
                 initial_primary_revision = 0
                 if str(body.revision_scope or "row").strip() == "row":
@@ -1219,6 +1230,15 @@ class PostgresBusinessRepository:
         )
         return await cur.fetchone()
 
+    async def _lock_mutation_idempotency_key(self, cur, idempotency_key: str) -> None:
+        clean_key = str(idempotency_key or "").strip()
+        if not clean_key:
+            return
+        await cur.execute(
+            "select pg_advisory_xact_lock(hashtextextended(%s, 0))",
+            (clean_key,),
+        )
+
     async def list_recoverable_mutations(
         self,
         *,
@@ -1386,9 +1406,9 @@ class PostgresBusinessRepository:
                 created_at
             from business_compute_jobs
             where audit_id = %s
-            order by created_at, job_id
+            order by array_position(%s::text[], job_type), created_at, job_id
             """,
-            (audit_id,),
+            (audit_id, list(impact.compute_jobs)),
         )
         job_rows = await cur.fetchall()
         rows_imported = max(0, int(payload.get("rows_imported") or 0))
@@ -1582,14 +1602,27 @@ class PostgresBusinessRepository:
         idempotency_key = str(
             body.idempotency_key or body.client_import_id or ""
         ).strip()
+        request_payload = _source_import_request_payload(body)
         current_ts = datetime.now(UTC).timestamp()
         conn = await self._pool.acquire()
         async with conn:
             async with conn.cursor() as cur:
+                await self._lock_mutation_idempotency_key(cur, idempotency_key)
                 existing_mutation = await self._mutation_by_idempotency_key(
                     cur, idempotency_key
                 )
                 if existing_mutation is not None:
+                    _assert_idempotent_request_matches(
+                        existing_mutation,
+                        user_id=user.user_id,
+                        operation="import",
+                        entity_type=source_kind,
+                        entity_id=SOURCE_RAMP,
+                        payload=request_payload,
+                        stored_payload=_stored_source_import_request_payload(
+                            existing_mutation.get("payload")
+                        ),
+                    )
                     return await self._source_import_response_from_row(
                         cur, existing_mutation
                     )
@@ -1719,7 +1752,7 @@ class PostgresBusinessRepository:
                         "diagnostics_id": diagnostics_id,
                     }
                 )
-                payload = body.model_dump(mode="python")
+                payload = dict(request_payload)
                 payload.update(
                     {
                         "source_batch_id": source_batch_id,
@@ -2199,15 +2232,28 @@ class PostgresBusinessRepository:
             )
         entity_key = f"{source_kind}:{source_key}"
         idempotency_key = str(body.idempotency_key or body.client_import_id or "").strip()
+        request_payload = _source_import_request_payload(body)
         source_batch_id = uuid.uuid4().hex
-        payload = body.model_dump(mode="python")
+        payload = dict(request_payload)
         payload["source_batch_id"] = source_batch_id
         current_ts = datetime.now(UTC).timestamp()
         conn = await self._pool.acquire()
         async with conn:
             async with conn.cursor() as cur:
+                await self._lock_mutation_idempotency_key(cur, idempotency_key)
                 existing = await self._mutation_by_idempotency_key(cur, idempotency_key)
                 if existing is not None:
+                    _assert_idempotent_request_matches(
+                        existing,
+                        user_id=user.user_id,
+                        operation="import",
+                        entity_type=source_kind,
+                        entity_id=source_key,
+                        payload=request_payload,
+                        stored_payload=_stored_source_import_request_payload(
+                            existing.get("payload")
+                        ),
+                    )
                     return await self._source_import_response_from_row(cur, existing)
                 await cur.execute(
                     """
@@ -2918,39 +2964,53 @@ class PostgresBusinessRepository:
         if not _user_can_access_compute_job(project_ids, user):
             raise MutationRejected(403, "project_access_denied", "user cannot start this compute job")
         idempotency_key = str(body.idempotency_key or "").strip()
+        source_key = body.resolved_source_key()
+        source_batch_id = body.resolved_source_batch_id()
+        entity_key = f"job:{clean_job_type}:{','.join(project_ids) or source_key or '__org__'}"
+        request_payload = body.model_dump(mode="python")
         conn = await self._pool.acquire()
         async with conn:
             async with conn.cursor() as cur:
-                await cur.execute(
-                    "select * from business_compute_jobs where idempotency_key=%s",
-                    (idempotency_key,),
+                await self._lock_mutation_idempotency_key(cur, idempotency_key)
+                existing_mutation = await self._mutation_by_idempotency_key(
+                    cur, idempotency_key
                 )
-                existing = await cur.fetchone()
-                if existing is not None:
-                    existing_row = dict(existing)
-                    existing_payload = existing_row.get("request_payload")
-                    if isinstance(existing_payload, str):
-                        existing_payload = json.loads(existing_payload or "{}")
-                    existing_projects = existing_row.get("project_ids")
-                    if isinstance(existing_projects, str):
-                        existing_projects = json.loads(existing_projects or "[]")
-                    if clean_job_type == APPLY_AI_COST_ANALYSIS_JOB_TYPE and (
-                        str(existing_row.get("job_type") or "").strip() != clean_job_type
-                        or tuple(existing_projects or ()) != project_ids
-                        or dict(existing_payload or {}) != body.payload
-                    ):
+                if existing_mutation is not None:
+                    _assert_idempotent_request_matches(
+                        existing_mutation,
+                        user_id=user.user_id,
+                        operation="start",
+                        entity_type="compute_job",
+                        entity_id="",
+                        entity_key=entity_key,
+                        payload=request_payload,
+                    )
+                    await cur.execute(
+                        "select * from business_compute_jobs where audit_id=%s",
+                        (str(existing_mutation.get("audit_id") or ""),),
+                    )
+                    existing = await cur.fetchone()
+                    if existing is None:
                         raise MutationRejected(
                             409,
-                            "idempotency_conflict",
-                            "idempotency key is already bound to a different AI analysis request",
+                            "idempotency_record_incomplete",
+                            "idempotent compute job record is incomplete",
                         )
                     return ComputeJobResponse(**_compute_job_summary(existing).model_dump())
+                if idempotency_key:
+                    await cur.execute(
+                        "select * from business_compute_jobs where idempotency_key=%s",
+                        (idempotency_key,),
+                    )
+                    existing = await cur.fetchone()
+                    if existing is not None:
+                        raise MutationRejected(
+                            409,
+                            "idempotency_record_incomplete",
+                            "idempotent compute job audit record is incomplete",
+                        )
                 audit_id = uuid.uuid4().hex
                 job_id = uuid.uuid4().hex
-                source_key = body.resolved_source_key()
-                source_batch_id = body.resolved_source_batch_id()
-                entity_key = f"job:{clean_job_type}:{','.join(project_ids) or source_key or '__org__'}"
-                payload = body.model_dump(mode="python")
                 await cur.execute(
                     """insert into business_mutations(
                         audit_id,operation_id,diagnostics_id,user_id,entity_key,
@@ -2969,7 +3029,7 @@ class PostgresBusinessRepository:
                         idempotency_key,
                         idempotency_key,
                         job_id,
-                        Jsonb(payload),
+                        Jsonb(request_payload),
                         Jsonb({"job_id": job_id, "status": "queued"}),
                     ),
                 )

@@ -55,6 +55,7 @@ from costflow.services.runtime_presentation import (
     cost_code_display_aliases,
     fee_category_display_aliases,
     missing_presentation_requirements,
+    normalize_runtime_presentation_row,
     presentation_contract_payload,
 )
 from costflow.views.grid_columns import ViewMode, visible_columns
@@ -157,10 +158,39 @@ def test_exact_p1_fee_code_uses_live_english_description() -> None:
             "scope_cost_code": "12-30-0010",
             "cost_code_description": "Framing Labor",
             "fee_cc_code": "12-30-0010",
+            "fee_unincurred_dynamic_cost": "75.00",
+            "fee_dynamic_cost": "100.00",
+            "fee_budget_overrun": "5.00",
+            "fee_budget_surplus": "10.00",
         }
     )
 
     assert aliases["fee_cc_code"] == "12-30-0010 Framing Labor"
+    assert aliases["fee_unincurred_dynamic_cost"] == ""
+    assert aliases["fee_dynamic_cost"] == ""
+    assert aliases["fee_budget_overrun"] == ""
+    assert aliases["fee_budget_surplus"] == ""
+
+
+def test_legacy_fee_category_cache_cannot_republish_unallocated_forecast() -> None:
+    aliases = fee_category_display_aliases(
+        {
+            "scope_cost_code": "12-30-0010",
+            "fee_budget_amount": "100.00",
+            "fee_incurred_dynamic_cost": "25.00",
+            "fee_unincurred_dynamic_cost": "75.00",
+            "fee_dynamic_cost": "100.00",
+            "fee_budget_overrun": "5.00",
+            "fee_budget_surplus": "10.00",
+        }
+    )
+
+    assert aliases["fee_budget_amount"] == "100.00"
+    assert aliases["fee_incurred_dynamic_cost"] == "25.00"
+    assert aliases["fee_unincurred_dynamic_cost"] == ""
+    assert aliases["fee_dynamic_cost"] == ""
+    assert aliases["fee_budget_overrun"] == ""
+    assert aliases["fee_budget_surplus"] == ""
 
 
 def test_cost_code_view_never_uses_stale_recognition_snapshot_as_description() -> None:
@@ -678,6 +708,7 @@ def _financial_fact(
         "footer_budget_surplus": footer_surplus,
         "footer_dynamic_amount": own_incurred + footer_pending,
         "pending_footer_owner": level == 1,
+        "pending_children_mismatch": False,
     }
 
 
@@ -1851,11 +1882,16 @@ def test_fee_category_keeps_explicit_zero_budget_presence() -> None:
 
     header = next(row["values"] for row in rows if row["values"]["row_kind"] == "header")
     assert header["fee_incurred_dynamic_cost"] == "25.00"
-    assert header["fee_budget_overrun"] == "25.00"
-    assert header["fee_budget_surplus"] == ""
+    for field in (
+        "fee_unincurred_dynamic_cost",
+        "fee_dynamic_cost",
+        "fee_budget_overrun",
+        "fee_budget_surplus",
+    ):
+        assert header[field] == ""
 
 
-def test_fee_category_uses_l2_pending_and_l1_variance_owners() -> None:
+def test_fee_category_keeps_own_budget_and_incurred_without_allocating_forecast() -> None:
     entries = {
         "01-00-0000": {"description": "Framing Labor", "level": 1},
         "03-00-0000": {"description": "Concrete", "level": 1},
@@ -1917,19 +1953,35 @@ def test_fee_category_uses_l2_pending_and_l1_variance_owners() -> None:
     )
     headers = [row["values"] for row in rows if row["values"]["row_kind"] == "header"]
 
-    def total(field: str) -> float:
-        return round(sum(float(row[field] or 0) for row in headers), 2)
-
-    assert total("fee_unincurred_dynamic_cost") == 300.0
-    assert total("fee_budget_overrun") == 50.0
-    assert total("fee_budget_surplus") == 50.0
-    l2 = next(
-        row["values"]
-        for row in rows
-        if row["values"].get("scope_cost_code") == "03-10-0000"
+    assert round(sum(float(row["fee_budget_amount"] or 0) for row in headers), 2) == 600
+    assert (
+        round(sum(float(row["fee_incurred_dynamic_cost"] or 0) for row in headers), 2)
+        == 300
     )
-    assert l2["fee_budget_overrun"] == ""
-    assert l2["fee_budget_surplus"] == ""
+    for row in [item["values"] for item in rows]:
+        for field in (
+            "fee_unincurred_dynamic_cost",
+            "fee_dynamic_cost",
+            "fee_budget_overrun",
+            "fee_budget_surplus",
+        ):
+            assert row[field] == ""
+
+    presentation, _normalized = normalize_runtime_presentation_row(
+        "fee_category",
+        row_key=rows[0]["row_key"],
+        raw=rows[0]["values"],
+        values=rows[0]["values"],
+    )
+    for field in (
+        "fee_unincurred_dynamic_cost",
+        "fee_dynamic_cost",
+        "fee_budget_overrun",
+        "fee_budget_surplus",
+    ):
+        assert presentation["tooltips"][field]["message_key"] == (
+            "grid.tooltip.fee_category.unallocated_financial"
+        )
 
 
 def test_uncategorized_cost_code_keeps_legacy_display_and_adds_semantic_identity() -> None:
@@ -1977,6 +2029,36 @@ def test_presented_uncategorized_flow_gets_zero_fact_when_excluded_from_dynamic(
 
     assert facts["(unrecognized)"]["row_count"] == 0.0
     assert facts["(unrecognized)"]["footer_dynamic_amount"] == 0.0
+
+
+def test_empty_flow_cost_code_preserves_zero_lock_and_parent_mismatch_signal() -> None:
+    rows = _build_empty_flow_cost_code_rows(
+        {
+            "entries": {
+                "01-00-0000": {
+                    "level": 1,
+                    "description": "General Requirements",
+                }
+            },
+            "facts": {
+                "01-00-0000": {
+                    "level": 1,
+                    "pending_amount": 0,
+                    "dynamic_amount": 25,
+                    "incurred_amount": 25,
+                    "pending_children_mismatch": True,
+                }
+            },
+            "cost_code_override_revisions": {
+                ("01-00-0000", "unincurred"): 7,
+            },
+        }
+    )
+
+    values = rows[0]["values"]
+    assert values["subject_unincurred_dynamic_cost"] == ""
+    assert values["pending_children_mismatch"] is True
+    assert values["cost_code_override_revisions"]["unincurred"] == 7
 
 
 def test_cost_code_projection_leaves_missing_immediate_parent_unbound() -> None:

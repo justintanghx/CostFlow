@@ -54,7 +54,7 @@ class FeeCategoryM6Test(unittest.TestCase):
             project_budgets_by_code=self.pbc,
         )
 
-    def test_amounts_match_subject_view(self):
+    def test_own_budget_and_incurred_match_subject_without_allocating_forecast(self):
         subj = self._rows(ViewMode.COST_CODE)
         fee = self._rows(ViewMode.FEE_CATEGORY)
         sh = next(r for r in subj if r.row_id == "cc-06-11-0010")
@@ -68,16 +68,16 @@ class FeeCategoryM6Test(unittest.TestCase):
             amt(fd.cells["fee_incurred_dynamic_cost"]),
             amt(sh.cells["subject_incurred_dynamic_cost"]),
         )
-        self.assertEqual(
-            amt(fd.cells["fee_unincurred_dynamic_cost"]),
-            amt(sh.cells["subject_unincurred_dynamic_cost"]),
-        )
-        self.assertEqual(amt(fd.cells["fee_dynamic_cost"]), amt(sh.cells["subject_dynamic_cost"]))
-        # 三级行也显示自己的范围待发生；费用类别逐码行只投影科目事实。
         self.assertEqual(amt(fd.cells["fee_incurred_dynamic_cost"]), 100.0)
-        self.assertEqual(amt(fd.cells["fee_unincurred_dynamic_cost"]), 900.0)
         self.assertEqual(amt(sh.cells["subject_unincurred_dynamic_cost"]), 900.0)
-        self.assertEqual(amt(fd.cells["fee_dynamic_cost"]), 1000.0)
+        for field in (
+            "fee_unincurred_dynamic_cost",
+            "fee_dynamic_cost",
+            "fee_budget_overrun",
+            "fee_budget_surplus",
+        ):
+            self.assertEqual(fd.cells[field], "")
+            self.assertTrue(fd.tooltips[field])
 
     def test_leaf_only_hides_parent_codes(self):
         fee = self._rows(ViewMode.FEE_CATEGORY)

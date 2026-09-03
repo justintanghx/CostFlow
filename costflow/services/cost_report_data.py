@@ -2,7 +2,7 @@
 
 把成本快照(``build_cost_snapshot`` 输出)聚合成报告各节/图表需要的形状, 纯函数、可测、无 Qt 依赖:
 - ``aggregate_by_l1``         一级科目(L1=aa-00-0000)预算/动态(决策 26 汇总粒度; 柱线图 a/b 源)
-- ``aggregate_by_fee_category`` 动态成本按费用类别(人工/材料/分包/其他, 决策 27 饼图源)
+- ``aggregate_incurred_by_fee_category`` 已发生按费用类别归集；类别动态无权威分配依据
 - ``large_deviation_rows``    关键明细: 预算-动态 绝对偏差最大的码(决策 26 关键明细)
 - ``snapshot_history_series`` 历次拍照 总动态序列 + 预算横线(决策 28 图 c 源)
 金额一律来自快照(完整定格, 决策 24); 费用类别报告时分类不改快照 schema。
@@ -67,12 +67,13 @@ def _level_three_cols(snapshot: dict) -> dict:
 
 
 def level_dynamic(incurred, budget) -> float:
-    """某层级(总额/一级/二级/费用类别)的动态成本 = 已发生 + 待发生; 待发生 = max(0, 预算 − 已发生)。
+    """旧快照缺少待发生时，按科目层级回退计算动态成本。
 
     ★owner 2026-06-23 铁律: 动态成本一律**以科目视角口径为准**, 成本报告只取数汇总、绝不自创算法。
     科目视角在**每一级**都按「该级预算 − 该级已发生」算待发生(presenter._build_cost_code_view 父级行同此),
     **不是**把各叶子码的待发生逐个相加(那样未超支码的剩余预算会被累加 → 总额虚高, 与科目视角合计/状态栏
-    对不上)。本函数即该级口径, 供报告各级(总额/一级/费用类别/后评估层级)统一调用, 保证报告数字==科目视角。"""
+    对不上)。本函数仅用于没有冻结动态/待发生字段的历史科目快照兼容；费用类别没有待发生分配，
+    不得调用本函数合成类别动态成本。"""
     inc = _f(incurred)
     return round(inc + max(0.0, _f(budget) - inc), 2)
 
@@ -140,7 +141,7 @@ def summary_analysis(budget: float, dynamic: float, *, has_budget: bool = True) 
 
 
 def aggregate_budget_by_fee_category(snapshot: dict) -> dict:
-    """预算按费用类别合计 → ``{费用类别: budget}``(同 aggregate_by_fee_category 口径, 取 budget)。"""
+    """预算按冻结费用类别合计，只汇总不重叠的 own 预算事实。"""
     out = {cat: 0.0 for cat in FEE_CATEGORIES}
     for c in (snapshot or {}).get("codes", []) or []:
         cat = str(c.get("fee_category") or "") or classify_fee_category(
@@ -148,6 +149,18 @@ def aggregate_budget_by_fee_category(snapshot: dict) -> dict:
         )
         out[cat] = out.get(cat, 0.0) + _f(c.get("budget"))
     return {k: round(v, 2) for k, v in out.items()}
+
+
+def aggregate_incurred_by_fee_category(snapshot: dict) -> dict:
+    """已发生按冻结费用类别合计，只汇总不重叠的 own 已发生事实。"""
+
+    out = {cat: 0.0 for cat in FEE_CATEGORIES}
+    for code in (snapshot or {}).get("codes", []) or []:
+        category = str(code.get("fee_category") or "") or classify_fee_category(
+            str(code.get("code") or ""), str(code.get("desc") or ""), 0.0
+        )
+        out[category] = out.get(category, 0.0) + _f(code.get("incurred"))
+    return {category: round(value, 2) for category, value in out.items()}
 
 
 def l1_detail_rows(snapshot: dict, desc_by_code: dict | None = None, area: float = 0.0) -> list:
@@ -275,30 +288,16 @@ def aggregate_by_l1(snapshot: dict, desc_by_code: dict | None = None) -> dict:
 
 
 def aggregate_by_fee_category(snapshot: dict) -> dict:
-    """动态成本按费用类别合计 → ``{费用类别: dynamic}``(含全部 FEE_CATEGORIES, 缺省 0)。
+    """Return explicit unavailability for fee-category dynamic cost.
 
-    费用类别用快照**冻结的** ``fee_category``(拍照时 subject_amounts_by_code 已按合同台账拆分额
-    判分包商/否则按码判人工材料其他, 与费用类别视角同口径)。旧快照无 fee_category 时退回按码/描述
-    分类(此时不据 incurred 判分包商——incurred 含无合同付款, 据它判会把直付码误判分包商)。
-
-    层级 ``dynamic_display`` 在 L1/L2/L3 间范围重叠，禁止直接求和。费用类别只汇总
-    不重叠的 own 预算/已发生，再在该类别范围使用同一恒等式得到动态。
+    Pending belongs to the Cost Code hierarchy and has no authoritative
+    fee-category allocation. Dynamic, overrun and surplus therefore cannot be
+    derived per category. This compatibility entry point fails closed instead
+    of silently turning missing allocation into numeric zero.
     """
-    amounts = {
-        cat: {"budget": 0.0, "incurred": 0.0}
-        for cat in FEE_CATEGORIES
-    }
-    for c in (snapshot or {}).get("codes", []) or []:
-        cat = str(c.get("fee_category") or "") or classify_fee_category(
-            str(c.get("code") or ""), str(c.get("desc") or ""), 0.0
-        )
-        bucket = amounts.setdefault(cat, {"budget": 0.0, "incurred": 0.0})
-        bucket["budget"] += _f(c.get("budget"))
-        bucket["incurred"] += _f(c.get("incurred"))
-    return {
-        category: level_dynamic(values["incurred"], values["budget"])
-        for category, values in amounts.items()
-    }
+
+    del snapshot
+    return {category: None for category in FEE_CATEGORIES}
 
 
 def large_deviation_rows(snapshot: dict, top_n: int = 10) -> list:

@@ -933,16 +933,12 @@ def _aliases_for_mode(
                 "fee_incurred_dynamic_cost": _display(
                     values.get("fee_incurred_dynamic_cost")
                 ),
-                "fee_unincurred_dynamic_cost": _display(
-                    values.get("fee_unincurred_dynamic_cost")
-                ),
-                "fee_dynamic_cost": _display(values.get("fee_dynamic_cost")),
-                "fee_budget_overrun": _display(
-                    values.get("fee_budget_overrun")
-                ),
-                "fee_budget_surplus": _display(
-                    values.get("fee_budget_surplus")
-                ),
+                # A scoped window must not revive forecast values from a legacy
+                # cached analysis row. Fee categories own budget/incurred only.
+                "fee_unincurred_dynamic_cost": "",
+                "fee_dynamic_cost": "",
+                "fee_budget_overrun": "",
+                "fee_budget_surplus": "",
             }
         )
         if scope_code and not scope_matched:

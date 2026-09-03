@@ -5,7 +5,7 @@
 Word 三处零差异(决策 7)。缺 matplotlib 时各函数返回空串(报告优雅省略该图, 绝不崩)。
 
 四图(决策 27/28):
-- ``pie_png``                    动态成本按费用类别构成(饼)
+- ``pie_png``                    费用类别构成(预算或已发生饼图)
 - ``bar_budget_vs_dynamic_png``  本次 动态 vs 预算(一级科目, 双柱)
 - ``bar_current_vs_previous_png`` 本次 vs 上次拍照 动态(一级科目, 双柱)
 - ``history_png``                历次拍照 动态柱 + 折线 + 预算横线(柱超线 = 超预算)
@@ -109,7 +109,7 @@ def pie_png(
         colors=_PIE[: len(items)],
         textprops={"fontsize": 8},
     )
-    ax.set_title(title or _tr('report.text.dynamic_cost_mix', language, '动态成本按费用类别构成'), fontsize=10)
+    ax.set_title(title or _tr('report.text.fee_category_composition', language, '费用类别构成'), fontsize=10)
     return _to_data_uri(fig)
 
 

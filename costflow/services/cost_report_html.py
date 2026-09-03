@@ -22,8 +22,8 @@ from .cost_report_data import (
     _f,
     _fmt_ts,
     aggregate_budget_by_fee_category,
-    aggregate_by_fee_category,
     aggregate_by_l1,
+    aggregate_incurred_by_fee_category,
     budget_exec_ratio,
     code_hierarchy_rows,
     l1_detail_rows,
@@ -252,40 +252,49 @@ def _info_section(snap: dict, *, language: str | None = None) -> str:
 
 
 def _combined_fee_category_table(
-    budget_cat: dict, dynamic_cat: dict, *, language: str | None = None
+    budget_cat: dict, incurred_cat: dict, *, language: str | None = None
 ) -> str:
-    """合并费用类别表(条20/21): 一张表两组金额「预算 | 动态成本」各带占比, 并排对照。
+    """费用类别表只对照可直接归类的 own 预算与 own 已发生。
 
     合计占比: total>0 → 100.0%; total=0 → 「—」(与各行一致, 不硬编码 100% 自相矛盾)。
+    待发生、动态、超支和结余没有权威费用类别分配依据，不在此表伪造。
     """
     lang = _lang(language)
     bt = sum(_f(budget_cat.get(c)) for c in FEE_CATEGORIES)
-    dt = sum(_f(dynamic_cat.get(c)) for c in FEE_CATEGORIES)
+    it = sum(_f(incurred_cat.get(c)) for c in FEE_CATEGORIES)
     body = ""
     for cat in FEE_CATEGORIES:
         bv = _f(budget_cat.get(cat))
-        dv = _f(dynamic_cat.get(cat))
+        iv = _f(incurred_cat.get(cat))
         body += (
             f"<tr><td>{_tr(fee_category_translation_key(cat), lang, cat)}</td>"
             f"<td align='right'>{_money(bv)}</td><td align='right'>{_pct(bv, bt)}</td>"
-            f"<td align='right'>{_money(dv)}</td><td align='right'>{_pct(dv, dt)}</td></tr>"
+            f"<td align='right'>{_money(iv)}</td><td align='right'>{_pct(iv, it)}</td></tr>"
         )
-    return (
+    table = (
         f"<table cellspacing='0' cellpadding='5' style='border-collapse:collapse; margin:6px 0;'>"
         f"<tr style='background:{_HEAD_BG}; color:{_NAVY};'>"
         f"<th align='left'>{_tr('report.text.fee_category', lang, '费用类别')}</th>"
         f"<th align='right'>{_tr('report.text.budget_amount', lang, '预算金额')}</th><th align='right'>{_tr('report.text.budget_share', lang, '预算占比')}</th>"
-        f"<th align='right'>{_tr('report.text.dynamic_cost', lang, '动态成本')}</th><th align='right'>{_tr('report.text.dynamic_cost_share', lang, '动态占比')}</th></tr>{body}"
+        f"<th align='right'>{_tr('report.text.incurred_cost', lang, '已发生')}</th><th align='right'>{_tr('report.text.incurred_cost_share', lang, '已发生占比')}</th></tr>{body}"
         f"<tr style='font-weight:bold; border-top:1px solid {_NAVY};'><td>{_tr('report.text.total', lang, '合计')}</td>"
         f"<td align='right'>{_money(bt)}</td><td align='right'>{_pct(bt, bt)}</td>"
-        f"<td align='right'>{_money(dt)}</td><td align='right'>{_pct(dt, dt)}</td></tr></table>"
+        f"<td align='right'>{_money(it)}</td><td align='right'>{_pct(it, it)}</td></tr></table>"
     )
+    unavailable = _esc(
+        _tr(
+            "report.text.fee_category_forecast_unavailable",
+            lang,
+            "费用类别没有权威分配依据，待发生、动态成本、超支和结余不可用。",
+        )
+    )
+    return table + f"<div style='color:{_GREY}; font-size:12px;'>{unavailable}</div>"
 
 
 def _pies_side_by_side(
-    budget_cat: dict, dynamic_cat: dict, *, language: str | None = None
+    budget_cat: dict, incurred_cat: dict, *, language: str | None = None
 ) -> str:
-    """预算饼 + 动态饼 并排(条20/21: 左=预算构成, 右=动态构成)。两张皆空→空串。
+    """预算饼 + 已发生饼并排；不绘制无权威分配依据的类别动态。
 
     每张饼宽度收到 330px(报告容器 720px), 让两张并排不溢出/不换行。
     """
@@ -296,8 +305,8 @@ def _pies_side_by_side(
         language=lang,
     )
     du = pie_png(
-        dynamic_cat,
-        title=_tr('report.text.dynamic_cost_composition', lang, '动态成本构成'),
+        incurred_cat,
+        title=_tr('report.text.incurred_cost_composition', lang, '已发生构成'),
         language=lang,
     )
     if not bu and not du:
@@ -312,7 +321,7 @@ def _pies_side_by_side(
 
     return (
         f"<table cellspacing='0' cellpadding='0' style='border-collapse:collapse; width:100%; margin:6px 0;'>"
-        f"<tr>{_cell(bu, _tr('report.text.budget_composition', lang, '预算构成'))}{_cell(du, _tr('report.text.dynamic_cost_composition', lang, '动态成本构成'))}</tr></table>"
+        f"<tr>{_cell(bu, _tr('report.text.budget_composition', lang, '预算构成'))}{_cell(du, _tr('report.text.incurred_cost_composition', lang, '已发生构成'))}</tr></table>"
     )
 
 
@@ -321,8 +330,8 @@ def _budget_vs_dynamic_section(
 ) -> str:
     """§二 预算与动态成本对比(合并原「二预算」+「三动态对比」, 条20/21)。
 
-    含: 预算金额/建面单方/生活面积单方/总动态/执行比例(一行汇总) + 合并费用类别表(预算|动态)
-    + 并排饼图(预算|动态) + 各报告自带明细 ``detail_html``(动态报告=逐L1+柱图; 后评估=逐一二三级)。
+    含: 预算金额/建面单方/生活面积单方/总动态/执行比例(一行汇总) + 合并费用类别表(预算|已发生)
+    + 并排饼图(预算|已发生) + 各报告自带明细 ``detail_html``(动态报告=逐L1+柱图; 后评估=逐一二三级)。
     """
     lang = _lang(language)
     totals = snap.get("totals") or {}
@@ -347,12 +356,12 @@ def _budget_vs_dynamic_section(
         <td align="right">{ratio_txt}</td></tr>
     </table>"""
     bcat = aggregate_budget_by_fee_category(snap)
-    dcat = aggregate_by_fee_category(snap)
+    icat = aggregate_incurred_by_fee_category(snap)
     return (
         _h3(title)
         + summary
-        + _combined_fee_category_table(bcat, dcat, language=lang)
-        + _pies_side_by_side(bcat, dcat, language=lang)
+        + _combined_fee_category_table(bcat, icat, language=lang)
+        + _pies_side_by_side(bcat, icat, language=lang)
         + detail_html
     )
 
@@ -563,7 +572,7 @@ def _project_block(
         f"<h2 style='color:{_NAVY}; border-bottom:2px solid {_NAVY}; padding-bottom:3px;'>"
         f"{_tr('report.text.project_report', lang, '项目报告')} · {_esc(snap.get('project_name'))}</h2>"
     )
-    # 条20: 合并「二预算」+「三动态对比」为一节(汇总 + 预算|动态费用类别表 + 并排饼图 + 逐L1明细+柱图)。
+    # 条20: 合并为一节；费用类别只展示预算|已发生，L1 明细继续展示权威动态。
     detail = (
         f"<p style='margin:8px 0 2px; font-weight:bold;'>{_tr('report.text.budget_dynamic_details_level_1', lang, '预算与动态对比明细（一级科目）')}</p>"
         + _l1_detail_table(snap, desc_by_l1, area, language=lang)
@@ -831,7 +840,7 @@ def _post_project_block(
         f"<h2 style='color:{_NAVY}; border-bottom:2px solid {_NAVY}; padding-bottom:3px;'>"
         f"{_tr('report.text.cost_post_evaluation', lang, '成本后评估')} · {_esc(snap.get('project_name'))}</h2>"
     )
-    # 条21: 合并「二预算」+「三动态对比(决算)」为一节(汇总 + 预算|动态费用类别表 + 并排饼图 + 逐一二三级明细)。
+    # 条21: 合并为一节；费用类别只展示预算|已发生，科目明细继续展示权威动态。
     detail = (
         f"<p style='margin:8px 0 2px; font-weight:bold;'>{_tr('report.text.budget_dynamic_details_levels_1_2_3', lang, '预算与动态对比明细（一级 / 二级 / 三级科目）')}</p>"
         + _hierarchy_table(snap, desc_by_l1, area, language=lang)

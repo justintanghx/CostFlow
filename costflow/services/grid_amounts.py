@@ -34,7 +34,7 @@ PRIMARY_SELECTION_AMOUNT_KEYS = {
     "flow": ("split_amount", "flow_amount"),
     "cost_code": ("split_amount",),
     "supplier": ("split_amount",),
-    "fee_category": ("fee_dynamic_cost",),
+    "fee_category": ("fee_incurred_dynamic_cost",),
     "cost_summary": ("summary_dynamic_cost",),
     "contract_ledger": ("led_contract_amount",),
     "worker_roster": ("wk_applied_amount",),

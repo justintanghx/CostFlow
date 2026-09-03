@@ -499,7 +499,7 @@ def test_verified_v2_rows_sort_locally_without_another_api_read() -> None:
     rows = GridMixin._v2_cloud_analysis_projection_rows(harness)
     sorted_rows = FilteringMixin._v2_apply_header_filters_to_rows(harness, rows)
 
-    assert [row.cells["cc_code"] for row in sorted_rows] == ["01", "02"]
+    assert [row.cells["cc_code"] for row in sorted_rows] == ["01 Scope", "02 Scope"]
 
 
 def test_analysis_projection_transport_failure_hides_persisted_cache(tmp_path, monkeypatch) -> None:

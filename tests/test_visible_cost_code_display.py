@@ -378,6 +378,32 @@ def test_scoped_workbench_unmatched_cost_code_keeps_source_and_is_yellow() -> No
     assert displayed.cell_backgrounds["sw_cost_code"] == ui_colors.RECOGNITION_UNMATCHED
 
 
+def test_scoped_fee_category_never_republishes_legacy_forecast_values() -> None:
+    row = AnalysisRow(
+        row_key="scope:06-11-0010",
+        section="confirmed",
+        group_key="06-11-0010",
+        values={
+            "scope_cost_code": "06-11-0010",
+            "fee_budget_amount": 100,
+            "fee_incurred_dynamic_cost": 25,
+            "fee_unincurred_dynamic_cost": 75,
+            "fee_dynamic_cost": 100,
+            "fee_budget_overrun": 5,
+            "fee_budget_surplus": 10,
+        },
+    )
+
+    displayed = _analysis_to_grid_row(row, ViewMode.FEE_CATEGORY, _cost_codes())
+
+    assert displayed.cells["fee_budget_amount"] == "100.00"
+    assert displayed.cells["fee_incurred_dynamic_cost"] == "25.00"
+    assert displayed.cells["fee_unincurred_dynamic_cost"] == ""
+    assert displayed.cells["fee_dynamic_cost"] == ""
+    assert displayed.cells["fee_budget_overrun"] == ""
+    assert displayed.cells["fee_budget_surplus"] == ""
+
+
 def test_scoped_project_metrics_never_publish_project_id_as_cost_code() -> None:
     row = AnalysisRow(
         row_key="metrics:P-1",

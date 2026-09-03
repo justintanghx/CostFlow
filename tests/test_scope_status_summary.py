@@ -4,6 +4,7 @@ import pytest
 
 from business_api.financial_consistency import build_financial_contract
 from business_api.postgres_read_models import PostgresReadModelProvider
+from business_api.read_models import ReadModelUnavailable
 from business_api.scope_status_summary import (
     ScopeStatusSummaryError,
     build_scope_status_summary,
@@ -141,6 +142,21 @@ def test_postgres_scope_status_org_count_includes_unrecognized_global_flows() ->
     assert "count(distinct (leaf.source_key, leaf.record_key))" in sql
     assert "recognized_project_id=any" not in sql
     assert params == ("org-1",)
+
+
+def test_postgres_scope_status_rejects_a_newer_flow_output_than_the_snapshot() -> None:
+    provider = PostgresReadModelProvider(
+        "postgresql://offline",
+        org_id="org-1",
+        query_runner=lambda _sql, _params: [{"output_revision": 42, "flow_count": 9}],
+    )
+
+    with pytest.raises(ReadModelUnavailable, match="flow projection revision changed"):
+        provider.scope_status_flow_identity(
+            scope_key="P-1",
+            authorized_project_ids=("P-1",),
+            expected_output_revision="41",
+        )
 
 
 @pytest.mark.parametrize(

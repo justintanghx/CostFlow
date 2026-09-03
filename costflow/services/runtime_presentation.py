@@ -121,6 +121,13 @@ FEE_CATEGORY_DISPLAY_FIELDS = (
     "fee_notes",
 )
 
+FEE_CATEGORY_UNALLOCATED_FIELDS = (
+    "fee_unincurred_dynamic_cost",
+    "fee_dynamic_cost",
+    "fee_budget_overrun",
+    "fee_budget_surplus",
+)
+
 
 @dataclass(frozen=True)
 class ViewPresentationContract:
@@ -1321,6 +1328,18 @@ def _runtime_style_defaults(
             ):
                 backgrounds.setdefault("cc_code", ui_colors.RECOGNITION_UNMATCHED)
                 tip("cc_code", "grid.tooltip.cost_code.unmatched")
+            pending_level = _integer(
+                value("cost_code_level"),
+                default=0,
+                field="cost_code_level",
+            )
+            if bool(value("pending_children_mismatch")) and pending_level in {1, 2}:
+                pending_key = "subject_unincurred_dynamic_cost"
+                backgrounds[pending_key] = ui_colors.WARN
+                tips[pending_key] = {
+                    "message_key": f"grid.tooltip.pending_children_mismatch.l{pending_level}",
+                    "params": {},
+                }
         elif row_kind == "detail":
             source_code = _text(value("flow_cost_code", "cost_code", "sw_cost_code"))
             source_description = _text(value("flow_cost_code_description"))
@@ -1359,6 +1378,13 @@ def _runtime_style_defaults(
         ):
             backgrounds.setdefault("fee_cc_code", ui_colors.RECOGNITION_UNMATCHED)
             tip("fee_cc_code", "grid.tooltip.cost_code.unmatched")
+        for field in (
+            "fee_unincurred_dynamic_cost",
+            "fee_dynamic_cost",
+            "fee_budget_overrun",
+            "fee_budget_surplus",
+        ):
+            tip(field, "grid.tooltip.fee_category.unallocated_financial")
 
     elif view_key == "cost_code_dict":
         if cost_code_unmatched(
@@ -1952,6 +1978,8 @@ def fee_category_display_aliases(values: Mapping[str, Any]) -> dict[str, Any]:
                 code,
                 _text(values.get("cost_code_description")),
             )
+        for field in FEE_CATEGORY_UNALLOCATED_FIELDS:
+            aliases[field] = ""
         return aliases
 
     code = _text(values.get("scope_cost_code"))
@@ -1964,10 +1992,13 @@ def fee_category_display_aliases(values: Mapping[str, Any]) -> dict[str, Any]:
         or values.get("cost_code_description_zh", ""),
         "fee_budget_amount": values.get("fee_budget_amount", ""),
         "fee_incurred_dynamic_cost": values.get("fee_incurred_dynamic_cost", ""),
-        "fee_unincurred_dynamic_cost": values.get("fee_unincurred_dynamic_cost", ""),
-        "fee_dynamic_cost": values.get("fee_dynamic_cost", ""),
-        "fee_budget_overrun": values.get("fee_budget_overrun", ""),
-        "fee_budget_surplus": values.get("fee_budget_surplus", ""),
+        # Cached v0/v1 payloads may contain the former category forecast.
+        # Never republish it: no authoritative pending allocation exists at the
+        # fee-category level, so these values must be visibly unavailable.
+        "fee_unincurred_dynamic_cost": "",
+        "fee_dynamic_cost": "",
+        "fee_budget_overrun": "",
+        "fee_budget_surplus": "",
         "fee_notes": values.get("fee_notes", ""),
     }
     return {field: aliases.get(field, "") for field in FEE_CATEGORY_DISPLAY_FIELDS}
@@ -2033,6 +2064,10 @@ def _validate_fee_category_row(
     values = row["values"]
     if any(field not in values for field in FEE_CATEGORY_DISPLAY_FIELDS):
         raise RuntimePresentationError("fee-category display aliases are incomplete")
+    if any(_text(values.get(field)) for field in FEE_CATEGORY_UNALLOCATED_FIELDS):
+        raise RuntimePresentationError(
+            "fee-category unallocated financial fields must be blank"
+        )
     row_kind = _text(values.get("row_kind"))
     parent_key = _text(row["parent_row_key"])
     if row_kind == "header":

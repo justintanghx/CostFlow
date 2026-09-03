@@ -1,4 +1,4 @@
-"""Guard L1/L2/L3 pending locks, formula restore, and explicit numeric zero."""
+"""Guard L1/L2/L3 locks, legacy blank compatibility, and explicit numeric zero."""
 
 import unittest
 
@@ -70,7 +70,7 @@ class ClearedUnincurredNoRevertTest(unittest.TestCase):
         self.assertIn("subject_unincurred_dynamic_cost", l2.editable_override)
         self.assertIn("subject_incurred_dynamic_cost", l1.readonly_override)
 
-    def test_cleared_l1_override_restores_default(self):
+    def test_legacy_blank_l1_override_is_ignored(self):
         ov = {"cc-07-00-0000": {"subject_unincurred_dynamic_cost": ""}}
         h = self._headers(ov)
         self.assertEqual(_amt(h["07-00-0000"].cells["subject_unincurred_dynamic_cost"]), 700.0)

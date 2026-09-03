@@ -154,9 +154,20 @@ L1 facts once; the retired project-level pending override is audit history only.
 propagates its delta from default to unlocked L2/L1; editing L2 propagates only
 to unlocked L1; editing L1 locks only L1. A manually edited ancestor is never
 changed by a later descendant edit. There is no downward allocation. Clearing
-an override unlocks only that cell and rejoins the automatic upward cascade;
-numeric zero remains a valid lock. `unincurred_remark` changes only the note.
+pending persists an explicit numeric-zero lock, which is rendered blank but
+keeps `dynamic = incurred + 0` and cannot be overwritten by later child edits.
+A locked L1/L2 that differs from its remaining non-zero direct-child pending
+total receives a visible warning without blocking the write; when every direct
+child is zero/blank, the warning is suppressed. `unincurred_remark` changes only the note.
 Incurred and dynamic are calculated fields and cannot be directly overridden.
+Fee Category does not receive an allocation of these hierarchical pending
+facts. Category headers and details retain only directly classifiable own
+budget and own incurred values; pending, dynamic, overrun and surplus remain
+blank and are excluded from its footer. No synthetic unallocated category is
+created. Cost reports use the same boundary: fee-category tables and pies show
+budget versus incurred and label category forecast fields unavailable, while
+project totals and Cost Code L1 dynamic sections keep their authoritative
+hierarchical calculations.
 
 Duplicate identities, unknown field keys, cross-project rows, non-standard
 levels, and non-numeric or non-finite values fail closed. The override receipt
@@ -215,8 +226,10 @@ parent and all of its payment children are excluded from:
 - overrun/surplus; and
 - report totals.
 
-Rejected or recalled source records are subject to the same exclusion. Every
-financial projection uses this one server-side eligibility rule.
+Rejected/recalled and `Payment - Project Expense (Soft Cost)` source records
+default to “include in dynamic cost = no”, but an explicit user yes/no choice
+wins. Every financial projection uses this one effective server-side
+eligibility rule.
 
 ## Project Info Formulas
 

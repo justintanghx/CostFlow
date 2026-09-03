@@ -113,6 +113,10 @@ def test_optimistic_pending_edit_cascades_up_until_a_manual_parent_lock(qapp) ->
     window._v2_optimistic_three_cols_patch(
         "cc-01-00-0000", "subject_unincurred_dynamic_cost", ""
     )
-    assert pending("01-00-0000") == 300
-    assert _amount(grid.footer.cells["subject_dynamic_cost"]) == 2200
+    assert pending("01-00-0000") == 0
+    parent = next(
+        row for row in model.rows() if row.raw_cells.get("cc_code") == "01-00-0000"
+    )
+    assert parent.raw_cells["pending_override_value"] == "0"
+    assert _amount(grid.footer.cells["subject_dynamic_cost"]) == 1900
     assert window.summary_footer is grid.footer

@@ -15,7 +15,6 @@ import time
 import uuid
 from collections.abc import Mapping
 from datetime import UTC, datetime
-from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from costflow.db import open_db
@@ -65,19 +64,25 @@ from .repository import (
     ReportSnapshotNotFound,
     RevisionConflict,
     UnknownImpact,
+    _assert_idempotent_replay_matches,
+    _assert_idempotent_request_matches,
     _entity_key,
     _expected_revisions,
     _guard_revisions,
     _job_project_ids,
     _job_source_scope,
+    _normalize_financial_decimal,
     _report_generated_at,
     _report_response,
     _report_snapshot_version,
     _report_summary,
+    _source_import_request_payload,
     _source_meta_record,
+    _stored_source_import_request_payload,
     _user_can_access_report,
     _user_can_cancel_compute_job,
     _user_can_observe_compute_job,
+    _validate_typed_mutation_revision_contract,
 )
 
 SOURCE_TRANSACTION_COLUMNS = (
@@ -141,6 +146,7 @@ class SQLiteBusinessRepository:
     ) -> MutationCommitResponse:
         if impact.operation == "*":
             raise UnknownImpact
+        _validate_typed_mutation_revision_contract(body)
         entity_key = _entity_key(body, user_id=user.user_id)
         expected_revisions = _expected_revisions(body, primary_entity_key=entity_key)
         idempotency_key = str(body.idempotency_key or body.client_mutation_id or "").strip()
@@ -148,6 +154,7 @@ class SQLiteBusinessRepository:
             with self.db.transaction(suppress_outbox=True):
                 existing = self._mutation_by_idempotency_key(idempotency_key)
                 if existing is not None:
+                    _assert_idempotent_replay_matches(existing, body, user=user)
                     return self._mutation_response_from_row(existing)
                 current_revisions: dict[str, int] = {}
                 for revision_key, expected_revision in expected_revisions:
@@ -367,6 +374,17 @@ class SQLiteBusinessRepository:
                 if idempotency_key:
                     existing = self._mutation_by_idempotency_key(idempotency_key)
                     if existing is not None:
+                        _assert_idempotent_request_matches(
+                            existing,
+                            user_id=user.user_id,
+                            operation="import",
+                            entity_type=source_kind,
+                            entity_id=source_key,
+                            payload=_source_import_request_payload(body),
+                            stored_payload=_stored_source_import_request_payload(
+                                existing["payload_json"]
+                            ),
+                        )
                         return self._source_import_response_from_row(existing)
                 current_revision = self._revision(entity_key)
                 if int(body.base_revision) != current_revision:
@@ -1205,7 +1223,11 @@ class SQLiteBusinessRepository:
         from costflow.cost_rollup import code_level
 
         project_uid, cost_code, field_key = _canonical_entity_parts(
-            body, "project_id", "cost_code", "field_key"
+            body,
+            "project_id",
+            "cost_code",
+            "field_key",
+            require_payload_keys=True,
         )
         if field_key not in {"unincurred", "unincurred_remark"}:
             raise MutationRejected(
@@ -1260,22 +1282,14 @@ class SQLiteBusinessRepository:
             )
 
         value = _stringify(body.payload.get("new_value"))
-        if field_key == "unincurred" and value.strip():
-            try:
-                amount = Decimal(value.replace(",", "").strip())
-            except (InvalidOperation, ValueError) as exc:
-                raise MutationRejected(
-                    400,
-                    "invalid_amount",
-                    "cost override must be numeric",
-                ) from exc
-            if not amount.is_finite():
-                raise MutationRejected(
-                    400,
-                    "invalid_amount",
-                    "cost override must be finite",
-                )
-            value = format(amount, "f")
+        if field_key == "unincurred":
+            if not value.strip():
+                value = "0"
+            else:
+                try:
+                    value = _normalize_financial_decimal(value)
+                except ValueError as exc:
+                    raise MutationRejected(400, "invalid_amount", str(exc)) from exc
 
         self._set_cost_code_override_row(
             project_uid=project_uid,
@@ -3512,7 +3526,9 @@ def _json(value: Any) -> str:
 
 
 def _canonical_entity_parts(
-    body: MutationDryRunRequest, *payload_keys: str
+    body: MutationDryRunRequest,
+    *payload_keys: str,
+    require_payload_keys: bool = False,
 ) -> tuple[str, ...]:
     entity_id = str(body.entity_id or "").strip()
     parts = tuple(part.strip() for part in entity_id.split(":"))
@@ -3520,6 +3536,12 @@ def _canonical_entity_parts(
         raise MutationRejected(400, "invalid_entity_id", "entity_id is not canonical")
     for payload_key, canonical_value in zip(payload_keys, parts, strict=True):
         if payload_key not in body.payload:
+            if require_payload_keys:
+                raise MutationRejected(
+                    400,
+                    "missing_identity",
+                    f"payload {payload_key} is required",
+                )
             continue
         payload_value = str(body.payload.get(payload_key) or "").strip()
         if payload_value != canonical_value:

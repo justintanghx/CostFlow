@@ -619,7 +619,7 @@ class GridMixin:
         ★只在**无表头筛选**时锚定(全量看项目 → 合计=Excel); 有表头筛选时返回 0 → build_footer_row
         退回逐码 own 求和(只统计可见子集, 与动态等列一致)。
         #12(owner 2026-06-18): **费用类别视角也锚定**同一工作簿总额(原来非 cost_code 直接返 0 →
-        费用类别合计预算/待发生空、其余三列塌成一个数)。两者同项目集、同权威总额。其它视角仍返 0。
+        费用类别只展示可直接归类的预算/已发生)。两者同项目集、同权威总额。其它视角仍返 0。
         项目集与 :meth:`_v2_project_budgets_for_records` 同口径(可见叶子 recognized_project_id)。"""
         if getattr(self._v2_view_mode, "value", "") not in ("cost_code", "fee_category"):
             return 0.0
@@ -3858,7 +3858,8 @@ class GridMixin:
         if split_engine is None or cost_codes is None:
             self._v2_dyn_grid.set_rows([])
             return None
-        # 无流程成本注入: 科目/供应商/费用类别/工人名单 视角把「无流程成本」表算进动态成本
+        # 无流程成本注入: 科目/供应商/工人名单的动态成本，以及费用类别的已发生，均纳入
+        # 「无流程成本」表
         # (合成虚拟流程行)。流程视角/成本汇总 不注入(流程视角=真实流程; 合成行带 is_off_process
         # 标记, 合同匹配/拆分缓存持久化 各自排除)。
         if getattr(self._v2_view_mode, "value", "") in (

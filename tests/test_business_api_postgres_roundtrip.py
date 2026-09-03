@@ -25,7 +25,7 @@ from business_api.postgres_repository import (
     _authoritative_json_dump,
     _normalize_authoritative_snapshot,
 )
-from business_api.repository import RevisionConflict
+from business_api.repository import MutationRejected, RevisionConflict
 from business_api.sessions import PostgresSessionChecker, SessionCheckError
 from scripts.phase9_shadow_gate import discover_migrations
 
@@ -357,7 +357,20 @@ def postgres_dsn():
                     revision integer not null default 1, primary key(org_id,project_id)
                 );
                 create table cloud_cost_code_dict(
-                    cost_code text primary key, description text not null default ''
+                    org_id text not null, code text not null, description text,
+                    desc_zh text, scope_en text, scope_zh text,
+                    level integer not null default 3, sort_index integer not null default 0,
+                    source text, created_at text, updated_at text,
+                    revision integer not null default 1, is_deleted integer not null default 0,
+                    deleted_at text, raw_json text, primary key(org_id, code)
+                );
+                create table cloud_cost_code_overrides(
+                    org_id text not null, project_id text not null, cost_code text not null,
+                    field_key text not null, override_value text, default_value_at_edit text,
+                    reason text, created_at text, updated_at text,
+                    revision integer not null default 1, is_deleted integer not null default 0,
+                    deleted_at text, raw_json text,
+                    primary key(org_id, project_id, cost_code, field_key)
                 );
                 create table cloud_off_process_cost(
                     id text primary key, org_id text, project_name text, cost_code text,
@@ -515,6 +528,196 @@ async def _assert_project_profile_roundtrip_and_logout(postgres_dsn: str) -> Non
     await checker.end_session(user=user, session_id="session-1")
     with pytest.raises(SessionCheckError, match="revoked"):
         await checker.require_active(user=user, session_id="session-1")
+
+
+def test_postgres_blank_pending_cost_persists_active_zero_lock(postgres_dsn: str) -> None:
+    _run_async(_assert_postgres_blank_pending_cost_zero_lock(postgres_dsn))
+
+
+async def _assert_postgres_blank_pending_cost_zero_lock(postgres_dsn: str) -> None:
+    from psycopg import AsyncConnection
+    from psycopg.rows import dict_row
+
+    cost_code = "01-00-0000"
+    entity_id = f"project-1:{cost_code}:unincurred"
+    user = UserContext(
+        user_id="pending-zero-admin",
+        role="admin",
+        project_ids=["project-1"],
+    )
+    repository = PostgresBusinessRepository(postgres_dsn)
+    impact = ImpactGraph().resolve("upsert", "cost_code_override")
+    try:
+        async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """insert into cloud_cost_code_dict(
+                      org_id,code,description,level,sort_index,revision,is_deleted
+                    ) values('local',%s,'General Requirements',1,0,1,0)""",
+                    (cost_code,),
+                )
+
+        initial = MutationDryRunRequest(
+            operation="upsert",
+            entity_type="cost_code_override",
+            entity_id=entity_id,
+            base_revision=0,
+            payload={
+                "project_id": "project-1",
+                "cost_code": cost_code,
+                "field_key": "unincurred",
+                "cost_code_level": 1,
+                "new_value": "600",
+            },
+            client_mutation_id="pending-zero-initial",
+            idempotency_key="pending-zero-initial",
+        )
+        initial_response = await repository.commit_mutation(
+            initial,
+            user=user,
+            impact=impact,
+            operation_id="pending-zero-initial-op",
+            diagnostics_id="pending-zero-initial-diag",
+        )
+        cleared = initial.model_copy(
+            update={
+                "base_revision": 1,
+                "payload": {**initial.payload, "new_value": ""},
+                "client_mutation_id": "pending-zero-cleared",
+                "idempotency_key": "pending-zero-cleared",
+            }
+        )
+        cleared_response = await repository.commit_mutation(
+            cleared,
+            user=user,
+            impact=impact,
+            operation_id="pending-zero-cleared-op",
+            diagnostics_id="pending-zero-cleared-diag",
+        )
+
+        async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """select override_value,revision,is_deleted,deleted_at
+                    from cloud_cost_code_overrides
+                    where org_id='local' and project_id='project-1'
+                      and cost_code=%s and field_key='unincurred'""",
+                    (cost_code,),
+                )
+                stored = await cur.fetchone()
+    finally:
+        await repository._pool.close()
+
+    assert initial_response.revision == 1
+    assert cleared_response.revision == 2
+    assert cleared_response.authoritative["override_value"] == "0"
+    assert stored == {
+        "override_value": "0",
+        "revision": 2,
+        "is_deleted": 0,
+        "deleted_at": None,
+    }
+
+
+def test_postgres_source_idempotency_serializes_and_rejects_cross_path_reuse(
+    postgres_dsn: str,
+) -> None:
+    _run_async(_assert_postgres_source_idempotency_is_global(postgres_dsn))
+
+
+async def _assert_postgres_source_idempotency_is_global(postgres_dsn: str) -> None:
+    from psycopg import AsyncConnection
+    from psycopg.rows import dict_row
+
+    repository = PostgresBusinessRepository(postgres_dsn)
+    user = UserContext(user_id="source-idempotency-user", org_id="local")
+    impact = ImpactGraph().resolve("import", "source_rows")
+    idempotency_key = "shared-source-idempotency-key"
+    body = SourceImportRequest(
+        source_kind="source_rows",
+        source_key="speed_lark",
+        base_revision=0,
+        client_import_id=idempotency_key,
+        idempotency_key=idempotency_key,
+        rows=[
+            {
+                "record_key": "speed_lark:request:idempotency-roundtrip",
+                "request_no": "idempotency-roundtrip",
+                "amount": "25.00",
+            }
+        ],
+    )
+
+    async def import_once(suffix: str):
+        return await repository.import_source(
+            body,
+            user=user,
+            impact=impact,
+            operation_id=f"source-idempotency-{suffix}-op",
+            diagnostics_id=f"source-idempotency-{suffix}-diag",
+        )
+
+    try:
+        first, replay = await asyncio.gather(import_once("first"), import_once("replay"))
+        assert replay == first
+        assert first.revision == 1
+        assert first.rows_imported == 1
+
+        changed = body.model_copy(
+            update={
+                "rows": [{**body.rows[0], "amount": "26.00"}],
+            }
+        )
+        with pytest.raises(MutationRejected) as changed_request:
+            await repository.import_source(
+                changed,
+                user=user,
+                impact=impact,
+                operation_id="source-idempotency-changed-op",
+                diagnostics_id="source-idempotency-changed-diag",
+            )
+        assert changed_request.value.status_code == 409
+        assert changed_request.value.code == "idempotency_key_reused"
+
+        cross_path = MutationDryRunRequest(
+            operation="upsert",
+            entity_type="project_profile",
+            entity_id="project-1",
+            base_revision=0,
+            payload={"field_key": "project_type", "new_value": "Commercial"},
+            client_mutation_id="cross-path-client-mutation",
+            idempotency_key=idempotency_key,
+        )
+        with pytest.raises(MutationRejected) as reused_across_paths:
+            await repository.commit_mutation(
+                cross_path,
+                user=user,
+                impact=ImpactGraph().resolve("upsert", "project_profile"),
+                operation_id="cross-path-op",
+                diagnostics_id="cross-path-diag",
+            )
+        assert reused_across_paths.value.status_code == 409
+        assert reused_across_paths.value.code == "idempotency_key_reused"
+
+        async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """select count(*) as count
+                    from business_mutations where idempotency_key=%s""",
+                    (idempotency_key,),
+                )
+                mutation_count = int((await cur.fetchone())["count"])
+                await cur.execute(
+                    """select count(*) as count
+                    from source_import_batches where source_batch_id=%s""",
+                    (first.source_batch_id,),
+                )
+                batch_count = int((await cur.fetchone())["count"])
+    finally:
+        await repository._pool.close()
+
+    assert mutation_count == 1
+    assert batch_count == 1
 
 
 def test_project_profile_cross_project_write_rolls_back(postgres_dsn: str) -> None:
@@ -685,11 +888,11 @@ async def _assert_postgres_budget_custom(postgres_dsn: str) -> None:
         (
             (
                 "project_cost_override",
-                "project-1:override_pending_cost",
+                "project-1:override_pending_cost_note",
                 {
                     "project_id": "project-1",
-                    "field_key": "override_pending_cost",
-                    "new_value": "12",
+                    "field_key": "override_pending_cost_note",
+                    "new_value": "review note",
                 },
             ),
             (

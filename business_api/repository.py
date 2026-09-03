@@ -9,6 +9,7 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation, localcontext
 from typing import Protocol
 
 from .ai_analysis_jobs import (
@@ -107,6 +108,239 @@ class MutationRejected(Exception):
         self.status_code = int(status_code)
         self.code = str(code)
         self.message = str(message)
+
+
+_FIELD_REVISION_MUTATIONS = frozenset(
+    {
+        ("upsert", "project_profile"),
+        ("upsert", "project_master"),
+        ("upsert", "vendor_master"),
+        ("upsert", "project_cost_override"),
+        ("upsert", "cell_state"),
+        ("update", "split_row"),
+    }
+)
+_ROW_ONLY_SECURITY_MUTATIONS = frozenset(
+    {"cost_code_override", "flow_amount_override"}
+)
+_TWO_DECIMAL_PLACES = Decimal("0.01")
+_FINANCIAL_DECIMAL_PRECISION = 28
+_MAX_FINANCIAL_INPUT_CHARS = 128
+_MAX_FINANCIAL_ABS_EXPONENT = 100
+
+
+def _validate_typed_mutation_revision_contract(body: MutationDryRunRequest) -> None:
+    """Reject client-selected revision namespaces not owned by the mutation."""
+
+    scope = str(body.revision_scope or "row").strip()
+    mutation = (str(body.operation or "").strip(), str(body.entity_type or "").strip())
+    if scope == "collection":
+        raise MutationRejected(
+            400,
+            "invalid_revision_contract",
+            "collection revision scope is not valid for a typed mutation",
+        )
+    if body.entity_type in _ROW_ONLY_SECURITY_MUTATIONS and scope != "row":
+        raise MutationRejected(
+            400,
+            "invalid_revision_contract",
+            f"{body.entity_type} requires row revision scope",
+        )
+    if scope == "field":
+        if mutation not in _FIELD_REVISION_MUTATIONS:
+            raise MutationRejected(
+                400,
+                "invalid_revision_contract",
+                "field revision scope is not valid for this typed mutation",
+            )
+        descriptor_field = str(body.field_key or "").strip()
+        payload_field = str(
+            body.payload.get("field_key") or body.payload.get("column") or ""
+        ).strip()
+        if not descriptor_field or not payload_field or descriptor_field != payload_field:
+            raise MutationRejected(
+                400,
+                "invalid_revision_contract",
+                "field revision scope must use the mutation's authoritative field key",
+            )
+
+    descriptor_field = str(body.field_key or "").strip()
+    payload_field = str(body.payload.get("field_key") or "").strip()
+    if body.entity_type == "cost_code_override" and descriptor_field:
+        allowed = {
+            "unincurred": {"unincurred", "subject_unincurred_dynamic_cost"},
+            "unincurred_remark": {
+                "unincurred_remark",
+                "subject_unincurred_remark",
+            },
+        }.get(payload_field, set())
+        if descriptor_field not in allowed:
+            raise MutationRejected(
+                400,
+                "invalid_revision_contract",
+                "cost-code override field key does not match the authoritative payload field",
+            )
+    if body.entity_type == "flow_amount_override" and descriptor_field not in {
+        "",
+        "amount",
+        "flow_amount",
+    }:
+        raise MutationRejected(
+            400,
+            "invalid_revision_contract",
+            "flow amount override field key is not authoritative",
+        )
+
+
+def _normalize_financial_decimal(value: object) -> str:
+    """Validate the fixed two-decimal storage envelope while preserving input scale."""
+
+    text = str(value if value is not None else "").replace(",", "").strip()
+    if len(text) > _MAX_FINANCIAL_INPUT_CHARS:
+        raise ValueError("amount exceeds the two-decimal storage boundary")
+    try:
+        amount = Decimal(text)
+    except (InvalidOperation, ValueError) as exc:
+        raise ValueError("amount must be numeric") from exc
+    if not amount.is_finite():
+        raise ValueError("amount must be finite")
+    if abs(int(amount.as_tuple().exponent)) > _MAX_FINANCIAL_ABS_EXPONENT:
+        raise ValueError("amount exceeds the two-decimal storage boundary")
+    try:
+        with localcontext() as context:
+            context.prec = _FINANCIAL_DECIMAL_PRECISION
+            context.traps[InvalidOperation] = True
+            amount.quantize(_TWO_DECIMAL_PLACES)
+    except InvalidOperation as exc:
+        raise ValueError("amount exceeds the two-decimal storage boundary") from exc
+    return format(amount, "f")
+
+
+def _mutation_request_digest(
+    *,
+    user_id: object,
+    operation: object,
+    entity_type: object,
+    entity_id: object,
+    payload: object,
+) -> str:
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload or "{}")
+        except json.JSONDecodeError:
+            payload = {"__invalid_json__": payload}
+    canonical = json.dumps(
+        {
+            "user_id": str(user_id or "").strip(),
+            "operation": str(operation or "").strip(),
+            "entity_type": str(entity_type or "").strip(),
+            "entity_id": str(entity_id or "").strip(),
+            "payload": payload if isinstance(payload, Mapping) else {},
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _stored_mutation_value(
+    stored: object,
+    key: str,
+    default: object = "",
+) -> object:
+    if isinstance(stored, Mapping):
+        return stored.get(key, default)
+    try:
+        return stored[key]  # type: ignore[index]
+    except (KeyError, IndexError, TypeError):
+        return getattr(stored, key, default)
+
+
+def _assert_idempotent_request_matches(
+    stored: object,
+    *,
+    user_id: object,
+    operation: object,
+    entity_type: object,
+    entity_id: object,
+    payload: object,
+    stored_payload: object | None = None,
+    entity_key: str = "",
+) -> None:
+    if stored_payload is None:
+        stored_payload = _stored_mutation_value(stored, "payload", None)
+    if stored_payload is None:
+        stored_payload = _stored_mutation_value(stored, "payload_json", {})
+    clean_entity_key = str(entity_key or "").strip()
+    current_digest = _mutation_request_digest(
+        user_id=user_id,
+        operation=operation,
+        entity_type=entity_type,
+        entity_id=clean_entity_key or entity_id,
+        payload=payload,
+    )
+    stored_digest = _mutation_request_digest(
+        user_id=_stored_mutation_value(stored, "user_id"),
+        operation=_stored_mutation_value(stored, "operation"),
+        entity_type=_stored_mutation_value(stored, "entity_type"),
+        entity_id=(
+            _stored_mutation_value(stored, "entity_key")
+            if clean_entity_key
+            else _stored_mutation_value(stored, "entity_id")
+        ),
+        payload=stored_payload,
+    )
+    if current_digest != stored_digest:
+        raise MutationRejected(
+            409,
+            "idempotency_key_reused",
+            "idempotency key was already used for a different mutation request",
+        )
+
+
+def _assert_idempotent_replay_matches(
+    stored: object,
+    body: MutationDryRunRequest,
+    *,
+    user: UserContext,
+) -> None:
+    _assert_idempotent_request_matches(
+        stored,
+        user_id=user.user_id,
+        operation=body.operation,
+        entity_type=body.entity_type,
+        entity_id=body.entity_id,
+        payload=body.payload,
+    )
+
+
+_SOURCE_IMPORT_RESULT_PAYLOAD_KEYS = frozenset(
+    {
+        "source_batch_id",
+        "rows_imported",
+        "business_changed",
+        "receipt_status",
+        "ramp_reconciliation",
+    }
+)
+
+
+def _source_import_request_payload(body: SourceImportRequest) -> dict[str, object]:
+    return dict(body.model_dump(mode="python"))
+
+
+def _stored_source_import_request_payload(payload: object) -> dict[str, object]:
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload or "{}")
+        except json.JSONDecodeError:
+            return {"__invalid_json__": payload}
+    clean = dict(payload) if isinstance(payload, Mapping) else {}
+    for key in _SOURCE_IMPORT_RESULT_PAYLOAD_KEYS:
+        clean.pop(key, None)
+    return clean
 
 
 class ReportSnapshotNotFound(Exception):
@@ -924,6 +1158,12 @@ def _job_project_ids(body: MutationDryRunRequest) -> tuple[str, ...]:
         entity_id = str(body.entity_id or "").strip()
         if ":" in entity_id:
             values.append(entity_id.split(":", 1)[0].strip())
+    elif entity_type == "cost_code_override":
+        entity_parts = tuple(
+            part.strip() for part in str(body.entity_id or "").split(":")
+        )
+        if len(entity_parts) == 3 and all(entity_parts):
+            values.append(entity_parts[0])
     elif entity_type == "project_mapping":
         value = str(payload.get("project_id") or "").strip()
         if value:
@@ -964,6 +1204,7 @@ class InMemoryBusinessRepository:
         self.report_snapshots: dict[str, StoredReportSnapshot] = {}
         self.source_imports: dict[str, StoredSourceImport] = {}
         self._mutation_responses_by_idempotency_key: dict[str, MutationCommitResponse] = {}
+        self._idempotency_digests_by_key: dict[str, str] = {}
         self._source_import_responses_by_idempotency_key: dict[str, SourceImportResponse] = {}
         self._report_responses_by_idempotency_key: dict[str, ReportSnapshotResponse] = {}
         self.user_permission_rules: dict[tuple[str, str], list[PermissionRule]] = {}
@@ -981,11 +1222,25 @@ class InMemoryBusinessRepository:
     ) -> MutationCommitResponse:
         if impact.operation == "*":
             raise UnknownImpact
+        _validate_typed_mutation_revision_contract(body)
         entity_key = _entity_key(body, user_id=user.user_id)
         expected_revisions = _expected_revisions(body, primary_entity_key=entity_key)
         idempotency_key = str(body.idempotency_key or body.client_mutation_id or "").strip()
+        request_digest = _mutation_request_digest(
+            user_id=user.user_id,
+            operation=body.operation,
+            entity_type=body.entity_type,
+            entity_id=body.entity_id,
+            payload=body.payload,
+        )
         async with self._lock:
-            if idempotency_key and idempotency_key in self._mutation_responses_by_idempotency_key:
+            if idempotency_key and idempotency_key in self._idempotency_digests_by_key:
+                if self._idempotency_digests_by_key[idempotency_key] != request_digest:
+                    raise MutationRejected(
+                        409,
+                        "idempotency_key_reused",
+                        "idempotency key was already used for a different mutation request",
+                    )
                 return self._mutation_responses_by_idempotency_key[idempotency_key]
             current_revisions: dict[str, int] = {}
             for revision_key, expected_revision in expected_revisions:
@@ -1088,6 +1343,7 @@ class InMemoryBusinessRepository:
             )
             if idempotency_key:
                 self._mutation_responses_by_idempotency_key[idempotency_key] = response
+                self._idempotency_digests_by_key[idempotency_key] = request_digest
         return response
 
     async def list_recoverable_mutations(
@@ -1218,6 +1474,13 @@ class InMemoryBusinessRepository:
         entity_key = f"{source_kind}:{source_key}"
         source_batch_id = uuid.uuid4().hex
         idempotency_key = str(body.idempotency_key or body.client_import_id or "").strip()
+        request_digest = _mutation_request_digest(
+            user_id=user.user_id,
+            operation="import",
+            entity_type=source_kind,
+            entity_id=source_key,
+            payload=_source_import_request_payload(body),
+        )
         rows_by_record_key: dict[str, dict[str, object]] = {}
         authoritative_readback: dict[str, object] = {}
         ramp_reconciliation_receipt: dict[str, object] = {}
@@ -1228,7 +1491,13 @@ class InMemoryBusinessRepository:
                     continue
                 rows_by_record_key[record_key] = dict(row)
         async with self._lock:
-            if idempotency_key and idempotency_key in self._source_import_responses_by_idempotency_key:
+            if idempotency_key and idempotency_key in self._idempotency_digests_by_key:
+                if self._idempotency_digests_by_key[idempotency_key] != request_digest:
+                    raise MutationRejected(
+                        409,
+                        "idempotency_key_reused",
+                        "idempotency key was already used for a different mutation request",
+                    )
                 return self._source_import_responses_by_idempotency_key[idempotency_key]
             current_revision = self.revisions.get(entity_key, 0)
             if int(body.base_revision) != current_revision:
@@ -1539,6 +1808,7 @@ class InMemoryBusinessRepository:
             )
             if idempotency_key:
                 self._source_import_responses_by_idempotency_key[idempotency_key] = response
+                self._idempotency_digests_by_key[idempotency_key] = request_digest
             return response
 
     async def source_revision(self, *, source_kind: str, source_key: str) -> int:
@@ -1646,23 +1916,39 @@ class InMemoryBusinessRepository:
                 )
         if not _user_can_access_compute_job(project_ids, user):
             raise MutationRejected(403, "project_access_denied", "user cannot start this compute job")
+        idempotency_key = str(body.idempotency_key or "").strip()
+        source_key = body.resolved_source_key()
+        entity_key = f"job:{clean_job_type}:{','.join(project_ids) or source_key or '__org__'}"
+        request_digest = _mutation_request_digest(
+            user_id=user.user_id,
+            operation="start",
+            entity_type="compute_job",
+            entity_id=entity_key,
+            payload=body.model_dump(mode="python"),
+        )
         async with self._lock:
-            existing = next(
-                (job for job in self.jobs if job.idempotency_key == body.idempotency_key),
-                None,
+            existing = (
+                next(
+                    (job for job in self.jobs if job.idempotency_key == idempotency_key),
+                    None,
+                )
+                if idempotency_key
+                else None
             )
             if existing is not None:
-                if clean_job_type == APPLY_AI_COST_ANALYSIS_JOB_TYPE and (
-                    existing.job_type != clean_job_type
-                    or existing.project_ids != project_ids
-                    or existing.request_payload != body.payload
-                ):
+                if self._idempotency_digests_by_key.get(idempotency_key) != request_digest:
                     raise MutationRejected(
                         409,
-                        "idempotency_conflict",
-                        "idempotency key is already bound to a different AI analysis request",
+                        "idempotency_key_reused",
+                        "idempotency key was already used for a different mutation request",
                     )
                 return _compute_job_response(existing)
+            if idempotency_key in self._idempotency_digests_by_key:
+                raise MutationRejected(
+                    409,
+                    "idempotency_key_reused",
+                    "idempotency key was already used for a different mutation request",
+                )
             stored = StoredComputeJob(
                 job_id=uuid.uuid4().hex,
                 audit_id=uuid.uuid4().hex,
@@ -1671,7 +1957,7 @@ class InMemoryBusinessRepository:
                 job_type=clean_job_type,
                 status="queued",
                 project_ids=project_ids,
-                source_key=body.resolved_source_key(),
+                source_key=source_key,
                 source_batch_id=body.resolved_source_batch_id(),
                 created_at=datetime.now(UTC).isoformat(),
                 idempotency_key=str(body.idempotency_key),
@@ -1680,6 +1966,8 @@ class InMemoryBusinessRepository:
                 progress_updated_at=datetime.now(UTC).isoformat(),
             )
             self.jobs.append(stored)
+            if idempotency_key:
+                self._idempotency_digests_by_key[idempotency_key] = request_digest
         return _compute_job_response(stored)
 
     async def cancel_compute_job(

@@ -13,6 +13,7 @@ from PyQt6.QtWidgets import QMessageBox, QPushButton
 
 from business_api.financial_consistency import build_financial_contract
 from business_api.scope_status_summary import build_scope_status_summary
+from costflow import ui_colors
 from costflow.app.controllers.cloud_authority import (
     CloudAuthorityMixin,
     _budget_allocation_warning_identity,
@@ -1015,6 +1016,36 @@ def test_cloud_fixed_scope_summary_rejects_tampered_flow_identity() -> None:
             view_key="cost_summary",
             scope_key="project",
             snapshot_revision="cost-summary:r1",
+            financial_contract=financial,
+            scope_status_summary=status,
+        )
+
+
+def test_cloud_flow_rejects_scope_status_from_another_flow_revision() -> None:
+    scope = _Scope("acct", "org", "project", "flow")
+    financial = _financial_contract(scope, budget=1000.0, dynamic=300.0)
+    status = build_scope_status_summary(
+        scope_key="project",
+        authorized_project_ids=("project",),
+        flow_identity={
+            "scope_key": "project",
+            "authorized_project_ids": ["project"],
+            "flow_projection_revision": "flow:r2",
+            "flow_count": 12,
+        },
+        financial_contract=financial,
+    )
+
+    with pytest.raises(
+        CloudFinancialDisplayError,
+        match="scope status summary identity is invalid",
+    ):
+        build_cloud_financial_display(
+            rows=[],
+            columns=[],
+            view_key="flow",
+            scope_key="project",
+            snapshot_revision="flow:r1",
             financial_contract=financial,
             scope_status_summary=status,
         )
@@ -4539,6 +4570,83 @@ def test_local_presentation_failure_keeps_verified_rows_and_snapshot(
     assert window._v2_cloud_local_presentation_error == ""
     assert window._v2_cloud_publication_error == ""
     assert window._v2_data_state_banner.isHidden()
+
+
+def test_cost_code_filter_state_failure_is_visible_and_uses_flow_subset(
+    loaded_window,
+) -> None:
+    class BrokenProjectFilter:
+        @staticmethod
+        def state():
+            raise RuntimeError("broken filter control")
+
+    window = loaded_window
+    window._v2_project_filter = BrokenProjectFilter()
+
+    _rows, scope = window._v2_cloud_filtered_rows_and_footer_scope(
+        [],
+        ViewMode.COST_CODE,
+    )
+
+    assert scope.kind == "flow_subset"
+    assert window._v2_cloud_filter_state_error
+    assert t("status.cloud.filter_state_invalid").split("{error}", 1)[0] in (
+        window.lbl_table_hint.text()
+    )
+    assert "broken filter control" not in window.lbl_table_hint.text()
+
+
+@pytest.mark.parametrize(
+    ("level", "tooltip_key"),
+    [
+        (1, "grid.tooltip.pending_children_mismatch.l1"),
+        (2, "grid.tooltip.pending_children_mismatch.l2"),
+    ],
+)
+def test_pending_parent_mismatch_styles_only_the_parent_pending_cell(
+    level,
+    tooltip_key,
+) -> None:
+    values = {
+        "row_kind": "header",
+        "row_id": f"scope:0{level}-00-0000",
+        "source_key": "",
+        "record_key": "",
+        "record_id": -1,
+        "level": level,
+        "is_group": True,
+        "cost_code_level": level,
+        "parent_row_key": "",
+        "merge_group": "",
+        "shared_columns": [],
+        "span_overrides": {},
+        "default_collapsed": False,
+        "footer_own": {},
+        "background": "",
+        "cell_backgrounds": {},
+        "cell_fg": {},
+        "cell_bold": [],
+        "tooltips": {},
+        "scope_cost_code": f"0{level}-00-0000",
+        "cost_code_description": "Test",
+        "subject_unincurred_dynamic_cost": "90.00",
+        "pending_children_mismatch": True,
+    }
+
+    presentation, _runtime_values = normalize_runtime_presentation_row(
+        "cost_code",
+        row_key=values["row_id"],
+        raw=values,
+        values=values,
+    )
+
+    assert presentation["cell_backgrounds"] == {
+        "subject_unincurred_dynamic_cost": ui_colors.WARN,
+    }
+    assert presentation["tooltips"]["subject_unincurred_dynamic_cost"] == {
+        "message_key": tooltip_key,
+        "params": {},
+    }
 
 
 @pytest.mark.parametrize(

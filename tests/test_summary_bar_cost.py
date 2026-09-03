@@ -53,6 +53,29 @@ def test_cost_totals_note_reads_passed_footer(main_window):
     assert "待发生 30.00" in note
 
 
+def test_fee_category_footer_note_never_invents_forecast_values(main_window):
+    from costflow.views.grid import GridRow
+    from costflow.views.grid_columns import ViewMode
+
+    footer = GridRow(row_id="__totals__", record_id=-1, level=0, is_group=True)
+    footer.cells.update(
+        {
+            "fee_budget_amount": "100.00",
+            "fee_incurred_dynamic_cost": "25.00",
+            "fee_unincurred_dynamic_cost": "75.00",
+            "fee_dynamic_cost": "100.00",
+        }
+    )
+    main_window._v2_view_mode = ViewMode.FEE_CATEGORY
+
+    note = main_window._v2_cost_totals_note_from_footer([], footer)
+
+    assert "预算 100.00" in note
+    assert "已发生 25.00" in note
+    assert "待发生" not in note
+    assert "动态" not in note
+
+
 def test_cost_code_summary_bar_omits_flow_amounts_and_uses_footer(main_window):
     from costflow.views.grid import GridRow
     from costflow.views.grid_columns import ViewMode

@@ -73,11 +73,11 @@ def _run(body: MutationDryRunRequest, cur: _RecordingCursor) -> None:
     [
         (
             "project_cost_override",
-            "project-1:override_pending_cost",
+            "project-1:override_pending_cost_note",
             {
                 "project_id": "project-2",
-                "field_key": "override_pending_cost",
-                "new_value": 0,
+                "field_key": "override_pending_cost_note",
+                "new_value": "note",
             },
         ),
         (
@@ -111,28 +111,25 @@ def test_typed_mutation_rejects_payload_identity_that_differs_from_entity_id(
     assert cur.calls == []
 
 
-def test_project_cost_override_preserves_zero_and_uses_real_schema_metadata() -> None:
-    cur = _RecordingCursor({"exists": 1})
-    _run(
-        _body(
-            "project_cost_override",
-            "project-1:override_pending_cost",
-            {
-                "project_id": "project-1",
-                "field_key": "override_pending_cost",
-                "new_value": 0,
-                "default_value_at_edit": False,
-                "reason": "",
-            },
-        ),
-        cur,
-    )
+def test_retired_project_pending_amount_override_is_rejected() -> None:
+    cur = _RecordingCursor()
 
-    sql, params = cur.calls[-1]
-    assert "deleted_at" in sql
-    assert "deleted_at=null" in sql.lower()
-    assert params[3:6] == ("0", "False", "")
-    assert json.loads(params[6])["new_value"] == 0
+    with pytest.raises(MutationRejected) as raised:
+        _run(
+            _body(
+                "project_cost_override",
+                "project-1:override_pending_cost",
+                {
+                    "project_id": "project-1",
+                    "field_key": "override_pending_cost",
+                    "new_value": 0,
+                },
+            ),
+            cur,
+        )
+
+    assert raised.value.code == "unsupported_field"
+    assert cur.calls == []
 
 
 def test_custom_cell_preserves_false_without_assuming_project_id_column() -> None:
@@ -308,9 +305,9 @@ def test_budget_editor_must_be_scoped_to_the_project() -> None:
             )
         )
 
-    assert raised.value.code == "entity_not_found"
-    assert len(cur.calls) == 1
-    assert "select 1 from cloud_project_master" in cur.calls[0][0]
+    assert raised.value.status_code == 403
+    assert raised.value.code == "project_access_denied"
+    assert cur.calls == []
 
 
 def test_budget_second_version_is_current_with_full_typed_payload_and_restored_tab() -> None:

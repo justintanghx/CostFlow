@@ -199,7 +199,10 @@ class _Provider:
         *,
         scope_key: str,
         authorized_project_ids: tuple[str, ...],
+        expected_output_revision: str = "",
     ) -> dict:
+        if expected_output_revision and expected_output_revision != "1":
+            raise ReadModelUnavailable("flow projection revision changed during scope status read")
         return {
             "scope_key": scope_key,
             "authorized_project_ids": list(authorized_project_ids),
@@ -217,7 +220,8 @@ def test_runtime_snapshot_metadata_carries_verified_scope_status_summary() -> No
     )
 
     assert response.status_code == 200
-    metadata = response.json()["payload"]["presentation"]["metadata"]
+    payload = response.json()["payload"]
+    metadata = payload["presentation"]["metadata"]
     summary = validate_scope_status_summary(metadata["scope_status_summary"])
     financial = metadata["financial_contract"]
     assert summary["scope"] == {
@@ -225,6 +229,7 @@ def test_runtime_snapshot_metadata_carries_verified_scope_status_summary() -> No
         "authorized_project_ids": ["p1"],
     }
     assert summary["flow_count"] == 0
+    assert summary["flow_projection_revision"] == str(payload["projection_revision"])
     assert summary["financial_contract_revision"] == financial["revision"]
     assert summary["financial_contract_content_hash"] == financial["content_hash"]
 
@@ -236,6 +241,36 @@ def test_runtime_snapshot_fails_closed_without_scope_status_flow_identity() -> N
     response = _client(
         InMemoryChangeEventStore([_event(41)]),
         provider=MissingIdentityProvider(),
+    ).get(
+        "/runtime/snapshots",
+        params={"scope_key": "p1", "view_key": "flow"},
+        headers=_headers(),
+    )
+
+    assert response.status_code == 503
+    assert response.json()["code"] == "runtime_snapshot_unavailable"
+
+
+def test_flow_runtime_snapshot_rejects_racing_scope_status_revision() -> None:
+    class RacingProvider(_Provider):
+        def scope_status_flow_identity(
+            self,
+            *,
+            scope_key: str,
+            authorized_project_ids: tuple[str, ...],
+            expected_output_revision: str = "",
+        ) -> dict:
+            del expected_output_revision
+            return {
+                "scope_key": scope_key,
+                "authorized_project_ids": list(authorized_project_ids),
+                "flow_projection_revision": "2",
+                "flow_count": 1,
+            }
+
+    response = _client(
+        InMemoryChangeEventStore([_event(41)]),
+        provider=RacingProvider(),
     ).get(
         "/runtime/snapshots",
         params={"scope_key": "p1", "view_key": "flow"},
@@ -1184,6 +1219,21 @@ def test_runtime_flow_derived_view_fails_closed_on_incomplete_projection_coverag
                 ],
             }
 
+        def scope_status_flow_identity(
+            self,
+            *,
+            scope_key: str,
+            authorized_project_ids: tuple[str, ...],
+            expected_output_revision: str = "",
+        ) -> dict:
+            assert expected_output_revision in {"", "7"}
+            return {
+                "scope_key": scope_key,
+                "authorized_project_ids": list(authorized_project_ids),
+                "flow_projection_revision": "7",
+                "flow_count": 1,
+            }
+
     client = _client(InMemoryChangeEventStore(), provider=IncompleteCoverageProvider())
     derived = client.get(
         "/runtime/snapshots",
@@ -1904,7 +1954,7 @@ def test_apply_ai_cost_analysis_job_accepts_only_server_analysis_reference() -> 
     assert extra_rows.status_code == 400
     assert extra_rows.json()["code"] == "invalid_apply_ai_payload"
     assert idempotency_conflict.status_code == 409
-    assert idempotency_conflict.json()["code"] == "idempotency_conflict"
+    assert idempotency_conflict.json()["code"] == "idempotency_key_reused"
 
 
 def test_apply_ai_cost_analysis_admin_without_project_list_gets_explicit_global_scope() -> None:

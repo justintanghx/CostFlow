@@ -137,7 +137,7 @@ def test_pie_uses_explicit_english_title(monkeypatch):
     uri = charts.pie_png({"人工费": 100.0}, language="en")
 
     assert uri == "data:image/png;base64,fake"
-    assert fig.axes.title == "Dynamic Cost Mix"
+    assert fig.axes.title == "Fee Category Composition"
 
 
 def test_budget_vs_dynamic_chart_uses_explicit_english_labels(monkeypatch):

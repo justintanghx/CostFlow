@@ -147,7 +147,7 @@ class SubjectAmountsParentInclusionTest(unittest.TestCase):
         total_budget = sum(v["budget"] for v in out.values())
         self.assertEqual(total_budget, 400.0)  # 不双计小计
 
-    def test_cleared_pending_override_unlocks_the_level_formula(self):
+    def test_legacy_blank_pending_override_is_ignored_by_the_formula(self):
         r = _rec(52, "100", "06-11-0000")
         out = subject_amounts_by_code(
             flat=_flat(self.eng, [r]),

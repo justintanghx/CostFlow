@@ -14,7 +14,7 @@ from costflow.services.grid_amounts import (
     business_amount_identity,
     row_amount_decimal,
 )
-from costflow.views.excel_header_menu import SORT_DESC, HeaderFilterSpec
+from costflow.services.header_filter_spec import SORT_DESC, HeaderFilterSpec
 
 _COST_CODE_IDENTITY_FILTER_KEYS = frozenset({"cc_code", "cc_desc_zh"})
 
@@ -345,6 +345,15 @@ def apply_header_state_to_hierarchy(
         for row in matched_leaves
         if str(getattr(row, "row_id", "") or "")
     }
+    if not filters:
+        # Sorting is presentation-only and must never remove an empty subject
+        # group (or a group-only verified projection with no detail leaves).
+        kept_ids.update(
+            str(getattr(row, "row_id", "") or "")
+            for row in row_list
+            if bool(getattr(row, "is_group", False))
+            and str(getattr(row, "row_id", "") or "")
+        )
     safe_aggregate_keys = set(aggregate_keys) & ADDITIVE_HIERARCHY_AMOUNT_KEYS
     group_totals: dict[tuple[str, str], Decimal] = defaultdict(Decimal)
     group_seen: dict[tuple[str, str], set[tuple[object, ...]]] = defaultdict(set)
@@ -426,16 +435,12 @@ def apply_header_state_to_hierarchy(
         return filtered
 
     # Sorting a hierarchy as one flat list can move a leaf above its parent.
-    # Keep group order stable and apply the requested order only among direct
-    # visible leaf siblings; this is the closest spreadsheet-like operation
-    # that preserves a valid outline tree.
+    # Apply the requested order only among direct siblings.  Sorting groups and
+    # leaves independently preserves a valid outline tree while still allowing
+    # a group-only Cost Code result to sort by its visible header values.
     leaf_rank = {
         str(getattr(row, "row_id", "") or ""): index
         for index, row in enumerate(matched_leaves)
-    }
-    original_rank = {
-        str(getattr(row, "row_id", "") or ""): index
-        for index, row in enumerate(filtered)
     }
     children: dict[str, list[Any]] = {}
     roots: list[Any] = []
@@ -450,11 +455,11 @@ def apply_header_state_to_hierarchy(
     def ordered(nodes: Sequence[Any]) -> list[Any]:
         groups = [node for node in nodes if bool(getattr(node, "is_group", False))]
         leaves = [node for node in nodes if not bool(getattr(node, "is_group", False))]
-        groups.sort(
-            key=lambda node: original_rank.get(
-                str(getattr(node, "row_id", "") or ""),
-                len(original_rank),
-            )
+        groups = apply_header_state_to_rows(
+            groups,
+            {},
+            sorts,
+            column_keys=column_keys,
         )
         leaves.sort(
             key=lambda node: leaf_rank.get(

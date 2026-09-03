@@ -8,14 +8,17 @@ import hashlib
 import json
 import uuid
 from collections.abc import Awaitable, Callable
-from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from costflow.schema import split_multi_token
 from costflow.services.permission_contract import ROLE_SUPER_ADMIN, canonical_role
 
 from .models import MutationDryRunRequest, UserContext
-from .repository import MutationRejected
+from .repository import (
+    MutationRejected,
+    _normalize_financial_decimal,
+    _validate_typed_mutation_revision_contract,
+)
 
 ORG_ID = "local"
 PROJECT_PROFILE_FIELDS = frozenset(
@@ -52,6 +55,7 @@ MutationHandler = Callable[[Any, MutationDryRunRequest, UserContext], Awaitable[
 
 
 async def apply_typed_mutation(cur, body: MutationDryRunRequest, user: UserContext) -> None:
+    _validate_typed_mutation_revision_contract(body)
     handler = MUTATION_HANDLERS.get((body.operation, body.entity_type))
     if handler is None:
         raise MutationRejected(
@@ -156,7 +160,11 @@ async def read_authoritative_mutation(
         return dict(await cur.fetchone() or {})
     if body.entity_type == "cost_code_override":
         project_id, cost_code, field_key = _canonical_entity_parts(
-            body, "project_id", "cost_code", "field_key"
+            body,
+            "project_id",
+            "cost_code",
+            "field_key",
+            require_payload_keys=True,
         )
         await cur.execute(
             """select * from cloud_cost_code_overrides
@@ -1109,7 +1117,11 @@ async def apply_cost_code_override_mutation(
     from costflow.cost_rollup import code_level
 
     project_id, cost_code, field_key = _canonical_entity_parts(
-        body, "project_id", "cost_code", "field_key"
+        body,
+        "project_id",
+        "cost_code",
+        "field_key",
+        require_payload_keys=True,
     )
     if field_key not in {"unincurred", "unincurred_remark"}:
         raise MutationRejected(400, "unsupported_field", "unsupported cost-code override field")
@@ -1151,14 +1163,14 @@ async def apply_cost_code_override_mutation(
         )
 
     value = _stringify(body.payload.get("new_value"))
-    if field_key == "unincurred" and value.strip():
-        try:
-            amount = Decimal(value.replace(",", "").strip())
-        except (InvalidOperation, ValueError) as exc:
-            raise MutationRejected(400, "invalid_amount", "cost override must be numeric") from exc
-        if not amount.is_finite():
-            raise MutationRejected(400, "invalid_amount", "cost override must be finite")
-        value = format(amount, "f")
+    if field_key == "unincurred":
+        if not value.strip():
+            value = "0"
+        else:
+            try:
+                value = _normalize_financial_decimal(value)
+            except ValueError as exc:
+                raise MutationRejected(400, "invalid_amount", str(exc)) from exc
 
     raw = {
         "project_id": project_id,
@@ -1195,9 +1207,8 @@ async def apply_cost_code_override_mutation(
         )
         return
 
-    # A blank edit means "remove this manual lock", not "store an active blank
-    # lock".  Keep a target-only tombstone so revisions and cross-client sync
-    # remain authoritative; numeric zero follows the active branch above.
+    # Blank pending cost is normalized to an explicit active numeric-zero lock.
+    # Only a blank remark follows the target-only tombstone branch.
     await cur.execute(
         """insert into cloud_cost_code_overrides(
             org_id,project_id,cost_code,field_key,override_value,
@@ -1458,20 +1469,31 @@ async def apply_flow_amount_override_mutation(
             "flow_amount_admin_required",
             "only an administrator can edit flow amount",
         )
+    required_identity_keys = ("record_id", "source_key", "record_key", "project_ids")
+    missing_identity_keys = [key for key in required_identity_keys if key not in body.payload]
+    if missing_identity_keys:
+        raise MutationRejected(
+            400,
+            "missing_identity",
+            "flow amount payload is missing required identity fields",
+        )
     record_id = _required_int(body.entity_id, field="record_id")
-    if "record_id" in body.payload and _required_int(
-        body.payload.get("record_id"), field="record_id"
-    ) != record_id:
+    if _required_int(body.payload.get("record_id"), field="record_id") != record_id:
         raise MutationRejected(400, "entity_id_mismatch", "record_id does not match entity_id")
+    if not str(body.payload.get("source_key") or "").strip() or not str(
+        body.payload.get("record_key") or ""
+    ).strip():
+        raise MutationRejected(
+            400,
+            "missing_identity",
+            "flow amount source identity fields must be non-empty",
+        )
     if _descriptor_field_key(body) != "amount":
         raise MutationRejected(400, "unsupported_field", "flow amount field is not editable")
     try:
-        amount = Decimal(str(body.payload.get("new_value") or "").replace(",", "").strip())
-    except (InvalidOperation, ValueError) as exc:
-        raise MutationRejected(400, "invalid_amount", "flow amount must be numeric") from exc
-    if not amount.is_finite():
-        raise MutationRejected(400, "invalid_amount", "flow amount must be finite")
-    amount_text = format(amount, "f")
+        amount_text = _normalize_financial_decimal(body.payload.get("new_value"))
+    except ValueError as exc:
+        raise MutationRejected(400, "invalid_amount", str(exc)) from exc
 
     await cur.execute(
         """select distinct leaf.source_key,leaf.record_key,
@@ -3003,9 +3025,19 @@ async def apply_budget_mutation(cur, body: MutationDryRunRequest, user: UserCont
 
 
 async def _require_project(cur, project_id: str, user: UserContext) -> None:
-    del user
     if not project_id:
         raise MutationRejected(400, "project_id_required", "project_id is required")
+    allowed_projects = {
+        str(candidate or "").strip()
+        for candidate in user.project_ids
+        if str(candidate or "").strip()
+    }
+    if canonical_role(user.role) != ROLE_SUPER_ADMIN and project_id not in allowed_projects:
+        raise MutationRejected(
+            403,
+            "project_access_denied",
+            "user cannot edit the requested project",
+        )
     await cur.execute(
         "select 1 from cloud_project_master where org_id=%s and project_id=%s and coalesce(is_deleted,0)=0 for update",
         (ORG_ID, project_id),
@@ -3096,7 +3128,9 @@ async def _cost_code_identity_for_value(cur, value: str) -> tuple[str, str]:
 
 
 def _canonical_entity_parts(
-    body: MutationDryRunRequest, *payload_keys: str
+    body: MutationDryRunRequest,
+    *payload_keys: str,
+    require_payload_keys: bool = False,
 ) -> tuple[str, ...]:
     entity_id = str(body.entity_id or "").strip()
     parts = tuple(part.strip() for part in entity_id.split(":"))
@@ -3104,6 +3138,12 @@ def _canonical_entity_parts(
         raise MutationRejected(400, "invalid_entity_id", "entity_id is not canonical")
     for payload_key, canonical_value in zip(payload_keys, parts, strict=True):
         if payload_key not in body.payload:
+            if require_payload_keys:
+                raise MutationRejected(
+                    400,
+                    "missing_identity",
+                    f"payload {payload_key} is required",
+                )
             continue
         payload_value = str(body.payload.get(payload_key) or "").strip()
         if payload_value != canonical_value:

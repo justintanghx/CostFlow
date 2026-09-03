@@ -99,10 +99,10 @@ class FooterCostCodeDedupTest(unittest.TestCase):
         )
         self.assertEqual(_amt(footer.cells["subject_incurred_dynamic_cost"]), 450.0)
 
-    def test_leaf_override_reflected_in_footer(self):
-        # 对照: 叶子码覆盖应进合计(叶子 own=rolled)。0010 改 500 → 500+150+100 = 750。
+    def test_historical_leaf_incurred_override_is_ignored(self):
+        # 已发生是权威公式值、不可手工覆盖；历史非法覆盖不得污染底部合计。
         footer = self._footer(overrides={"cc-06-11-0010": {"subject_incurred_dynamic_cost": "500"}})
-        self.assertEqual(_amt(footer.cells["subject_incurred_dynamic_cost"]), 750.0)
+        self.assertEqual(_amt(footer.cells["subject_incurred_dynamic_cost"]), 450.0)
 
     def test_budget_footer_deduped(self):
         # 二级段小计预算 600(下有三级明细 400+200)→ 合计取明细 600, 不把段小计再加(否则 1200)。

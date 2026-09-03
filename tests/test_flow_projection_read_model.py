@@ -245,10 +245,13 @@ def _headers(token: str) -> dict[str, str]:
     }
 
 
-def test_flow_projection_uses_the_financial_authority_for_visible_yes_no() -> None:
+def test_flow_projection_defaults_ineligible_statuses_to_no_but_explicit_override_wins() -> None:
     sql = " ".join(_flow_effective_in_dynamic_value_sql().casefold().split())
 
-    assert "not in ('rejected','recalled')" in sql
+    assert "not in ('rejected','recalled')" not in sql
+    assert "in ('approved','under review','ramp')" in sql
+    assert "in ('yes','true','1','y','on'" in sql
+    assert "not in ('yes','true','1','y','on'" in sql
     assert "then 'yes' else 'no' end" in sql
     assert all(token in sql for token in ("'y'", "'on'", "'n'", "'off'"))
 
@@ -576,7 +579,18 @@ def test_flow_projection_uses_keyset_cursor_and_stable_revision_hash() -> None:
     assert all("chr(10) || chr(13)" in sql for sql in amount_detail_sql)
     assert all("[[:space:]]*[|;,；，]+[[:space:]]*" in sql for sql in amount_detail_sql)
     assert all("as source_code(token, ordinal)" in sql for sql in amount_detail_sql)
-    assert all("dictionary.code=btrim(source_code.token)" in sql for sql in amount_detail_sql)
+    assert all("source_code_identity.normalized_code" in sql for sql in amount_detail_sql)
+    assert all(
+        "dictionary.code=source_code_identity.normalized_code" in sql
+        for sql in amount_detail_sql
+    )
+    assert all(
+        "dictionary.code, nullif(btrim(source_code.token), '')" in sql
+        for sql in amount_detail_sql
+    )
+    assert not any(
+        "dictionary.code=btrim(source_code.token)" in sql for sql in amount_detail_sql
+    )
     assert all(
         "coalesce(nullif(amount_override.value, ''), source.amount) as flow_amount"
         in sql

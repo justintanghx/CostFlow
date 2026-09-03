@@ -4959,11 +4959,29 @@ class MainWindow(
                 "subject_dynamic_cost",
             )
         elif mode == ViewMode.FEE_CATEGORY:
-            keys = (
-                "fee_budget_amount",
-                "fee_incurred_dynamic_cost",
-                "fee_unincurred_dynamic_cost",
-                "fee_dynamic_cost",
+            if footer is None:
+                footer = next(
+                    (r for r in (rows or []) if str(getattr(r, "row_id", "")) == "__totals__"),
+                    None,
+                )
+            if footer is None:
+                return ""
+
+            def _fee_value(key):
+                try:
+                    return float(
+                        str(footer.cells.get(key) or 0)
+                        .replace(",", "")
+                        .replace("$", "")
+                    )
+                except (TypeError, ValueError):
+                    return 0.0
+
+            from costflow.services.i18n import t
+
+            return t("status.fee_cost_totals").format(
+                budget=_fee_value("fee_budget_amount"),
+                incurred=_fee_value("fee_incurred_dynamic_cost"),
             )
         else:
             return ""

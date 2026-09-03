@@ -620,7 +620,7 @@ def test_cost_code_header_override_preserves_historical_descendant_rows() -> Non
     [
         ("01-10-0000", 2, "25", "25", False),
         ("01-10-0010", 3, "0", "0", False),
-        ("01-20-0010", 3, "", "", True),
+        ("01-20-0010", 3, "", "0", False),
     ],
 )
 def test_l2_l3_pending_override_mutations_persist_target_lock_state(
@@ -696,6 +696,98 @@ def test_non_header_pending_override_mutation_is_rejected() -> None:
         asyncio.run(apply_typed_mutation(cursor, body, USER))
 
     assert rejected.value.code == "unsupported_cost_code_level"
+    assert not any(
+        "insert into cloud_cost_code_overrides" in sql.lower()
+        for sql, _params in cursor.calls
+    )
+
+
+@pytest.mark.parametrize("revision_scope", ["field", "collection"])
+def test_cost_code_override_rejects_client_selected_revision_namespace(
+    revision_scope: str,
+) -> None:
+    body = _body(
+        "upsert",
+        "cost_code_override",
+        "p1:01-10-0000:unincurred",
+        {
+            "project_id": "p1",
+            "cost_code": "01-10-0000",
+            "field_key": "unincurred",
+            "cost_code_level": 2,
+            "new_value": "25",
+        },
+    ).model_copy(
+        update={"revision_scope": revision_scope, "field_key": "attacker-key"}
+    )
+
+    with pytest.raises(MutationRejected) as rejected:
+        asyncio.run(apply_typed_mutation(_Cursor(), body, USER))
+
+    assert rejected.value.code == "invalid_revision_contract"
+
+
+def test_cost_code_override_requires_payload_identity_and_canonical_project_access() -> None:
+    missing_identity = _body(
+        "upsert",
+        "cost_code_override",
+        "p1:01-10-0000:unincurred",
+        {
+            "project_id": "p1",
+            "field_key": "unincurred",
+            "cost_code_level": 2,
+            "new_value": "25",
+        },
+    )
+    with pytest.raises(MutationRejected) as rejected:
+        asyncio.run(apply_typed_mutation(_Cursor(), missing_identity, USER))
+    assert rejected.value.code == "missing_identity"
+
+    cross_project = missing_identity.model_copy(
+        update={
+            "entity_id": "p3:01-10-0000:unincurred",
+            "payload": {
+                "project_id": "p3",
+                "cost_code": "01-10-0000",
+                "field_key": "unincurred",
+                "cost_code_level": 2,
+                "new_value": "25",
+            },
+        }
+    )
+    cursor = _Cursor()
+    with pytest.raises(MutationRejected) as rejected:
+        asyncio.run(apply_typed_mutation(cursor, cross_project, USER))
+    assert rejected.value.status_code == 403
+    assert rejected.value.code == "project_access_denied"
+    assert cursor.calls == []
+
+
+def test_cost_code_override_rejects_unquantizable_amount_before_write() -> None:
+    body = _body(
+        "upsert",
+        "cost_code_override",
+        "p1:01-10-0000:unincurred",
+        {
+            "project_id": "p1",
+            "cost_code": "01-10-0000",
+            "field_key": "unincurred",
+            "cost_code_level": 2,
+            "new_value": "1e100",
+        },
+    )
+    cursor = _Cursor(
+        fetchones=[
+            {"exists": 1},
+            {"code": "01-10-0000", "description": "Framing", "level": 2},
+        ]
+    )
+
+    with pytest.raises(MutationRejected) as rejected:
+        asyncio.run(apply_typed_mutation(cursor, body, USER))
+
+    assert rejected.value.code == "invalid_amount"
+    assert "two-decimal storage boundary" in rejected.value.message
     assert not any(
         "insert into cloud_cost_code_overrides" in sql.lower()
         for sql, _params in cursor.calls
@@ -1784,6 +1876,63 @@ def test_flow_amount_override_is_admin_only_and_never_rewrites_source_amount() -
         "recalculate_supplier_rollups",
         "recalculate_project_rollups",
     ]
+
+
+@pytest.mark.parametrize("revision_scope", ["field", "collection"])
+def test_flow_amount_override_rejects_client_selected_revision_namespace(
+    revision_scope: str,
+) -> None:
+    body = _body(
+        "upsert",
+        "flow_amount_override",
+        "81",
+        {
+            "record_id": 81,
+            "source_key": "speed",
+            "record_key": "speed:81",
+            "project_ids": ["p1"],
+            "field_key": "amount",
+            "new_value": "1250.50",
+        },
+    ).model_copy(
+        update={"revision_scope": revision_scope, "field_key": "attacker-key"}
+    )
+
+    with pytest.raises(MutationRejected) as rejected:
+        asyncio.run(apply_typed_mutation(_Cursor(), body, ADMIN))
+
+    assert rejected.value.code == "invalid_revision_contract"
+
+
+def test_flow_amount_override_requires_complete_identity_and_safe_decimal() -> None:
+    payload = {
+        "record_id": 81,
+        "source_key": "speed",
+        "record_key": "speed:81",
+        "project_ids": ["p1"],
+        "field_key": "amount",
+        "new_value": "1250.50",
+    }
+    missing_identity = _body(
+        "upsert",
+        "flow_amount_override",
+        "81",
+        {key: value for key, value in payload.items() if key != "source_key"},
+    )
+    with pytest.raises(MutationRejected) as rejected:
+        asyncio.run(apply_typed_mutation(_Cursor(), missing_identity, ADMIN))
+    assert rejected.value.code == "missing_identity"
+
+    unquantizable = _body(
+        "upsert",
+        "flow_amount_override",
+        "81",
+        payload | {"new_value": "-1e100"},
+    )
+    with pytest.raises(MutationRejected) as rejected:
+        asyncio.run(apply_typed_mutation(_Cursor(), unquantizable, ADMIN))
+    assert rejected.value.code == "invalid_amount"
+    assert "two-decimal storage boundary" in rejected.value.message
 
 
 def test_flow_amount_override_rejects_omitted_split_project() -> None:

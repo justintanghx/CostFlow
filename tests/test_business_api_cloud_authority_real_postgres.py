@@ -24,11 +24,13 @@ from business_api.postgres_mutations import apply_typed_mutation
 from business_api.postgres_pool import AsyncPostgresPool
 from business_api.postgres_read_models import PostgresReadModelProvider
 from business_api.postgres_repository import PostgresBusinessRepository
+from business_api.repository import MutationRejected
 from business_api.runtime_snapshots import (
     attach_financial_contract,
     normalize_runtime_snapshot,
 )
 from business_api.sessions import PostgresSessionChecker, SessionCheckError
+from costflow import ui_colors
 from costflow.schema import record_id_for_key
 
 POSTGRES_DSN = str(os.environ.get("COSTFLOW_TEST_POSTGRES_DSN") or "").strip()
@@ -173,6 +175,138 @@ def test_financial_contract_reads_one_revision_bound_definition_from_real_postgr
         assert {key: client_values[key] for key in values} == values
         assert client_snapshot["projection_revision"] == f"cost_summary:{output_revision}"
         assert client_snapshot["presentation"]["metadata"]["financial_contract"] == contract
+    finally:
+        conn.rollback()
+        conn.close()
+
+
+def test_flow_projection_normalizes_legacy_source_cost_codes_without_mutating_source() -> None:
+    token = uuid.uuid4().hex
+    project_id = f"pg-flow-code-{token}"
+    source_key = f"pg-speed-code-{token}"
+    aa = 10 + int(token[:2], 16) % 90
+    bb = 10 + int(token[2:4], 16) % 90
+    cc = 10 + int(token[4:6], 16) % 90
+    canonical_code = f"{aa:02d}-{bb:02d}-00{cc:02d}"
+    compact_code = f"0{aa:02d}-{bb:02d}{cc:02d}"
+    description = f"Legacy Boundary {token}"
+    source_values = (
+        f"{compact_code} 预留金",
+        f"{canonical_code} 预留金",
+        f"{canonical_code} Stale wording",
+        f"{compact_code} 预留金 | ABC 原始值",
+        "ABC 原始值",
+    )
+    record_keys = tuple(f"request_no:legacy-{index}-{token}" for index in range(5))
+    record_ids = tuple(record_id_for_key(record_key) for record_key in record_keys)
+    conn = connect(POSTGRES_ADMIN_DSN, row_factory=dict_row)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "select coalesce(max(output_revision),0)+1 as revision "
+                "from business_flow_projection_outputs"
+            )
+            output_revision = int(cur.fetchone()["revision"])
+            cur.execute(
+                """insert into cloud_cost_code_dict(
+                  org_id,code,description,desc_zh,scope_en,scope_zh,level,
+                  sort_index,revision,is_deleted
+                ) values('local',%s,%s,'','','',3,0,1,0)""",
+                (canonical_code, description),
+            )
+            for index, (record_key, record_id, source_value) in enumerate(
+                zip(record_keys, record_ids, source_values, strict=True),
+                start=1,
+            ):
+                cur.execute(
+                    """insert into source_transactions(
+                      source_key,record_key,flow_type,status,sw_cost_code,amount,
+                      source_record_id,source_batch_id,org_id,revision,is_deleted
+                    ) values(%s,%s,'Speed Lark','Approved',%s,'10',%s,%s,'local',1,0)""",
+                    (
+                        source_key,
+                        record_key,
+                        source_value,
+                        str(record_id),
+                        f"pg-code-batch-{token}",
+                    ),
+                )
+                cur.execute(
+                    """insert into business_flow_projection_leaf_rows(
+                      org_id,source_key,record_key,record_id,row_id,level,sort_order,is_leaf,
+                      recognized_project_id,recognized_project_state,recognized_project_name,
+                      recognized_cost_code,recognized_cost_code_state,recognized_cost_code_desc,
+                      split_amount,source_batch_id,output_revision
+                    ) values('local',%s,%s,%s,%s,3,%s,true,%s,'confirmed',%s,
+                             %s,'confirmed',%s,10,%s,%s)""",
+                    (
+                        source_key,
+                        record_key,
+                        record_id,
+                        f"pg-code-row-{index}-{token}",
+                        index,
+                        project_id,
+                        f"PG Flow Code {token}",
+                        canonical_code,
+                        description,
+                        f"pg-code-batch-{token}",
+                        output_revision,
+                    ),
+                )
+            cur.execute(
+                """insert into business_flow_projection_outputs(
+                  output_revision,source_key,source_batch_id,detail_rows,
+                  rollup_rows,leaf_rows,created_at
+                ) values(%s,%s,%s,5,1,5,now())""",
+                (output_revision, source_key, f"pg-code-batch-{token}"),
+            )
+
+        def query_runner(sql: str, params: tuple[object, ...]):
+            with conn.cursor() as cur:
+                cur.execute(sql, params)
+                return [dict(row) for row in cur.fetchall()]
+
+        provider = PostgresReadModelProvider(
+            POSTGRES_ADMIN_DSN,
+            query_runner=query_runner,
+        )
+        page = provider.flow_projection(project_ids=(project_id,), limit=10)
+        runtime = normalize_runtime_snapshot("flow", page)
+        details_by_key = {row["record_key"]: row for row in page["details"]}
+        runtime_by_key = {
+            row["values"]["record_key"]: row for row in runtime["rows"]
+        }
+
+        for record_key in record_keys[:3]:
+            detail = details_by_key[record_key]
+            assert detail["sw_cost_code"] == f"{canonical_code} {description}"
+            assert detail["flow_cost_code_all_matched"] is True
+            assert "sw_cost_code" not in runtime_by_key[record_key]["cell_backgrounds"]
+        multi = details_by_key[record_keys[3]]
+        assert multi["sw_cost_code"] == (
+            f"{canonical_code} {description} | ABC 原始值"
+        )
+        assert multi["flow_cost_code_all_matched"] is False
+        assert (
+            runtime_by_key[record_keys[3]]["cell_backgrounds"]["sw_cost_code"]
+            == ui_colors.RECOGNITION_UNMATCHED
+        )
+        unknown = details_by_key[record_keys[4]]
+        assert unknown["sw_cost_code"] == "ABC 原始值"
+        assert unknown["flow_cost_code_all_matched"] is False
+        assert (
+            runtime_by_key[record_keys[4]]["cell_backgrounds"]["sw_cost_code"]
+            == ui_colors.RECOGNITION_UNMATCHED
+        )
+
+        with conn.cursor() as cur:
+            cur.execute(
+                """select record_key,sw_cost_code from source_transactions
+                where source_key=%s order by record_key""",
+                (source_key,),
+            )
+            persisted = {row["record_key"]: row["sw_cost_code"] for row in cur.fetchall()}
+        assert persisted == dict(zip(record_keys, source_values, strict=True))
     finally:
         conn.rollback()
         conn.close()
@@ -808,8 +942,107 @@ def test_existing_row_revision_bootstraps_real_postgres_occ_guard() -> None:
     asyncio.run(scenario())
 
 
-def test_cost_code_pending_locks_are_independent_in_real_postgres() -> None:
-    """A blank pending edit unlocks only its exact Cost Code node."""
+def test_mutation_idempotency_serializes_concurrency_and_rejects_cross_path_reuse() -> None:
+    if os.name == "nt":
+        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+
+    async def scenario() -> None:
+        token = uuid.uuid4().hex
+        project_id = f"pg-idempotency-project-{token}"
+        idempotency_key = f"pg-idempotency-shared-{token}"
+        pool = AsyncPostgresPool(POSTGRES_DSN, min_size=1, max_size=2)
+        repository = PostgresBusinessRepository(POSTGRES_DSN, connection_pool=pool)
+        admin = await AsyncConnection.connect(POSTGRES_ADMIN_DSN, row_factory=dict_row)
+        try:
+            async with admin.cursor() as cur:
+                await cur.execute(
+                    """insert into cloud_project_master(
+                      org_id,project_id,project_name,project_number,raw_json,revision,is_deleted
+                    ) values('local',%s,%s,%s,'{}',1,0)""",
+                    (project_id, f"PG idempotency {token}", project_id),
+                )
+            await admin.commit()
+
+            body = MutationDryRunRequest(
+                operation="upsert",
+                entity_type="project_profile",
+                entity_id=project_id,
+                revision_scope="row",
+                expected_revision=0,
+                payload={"field_key": "latest_progress", "new_value": "Concurrent"},
+                client_mutation_id=idempotency_key,
+                idempotency_key=idempotency_key,
+            )
+            user = UserContext(
+                user_id=f"pg-idempotency-user-{token}",
+                role="admin",
+                project_ids=[project_id],
+            )
+            impact = ImpactGraph().resolve("upsert", "project_profile")
+
+            first, replay = await asyncio.gather(
+                repository.commit_mutation(
+                    body,
+                    user=user,
+                    impact=impact,
+                    operation_id=f"pg-idempotency-operation-a-{token}",
+                    diagnostics_id=f"pg-idempotency-diagnostics-a-{token}",
+                ),
+                repository.commit_mutation(
+                    body,
+                    user=user,
+                    impact=impact,
+                    operation_id=f"pg-idempotency-operation-b-{token}",
+                    diagnostics_id=f"pg-idempotency-diagnostics-b-{token}",
+                ),
+            )
+            assert replay.audit_id == first.audit_id
+            assert replay.revision == first.revision == 1
+
+            with pytest.raises(MutationRejected) as different_payload:
+                await repository.commit_mutation(
+                    body.model_copy(
+                        update={
+                            "payload": {
+                                "field_key": "latest_progress",
+                                "new_value": "Different",
+                            }
+                        }
+                    ),
+                    user=user,
+                    impact=impact,
+                    operation_id=f"pg-idempotency-operation-c-{token}",
+                    diagnostics_id=f"pg-idempotency-diagnostics-c-{token}",
+                )
+            assert different_payload.value.status_code == 409
+            assert different_payload.value.code == "idempotency_key_reused"
+
+            with pytest.raises(MutationRejected) as cross_path:
+                await repository.import_source(
+                    SourceImportRequest(
+                        source_kind="source_rows",
+                        source_key=f"pg-idempotency-source-{token}",
+                        base_revision=0,
+                        rows=[{"record_key": f"row-{token}", "amount": "1"}],
+                        client_import_id=idempotency_key,
+                        idempotency_key=idempotency_key,
+                    ),
+                    user=user,
+                    impact=ImpactGraph().resolve("import", "source_rows"),
+                    operation_id=f"pg-idempotency-import-operation-{token}",
+                    diagnostics_id=f"pg-idempotency-import-diagnostics-{token}",
+                )
+            assert cross_path.value.status_code == 409
+            assert cross_path.value.code == "idempotency_key_reused"
+        finally:
+            await admin.close()
+            await pool.close()
+
+    asyncio.run(scenario())
+
+
+def test_blank_cost_code_pending_edit_persists_zero_lock_in_real_postgres() -> None:
+    """A blank pending edit keeps its exact Cost Code node locked at zero."""
     if os.name == "nt":
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
@@ -936,10 +1169,10 @@ def test_cost_code_pending_locks_are_independent_in_real_postgres() -> None:
                         "deleted_at": None,
                     }
                 )
-                assert after_clear[l2_code]["override_value"] == initial[l2_code]["override_value"]
+                assert after_clear[l2_code]["override_value"] == "0"
                 assert after_clear[l2_code]["revision"] == 2
-                assert after_clear[l2_code]["is_deleted"] == 1
-                assert after_clear[l2_code]["deleted_at"] is not None
+                assert after_clear[l2_code]["is_deleted"] == 0
+                assert after_clear[l2_code]["deleted_at"] is None
         finally:
             await conn.rollback()
             await conn.close()

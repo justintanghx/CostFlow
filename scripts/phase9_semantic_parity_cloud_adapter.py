@@ -852,6 +852,45 @@ def _validate_runtime_snapshot_pair(
         paging = payload.get("paging")
         if not isinstance(paging, Mapping):
             raise ProducerInputError("cloud_runtime_flow_paging_missing")
+        raw_missing_requirements = payload.get("missing_requirements")
+        if not isinstance(raw_missing_requirements, list) or any(
+            not isinstance(requirement, str) or not requirement.strip()
+            for requirement in raw_missing_requirements
+        ):
+            raise ProducerInputError("cloud_runtime_flow_presentation_identity_invalid")
+        presentation_identity = (
+            str(payload.get("state") or ""),
+            str(payload.get("presentation_contract_version") or ""),
+            tuple(raw_missing_requirements),
+        )
+        for source in (manifest_response, projection, snapshot_response):
+            source_missing_requirements = source.get("missing_requirements")
+            if not isinstance(source_missing_requirements, list):
+                raise ProducerInputError(
+                    "cloud_runtime_flow_presentation_identity_mismatch"
+                )
+            source_identity = (
+                str(source.get("state") or ""),
+                str(source.get("presentation_contract_version") or ""),
+                tuple(source_missing_requirements),
+            )
+            if source_identity != presentation_identity:
+                raise ProducerInputError("cloud_runtime_flow_presentation_identity_mismatch")
+        metadata = presentation.get("metadata")
+        embedded_footer = (
+            metadata.get("authoritative_footer")
+            if isinstance(metadata, Mapping)
+            else None
+        )
+        if not isinstance(embedded_footer, Mapping) or not embedded_footer:
+            raise ProducerInputError("cloud_runtime_flow_authoritative_footer_missing")
+        authoritative_footer = dict(embedded_footer)
+        if any(
+            not isinstance(source.get("authoritative_footer"), Mapping)
+            or dict(source["authoritative_footer"]) != authoritative_footer
+            for source in (manifest_response, projection, snapshot_response)
+        ):
+            raise ProducerInputError("cloud_runtime_flow_authoritative_footer_mismatch")
         total_count = int(manifest_response.get("total_count") or 0)
         full_content_hash = str(manifest_response.get("full_content_hash") or "")
         logical_hash = str(manifest_response.get("logical_hash") or "")
@@ -4217,6 +4256,24 @@ def main(argv: list[str] | None = None) -> int:
                                     full_content_hash=identity[4],
                                     logical_hash=identity[3],
                                     next_cursor=next_cursor,
+                                    state=str(
+                                        manifest_response.get("state") or "incomplete"
+                                    ),
+                                    presentation_contract_version=str(
+                                        manifest_response.get(
+                                            "presentation_contract_version"
+                                        )
+                                        or ""
+                                    ),
+                                    missing_requirements=tuple(
+                                        str(requirement)
+                                        for requirement in (
+                                            manifest_response.get(
+                                                "missing_requirements"
+                                            )
+                                            or ()
+                                        )
+                                    ),
                                     authoritative_footer=dict(
                                         manifest_response.get("authoritative_footer") or {}
                                     ),
@@ -4244,6 +4301,25 @@ def main(argv: list[str] | None = None) -> int:
                             total_count=flow_identity[2],
                             full_content_hash=flow_identity[4],
                             logical_hash=flow_identity[3],
+                            state=str(
+                                first_manifest_response.get("state") or "incomplete"
+                            ),
+                            presentation_contract_version=str(
+                                first_manifest_response.get(
+                                    "presentation_contract_version"
+                                )
+                                or ""
+                            ),
+                            missing_requirements=tuple(
+                                str(requirement)
+                                for requirement in (
+                                    first_manifest_response.get("missing_requirements")
+                                    or ()
+                                )
+                            ),
+                            authoritative_footer=dict(
+                                first_manifest_response.get("authoritative_footer") or {}
+                            ),
                         )
                     )
                     if complete is None:

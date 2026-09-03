@@ -6,6 +6,7 @@ from costflow.services.cost_report_data import (
     aggregate_budget_by_fee_category,
     aggregate_by_fee_category,
     aggregate_by_l1,
+    aggregate_incurred_by_fee_category,
     budget_exec_ratio,
     code_hierarchy_rows,
     deviation_reason,
@@ -115,9 +116,19 @@ class L1AggTest(unittest.TestCase):
 
 
 class FeeCategoryAggTest(unittest.TestCase):
-    def test_uses_frozen_fee_category(self):
+    def test_dynamic_by_fee_category_is_explicitly_unavailable(self):
+        self.assertEqual(
+            aggregate_by_fee_category(_snap()),
+            {
+                "人工费": None,
+                "材料费": None,
+                "分包商费用": None,
+                "其他费用": None,
+            },
+        )
+
+    def test_incurred_uses_frozen_fee_category(self):
         # 拍照时冻结的 fee_category 优先(分包商需合同信息, 冻结才准, 复核修)。
-        # 动态成本=科目视角逐级口径(每类已发生+max(0,类预算−类已发生)); 此处超支(预算0)→动态=已发生。
         snap = {
             "codes": [
                 {
@@ -138,16 +149,15 @@ class FeeCategoryAggTest(unittest.TestCase):
                 },
             ]
         }
-        agg = aggregate_by_fee_category(snap)
+        agg = aggregate_incurred_by_fee_category(snap)
         self.assertEqual(agg["分包商费用"], 130.0)
         self.assertEqual(agg["人工费"], 50.0)
 
-    def test_fallback_no_subcontractor_without_contract_info(self):
+    def test_incurred_fallback_does_not_invent_subcontractor_without_contract_info(self):
         # 旧快照无 fee_category → 按码/描述分类; 不据 incurred 判分包商(incurred 含无合同付款)。
-        # 费用类别使用快照冻结的 own dynamic；父级 display 行 own dynamic 为 0，不重复计数。
-        agg = aggregate_by_fee_category(_snap())  # _snap codes 无 fee_category
-        self.assertEqual(agg["人工费"], 100.0)
-        self.assertEqual(agg["材料费"], 80.0)
+        agg = aggregate_incurred_by_fee_category(_snap())  # _snap codes 无 fee_category
+        self.assertEqual(agg["人工费"], 60.0)
+        self.assertEqual(agg["材料费"], 20.0)
         self.assertEqual(agg["其他费用"], 90.0)
         self.assertEqual(agg["分包商费用"], 0.0)  # 无合同信息 → 不误判分包商
 
@@ -217,10 +227,10 @@ class SubjectViewCaliberTest(unittest.TestCase):
         self.assertEqual(agg["06-00-0000"]["incurred"], 700.0)
         self.assertEqual(agg["06-00-0000"]["dynamic"], 1100.0)
 
-    def test_fee_category_is_category_caliber(self):
-        # 单一费用类别范围同样只使用 own 预算/已发生一次。
-        agg = aggregate_by_fee_category(self._snap_mixed())
-        self.assertEqual(agg["人工费"], 1100.0)
+    def test_fee_category_incurred_is_category_caliber(self):
+        # 单一费用类别只汇总不重叠的 own 已发生；不由预算重算动态。
+        agg = aggregate_incurred_by_fee_category(self._snap_mixed())
+        self.assertEqual(agg["人工费"], 700.0)
 
 
 class LargeDeviationTest(unittest.TestCase):

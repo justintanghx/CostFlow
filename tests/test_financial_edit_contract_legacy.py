@@ -62,15 +62,17 @@ def test_cost_code_override_service_retains_independent_l1_l2_l3_pending_overrid
         assert snapshot["cc-02-10-0000"]["subject_unincurred_dynamic_cost"] == "600"
         assert snapshot["cc-02-10-0010"]["subject_unincurred_dynamic_cost"] == "0"
 
-        # Clearing unlocks only that cell.  Ancestor and descendant locks are
-        # retained so the shared calculator can apply the upward-only rule.
+        # Clearing creates an active zero lock on only that cell.  Ancestor and
+        # descendant locks remain independent.
         assert service.set_leaf("P1", "02-10-0000", "unincurred", "") == []
-        assert service.get("P1", "02-10-0000", "unincurred") is None
+        assert service.get("P1", "02-10-0000", "unincurred") == "0"
         assert service.get("P1", "02-00-0000", "unincurred") == "150"
         assert service.get("P1", "02-10-0010", "unincurred") == "0"
         stored = service.dao.get("local", "P1", "02-10-0000", "unincurred")
         assert stored is not None
-        assert int(stored["is_deleted"]) == 1
+        assert stored["override_value"] == "0"
+        assert int(stored["is_deleted"]) == 0
+        assert stored["deleted_at"] is None
 
         with pytest.raises(ValueError, match="standard L1/L2/L3"):
             service.set_leaf("P1", "02", "unincurred", "10")
@@ -97,6 +99,53 @@ def test_cost_code_override_service_rejects_non_numeric_and_non_finite_pending(
                 all_descendants=[],
             )
         assert service.dao.list_for_project("local", "P1", include_deleted=True) == []
+    finally:
+        db.close()
+
+
+def test_cost_code_override_service_clear_api_keeps_pending_as_active_zero(tmp_path) -> None:
+    db = open_db(str(tmp_path / "clear-api-zero-lock.db"))
+    service = CostCodeOverrideService(db)
+    try:
+        service.set_parent(
+            "P1",
+            "01-00-0000",
+            "unincurred",
+            "150",
+            all_descendants=[],
+        )
+
+        assert service.clear("P1", "01-00-0000", "unincurred") is True
+        assert service.get("P1", "01-00-0000", "unincurred") == "0"
+        stored = service.dao.get("local", "P1", "01-00-0000", "unincurred")
+        assert stored is not None
+        assert stored["override_value"] == "0"
+        assert int(stored["is_deleted"]) == 0
+        assert stored["deleted_at"] is None
+        assert service.clear("P1", "01-00-0000", "unincurred") is False
+    finally:
+        db.close()
+
+
+def test_repeated_ui_clear_of_zero_lock_is_a_true_noop(tmp_path) -> None:
+    db = open_db(str(tmp_path / "repeated-clear-zero-lock.db"))
+    enqueued: list[tuple[object, ...]] = []
+    service = CostCodeOverrideService(
+        db,
+        enqueue_sync=lambda *args: enqueued.append(args),
+    )
+    try:
+        service.set_leaf("P1", "01-10-0000", "unincurred", "")
+        first = service.dao.get("local", "P1", "01-10-0000", "unincurred")
+        assert first is not None
+        assert first["override_value"] == "0"
+        assert len(enqueued) == 1
+
+        service.set_leaf("P1", "01-10-0000", "unincurred", "")
+        second = service.dao.get("local", "P1", "01-10-0000", "unincurred")
+        assert second is not None
+        assert second["revision"] == first["revision"]
+        assert len(enqueued) == 1
     finally:
         db.close()
 
@@ -325,11 +374,11 @@ def test_sqlite_business_repository_commits_l1_l2_l3_pending_overrides(tmp_path)
         )
         assert [tuple(row)[:4] for row in rows] == [
             ("01-00-0000", "150", 1, 0),
-            ("01-10-0000", "", 2, 1),
+            ("01-10-0000", "0", 2, 0),
             ("01-10-0010", "0", 1, 0),
         ]
         assert rows[0]["deleted_at"] is None
-        assert rows[1]["deleted_at"]
+        assert rows[1]["deleted_at"] is None
         assert rows[2]["deleted_at"] is None
     finally:
         repository.db.close()

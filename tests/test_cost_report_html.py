@@ -123,11 +123,13 @@ class RenderDynamicReportTest(unittest.TestCase):
             "四、成本预警",
         ]:
             self.assertIn(section, html)
-        # 合并节内容: 预算执行比例 / 费用类别占比(预算+动态两列) / 逐 L1 差异原因 / 建面单方。
+        # 合并节内容: 项目动态仍保留；费用类别只显示预算+已发生。
         self.assertIn("预算执行比例", html)
         self.assertIn("费用类别", html)
         self.assertIn("预算占比", html)  # 条20: 合并表的预算占比列
-        self.assertIn("动态占比", html)  # 条20: 合并表的动态占比列
+        self.assertIn("已发生占比", html)
+        self.assertNotIn("动态占比", html)
+        self.assertIn("没有权威分配依据", html)
         self.assertIn("差异原因", html)
         self.assertIn("建面单方", html)
         # 06-11(labor 130>100) + 33-70(90>50) 均超支 → 预警节
@@ -233,6 +235,9 @@ class FeeCategoryTableTest(unittest.TestCase):
         )
         self.assertNotIn("100.0%", html)
         self.assertIn("—", html)
+        self.assertIn("已发生", html)
+        self.assertNotIn("动态占比", html)
+        self.assertIn("没有权威分配依据", html)
 
     def test_nonzero_total_shows_100pct(self):
         from costflow.services.cost_report_html import _combined_fee_category_table
@@ -244,21 +249,21 @@ class FeeCategoryTableTest(unittest.TestCase):
 
 
 class CostReportBatch2FixTest(unittest.TestCase):
-    """修复批·条9: 饼图标题区分预算/动态 + 后评估对比表隐藏空行 + 表底汇总行。"""
+    """修复批·条9: 费用类别饼图区分预算/已发生 + 后评估表修复。"""
 
-    def test_budget_pie_gets_budget_title(self):
-        # 两张饼图标题不再都是"动态成本…": 预算饼传"预算按费用类别构成"。
+    def test_fee_category_pies_are_budget_and_incurred(self):
         import costflow.services.cost_report_html as H
 
         titles = []
         orig = H.pie_png
-        H.pie_png = lambda cat, title="动态成本按费用类别构成", **kwargs: titles.append(title) or ""
+        H.pie_png = lambda cat, title="费用类别构成", **kwargs: titles.append(title) or ""
         try:
             H._pies_side_by_side({"人工费": 100.0}, {"人工费": 80.0})
         finally:
             H.pie_png = orig
         self.assertIn("预算构成", titles)
-        self.assertIn("动态成本构成", titles)
+        self.assertIn("已发生构成", titles)
+        self.assertNotIn("动态成本构成", titles)
 
     def test_hierarchy_table_hides_both_empty_rows(self):
         from costflow.services.cost_report_html import _hierarchy_table

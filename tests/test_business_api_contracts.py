@@ -986,6 +986,33 @@ def test_business_api_commit_mutation_rejects_forbidden_project_idor() -> None:
     assert response.json()["code"] == "project_access_denied"
 
 
+def test_cost_code_override_cannot_hide_canonical_project_with_payload_scope() -> None:
+    client = _client()
+
+    response = client.post(
+        "/mutations",
+        headers=_headers(),
+        json={
+            "operation": "upsert",
+            "entity_type": "cost_code_override",
+            "entity_id": "project-2:01-10-0000:unincurred",
+            "base_revision": 0,
+            "payload": {
+                "project_id": "project-1",
+                "project_ids": ["project-1"],
+                "cost_code": "01-10-0000",
+                "field_key": "unincurred",
+                "cost_code_level": 2,
+                "new_value": "25",
+            },
+            "client_mutation_id": "client-cost-code-idor",
+        },
+    )
+
+    assert response.status_code == 403
+    assert response.json()["code"] == "project_access_denied"
+
+
 def test_business_api_commit_mutation_rejects_guest_with_empty_edit_scope() -> None:
     app = _app()
     client = TestClient(app)
@@ -1158,6 +1185,39 @@ def test_business_api_commit_mutation_is_idempotent_for_duplicate_submit() -> No
     assert len(repo.mutations) == 1
     assert repo.mutations[0].actor_session_id == "actor-session-admin"
     assert repo.mutations[0].idempotency_key == "client-idempotent-1"
+
+
+def test_business_api_rejects_idempotency_key_reuse_for_different_payload() -> None:
+    app = _app()
+    repo: InMemoryBusinessRepository = app.state.repository
+    client = TestClient(app)
+    payload = {
+        "operation": "upsert",
+        "entity_type": "project_master",
+        "entity_id": "project-1",
+        "base_revision": 0,
+        "payload": {"field_key": "project_info_project_name", "new_value": "Alpha"},
+        "client_mutation_id": "client-idempotent-reuse",
+    }
+    headers = _admin_headers() | {"Idempotency-Key": "client-idempotent-reuse"}
+
+    first = client.post("/mutations", headers=headers, json=payload)
+    replay_with_different_payload = client.post(
+        "/mutations",
+        headers=headers,
+        json=payload
+        | {
+            "payload": {
+                "field_key": "project_info_project_name",
+                "new_value": "Attacker replacement",
+            }
+        },
+    )
+
+    assert first.status_code == 200
+    assert replay_with_different_payload.status_code == 409
+    assert replay_with_different_payload.json()["code"] == "idempotency_key_reused"
+    assert len(repo.mutations) == 1
 
 
 def test_business_api_job_detail_returns_404_for_unknown_job() -> None:

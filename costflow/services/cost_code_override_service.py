@@ -3,9 +3,9 @@
 L1, L2, and L3 pending values are independent sticky locks.  A write changes
 only its target node; ancestor and descendant locks remain stored so the
 shared calculator can propagate a child delta upward until it reaches a
-manually locked parent.  Clearing soft-deletes only the target override and
-restores its formula; numeric zero remains a valid lock.  Incurred is a
-formula output and is never writable through this service.
+manually locked parent.  Clearing a pending-cost cell stores an explicit zero
+lock on that node; it never unlocks the formula.  Incurred is a formula output
+and is never writable through this service.
 
 Persistence uses ``CostCodeOverrideDAO`` with project + cost-code + field
 identity.  The lazy per-project migration keeps the historical settings blob
@@ -59,7 +59,7 @@ def _validate_writable_override(cost_code: str, field_key: str) -> None:
 
 
 def _blank_override_value(value: object) -> bool:
-    """Blank clears an override; numeric zero is a valid explicit value."""
+    """Whether UI input is blank and therefore means an explicit zero lock."""
     return value is None or (isinstance(value, str) and not value.strip())
 
 
@@ -80,6 +80,26 @@ def _to_float(v) -> float:
         return float(str(v or "0").replace(",", "").strip() or 0.0)
     except (TypeError, ValueError):
         return 0.0
+
+
+def _active_override_write_is_noop(
+    current: dict | None,
+    value: object,
+    *,
+    default_value_at_edit: object = None,
+    reason: object = None,
+) -> bool:
+    """Whether an upsert would leave the active business value unchanged."""
+
+    if not current or int(current.get("is_deleted", 0) or 0) != 0:
+        return False
+    if str(current.get("override_value") or "") != str(value if value is not None else ""):
+        return False
+    if default_value_at_edit is not None and str(
+        current.get("default_value_at_edit") or ""
+    ) != str(default_value_at_edit):
+        return False
+    return reason is None or str(current.get("reason") or "") == str(reason)
 
 
 class CostCodeOverrideService:
@@ -160,11 +180,18 @@ class CostCodeOverrideService:
     ) -> List[str]:
         """Write one pending lock without deleting any ancestor lock."""
         _validate_writable_override(cost_code, field_key)
-        if field_key == "unincurred" and _blank_override_value(value):
-            self.clear(project_id, cost_code, field_key, user_id=user_id)
-            return []
         if field_key == "unincurred":
+            if _blank_override_value(value):
+                value = "0"
             value = _normalize_pending_override_value(value)
+        current = self.dao.get(self.org_id, project_id, cost_code, field_key)
+        if _active_override_write_is_noop(
+            current,
+            value,
+            default_value_at_edit=default_value_at_edit,
+            reason=reason,
+        ):
+            return []
         self.dao.upsert(
             self.org_id,
             project_id,
@@ -207,11 +234,18 @@ class CostCodeOverrideService:
         """
         del all_descendants
         _validate_writable_override(cost_code, field_key)
-        if field_key == "unincurred" and _blank_override_value(value):
-            self.clear(project_id, cost_code, field_key, user_id=user_id)
-            return []
         if field_key == "unincurred":
+            if _blank_override_value(value):
+                value = "0"
             value = _normalize_pending_override_value(value)
+        current = self.dao.get(self.org_id, project_id, cost_code, field_key)
+        if _active_override_write_is_noop(
+            current,
+            value,
+            default_value_at_edit=default_value_at_edit,
+            reason=reason,
+        ):
+            return []
         self.dao.upsert(
             self.org_id,
             project_id,
@@ -241,8 +275,41 @@ class CostCodeOverrideService:
         *,
         user_id: Optional[str] = None,
     ) -> bool:
-        """清除单格覆盖 (软删)。不动祖先/后代——其它格各自独立。返回是否真清掉。"""
+        """Apply the field's user-visible clear semantics to one node.
+
+        Pending-cost clear is an explicit active numeric-zero lock.  Remarks
+        retain the generic soft-delete behavior.  Neither path mutates any
+        ancestor or descendant node.
+        """
         _validate_writable_override(cost_code, field_key)
+        if field_key == "unincurred":
+            previous = self.dao.get(self.org_id, project_id, cost_code, field_key)
+            already_zero = bool(
+                previous
+                and int(previous.get("is_deleted", 0) or 0) == 0
+                and str(previous.get("override_value") or "").strip() == "0"
+            )
+            if already_zero:
+                return False
+            self.dao.upsert(
+                self.org_id,
+                project_id,
+                cost_code,
+                field_key,
+                override_value="0",
+                reason="user-cleared-to-zero",
+            )
+            self._post_write(
+                project_id,
+                cost_code,
+                field_key,
+                "0",
+                user_id=user_id,
+                old_value=(previous or {}).get("override_value"),
+                extra_cleared=[],
+                kind="set_zero",
+            )
+            return True
         was_present = self.dao.soft_delete(self.org_id, project_id, cost_code, field_key)
         if was_present:
             self._post_write(

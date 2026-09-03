@@ -2254,7 +2254,11 @@ def test_scoped_window_resolves_project_count_from_ui_overrides(loaded_window, s
     fee_rows = dlg.grid.grid_model().rows()
     assert fee_rows
     assert any(
-        str(row.cells.get("fee_dynamic_cost") or row.cells.get("split_amount") or "").strip()
+        str(
+            row.cells.get("fee_incurred_dynamic_cost")
+            or row.cells.get("split_amount")
+            or ""
+        ).strip()
         for row in fee_rows
     )
 

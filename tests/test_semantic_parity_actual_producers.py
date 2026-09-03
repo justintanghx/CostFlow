@@ -57,6 +57,7 @@ from business_api.semantic_parity_producers import (
 from business_api.source_identity import record_id_for_key
 from costflow import __version__
 from costflow.services.off_process_cost import payment_id_for
+from costflow.services.runtime_presentation import PRESENTATION_CONTRACT_VERSION
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -2150,6 +2151,12 @@ def test_runtime_snapshot_pair_uses_shipping_manifest_and_builds_actual_view_rec
     full_content_hash = cloud.canonical_flow_content_hash(flow_rows)
     logical_hash = "1" * 64
     cursor = "cursor-2"
+    authoritative_footer = {
+        "row_count": 2,
+        "total_count": 2,
+        "flow_amount": "30",
+        "split_amount": "30",
+    }
     flow_scope = cloud.CloudScope("account-a", "local", scope_key, "flow")
     flow_preferences = {
         "view_key": "flow",
@@ -2164,13 +2171,20 @@ def test_runtime_snapshot_pair_uses_shipping_manifest_and_builds_actual_view_rec
                 "schema_version": cloud.CLOUD_UI_SNAPSHOT_SCHEMA,
                 "view_key": "flow",
                 "complete": True,
+                "state": "ready",
+                "presentation_contract_version": PRESENTATION_CONTRACT_VERSION,
+                "missing_requirements": [],
+                "total_count": 2,
                 "projection_revision": "flow:7",
                 "generated_at": "2026-07-19T00:00:00Z",
                 "rows": [row],
                 "presentation": {
                     "kind": "flow",
                     "source_schema_version": "flow_projection.v1",
-                    "metadata": {"financial_contract": financial_contract},
+                    "metadata": {
+                        "financial_contract": financial_contract,
+                        "authoritative_footer": authoritative_footer,
+                    },
                 },
                 "preferences": flow_preferences,
                 "paging": {
@@ -2205,12 +2219,24 @@ def test_runtime_snapshot_pair_uses_shipping_manifest_and_builds_actual_view_rec
             "full_content_hash": full_content_hash,
             "logical_hash": logical_hash,
             "next_cursor": next_cursor,
+            "state": "ready",
+            "presentation_contract_version": PRESENTATION_CONTRACT_VERSION,
+            "missing_requirements": [],
+            "authoritative_footer": authoritative_footer,
             "projections": [
                 {
                     "view_key": "flow",
                     "revision": "flow:7",
                     "content_hash": page_hash,
                     "event_sequence": 9,
+                    "state": "ready",
+                    "presentation_contract_version": PRESENTATION_CONTRACT_VERSION,
+                    "missing_requirements": [],
+                    "total_count": 2,
+                    "full_content_hash": full_content_hash,
+                    "logical_hash": logical_hash,
+                    "next_cursor": next_cursor,
+                    "authoritative_footer": authoritative_footer,
                 }
             ],
         }
@@ -2224,8 +2250,28 @@ def test_runtime_snapshot_pair_uses_shipping_manifest_and_builds_actual_view_rec
             "full_content_hash": full_content_hash,
             "logical_hash": logical_hash,
             "next_cursor": next_cursor,
+            "state": "ready",
+            "presentation_contract_version": PRESENTATION_CONTRACT_VERSION,
+            "missing_requirements": [],
+            "authoritative_footer": authoritative_footer,
             "payload": payload,
         }
+        if not page_cursor:
+            mismatched_manifest = deepcopy(page_manifest)
+            mismatched_manifest["presentation_contract_version"] = (
+                "costflow.view_presentation.v1"
+            )
+            with pytest.raises(
+                ProducerInputError,
+                match="cloud_runtime_flow_presentation_identity_mismatch",
+            ):
+                cloud._validate_runtime_snapshot_pair(
+                    mismatched_manifest,
+                    page_snapshot,
+                    view_key="flow",
+                    scope_key=scope_key,
+                    cursor=page_cursor,
+                )
         validated_page = cloud._validate_runtime_snapshot_pair(
             page_manifest,
             page_snapshot,
@@ -2244,6 +2290,9 @@ def test_runtime_snapshot_pair_uses_shipping_manifest_and_builds_actual_view_rec
                     full_content_hash=full_content_hash,
                     logical_hash=logical_hash,
                     next_cursor=next_cursor,
+                    state="ready",
+                    presentation_contract_version=PRESENTATION_CONTRACT_VERSION,
+                    authoritative_footer=authoritative_footer,
                 ),
                 payload=validated_page["payload"],
             )
@@ -2257,6 +2306,9 @@ def test_runtime_snapshot_pair_uses_shipping_manifest_and_builds_actual_view_rec
             total_count=2,
             full_content_hash=full_content_hash,
             logical_hash=logical_hash,
+            state="ready",
+            presentation_contract_version=PRESENTATION_CONTRACT_VERSION,
+            authoritative_footer=authoritative_footer,
         )
     )
 
@@ -2361,6 +2413,7 @@ def test_cost_report_actual_surface_ignores_runtime_presentation_fields() -> Non
             "project_ids": [scope_key],
             "projection_revision": "cost_report:7",
             "generated_at": "2026-07-19T00:00:00Z",
+            "source_complete": True,
             "financial_contract": financial_contract,
             "snapshots": [stale_snapshot, native_snapshot],
         },
@@ -2464,7 +2517,11 @@ def test_project_budget_widget_source_ignores_runtime_presentation_fields() -> N
         payload["rows"],
     )
 
-    assert payload["presentation"]["widget_payload"]["versions"] == [version]
+    widget_version = payload["presentation"]["widget_payload"]["versions"][0]
+    assert {key: widget_version[key] for key in version} == version
+    assert widget_version["source_declared_budget_amount"] == 100.0
+    assert widget_version["authoritative_budget_amount"] == 100.0
+    assert widget_version["budget_total_difference"] == 0.0
 
 
 def test_cloud_adapter_runtime_rows_preserve_qt_financial_structure() -> None:
@@ -3869,7 +3926,7 @@ def test_cloud_adapter_sends_current_version_and_registered_session(monkeypatch)
 
     assert status == 200
     assert payload == {}
-    assert seen["x-costflow-client-version"] == __version__ == "2.2.2"
+    assert seen["x-costflow-client-version"] == __version__
     assert seen["x-costflow-actor-session-id"] == "session-actual"
 
 

@@ -437,6 +437,70 @@ class SelectionAmountValuesTest(unittest.TestCase):
 
         self.assertEqual(values, [100.0])
 
+    def test_fee_category_select_all_uses_incurred_not_unavailable_dynamic(self):
+        from costflow.app.main_window import MainWindow
+        from costflow.views.grid import Grid, GridRow
+        from costflow.views.grid_columns import GridColumn, ViewMode
+
+        columns = [
+            GridColumn("fee_budget_amount", "Budget", "g", is_amount=True),
+            GridColumn(
+                "fee_incurred_dynamic_cost", "Incurred", "g", is_amount=True
+            ),
+            GridColumn("fee_dynamic_cost", "Dynamic", "g", is_amount=True),
+        ]
+        group = GridRow(
+            row_id="fee-labor",
+            record_id=-1,
+            level=0,
+            is_group=True,
+            cells={
+                "fee_budget_amount": "40.00",
+                "fee_incurred_dynamic_cost": "25.00",
+                "fee_dynamic_cost": "",
+            },
+        )
+        rows = [
+            group,
+            GridRow(
+                row_id="fee-labor-01-00-0010",
+                record_id=-1,
+                level=1,
+                parent_row_key=group.row_id,
+                cells={
+                    "fee_budget_amount": "15.00",
+                    "fee_incurred_dynamic_cost": "10.00",
+                    "fee_dynamic_cost": "",
+                },
+            ),
+            GridRow(
+                row_id="fee-labor-01-00-0020",
+                record_id=-1,
+                level=1,
+                parent_row_key=group.row_id,
+                cells={
+                    "fee_budget_amount": "25.00",
+                    "fee_incurred_dynamic_cost": "15.00",
+                    "fee_dynamic_cost": "",
+                },
+            ),
+        ]
+        grid = Grid()
+        grid.apply_state(rows=rows, matrix_columns=columns, mode=ViewMode.FEE_CATEGORY)
+        grid.grid_model()._mode = ViewMode.FEE_CATEGORY
+        indexes = [
+            grid.grid_model().index(row, column)
+            for row in range(len(rows))
+            for column in range(3)
+        ]
+
+        values = MainWindow._selection_amount_values(
+            grid.grid_model(), indexes, columns, grid
+        )
+
+        self.assertEqual(values, [10.0, 15.0])
+        self.assertEqual(sum(values), 25.0)
+
     def test_v2_stats_entry_uses_visible_grid_cells_only(self):
         from costflow.app.main_window import MainWindow
         from costflow.views.grid import Grid, GridRow

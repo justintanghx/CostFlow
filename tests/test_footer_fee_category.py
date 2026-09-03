@@ -1,5 +1,4 @@
-"""费用类别视角 合计行去重 (owner 2026-06-17 报障): footer 只加「明细码」叶子行, 不把类别小计行
-(人工费/材料费/分包商/其他)再相加。
+"""费用类别视角合计只统计可直接归类的 own 预算/已发生，不发明待发生分配。
 
 修前: build_footer_row 无 FEE_CATEGORY 分支 → 类别小计行(is_group, =Σ其明细)与明细行都被加进合计
 → 翻倍。修后: FEE_CATEGORY 跳过 is_group 类别行, Σ 明细 = 权威总额。
@@ -7,11 +6,13 @@
 
 import unittest
 
+from business_api.financial_consistency import build_financial_contract
 from costflow.cost_code import CostCodeEntry, CostCodeIndex
 from costflow.project_map import Project, ProjectIndex, ProjectResolver
 from costflow.schema import Record
+from costflow.services.cloud_financial_display import build_cloud_financial_display
 from costflow.split_engine import SplitEngine
-from costflow.views.grid_columns import ViewMode, visible_columns
+from costflow.views.grid_columns import GridRow, ViewMode, visible_columns
 from costflow.views.presenter import build_footer_row, build_rows, set_contract_match_context
 
 
@@ -84,10 +85,15 @@ class FeeCategoryFooterTest(unittest.TestCase):
         # 已发生合计 = Σ 明细 = 200+150+100 = 450(不是含类别小计的翻倍 900)。
         self.assertEqual(_amt(footer.cells["fee_incurred_dynamic_cost"]), 450.0)
 
-    def test_dynamic_footer_not_doubled(self):
+    def test_forecast_columns_are_blank_and_not_in_footer(self):
         _rows, footer = self._rows_and_footer()
-        # 无预算 → 待发生 0 → 动态 = 已发生 = 450(非 900)。
-        self.assertEqual(_amt(footer.cells["fee_dynamic_cost"]), 450.0)
+        for field in (
+            "fee_unincurred_dynamic_cost",
+            "fee_dynamic_cost",
+            "fee_budget_overrun",
+            "fee_budget_surplus",
+        ):
+            self.assertEqual(footer.cells.get(field, ""), "")
 
     def test_footer_equals_sum_of_leaf_rows(self):
         # 通用守护: 合计 == Σ 明细叶子行(类别小计行不计)。
@@ -112,8 +118,7 @@ class FeeCategoryFooterTest(unittest.TestCase):
 
 
 class FeeCategoryFooterReconcileTest(unittest.TestCase):
-    """G3(owner 2026-06-18, 560/S0042 报障): 费用类别合计 待发生/动态 不再 Σ各码 own 致虚高,
-    改与科目视角同口径对账(待发生=max(0,预算总额−已发生), 动态=已发生+待发生), 两视角合计逐项一致。"""
+    """费用类别保留 own 预算/已发生；待发生及派生值不做类别分配。"""
 
     def setUp(self):
         set_contract_match_context({}, set())
@@ -149,17 +154,15 @@ class FeeCategoryFooterReconcileTest(unittest.TestCase):
         footer = self._footer()
         self.assertEqual(_amt(footer.cells["fee_incurred_dynamic_cost"]), 100.0)
         self.assertEqual(_amt(footer.cells["fee_budget_amount"]), 400.0)
-        # 层级口径: L2 已发生 100 抵减其 L3 明细预算 400，待发生 = 300。
-        self.assertEqual(_amt(footer.cells["fee_unincurred_dynamic_cost"]), 300.0)
-        self.assertEqual(_amt(footer.cells["fee_dynamic_cost"]), 400.0)
+        self.assertEqual(footer.cells.get("fee_unincurred_dynamic_cost", ""), "")
+        self.assertEqual(footer.cells.get("fee_dynamic_cost", ""), "")
 
     def test_budget_anchored_to_grand_total_keeps_excel_total(self):
         # 预算列仍锚 Excel 合计 (owner 第6条「求和身份证」保留)。其它 fee_* 列依 row 自然求和。
         footer = self._footer(budget_grand_total=1000.0)
         self.assertEqual(_amt(footer.cells["fee_budget_amount"]), 1000.0)
-        # 待发生/动态仍按层级事实，与显示用预算锚解耦。
-        self.assertEqual(_amt(footer.cells["fee_unincurred_dynamic_cost"]), 300.0)
-        self.assertEqual(_amt(footer.cells["fee_dynamic_cost"]), 400.0)
+        self.assertEqual(footer.cells.get("fee_unincurred_dynamic_cost", ""), "")
+        self.assertEqual(footer.cells.get("fee_dynamic_cost", ""), "")
 
     def test_l1_overrun_and_surplus_remain_separate(self):
         idx = CostCodeIndex(
@@ -195,8 +198,61 @@ class FeeCategoryFooterReconcileTest(unittest.TestCase):
             ViewMode.FEE_CATEGORY,
         )
 
-        self.assertEqual(_amt(footer.cells["fee_budget_overrun"]), 50.0)
-        self.assertEqual(_amt(footer.cells["fee_budget_surplus"]), 50.0)
+        self.assertEqual(footer.cells.get("fee_budget_overrun", ""), "")
+        self.assertEqual(footer.cells.get("fee_budget_surplus", ""), "")
+
+
+class FeeCategoryCloudFooterTest(unittest.TestCase):
+    def test_cloud_footer_excludes_unallocated_forecast_columns(self):
+        contract = build_financial_contract(
+            [
+                {
+                    "project_id": "project",
+                    "output_revision": 1,
+                    "values": {
+                        "summary_budget_amount": 40,
+                        "summary_incurred_cost": 25,
+                        "summary_pending_cost": 15,
+                        "summary_dynamic_cost": 40,
+                        "summary_budget_overrun": 0,
+                        "summary_budget_surplus": 0,
+                    },
+                }
+            ],
+            scope_key="project",
+        )
+        row = GridRow(
+            row_id="fee-labor-01-00-0000",
+            record_id=-1,
+            level=0,
+            raw_cells={
+                "fee_budget_amount": 40,
+                "fee_incurred_dynamic_cost": 25,
+                "fee_unincurred_dynamic_cost": 15,
+                "fee_dynamic_cost": 40,
+                "fee_budget_overrun": 0,
+                "fee_budget_surplus": 0,
+            },
+        )
+
+        display = build_cloud_financial_display(
+            rows=[row],
+            columns=visible_columns(ViewMode.FEE_CATEGORY),
+            view_key="fee_category",
+            scope_key="project",
+            snapshot_revision="fee-category:r1",
+            financial_contract=contract,
+        )
+
+        self.assertEqual(
+            display.footer_raw_cells,
+            {
+                "fee_budget_amount": 40.0,
+                "fee_incurred_dynamic_cost": 25.0,
+            },
+        )
+        self.assertEqual(display.detail_amount_key, "fee_incurred_dynamic_cost")
+        self.assertEqual(display.detail_amount_total, 25.0)
 
 
 if __name__ == "__main__":

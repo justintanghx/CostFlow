@@ -1796,11 +1796,11 @@ def test_actual_view_surface_normalizes_qt_display_amounts() -> None:
                 "values": {
                     "fee_category": "General",
                     "fee_budget_amount": "2,345.60",
-                    "fee_incurred_dynamic_cost": "",
-                    "fee_unincurred_dynamic_cost": "0",
-                    "fee_dynamic_cost": "2,345.60",
+                    "fee_incurred_dynamic_cost": "1,234.50",
+                    "fee_unincurred_dynamic_cost": "",
+                    "fee_dynamic_cost": "",
                     "fee_budget_overrun": "",
-                    "fee_budget_surplus": "10.00",
+                    "fee_budget_surplus": "",
                 },
             }
         ],
@@ -1837,8 +1837,9 @@ def test_actual_view_surface_normalizes_qt_display_amounts() -> None:
     fee_details = {
         row["record_identity"]: row for row in fee_category["canonical_surface"]["details"]
     }
-    assert fee_details["fee-General:fee_incurred_dynamic_cost"]["incurred_cost"] == "0"
-    assert fee_details["fee-General:fee_dynamic_cost"]["dynamic_cost"] == "2345.6"
+    assert fee_details["fee-General:fee_budget_amount"]["amount"] == "2345.6"
+    assert fee_details["fee-General:fee_incurred_dynamic_cost"]["incurred_cost"] == "1234.5"
+    assert "fee-General:fee_dynamic_cost" not in fee_details
 
     assert worker_roster["surface_error"] == ""
     assert worker_roster["canonical_surface"]["details"][0]["paid_amount"] == "0"
@@ -1860,16 +1861,44 @@ def test_actual_view_surface_rejects_non_numeric_qt_display_amount(
                     "fee_category": "General",
                     "fee_budget_amount": invalid_amount,
                     "fee_incurred_dynamic_cost": "",
-                    "fee_unincurred_dynamic_cost": "0",
-                    "fee_dynamic_cost": "0",
-                    "fee_budget_overrun": "0",
-                    "fee_budget_surplus": "0",
+                    "fee_unincurred_dynamic_cost": "",
+                    "fee_dynamic_cost": "",
+                    "fee_budget_overrun": "",
+                    "fee_budget_surplus": "",
                 },
             }
         ],
     )
 
     assert actual["surface_error"] == "actual_view_numeric_value_invalid"
+
+
+def test_actual_view_surface_rejects_unallocated_fee_category_forecast() -> None:
+    actual = _actual_runtime_view(
+        "fee_category",
+        rows_override=[
+            {
+                "row_key": "fee-General",
+                "entity_type": "fee_category",
+                "entity_id": "General",
+                "row_revision": 9,
+                "values": {
+                    "fee_category": "General",
+                    "fee_budget_amount": "100.00",
+                    "fee_incurred_dynamic_cost": "25.00",
+                    "fee_unincurred_dynamic_cost": "75.00",
+                    "fee_dynamic_cost": "",
+                    "fee_budget_overrun": "",
+                    "fee_budget_surplus": "",
+                },
+            }
+        ],
+    )
+
+    assert (
+        actual["surface_error"]
+        == "actual_view_fee_category_unallocated_value_present"
+    )
 
 
 def _actual_runtime_view(

@@ -3,7 +3,8 @@
 Pending defaults to ``max(scope budget - scope incurred, 0)`` and is editable
 on L1/L2/L3.  Child edits cascade through unlocked ancestors; manual ancestors
 remain locked.  Only L1 exposes overrun/surplus and owns project totals.  Blank
-pending restores the formula while numeric zero is an explicit override.
+values already present in legacy calculation input are ignored; every new UI
+clear is normalized to an explicit numeric-zero lock before this calculator.
 """
 
 from __future__ import annotations
@@ -60,17 +61,17 @@ class ThreeColsFormulaTest(unittest.TestCase):
             _, ovr, sur = compute_three_cols(inc, bud)
             self.assertFalse((ovr or 0) > 0 and (sur or 0) > 0)
 
-    def test_cleared_unincurred_override_restores_default(self):
+    def test_legacy_blank_unincurred_override_restores_default(self):
         un, ovr, sur = compute_three_cols(50, 200, override_unincurred="")
         self.assertEqual(un, 150.0)
         self.assertIsNone(ovr)
         self.assertIsNone(sur)
 
-    def test_cleared_unincurred_with_zero_budget_restores_default(self):
+    def test_legacy_blank_unincurred_with_zero_budget_restores_default(self):
         self.assertEqual(compute_three_cols(50, 0, override_unincurred=""), (0.0, 50.0, None))
 
     def test_explicit_zero_override_is_zero_not_blank(self):
-        # 显式 0 是覆盖；清空则恢复默认 150。
+        # 显式 0 是覆盖；这里只对比历史遗留的空串输入。
         un, ovr, sur = compute_three_cols(50, 200, override_unincurred="0")
         self.assertEqual(un, 0.0)
         self.assertEqual(sur, 150.0)

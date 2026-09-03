@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
+from math import isfinite
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 _CODE_RE = re.compile(r"^\s*(\d+)-(\d+)-(\d+)\s*$")
@@ -18,6 +20,27 @@ def to_float(value) -> float:
         return float(str(value or "0").replace(",", "").strip() or 0.0)
     except (TypeError, ValueError):
         return 0.0
+
+
+def _strict_pending_decimal(value: object) -> Decimal:
+    """Parse one persisted pending value into its authoritative cent amount."""
+    try:
+        amount = Decimal(str(value).strip())
+        if not amount.is_finite():
+            raise InvalidOperation
+        amount = amount.quantize(Decimal("0.01"))
+        number = float(amount)
+        if not isfinite(number):
+            raise InvalidOperation
+    except (InvalidOperation, TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("pending override must be a finite number") from exc
+    return amount
+
+
+def _strict_pending_override(value: object) -> float:
+    """Parse persisted manual pending data without turning corruption into zero."""
+
+    return float(_strict_pending_decimal(value))
 
 
 def leaf_items(bucket: Sequence[Tuple[object, object]]) -> List[Tuple[object, object]]:
@@ -420,7 +443,7 @@ def three_cols_by_level(
         for c in sorted(code for code in standard_codes if code_level(code) == lvl):
             override = un_ov.get(c)
             if _nonblank(override):
-                pending = round(to_float(override), 2)
+                pending = _strict_pending_override(override)
             else:
                 descendant_delta = sum(
                     effective_pending[child] - base_pending[child]
@@ -448,3 +471,45 @@ def three_cols_by_level(
         dyn = round(inc + (un if un is not None else 0.0), 2)
         out[c] = (un, over, sur, dyn)
     return out
+
+
+def pending_override_mismatch_codes(
+    pending_by_code: dict[str, object],
+    unincurred_override_by_code: dict[str, object],
+) -> set[str]:
+    """Return manually locked L1/L2 codes that disagree with direct children.
+
+    Direct children are the highest non-overlapping comparison scope: L1 uses
+    L2 and L2 uses L3. Zero/blank child values do not participate, so an
+    explicit zero lock remains distinct from a missing lock while still leaving
+    an empty-looking row out of the comparison.
+    """
+
+    standard_codes = {
+        str(code) for code in pending_by_code if code_level(str(code)) in {1, 2, 3}
+    }
+    children_by_code: dict[str, list[str]] = {code: [] for code in standard_codes}
+    for child in standard_codes:
+        ancestors = code_ancestors(child)
+        if ancestors and ancestors[0] in children_by_code:
+            children_by_code[ancestors[0]].append(child)
+
+    mismatches: set[str] = set()
+    for parent, raw_override in unincurred_override_by_code.items():
+        parent = str(parent)
+        if code_level(parent) not in {1, 2} or raw_override is None:
+            continue
+        if not str(raw_override).strip():
+            continue
+        parent_amount = _strict_pending_decimal(raw_override)
+        comparable_children: list[Decimal] = []
+        for child in children_by_code.get(parent, ()):
+            raw_child = pending_by_code.get(child)
+            if raw_child is None:
+                continue
+            child_amount = _strict_pending_decimal(raw_child)
+            if child_amount:
+                comparable_children.append(child_amount)
+        if comparable_children and sum(comparable_children, Decimal("0")) != parent_amount:
+            mismatches.add(parent)
+    return mismatches

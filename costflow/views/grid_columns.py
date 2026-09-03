@@ -99,7 +99,7 @@ G_SUPPLIER = "supplier_analysis_band"  # 供应商项目横向栏
 G_FEE = "fee_band"  # 费用类别栏
 G_FEE_BUDGET = "fee_budget_band"  # 费用类别预算栏
 G_FEE_CONTRACT = "fee_contract_band"  # 费用类别合同栏
-G_FEE_DYNAMIC = "fee_dynamic_band"  # 费用类别动态成本栏
+G_FEE_DYNAMIC = "fee_dynamic_band"  # 稳定内部 ID；界面仅展示费用类别成本事实
 G_SUMMARY_PROJECT = "summary_project_band"
 G_SUMMARY_COST = "summary_cost_band"
 G_SUMMARY_PAYMENT = "summary_payment_band"
@@ -320,11 +320,11 @@ GROUPS: List[GridGroup] = [
     ),
     GridGroup(
         G_FEE_DYNAMIC,
-        "动态成本栏",
+        "成本栏",
         visible_modes={ViewMode.FEE_CATEGORY},
         bg="#E3EFE0",
         fg="#2E5331",
-        collapse_total_key="fee_dynamic_cost",
+        collapse_total_key="fee_incurred_dynamic_cost",
     ),
     GridGroup(
         G_SUMMARY_PROJECT,
@@ -1122,7 +1122,8 @@ COLUMNS: List[GridColumn] = [
         visible_modes={ViewMode.FEE_CATEGORY},
         is_amount=True,
     ),
-    # R8: 合同金额列删除(留预算金额/已发生成本/待发生成本/动态成本, 金额对齐科目视角)。
+    # 费用类别只保留可直接归类的预算/已发生。待发生及其派生列无权威
+    # 的费用类别分配依据，列保留但置空，也不进入 footer 求和。
     GridColumn(
         "fee_contract_amount",
         "合同金额",
@@ -1152,6 +1153,7 @@ COLUMNS: List[GridColumn] = [
         width=140,
         visible_modes={ViewMode.FEE_CATEGORY},
         is_amount=True,
+        no_footer_sum=True,
     ),
     GridColumn(
         "fee_dynamic_cost",
@@ -1162,8 +1164,9 @@ COLUMNS: List[GridColumn] = [
         width=130,
         visible_modes={ViewMode.FEE_CATEGORY},
         is_amount=True,
+        no_footer_sum=True,
     ),
-    # owner 2026-06-24 大改造: 预算超支 = 严格 动态 > 预算 时显, 否则空白; 类别行 = Σ 该类下叶子。
+    # 费用类别无待发生分配，因此也无可审计的类别超支/结余。
     GridColumn(
         "fee_budget_overrun",
         "预算超支",
@@ -1173,8 +1176,8 @@ COLUMNS: List[GridColumn] = [
         width=120,
         visible_modes={ViewMode.FEE_CATEGORY},
         is_amount=True,
+        no_footer_sum=True,
     ),
-    # owner 2026-06-24 大改造规则 5: 新增「预算结余」列, 严格 预算 > 动态 时显, 否则空白; 类别行 = Σ 叶子。
     GridColumn(
         "fee_budget_surplus",
         "预算结余",
@@ -1184,6 +1187,7 @@ COLUMNS: List[GridColumn] = [
         width=120,
         visible_modes={ViewMode.FEE_CATEGORY},
         is_amount=True,
+        no_footer_sum=True,
     ),
     GridColumn(
         "fee_notes",
@@ -2179,29 +2183,27 @@ COLUMN_LEVELS_BY_MODE: Dict[ViewMode, Dict[int, List[str]]] = {
         2: ["ccd_code", "ccd_desc_zh", "ccd_desc"],
         3: ["ccd_code", "ccd_desc_zh", "ccd_desc", "ccd_scope_zh"],
     },
-    # 费用类别(8 列): 类别+码+预算+动态 → +已发生/待发生 → +中文描述/口径说明 → 全部。
-    # owner 2026-06-24 大改造: L2/L3 加 fee_budget_surplus, 与 fee_budget_overrun 并列(严格互斥)。
+    # 费用类别默认层级只展示可直接归类的预算/已发生及说明；无权威分配依据的
+    # 待发生/动态/超支/结余仅在「全部列」中保留为空白提示列。
     ViewMode.FEE_CATEGORY: {
-        1: ["fee_category", "fee_cc_code", "fee_budget_amount", "fee_dynamic_cost"],
+        1: [
+            "fee_category",
+            "fee_cc_code",
+            "fee_budget_amount",
+            "fee_incurred_dynamic_cost",
+        ],
         2: [
             "fee_category",
             "fee_cc_code",
             "fee_budget_amount",
-            "fee_dynamic_cost",
             "fee_incurred_dynamic_cost",
-            "fee_unincurred_dynamic_cost",
-            "fee_budget_overrun",
-            "fee_budget_surplus",
+            "fee_cc_desc_zh",
         ],
         3: [
             "fee_category",
             "fee_cc_code",
             "fee_budget_amount",
-            "fee_dynamic_cost",
             "fee_incurred_dynamic_cost",
-            "fee_unincurred_dynamic_cost",
-            "fee_budget_overrun",
-            "fee_budget_surplus",
             "fee_cc_desc_zh",
             "fee_notes",
         ],
