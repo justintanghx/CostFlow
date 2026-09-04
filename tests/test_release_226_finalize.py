@@ -234,6 +234,19 @@ def _build_inputs(tmp_path: Path) -> dict[str, Path]:
         {
             "schema": release_226_tail.FEED_READBACK_SCHEMA,
             "ready": True,
+            "promotion_lock": {
+                "remote_key": "costflow/velopack/release-promotion.lock.json",
+                "release_state": "released",
+                "owner": {
+                    "schema": "costflow.release_promotion_lock.v1",
+                    "nonce": "1" * 32,
+                    "binding": binding,
+                    "destination": destination,
+                    "prepared_manifest_sha256": _descriptor(prepared)["sha256"],
+                    "previous_feed_sha256": prepared_payload["expected_previous_feed_sha256"],
+                    "target_feed_sha256": feed["sha256"],
+                },
+            },
             "release_version": "2.2.6",
             "binding": binding,
             "asset_set_sha256": asset_set_sha256,

@@ -3864,6 +3864,7 @@ def test_contract_view_and_scenario_preflight_bindings_are_complete(
     real_main_window._v2_base_grid_rows = list(rows)
     real_main_window._v2_grid_header_filters = {}
     real_main_window._v2_grid_header_sorts = {}
+    real_main_window._v2_cloud_flow_base_rows = list(rows)
     not_applicable = {
         (view, operation)
         for row in contract["not_applicable_view_operations"]
@@ -3908,6 +3909,9 @@ def test_contract_view_and_scenario_preflight_bindings_are_complete(
     assert binding["interaction"]["selected_value"] == "CONTRACT-UNIQUE"
     _, observation = harness._perform(binding, real_main_window)
     assert observation["interaction_receipt"]["modal_observed"] is True
+    assert observation["interaction_receipt"]["selected_value_sha256"] == hashlib.sha256(
+        b"CONTRACT-UNIQUE"
+    ).hexdigest()
     filtered_state = probe.capture_operation_state(operation)
     assert filtered_state["visible_count"] >= 1
     assert real_main_window._v2_grid_header_filters == {}

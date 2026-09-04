@@ -11,12 +11,12 @@
      controller after exact-H deploy/smoke and a no-cache 2.2.5 feed baseline.
      It keeps the feed last, then requires a real 2.2.5-to-2.2.6 update canary
      before the minimum-version floor and final main/tag/GitHub readbacks.
-     Production writes require the conditional COS adapter and explicit apply
+     Production writes require the exclusive-lock COS adapter and explicit apply
      confirmation.
 
   The public v2.2.5 tag, versioned assets and captured feed/release evidence are
   immutable and must never be overwritten or relabelled as 2.2.6. The live feed
-  may advance only as the final conditional write. Current release work never
+  may advance only as the final write under the channel lock. Current release work never
   clears user data and never performs a recursive directory upload.
 
   2.2.2 uses five explicit fail-closed phases. PreFreeze runs the only

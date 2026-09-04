@@ -285,6 +285,19 @@ def _strict_product_recovery_floor_files(tmp_path: Path) -> dict[str, object]:
             {
                 "schema": "costflow.product_recovery_feed_readback.v1",
                 "ready": True,
+                "promotion_lock": {
+                    "remote_key": "costflow/velopack/release-promotion.lock.json",
+                    "release_state": "released",
+                    "owner": {
+                        "schema": "costflow.release_promotion_lock.v1",
+                        "nonce": "1" * 32,
+                        "binding": normalized_binding,
+                        "destination": SUCCESSOR_DESTINATION,
+                        "prepared_manifest_sha256": deploy.release_226_tail._file_descriptor(prepared_path)["sha256"],
+                        "previous_feed_sha256": prepared["expected_previous_feed_sha256"],
+                        "target_feed_sha256": feed_readback["sha256"],
+                    },
+                },
                 "release_version": "2.2.6",
                 "binding": normalized_binding,
                 "asset_set_sha256": asset_set_sha256,

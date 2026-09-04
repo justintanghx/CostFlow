@@ -659,7 +659,7 @@ def test_binding_rejects_fake_same_basename_repository_script_paths(
         mod.main(_argv(tmp_path, inputs))
 
 
-def test_feed_restore_invokes_real_coscmd_upload_only_with_explicit_guard(
+def test_legacy_feed_restore_validates_inputs_but_never_invokes_coscmd(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -674,7 +674,7 @@ def test_feed_restore_invokes_real_coscmd_upload_only_with_explicit_guard(
         assert kwargs == {"check": False, "timeout": 600}
         return subprocess.CompletedProcess(argv, 0)
 
-    monkeypatch.setattr(mod.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     args = [
         "--prior-feed",
         str(feed),
@@ -689,15 +689,14 @@ def test_feed_restore_invokes_real_coscmd_upload_only_with_explicit_guard(
         mod.main(["feed-restore", *args])
     assert calls == []
 
-    assert mod.main(["feed-restore", *args, "--i-understand-feed-rollback"]) == 0
-    assert calls == [
-        [
-            str(coscmd.resolve()),
-            "upload",
-            str(feed.resolve()),
-            "costflow/velopack/releases.win.json",
-        ]
-    ]
+    wrong_hash_args = list(args)
+    wrong_hash_args[wrong_hash_args.index("--expected-sha256") + 1] = "0" * 64
+    with pytest.raises(ValueError, match="SHA-256 mismatch"):
+        mod.main(["feed-restore", *wrong_hash_args, "--i-understand-feed-rollback"])
+    assert calls == []
+    with pytest.raises(SystemExit, match="exclusive release lock"):
+        mod.main(["feed-restore", *args, "--i-understand-feed-rollback"])
+    assert calls == []
 
 
 def test_feed_verify_uses_https_readback_and_writes_immutable_hash_proof(

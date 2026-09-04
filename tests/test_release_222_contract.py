@@ -4337,39 +4337,69 @@ def test_prepared_manifest_reopens_formal_smoke_machine_and_rejects_skip(
         )
 
 
-def test_prepared_promotion_uploads_and_verifies_feed_last(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "prefix",
+    ["isolated-tests/velopack", "costflow/velopack", "/costflow/velopack/"],
+)
+def test_prepared_promotion_uploads_and_verifies_feed_last(
+    tmp_path: Path, prefix: str
+) -> None:
     module = _load_promotion_module()
     release_dir = tmp_path / "release"
     _write_release_assets(release_dir)
-    prepared = module.build_promotion_manifest(
-        release_dir,
-        version="2.2.2",
-        source_commit="f" * 40,
-        source_tree="e" * 40,
-        source_archive_sha256=_write_business_release_evidence(tmp_path)[2][
-            "source_archive_sha256"
-        ],
-        signer_thumbprint="B" * 40,
-        evidence_paths=_prepared_evidence(tmp_path),
-    )
+    # This seam consumes an already-prepared historical manifest. Generating
+    # one from the current successor sources would correctly reject 2.2.2.
+    assets = [
+        {
+            "name": path.name,
+            "path": str(path),
+            "size": path.stat().st_size,
+            "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        }
+        for path in sorted(release_dir.iterdir())
+    ]
+    prepared = {
+        "schema_version": 2,
+        "manifest_type": "prepared",
+        "version": "2.2.2",
+        "ready": True,
+        "feed_upload_planned_last": True,
+        "binding": {"source_commit": "f" * 40},
+        "assets": assets,
+        "upload_order": [
+            item["name"] for item in assets if item["name"] != "releases.win.json"
+        ] + ["releases.win.json"],
+    }
     events: list[tuple[str, str]] = []
 
-    receipt = module.promote(
-        prepared,
-        upload=lambda _path, key: events.append(("upload", key)),
-        verify=lambda key, _size, _sha: (
-            events.append(("verify", key))
-            or {
-                "cache_bypassed": True,
-                "verified_at": "2026-07-19T01:02:03+00:00",
-            }
-        ),
-        prefix="costflow/velopack",
-    )
+    if prefix != "isolated-tests/velopack":
+        with pytest.raises(ValueError, match="exclusive release lock"):
+            module.promote(
+                prepared,
+                upload=lambda _path, key: events.append(("upload", key)),
+                verify=lambda key, _size, _sha: events.append(("verify", key)),
+                prefix=prefix,
+            )
+        assert events == []
+        return
+
+    remote_objects: dict[str, bytes] = {}
+
+    def upload(path: Path, key: str) -> None:
+        remote_objects[key] = path.read_bytes()
+        events.append(("upload", key))
+
+    def verify(key: str, size: int, digest: str) -> dict[str, object]:
+        assert len(remote_objects[key]) == size
+        assert hashlib.sha256(remote_objects[key]).hexdigest() == digest
+        events.append(("verify", key))
+        return {"cache_bypassed": True, "verified_at": "2026-07-19T01:02:03+00:00"}
+
+    receipt = module.promote(prepared, upload=upload, verify=verify, prefix=prefix)
 
     assert events[-2:] == [
-        ("upload", "costflow/velopack/releases.win.json"),
-        ("verify", "costflow/velopack/releases.win.json"),
+        ("upload", "isolated-tests/velopack/releases.win.json"),
+        ("verify", "isolated-tests/velopack/releases.win.json"),
     ]
     assert all(
         events[index][0] == "upload" and events[index + 1][0] == "verify"
@@ -4379,6 +4409,54 @@ def test_prepared_promotion_uploads_and_verifies_feed_last(tmp_path: Path) -> No
     assert receipt["ready"] is True
     assert receipt["feed_readback"]["release_version"] == "2.2.2"
     assert receipt["feed_readback"]["cache_bypassed"] is True
+
+
+def test_legacy_promotion_cli_is_retired_before_remote_access(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = _load_promotion_module()
+    calls: list[object] = []
+    monkeypatch.setattr(
+        module.subprocess, "run", lambda *args, **kwargs: calls.append((args, kwargs))
+    )
+    output = tmp_path / "readback.json"
+    args = [
+        "promote",
+        "--manifest", str(tmp_path / "historical-prepared.json"),
+        "--prefix", "costflow/velopack",
+        "--base-url", "https://example.invalid",
+        "--json-out", str(output),
+    ]
+    with pytest.raises(SystemExit, match="--i-understand-feed-promotion"):
+        module.main(args)
+    with pytest.raises(SystemExit, match="exclusive release lock"):
+        module.main([*args, "--i-understand-feed-promotion"])
+    assert calls == []
+    assert not output.exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell parser required")
+@pytest.mark.parametrize("script_name", ["build_test_unsigned.ps1", "repack_upload_2116.ps1"])
+def test_retired_unsigned_release_scripts_throw_before_any_side_effect(script_name: str) -> None:
+    script_path = str(ROOT / "scripts" / script_name).replace("'", "''")
+    command = (
+        "$parseTokens = $null; $parseErrors = $null; "
+        "$scriptAst = [System.Management.Automation.Language.Parser]::ParseFile("
+        f"'{script_path}', [ref]$parseTokens, [ref]$parseErrors); "
+        "if ($parseErrors.Count) { exit 10 }; "
+        "$firstStatement = $scriptAst.EndBlock.Statements[0]; "
+        "if ($firstStatement -isnot "
+        "[System.Management.Automation.Language.ThrowStatementAst]) { exit 11 }; "
+        "if ($firstStatement.Extent.Text -notmatch 'retired.*exclusive release lock') "
+        "{ exit 12 }"
+    )
+    completed = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert completed.returncode == 0, completed.stderr or completed.stdout
 
 
 def test_terminal_manifest_is_new_file_bound_to_prepared_tag_main_and_post_smoke(

@@ -132,7 +132,7 @@ Build 会验证公共 feed 中的 2.2.5 Full 条目与本地 delta 基线为同�
 先用独立执行器完成生产等价演练、备份/回滚与磁盘预检，再部署 exact-H 服务镜像并取得 deploy、production
 smoke 回执，并以绕缓存 readback 固定发布前仍为 2.2.5 的 feed 基线。此时尚未发布 2.2.6，因此不能提前
 声称已经完成 2.2.5→2.2.6 更新 canary。`scripts/release_226_tail.py` 是这些回执的控制/验证适配器；真实
-COS 条件写入由 `scripts/release_226_cos.py` 提供，不能把纯验证入口描述成单独一条命令即可完成线上上传。
+COS 独占发布锁与真实写入由 `scripts/release_226_cos.py` 提供，不能把纯验证入口描述成单独一条命令即可完成线上上传。
 
 2.2.6 deploy 使用 `--release-version 2.2.6`。`--business-image` 可传入预载的不可变镜像 ID，
 无需为该非密钥参数改写受保护环境文件；镜像标签不能作为正式输入。
@@ -170,8 +170,24 @@ python scripts/release_226_tail.py prepare `
 ```
 
 `promote` 默认仅 dry-run；真实 COS CLI 如下。先不带 `--apply` 和 `--confirm` 运行并核对计划，
-再以新回执文件名执行授权的 apply。它先检查所有同名远端对象，逐个写入并回读明确列出的 2.2.6
-资产，最后才写 `releases.win.json`；禁止递归上传目录。任一同名对象身份不一致时必须在首个写入前停止。
+再以新回执文件名执行授权的 apply。只读检查同名远端对象后，apply 取得同存储桶、同发布频道共用的
+独占锁，并在锁内重新核验 feed 基线，逐个写入并回读明确列出的 2.2.6 资产，最后才写
+`releases.win.json`；禁止递归上传目录。任一同名资产或 feed 基线身份不一致时必须停止；取得锁后的
+异常保留锁供核验，不自动释放。
+
+锁不按版本另建，不设超时、续租或自动抢占。锁内记录随机持有者标识、来源提交、准备清单与 feed
+哈希；正常完成全部回读并保存 `ready=false` 的 `.locked.json` 中间记录后才释放。确认释放成功后才
+生成最终 `ready=true/released` 回执；后续 canary 和版本下限步骤拒绝中间记录。COS 控制请求关闭自动重试，PUT 只接受实际 HTTP 200、
+DELETE 只接受 204，不能把 SDK 未抛异常当成功。当前目标的真实验证已证明 `If-Match` 不能阻止
+过时覆盖，因此本协议不声称 feed 替换是 COS 原子比较交换。新资产和锁只允许创建，不允许覆盖；
+取得锁前须确认存储桶版本控制从未启用（返回值中 `Status` 缺失）；`Enabled`、`Suspended`、
+未知状态或读取失败均拒绝执行。
+
+中断、超时或写入结果不明时不得直接重跑、自动删锁或恢复旧 feed。先停止旧发布进程并确认无在途
+请求，读取锁持有者、当前 feed 和全部相关资产的准确哈希，再按明确授权恢复；不以锁的年龄判断失效。
+解锁请求至多发送一次，结果不明不能重试删除，以免误删后续发布者的锁。此锁约束共同使用本入口的
+发布程序，不阻止有凭据的操作者绕过程序直接写 COS；发布期间必须保持单一写入者。旧的裸 coscmd
+发布/回滚与未签名上传入口已退役，其只读历史证据验证仍保留。
 
 ```powershell
 python scripts/release_226_cos.py promote `
@@ -198,6 +214,20 @@ Update.exe 应用 2.2.6 full 包来替代用户路径。验收应保留实际下
 精确身份的未完成草稿可续传；已公开但非不可变的发布会被拒绝。该入口默认 dry-run，正式确认文本为
 `FINALIZE COSTFLOW 2.2.6`。最后由 `release_226_tail.py finalize` 与 `terminal` 验证全部终结回执。
 公共 `v2.2.5` 标签、版本化资产、feed 快照和历史证据在全过程保持不变。
+
+若发布后需要恢复更新源，以下入口只恢复准备清单中已经绑定的 2.2.5 feed，不接受另选旧文件，
+也不改服务镜像、业务数据或最低客户端版本。若版本下限已经提高，必须先按对应服务恢复方案核验
+旧客户端仍可使用，不能把 feed-only 成功当作整个系统回滚成功。先去掉 `--apply/--confirm` 只读预检；
+实际恢复与推广共用同一频道锁，锁内核验当前 feed 只能是该候选或其已绑定的旧 feed，同时验证旧版
+安装包仍可下载且哈希正确。已有锁必须先经过前述人工中断核验，不能用回滚入口绕过。
+
+```powershell
+python scripts/release_226_cos.py restore-feed `
+  --phase9-env <受保护的phase9环境文件> --target prod `
+  --prepared-manifest <promotion-prepared-2.2.6.json> --prefix costflow/velopack `
+  --apply --confirm "RESTORE COSTFLOW 2.2.5 FEED" `
+  --json-out <feed-restore-readback.json>
+```
 
 ## 4. 打成安装程序（一个 setup.exe）—— ✅ 已就绪（Inno Setup）
 `CostFlow.iss` 已写好。装好 Inno Setup 6 后构建：

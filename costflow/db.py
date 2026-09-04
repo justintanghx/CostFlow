@@ -4634,6 +4634,76 @@ class ContractLedgerDAO:
     def __init__(self, db: "Database"):
         self.db = db
 
+    def recognized_vendor_overrides(self, org_id: str) -> dict[str, str]:
+        """Return active contract-to-vendor identities, separate from imported suppliers."""
+        return {
+            str(row["row_key"] or "").strip(): str(row["value"] or "").strip()
+            for row in self.db.fetchall(
+                """SELECT row_key,value FROM cloud_custom_cell_values
+                WHERE org_id=? AND view_key='contract_ledger'
+                  AND column_key='recognized_vendor_id' AND COALESCE(is_deleted,0)=0""",
+                (org_id,),
+            )
+            if str(row["row_key"] or "").strip()
+        }
+
+    def set_recognized_vendor_override(
+        self,
+        org_id: str,
+        contract_id: str,
+        *,
+        vendor_id: str,
+        vendor_name: str,
+        source_vendor_name: str,
+        restore_automatic: bool = False,
+    ) -> bool:
+        """Persist a selection or undo it without rewriting the source contract.
+
+        Return whether an override was written and requires its existing sync
+        notification. Restoring an absent/already-deleted override is a no-op.
+        """
+        if restore_automatic:
+            existing = self.db.fetchone(
+                """SELECT is_deleted FROM cloud_custom_cell_values
+                WHERE org_id=? AND view_key='contract_ledger'
+                  AND row_key=? AND column_key='recognized_vendor_id'""",
+                (org_id, contract_id),
+            )
+            if existing is None or bool(existing["is_deleted"]):
+                return False
+        payload = {
+            "contract_id": contract_id,
+            "recognized_vendor_id": "" if restore_automatic else vendor_id,
+            "recognized_vendor_name": vendor_name,
+            "source_vendor_name": source_vendor_name,
+        }
+        if restore_automatic:
+            payload["cleared"] = True
+        raw_json = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+        now = str(time.time())
+        if restore_automatic:
+            self.db.execute(
+                """UPDATE cloud_custom_cell_values SET
+                    updated_at=?,revision=revision+1,is_deleted=1,
+                    deleted_at=?,raw_json=?
+                    WHERE org_id=? AND view_key='contract_ledger'
+                      AND row_key=? AND column_key='recognized_vendor_id'""",
+                (now, now, raw_json, org_id, contract_id),
+            )
+        else:
+            self.db.execute(
+                """INSERT INTO cloud_custom_cell_values(
+                    org_id,view_key,row_key,column_key,value,created_at,updated_at,
+                    revision,is_deleted,deleted_at,raw_json
+                ) VALUES(?,'contract_ledger',?,'recognized_vendor_id',?,?,?,1,0,NULL,?)
+                ON CONFLICT(org_id,view_key,row_key,column_key) DO UPDATE SET
+                    value=excluded.value,updated_at=excluded.updated_at,
+                    revision=cloud_custom_cell_values.revision+1,is_deleted=0,
+                    deleted_at=NULL,raw_json=excluded.raw_json""",
+                (org_id, contract_id, vendor_id, now, now, raw_json),
+            )
+        return True
+
     def list_contracts(
         self, org_id: str, *, project_id: Optional[str] = None, include_deleted: bool = False
     ) -> List[sqlite3.Row]:

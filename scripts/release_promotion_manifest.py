@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Create and execute an immutable release promotion manifest.
 
-The safe default is manifest generation only.  Remote mutation requires both
-``promote`` and the explicit acknowledgement flag.  Versioned assets are
-uploaded and verified first; ``releases.win.json`` is always the final upload.
+Historical manifest generation and verification remain available. The legacy
+``promote`` CLI is retired; production writes use ``release_226_cos.py`` and
+its exclusive release lock. The callback seam remains available for isolated
+non-production feed-last verification.
 """
 
 from __future__ import annotations
@@ -4656,6 +4657,11 @@ def promote(
         raise ValueError("feed must be the final upload")
     by_name = {str(item["name"]): item for item in manifest["assets"]}
     clean_prefix = str(prefix or "").strip("/")
+    if clean_prefix.strip().replace("\\", "/").strip("/") == "costflow/velopack":
+        raise ValueError(
+            "legacy production promotion is retired; use scripts/release_226_cos.py "
+            "with the exclusive release lock"
+        )
     readbacks: list[dict[str, Any]] = []
     for name in order:
         item = by_name[name]
@@ -5020,25 +5026,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if not args.i_understand_feed_promotion:
         raise SystemExit("promotion requires --i-understand-feed-promotion")
-    payload = load_promotion_manifest(args.manifest)
-    coscmd = _coscmd_path()
-
-    def upload(path: Path, key: str) -> None:
-        completed = subprocess.run([coscmd, "upload", str(path), key], check=False, timeout=600)
-        if completed.returncode != 0:
-            raise RuntimeError(f"coscmd upload failed for {key}: {completed.returncode}")
-
-    promotion_receipt = promote(
-        payload,
-        upload=upload,
-        verify=lambda key, size, digest: _http_verify(args.base_url, key, size, digest),
-        prefix=args.prefix,
+    raise SystemExit(
+        "legacy promote CLI is retired; use scripts/release_226_cos.py "
+        "with the exclusive release lock"
     )
-    if promotion_receipt["ready"] is not True:
-        raise RuntimeError("feed promotion readback is incomplete")
-    _write_manifest(args.json_out, promotion_receipt)
-    print(args.json_out)
-    return 0
 
 
 if __name__ == "__main__":

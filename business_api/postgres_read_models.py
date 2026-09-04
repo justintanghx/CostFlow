@@ -2093,12 +2093,12 @@ class PostgresReadModelProvider:
                   left join lateral (
                     select case
                       when btrim(source_code.token) ~
-                           '^[0-9]{3}[[:space:]]*-[[:space:]]*[0-9]{4}([^0-9]|$)'
+                           '^[0-9]{{3}}[[:space:]]*-[[:space:]]*[0-9]{{4}}([^0-9]|$)'
                       then concat(
                         lpad(
                           ((regexp_match(
                             btrim(source_code.token),
-                            '^([0-9]{3})[[:space:]]*-[[:space:]]*([0-9]{2})([0-9]{2})'
+                            '^([0-9]{{3}})[[:space:]]*-[[:space:]]*([0-9]{{2}})([0-9]{{2}})'
                           ))[1])::integer::text,
                           2,
                           '0'
@@ -2107,7 +2107,7 @@ class PostgresReadModelProvider:
                         lpad(
                           ((regexp_match(
                             btrim(source_code.token),
-                            '^([0-9]{3})[[:space:]]*-[[:space:]]*([0-9]{2})([0-9]{2})'
+                            '^([0-9]{{3}})[[:space:]]*-[[:space:]]*([0-9]{{2}})([0-9]{{2}})'
                           ))[2])::integer::text,
                           2,
                           '0'
@@ -2116,19 +2116,19 @@ class PostgresReadModelProvider:
                         lpad(
                           ((regexp_match(
                             btrim(source_code.token),
-                            '^([0-9]{3})[[:space:]]*-[[:space:]]*([0-9]{2})([0-9]{2})'
+                            '^([0-9]{{3}})[[:space:]]*-[[:space:]]*([0-9]{{2}})([0-9]{{2}})'
                           ))[3])::integer::text,
                           4,
                           '0'
                         )
                       )
                       when btrim(source_code.token) ~
-                           '^[0-9]{1,2}[[:space:]]*-[[:space:]]*[0-9]{1,2}[[:space:]]*-[[:space:]]*[0-9]{1,4}([^0-9]|$)'
+                           '^[0-9]{{1,2}}[[:space:]]*-[[:space:]]*[0-9]{{1,2}}[[:space:]]*-[[:space:]]*[0-9]{{1,4}}([^0-9]|$)'
                       then concat(
                         lpad(
                           ((regexp_match(
                             btrim(source_code.token),
-                            '^([0-9]{1,2})[[:space:]]*-[[:space:]]*([0-9]{1,2})[[:space:]]*-[[:space:]]*([0-9]{1,4})'
+                            '^([0-9]{{1,2}})[[:space:]]*-[[:space:]]*([0-9]{{1,2}})[[:space:]]*-[[:space:]]*([0-9]{{1,4}})'
                           ))[1])::integer::text,
                           2,
                           '0'
@@ -2137,7 +2137,7 @@ class PostgresReadModelProvider:
                         lpad(
                           ((regexp_match(
                             btrim(source_code.token),
-                            '^([0-9]{1,2})[[:space:]]*-[[:space:]]*([0-9]{1,2})[[:space:]]*-[[:space:]]*([0-9]{1,4})'
+                            '^([0-9]{{1,2}})[[:space:]]*-[[:space:]]*([0-9]{{1,2}})[[:space:]]*-[[:space:]]*([0-9]{{1,4}})'
                           ))[2])::integer::text,
                           2,
                           '0'
@@ -2146,7 +2146,7 @@ class PostgresReadModelProvider:
                         lpad(
                           ((regexp_match(
                             btrim(source_code.token),
-                            '^([0-9]{1,2})[[:space:]]*-[[:space:]]*([0-9]{1,2})[[:space:]]*-[[:space:]]*([0-9]{1,4})'
+                            '^([0-9]{{1,2}})[[:space:]]*-[[:space:]]*([0-9]{{1,2}})[[:space:]]*-[[:space:]]*([0-9]{{1,4}})'
                           ))[3])::integer::text,
                           4,
                           '0'

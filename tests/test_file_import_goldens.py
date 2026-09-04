@@ -17,7 +17,7 @@ from business_api.file_imports import (
     parse_import_file,
 )
 from business_api.models import ImpactRule, SourceImportRequest, UserContext
-from business_api.repository import InMemoryBusinessRepository
+from business_api.repository import InMemoryBusinessRepository, MutationRejected
 from costflow.constants import SOURCE_SPEED_LARK
 from costflow.integrations.source_ingestion import SOURCE_TO_EXPECTED_SHEETS
 from scripts.phase9_runtime_authority_audit import EXPECTED_IMPORT_TYPES
@@ -355,7 +355,7 @@ def _impact(entity_type: str) -> ImpactRule:
     )
 
 
-async def _apply_source(repository: InMemoryBusinessRepository, parsed, key: str):
+async def _source_request(repository: InMemoryBusinessRepository, parsed, key: str):
     base_revision = await repository.source_revision(
         source_kind=parsed.source_kind,
         source_key=parsed.source_key,
@@ -369,23 +369,27 @@ async def _apply_source(repository: InMemoryBusinessRepository, parsed, key: str
             form_key=parsed.form_key,
         )
         reconciliation_plan_hash = str(preview["reconciliation_plan_hash"])
+    return SourceImportRequest(
+        source_kind=parsed.source_kind,
+        source_key=parsed.source_key,
+        base_revision=base_revision,
+        client_import_id=key,
+        actor_session_id="s",
+        idempotency_key=key,
+        source_detail=parsed.source_detail,
+        rows=parsed.rows,
+        rows_skipped=parsed.rows_skipped,
+        import_mode="snapshot" if parsed.source_key == "ramp" else "incremental",
+        form_key=parsed.form_key,
+        snapshot_mode=parsed.snapshot_mode,
+        identity_version=parsed.identity_version,
+        reconciliation_plan_hash=reconciliation_plan_hash,
+    )
+
+
+async def _apply_source(repository: InMemoryBusinessRepository, request: SourceImportRequest):
     return await repository.import_source(
-        SourceImportRequest(
-            source_kind=parsed.source_kind,
-            source_key=parsed.source_key,
-            base_revision=base_revision,
-            client_import_id=key,
-            actor_session_id="s",
-            idempotency_key=key,
-            source_detail=parsed.source_detail,
-            rows=parsed.rows,
-            rows_skipped=parsed.rows_skipped,
-            import_mode="snapshot" if parsed.source_key == "ramp" else "incremental",
-            form_key=parsed.form_key,
-            snapshot_mode=parsed.snapshot_mode,
-            identity_version=parsed.identity_version,
-            reconciliation_plan_hash=reconciliation_plan_hash,
-        ),
+        request,
         user=UserContext(user_id="u1"),
         impact=_impact("source_rows"),
         operation_id="op",
@@ -425,11 +429,21 @@ async def _file_import_golden_parse_and_apply(import_type: str) -> None:
         assert _stable_rows_sha256(parsed.rows) == GOLDEN_ROW_SHA256[import_type]
     repository = InMemoryBusinessRepository()
     if parsed.source_kind:
-        first = await _apply_source(repository, parsed, "golden-1")
-        duplicate = await _apply_source(repository, parsed, "golden-1")
+        request = await _source_request(repository, parsed, "golden-1")
+        first = await _apply_source(repository, request)
+        duplicate = await _apply_source(repository, request)
         assert first.revision == duplicate.revision == 1
+        assert duplicate.model_dump(mode="json") == first.model_dump(mode="json")
         assert first.rows_imported == len(parsed.rows)
         assert repository.source_imports
+        changed_request = request.model_copy(update={"base_revision": first.revision})
+        with pytest.raises(MutationRejected) as rejected:
+            await _apply_source(repository, changed_request)
+        assert rejected.value.status_code == 409
+        assert rejected.value.code == "idempotency_key_reused"
+        assert await repository.source_revision(
+            source_kind=parsed.source_kind, source_key=parsed.source_key
+        ) == first.revision
         return
     first = await apply_business_file_import(
         repository,

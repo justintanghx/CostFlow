@@ -5,6 +5,7 @@ import importlib.util
 import io
 import json
 import zipfile
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -350,6 +351,23 @@ class FakeObjectStore:
         self.uploads: list[str] = []
         self.inspections: list[str] = []
         self.readbacks: list[tuple[str, bool]] = []
+        self.locks: dict[str, dict[str, Any]] = {}
+        self.lock_events: list[str] = []
+
+    def acquire_lock(self, key: str, owner: Mapping[str, Any]) -> None:
+        self.lock_events.append("acquire")
+        if key in self.locks:
+            raise RuntimeError("promotion lock already exists")
+        self.locks[key] = dict(owner)
+
+    def assert_lock_owned(self, key: str, owner: Mapping[str, Any]) -> None:
+        if self.locks.get(key) != dict(owner):
+            raise RuntimeError("promotion lock ownership lost")
+
+    def release_lock(self, key: str, owner: Mapping[str, Any]) -> None:
+        self.assert_lock_owned(key, owner)
+        self.lock_events.append("release")
+        del self.locks[key]
 
     def inspect(self, key: str) -> dict[str, Any] | None:
         self.inspections.append(key)
@@ -641,6 +659,7 @@ def test_apply_uses_conditional_writes_readbacks_and_feed_last(tmp_path: Path) -
         prefix="costflow/velopack",
         apply=True,
         confirmation=module.APPLY_CONFIRMATION,
+        output_path=tmp_path / "promotion-success.json",
     )
 
     expected_order = [f"costflow/velopack/{name}" for name in manifest["upload_order"]]
@@ -651,6 +670,106 @@ def test_apply_uses_conditional_writes_readbacks_and_feed_last(tmp_path: Path) -
     assert receipt["feed_published_last"] is True
     assert receipt["feed_readback"]["cache_bypassed"] is True
     assert [row["remote_key"] for row in receipt["asset_readbacks"]] == expected_order
+
+
+def test_promotion_competitor_cannot_write_or_expire_an_existing_lock(tmp_path: Path) -> None:
+    module, inputs, prepared_path, _manifest = _prepare(tmp_path)
+    store = FakeObjectStore({"costflow/velopack/releases.win.json": inputs["previous_feed"]})
+    lock_key = "costflow/velopack/release-promotion.lock.json"
+    store.locks[lock_key] = {"nonce": "older-owner", "created_at": "1999-01-01T00:00:00Z"}
+    before = dict(store.objects)
+    with pytest.raises(RuntimeError, match="lock already exists"):
+        module.promote_assets(
+            prepared_path, object_store=store, apply=True,
+            confirmation=module.APPLY_CONFIRMATION, output_path=tmp_path / "receipt.json",
+        )
+    assert store.objects == before
+    assert store.locks[lock_key]["nonce"] == "older-owner"
+    assert store.lock_events == ["acquire"]
+
+
+@pytest.mark.parametrize("failure", ["acquire_unknown", "feed_drift", "readback", "owner_lost", "release_unknown"])
+def test_promotion_uncertain_failure_retains_lock_and_never_auto_releases(
+    tmp_path: Path, failure: str
+) -> None:
+    module, inputs, prepared_path, manifest = _prepare(tmp_path)
+    feed_key = "costflow/velopack/releases.win.json"
+    lock_key = "costflow/velopack/release-promotion.lock.json"
+    output = tmp_path / "receipt.json"
+
+    class FaultStore(FakeObjectStore):
+        def acquire_lock(self, key: str, owner: Mapping[str, Any]) -> None:
+            super().acquire_lock(key, owner)
+            assert owner["binding"] == manifest["binding"]
+            assert owner["prepared_manifest_sha256"] == _sha256(prepared_path)
+            assert owner["destination"] == DESTINATION
+            assert owner["previous_feed_sha256"] == _sha256_bytes(inputs["previous_feed"])
+            assert "expires_at" not in owner
+            if failure == "acquire_unknown":
+                raise TimeoutError("unknown create result")
+            if failure == "feed_drift":
+                self.objects[feed_key] = b"uncooperative feed change"
+
+        def readback(self, key: str, *, cache_bypass: bool) -> dict[str, Any]:
+            if failure == "readback":
+                raise TimeoutError("unknown payload readback")
+            if failure == "owner_lost":
+                self.locks[lock_key] = {"nonce": "different-owner"}
+            return super().readback(key, cache_bypass=cache_bypass)
+
+        def release_lock(self, key: str, owner: Mapping[str, Any]) -> None:
+            assert not output.exists()
+            saved = json.loads(Path(str(output) + ".locked.json").read_text(encoding="utf-8"))
+            assert saved["ready"] is False
+            assert saved["promotion_lock"]["release_state"] == "not_attempted"
+            if failure == "release_unknown":
+                self.lock_events.append("release-attempted")
+                raise TimeoutError("unknown delete result")
+            super().release_lock(key, owner)
+
+    store = FaultStore({feed_key: inputs["previous_feed"]})
+    with pytest.raises((TimeoutError, RuntimeError, ValueError)):
+        module.promote_assets(
+            prepared_path, object_store=store, apply=True,
+            confirmation=module.APPLY_CONFIRMATION, output_path=output,
+        )
+    assert lock_key in store.locks
+    assert "release" not in store.lock_events
+    if failure != "release_unknown":
+        assert feed_key not in store.uploads
+        assert not output.exists()
+    else:
+        assert store.lock_events == ["acquire", "release-attempted"]
+        assert not output.exists()
+        assert Path(str(output) + ".locked.json").is_file()
+
+
+def test_promotion_releases_only_after_durable_success_and_dry_run_never_locks(tmp_path: Path) -> None:
+    module, inputs, prepared_path, _manifest = _prepare(tmp_path)
+    output = tmp_path / "receipt.json"
+
+    class ObservedStore(FakeObjectStore):
+        def release_lock(self, key: str, owner: Mapping[str, Any]) -> None:
+            assert not output.exists()
+            receipt = json.loads(Path(str(output) + ".locked.json").read_text(encoding="utf-8"))
+            assert receipt["ready"] is False
+            assert receipt["feed_readback"]["sha256"] == owner["target_feed_sha256"]
+            assert receipt["promotion_lock"]["owner"] == dict(owner)
+            super().release_lock(key, owner)
+
+    store = ObservedStore({"costflow/velopack/releases.win.json": inputs["previous_feed"]})
+    module.promote_assets(prepared_path, object_store=store)
+    assert store.lock_events == []
+    assert store.uploads == []
+    result = module.promote_assets(
+        prepared_path, object_store=store, apply=True,
+        confirmation=module.APPLY_CONFIRMATION, output_path=output,
+    )
+    assert store.lock_events == ["acquire", "release"]
+    assert store.locks == {}
+    assert result == json.loads(output.read_text(encoding="utf-8"))
+    assert result["ready"] is True
+    assert result["promotion_lock"]["release_state"] == "released"
 
 
 def _finalize_inputs(
@@ -665,6 +784,7 @@ def _finalize_inputs(
         object_store=store,
         apply=True,
         confirmation=module.APPLY_CONFIRMATION,
+        output_path=tmp_path / "persisted-promotion.json",
     )
     paths: dict[str, Path] = {
         "feed": _write_json(tmp_path / "feed-readback.json", feed),
@@ -789,6 +909,17 @@ def test_finalize_requires_a_post_promotion_update_canary(tmp_path: Path) -> Non
     _write_json(paths["canary"], canary)
 
     with pytest.raises(ValueError, match="post-promotion update canary"):
+        _finalize(module, paths, prepared_path)
+
+
+@pytest.mark.parametrize("ready", [False, True])
+def test_finalize_refuses_a_feed_record_before_confirmed_lock_release(tmp_path: Path, ready: bool) -> None:
+    module, _inputs, paths, prepared_path = _finalize_inputs(tmp_path)
+    receipt = json.loads(paths["feed"].read_text(encoding="utf-8"))
+    receipt["ready"] = ready
+    receipt["promotion_lock"]["release_state"] = "not_attempted"
+    _write_json(paths["feed"], receipt)
+    with pytest.raises(ValueError, match="not a ready|lock release"):
         _finalize(module, paths, prepared_path)
 
 

@@ -679,7 +679,8 @@ def test_supplier_rollup_includes_zero_master_and_leaf_unmatched_totals() -> Non
     assert "join source_transactions source" in leaf_query
     assert "include_state.column='include_in_dynamic'" in leaf_query
     assert "fact.include_in_dynamic='yes'" in leaf_query
-    assert "not in ('rejected','recalled')" in leaf_query
+    # A manual include=yes must remain effective even for rejected/recalled flows.
+    assert "not in ('rejected','recalled')" not in leaf_query
     assert any(
         "select project_ids,request_scope from business_compute_jobs" in sql
         for sql, _params in cursor.calls

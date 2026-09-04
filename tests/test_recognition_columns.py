@@ -86,15 +86,20 @@ class RecognitionColumnsTest(unittest.TestCase):
             view_mode=ViewMode.FLOW,
             project_resolver=ProjectResolver(renamed),  # CURRENT master
         )
-        by_proj = {r.cells.get("project_name"): r for r in rows if r.level == 3}
+        leaves = [r for r in rows if r.level == 3]
+        self.assertEqual(len(leaves), 2)
+        by_project_id = {r.raw_cells.get("recognized_project_id"): r for r in leaves}
+        # Recognition/splitting must not replace the source project's full text.
+        for row in leaves:
+            self.assertEqual(row.cells["project_name"], "924 Magnolia Dr | 9")
         # rename followed via stored id S1
         self.assertEqual(
-            by_proj["924 Magnolia Dr"].cells["recognized_project_name"],
+            by_project_id["S1"].cells["recognized_project_name"],
             "924 Magnolia Drive RENAMED",
         )
-        self.assertEqual(by_proj["924 Magnolia Dr"].cells["recognized_vendor_name"], "Acme Co")
+        self.assertEqual(by_project_id["S1"].cells["recognized_vendor_name"], "Acme Co")
         # ambiguous row → yellow + shows its raw token snapshot
-        amb = by_proj["9"]
+        amb = by_project_id[""]
         self.assertEqual(amb.cell_backgrounds.get("recognized_project_name"), "#FFF59D")
 
 

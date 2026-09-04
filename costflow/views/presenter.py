@@ -526,35 +526,23 @@ def build_contract_ledger_rows(
     合同各明细拆分金额合计 ≠ 合同金额时, 合同金额单元格标红提示。"""
     import json
 
-    from costflow.db import ContractLedgerDAO
+    from costflow.db import ContractLedgerDAO, MasterDataMirrorDAO
     from costflow.services.budget_recognition import recognize_contract_leaf_code
 
     rows: List[GridRow] = []
     if db is None:
         return rows
 
+    ledger_dao = ContractLedgerDAO(db)
     vendor_names_by_id = {
         str(row["vendor_id"] or "").strip(): str(row["vendor_name"] or "").strip()
-        for row in db.fetchall(
-            """SELECT vendor_id,vendor_name FROM cloud_vendor_master
-            WHERE org_id=? AND COALESCE(is_deleted,0)=0""",
-            (org_id,),
-        )
+        for row in MasterDataMirrorDAO(db).list_vendors(org_id)
         if str(row["vendor_id"] or "").strip() and str(row["vendor_name"] or "").strip()
     }
     vendor_ids_by_name: dict[str, list[str]] = {}
     for vendor_id, vendor_name in vendor_names_by_id.items():
         vendor_ids_by_name.setdefault(vendor_name.casefold(), []).append(vendor_id)
-    contract_vendor_overrides = {
-        str(row["row_key"] or "").strip(): str(row["value"] or "").strip()
-        for row in db.fetchall(
-            """SELECT row_key,value FROM cloud_custom_cell_values
-            WHERE org_id=? AND view_key='contract_ledger'
-              AND column_key='recognized_vendor_id' AND COALESCE(is_deleted,0)=0""",
-            (org_id,),
-        )
-        if str(row["row_key"] or "").strip()
-    }
+    contract_vendor_overrides = ledger_dao.recognized_vendor_overrides(org_id)
 
     def _scope_code_display(raw: str) -> tuple[str, bool]:
         # 第二验收批·本批2: 合同拆分 Cost Code 显示 "码␠描述"(同流程/科目视角), 不只裸码。
@@ -672,7 +660,7 @@ def build_contract_ledger_rows(
         "led_preview_link",
         "led_download_link",
     }
-    for seq, (contract, lines) in enumerate(ContractLedgerDAO(db).list_with_lines(org_id), start=1):
+    for seq, (contract, lines) in enumerate(ledger_dao.list_with_lines(org_id), start=1):
         cid = str(contract["id"])
         merge = f"ledger-ct-{cid}"
         projects = contract_project_ids(contract)

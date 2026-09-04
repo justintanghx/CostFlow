@@ -361,7 +361,7 @@
       3844,
       3875
     ],
-    "expected_hit_count": 72,
+    "expected_hit_count": 71,
     "feature_id": "project_master",
     "reason": "Editing mixin remains the hottest write hotspot; this baseline blocks new DB reach-through until ports are in place.",
     "target_repository": "Use-case services and mutation adapters",

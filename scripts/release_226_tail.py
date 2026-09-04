@@ -13,8 +13,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import sys
+import uuid
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Protocol
@@ -28,7 +30,9 @@ FEED_BASELINE_SCHEMA = "costflow.product_recovery_feed_baseline.v1"
 CANARY_SCHEMA = "costflow.product_recovery_canary.v1"
 RELEASE_SCHEMA = "costflow.product_recovery_release.v1"
 FEED_NAME = "releases.win.json"
+PROMOTION_LOCK_NAME = "release-promotion.lock.json"
 APPLY_CONFIRMATION = "PROMOTE COSTFLOW 2.2.6 FEED LAST"
+RESTORE_CONFIRMATION = "RESTORE COSTFLOW 2.2.5 FEED"
 _HEX40 = re.compile(r"[0-9a-f]{40}")
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 _FEED_HEX40 = re.compile(r"[0-9a-fA-F]{40}")
@@ -53,11 +57,18 @@ _PHASE_SCHEMAS = {
 
 
 class ObjectStore(Protocol):
-    """Conditional object-store seam used by :func:`promote_assets`.
+    """Exclusive release-channel object-store seam used by :func:`promote_assets`.
 
-    Implementations must make ``upload_if_unchanged`` atomic: ``None`` means
-    create-only, while a hash means replace only that exact prior object.
+    Immutable objects are create-only. Feed replacement requires the held
+    channel lock and a fresh expected-hash check; it is not provider-side CAS.
+    Locks never expire and uncertain operations never unlock automatically.
     """
+
+    def acquire_lock(self, key: str, owner: Mapping[str, Any]) -> None: ...
+
+    def assert_lock_owned(self, key: str, owner: Mapping[str, Any]) -> None: ...
+
+    def release_lock(self, key: str, owner: Mapping[str, Any]) -> None: ...
 
     def inspect(self, key: str) -> Mapping[str, Any] | None: ...
 
@@ -132,6 +143,8 @@ def _write_json(path: Path, payload: Mapping[str, Any]) -> None:
     with target.open("x", encoding="utf-8", newline="\n") as handle:
         json.dump(payload, handle, ensure_ascii=False, indent=2, sort_keys=True)
         handle.write("\n")
+        handle.flush()
+        os.fsync(handle.fileno())
 
 
 def _normalize_binding(value: object, *, label: str) -> dict[str, str]:
@@ -750,6 +763,38 @@ def _readback_cache_is_safe(*, name: str, value: object) -> bool:
     return {"public", "max-age=31536000", "immutable"}.issubset(tokens)
 
 
+def _publication_output_paths(output_path: Path | None) -> tuple[Path, Path]:
+    if output_path is None:
+        raise ValueError("publication apply requires a new durable receipt output path")
+    final = Path(output_path).resolve()
+    locked = Path(str(final) + ".locked.json")
+    if final.exists() or locked.exists():
+        raise ValueError("publication final and locked receipt paths must both be new")
+    return final, locked
+
+
+def _complete_locked_publication(
+    receipt: Mapping[str, Any], *, output_path: Path, object_store: ObjectStore,
+    lock_key: str, owner: Mapping[str, Any],
+) -> dict[str, Any]:
+    final_path, locked_path = _publication_output_paths(output_path)
+    object_store.assert_lock_owned(lock_key, owner)
+    pending = {
+        **receipt, "ready": False,
+        "promotion_lock": {"remote_key": lock_key, "owner": dict(owner), "release_state": "not_attempted"},
+    }
+    _write_json(locked_path, pending)
+    # Never finally-unlock and never retry a DELETE with an unknown outcome.
+    # The locked record cannot authorize downstream canary/floor/finalization.
+    object_store.release_lock(lock_key, owner)
+    complete = {
+        **pending, "ready": True,
+        "promotion_lock": {**pending["promotion_lock"], "release_state": "released"},
+    }
+    _write_json(final_path, complete)
+    return complete
+
+
 def promote_assets(
     prepared_manifest_path: Path,
     *,
@@ -759,7 +804,7 @@ def promote_assets(
     confirmation: str | None = None,
     output_path: Path | None = None,
 ) -> dict[str, Any]:
-    """Preflight all remote names, then conditionally publish with feed last."""
+    """Preflight, hold the channel lock, publish feed last, persist, then release."""
 
     prepared_path = Path(prepared_manifest_path).resolve()
     prepared = load_prepared_manifest(prepared_path)
@@ -837,12 +882,34 @@ def promote_assets(
             _write_json(output_path, plan)
         return plan
 
+    final_path, _locked_path = _publication_output_paths(output_path)
+    lock_key = _remote_key(effective_prefix, PROMOTION_LOCK_NAME)
+    owner = {
+        "schema": "costflow.release_promotion_lock.v1",
+        "nonce": uuid.uuid4().hex,
+        "binding": dict(prepared["binding"]),
+        "prepared_manifest_sha256": plan["prepared_manifest"]["sha256"],
+        "destination": destination,
+        "previous_feed_sha256": prepared["expected_previous_feed_sha256"],
+        "target_feed_sha256": by_name[FEED_NAME]["sha256"],
+    }
+    object_store.acquire_lock(lock_key, owner)
+    # No finally-unlock: an interrupted write or failed readback is uncertain.
+    object_store.assert_lock_owned(lock_key, owner)
+    current_feed = object_store.inspect(str(feed_action["remote_key"]))
+    if current_feed is None or current_feed.get("sha256") != feed_action["expected_remote_sha256"]:
+        raise ValueError("remote feed drift after acquiring promotion lock")
     readbacks: list[dict[str, Any]] = []
     write_order: list[str] = []
     for action in actions:
         name = str(action["name"])
         key = str(action["remote_key"])
         item = by_name[name]
+        object_store.assert_lock_owned(lock_key, owner)
+        if name == FEED_NAME:
+            current = object_store.inspect(key)
+            if current is None or current.get("sha256") != action["expected_remote_sha256"]:
+                raise ValueError("remote feed drift while holding promotion lock")
         if action["action"] == "upload":
             object_store.upload_if_unchanged(
                 Path(item["path"]),
@@ -884,6 +951,11 @@ def promote_assets(
         "binding": dict(prepared["binding"]),
         "asset_set_sha256": prepared["asset_set_sha256"],
         "destination": destination,
+        "public_url_origin": _public_origin(destination),
+        "cache_control": {
+            "feed": "no-cache, no-store, max-age=0",
+            "versioned_assets": "public, max-age=31536000, immutable",
+        },
         "prepared_manifest": _file_descriptor(prepared_path),
         "remote_writes": bool(write_order),
         "write_order": write_order,
@@ -902,9 +974,116 @@ def promote_assets(
         },
         "asset_readbacks": readbacks,
     }
-    if output_path is not None:
-        _write_json(output_path, receipt)
-    return receipt
+    return _complete_locked_publication(
+        receipt, output_path=final_path, object_store=object_store,
+        lock_key=lock_key, owner=owner,
+    )
+
+
+def restore_previous_feed(
+    prepared_manifest_path: Path,
+    *,
+    object_store: ObjectStore,
+    prefix: str | None = None,
+    apply: bool = False,
+    confirmation: str | None = None,
+    output_path: Path | None = None,
+) -> dict[str, Any]:
+    """Restore only the bound prior feed under the same publication lock.
+
+    This does not roll back server images or the minimum client version.
+    An interrupted publication must be resolved explicitly before acquiring
+    this lock; this entry never steals or expires an existing lock.
+    """
+    prepared_path = Path(prepared_manifest_path).resolve()
+    prepared = load_prepared_manifest(prepared_path)
+    destination = _normalize_destination(prepared["destination"], label="feed restore destination")
+    effective_prefix = destination["prefix"] if prefix is None else str(prefix).strip("/")
+    if effective_prefix != destination["prefix"]:
+        raise ValueError("feed restore prefix does not match the prepared destination")
+    if apply and confirmation != RESTORE_CONFIRMATION:
+        raise ValueError(f"feed restore requires exact confirmation: {RESTORE_CONFIRMATION}")
+    prior = dict(prepared["signed_build"]["previous_feed"])
+    candidate_feed = dict(prepared["feed"])
+    baseline = dict(prepared["evidence"]["feed_baseline"]["baseline_full_nupkg"])
+    feed_key = _remote_key(effective_prefix, FEED_NAME)
+    lock_key = _remote_key(effective_prefix, PROMOTION_LOCK_NAME)
+    prepared_descriptor = _file_descriptor(prepared_path)
+    owner = {
+        "schema": "costflow.release_promotion_lock.v1",
+        "operation": "restore_previous_feed",
+        "nonce": uuid.uuid4().hex,
+        "binding": dict(prepared["binding"]),
+        "prepared_manifest_sha256": prepared_descriptor["sha256"],
+        "destination": destination,
+        "previous_feed_sha256": candidate_feed["sha256"],
+        "target_feed_sha256": prior["sha256"],
+    }
+    if apply:
+        final_path, _locked_path = _publication_output_paths(output_path)
+        object_store.acquire_lock(lock_key, owner)
+        object_store.assert_lock_owned(lock_key, owner)
+    current_raw = object_store.inspect(feed_key)
+    if current_raw is None:
+        raise ValueError("feed restore drift: current feed is missing")
+    current = _remote_descriptor(current_raw, label="feed restore current feed")
+    observed_identity = (current["bytes"], current["sha256"])
+    if observed_identity == (prior["bytes"], prior["sha256"]):
+        action = "skip"
+    elif observed_identity == (candidate_feed["bytes"], candidate_feed["sha256"]):
+        action = "restore"
+    else:
+        raise ValueError("feed restore drift: current feed is not bound to this release")
+
+    def verified_readback(key: str, expected: Mapping[str, Any], label: str) -> dict[str, Any]:
+        observed = _remote_descriptor(
+            object_store.readback(key, cache_bypass=True), label=f"feed restore {label}"
+        )
+        if (observed["bytes"], observed["sha256"]) != (expected["bytes"], expected["sha256"]):
+            raise ValueError(f"feed restore {label} drift")
+        if (
+            observed.get("cache_bypassed") is not True
+            or not observed.get("verified_at")
+            or observed.get("public_url_origin") != _public_origin(destination)
+            or not _readback_cache_is_safe(
+                name=key.rsplit("/", 1)[-1], value=observed.get("cache_control")
+            )
+        ):
+            raise ValueError(f"feed restore {label} public readback is not verified")
+        return {"remote_key": key, **observed}
+
+    # Never restore a feed pointing at an absent or changed rollback package.
+    baseline_readback = verified_readback(baseline["remote_key"], baseline, "baseline")
+    receipt = {
+        "schema": "costflow.product_recovery_feed_restore.v1",
+        "ready": False,
+        "mode": "apply" if apply else "dry-run",
+        "scope": "feed_only",
+        "release_version": RELEASE_VERSION,
+        "restored_version": PREVIOUS_VERSION,
+        "binding": dict(prepared["binding"]),
+        "destination": destination,
+        "prepared_manifest": prepared_descriptor,
+        "action": action,
+        "remote_writes": False,
+        "baseline_readback": baseline_readback,
+    }
+    if not apply:
+        if output_path is not None:
+            _write_json(output_path, receipt)
+        return receipt
+    object_store.assert_lock_owned(lock_key, owner)
+    if action == "restore":
+        object_store.upload_if_unchanged(
+            Path(prior["path"]), feed_key,
+            expected_remote_sha256=candidate_feed["sha256"],
+        )
+        receipt["remote_writes"] = True
+    receipt["feed_readback"] = verified_readback(feed_key, prior, "feed")
+    return _complete_locked_publication(
+        receipt, output_path=final_path, object_store=object_store,
+        lock_key=lock_key, owner=owner,
+    )
 
 
 def _validate_common_receipt(
@@ -935,6 +1114,9 @@ def _validate_feed_readback(
         schema=FEED_READBACK_SCHEMA,
         prepared=prepared,
     )
+    lock = _require_mapping(payload.get("promotion_lock"), field="feed promotion lock")
+    if lock.get("release_state") != "released":
+        raise ValueError("feed promotion lock release is not confirmed")
     if payload.get("prepared_manifest") != _file_descriptor(prepared_path):
         raise ValueError("feed readback prepared-manifest binding mismatch")
     destination = _normalize_destination(

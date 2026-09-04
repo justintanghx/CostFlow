@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import logging
 import re
@@ -44,6 +45,8 @@ def _status_code(exc: BaseException) -> int | None:
 
 
 def _sdk_error(operation: str, exc: BaseException) -> CosObjectStoreError:
+    if isinstance(exc, CosObjectStoreError):
+        return exc
     status = _status_code(exc)
     suffix = f" (status {status})" if status is not None else ""
     return CosObjectStoreError(f"COS {operation} failed{suffix}")
@@ -158,7 +161,7 @@ def _cache_directives(value: str) -> set[str]:
 
 
 class TencentCosObjectStore:
-    """Conditional :mod:`qcloud_cos` implementation of release-tail ObjectStore."""
+    """Exclusive-lock :mod:`qcloud_cos` implementation of release-tail ObjectStore."""
 
     def __init__(
         self,
@@ -178,6 +181,90 @@ class TencentCosObjectStore:
         self._public_opener = public_opener
         self._inspection_cache: dict[str, dict[str, Any]] = {}
         self._public_readbacks: dict[str, dict[str, str]] = {}
+        self._owned_locks: dict[str, bytes] = {}
+        self._release_attempted: set[tuple[str, bytes]] = set()
+        self._strict_transport = False
+        send_request = getattr(client, "send_request", None)
+        if callable(send_request):
+            # put_object/delete_object discard status and return only headers.
+            # Check the real HTTP response before that lossy SDK conversion.
+            client._retry = 0
+
+            def strict_send(method: str, *args: Any, **kwargs: Any) -> Any:
+                response = send_request(method, *args, **kwargs)
+                expected = {"PUT": 200, "DELETE": 204, "GET": 200, "HEAD": 200}.get(method.upper())
+                if expected is not None and getattr(response, "status_code", None) != expected:
+                    status = getattr(response, "status_code", "unknown")
+                    raise CosObjectStoreError(f"COS {method} failed (status {status})")
+                return response
+
+            client.send_request = strict_send
+            self._strict_transport = True
+
+    def _lock_bytes(self, key: str, owner: Mapping[str, Any]) -> bytes:
+        try:
+            destination = dict(owner["destination"])
+            if destination != self.destination_identity(destination["prefix"]):
+                raise ValueError("destination")
+            if key != release_226_tail._remote_key(destination["prefix"], release_226_tail.PROMOTION_LOCK_NAME):
+                raise ValueError("key")
+            if owner.get("schema") != "costflow.release_promotion_lock.v1":
+                raise ValueError("schema")
+            if re.fullmatch(r"[0-9a-f]{32}", str(owner.get("nonce", ""))) is None:
+                raise ValueError("nonce")
+            for field in ("previous_feed_sha256", "target_feed_sha256", "prepared_manifest_sha256"):
+                release_226_tail._require_hex(owner.get(field), 64, field=field)
+            binding = owner["binding"]
+            for field, length in (("commit", 40), ("tree", 40), ("source_archive_sha256", 64)):
+                release_226_tail._require_hex(binding.get(field), length, field=field)
+            return json.dumps(dict(owner), sort_keys=True, separators=(",", ":")).encode("utf-8")
+        except (KeyError, TypeError, ValueError):
+            raise CosObjectStoreError("COS promotion lock identity is invalid") from None
+
+    def acquire_lock(self, key: str, owner: Mapping[str, Any]) -> None:
+        content = self._lock_bytes(key, owner)
+        if not self._strict_transport or key in self._owned_locks:
+            raise CosObjectStoreError("COS promotion lock acquisition is unavailable")
+        # Forbid-overwrite does not protect a versioned bucket. Absence of
+        # Status is the provider's never-enabled state, not Suspended.
+        try:
+            versioning = self._client.get_bucket_versioning(Bucket=self._bucket)
+        except Exception:
+            raise CosObjectStoreError("COS bucket versioning could not be verified") from None
+        if not isinstance(versioning, Mapping) or "Status" in versioning:
+            raise CosObjectStoreError("COS bucket versioning must be never enabled")
+        try:
+            self._client.put_object(
+                Bucket=self._bucket, Key=key, Body=io.BytesIO(content),
+                IfNoneMatch="*", Metadata={"x-cos-forbid-overwrite": "true"},
+                CacheControl=FEED_CACHE_CONTROL,
+            )
+        except Exception as exc:
+            raise _sdk_error("promotion lock acquisition", exc) from None
+        _descriptor, actual = self._readback(key, cache_bypass=True, capture=True)
+        if actual != content:
+            raise CosObjectStoreError("COS promotion lock owner readback mismatch")
+        self._owned_locks[key] = content
+
+    def assert_lock_owned(self, key: str, owner: Mapping[str, Any]) -> None:
+        content = self._lock_bytes(key, owner)
+        if self._owned_locks.get(key) != content or (key, content) in self._release_attempted:
+            raise CosObjectStoreError("COS promotion lock is not owned or release was attempted")
+        _descriptor, actual = self._readback(key, cache_bypass=True, capture=True)
+        if actual != content:
+            raise CosObjectStoreError("COS promotion lock ownership lost")
+
+    def release_lock(self, key: str, owner: Mapping[str, Any]) -> None:
+        self.assert_lock_owned(key, owner)
+        content = self._owned_locks[key]
+        # Mark before dispatch. A timeout may have deleted the lock; retrying
+        # could delete a newer owner, so this capability is strictly one-shot.
+        self._release_attempted.add((key, content))
+        try:
+            self._client.delete_object(Bucket=self._bucket, Key=key)
+        except Exception as exc:
+            raise _sdk_error("promotion lock release outcome uncertain; do not retry", exc) from None
+        del self._owned_locks[key]
 
     def destination_identity(self, prefix: str) -> dict[str, str]:
         """Return the non-secret destination authority bound into receipts."""
@@ -242,13 +329,19 @@ class TencentCosObjectStore:
         expected_remote_sha256: str | None,
     ) -> None:
         source_path = Path(source).resolve()
+        if not self._strict_transport:
+            raise CosObjectStoreError("COS upload requires a status-preserving transport")
         if not source_path.is_file():
             raise CosObjectStoreError("COS upload source is missing")
         headers: dict[str, Any] = {"CacheControl": _cache_control_for_key(key)}
         if expected_remote_sha256 is None:
+            if key.rsplit("/", 1)[-1] == release_226_tail.FEED_NAME:
+                raise CosObjectStoreError("COS feed creation is forbidden; an owned lock and prior feed are required")
             headers["IfNoneMatch"] = "*"
             headers["Metadata"] = {"x-cos-forbid-overwrite": "true"}
         else:
+            if key.rsplit("/", 1)[-1] != release_226_tail.FEED_NAME:
+                raise CosObjectStoreError("COS immutable payload replacement is forbidden")
             expected = str(expected_remote_sha256).strip().lower()
             cached = self._inspection_cache.get(key)
             if cached is None or str(cached.get("sha256")).lower() != expected:
@@ -258,7 +351,21 @@ class TencentCosObjectStore:
             etag = str(cached.get("etag") or "").strip()
             if not etag:
                 raise CosObjectStoreError("COS replacement refused: inspection cache has no ETag")
-            headers["IfMatch"] = etag
+            prefix = key.rpartition("/")[0]
+            lock_key = release_226_tail._remote_key(prefix, release_226_tail.PROMOTION_LOCK_NAME)
+            content = self._owned_locks.get(lock_key)
+            if content is None:
+                raise CosObjectStoreError("COS feed replacement requires the owned channel lock")
+            owner = json.loads(content)
+            self.assert_lock_owned(lock_key, owner)
+            if expected != owner["previous_feed_sha256"]:
+                raise CosObjectStoreError("COS feed expected hash is not bound to the lock")
+            if release_226_tail._sha256(source_path) != owner["target_feed_sha256"]:
+                raise CosObjectStoreError("COS feed target hash is not bound to the lock")
+            current = self.inspect(key)
+            if current is None or current["sha256"] != expected:
+                raise CosObjectStoreError("COS feed changed while holding the promotion lock")
+            self.assert_lock_owned(lock_key, owner)
         try:
             with source_path.open("rb") as body:
                 self._client.put_object(
@@ -441,7 +548,7 @@ def from_phase9_env(path: Path, *, production: bool) -> TencentCosObjectStore:
             VerifySSL=True,
             AllowRedirects=False,
         )
-        client = CosS3Client(config)
+        client = CosS3Client(config, retry=0)
     except Exception:
         raise CosObjectStoreError("COS SDK initialization failed") from None
     return TencentCosObjectStore(
@@ -628,6 +735,14 @@ def main(argv: list[str] | None = None) -> int:
     promote.add_argument("--apply", action="store_true")
     promote.add_argument("--confirm")
     promote.add_argument("--json-out", type=Path, required=True)
+    restore = commands.add_parser("restore-feed", help="Restore the bound prior feed only")
+    restore.add_argument("--phase9-env", type=Path, required=True)
+    restore.add_argument("--target", choices=("staging", "prod"), required=True)
+    restore.add_argument("--prepared-manifest", type=Path, required=True)
+    restore.add_argument("--prefix", default="")
+    restore.add_argument("--apply", action="store_true")
+    restore.add_argument("--confirm")
+    restore.add_argument("--json-out", type=Path, required=True)
     args = parser.parse_args(argv)
 
     object_store = from_phase9_env(args.phase9_env, production=args.target == "prod")
@@ -652,17 +767,25 @@ def main(argv: list[str] | None = None) -> int:
     if runtime_destination != prepared_destination:
         raise CosObjectStoreError("prepared promotion destination does not match runtime COS")
 
-    result = release_226_tail.promote_assets(
+    operation = (
+        release_226_tail.restore_previous_feed
+        if args.command == "restore-feed" else release_226_tail.promote_assets
+    )
+    result = operation(
         args.prepared_manifest,
         object_store=object_store,
         prefix=args.prefix,
         apply=args.apply,
         confirmation=args.confirm,
+        **({"output_path": args.json_out} if args.apply else {}),
     )
+    if args.apply:
+        # The tail persists complete public readbacks before its one-shot
+        # unlock. Any uncertain release propagates instead of returning success.
+        print(args.json_out)
+        return 0
     receipt = dict(result)
     receipt["destination"] = prepared_destination
-    if args.apply and prepared_destination["environment"] == "production":
-        _attach_public_readback_evidence(receipt, object_store)
     _write_json(args.json_out, receipt)
     print(args.json_out)
     return 0

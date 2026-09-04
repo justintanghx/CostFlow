@@ -1380,8 +1380,8 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "en": "The edited level-2 pending amount does not match its child cost codes.",
     },
     "grid.tooltip.fee_category.unallocated_financial": {
-        "zh": "待发生只在科目视角按科目层级维护；费用类别没有权威分配依据，因此待发生、动态成本、超支和结余均不显示。",
-        "en": "Pending cost is maintained only in the Cost Code hierarchy. Fee categories have no authoritative allocation basis, so pending, dynamic cost, overrun, and surplus are not shown.",
+        "zh": "待发生只在科目视角按科目层级维护；费用类别没有分配依据，因此待发生、动态成本、超支和结余均不显示。",
+        "en": "Pending cost is maintained only in the Cost Code hierarchy. Fee categories have no allocation basis, so pending, dynamic cost, overrun, and surplus are not shown.",
     },
     "grid.dropdown.candidates.unavailable": {
         "zh": "候选数据源暂不可用，请稍后重试。",
@@ -3393,8 +3393,8 @@ REPORT_TEXT: dict[str, dict[str, str]] = {'report.text.budget': {'en': 'Budget',
  'report.text.evaluation_summary': {'en': 'Evaluation Summary', 'zh': '评估总结'},
  'report.text.exterior_wall_area': {'en': 'Exterior Wall Area', 'zh': '外墙面积'},
  'report.text.fee_category': {'en': 'Fee Category', 'zh': '费用类别'},
- 'report.text.fee_category_forecast_unavailable': {'en': 'Fee categories have no authoritative allocation basis; pending cost, dynamic cost, overrun, and surplus are unavailable.',
-                                                   'zh': '费用类别没有权威分配依据，待发生、动态成本、超支和结余不可用。'},
+ 'report.text.fee_category_forecast_unavailable': {'en': 'Fee categories have no allocation basis; pending cost, dynamic cost, overrun, and surplus are unavailable.',
+                                                   'zh': '费用类别没有分配依据，待发生、动态成本、超支和结余不可用。'},
  'report.text.first_floor_building_area': {'en': 'First-Floor Building Area', 'zh': '一层建筑面积'},
  'report.text.first_snapshot_no_previous_comparison': {'en': 'This is the first snapshot; no previous-period '
                                                              'comparison is available.',

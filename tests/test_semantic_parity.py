@@ -2826,6 +2826,7 @@ def _actual_view_fixture(view_key: str) -> dict[str, object]:
             "tabs": [tab],
             "current_version_id": "version-1",
             "current_version": version,
+            "current_versions": [version],
             "summary": {
                 "budget_amount": 0,
                 "source_file_name": "budget.xlsx",
@@ -3005,6 +3006,7 @@ def _independent_project_budget_widget() -> dict[str, object]:
         "tabs": [tab],
         "current_version_id": "version-1",
         "current_version": version,
+        "current_versions": [version],
         "summary": {
             "budget_amount": 0,
             "source_file_name": "budget.xlsx",

@@ -4,8 +4,8 @@
 The default binding mode is deliberately read-only: it hashes local rollback
 artifacts and validates already-produced readback evidence without opening a
 production connection, invoking rollback, changing a feed, or changing ingress.
-The separate ``feed-restore`` subcommand is the explicit, guarded rollback
-operation; ``feed-verify`` performs the required HTTPS readback afterwards.
+The legacy ``feed-restore`` write operation is retired in favor of the exclusive
+release lock entry point. ``feed-verify`` retains its read-only HTTPS checks.
 """
 
 from __future__ import annotations
@@ -14,7 +14,6 @@ import argparse
 import hashlib
 import json
 import re
-import subprocess
 import sys
 import urllib.request
 from datetime import UTC, datetime
@@ -825,15 +824,10 @@ def _feed_restore_main(argv: list[str]) -> int:
     coscmd = args.coscmd.expanduser().resolve()
     if not coscmd.is_file():
         raise ValueError("coscmd executable does not exist")
-    completed = subprocess.run(
-        [str(coscmd), "upload", str(feed), remote_key],
-        check=False,
-        timeout=600,
+    raise SystemExit(
+        "legacy feed-restore CLI is retired; use the scripts/release_226_cos.py "
+        "rollback entry point with the exclusive release lock"
     )
-    if completed.returncode != 0:
-        raise RuntimeError(f"coscmd feed restore failed with exit {completed.returncode}")
-    print("prior feed uploaded; run feed-verify before declaring rollback complete")
-    return 0
 
 
 def _feed_verify_main(argv: list[str]) -> int:

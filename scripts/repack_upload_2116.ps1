@@ -2,6 +2,8 @@
   Re-pack the already-built dist (MY 2.1.16 code) into a CLEAN output dir and upload to COS.
   dist\CostFlow is already baked 2.1.16 with the fix; PyInstaller is NOT re-run.
 #>
+throw "This unsigned release script is retired; use scripts/release_226_cos.py with the exclusive release lock for authorized signed releases."
+
 $ErrorActionPreference = "Stop"
 $repo = "C:\Users\thuai\Code_project\CostFlow\.claude\worktrees\sharp-proskuriakova-5ec875"
 $out  = "$repo\release_test_2116"

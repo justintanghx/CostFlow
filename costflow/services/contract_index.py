@@ -287,31 +287,19 @@ def load_ledger_contracts(db, org_id, project_canon=None) -> List[LedgerContract
     自建(owner 2026-06-21: 每路径都先把项目名归一成标准名再比)。去重见 :func:`_dedup_ledger_contracts`
     (防同一合同因项目名两种拼写被录多份而承诺/合同金额算两遍)。统一此前散在主窗/project_views/diag/
     本模块四处的台账→LedgerContract 装配。"""
-    from ..db import ContractLedgerDAO
+    from ..db import ContractLedgerDAO, MasterDataMirrorDAO
 
     if project_canon is None:
         project_canon = _default_project_canon(db, org_id)
+    ledger_dao = ContractLedgerDAO(db)
     vendor_names_by_id = {
         str(row["vendor_id"] or "").strip(): str(row["vendor_name"] or "").strip()
-        for row in db.fetchall(
-            """SELECT vendor_id,vendor_name FROM cloud_vendor_master
-            WHERE org_id=? AND COALESCE(is_deleted,0)=0""",
-            (org_id,),
-        )
+        for row in MasterDataMirrorDAO(db).list_vendors(org_id)
         if str(row["vendor_id"] or "").strip() and str(row["vendor_name"] or "").strip()
     }
-    override_vendor_ids = {
-        str(row["row_key"] or "").strip(): str(row["value"] or "").strip()
-        for row in db.fetchall(
-            """SELECT row_key,value FROM cloud_custom_cell_values
-            WHERE org_id=? AND view_key='contract_ledger'
-              AND column_key='recognized_vendor_id' AND COALESCE(is_deleted,0)=0""",
-            (org_id,),
-        )
-        if str(row["row_key"] or "").strip()
-    }
+    override_vendor_ids = ledger_dao.recognized_vendor_overrides(org_id)
     contracts: List[LedgerContract] = []
-    for c, lines in ContractLedgerDAO(db).list_with_lines(org_id):
+    for c, lines in ledger_dao.list_with_lines(org_id):
         keys = c.keys()
         head_proj = project_canon(str(c["project_id"] or ""))
         # owner 2026-06-21: 一个合同可涉及**多项目**(每条明细行带自己的 project_id)。按明细行各自项目(归一)

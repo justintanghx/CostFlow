@@ -2004,9 +2004,6 @@ class EditingMixin:
                     if str(getattr(vendor, "name", "") or "").strip().casefold()
                     == requested_name.casefold()
                 ]
-                import time
-
-                now = str(time.time())
                 source_vendor_name = str(_cur_get("vendor_name") or "").strip()
                 imported_vendor_id = str(_cur_get("vendor_id") or "").strip()
                 automatic_name = source_vendor_name
@@ -2041,36 +2038,18 @@ class EditingMixin:
                         ):
                             automatic_name = str(resolution.vendor_name).strip()
 
-                existing_override = self._costflow_db.fetchone(
-                    """SELECT is_deleted FROM cloud_custom_cell_values
-                    WHERE org_id='local' AND view_key='contract_ledger'
-                      AND row_key=? AND column_key='recognized_vendor_id'""",
-                    (cid,),
-                )
                 restoring_automatic = requested_name.casefold() == automatic_name.casefold()
                 if restoring_automatic:
                     # Undoing the first manual selection must restore the
                     # automatic/raw value, not create a second manual override.
-                    if existing_override is not None and not bool(existing_override["is_deleted"]):
-                        raw_json = json.dumps(
-                            {
-                                "contract_id": cid,
-                                "recognized_vendor_id": "",
-                                "recognized_vendor_name": automatic_name,
-                                "source_vendor_name": source_vendor_name,
-                                "cleared": True,
-                            },
-                            ensure_ascii=False,
-                            sort_keys=True,
-                        )
-                        self._costflow_db.execute(
-                            """UPDATE cloud_custom_cell_values SET
-                                updated_at=?,revision=revision+1,is_deleted=1,
-                                deleted_at=?,raw_json=?
-                            WHERE org_id='local' AND view_key='contract_ledger'
-                              AND row_key=? AND column_key='recognized_vendor_id'""",
-                            (now, now, raw_json, cid),
-                        )
+                    if dao.set_recognized_vendor_override(
+                        "local",
+                        cid,
+                        vendor_id="",
+                        vendor_name=automatic_name,
+                        source_vendor_name=source_vendor_name,
+                        restore_automatic=True,
+                    ):
                         _recognized_vendor_sync = {
                             "org_id": "local",
                             "view_key": "contract_ledger",
@@ -2088,28 +2067,12 @@ class EditingMixin:
                     vendor_name = str(getattr(matches[0], "name", "") or "").strip()
                     if not vendor_id or not vendor_name:
                         raise ValueError("recognized supplier master identity is incomplete")
-                    raw_json = json.dumps(
-                        {
-                            "contract_id": cid,
-                            "recognized_vendor_id": vendor_id,
-                            "recognized_vendor_name": vendor_name,
-                            "source_vendor_name": source_vendor_name,
-                        },
-                        ensure_ascii=False,
-                        sort_keys=True,
-                    )
-                    self._costflow_db.execute(
-                        """
-                        INSERT INTO cloud_custom_cell_values(
-                            org_id,view_key,row_key,column_key,value,created_at,updated_at,
-                            revision,is_deleted,deleted_at,raw_json
-                        ) VALUES('local','contract_ledger',?,'recognized_vendor_id',?,?,?,1,0,NULL,?)
-                        ON CONFLICT(org_id,view_key,row_key,column_key) DO UPDATE SET
-                            value=excluded.value,updated_at=excluded.updated_at,
-                            revision=cloud_custom_cell_values.revision+1,is_deleted=0,
-                            deleted_at=NULL,raw_json=excluded.raw_json
-                        """,
-                        (cid, vendor_id, now, now, raw_json),
+                    dao.set_recognized_vendor_override(
+                        "local",
+                        cid,
+                        vendor_id=vendor_id,
+                        vendor_name=vendor_name,
+                        source_vendor_name=source_vendor_name,
                     )
                     _recognized_vendor_sync = {
                         "org_id": "local",

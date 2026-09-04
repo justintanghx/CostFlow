@@ -5,6 +5,8 @@
 #>
 param([Parameter(Mandatory=$true)][string]$Version)
 
+throw "This unsigned release script is retired; use scripts/release_226_cos.py with the exclusive release lock for authorized signed releases."
+
 $ErrorActionPreference = "Stop"
 $repo = "C:\Users\thuai\Code_project\CostFlow\.claude\worktrees\sharp-proskuriakova-5ec875"
 Set-Location $repo

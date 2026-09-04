@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import io
 import json
 import logging
 import os
@@ -202,6 +203,12 @@ class FakeCosClient:
         self.bodies: list[FakeBody] = []
         self.uploaded_bodies: list[bytes] = []
 
+    def send_request(self, method: str, **_kwargs: Any) -> Any:
+        return SimpleNamespace(status_code=204 if method == "DELETE" else 200)
+
+    def get_bucket_versioning(self, **_kwargs: Any) -> dict[str, Any]:
+        return {}
+
     def head_object(self, **kwargs: Any) -> dict[str, str]:
         self.calls.append(("head", kwargs))
         if self.head_error is not None:
@@ -229,6 +236,7 @@ class FakeCosClient:
         self.calls.append(("put", recorded))
         if self.put_error is not None:
             raise self.put_error
+        self.send_request("PUT")
         self.uploaded_bodies.append(kwargs["Body"].read())
         return {"ETag": '"etag-uploaded"'}
 
@@ -240,6 +248,196 @@ class FakeSdkError(Exception):
 
     def get_status_code(self) -> int:
         return self._status
+
+
+class LockCosClient(FakeCosClient):
+    def __init__(self) -> None:
+        super().__init__()
+        self.versioning: Any = {}
+        self.write_status = {"PUT": 200, "DELETE": 204}
+        self.delete_unknown = False
+
+    def get_bucket_versioning(self, **_kwargs: Any) -> Any:
+        if isinstance(self.versioning, Exception):
+            raise self.versioning
+        return self.versioning
+
+    def send_request(self, method: str, **_kwargs: Any) -> Any:
+        return SimpleNamespace(status_code=self.write_status[method])
+
+    def head_object(self, **kwargs: Any) -> dict[str, str]:
+        if kwargs["Key"] not in self.objects:
+            raise FakeSdkError(404, "missing")
+        return super().head_object(**kwargs)
+
+    def put_object(self, **kwargs: Any) -> dict[str, str]:
+        self.calls.append(("put", {k: v for k, v in kwargs.items() if k != "Body"}))
+        if kwargs["Key"] in self.objects and kwargs.get("IfNoneMatch") == "*":
+            raise FakeSdkError(409, "exists")
+        self.send_request("PUT")
+        value = kwargs["Body"].read()
+        self.objects[kwargs["Key"]] = value
+        self.uploaded_bodies.append(value)
+        return {"ETag": self.etag}
+
+    def delete_object(self, **kwargs: Any) -> dict[str, str]:
+        self.calls.append(("delete", kwargs))
+        if self.delete_unknown:
+            raise TimeoutError("secret must not escape")
+        self.send_request("DELETE")
+        self.objects.pop(kwargs["Key"], None)
+        return {}
+
+
+def _lock_owner() -> dict[str, Any]:
+    return {
+        "schema": "costflow.release_promotion_lock.v1",
+        "nonce": "1" * 32,
+        "binding": {"commit": "a" * 40, "tree": "b" * 40, "source_archive_sha256": "c" * 64},
+        "prepared_manifest_sha256": "d" * 64,
+        "destination": {
+            "provider": "tencent-cos", "environment": "staging",
+            "bucket": "release-bucket-123", "region": "ap-shanghai", "prefix": "probe",
+        },
+        "previous_feed_sha256": _sha256(b"old feed"),
+        "target_feed_sha256": _sha256(b"new feed"),
+    }
+
+
+@pytest.mark.parametrize("versioning", [{"Status": "Enabled"}, {"Status": "Suspended"}, {"Status": "unknown"}, None, TimeoutError()])
+def test_lock_rejects_versioned_or_unknown_bucket_before_any_write(versioning: Any) -> None:
+    module = _load_module()
+    client = LockCosClient()
+    client.versioning = versioning
+    store = module.TencentCosObjectStore(client, "release-bucket-123", region="ap-shanghai", environment="staging")
+    with pytest.raises(module.CosObjectStoreError, match="versioning"):
+        store.acquire_lock("probe/release-promotion.lock.json", _lock_owner())
+    assert client.objects == {}
+    assert not any(method == "put" for method, _args in client.calls)
+
+
+def test_feed_cannot_be_created_without_a_lock(tmp_path: Path) -> None:
+    module = _load_module()
+    client = LockCosClient()
+    store = module.TencentCosObjectStore(client, "release-bucket-123")
+    source = tmp_path / "feed.json"
+    source.write_bytes(b"new feed")
+    with pytest.raises(module.CosObjectStoreError, match="feed"):
+        store.upload_if_unchanged(source, "releases.win.json", expected_remote_sha256=None)
+    assert client.objects == {}
+
+
+@pytest.mark.parametrize("delete_status", [200, 202, 304, 307])
+def test_lock_delete_accepts_only_204_and_cannot_be_retried(delete_status: int) -> None:
+    module = _load_module()
+    client = LockCosClient()
+    store = module.TencentCosObjectStore(client, "release-bucket-123", region="ap-shanghai", environment="staging")
+    owner, key = _lock_owner(), "probe/release-promotion.lock.json"
+    store.acquire_lock(key, owner)
+    client.write_status["DELETE"] = delete_status
+    with pytest.raises(module.CosObjectStoreError, match=f"status {delete_status}"):
+        store.release_lock(key, owner)
+    original = client.objects[key]
+    with pytest.raises(module.CosObjectStoreError, match="attempted"):
+        store.release_lock(key, owner)
+    assert client.objects[key] == original
+    assert [method for method, _args in client.calls].count("delete") == 1
+
+
+def test_unknown_delete_cannot_delete_a_subsequent_owner() -> None:
+    module = _load_module()
+    client = LockCosClient()
+    store = module.TencentCosObjectStore(client, "release-bucket-123", region="ap-shanghai", environment="staging")
+    owner, key = _lock_owner(), "probe/release-promotion.lock.json"
+    store.acquire_lock(key, owner)
+    client.delete_unknown = True
+    with pytest.raises(module.CosObjectStoreError, match="uncertain") as caught:
+        store.release_lock(key, owner)
+    assert "secret" not in str(caught.value)
+    client.objects[key] = b"another owner after manual reconciliation"
+    with pytest.raises(module.CosObjectStoreError, match="attempted"):
+        store.release_lock(key, owner)
+    assert client.objects[key] == b"another owner after manual reconciliation"
+    assert [method for method, _args in client.calls].count("delete") == 1
+
+
+def test_owned_lock_guards_fresh_feed_hash_and_lost_owner(tmp_path: Path) -> None:
+    module = _load_module()
+    client = LockCosClient()
+    owner, key = _lock_owner(), "probe/release-promotion.lock.json"
+    feed_key = "probe/releases.win.json"
+    client.objects[feed_key] = b"old feed"
+    store = module.TencentCosObjectStore(client, "release-bucket-123", region="ap-shanghai", environment="staging")
+    store.acquire_lock(key, owner)
+    store.inspect(feed_key)
+    source = tmp_path / "feed.json"
+    source.write_bytes(b"new feed")
+    client.objects[feed_key] = b"concurrent uncooperative writer"
+    with pytest.raises(module.CosObjectStoreError, match="changed"):
+        store.upload_if_unchanged(source, feed_key, expected_remote_sha256=owner["previous_feed_sha256"])
+    assert client.objects[feed_key] == b"concurrent uncooperative writer"
+    client.objects[feed_key] = b"old feed"
+    store.inspect(feed_key)
+    store.upload_if_unchanged(source, feed_key, expected_remote_sha256=owner["previous_feed_sha256"])
+    assert client.objects[feed_key] == b"new feed"
+    assert "IfMatch" not in [args for method, args in client.calls if method == "put"][-1]
+    client.objects[key] = b"replacement owner"
+    with pytest.raises(module.CosObjectStoreError, match="ownership lost"):
+        store.release_lock(key, owner)
+    assert client.objects[key] == b"replacement owner"
+    assert not any(method == "delete" for method, _args in client.calls)
+
+
+@pytest.mark.parametrize("outcome", [200, 202, 304, 307, "timeout"])
+def test_real_sdk_delete_is_strictly_one_shot_even_when_result_is_unknown(outcome: Any) -> None:
+    from qcloud_cos import CosConfig, CosS3Client
+    from requests import Response
+    from requests.exceptions import Timeout
+
+    module = _load_module()
+
+    class Session:
+        value = b""
+        deletes = 0
+
+        def response(self, status: int, content: bytes = b"") -> Response:
+            response = Response()
+            response.status_code = status
+            response._content = content
+            response.raw = io.BytesIO(content)
+            response.headers.update({"Content-Length": str(len(content)), "ETag": '"lock-owner"'})
+            return response
+
+        def put(self, _url: str, **kwargs: Any) -> Response:
+            self.value = kwargs["data"].read()
+            return self.response(200)
+
+        def get(self, _url: str, **kwargs: Any) -> Response:
+            if "versioning" in kwargs.get("params", {}):
+                return self.response(200, b"<VersioningConfiguration/>")
+            return self.response(200, self.value)
+
+        def delete(self, _url: str, **_kwargs: Any) -> Response:
+            self.deletes += 1
+            if outcome == "timeout":
+                raise Timeout("unknown response")
+            return self.response(outcome)
+
+    session = Session()
+    client = CosS3Client(
+        CosConfig(Region="ap-shanghai", SecretId="test", SecretKey="test"),
+        session=session, retry=3,
+    )
+    store = module.TencentCosObjectStore(client, "release-bucket-123", region="ap-shanghai", environment="staging")
+    owner, key = _lock_owner(), "probe/release-promotion.lock.json"
+    store.acquire_lock(key, owner)
+    with pytest.raises(module.CosObjectStoreError, match="uncertain" if outcome == "timeout" else f"status {outcome}"):
+        store.release_lock(key, owner)
+    session.value = b"new owner must not be deleted"
+    with pytest.raises(module.CosObjectStoreError, match="attempted"):
+        store.release_lock(key, owner)
+    assert session.deletes == 1
+    assert session.value == b"new owner must not be deleted"
 
 
 class FakeDestinationStore:
@@ -409,7 +607,38 @@ def test_create_upload_is_atomic_and_marks_the_object_non_overwritable(tmp_path:
     assert client.uploaded_bodies == [b"new signed bytes"]
 
 
-def test_replace_upload_uses_the_etag_for_the_cached_expected_hash(tmp_path: Path) -> None:
+@pytest.mark.parametrize("status", [201, 204, 301, 302, 304, 307])
+def test_real_sdk_put_rejects_every_non_200_before_headers_lose_status(
+    tmp_path: Path, status: int
+) -> None:
+    from qcloud_cos import CosConfig, CosS3Client
+    from requests import Response
+
+    module = _load_module()
+    calls = []
+
+    class Session:
+        def put(self, *_args: Any, **_kwargs: Any) -> Response:
+            calls.append("put")
+            response = Response()
+            response.status_code = status
+            response.headers["ETag"] = '"not-proof-of-success"'
+            response._content = b""
+            return response
+
+    client = CosS3Client(
+        CosConfig(Region="ap-shanghai", SecretId="test", SecretKey="test"),
+        session=Session(),
+    )
+    store = module.TencentCosObjectStore(client, "release-bucket-123")
+    source = tmp_path / "asset.exe"
+    source.write_bytes(b"signed bytes")
+    with pytest.raises(module.CosObjectStoreError, match=f"status {status}"):
+        store.upload_if_unchanged(source, "asset.exe", expected_remote_sha256=None)
+    assert calls == ["put"]
+
+
+def test_replace_upload_without_a_channel_lock_is_refused(tmp_path: Path) -> None:
     module = _load_module()
     client = FakeCosClient(b"old feed")
     store = module.TencentCosObjectStore(client, "release-bucket-123")
@@ -417,21 +646,11 @@ def test_replace_upload_uses_the_etag_for_the_cached_expected_hash(tmp_path: Pat
     source = tmp_path / "releases.win.json"
     source.write_bytes(b"new feed")
 
-    store.upload_if_unchanged(
-        source,
-        "releases.win.json",
-        expected_remote_sha256=observed["sha256"],
-    )
-
-    operation, kwargs = client.calls[-1]
-    assert operation == "put"
-    assert kwargs == {
-        "Bucket": "release-bucket-123",
-        "Key": "releases.win.json",
-        "IfMatch": '"etag-v1"',
-        "CacheControl": "no-cache, no-store, max-age=0",
-    }
-    assert client.uploaded_bodies == [b"new feed"]
+    with pytest.raises(module.CosObjectStoreError, match="lock"):
+        store.upload_if_unchanged(
+            source, "releases.win.json", expected_remote_sha256=observed["sha256"],
+        )
+    assert client.uploaded_bodies == []
 
 
 @pytest.mark.parametrize("expected", ["0" * 64, "1" * 64])
@@ -717,8 +936,9 @@ def test_phase9_factory_selects_bucket_and_enforces_safe_sdk_configuration(
             created["config"] = kwargs
 
     class FakeSdkClient(FakeCosClient):
-        def __init__(self, config: Any) -> None:
+        def __init__(self, config: Any, *, retry: int) -> None:
             super().__init__()
+            created["retry"] = retry
             created["client_config"] = config
             created["client"] = self
 
@@ -755,6 +975,7 @@ def test_phase9_factory_selects_bucket_and_enforces_safe_sdk_configuration(
         "AllowRedirects": False,
     }
     assert created["client_config"] is not None
+    assert created["retry"] == 0
     assert created["client"].calls[0][1]["Bucket"] == expected_bucket
     assert store.destination_identity("/costflow/velopack/") == {
         "provider": "tencent-cos",
@@ -1208,7 +1429,7 @@ def test_cli_forwards_production_apply_and_confirmation_to_the_tail(
 
     def fake_promote_assets(prepared_manifest_path: Path, **kwargs: Any) -> dict[str, Any]:
         observed["tail"] = (prepared_manifest_path, kwargs)
-        return {
+        receipt = {
             "schema": "feed-readback",
             "remote_writes": True,
             "asset_readbacks": [
@@ -1217,6 +1438,10 @@ def test_cli_forwards_production_apply_and_confirmation_to_the_tail(
             ],
             "feed_readback": {"remote_key": "releases.win.json"},
         }
+        receipt["destination"] = object_store.destination_identity("")
+        module._attach_public_readback_evidence(receipt, object_store)
+        kwargs["output_path"].write_text(json.dumps(receipt), encoding="utf-8")
+        return receipt
 
     monkeypatch.setattr(module.release_226_tail, "promote_assets", fake_promote_assets)
     monkeypatch.setattr(
@@ -1251,6 +1476,7 @@ def test_cli_forwards_production_apply_and_confirmation_to_the_tail(
         "prefix": "",
         "apply": True,
         "confirmation": "PROMOTE COSTFLOW 2.2.6 FEED LAST",
+        "output_path": output_path,
     }
     written = json.loads(output_path.read_text(encoding="utf-8"))
     assert written["destination"] == object_store.destination_identity("")
